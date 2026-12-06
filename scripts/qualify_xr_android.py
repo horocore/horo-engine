@@ -326,9 +326,12 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
         raise ValueError("Android preflight did not record an OpenXR session test")
     if "openxrRendererSession" in observed:
         require("openxrSession" in observed, "Android preflight did not record the preceding OpenXR diagnostic session")
-        renderer = fields(observed["openxrRendererSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
-                          "Android OpenXR renderer session test")
+        renderer = receipt_fields(observed["openxrRendererSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
+                                  {"vulkanApiVersion"}, "Android OpenXR renderer session test")
         check_openxr_session_census(renderer, abi)
+        if "vulkanApiVersion" in renderer:
+            supported_apis = {"1.2.0", "1.3.0"} if require_frame else {"1.3.0"}
+            require(in_set(renderer["vulkanApiVersion"], supported_apis), "Android OpenXR renderer API is not admitted for this route")
     if "openxrProjectionTarget" in observed:
         require("openxrRendererSession" in observed, "Android preflight did not record the renderer-owned OpenXR session")
         if action_input and not require_frame:

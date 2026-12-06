@@ -142,6 +142,7 @@ namespace Horo::Render {
         VulkanApiVersion apiVersion;
         std::vector<std::string> enabledExtensions;
         bool enableValidation{false};
+        VulkanExecutionRoute route{VulkanExecutionRoute::Core13};
     };
 
     /** @brief Exact selected queue and feature request for logical-device creation. */
@@ -157,6 +158,7 @@ namespace Horo::Render {
         bool enableVertexLayerRouting{false};   /**< Exact optional feature request captured before VkDevice creation. */
         bool enableSwapchainMaintenance{false}; /**< Requires admitted extension and instance dependencies; never enabled headless. */
         bool enableShaderDemote{false};         /**< Exact supported optional shader demotion feature enabled on the logical device. */
+        VulkanExecutionRoute route{VulkanExecutionRoute::Core13};
     };
 
     /**

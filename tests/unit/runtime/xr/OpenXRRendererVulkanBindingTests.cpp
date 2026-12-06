@@ -25,6 +25,7 @@ namespace Horo::Tests::OpenXRApplication {
                                                           .pNext = &core13,
                                                           .timelineSemaphore = VK_TRUE};
             const VkDeviceCreateInfo deviceInfo{.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &core12};
+            XrVersion maximumApiVersion{XR_MAKE_VERSION(1, 3, 0)};
             XrResult deviceResult{XR_SUCCESS};
             VkResult deviceVkResult{VK_SUCCESS};
             int physicalQueries{};
@@ -64,7 +65,7 @@ namespace Horo::Tests::OpenXRApplication {
                 CHECK(owner == xr);
                 CHECK(selected == system);
                 out->minApiVersionSupported = XR_MAKE_VERSION(1, 1, 0);
-                out->maxApiVersionSupported = XR_MAKE_VERSION(1, 3, 0);
+                out->maxApiVersionSupported = current->maximumApiVersion;
                 return XR_SUCCESS;
             }
 
@@ -121,6 +122,41 @@ namespace Horo::Tests::OpenXRApplication {
             }
         };
     }  // namespace
+
+    TEST_CASE("Renderer-owned enable2 retains the native 1.2 interval under both Vulkan policies",
+              "[xr][vulkan][enable2][renderer-owned]") {
+        using Fixture = RendererEnable2Fixture;
+        using Policy = Render::VulkanHostApiPolicy;
+        Fixture runtime;
+        runtime.maximumApiVersion = XR_MAKE_VERSION(1, 2, 0);
+        RenderNative::VulkanEditorGraphicsBridge graphics;
+        const Native::OpenXRVulkanLoader loader{&Fixture::Vulkan, &Fixture::DestroyInstance, &Fixture::DestroyDevice};
+        const auto checkRequirements = [&](Native::OpenXRRendererVulkanBinding &binding, const Policy expected) {
+            REQUIRE(binding.SelectRuntime(runtime.Discovery()).HasValue());
+            // Once selected, the binding reads only its captured requirements.
+            runtime.maximumApiVersion = XR_MAKE_VERSION(1, 3, 0);
+            REQUIRE(binding.AcquireLoader().HasValue());
+            const auto requirements = binding.RequiredGraphicsRequirements();
+            REQUIRE(requirements.HasValue());
+            CHECK(requirements.Value().Policy() == expected);
+            CHECK_FALSE(requirements.Value().Allows({1, 0, 0}));
+            CHECK(requirements.Value().Allows({1, 1, 0}));
+            CHECK(requirements.Value().Allows({1, 2, 0}));
+            CHECK_FALSE(requirements.Value().Allows({1, 2, 1}));
+            CHECK_FALSE(requirements.Value().Allows({1, 3, 0}));
+            binding.ReleaseLoader();
+        };
+
+        SECTION("default composition keeps the core 1.3 device policy") {
+            Native::OpenXRRendererVulkanBinding binding(loader, graphics);
+            checkRequirements(binding, Policy::Core13);
+        }
+
+        SECTION("the explicit shader-free diagnostic propagates its compatibility policy") {
+            Native::OpenXRRendererVulkanBinding binding(loader, graphics, Policy::AllowShaderFree12);
+            checkRequirements(binding, Policy::AllowShaderFree12);
+        }
+    }
 
     TEST_CASE("Renderer-owned enable2 forwards exact Vulkan creation and fences the surface-free device incarnation",
               "[xr][vulkan][enable2][renderer-owned]") {

@@ -20,6 +20,12 @@ namespace Horo::Input {
 #include "OpenXRVulkanSwapchain.h"
 
 namespace Horo::AndroidQualification {
+    /** @brief Census and exact application API of one renderer-owned OpenXR session. */
+    struct OpenXRRendererSessionObservation final {
+        OpenXRSessionObservation census;
+        Render::VulkanApiVersion api;
+    };
+
     /** @brief Exact dimensions and format of an ordinary stereo color allocation after complete native teardown. */
     struct OpenXRProjectionTargetObservation final {
         Render::FramebufferExtent extent;
@@ -44,7 +50,7 @@ namespace Horo::AndroidQualification {
         [[nodiscard]] Result<bool> Retire();
 
         /** @brief Supplies the one census when all native owners have retired. */
-        [[nodiscard]] const Result<OpenXRSessionObservation> *CompletedObservation() const noexcept;
+        [[nodiscard]] const Result<OpenXRRendererSessionObservation> *CompletedObservation() const noexcept;
         /** @brief Supplies independent projection target preparation or refusal evidence after native retirement. */
         [[nodiscard]] const Result<OpenXRProjectionTargetObservation> *CompletedProjectionTarget() const noexcept;
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
@@ -60,7 +66,7 @@ namespace Horo::AndroidQualification {
 
     private:
         /** @brief Prepares the selected runtime, exact Vulkan device and unpublished native census. */
-        [[nodiscard]] Result<OpenXRSessionObservation> Probe(const Input::RawInputSnapshot &raw);
+        [[nodiscard]] Result<OpenXRRendererSessionObservation> Probe(const Input::RawInputSnapshot &raw);
 
         /** @brief Discovery evidence retained for the exact renderer-owned session preparation. */
         struct PreparedRendererSession final {
@@ -113,7 +119,7 @@ namespace Horo::AndroidQualification {
         Render::RenderBackendRegistry registry_;
         std::unique_ptr<Render::RenderFrontend> renderer_;
         std::optional<ProjectionTarget> projection_;
-        std::optional<Result<OpenXRSessionObservation>> observation_;
+        std::optional<Result<OpenXRRendererSessionObservation>> observation_;
         std::optional<Result<OpenXRProjectionTargetObservation>> projectionObservation_;
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
         std::optional<OpenXRQualificationInput> input_;

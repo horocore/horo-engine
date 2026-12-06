@@ -246,6 +246,8 @@ namespace Horo::Render {
             Result<void> ExecuteMaterialPass(const RenderMaterialExecutionRequest &request) override {
                 if (const auto access = CommandAccess(); access.HasError())
                     return access;
+                if (!AllowsShaderExecution())
+                    return UnsupportedVoid();
                 if (request.frame != activeFrame_ || !activeFrame_.IsValid())
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidCommandState));
                 return commandPort_->ExecuteMaterialPass(request);
@@ -254,6 +256,8 @@ namespace Horo::Render {
             Result<void> UpdateVfxFrame(const NativeVfxFrameUpdate &update) override {
                 if (const auto access = CommandAccess(); access.HasError())
                     return access;
+                if (!AllowsShaderExecution())
+                    return UnsupportedVoid();
                 if (activeFrame_.IsValid() || update.deviceIncarnation != capabilities_.support.deviceIncarnation)
                     return Result<void>::Failure(MakeError(VfxFrameErrors::InvalidInput));
                 return commandPort_->UpdateVfxFrame(update);
@@ -262,6 +266,8 @@ namespace Horo::Render {
             Result<void> UpdateUiPaintFrame(const NativeUiPaintFrameUpdate &update) override {
                 if (const auto access = CommandAccess(); access.HasError())
                     return access;
+                if (!AllowsShaderExecution())
+                    return UnsupportedVoid();
                 if (update.frame != activeFrame_)
                     return Result<void>::Failure(MakeError(UiPaintFrameErrors::InvalidInput));
                 return commandPort_->UpdateUiPaintFrame(update);
@@ -271,6 +277,8 @@ namespace Horo::Render {
                 using Outcome = Result<std::shared_ptr<IResidentUiPaintKernel>>;
                 if (const auto access = CommandAccess(); access.HasError())
                     return Outcome::Failure(access.ErrorValue());
+                if (!AllowsShaderExecution())
+                    return Unsupported<std::shared_ptr<IResidentUiPaintKernel>>();
                 if (activeFrame_.IsValid())
                     return Outcome::Failure(MakeError(UiPaintFrameErrors::Unavailable));
                 return commandPort_->RealizeUiPaintKernel(cooked);
@@ -383,15 +391,21 @@ namespace Horo::Render {
             }
 
         private:
+            /** @brief The compatibility instance never enables the canonical shader artifact environment. */
+            [[nodiscard]] bool AllowsShaderExecution() const noexcept {
+                return route_ == VulkanExecutionRoute::Core13;
+            }
+
             void CommitInitialization(const RenderBackendConfig &config) noexcept {
                 using enum RenderCapability;
                 capabilities_.presentsToWindow = config.requirePresentation && commandPort_ && commandPort_->SupportsWindowPresentation();
                 resourceBackend_ = resourcePort_ != nullptr ? resourcePort_->ResourceBackend() : nullptr;
                 initialized_ = true;
                 capabilities_.supportsExplicitGraphSubmissions = commandPort_ != nullptr;
-                capabilities_.supportsExplicitMaterialSubmissions = commandPort_ && commandPort_->SupportsMaterialCommands();
+                const bool shaders = AllowsShaderExecution();
+                capabilities_.supportsExplicitMaterialSubmissions = shaders && commandPort_ && commandPort_->SupportsMaterialCommands();
                 capabilities_.supportsMaterialPassBatches = capabilities_.supportsExplicitMaterialSubmissions;
-                capabilities_.supportsMaterialRasterGraph = commandPort_ && commandPort_->SupportsGraphMaterialRaster();
+                capabilities_.supportsMaterialRasterGraph = shaders && commandPort_ && commandPort_->SupportsGraphMaterialRaster();
                 capabilities_.supportsSubmissionObservation = commandPort_ != nullptr;
                 capabilities_.support = resourcePort_ != nullptr ? resourcePort_->ResourceCapabilities() : RenderCapabilitySnapshot{};
                 capabilities_.supportsBufferResources = capabilities_.support.features.Supports(BufferResources);
@@ -408,6 +422,8 @@ namespace Horo::Render {
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::WrongThread));
                 if (!deviceCreated_ || !commandPort_)
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
+                if (!AllowsShaderExecution())
+                    return UnsupportedVoid();
                 if (cold && (closing_ || activeFrame_.IsValid()))
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidCommandState));
                 return Result<void>::Success();
@@ -453,10 +469,6 @@ namespace Horo::Render {
                 if (loader.HasError()) {
                     return Result<void>::Failure(std::move(loader).ErrorValue());
                 }
-                if (!Detail::VulkanLoaderMeetsBaseline(loader.Value())) {
-                    return Result<void>::Failure(MakeVulkanError(VulkanBackendErrors::LoaderVersionUnsupported,
-                                                                 "Vulkan 1.3 and vkEnumerateInstanceVersion are required."));
-                }
                 if (!loader.Value().standardApiVariant) {
                     return Result<void>::Failure(
                         MakeVulkanError(VulkanBackendErrors::ApiVariantUnsupported, "Only the standard Vulkan API variant is supported."));
@@ -465,15 +477,20 @@ namespace Horo::Render {
                 if (host.HasError())
                     return Result<void>::Failure(host.ErrorValue());
                 hostRequirements_.emplace(std::move(host).Value());
+                const auto route = Detail::SelectVulkanExecutionRoute(loader.Value(), *hostRequirements_, config.requirePresentation);
+                if (route.HasError())
+                    return Result<void>::Failure(route.ErrorValue());
+                route_ = route.Value();
                 auto extensions = ResolveInstanceExtensions(config, loader.Value());
                 if (extensions.HasError()) {
                     return Result<void>::Failure(std::move(extensions).ErrorValue());
                 }
                 instanceCreated_ = true;
                 return runtimePort_->CreateInstance(VulkanInstanceRequest{
-                    .apiVersion = Detail::RequiredVulkanApiVersion,
+                    .apiVersion = Detail::VulkanVersionForRoute(route_),
                     .enabledExtensions = std::move(extensions).Value(),
                     .enableValidation = config.enableValidation,
+                    .route = route_,
                 });
             }
 
@@ -496,6 +513,10 @@ namespace Horo::Render {
                     deviceExtensions.emplace_back(SwapchainExtension);
                     deviceExtensions.emplace_back(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
                 }
+                const bool shaderFree = route_ == VulkanExecutionRoute::ShaderFree12Khr;
+                if (shaderFree)
+                    deviceExtensions.insert(deviceExtensions.end(), Detail::ShaderFreeVulkanExtensions.begin(),
+                                            Detail::ShaderFreeVulkanExtensions.end());
                 if (!hostRequirements_)
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
                 auto required = Detail::ResolveHostDeviceExtensions(std::move(deviceExtensions), *candidate, *hostRequirements_);
@@ -511,9 +532,10 @@ namespace Horo::Render {
                     .enabledExtensions = std::move(required).Value(),
                     .queueAssignments = config.queueAssignments,
                     .maxFramesInFlight = config.maxFramesInFlight,
-                    .enableVertexLayerRouting = candidate->vertexLayerRouting,
+                    .enableVertexLayerRouting = !shaderFree && candidate->vertexLayerRouting,
                     .enableSwapchainMaintenance = config.requirePresentation,
-                    .enableShaderDemote = candidate->shaderDemote,
+                    .enableShaderDemote = !shaderFree && candidate->shaderDemote,
+                    .route = route_,
                 });
             }
 
@@ -555,7 +577,7 @@ namespace Horo::Render {
                 }
                 if (!hostRequirements_)
                     return Result<std::vector<std::string>>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
-                return Detail::ResolveHostInstanceExtensions(std::move(required), loader, *hostRequirements_);
+                return Detail::ResolveHostInstanceExtensions(std::move(required), loader, *hostRequirements_, route_);
             }
 
             [[nodiscard]] Result<const VulkanAdapterCandidate *> SelectCandidate(const RenderBackendConfig &config,
@@ -564,13 +586,13 @@ namespace Horo::Render {
                     return Result<const VulkanAdapterCandidate *>::Failure(std::move(validation).ErrorValue());
                 }
                 if (config.adapter.has_value()) {
-                    return Detail::SelectExplicitCandidate(config, enumeration);
+                    return Detail::SelectExplicitCandidate(config, enumeration, route_);
                 }
-                const VulkanAdapterCandidate *best = Detail::SelectAutomaticCandidate(config, enumeration);
+                const VulkanAdapterCandidate *best = Detail::SelectAutomaticCandidate(config, enumeration, route_);
                 if (best == nullptr) {
                     return Result<const VulkanAdapterCandidate *>::Failure(
                         MakeVulkanError(VulkanBackendErrors::AdapterRequirementsUnsupported,
-                                        "No enumerated adapter provides Vulkan 1.3, the required features, and compatible queues."));
+                                        "No enumerated adapter provides the selected Vulkan API route, features, and compatible queues."));
                 }
                 return Result<const VulkanAdapterCandidate *>::Success(best);
             }
@@ -607,6 +629,7 @@ namespace Horo::Render {
                     loaderAcquired_ = false;
                 }
                 hostRequirements_.reset();
+                route_ = VulkanExecutionRoute::Core13;
                 if (ownsLease_) {
                     lease_->claimed = false;
                     ownsLease_ = false;
@@ -615,6 +638,7 @@ namespace Horo::Render {
 
             IVulkanRuntimePort *runtimePort_{nullptr};
             std::optional<VulkanHostGraphicsRequirements> hostRequirements_;
+            VulkanExecutionRoute route_{VulkanExecutionRoute::Core13};
             IVulkanResourcePort *resourcePort_{nullptr};
             IVulkanCommandPort *commandPort_{nullptr};
             IRenderResourceBackend *resourceBackend_{nullptr};

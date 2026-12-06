@@ -524,6 +524,54 @@ class AndroidDeployTests(unittest.TestCase):
                 if error == "openxr_renderer_session_probe_failed":
                     self.assertEqual(report["observed"]["openxrRendererSession"]["error"], "render.vulkan.device_creation_failed")
 
+    def test_renderer_api_receipts_distinguish_cold_and_immersive_routes(self):
+        serial = "TESTHEADSET"
+        prefix = log_line(OPENXR) + log_line(OPENXR_SESSION)
+        projection = log_line(OPENXR_PROJECTION_TARGET) + log_line(OPENXR_ACTION_INPUT) + log_line(OPENXR_FRAME)
+        routes = (
+            (project.OPENXR_QUEST_DEVELOPMENT_PROFILE, "--require-openxr-renderer-session", False),
+            (project.OPENXR_QUEST_PROJECTION_PROFILE, "--require-openxr-frame", True),
+        )
+
+        def verify(report, profile):
+            receipt = project.canonical_json(report)
+            declaration = validate_android_preflight({
+                "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+                "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": profile, "adbConnection": "usb",
+            })
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=True)
+
+        for profile, requirement, immersive in routes:
+            cases = (
+                (None, None),
+                ("1.3.0", None),
+                ("1.2.0", None if immersive else "openxr_renderer_session_api_not_admitted"),
+                ("1.1.0", "openxr_renderer_session_diagnostic_invalid"),
+                ("invalid", "openxr_renderer_session_diagnostic_invalid"),
+            )
+            for version, error in cases:
+                with self.subTest(profile=profile, version=version):
+                    renderer = OPENXR_RENDERER_SESSION + (f" vulkanApiVersion={version}" if version else "")
+                    status, report, _ = self.execute({
+                        ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+                        LOGCAT: prefix + log_line(renderer) + (projection if immersive else ""),
+                    }, ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", requirement), profile, serial=serial)
+                    self.assertEqual(report["cleanup"], {"status": "stopped"})
+                    if error:
+                        self.assertEqual((status, report["status"], report["error"]), (1, "partial", error))
+                        continue
+                    self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+                    record = report["observed"]["openxrRendererSession"]
+                    self.assertEqual(record.get("vulkanApiVersion"), version)
+                    verify(report, profile)
+                    if version is None:
+                        self.assertNotIn("vulkanApiVersion", record)
+                        invalid_receipt_versions = ("1.1.0", "invalid") if immersive else ("1.1.0", "invalid", "1.2.0")
+                        for rejected in invalid_receipt_versions:
+                            record["vulkanApiVersion"] = rejected
+                            with self.assertRaisesRegex(ValueError, "Android OpenXR renderer API is not admitted for this route"):
+                                verify(report, profile)
+
     def test_projection_target_is_separate_from_session_and_frame_evidence(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
         serial = "TESTHEADSET"

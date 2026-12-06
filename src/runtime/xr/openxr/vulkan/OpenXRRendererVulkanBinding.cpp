@@ -18,8 +18,9 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRRendererVulkanBinding::OpenXRRendererVulkanBinding */
     OpenXRRendererVulkanBinding::OpenXRRendererVulkanBinding(OpenXRVulkanLoader loader,
-                                                             Render::Detail::VulkanEditorGraphicsBridge &graphics) noexcept
-        : loader_(loader), graphics_(graphics) {}
+                                                             Render::Detail::VulkanEditorGraphicsBridge &graphics,
+                                                             Render::VulkanHostApiPolicy policy) noexcept
+        : loader_(loader), graphics_(graphics), policy_(policy) {}
 
     /** @copydoc OpenXRRendererVulkanBinding::SelectRuntime */
     Result<void> OpenXRRendererVulkanBinding::SelectRuntime(const NativeDiscoveryBorrow &owner) {
@@ -36,7 +37,8 @@ namespace Horo::XR::OpenXRInternal {
         auto requirements =
             Render::VulkanHostGraphicsRequirements::Create({}, {},
                                                            Render::VulkanHostApiRange{VulkanVersion(range.minApiVersionSupported),
-                                                                                      VulkanVersion(range.maxApiVersionSupported)});
+                                                                                      VulkanVersion(range.maxApiVersionSupported)},
+                                                           policy_);
         if (requirements.HasError())
             return Result<void>::Failure(requirements.ErrorValue());
         runtime_.emplace(RuntimeSelection{std::move(dispatch).Value(), std::move(requirements).Value()});
@@ -62,6 +64,17 @@ namespace Horo::XR::OpenXRInternal {
         if (auto current = ValidatePreparation(); current.HasError())
             return Outcome::Failure(current.ErrorValue());
         return Outcome::Success(&binding_);
+    }
+
+    /** @copydoc OpenXRRendererVulkanBinding::PreparedGraphicsApi */
+    Result<Render::VulkanApiVersion> OpenXRRendererVulkanBinding::PreparedGraphicsApi() const {
+        using Outcome = Result<Render::VulkanApiVersion>;
+        if (!HasLoader() || !bound_)
+            return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
+        const auto device = ObserveGraphics();
+        if (device.HasError())
+            return Outcome::Failure(device.ErrorValue());
+        return Outcome::Success(device.Value().enabled.api);
     }
 
     /** @copydoc IOpenXRGraphicsBinding::Validate */

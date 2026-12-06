@@ -512,6 +512,17 @@ qualified standalone XR tuple
 PC Link, wireless streaming, or another tethered mode is separate evidence and
 does not qualify the standalone Android path.
 
+The immersive Quest development diagnostic can explicitly admit a shader-free
+Vulkan 1.2 route when the selected OpenXR interval includes 1.2 and excludes
+1.3. The canonical Vulkan renderer retains ownership of the exact OpenXR
+instance, device, graphics queue and acquired stereo images. It requires the
+runtime-selected device to advertise `VK_KHR_dynamic_rendering`,
+`VK_KHR_synchronization2` and `VK_KHR_copy_commands2`, enable the corresponding
+rendering and synchronization features and the core timeline semaphore feature,
+and resolve the enabled KHR commands on that device. The route covers the
+offscreen stereo clear and compositor handoff. Shader programs and desktop
+presentation continue to use their declared Vulkan profiles.
+
 ## Validation
 
 Required coverage includes:

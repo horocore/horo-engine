@@ -1,5 +1,6 @@
 #include "VulkanNativeRuntime.h"
 
+#include "VulkanExecutionDispatch.h"
 #include "VulkanGraphRuntime.h"
 #include "VulkanMultiviewDepthSupport.h"
 #include "VulkanPresentationRuntime.h"
@@ -169,8 +170,13 @@ namespace Horo::Render {
                 const auto admitted = request;
                 if (!enabledGraphics_.host)
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
-                if (!enabledGraphics_.host->Allows(admitted.apiVersion))
+                if (admitted.apiVersion != Detail::VulkanVersionForRoute(admitted.route) ||
+                    !enabledGraphics_.host->Allows(admitted.apiVersion))
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::LoaderVersionUnsupported));
+                if (admitted.route == VulkanExecutionRoute::ShaderFree12Khr &&
+                    (enabledGraphics_.host->Policy() != VulkanHostApiPolicy::AllowShaderFree12 ||
+                     Detail::VulkanContains(admitted.enabledExtensions, VK_KHR_SURFACE_EXTENSION_NAME)))
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidConfig));
                 if (!std::ranges::all_of(enabledGraphics_.host->Instance(), [&admitted](const auto &name) {
                     return std::ranges::find(admitted.enabledExtensions, name) != admitted.enabledExtensions.end();
                 }))
@@ -208,6 +214,7 @@ namespace Horo::Render {
                         return Result<void>::Failure(MakeError(VulkanBackendErrors::PresentationUnsupported));
                     surface_ = created.Value();
                 }
+                enabledGraphics_.route = admitted.route;
                 enabledGraphics_.api = admitted.apiVersion;
                 enabledGraphics_.instanceExtensions = admitted.enabledExtensions;
                 return Result<void>::Success();
@@ -238,7 +245,14 @@ namespace Horo::Render {
                         return Result<VulkanAdapterEnumeration>::Failure(std::move(candidate).ErrorValue());
                     }
                     nativeAdapters_.push_back(
-                        NativeAdapter{.id = candidate.Value().id, .device = device, .shaderDemote = candidate.Value().shaderDemote});
+                        NativeAdapter{.id = candidate.Value().id,
+                                      .device = device,
+                                      .shaderDemote = candidate.Value().shaderDemote,
+                                      .shaderFreeCompatible = candidate.Value().standardApiVariant &&
+                                                              !candidate.Value().portabilitySubset && candidate.Value().driverAllowed &&
+                                                              candidate.Value().hostAllowed &&
+                                                              candidate.Value().requiredFeatures.AreAvailable() &&
+                                                              Detail::HasShaderFreeVulkanExtensions(candidate.Value().deviceExtensions)});
                     enumeration.adapters.push_back(std::move(candidate).Value());
                 }
                 enumeration.revision = Detail::VulkanAdapterRevision(enumeration.adapters);
@@ -290,31 +304,25 @@ namespace Horo::Render {
                 if (selected == nativeAdapters_.end()) {
                     return Result<void>::Failure(MakeError(VulkanBackendErrors::AdapterNotFound));
                 }
+                if (admitted.route != enabledGraphics_.route)
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidConfig));
+                if (admitted.route == VulkanExecutionRoute::ShaderFree12Khr &&
+                    (!selected->shaderFreeCompatible || !Detail::HasShaderFreeVulkanExtensions(admitted.enabledExtensions) ||
+                     !admitted.enabledFeatures.AreAvailable() || admitted.enableSwapchainMaintenance || admitted.enableShaderDemote ||
+                     admitted.enableVertexLayerRouting ||
+                     Detail::VulkanContains(admitted.enabledExtensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)))
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::RequiredFeaturesUnavailable));
                 if (const auto host = ValidateHostDevice(selected->device, admitted, selected->shaderDemote); host.HasError())
                     return host;
                 constexpr float priority{1.0F};
                 std::array<VkDeviceQueueCreateInfo, 3> queueInfos{};
                 const auto queueInfoCount = PrepareDeviceQueues(admitted, priority, queueInfos);
                 const std::vector<const char *> extensionNames = NativeNames(admitted.enabledExtensions);
-                VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT
-                    maintenance{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT,
-                                .swapchainMaintenance1 = admitted.enableSwapchainMaintenance};
-                VkPhysicalDeviceVulkan13Features features13{
-                    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-                    .pNext = admitted.enableSwapchainMaintenance ? &maintenance : nullptr,
-                    .shaderDemoteToHelperInvocation = admitted.enableShaderDemote,
-                    .synchronization2 = admitted.enabledFeatures.synchronization2,
-                    .dynamicRendering = admitted.enabledFeatures.dynamicRendering,
-                };
-                const VkPhysicalDeviceVulkan12Features features12{
-                    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-                    .pNext = &features13,
-                    .timelineSemaphore = admitted.enabledFeatures.timelineSemaphore,
-                    .shaderOutputLayer = admitted.enableVertexLayerRouting,
-                };
+                Detail::VulkanExecutionFeatureChain features{admitted.route, admitted.enabledFeatures, admitted.enableVertexLayerRouting,
+                                                             admitted.enableShaderDemote, admitted.enableSwapchainMaintenance};
                 const VkDeviceCreateInfo createInfo{
                     .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-                    .pNext = &features12,
+                    .pNext = features.Head(),
                     .queueCreateInfoCount = queueInfoCount,
                     .pQueueCreateInfos = queueInfos.data(),
                     .enabledExtensionCount = static_cast<std::uint32_t>(extensionNames.size()),
@@ -393,20 +401,27 @@ namespace Horo::Render {
                 const auto incarnation = AcquireRenderDeviceIncarnation();
                 if (incarnation.HasError())
                     return Result<void>::Failure(incarnation.ErrorValue());
-                if (auto shaders =
-                        resources_.InitializeShaders(properties.properties, request.adapter, dispatch_.getDeviceProcAddr,
-                                                     incarnation.Value(), request.enableVertexLayerRouting, request.enableShaderDemote);
-                    shaders.HasError())
-                    return shaders;
+                const bool shaderFree = request.route == VulkanExecutionRoute::ShaderFree12Khr;
+                if (!shaderFree) {
+                    if (auto shaders =
+                            resources_.InitializeShaders(properties.properties, request.adapter, dispatch_.getDeviceProcAddr,
+                                                         incarnation.Value(), request.enableVertexLayerRouting, request.enableShaderDemote);
+                        shaders.HasError())
+                        return shaders;
+                }
+                const auto resolver = [resolve = dispatch_.getDeviceProcAddr, route = request.route](VkDevice device, const char *name) {
+                    return Detail::ResolveVulkanExecutionCommand(resolve, device, route, name);
+                };
                 if (auto prepared = graph_.Initialize({.device = device_,
                                                        .queues = queues.Value(),
                                                        .frames = request.maxFramesInFlight,
                                                        .timelineDifference = timeline.maxTimelineSemaphoreValueDifference,
                                                        .deviceIncarnation = incarnation.Value(),
                                                        .resources = resources_,
-                                                       .resolver = dispatch_.getDeviceProcAddr,
+                                                       .resolver = resolver,
                                                        .vertexLayerEnabled = request.enableVertexLayerRouting,
-                                                       .properties = &properties.properties});
+                                                       .properties = &properties.properties,
+                                                       .shaderFree = shaderFree});
                     prepared.HasError())
                     return prepared;
                 const bool computeRole = std::ranges::any_of(request.queueAssignments, [](const auto &assignment) {
@@ -527,7 +542,7 @@ namespace Horo::Render {
             }
 
             bool SupportsMaterialCommands() const noexcept override {
-                return true;
+                return enabledGraphics_.route == VulkanExecutionRoute::Core13;
             }
 
             bool SupportsGraphMaterialRaster() const noexcept override {
@@ -535,6 +550,8 @@ namespace Horo::Render {
             }
 
             Result<void> ExecuteMaterialPass(const RenderMaterialExecutionRequest &request) override {
+                if (!SupportsMaterialCommands())
+                    return Result<void>::Failure(MakeError(VulkanBackendErrors::UnsupportedOperation));
                 return graph_.ExecuteMaterialPass(request);
             }
 
@@ -660,6 +677,7 @@ namespace Horo::Render {
                 }
                 instance_ = VK_NULL_HANDLE;
                 enabledGraphics_.instanceExtensions.clear();
+                enabledGraphics_.route = VulkanExecutionRoute::Core13;
                 enabledGraphics_.api = {};
                 ClearInstanceDispatch();
             }
@@ -680,6 +698,7 @@ namespace Horo::Render {
                 RenderAdapterId id;
                 VkPhysicalDevice device{VK_NULL_HANDLE};
                 bool shaderDemote{false};
+                bool shaderFreeCompatible{false};
             };
 
             /** @brief Intersects actual enabled draw/layer dispatch with the selected device's framebuffer layer limit. */
@@ -872,14 +891,16 @@ namespace Horo::Render {
                     return Result<VulkanAdapterCandidate>::Failure(extensions.ErrorValue());
                 const bool hasMaintenance =
                     std::ranges::find(extensions.Value(), VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME) != extensions.Value().end();
-                VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance{
-                    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
-                VkPhysicalDeviceVulkan13Features features13{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
-                                                            .pNext = hasMaintenance ? &maintenance : nullptr};
-                VkPhysicalDeviceVulkan12Features features12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-                                                            .pNext = &features13};
-                VkPhysicalDeviceFeatures2 features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &features12};
-                dispatch_.getPhysicalDeviceFeatures2(device, &features);
+                const auto api = ToApiVersion(properties.properties.apiVersion);
+                const bool shaderFree = enabledGraphics_.route == VulkanExecutionRoute::ShaderFree12Khr;
+                const bool queryFeatures = !shaderFree || (Detail::VulkanSupportsVersion(api, enabledGraphics_.route) &&
+                                                           Detail::HasShaderFreeVulkanExtensions(extensions.Value()));
+                Detail::VulkanExecutionFeatureChain routeFeatures{enabledGraphics_.route, {}, false, false, hasMaintenance};
+                if (queryFeatures) {
+                    VkPhysicalDeviceFeatures2 features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                                                       .pNext = routeFeatures.Head()};
+                    dispatch_.getPhysicalDeviceFeatures2(device, &features);
+                }
 
                 auto queues = EnumerateQueues(device);
                 if (queues.HasError()) {
@@ -899,20 +920,18 @@ namespace Horo::Render {
                     .displayName = properties.properties.deviceName,
                     .kind = ToAdapterKind(properties.properties.deviceType),
                     .dedicatedVideoMemoryBytes = DedicatedVideoMemory(device, properties.properties.deviceType),
-                    .apiVersion = ToApiVersion(properties.properties.apiVersion),
+                    .apiVersion = api,
                     .driverVersion = properties.properties.driverVersion,
-                    .requiredFeatures = {.dynamicRendering = features13.dynamicRendering == VK_TRUE,
-                                         .synchronization2 = features13.synchronization2 == VK_TRUE,
-                                         .timelineSemaphore = features12.timelineSemaphore == VK_TRUE},
+                    .requiredFeatures = routeFeatures.Required(),
                     .deviceExtensions = std::move(extensions).Value(),
                     .queueFamilies = std::move(queues).Value(),
                     .standardApiVariant = VK_API_VERSION_VARIANT(properties.properties.apiVersion) == 0,
                     .portabilitySubset = portabilitySubset,
                     .driverAllowed = driverAllowed.Value(),
                     .hostAllowed = hostAllowed.Value(),
-                    .vertexLayerRouting = features12.shaderOutputLayer == VK_TRUE,
-                    .swapchainMaintenance = hasMaintenance && maintenance.swapchainMaintenance1 == VK_TRUE,
-                    .shaderDemote = features13.shaderDemoteToHelperInvocation == VK_TRUE,
+                    .vertexLayerRouting = !shaderFree && routeFeatures.VertexLayer(),
+                    .swapchainMaintenance = !shaderFree && hasMaintenance && routeFeatures.Maintenance(),
+                    .shaderDemote = !shaderFree && routeFeatures.ShaderDemote(),
                 });
             }
 
@@ -1036,6 +1055,7 @@ namespace Horo::Render {
 
             struct EnabledGraphicsState {
                 std::optional<VulkanHostGraphicsRequirements> host;
+                VulkanExecutionRoute route{VulkanExecutionRoute::Core13};
                 VulkanApiVersion api;
                 std::vector<std::string> instanceExtensions;
                 std::vector<std::string> deviceExtensions;

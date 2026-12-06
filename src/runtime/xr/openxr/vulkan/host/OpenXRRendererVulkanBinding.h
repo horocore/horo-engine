@@ -15,8 +15,13 @@ namespace Horo::XR::OpenXRInternal {
      */
     class OpenXRRendererVulkanBinding final : public IOpenXRGraphicsBinding, public Render::IVulkanLoaderPort {
     public:
-        /** @brief Retains the selected loader and canonical backend attachment point without native allocation. */
-        OpenXRRendererVulkanBinding(OpenXRVulkanLoader loader, Render::Detail::VulkanEditorGraphicsBridge &graphics) noexcept;
+        /** @brief Retains the selected loader and canonical backend attachment point without native allocation.
+         * @param loader Exact native loader entry points.
+         * @param graphics Canonical backend attachment point, retained until renderer shutdown.
+         * @param policy Host-selected API policy. Only the shader-free qualification composition opts into Vulkan 1.2.
+         */
+        OpenXRRendererVulkanBinding(OpenXRVulkanLoader loader, Render::Detail::VulkanEditorGraphicsBridge &graphics,
+                                    Render::VulkanHostApiPolicy policy = Render::VulkanHostApiPolicy::Core13) noexcept;
 
         /** @brief Captures the live discovery system and its verified immutable Vulkan API interval before backend initialization. */
         [[nodiscard]] Result<void> SelectRuntime(const NativeDiscoveryBorrow &owner);
@@ -25,6 +30,10 @@ namespace Horo::XR::OpenXRInternal {
          * @return Renderer-generation-fenced binding valid only through the session's explicit retirement.
          */
         [[nodiscard]] Result<const XrGraphicsBindingVulkan2KHR *> BorrowPreparedBinding() const;
+        /** @brief Reads the application's Vulkan API on the exact prepared renderer device.
+         * @return Verified API version, or a stale error after the matching session or device has retired.
+         */
+        [[nodiscard]] Result<Render::VulkanApiVersion> PreparedGraphicsApi() const;
 
         [[nodiscard]] const char *RequiredExtension() const noexcept override;
         [[nodiscard]] Result<void> ValidatePreparation() const override;
@@ -66,6 +75,7 @@ namespace Horo::XR::OpenXRInternal {
 
         const OpenXRVulkanLoader loader_;
         Render::Detail::VulkanEditorGraphicsBridge &graphics_;
+        const Render::VulkanHostApiPolicy policy_;
         const std::thread::id lane_{std::this_thread::get_id()};
         std::optional<RuntimeSelection> runtime_;
         VkInstance vulkanInstance_{};

@@ -34,18 +34,21 @@ namespace Horo::Render {
     /** @copydoc VulkanHostGraphicsRequirements::Create */
     Result<VulkanHostGraphicsRequirements> VulkanHostGraphicsRequirements::Create(const std::span<const std::string> instance,
                                                                                   const std::span<const std::string> device,
-                                                                                  const std::optional<VulkanHostApiRange> api) {
+                                                                                  const std::optional<VulkanHostApiRange> api,
+                                                                                  const VulkanHostApiPolicy policy) {
         if (!ValidNames(instance) || !ValidNames(device) ||
+            (policy != VulkanHostApiPolicy::Core13 && (policy != VulkanHostApiPolicy::AllowShaderFree12 || !api)) ||
             (api && (!ValidVersion(api->minimum) || !ValidVersion(api->maximum) || api->minimum > api->maximum)))
             return Result<VulkanHostGraphicsRequirements>::Failure(MakeError(VulkanBackendErrors::InvalidConfig));
         return Result<VulkanHostGraphicsRequirements>::Success(
-            VulkanHostGraphicsRequirements{{instance.begin(), instance.end()}, {device.begin(), device.end()}, api});
+            VulkanHostGraphicsRequirements{{instance.begin(), instance.end()}, {device.begin(), device.end()}, api, policy});
     }
 
     /** @copydoc VulkanHostGraphicsRequirements::VulkanHostGraphicsRequirements */
     VulkanHostGraphicsRequirements::VulkanHostGraphicsRequirements(std::vector<std::string> instance, std::vector<std::string> device,
-                                                                   const std::optional<VulkanHostApiRange> api)
-        : instance_(std::move(instance)), device_(std::move(device)), api_(api) {}
+                                                                   const std::optional<VulkanHostApiRange> api,
+                                                                   const VulkanHostApiPolicy policy)
+        : instance_(std::move(instance)), device_(std::move(device)), api_(api), policy_(policy) {}
 
     /** @copydoc VulkanHostGraphicsRequirements::Instance */
     std::span<const std::string> VulkanHostGraphicsRequirements::Instance() const noexcept {
@@ -60,6 +63,11 @@ namespace Horo::Render {
     /** @copydoc VulkanHostGraphicsRequirements::Allows */
     bool VulkanHostGraphicsRequirements::Allows(const VulkanApiVersion api) const noexcept {
         return ValidVersion(api) && (!api_ || (api >= api_->minimum && api <= api_->maximum));
+    }
+
+    /** @copydoc VulkanHostGraphicsRequirements::Policy */
+    VulkanHostApiPolicy VulkanHostGraphicsRequirements::Policy() const noexcept {
+        return policy_;
     }
 
     /** @copydoc IVulkanLoaderPort::RequiredGraphicsRequirements */
@@ -78,11 +86,29 @@ namespace Horo::Render {
     }
 
     namespace Detail {
+        /** @copydoc SelectVulkanExecutionRoute */
+        Result<VulkanExecutionRoute> SelectVulkanExecutionRoute(const VulkanLoaderCapabilities &loader,
+                                                                const VulkanHostGraphicsRequirements &host,
+                                                                const bool requirePresentation) {
+            using Outcome = Result<VulkanExecutionRoute>;
+            if (loader.hasInstanceVersionQuery && loader.standardApiVariant) {
+                if (VulkanSupportsVersion(loader.apiVersion) && host.Allows(RequiredVulkanApiVersion))
+                    return Outcome::Success(VulkanExecutionRoute::Core13);
+                if (!requirePresentation && host.Policy() == VulkanHostApiPolicy::AllowShaderFree12 &&
+                    VulkanSupportsVersion(loader.apiVersion, VulkanExecutionRoute::ShaderFree12Khr) &&
+                    host.Allows(ShaderFreeVulkanApiVersion))
+                    return Outcome::Success(VulkanExecutionRoute::ShaderFree12Khr);
+            }
+            return Outcome::Failure(MakeError(VulkanBackendErrors::LoaderVersionUnsupported,
+                                              "Loader and host API requirements do not admit an available Vulkan route."));
+        }
+
         /** @copydoc ResolveHostInstanceExtensions */
         Result<std::vector<std::string>> ResolveHostInstanceExtensions(std::vector<std::string> required,
                                                                        const VulkanLoaderCapabilities &loader,
-                                                                       const VulkanHostGraphicsRequirements &host) {
-            if (!host.Allows(RequiredVulkanApiVersion))
+                                                                       const VulkanHostGraphicsRequirements &host,
+                                                                       VulkanExecutionRoute route) {
+            if (!host.Allows(VulkanVersionForRoute(route)))
                 return Result<std::vector<std::string>>::Failure(MakeError(VulkanBackendErrors::LoaderVersionUnsupported));
             required.insert(required.end(), host.Instance().begin(), host.Instance().end());
             std::ranges::sort(required);

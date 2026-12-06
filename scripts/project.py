@@ -1610,7 +1610,7 @@ OPENXR_SESSION_LINE = re.compile(
     r"(?: vulkan13=([a-z-]{1,32})(?: runtimeVulkanMin=([0-9.]{5,22}) runtimeVulkanMax=([0-9.]{5,22}))?)?")
 OPENXR_RENDERER_SESSION_LINE = re.compile(
     r"host-openxr-renderer-session abi=(arm64-v8a|x86_64) (?:outcome=passed "
-    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})|"
+    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})(?: vulkanApiVersion=(1\.[23]\.0))?|"
     r"outcome=failed code=((?:xr|render)\.[a-z][a-z._]{0,59}))")
 OPENXR_PROJECTION_TARGET_FORMATS = frozenset({"rgba8-srgb", "bgra8-srgb", "rgba8-unorm", "bgra8-unorm"})
 OPENXR_PROJECTION_TARGET_LINE = re.compile(
@@ -1761,11 +1761,14 @@ def openxr_renderer_session_log_evidence(message: str, priority: str) -> dict:
     match = OPENXR_RENDERER_SESSION_LINE.fullmatch(message)
     if match is None:
         raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid")
-    abi, spaces, formats, failure = match.groups()
+    abi, spaces, formats, api, failure = match.groups()
     if failure is not None and priority == "E":
         return {"abi": abi, "outcome": "failed", "error": failure}
     if spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
-        return {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
+        record = {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
+        if api is not None:
+            record["vulkanApiVersion"] = api
+        return record
     raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid")
 
 
@@ -2674,6 +2677,8 @@ def android_deploy_main(argv=None) -> int:
                     if session["outcome"] != "passed":
                         runtime_candidate["status"] = "renderer_session_probe_failed"
                         raise AndroidDeployError("openxr_renderer_session_probe_failed")
+                    if session.get("vulkanApiVersion") == "1.2.0" and not projection_profile:
+                        raise AndroidDeployError("openxr_renderer_session_api_not_admitted")
                 if projection_outcome:
                     target = observed["openxrProjectionTarget"]
                     if target["abi"] != abi:

@@ -74,7 +74,7 @@ namespace Horo::AndroidQualification {
 
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
         /** @brief Emits only redacted census or typed failure for the renderer-owned process observation. */
-        void ReportRendererSession(const Result<OpenXRSessionObservation> &observed) noexcept {
+        void ReportRendererSession(const Result<OpenXRRendererSessionObservation> &observed) noexcept {
             if (observed.HasError()) {
                 __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification",
                                     "host-openxr-renderer-session abi=%s outcome=failed code=%s", OpenXRLoaderAbi,
@@ -83,8 +83,10 @@ namespace Horo::AndroidQualification {
             }
             const auto &session = observed.Value();
             __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
-                                "host-openxr-renderer-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u",
-                                OpenXRLoaderAbi, session.referenceSpaces, session.swapchainFormats);
+                                "host-openxr-renderer-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u "
+                                "vulkanApiVersion=%u.%u.%u",
+                                OpenXRLoaderAbi, session.census.referenceSpaces, session.census.swapchainFormats, session.api.major,
+                                session.api.minor, session.api.patch);
         }
 
         /** @brief Redacts projection target facts to the cold qualification format vocabulary. */
@@ -217,7 +219,7 @@ namespace Horo::AndroidQualification {
             ReportSession(session_->Run());
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
             if (const auto retired = session_->Retire(); retired.HasError()) {
-                ReportRendererSession(Result<OpenXRSessionObservation>::Failure(retired.ErrorValue()));
+                ReportRendererSession(Result<OpenXRRendererSessionObservation>::Failure(retired.ErrorValue()));
                 return;
             }
             session_.reset();

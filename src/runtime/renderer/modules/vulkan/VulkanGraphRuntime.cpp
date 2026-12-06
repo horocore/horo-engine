@@ -106,7 +106,8 @@ namespace Horo::Render::Detail {
         dispatch.copyImageToBuffer =
             std::bit_cast<PFN_vkCmdCopyImageToBuffer2>(request.resolver(request.device, "vkCmdCopyImageToBuffer2"));
         native = dispatch;
-        LoadMaterialDispatch(request.device, request.resolver);
+        if (!request.shaderFree)
+            LoadMaterialDispatch(request.device, request.resolver);
         return Result<void>::Success();
     }
 
@@ -115,6 +116,8 @@ namespace Horo::Render::Detail {
                                                          request.timelineDifference, request.deviceIncarnation, request.resolver);
             initialized.HasError())
             return initialized;
+        if (request.shaderFree)
+            return Result<void>::Success();
         for (auto &recorder : multiview)
             recorder.Initialize(request.device, request.deviceIncarnation, request.vertexLayerEnabled, request.resolver);
         if (request.properties) {
@@ -144,6 +147,7 @@ namespace Horo::Render::Detail {
             return commands;
         impl_->resources = &request.resources;
         impl_->deviceIncarnation = request.deviceIncarnation;
+        impl_->shaderFree = request.shaderFree;
         impl_->owner = std::this_thread::get_id();
         impl_->lifecycle.closing = false;
         impl_->lifecycle.failedSubmission = false;
@@ -375,6 +379,13 @@ namespace Horo::Render::Detail {
                                                                 const RenderTimelinePoint timedSignal) {
         if (auto valid = ValidateGraphAdmission(request); valid.HasError())
             return valid;
+        if (shaderFree && !std::ranges::all_of(request.workloads, [](const RenderGraphPassWorkload &entry) {
+            const auto &work = entry.workload;
+            return std::holds_alternative<std::monostate>(work) || std::holds_alternative<RenderGraphColorAttachment>(work) ||
+                   std::holds_alternative<RenderGraphDepthAttachment>(work) || std::holds_alternative<RenderGraphBufferCopy>(work) ||
+                   std::holds_alternative<RenderGraphTextureUpload>(work) || std::holds_alternative<RenderGraphColorReadback>(work);
+        }))
+            return Result<void>::Failure(Unsupported("This Vulkan route admits only shader-free attachment and copy workloads."));
         auto *free = lifecycle.pins;
         if (!free || free->references || free->lease)
             return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidCommandState));

@@ -1,10 +1,12 @@
 #include "../../../support/renderer/RenderBackendDrainTestSupport.h"
 #include "VulkanBackendTestSupport.h"
 #include "runtime/renderer/modules/vulkan/VulkanBackendInternal.h"
+#include "runtime/renderer/modules/vulkan/VulkanExecutionDispatch.h"
 #include "runtime/renderer/modules/vulkan/VulkanRenderBackendErrors.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo;
@@ -99,6 +101,98 @@ namespace {
         CHECK(state.deviceRequest.enabledExtensions ==
               std::vector<std::string>{"VK_KHR_swapchain", VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME, device.front()});
         Horo::Render::Test::RequireDrainedOwner(*backend);
+    }
+
+    TEST_CASE("Headless Vulkan compatibility admits only its complete explicit Vulkan 1.2 route", "[vulkan][host][shader-free]") {
+        using enum VulkanExecutionRoute;
+        auto state = DefaultState();
+        const auto host = VulkanHostGraphicsRequirements::Create({}, {}, VulkanHostApiRange{{1, 0, 0}, {1, 2, 0}},
+                                                                 VulkanHostApiPolicy::AllowShaderFree12);
+        REQUIRE(host.HasValue());
+        for (auto &candidate : state.enumeration.adapters) {
+            candidate.apiVersion = {1, 3, 295};
+            candidate.deviceExtensions.assign(Detail::ShaderFreeVulkanExtensions.begin(), Detail::ShaderFreeVulkanExtensions.end());
+            candidate.vertexLayerRouting = true;
+            candidate.shaderDemote = true;
+        }
+        bool presentation = false;
+        bool allowed = false;
+        SECTION("A 1.3 physical device is queried and created against its explicit 1.2 host route") {
+            allowed = true;
+        }
+        SECTION("A 1.2 loader and 1.2 Vulkan physical device also meet the exact minimum") {
+            state.loader.apiVersion = {1, 2, 0};
+            for (auto &candidate : state.enumeration.adapters)
+                candidate.apiVersion = {1, 2, 0};
+            allowed = true;
+        }
+        SECTION("An older loader cannot be used") {
+            state.loader.apiVersion = {1, 1, 999};
+        }
+        SECTION("A missing loader version entry cannot be used") {
+            state.loader.hasInstanceVersionQuery = false;
+        }
+        SECTION("An older physical device cannot supply the Vulkan 1.2 core timeline route") {
+            for (auto &candidate : state.enumeration.adapters)
+                candidate.apiVersion = {1, 1, 999};
+        }
+        SECTION("The compositor route cannot be substituted for a window surface") {
+            presentation = true;
+        }
+        SECTION("All promoted extension names are mandatory even on a 1.3 physical device") {
+            const auto removed = GENERATE(0, 1, 2);
+            for (auto &candidate : state.enumeration.adapters)
+                candidate.deviceExtensions.erase(candidate.deviceExtensions.begin() + removed);
+        }
+        SECTION("All individually queried features are mandatory") {
+            const auto bit = GENERATE(&VulkanRequiredFeatures::dynamicRendering, &VulkanRequiredFeatures::synchronization2,
+                                      &VulkanRequiredFeatures::timelineSemaphore);
+            for (auto &candidate : state.enumeration.adapters)
+                candidate.requiredFeatures.*bit = false;
+        }
+        HostRuntime port{state, host.Value()};
+        auto backend = CreateBackend(port);
+        const auto initialized = backend->Initialize({.requirePresentation = presentation});
+        REQUIRE(initialized.HasValue() == allowed);
+        if (allowed) {
+            CHECK(state.instanceRequest.apiVersion == VulkanApiVersion{1, 2, 0});
+            CHECK(state.instanceRequest.route == ShaderFree12Khr);
+            CHECK(state.deviceRequest.route == ShaderFree12Khr);
+            CHECK(state.deviceRequest.enabledFeatures.AreAvailable());
+            CHECK(state.deviceRequest.enabledExtensions ==
+                  std::vector<std::string>{Detail::ShaderFreeVulkanExtensions.begin(), Detail::ShaderFreeVulkanExtensions.end()});
+            CHECK_FALSE(state.deviceRequest.enableVertexLayerRouting);
+            CHECK_FALSE(state.deviceRequest.enableShaderDemote);
+            auto *resources = dynamic_cast<IRenderResourceBackend *>(backend.get());
+            REQUIRE(resources != nullptr);
+            const auto shader = resources->QueryPipelineDeviceIdentity();
+            REQUIRE(shader.HasError());
+            CHECK(shader.ErrorValue().code.Value() == VulkanBackendErrors::UnsupportedOperation.code.Value());
+        } else {
+            CHECK(state.createDeviceCount == 0);
+            if (presentation || !state.loader.hasInstanceVersionQuery || state.loader.apiVersion < VulkanApiVersion{1, 2, 0})
+                CHECK(state.createInstanceCount == 0);
+        }
+        Horo::Render::Test::RequireDrainedOwner(*backend);
+    }
+
+    TEST_CASE("A shader-free Vulkan feature chain never enables core 1.3 or shader features", "[vulkan][host][shader-free]") {
+        using namespace Horo::Render::Detail;
+        VulkanExecutionFeatureChain features{VulkanExecutionRoute::ShaderFree12Khr, {true, true, true}, true, true, true};
+        auto *core = static_cast<VkPhysicalDeviceVulkan12Features *>(features.Head());
+        REQUIRE(core->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+        CHECK(core->timelineSemaphore == VK_TRUE);
+        CHECK(core->shaderOutputLayer == VK_FALSE);
+        auto *rendering = static_cast<VkPhysicalDeviceDynamicRenderingFeaturesKHR *>(core->pNext);
+        REQUIRE(rendering->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR);
+        CHECK(rendering->dynamicRendering == VK_TRUE);
+        auto *sync = static_cast<VkPhysicalDeviceSynchronization2FeaturesKHR *>(rendering->pNext);
+        REQUIRE(sync->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR);
+        CHECK(sync->synchronization2 == VK_TRUE);
+        CHECK(sync->pNext == nullptr);
+        CHECK(features.Required().AreAvailable());
+        CHECK_FALSE(features.ShaderDemote());
+        CHECK_FALSE(features.Maintenance());
     }
 
     TEST_CASE("Vulkan host device mismatch is independent of admitted driver policy", "[vulkan][host]") {

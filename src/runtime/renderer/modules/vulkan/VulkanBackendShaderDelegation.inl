@@ -4,6 +4,8 @@ Result<void> ShaderPreparationAccess() const {
         return Result<void>::Failure(MakeError(VulkanBackendErrors::NotInitialized));
     if (ownerThread_ != std::this_thread::get_id())
         return Result<void>::Failure(MakeError(VulkanBackendErrors::WrongThread));
+    if (!AllowsShaderExecution())
+        return Result<void>::Failure(MakeError(VulkanBackendErrors::UnsupportedOperation));
     if (activeFrame_.IsValid())
         return Result<void>::Failure(MakeError(VulkanBackendErrors::InvalidCommandState));
     return Result<void>::Success();

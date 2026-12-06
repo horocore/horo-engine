@@ -13,6 +13,11 @@ namespace Horo::AndroidQualification {
 
     namespace {
         constexpr Render::RenderQueueId GraphicsQueue{1};
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        constexpr auto ApiPolicy = Render::VulkanHostApiPolicy::AllowShaderFree12;
+#else
+        constexpr auto ApiPolicy = Render::VulkanHostApiPolicy::Core13;
+#endif
     }
 
     /** @brief Keeps the native swapchain and its borrowed images on the frontend's configured graphics queue. */
@@ -25,7 +30,7 @@ namespace Horo::AndroidQualification {
     OpenXRRendererSessionProbe::OpenXRRendererSessionProbe(std::shared_ptr<const Platform::DynamicLibrary> loader,
                                                            NativeOpenXRAndroidApplication application, const Sha256Digest &digest)
         : selection_(MakeOpenXRQualificationSelection(digest)),
-          binding_({&vkGetInstanceProcAddr, &vkDestroyInstance, &vkDestroyDevice}, graphics_),
+          binding_({&vkGetInstanceProcAddr, &vkDestroyInstance, &vkDestroyDevice}, graphics_, ApiPolicy),
           native_(std::move(loader), binding_, *this, std::move(application)) {}
 
     /** @copydoc OpenXRRendererSessionProbe::Run */
@@ -35,12 +40,12 @@ namespace Horo::AndroidQualification {
         try {
             observation_.emplace(Probe(raw));
         } catch (...) {
-            observation_.emplace(Result<OpenXRSessionObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
+            observation_.emplace(Result<OpenXRRendererSessionObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
         }
     }
 
     /** @copydoc OpenXRRendererSessionProbe::CompletedObservation */
-    const Result<OpenXRSessionObservation> *OpenXRRendererSessionProbe::CompletedObservation() const noexcept {
+    const Result<OpenXRRendererSessionObservation> *OpenXRRendererSessionProbe::CompletedObservation() const noexcept {
         return retired_ && observation_ ? &*observation_ : nullptr;
     }
 
@@ -113,8 +118,8 @@ namespace Horo::AndroidQualification {
     }
 
     /** @copydoc OpenXRRendererSessionProbe::Probe */
-    Result<OpenXRSessionObservation> OpenXRRendererSessionProbe::Probe([[maybe_unused]] const Input::RawInputSnapshot &raw) {
-        using Outcome = Result<OpenXRSessionObservation>;
+    Result<OpenXRRendererSessionObservation> OpenXRRendererSessionProbe::Probe([[maybe_unused]] const Input::RawInputSnapshot &raw) {
+        using Outcome = Result<OpenXRRendererSessionObservation>;
         const auto prepared = PrepareRendererSession();
         if (prepared.HasError())
             return Outcome::Failure(prepared.ErrorValue());
@@ -123,6 +128,9 @@ namespace Horo::AndroidQualification {
         retireSession_ = true;
         if (const auto session = native_.PrepareSession(preparation, NativeSessionPreparationScope::Session); session.HasError())
             return Outcome::Failure(session.ErrorValue());
+        const auto api = binding_.PreparedGraphicsApi();
+        if (api.HasError())
+            return Outcome::Failure(api.ErrorValue());
         const auto census = native_.DiscoverSession(preparation);
         if (census.HasError())
             return Outcome::Failure(census.ErrorValue());
@@ -139,7 +147,7 @@ namespace Horo::AndroidQualification {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
         PrepareInput(preparation, facts, resolver, raw);
 #endif
-        return Outcome::Success({facts.spaceCount, facts.formatCount});
+        return Outcome::Success({{facts.spaceCount, facts.formatCount}, api.Value()});
     }
 
     /** @copydoc OpenXRRendererSessionProbe::PrepareRendererSession */

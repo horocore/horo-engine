@@ -289,7 +289,8 @@ artifact and `android-deploy --runtime openxr --require-openxr-renderer-session`
 to check the session created on the canonical Vulkan renderer's device. The
 corresponding assembly option is `--openxr-renderer-session-probe`. The process
 reports its separate `openxrRendererSession` census after retiring the session
-and renderer. Pass `--require-openxr-projection-target` to require its separate
+and renderer. Current receipts also identify the renderer's application API in
+`vulkanApiVersion`. Pass `--require-openxr-projection-target` to require its separate
 `openxrProjectionTarget` result for the retired stereo swapchain and image views.
 The result records extent, format, view count, and image count. Physical
 projection still requires submitted headset frames.
@@ -316,7 +317,11 @@ The Activity waits for session readiness and uses the runtime's monotonic clock
 conversion and predicted Local views. It clears an acquired image on the Vulkan
 renderer, retires the GPU work, releases the image and submits two views in one
 projection layer. The `openxrFrame` receipt records the selected ABI, two views
-and one accepted frame after teardown. Physical qualification still records
+and one accepted frame after teardown. An OpenXR interval capped at Vulkan 1.2
+can admit the dedicated shader-free clear route when the selected device exposes
+the required KHR extensions and feature bits. Its renderer receipt records
+`1.2.0`; the independent cold `vulkan13` observation can still report
+`runtime-api-unsupported`. Physical qualification still records
 headset display behavior, performance and controller interaction.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
