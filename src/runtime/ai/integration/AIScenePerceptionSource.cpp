@@ -346,7 +346,7 @@ namespace Horo::AI {
             (previous && (std::ranges::any_of(previous->listeners_, retires) || std::ranges::any_of(previous->sources_, retires)));
         if (!changes)
             return Publication::Success(std::nullopt);
-        if (!previous || previous->Scene() != scene.RuntimeId())
+        if (!previous || input.spatial.CurrentFor(scene) != previous)
             return Publication::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (previous->Revision() == std::numeric_limits<std::uint64_t>::max())
             return Publication::Failure(MakeError(AIErrors::PerceptionSpatialLimitExceeded));

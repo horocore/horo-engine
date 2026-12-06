@@ -2256,6 +2256,7 @@ namespace Horo::Application::PrefabAtomicTest {
             AI::PerceptionSpatialBroadphase spatial;
             std::size_t captures{};
             bool supplied = true;
+            bool foreignPredecessor = false;
             Fault fault = Fault::None;
             const ErrorCodeDescriptor *failure = nullptr;
             AI::AiScenePerceptionGroupInput group{spatial,
@@ -2286,6 +2287,9 @@ namespace Horo::Application::PrefabAtomicTest {
                 fault = Fault::GameplayDescriptor;
                 failure = &Gameplay::GameplayErrors::BehaviorNotRegistered;
             }
+            SECTION("foreign spatial predecessor with the same Scene ID cannot be adopted") {
+                foreignPredecessor = true;
+            }
             Fixture fixture{true, fault, {.requirePerceptionEndpoints = true}, PerceptionEndpoints(), group};
             const auto baseline = *fixture.scenes.ActiveScene();
             const auto positions = PerceptionPositions(baseline);
@@ -2293,6 +2297,48 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto initial = fixture.ai.PublishPerceptionAtSafePoint(baseline, 1, positions.Value(), spatial);
             REQUIRE(initial.HasValue());
             REQUIRE(initial.Value()->SourceCount() == 1);
+            if (foreignPredecessor) {
+                Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+                builder.Add({.object = {1}});
+                const auto definition = std::move(builder).Build();
+                REQUIRE(definition.HasValue());
+                const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), baseline.RuntimeId());
+                REQUIRE(foreign.HasValue());
+                const auto foreignView = foreign.Value()->View();
+                REQUIRE_FALSE(baseline.SameIncarnation(foreignView));
+                REQUIRE(foreignView.Find({1}) == baseline.Find({1}));
+                const auto foreignPublication = spatial.Publish(foreignView, 2, {}, {});
+                REQUIRE(foreignPublication.HasValue());
+                fixture.Tick(1);
+                const auto spawn = fixture.SpawnOperation();
+                fixture.AwaitState(spawn, Prefab::PrefabSpawnState::Failed);
+                REQUIRE(spawn.Failure());
+                CHECK(spawn.Failure()->code.Value() == AI::AIErrors::PerceptionSpatialStale.code.Value());
+                const auto operationsError = fixture.scenes.TakeOperationError();
+                REQUIRE(operationsError);
+                CHECK(operationsError->code.Value() == AI::AIErrors::PerceptionSpatialStale.code.Value());
+                CHECK(baseline.IsCurrent());
+                CHECK(spatial.CurrentFor(foreignView) == foreignPublication.Value());
+                CHECK(foreignPublication.Value()->ReadAuthorization()->IsCurrent());
+                CHECK(foreignPublication.Value()->ReadPolicyAuthorization()->IsCurrent());
+                CHECK(captures == 0);
+                RequireAllOwners(fixture, 1, 0);
+
+                const auto restored = fixture.ai.PublishPerceptionAtSafePoint(baseline, 3, positions.Value(), spatial);
+                REQUIRE(restored.HasValue());
+                CHECK_FALSE(foreignPublication.Value()->ReadAuthorization()->IsCurrent());
+                fixture.RestartGameplay();
+                fixture.Tick(2);
+                fixture.Reach(3);
+                RequireAllOwners(fixture, 3, 1);
+                CHECK(captures == 1);
+                const auto published = spatial.CurrentFor(*fixture.scenes.ActiveScene());
+                REQUIRE(published);
+                CHECK(published->SourceCount() == 3);
+                CHECK(published->ListenerCount() == 3);
+                CHECK(published->Revision() == 4);
+                return;
+            }
             fixture.Tick(1);
             if (failure) {
                 const auto rejected = fixture.AwaitRejection();
