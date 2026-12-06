@@ -183,9 +183,17 @@ ctest --test-dir build --output-on-failure --no-tests=error -R '^(HoroGameplayAi
 ```
 
 All 16 selected CTest entries passed on a Windows build with native Physics,
-native Navigation, and Editor GUI support. The signed two-process authority
-proof requires a POSIX host with native Physics and GameNetworkingSockets.
-Manual visual and interaction checks and equivalent macOS runs remain separate.
+native Navigation, and Editor GUI support. On Linux x64 Debug with native
+Physics and GameNetworkingSockets, the signed two-process ProductHost fixture
+passed. The server executed the cooked AI plan and the connected client used
+replicated presentation. Manual visual and interaction checks and equivalent
+macOS runs remain separate.
+
+```sh
+cmake --preset ci-network-gns -DHORO_BUILD_PHYSICS_NATIVE=ON
+cmake --build build/ci-network-gns --target HoroNetworkModeHostIntegrationTests
+ctest --test-dir build/ci-network-gns --output-on-failure --no-tests=error -R 'Two signed native ProductHost processes execute cooked AI'
+```
 
 ## Offline evaluation manifests
 
