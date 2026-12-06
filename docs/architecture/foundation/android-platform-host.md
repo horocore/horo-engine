@@ -48,11 +48,16 @@ renderers after a native surface has already been bound to another backend.
 
 The Android Vulkan qualification library uses the same portable render API,
 graph values, shader contracts and backend registry as the desktop targets.
-Android composes its own native window and Vulkan implementation. The OpenXR
-diagnostic profile uses the platform error and dynamic library targets without
-pulling in the renderer or the desktop platform umbrella. Packaging applies
-reproducible source and debug path mappings to the source-built libraries in
-the qualification library's link graph.
+Android composes its own native window and Vulkan implementation. The cold
+OpenXR diagnostic uses the platform error and dynamic library targets. The
+immersive Quest diagnostic privately composes the renderer selected by OpenXR
+and the portable runtime scheduler. The scheduler's input cutoff admits
+controller samples from the current focused Activity and XR session. The
+compositor receives a stereo clear from the same renderer's adopted swapchain
+images. Packaging applies reproducible source and debug path mappings to the
+source-built libraries in each qualification profile. The
+[XR release guide](../../guides/xr-release-qualification.md) defines the
+product and physical evidence required to qualify a shipping tuple.
 
 For an XR-enabled product, packaging records one verified OpenXR backend and loader
 artifact per shipped ABI. The application passes Android application/activity
