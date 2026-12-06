@@ -41,19 +41,25 @@ namespace Horo::Editor {
                                         const DurableFileSystem &files, std::vector<Proposals::SourcePathObservation> &observations,
                                         const CancellationToken &stop);
 
-    /** @brief Rechecks the saved bases of proposed renames on an I/O worker.
+    /** @brief Restricts saved-base observation when restoring structural review checkpoints. */
+    enum class EditorPatchSourceScope : std::uint8_t {
+        All,
+        Renames
+    };
+
+    /** @brief Rechecks the saved bases of proposed source operands on an I/O worker.
      * @param cards File cards in canonical proposal order. @param root Active project root.
      * @param files Host read authority. @param plan Matching detached plan, updated with per-file conflicts on mismatches.
-     * @param stop Cooperative cancellation.
+     * @param stop Cooperative cancellation. @param scope Source operations to observe.
      * @return Success when observation completed, or the cancellation error.
      */
-    [[nodiscard]] Result<void> ObserveEditorPatchRenameSources(std::span<const EditorPatchFileCard> cards,
-                                                               const std::filesystem::path &root, const DurableFileSystem &files,
-                                                               Proposals::WorkspaceEditPlan &plan, const CancellationToken &stop);
+    [[nodiscard]] Result<void> ObserveEditorPatchSourceBases(std::span<const EditorPatchFileCard> cards, const std::filesystem::path &root,
+                                                             const DurableFileSystem &files, Proposals::WorkspaceEditPlan &plan,
+                                                             const CancellationToken &stop, EditorPatchSourceScope scope);
 
-    /** @brief Exact destinations explicitly selected for the current reply's read-only review. */
-    struct EditorPatchDestinations final {
-        std::span<const SourceDocumentId> paths;
+    /** @brief Read-only filesystem authority and any exact destinations selected for the current reply. */
+    struct EditorPatchReviewFiles final {
+        std::span<const SourceDocumentId> destinations;
         const std::filesystem::path &root;
         const DurableFileSystem &files;
         CancellationToken stop;
@@ -80,14 +86,14 @@ namespace Horo::Editor {
     /** @brief Reports whether a complete reply begins with a supported patch format. */
     [[nodiscard]] bool IsEditorLocalPatchReply(std::string_view answer);
 
-    /** @brief Prepares a complete supported reply using the exact offered sources and optional read-only destinations.
+    /** @brief Prepares a complete supported reply using the exact offered sources and optional filesystem evidence.
      * @param answer Complete model reply. @param source Exact sources originally offered to the turn.
      * @param project Current project identity. @param generation Current project attachment generation.
-     * @param destinations Optional bounded list of exact destinations selected by the user. When supplied this runs on the I/O worker.
+     * @param files Optional read-only filesystem authority and bounded destination list. When supplied this runs on the I/O worker.
      * @return Detached review or a typed admission failure. No source is opened, created, or changed.
      */
     [[nodiscard]] Result<EditorLocalAgentPatchReview> PrepareEditorLocalPatchReview(std::string_view answer,
                                                                                     const EditorLocalAgentPatchSource &source,
                                                                                     std::string_view project, std::uint64_t generation,
-                                                                                    const EditorPatchDestinations *destinations = nullptr);
+                                                                                    const EditorPatchReviewFiles *files = nullptr);
 }  // namespace Horo::Editor

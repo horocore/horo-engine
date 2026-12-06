@@ -2302,13 +2302,22 @@ namespace Horo::Editor {
             void CapturePatchReview() {
                 if (!patchSource_.turn || !requestSourceReview_ || !IsEditorLocalPatchReply(response_))
                     return;
-                auto review = PrepareEditorLocalPatchReview(response_, patchSource_, contextProject_, contextGeneration_);
+                if (!buildRoot_.empty()) {
+                    StartPatchReview({});
+                    return;
+                }
+                PresentPatchReviewResult(PrepareEditorLocalPatchReview(response_, patchSource_, contextProject_, contextGeneration_));
+            }
+
+            /** @brief Publishes the exact plan or its typed admission status. */
+            void PresentPatchReviewResult(Result<EditorLocalAgentPatchReview> &&review) {
                 if (review.HasError()) {
                     status_ = review.ErrorValue().code.Value() == Proposals::Errors::StaleBase.code.Value() ? "source_patch_stale"
                                                                                                             : "source_patch_invalid";
                     return;
                 }
                 PresentPatchReview(std::move(review).Value());
+                status_ = nullptr;
             }
 
             /** @brief Presents a new review with a fresh apply identity, including when reopening the same proposal. */
@@ -2342,15 +2351,20 @@ namespace Horo::Editor {
             void ReviewPatchDestinations() {
                 if (!AddPatchDestination() || patchDestinations_.empty())
                     return;
+                StartPatchReview(patchDestinations_);
+            }
+
+            /** @brief Plans the current reply and observes only its admitted file operands off the editor lane. */
+            void StartPatchReview(std::vector<SourceDocumentId> paths) {
                 const auto started = patchCheckpoint_.Start(PatchWorker::Operation{
-                    [root = buildRoot_, project = contextProject_, generation = contextGeneration_, paths = patchDestinations_,
+                    [root = buildRoot_, project = contextProject_, generation = contextGeneration_, paths = std::move(paths),
                      files = &files_, offered = patchSource_, reply = response_](const std::stop_token stop) -> PatchWorker::Reply {
                     const CancellationSource cancellation;
                     const std::stop_callback cancel{stop, [&] {
                         cancellation.RequestCancellation();
                     }};
-                    const EditorPatchDestinations destinations{paths, root, *files, cancellation.Token()};
-                    return PatchPreview{offered.turn, PrepareEditorLocalPatchReview(reply, offered, project, generation, &destinations)};
+                    const EditorPatchReviewFiles reviewFiles{paths, root, *files, cancellation.Token()};
+                    return PatchPreview{offered.turn, PrepareEditorLocalPatchReview(reply, offered, project, generation, &reviewFiles)};
                 }});
                 status_ = started ? "working" : "source_patch_invalid";
             }
@@ -2791,16 +2805,11 @@ namespace Horo::Editor {
                 status_ = "source_patch_checkpoint_loaded";
             }
 
-            /** @brief Publishes the destination observation as an inert review in the attached workspace. */
+            /** @brief Publishes the observed proposal only for the current attached reply. */
             void AdoptPatchCheckpoint(PatchPreview &preview) {
-                if (preview.turn != patchSource_.turn || !IsEditorLocalPatchReply(response_))
+                if (cloudMode_ || preview.turn != patchSource_.turn || !IsEditorLocalPatchReply(response_))
                     return;
-                if (preview.review.HasError()) {
-                    status_ = "source_patch_invalid";
-                    return;
-                }
-                PresentPatchReview(std::move(preview.review).Value());
-                status_ = nullptr;
+                PresentPatchReviewResult(std::move(preview.review));
             }
 
             /** @brief Drops results from superseded review plans before showing any provider text. */

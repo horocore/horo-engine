@@ -116,7 +116,7 @@ namespace {
         EditorWorkspaceViewCommandData ApplyReview(
             const std::string_view patch =
                 R"({"version":1,"files":[{"kind":"edit","path":"source.cpp","hunks":[{"offset":12,"before":"1","after":"2"}]}]})",
-            const EditorPatchDestinations *destination = nullptr, const Validation expected = Validation::SaveRequired) {
+            const EditorPatchReviewFiles *destination = nullptr, const Validation expected = Validation::SaveRequired) {
             workspace->ProcessCommand(
                 {.command = Command::OpenSourceFile,
                  .sourceOpenRequest = SourceOpenRequest{.path = project.directory / "source.cpp", .mode = SourceOpenMode::EmbeddedOnly}});
@@ -272,7 +272,7 @@ namespace {
         REQUIRE(std::filesystem::create_directory(fixture.project.directory / "nested"));
         const auto renamed = fixture.project.directory / "nested/renamed.cpp";
         const std::array paths{SourceDocumentId::Parse("nested/renamed.cpp").Value()};
-        const EditorPatchDestinations destination{paths, fixture.project.directory, fixture.files, fixture.lifetime.Token()};
+        const EditorPatchReviewFiles destination{paths, fixture.project.directory, fixture.files, fixture.lifetime.Token()};
         REQUIRE(ObserveSourceDestination(paths.front(), destination.root, destination.files, destination.stop) == SourcePathState::Absent);
         constexpr auto patch =
             R"({"version":1,"files":[{"kind":"rename","path":"source.cpp","destination":"nested/renamed.cpp","hunks":[]}]})";

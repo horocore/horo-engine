@@ -1,31 +1,32 @@
 #include "../../../apps/HoroEditor/app/EditorCloudModelProfile.h"
-#include "../mcp/McpAuthorizationTestSupport.h"
-#include "EditorCommandMcpSession.h"
-#include "EditorInspectionMcpTools.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "EditorLocalAgentContext.h"
-#include "EditorLocalAgentHistory.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPanel.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/AllocationProbe.h"
 #include "../../support/CloudModelCredentialProbe.h"
+#include "../../support/NativePublicationFiles.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/SourceDocumentTestProject.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "../mcp/McpAuthorizationTestSupport.h"
+#include "EditorCommandMcpSession.h"
+#include "EditorInspectionMcpTools.h"
+#include "EditorLocalAgentContext.h"
+#include "EditorLocalAgentHistory.h"
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
-#include "Horo/Editor/WorkspacePanelRegistry.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/WorkspacePanelPresentation.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Mcp/McpErrors.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Security/CredentialStore.h"
-#include "Horo/Editor/WorkspacePanelContext.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceEditorSession.h"
 #include "editor/source_editor/SourceReviewApplication.h"
@@ -1669,7 +1670,9 @@ namespace {
         const auto source = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
         SourceEditorSession session;
         std::shared_ptr<const SourceReviewOverlay> queued;
+        const bool external = GENERATE(false, true);
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.projectFileRoot = &project.directory;
             context.activeSourceSnapshot = [&](SourceDocumentSnapshot &output) {
                 output = source;
                 return true;
@@ -1689,6 +1692,8 @@ namespace {
         fixture.Activate("###context_offer");
         REQUIRE(fixture.DrawnText().find("int value = 1;") != std::string::npos);
         fixture.Activate("###context_approve");
+        if (external)
+            project.Put("int value = 9;\n");
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Review changes in source editor") != std::string::npos;
         }));
@@ -1704,6 +1709,15 @@ namespace {
         CHECK(narrow.find("bytes") != std::string::npos);
         CHECK(narrow.find("Awaiting review") != std::string::npos);
         CHECK_FALSE(queued);
+        CHECK((narrow.find("The original source changed on disk.") != std::string::npos) == external);
+        if (external) {
+            fixture.Activate("###source_patch_review");
+            CHECK_FALSE(queued);
+            CHECK(source.IsCurrent());
+            std::ifstream disk{project.directory / "code.cpp", std::ios::binary};
+            CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "int value = 9;\n");
+            return;
+        }
         SECTION("an explicit click queues the correct tab and exact hunk") {
             fixture.Activate("###source_patch_review");
             REQUIRE(queued);
@@ -1765,7 +1779,7 @@ namespace {
         NativeDurableFileSystem files;
         const auto path = SourceDocumentId::Parse("src/new.cpp").Value();
         const std::array paths{path};
-        const EditorPatchDestinations destination{paths, project.directory, files, {}};
+        const EditorPatchReviewFiles destination{paths, project.directory, files, {}};
         constexpr auto create = R"({"version":1,"files":[{"kind":"create","path":"src/new.cpp","text":"new text"}]})";
         constexpr auto rename = R"({"version":1,"files":[{"kind":"rename","path":"code.cpp","destination":"src/new.cpp","hunks":[]}]})";
         CHECK(PrepareEditorLocalPatchReview(create, offered, "workspace", 1).HasError());
@@ -2360,7 +2374,7 @@ namespace {
         const auto rename = SourceDocumentId::Parse("renamed.cpp").Value();
         const std::array paths{create, rename};
         NativeDurableFileSystem files;
-        const EditorPatchDestinations destinations{paths, project.directory, files, {}};
+        const EditorPatchReviewFiles destinations{paths, project.directory, files, {}};
         auto prepared = PrepareEditorLocalPatchReview(
             R"({"version":1,"files":[{"kind":"create","path":"draft.cpp","text":"new"},
                 {"kind":"rename","path":"code.cpp","destination":"renamed.cpp","hunks":[]}]})",
@@ -2548,7 +2562,7 @@ namespace {
             project.Put("existing", "src/new.cpp");
             collision = true;
         }
-        const EditorPatchDestinations destinations{paths, project.directory, files, stop.Token()};
+        const EditorPatchReviewFiles destinations{paths, project.directory, files, stop.Token()};
         const auto result = PrepareEditorLocalPatchReview(reply, offered, "workspace", 1, &destinations);
         if (expected) {
             REQUIRE(result.HasError());
@@ -2564,6 +2578,41 @@ namespace {
         CHECK(std::filesystem::exists(project.directory / "src/new.cpp") == collision);
         CHECK_FALSE(std::filesystem::exists(project.directory / "src/renamed.cpp"));
         CHECK_FALSE(std::filesystem::exists(project.directory / "src/unrelated.cpp"));
+    }
+
+    TEST_CASE("A source plan reads only the offered files used by the proposal", "[editor][agent][source]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            mutable std::vector<std::filesystem::path> observed;
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                observed.push_back(path.filename());
+                return native.InspectEntry(path);
+            }
+        } files;
+
+        TestSupport::SourceProject project;
+        project.Put("base", "review.cpp");
+        project.Put("base", "unused.cpp");
+        SourceDocumentService owner{project.directory};
+        const auto reviewed = owner.Open(project.Identity("review.cpp", 1), project.directory / "review.cpp").Value();
+        const auto unused = owner.Open(project.Identity("unused.cpp", 2), project.directory / "unused.cpp").Value();
+        project.Put("user", "unused.cpp");
+        const EditorLocalAgentPatchSource offered{{reviewed, unused}, "test", 1};
+        const EditorPatchReviewFiles scope{{}, project.directory, files, {}};
+        const auto result = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[{"offset":0,"before":"base","after":"next"}]}]})", offered,
+            "workspace", 1, &scope);
+        REQUIRE(result.HasValue());
+        REQUIRE(result.Value().plan->entries.size() == 1);
+        const auto *planned = std::get_if<Proposals::FilePreview>(&result.Value().plan->entries.front());
+        REQUIRE(planned);
+        CHECK(planned->after == "next");
+        REQUIRE_FALSE(files.observed.empty());
+        CHECK(std::ranges::all_of(files.observed, [](const auto &name) {
+            return name == "review.cpp";
+        }));
+        CHECK(reviewed.IsCurrent());
+        CHECK(unused.IsCurrent());
     }
 
     TEST_CASE("Chat reviews a structural group only after every destination is explicitly selected", "[.][chat-http]") {
