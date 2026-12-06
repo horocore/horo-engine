@@ -156,7 +156,7 @@ jobs:
             xr_args+=(--openxr-session-probe)
           fi
           if [[ "$RENDERER_SESSION_PROBE" == true ]]; then
-            xr_args+=(--openxr-renderer-session-probe)
+            xr_args+=(--openxr-renderer-session-probe --openxr-action-input-probe)
           fi
           for iteration in first second; do
             python3 scripts/project.py android --profile "$PACKAGE_PROFILE" "${abi_args[@]}" "${xr_args[@]}" --sdk "$ANDROID_HOME" --ndk "$ANDROID_HOME/ndk/28.2.13676358" --gradle "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" --game-activity "$RUNNER_TEMP/game-activity.aar" --output "$RUNNER_TEMP/$iteration"

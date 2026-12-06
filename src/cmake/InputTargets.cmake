@@ -1,14 +1,5 @@
-add_library(HoroInput STATIC
-        runtime/input/InputAccessibility.cpp
-        runtime/input/InputAccessibilityRouter.cpp
-        runtime/input/InputAccessibilityProfile.cpp
-        runtime/input/InputGyroscope.cpp
-        runtime/input/RawInputCollector.cpp
-        runtime/input/Input.cpp
-        runtime/input/InputBindingCapture.cpp
-        runtime/input/InputCollection.cpp
-        runtime/input/InputErrors.cpp
-)
+include("${CMAKE_CURRENT_LIST_DIR}/InputActionSources.cmake")
+add_library(HoroInput STATIC runtime/input/RawInputCollector.cpp ${HORO_INPUT_ACTION_SOURCES})
 add_library(HoroEngine::Input ALIAS HoroInput)
 target_compile_features(HoroInput PUBLIC cxx_std_20)
 target_include_directories(HoroInput PUBLIC ${PROJECT_SOURCE_DIR}/include)

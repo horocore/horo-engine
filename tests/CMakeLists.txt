@@ -1938,13 +1938,16 @@ if(HORO_BUILD_XR_OPENXR)
         unit/runtime/xr/OpenXRSessionEventsTests.cpp
         unit/runtime/xr/OpenXRNativeCensusTests.cpp
         unit/runtime/xr/OpenXRActionBindingsTests.cpp
+        unit/runtime/xr/OpenXRQualificationInputTests.cpp
+        "${PROJECT_SOURCE_DIR}/apps/android-package-qualification/OpenXRQualificationInput.cpp"
         unit/runtime/xr/OpenXRActionSamplingTests.cpp
         unit/runtime/xr/OpenXRActionPreparationTests.cpp
         unit/runtime/xr/OpenXRPoseSamplingTests.cpp
         unit/runtime/xr/OpenXRSwapchainTests.cpp unit/runtime/xr/OpenXRFrameCompositorTests.cpp)
-    target_include_directories(HoroXROpenXRTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(HoroXROpenXRTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        "${PROJECT_SOURCE_DIR}/apps/android-package-qualification")
     target_link_libraries(HoroXROpenXRTests PRIVATE HoroEngine::XROpenXR HoroXROpenXRHostInterface HoroEngine::XRApi
-        HoroXROpenXRAnchorSaveHost HoroOpenXRApplicationClock Vulkan::Headers)
+        HoroXROpenXRAnchorSaveHost HoroOpenXRApplicationClock HoroEngine::XRInputBindings Vulkan::Headers)
     target_compile_definitions(HoroXROpenXRTests PRIVATE XR_USE_GRAPHICS_API_VULKAN)
     horo_register_catch_test(HoroXROpenXRTests LABELS "unit;xr;headless;native;lifecycle")
 

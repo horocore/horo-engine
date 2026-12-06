@@ -118,6 +118,20 @@ namespace Horo::AndroidQualification {
                                 "host-openxr-projection-target abi=%s outcome=prepared width=%u height=%u views=%u images=%u format=%s",
                                 OpenXRLoaderAbi, target.extent.width, target.extent.height, target.viewCount, target.imageCount, format);
         }
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+        /** @brief Reports immutable authored action counts after source withdrawal, neutral commit and native action retirement. */
+        void ReportInput(const Result<OpenXRQualificationInputObservation> &observed) noexcept {
+            if (observed.HasError()) {
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification", "host-openxr-action-input abi=%s outcome=failed code=%s",
+                                    OpenXRLoaderAbi, observed.ErrorValue().code.Value().c_str());
+                return;
+            }
+            const auto &facts = observed.Value();
+            __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                "host-openxr-action-input abi=%s outcome=prepared scalarActions=%u poseActions=%u neutralCommit=1",
+                                OpenXRLoaderAbi, facts.scalarActions, facts.poseActions);
+        }
+#endif
 #endif
 
         /** @brief Defines the closed process-scoped diagnostic vocabulary. */
@@ -169,7 +183,7 @@ namespace Horo::AndroidQualification {
     OpenXRDiagnosticHost::~OpenXRDiagnosticHost() = default;
 
     /** @copydoc OpenXRDiagnosticHost::Probe */
-    void OpenXRDiagnosticHost::Probe(android_app &app) {
+    void OpenXRDiagnosticHost::Probe(android_app &app, [[maybe_unused]] const Input::RawInputSnapshot &raw) {
         using namespace Platform::Android;
         using namespace XR::OpenXRInternal;
         auto observed = AcquireGameActivityJniApplication(app);
@@ -208,7 +222,7 @@ namespace Horo::AndroidQualification {
             }
             session_.reset();
             rendererSession_ = std::make_unique<OpenXRRendererSessionProbe>(std::move(loaderLease), native, digest.Value());
-            rendererSession_->Run();
+            rendererSession_->Run(raw);
 #endif
         }
 #endif
@@ -225,14 +239,14 @@ namespace Horo::AndroidQualification {
     }
 
     /** @copydoc OpenXRDiagnosticHost::Pump */
-    void OpenXRDiagnosticHost::Pump(android_app &app) noexcept {
+    void OpenXRDiagnosticHost::Pump(android_app &app, const Input::RawInputSnapshot &raw) noexcept {
         if (!PollRetirement())
             return;
         if (state_ != State::Queued || app.destroyRequested)
             return;
         state_ = State::Attempted;
         try {
-            Probe(app);
+            Probe(app, raw);
         } catch (...) {  // Native entry must not unwind into GameActivity.
             Report("host-application", XR_ERROR_INITIALIZATION_FAILED);
         }
@@ -249,6 +263,10 @@ namespace Horo::AndroidQualification {
                 ReportRendererSession(*result);
                 if (const auto *target = rendererSession_->CompletedProjectionTarget(); result->HasValue() && target)
                     ReportProjectionTarget(*target);
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+                if (const auto *input = rendererSession_->CompletedInput(); result->HasValue() && input)
+                    ReportInput(*input);
+#endif
             }
             rendererSession_.reset();
         }

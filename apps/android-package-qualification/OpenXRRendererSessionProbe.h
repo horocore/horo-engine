@@ -3,6 +3,15 @@
 /** @file OpenXRRendererSessionProbe.h @brief Reversible renderer-owned Android OpenXR session qualification. */
 
 #include "Horo/Runtime/Render/RenderFrontend.h"
+
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+#include "OpenXRQualificationInput.h"
+#endif
+
+namespace Horo::Input {
+    struct RawInputSnapshot;
+}
+
 #include "OpenXRRendererVulkanBinding.h"
 #include "OpenXRSessionProbe.h"
 #include "OpenXRVulkanSwapchain.h"
@@ -24,7 +33,7 @@ namespace Horo::AndroidQualification {
                                    XR::OpenXRInternal::NativeOpenXRAndroidApplication application, const Sha256Digest &digest);
 
         /** @brief Initializes the real Vulkan backend and reads the unpublished session census exactly once. */
-        void Run();
+        void Run(const Input::RawInputSnapshot &raw);
 
         /** @brief Polls exact retirement debt, from the session to the backend and discovery instance.
          * @return True only after retirement is proven, false for pending GPU work, or the original retirement error for retry.
@@ -35,10 +44,14 @@ namespace Horo::AndroidQualification {
         [[nodiscard]] const Result<OpenXRSessionObservation> *CompletedObservation() const noexcept;
         /** @brief Supplies independent projection target preparation or refusal evidence after native retirement. */
         [[nodiscard]] const Result<OpenXRProjectionTargetObservation> *CompletedProjectionTarget() const noexcept;
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+        /** @brief Supplies the independent cold action and neutral commit result once its native children are retired. */
+        [[nodiscard]] const Result<OpenXRQualificationInputObservation> *CompletedInput() const noexcept;
+#endif
 
     private:
         /** @brief Prepares the selected runtime, exact Vulkan device and unpublished native census. */
-        [[nodiscard]] Result<OpenXRSessionObservation> Probe();
+        [[nodiscard]] Result<OpenXRSessionObservation> Probe(const Input::RawInputSnapshot &raw);
         /** @brief Registers and initializes the existing Vulkan graph backend without WSI. */
         [[nodiscard]] Result<void> InitializeRenderer();
         /** @brief Creates a real cold target and prepares the borrowed Vulkan color views on the selected renderer. */
@@ -69,6 +82,10 @@ namespace Horo::AndroidQualification {
         std::optional<ProjectionTarget> projection_;
         std::optional<Result<OpenXRSessionObservation>> observation_;
         std::optional<Result<OpenXRProjectionTargetObservation>> projectionObservation_;
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_INPUT)
+        std::optional<OpenXRQualificationInput> input_;
+        std::optional<Result<OpenXRQualificationInputObservation>> inputObservation_;
+#endif
         bool retireSession_{};
         bool retired_{};
     };

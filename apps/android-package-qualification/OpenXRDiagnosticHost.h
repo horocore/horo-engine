@@ -9,6 +9,10 @@
 
 struct android_app;
 
+namespace Horo::Input {
+    struct RawInputSnapshot;
+}
+
 namespace Horo::XR::OpenXRInternal {
     class AndroidOpenXRColdDiscovery;
 }
@@ -39,7 +43,7 @@ namespace Horo::AndroidQualification {
         /** @brief Runs the queued diagnostic only while the same Activity is resumed and live.
          * @param app GameActivity running this host and its JNI lifetime.
          */
-        void Pump(android_app &app) noexcept;
+        void Pump(android_app &app, const Input::RawInputSnapshot &raw) noexcept;
 
         /** @brief Retries retained native destruction on the Activity lane.
          * @return True after successful native retirement or when there is no ownership debt.
@@ -49,7 +53,7 @@ namespace Horo::AndroidQualification {
 
     private:
         /** @brief Records one diagnostic outcome and retains its exact native owner on retirement failure. */
-        void Probe(android_app &app);
+        void Probe(android_app &app, const Input::RawInputSnapshot &raw);
 
         enum class State {
             Waiting,

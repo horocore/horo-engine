@@ -47,6 +47,7 @@ OPENXR_RENDERER_SESSION = "host-openxr-renderer-session abi=arm64-v8a outcome=pa
 OPENXR_PROJECTION_TARGET = (
     "host-openxr-projection-target abi=arm64-v8a outcome=prepared width=1680 height=1760 views=2 images=3 format=rgba8-srgb"
 )
+OPENXR_ACTION_INPUT = "host-openxr-action-input abi=arm64-v8a outcome=prepared scalarActions=3 poseActions=1 neutralCommit=1"
 ENTRY = project.DEPLOY_ENTRY_MARKER
 OPENXR_OPTIONS = ("--host", "linux-x64", "--connection", "emulator", "--runtime", "openxr")
 LAUNCH_NONCE = "d" * 32
@@ -575,6 +576,90 @@ class AndroidDeployTests(unittest.TestCase):
                 self.assertEqual(report["cleanup"], {"status": "stopped"})
                 if error == "openxr_projection_target_probe_failed":
                     self.assertEqual(report["observed"]["openxrRendererSession"]["outcome"], "passed")
+
+    def test_action_input_accepts_an_independent_projection_refusal(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        serial = "TESTHEADSET"
+        baseline = log_line("host-openxr-session abi=arm64-v8a outcome=failed code=xr.operation.unavailable",
+                            tag="E/HoroPackageQualification")
+        projection = log_line("host-openxr-projection-target abi=arm64-v8a outcome=failed code=xr.operation.unsupported",
+                              tag="E/HoroPackageQualification")
+        status, report, _ = self.execute({
+            ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+            LOGCAT: log_line(OPENXR) + baseline + log_line(OPENXR_RENDERER_SESSION) + projection + log_line(OPENXR_ACTION_INPUT),
+        }, ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", "--require-openxr-action-input"),
+            name, serial=serial)
+        self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+        self.assertEqual(report["observed"]["openxrProjectionTarget"]["outcome"], "failed")
+        self.assertEqual(report["observed"]["openxrActionInput"], {
+            "abi": "arm64-v8a", "outcome": "prepared", "scalarActions": 3, "poseActions": 1, "neutralCommit": True,
+        })
+
+        def verify(require_session=False):
+            receipt = project.canonical_json(report)
+            declaration = validate_android_preflight({
+                "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+                "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+            })
+            check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=require_session)
+
+        verify()
+        with self.assertRaisesRegex(ValueError, "Expected a successful OpenXR session"):
+            verify(require_session=True)
+        fields = report["observed"]
+        for key, corrupt in (
+            ("openxrSession", {"abi": "arm64-v8a", "outcome": "failed", "referenceSpaces": 3}),
+            ("openxrProjectionTarget", {"abi": "arm64-v8a", "outcome": "failed", "error": "details.changed"}),
+            ("openxrActionInput", dict(fields["openxrActionInput"], neutralCommit=1)),
+            ("openxrActionInput", dict(fields["openxrActionInput"], poseActions=True)),
+        ):
+            with self.subTest(key=key, corrupt=corrupt):
+                original = fields[key]
+                fields[key] = corrupt
+                try:
+                    with self.assertRaisesRegex(ValueError, "Invalid"):
+                        verify()
+                finally:
+                    fields[key] = original
+        del fields["openxrProjectionTarget"]
+        with self.assertRaisesRegex(ValueError, "did not record the OpenXR projection target outcome"):
+            verify()
+
+    def test_action_input_requires_exact_same_process_evidence_and_native_order(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        options = (*OPENXR_OPTIONS, "--require-openxr-action-input")
+        baseline = log_line(OPENXR) + log_line(OPENXR_SESSION)
+        renderer = log_line(OPENXR_RENDERER_SESSION)
+        target = log_line(OPENXR_PROJECTION_TARGET)
+        action = log_line(OPENXR_ACTION_INPUT)
+        refused_target = log_line("host-openxr-projection-target abi=arm64-v8a outcome=failed code=xr.operation.unsupported",
+                                  tag="E/HoroPackageQualification")
+        refused_action = log_line("host-openxr-action-input abi=arm64-v8a outcome=failed code=input.action.invalid",
+                                  tag="E/HoroPackageQualification")
+        refused_renderer = log_line("host-openxr-renderer-session abi=arm64-v8a outcome=failed code=xr.operation.unsupported",
+                                    tag="E/HoroPackageQualification")
+        for tail, extra_options, error in (
+            (renderer + action + target, (), "openxr_action_input_diagnostic_out_of_order"),
+            (renderer + target + action * 2, (), "openxr_action_input_diagnostic_ambiguous"),
+            (renderer + target + action.replace("arm64-v8a", "x86_64"), (), "openxr_action_input_diagnostic_abi_mismatch"),
+            (renderer + refused_target.replace("arm64-v8a", "x86_64") + action, (),
+             "openxr_projection_target_diagnostic_abi_mismatch"),
+            (renderer + target + action.replace("scalarActions=3", "scalarActions=4"), (), "openxr_action_input_diagnostic_invalid"),
+            (renderer + target + action.replace(" poseActions=1", ""), (), "openxr_action_input_diagnostic_invalid"),
+            (renderer + target + action.replace("neutralCommit=1", "neutralCommit=0"), (), "openxr_action_input_diagnostic_invalid"),
+            (renderer + target + log_line(OPENXR_ACTION_INPUT, pid=456), (), "openxr_action_input_diagnostic_timeout"),
+            (renderer + target + refused_action, (), "openxr_action_input_probe_failed"),
+            (renderer + refused_target + action, ("--require-openxr-projection-target",), "openxr_projection_target_probe_failed"),
+            (renderer, (), "openxr_projection_target_diagnostic_timeout"),
+            (refused_renderer, (), "openxr_renderer_session_probe_failed"),
+        ):
+            with self.subTest(error=error, tail=tail):
+                status, report, _ = self.execute({LOGCAT: baseline + tail}, (*options, *extra_options), name)
+                self.assertEqual((status, report["error"]), (1, error))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
+                if error == "openxr_action_input_probe_failed":
+                    self.assertEqual(report["observed"]["openxrActionInput"]["error"], "input.action.invalid")
 
     def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE

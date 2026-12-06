@@ -290,6 +290,14 @@ and renderer. Pass `--require-openxr-projection-target` to require its separate
 `openxrProjectionTarget` result for the retired stereo swapchain and image views.
 The result records extent, format, view count, and image count. Physical
 projection still requires submitted headset frames.
+Add `--openxr-action-input-probe` alongside `--openxr-renderer-session-probe`
+when assembling the renderer qualification APK. The signed renderer-session CI
+artifact includes this option. Pass `--require-openxr-action-input` to capture
+`openxrActionInput` on deployment. It records three scalar actions, one pose
+action and a committed neutral Input frame after source revocation and native
+retirement. The deployment requires successful renderer session census and a
+stereo target outcome from the same process, including a recorded target refusal.
+Controller sampling and interaction still require physical qualification.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.
