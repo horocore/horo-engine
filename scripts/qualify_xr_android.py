@@ -287,7 +287,8 @@ def check_android_target(receipt: dict, expected: dict, profile: dict, runtime_v
 
 
 def check_android_discovery(value: object, expected_version: str, abi: str, *, require_session: bool = False) -> None:
-    observed = receipt_fields(value, {"crashObserved", "openxr"}, {"openxrSession"}, "Android preflight observations")
+    observed = receipt_fields(value, {"crashObserved", "openxr"}, {"openxrSession", "openxrRendererSession"},
+                              "Android preflight observations")
     require(observed["crashObserved"] is False, "Android preflight recorded a crash")
     openxr = receipt_fields(observed["openxr"], {"abi", "stage", "result", "runtimeVersion"},
                             {"primaryStereoRecommendedViewExtents"}, "Android OpenXR discovery")
@@ -303,12 +304,22 @@ def check_android_discovery(value: object, expected_version: str, abi: str, *, r
                                  "Android OpenXR session test")
         if "vulkan13" in session:
             check_openxr_vulkan13_admission(session["vulkan13"])
-        require(session["abi"] == abi and session["outcome"] == "passed", "Expected a successful OpenXR session on the selected ABI")
-        spaces, formats = session.get("referenceSpaces"), session.get("swapchainFormats")
-        require(is_json_integer(spaces) and 2 <= spaces < 2**32 and is_json_integer(formats) and 0 < formats < 2**32,
-                "Invalid OpenXR session capability counts")
+        check_openxr_session_census(session, abi)
     elif require_session:
         raise ValueError("Android preflight did not record an OpenXR session test")
+    if "openxrRendererSession" in observed:
+        require("openxrSession" in observed, "Android preflight did not record the preceding OpenXR diagnostic session")
+        renderer = fields(observed["openxrRendererSession"], {"abi", "outcome", "referenceSpaces", "swapchainFormats"},
+                          "Android OpenXR renderer session test")
+        check_openxr_session_census(renderer, abi)
+
+
+def check_openxr_session_census(session: dict, abi: str) -> None:
+    """Validate a retired session's bounded census for the selected ABI."""
+    require(session["abi"] == abi and session["outcome"] == "passed", "Expected a successful OpenXR session on the selected ABI")
+    spaces, formats = session.get("referenceSpaces"), session.get("swapchainFormats")
+    require(is_json_integer(spaces) and 2 <= spaces < 2**32 and is_json_integer(formats) and 0 < formats < 2**32,
+            "Invalid OpenXR session capability counts")
 
 
 def check_recommended_stereo_extents(value: object) -> None:

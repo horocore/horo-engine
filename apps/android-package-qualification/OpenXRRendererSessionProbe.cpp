@@ -1,0 +1,125 @@
+#include "OpenXRRendererSessionProbe.h"
+
+#include "Horo/XR/XRErrors.h"
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace Horo::AndroidQualification {
+    using namespace XR;
+    using namespace XR::OpenXRInternal;
+
+    /** @copydoc OpenXRRendererSessionProbe::OpenXRRendererSessionProbe */
+    OpenXRRendererSessionProbe::OpenXRRendererSessionProbe(std::shared_ptr<const Platform::DynamicLibrary> loader,
+                                                           NativeOpenXRAndroidApplication application, const Sha256Digest &digest)
+        : selection_(MakeOpenXRQualificationSelection(digest)),
+          binding_({&vkGetInstanceProcAddr, &vkDestroyInstance, &vkDestroyDevice}, graphics_),
+          native_(std::move(loader), binding_, *this, std::move(application)) {}
+
+    /** @copydoc OpenXRRendererSessionProbe::Run */
+    void OpenXRRendererSessionProbe::Run() {
+        if (observation_ || retired_)
+            return;
+        try {
+            observation_.emplace(Probe());
+        } catch (...) {
+            observation_.emplace(Result<OpenXRSessionObservation>::Failure(MakeError(XRErrors::OperationUnavailable)));
+        }
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::CompletedObservation */
+    const Result<OpenXRSessionObservation> *OpenXRRendererSessionProbe::CompletedObservation() const noexcept {
+        return retired_ && observation_ ? &*observation_ : nullptr;
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::InitializeRenderer */
+    Result<void> OpenXRRendererSessionProbe::InitializeRenderer() {
+        if (auto registered = Render::RegisterVulkanRenderBackend(registry_, binding_, &graphics_); registered.HasError())
+            return registered;
+        if (auto sealed = registry_.Seal(); sealed.HasError())
+            return sealed;
+        auto renderer = registry_.Create(Render::GetVulkanRenderBackendModuleInfo().id);
+        if (renderer.HasError())
+            return Result<void>::Failure(renderer.ErrorValue());
+        renderer_ = std::move(renderer).Value();
+        return renderer_->Initialize({.requirePresentation = false});
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::Probe */
+    Result<OpenXRSessionObservation> OpenXRRendererSessionProbe::Probe() {
+        using Outcome = Result<OpenXRSessionObservation>;
+        const std::array extensions{NativeExtensionRequest{AndroidOpenXRInstanceExtension, true}};
+        if (const auto discovered = native_.PrepareDiscovery({selection_, selection_.admittedLoaderVersions.minimum, extensions});
+            discovered.HasError())
+            return Outcome::Failure(discovered.ErrorValue());
+        const auto evidence = native_.BorrowDiscovery(selection_.attempt);
+        if (evidence.HasError())
+            return Outcome::Failure(evidence.ErrorValue());
+        const auto preflight =
+            CreateXRLoaderPreflightSnapshot(selection_,
+                                            {selection_.attempt, XRLoaderAvailability::Available, XRRuntimeAvailability::Available,
+                                             XRSystemAvailability::Supported, evidence.Value().acceptedApi,
+                                             XRRuntimeGeneration::Create(selection_.attempt.Value()).Value(), 3});
+        if (preflight.HasError())
+            return Outcome::Failure(preflight.ErrorValue());
+        if (const auto selected = binding_.SelectRuntime(evidence.Value()); selected.HasError())
+            return Outcome::Failure(selected.ErrorValue());
+        if (const auto initialized = InitializeRenderer(); initialized.HasError())
+            return Outcome::Failure(initialized.ErrorValue());
+
+        const NativeSessionPreparation preparation{preflight.Value(), selection_.attempt};
+        retireSession_ = true;
+        if (const auto session = native_.PrepareSession(preparation, NativeSessionPreparationScope::Session); session.HasError())
+            return Outcome::Failure(session.ErrorValue());
+        const auto census = native_.DiscoverSession(preparation);
+        if (census.HasError())
+            return Outcome::Failure(census.ErrorValue());
+        const auto &facts = census.Value();
+        const auto spaces = std::span{facts.spaces}.first(facts.spaceCount);
+        if (facts.formatCount == 0 || std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_VIEW) == spaces.end() ||
+            std::ranges::find(spaces, XR_REFERENCE_SPACE_TYPE_LOCAL) == spaces.end())
+            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
+        return Outcome::Success({facts.spaceCount, facts.formatCount});
+    }
+
+    /** @copydoc OpenXRRendererSessionProbe::Retire */
+    Result<bool> OpenXRRendererSessionProbe::Retire() {
+        using Outcome = Result<bool>;
+        if (retired_)
+            return Outcome::Success(true);
+        if (retireSession_) {
+            if (const auto retired = native_.RetireSession(); retired.HasError())
+                return Outcome::Failure(retired.ErrorValue());
+            retireSession_ = false;
+        }
+        if (renderer_) {
+            if (const auto begun = renderer_->BeginShutdown(); begun.HasError())
+                return Outcome::Failure(begun.ErrorValue());
+            const auto progress = renderer_->PollDrain();
+            if (progress.HasError())
+                return Outcome::Failure(progress.ErrorValue());
+            if (progress.Value() == Render::RenderBackendDrainProgress::Pending)
+                return Outcome::Success(false);
+            renderer_.reset();
+        }
+        if (const auto closed = native_.Close(); closed.HasError())
+            return Outcome::Failure(closed.ErrorValue());
+        retired_ = true;
+        return Outcome::Success(true);
+    }
+
+    /** @copydoc IOpenXRCompositionFence::ValidatePreparation */
+    Result<void> OpenXRRendererSessionProbe::ValidatePreparation(const XRLoaderPreflightSnapshot &snapshot,
+                                                                 XRLoaderPreflightAttempt attempt) const {
+        if (attempt != selection_.attempt || snapshot.ProductMode() != selection_.productMode ||
+            snapshot.RuntimeGeneration().Value() != attempt.Value())
+            return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightStale));
+        return ValidateXRLoaderPreflight(snapshot, attempt, selection_.backend, selection_.installRecord, selection_.productProfile);
+    }
+
+    /** @copydoc IOpenXRCompositionFence::Validate */
+    Result<void> OpenXRRendererSessionProbe::Validate(const XRSessionId &, const XRLoaderPreflightSnapshot &, const XRFeaturePlan &) const {
+        return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+    }
+}  // namespace Horo::AndroidQualification

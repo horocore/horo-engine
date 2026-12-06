@@ -281,6 +281,12 @@ enabled. If the independent Vulkan 1.1 OpenXR session census fails, the receipt
 preserves the retired Vulkan 1.3 observation and reports the session failure.
 Older receipts may omit `vulkan13`. Frame, input and display qualification still
 come from the physical run.
+Use the signed `android-qualification-openxr-quest-development-renderer-session`
+artifact and `android-deploy --runtime openxr --require-openxr-renderer-session`
+to check the session created on the canonical Vulkan renderer's device. The
+corresponding assembly option is `--openxr-renderer-session-probe`. The process
+reports its separate `openxrRendererSession` census after retiring the session
+and renderer. Physical projection still requires submitted headset frames.
 Android deployment also checks that the foreground user is consistent before
 installation, launch, and evidence publication. A user switch invalidates the
 run. The receipt omits the Android user number.

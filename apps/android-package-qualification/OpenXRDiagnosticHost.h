@@ -17,6 +17,9 @@ namespace Horo::AndroidQualification {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
     class OpenXRSessionProbe;
 #endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+    class OpenXRRendererSessionProbe;
+#endif
 
     /** @brief Queues one diagnostic per Activity and consumes it after pending lifecycle commands. */
     class OpenXRDiagnosticHost final {
@@ -40,7 +43,7 @@ namespace Horo::AndroidQualification {
 
         /** @brief Retries retained native destruction on the Activity lane.
          * @return True after successful native retirement or when there is no ownership debt.
-         * @details Retirement can progress after pause, stop or destroy. This never republishes a diagnostic outcome.
+         * @details Retirement can progress after pause, stop or destroy. A renderer-owned census is reported once after retirement.
          */
         [[nodiscard]] bool PollRetirement() noexcept;
 
@@ -57,6 +60,9 @@ namespace Horo::AndroidQualification {
         std::unique_ptr<XR::OpenXRInternal::AndroidOpenXRColdDiscovery> discovery_;
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
         std::unique_ptr<OpenXRSessionProbe> session_;
+#endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+        std::unique_ptr<OpenXRRendererSessionProbe> rendererSession_;
 #endif
     };
 }  // namespace Horo::AndroidQualification

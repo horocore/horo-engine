@@ -366,6 +366,8 @@ if(HORO_BUILD_XR_OPENXR)
         horo_allow_target_dependencies(TARGET HoroXROpenXRVulkan
             DEPENDENCIES HoroXROpenXRVulkanHostInterface HoroXROpenXR HoroRenderFrontend HoroRenderVulkan)
         horo_allow_target_dependencies(TARGET HoroXROpenXRVulkanEnable2 DEPENDENCIES HoroXROpenXRHostInterface)
+        horo_allow_target_dependencies(TARGET HoroXROpenXRRendererVulkanBinding
+            DEPENDENCIES HoroXROpenXRVulkanEnable2 HoroRenderVulkanHostInterface HoroRenderVulkan)
     endif ()
 endif()
 
@@ -374,7 +376,7 @@ if(HORO_VERIFY_XR_DISABLED)
     if(HORO_BUILD_XR_OPENXR)
         message(FATAL_ERROR "XR-disabled verification requires HORO_BUILD_XR_OPENXR=OFF")
     endif()
-    foreach(target HoroXROpenXR HoroXRMetaQuestInternal HoroXROpenXRHostInterface HoroOpenXRHeaders HoroXROpenXRVulkan HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkanEnable2 HoroOpenXRProductHost HoroOpenXRApplicationBindings HoroOpenXRApplicationClock HoroOpenXRApplicationHost)
+    foreach(target HoroXROpenXR HoroXRMetaQuestInternal HoroXROpenXRHostInterface HoroOpenXRHeaders HoroXROpenXRVulkan HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkanEnable2 HoroXROpenXRRendererVulkanBinding HoroOpenXRProductHost HoroOpenXRApplicationBindings HoroOpenXRApplicationClock HoroOpenXRApplicationHost)
         if(TARGET ${target})
             message(FATAL_ERROR "Native XR target is present in the disabled graph: ${target}")
         endif()

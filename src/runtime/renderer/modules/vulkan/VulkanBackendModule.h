@@ -45,11 +45,25 @@ namespace Horo::Render {
          * @return Explicit non-XR empty requirements by default; selected XR ports preserve actual preflight failures.
          */
         [[nodiscard]] virtual Result<VulkanHostGraphicsRequirements> RequiredGraphicsRequirements();
+        /** @brief Creates a backend-owned instance using the exact backend-authored request.
+         * @param direct Default Vulkan loader entry point. Runtime-selected hosts may mediate the request instead.
+         * @param info Borrowed create info, valid for this call only.
+         * @return Valid native instance owned by the backend, or a failure with no transferred ownership.
+         */
+        [[nodiscard]] virtual Result<VkInstance> CreateGraphicsInstance(PFN_vkCreateInstance direct, const VkInstanceCreateInfo &info);
         /** @brief Admits one same-instance physical device against the selected host's runtime requirement.
          * @param instance Existing backend-owned instance. @param physical Candidate from that instance.
          * @return True for an exact eligible device, false for another candidate, or original runtime query failure.
          */
         [[nodiscard]] virtual Result<bool> AcceptPhysicalDevice(VkInstance instance, VkPhysicalDevice physical);
+        /** @brief Creates a backend-owned logical device using the exact authored queues, extensions and feature chain.
+         * @param direct Default Vulkan loader entry point. Runtime-selected hosts may mediate the request instead.
+         * @param physical Exact admitted physical device on the backend's live instance.
+         * @param info Borrowed create info, valid for this call only.
+         * @return Valid native device owned by the backend, or a failure with no transferred ownership.
+         */
+        [[nodiscard]] virtual Result<VkDevice> CreateGraphicsDevice(PFN_vkCreateDevice direct, VkPhysicalDevice physical,
+                                                                    const VkDeviceCreateInfo &info);
         /** @brief Creates a surface for exactly the supplied backend-owned instance.
          * @param instance Initialized instance enabling this port's required WSI extensions.
          * @return Native surface, or typed unsupported/native failure. The runtime owns the returned lease.

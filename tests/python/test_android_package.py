@@ -514,7 +514,7 @@ class AndroidAssemblyTests(unittest.TestCase):
                                   sdk=self.root / "sdk", ndk=self.root / "ndk",
                                   gradle=self.root / "gradle", game_activity=self.root / "activity.aar",
                                   output=self.root / "output", native_root=self.root / "prebuilt", unsigned=True,
-                                  openxr_loader=None, openxr_session_probe=False)
+                                  openxr_loader=None, openxr_session_probe=False, openxr_renderer_session_probe=False)
 
     def badging(self):
         return ("package: name='org.horocore.packagequalification' versionCode='1' versionName='0.2.0'\n"
@@ -759,11 +759,36 @@ class AndroidAssemblyTests(unittest.TestCase):
             self.assertEqual(os.environ["HORO_ANDROID_ABI"],"arm64-v8a")
 
     def test_openxr_session_probe_requires_an_openxr_assembly(self):
+        for flag in ("openxr_session_probe", "openxr_renderer_session_probe"):
+            with self.subTest(flag=flag):
+                arguments = self.arguments()
+                setattr(arguments, flag, True)
+                with self.assertRaisesRegex(AndroidError, "requires a signed OpenXR development profile"):
+                    android_package.assemble(arguments)
+                self.assertFalse(arguments.output.exists())
+
+    def test_renderer_session_probe_enables_both_native_diagnostics(self):
         arguments = self.arguments()
-        arguments.openxr_session_probe = True
-        with self.assertRaisesRegex(AndroidError, "requires a signed OpenXR development profile"):
-            android_package.assemble(arguments)
-        self.assertFalse(arguments.output.exists())
+        arguments.profile = android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        arguments.native_root = None
+        arguments.openxr_renderer_session_probe = True
+        _, profile = android_package.load_contract(arguments.profile, arguments.abi)
+        workspace = self.root / "renderer-native-build"
+
+        def build(argv, directory, log):
+            if "--build" in argv:
+                output = Path(argv[argv.index("--build") + 1])
+                output.mkdir(parents=True)
+                (output / f"lib{profile['nativeLibrary']}.so").write_bytes(elf())
+
+        runtime = self.root / "libc++_shared.so"
+        runtime.write_bytes(elf())
+        with patch.dict(os.environ, {}, clear=False), patch.object(android_package, "android_run", side_effect=build) as run, \
+             patch.object(android_package, "ndk_shared_runtime", return_value=runtime):
+            android_package.build_native(arguments, profile, self.root / "activity", workspace)
+        configure = run.call_args_list[0].args[0]
+        self.assertIn("-DHORO_ANDROID_QUALIFICATION_OPENXR_SESSION=ON", configure)
+        self.assertIn("-DHORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION=ON", configure)
 
     def test_dependency_archive_traversal_and_api_drift(self):
         arguments = self.arguments()

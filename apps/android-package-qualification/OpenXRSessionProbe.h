@@ -9,6 +9,9 @@
 #include <optional>
 
 namespace Horo::AndroidQualification {
+    /** @brief Binds qualification to the verified installed loader's exact digest and one development attempt. */
+    [[nodiscard]] XR::XRLoaderPreflightRequest MakeOpenXRQualificationSelection(const Sha256Digest &digest);
+
     /** @brief Bounded observations from the successfully retired native Vulkan/OpenXR session test. */
     struct OpenXRSessionObservation final {
         std::uint32_t referenceSpaces{};

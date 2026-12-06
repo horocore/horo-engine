@@ -2,23 +2,16 @@
 
 #include "Horo/Foundation/Assertions.h"
 #include "Horo/XR/XRErrors.h"
+#include "host/OpenXRVulkanEnable2Dispatch.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <format>
 #include <span>
-#include <type_traits>
 #include <utility>
 
 namespace Horo::XR::OpenXRInternal {
     namespace {
-        /** @brief Keeps both official result values actionable at the native graphics boundary. */
-        Error NativeFailure(const char *operation, XrResult xr, VkResult vk = VK_SUCCESS) {
-            return MakeError(XRErrors::OperationUnavailable,
-                             std::format("{} failed (OpenXR {}, Vulkan {})", operation, static_cast<int>(xr), static_cast<int>(vk)));
-        }
-
         /** @brief A failed creation never escapes its exact Vulkan loader's rollback. */
         struct Candidate final {
             const OpenXRVulkanLoader &loader;
@@ -32,39 +25,6 @@ namespace Horo::XR::OpenXRInternal {
                     loader.destroyInstance(instance, nullptr);
             }
         };
-
-        /** @brief Resolves exactly the four instance-scoped enable2 functions through the selected loader. */
-        struct RuntimeVulkan final {
-            PFN_xrGetVulkanGraphicsRequirements2KHR requirements{};
-            PFN_xrCreateVulkanInstanceKHR createInstance{};
-            PFN_xrGetVulkanGraphicsDevice2KHR selectDevice{};
-            PFN_xrCreateVulkanDeviceKHR createDevice{};
-
-            [[nodiscard]] static Result<RuntimeVulkan> Resolve(XrInstance instance, PFN_xrGetInstanceProcAddr resolver);
-        };
-
-        Result<RuntimeVulkan> RuntimeVulkan::Resolve(XrInstance instance, PFN_xrGetInstanceProcAddr resolver) {
-            RuntimeVulkan result;
-            const auto resolve = [&](auto &function, const char *name) -> Result<void> {
-                PFN_xrVoidFunction address{};
-                const auto status = resolver(instance, name, &address);
-                if (status != XR_SUCCESS)
-                    return Result<void>::Failure(NativeFailure(name, status));
-                if (!address)
-                    return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible, name));
-                function = std::bit_cast<std::remove_reference_t<decltype(function)>>(address);
-                return Result<void>::Success();
-            };
-            if (const auto ready = resolve(result.requirements, "xrGetVulkanGraphicsRequirements2KHR"); ready.HasError())
-                return Result<RuntimeVulkan>::Failure(ready.ErrorValue());
-            if (const auto ready = resolve(result.createInstance, "xrCreateVulkanInstanceKHR"); ready.HasError())
-                return Result<RuntimeVulkan>::Failure(ready.ErrorValue());
-            if (const auto ready = resolve(result.selectDevice, "xrGetVulkanGraphicsDevice2KHR"); ready.HasError())
-                return Result<RuntimeVulkan>::Failure(ready.ErrorValue());
-            if (const auto ready = resolve(result.createDevice, "xrCreateVulkanDeviceKHR"); ready.HasError())
-                return Result<RuntimeVulkan>::Failure(ready.ErrorValue());
-            return Result<RuntimeVulkan>::Success(result);
-        }
 
         /** @brief Validates the requested Vulkan API and selects one graphics queue on the runtime-owned physical device. */
         Result<std::uint32_t> SelectQueue(const OpenXRVulkanLoader &loader, VkInstance instance, VkPhysicalDevice physical,
@@ -98,53 +58,22 @@ namespace Horo::XR::OpenXRInternal {
                                              : Outcome::Success(static_cast<std::uint32_t>(found - candidates.begin()));
         }
 
-        /** @brief Checks the runtime's actual interval before issuing Vulkan work. */
-        Result<XrGraphicsRequirementsVulkan2KHR> ReadRequirements(const RuntimeVulkan &runtime, XrInstance xr, XrSystemId system) {
-            using Outcome = Result<XrGraphicsRequirementsVulkan2KHR>;
-            XrGraphicsRequirementsVulkan2KHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
-            const auto queried = runtime.requirements(xr, system, &requirements);
-            if (queried != XR_SUCCESS)
-                return Outcome::Failure(NativeFailure("xrGetVulkanGraphicsRequirements2KHR", queried));
-            if (requirements.type != XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR || requirements.next ||
-                XR_VERSION_MAJOR(requirements.minApiVersionSupported) == 0 ||
-                requirements.minApiVersionSupported > requirements.maxApiVersionSupported)
-                return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
-            return Outcome::Success(requirements);
-        }
-
         /** @brief Creates the explicitly requested Vulkan instance through the exact XR system's runtime. */
-        Result<void> CreateInstance(const RuntimeVulkan &runtime, XrInstance xr, XrSystemId system, Candidate &candidate,
-                                    std::uint32_t api) {
+        Result<void> CreateInstance(const OpenXRVulkanEnable2Dispatch &runtime, Candidate &candidate, std::uint32_t api) {
             const VkApplicationInfo application{.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
                                                 .pApplicationName = "Horo Engine",
                                                 .apiVersion = api};
             const VkInstanceCreateInfo info{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &application};
-            const XrVulkanInstanceCreateInfoKHR
-                request{XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR, nullptr, system, 0, candidate.loader.resolve, &info, nullptr};
-            VkResult vk{VK_ERROR_INITIALIZATION_FAILED};
-            VkInstance instance{};
-            const auto status = runtime.createInstance(xr, &request, &instance, &vk);
-            if (XR_SUCCEEDED(status) && vk == VK_SUCCESS)
-                candidate.instance = instance;
-            if (status != XR_SUCCESS || vk != VK_SUCCESS || !candidate.instance)
-                return Result<void>::Failure(NativeFailure("xrCreateVulkanInstanceKHR", status, vk));
+            const auto created = runtime.CreateInstance(candidate.loader, info);
+            if (created.HasError())
+                return Result<void>::Failure(created.ErrorValue());
+            candidate.instance = created.Value();
             return Result<void>::Success();
         }
 
-        /** @brief Borrows only the physical device selected by OpenXR for this Vulkan instance. */
-        Result<VkPhysicalDevice> SelectPhysicalDevice(const RuntimeVulkan &runtime, XrInstance xr, XrSystemId system, VkInstance instance) {
-            using Outcome = Result<VkPhysicalDevice>;
-            const XrVulkanGraphicsDeviceGetInfoKHR selection{XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR, nullptr, system, instance};
-            VkPhysicalDevice physical{};
-            const auto result = runtime.selectDevice(xr, &selection, &physical);
-            return result == XR_SUCCESS && physical ? Outcome::Success(physical)
-                                                    : Outcome::Failure(NativeFailure("xrGetVulkanGraphicsDevice2KHR", result));
-        }
-
         /** @brief Creates one queue using runtime-mediated device creation; no desktop or window extensions are requested. */
-        Result<void> CreateDevice(const RuntimeVulkan &runtime, XrInstance xr, XrSystemId system, VkPhysicalDevice physical,
-                                  std::uint32_t family, Candidate &candidate,
-                                  const VkPhysicalDeviceVulkan12Features *enabledFeatures = nullptr) {
+        Result<void> CreateDevice(const OpenXRVulkanEnable2Dispatch &runtime, VkPhysicalDevice physical, std::uint32_t family,
+                                  Candidate &candidate, const VkPhysicalDeviceVulkan12Features *enabledFeatures = nullptr) {
             constexpr float priority = 1.0F;
             const VkDeviceQueueCreateInfo queue{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                                 .queueFamilyIndex = family,
@@ -154,15 +83,10 @@ namespace Horo::XR::OpenXRInternal {
                                           .pNext = enabledFeatures,
                                           .queueCreateInfoCount = 1,
                                           .pQueueCreateInfos = &queue};
-            const XrVulkanDeviceCreateInfoKHR
-                request{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR, nullptr, system, 0, candidate.loader.resolve, physical, &info, nullptr};
-            VkResult vk{VK_ERROR_INITIALIZATION_FAILED};
-            VkDevice device{};
-            const auto status = runtime.createDevice(xr, &request, &device, &vk);
-            if (XR_SUCCEEDED(status) && vk == VK_SUCCESS)
-                candidate.device = device;
-            if (status != XR_SUCCESS || vk != VK_SUCCESS || !candidate.device)
-                return Result<void>::Failure(NativeFailure("xrCreateVulkanDeviceKHR", status, vk));
+            const auto created = runtime.CreateDevice(candidate.loader, physical, info);
+            if (created.HasError())
+                return Result<void>::Failure(created.ErrorValue());
+            candidate.device = created.Value();
             return Result<void>::Success();
         }
 
@@ -195,22 +119,20 @@ namespace Horo::XR::OpenXRInternal {
         using enum OpenXRVulkan13Outcome;
         if (ValidatePreparation().HasError() || !instance || !system || !dispatch.getProc || binding_.instance)
             return {};
-        const auto runtime = RuntimeVulkan::Resolve(instance, dispatch.getProc);
+        const auto runtime = OpenXRVulkanEnable2Dispatch::Resolve(instance, system, dispatch);
         if (runtime.HasError())
             return {};
-        const auto requirements = ReadRequirements(runtime.Value(), instance, system);
-        if (requirements.HasError())
-            return {};
-        const auto minimum = requirements.Value().minApiVersionSupported;
-        const auto maximum = requirements.Value().maxApiVersionSupported;
+        const auto &requirements = runtime.Value().Requirements();
+        const auto minimum = requirements.minApiVersionSupported;
+        const auto maximum = requirements.maxApiVersionSupported;
         constexpr auto requested = XR_MAKE_VERSION(1, 3, 0);
         if (requested < minimum || requested > maximum)
             return {minimum, maximum, RuntimeApiUnsupported};
 
         Candidate candidate{loader_};
-        if (CreateInstance(runtime.Value(), instance, system, candidate, VK_API_VERSION_1_3).HasError())
+        if (CreateInstance(runtime.Value(), candidate, VK_API_VERSION_1_3).HasError())
             return {minimum, maximum, ProbeFailed};
-        const auto physical = SelectPhysicalDevice(runtime.Value(), instance, system, candidate.instance);
+        const auto physical = runtime.Value().SelectPhysicalDevice(candidate.instance);
         if (physical.HasError())
             return {minimum, maximum, ProbeFailed};
         const auto queue = SelectQueue(loader_, candidate.instance, physical.Value(), VK_API_VERSION_1_3);
@@ -229,7 +151,7 @@ namespace Horo::XR::OpenXRInternal {
         const VkPhysicalDeviceVulkan12Features core12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
                                                       .pNext = &core13,
                                                       .timelineSemaphore = VK_TRUE};
-        const auto created = CreateDevice(runtime.Value(), instance, system, physical.Value(), queue.Value(), candidate, &core12);
+        const auto created = CreateDevice(runtime.Value(), physical.Value(), queue.Value(), candidate, &core12);
         return {minimum, maximum, created.HasValue() ? DeviceCreated : ProbeFailed};
     }
 
@@ -262,25 +184,23 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(ready.ErrorValue());
         if (!instance || !system || !dispatch.getProc || binding_.instance)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        const auto runtime = RuntimeVulkan::Resolve(instance, dispatch.getProc);
+        const auto runtime = OpenXRVulkanEnable2Dispatch::Resolve(instance, system, dispatch);
         if (runtime.HasError())
             return Outcome::Failure(runtime.ErrorValue());
-        const auto requirements = ReadRequirements(runtime.Value(), instance, system);
-        if (requirements.HasError())
-            return Outcome::Failure(requirements.ErrorValue());
+        const auto &requirements = runtime.Value().Requirements();
         constexpr auto requested = XR_MAKE_VERSION(1, 1, 0);
-        if (requested < requirements.Value().minApiVersionSupported || requested > requirements.Value().maxApiVersionSupported)
+        if (requested < requirements.minApiVersionSupported || requested > requirements.maxApiVersionSupported)
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
         Candidate candidate{loader_};
-        if (auto created = CreateInstance(runtime.Value(), instance, system, candidate, VK_API_VERSION_1_1); created.HasError())
+        if (auto created = CreateInstance(runtime.Value(), candidate, VK_API_VERSION_1_1); created.HasError())
             return Outcome::Failure(created.ErrorValue());
-        const auto physical = SelectPhysicalDevice(runtime.Value(), instance, system, candidate.instance);
+        const auto physical = runtime.Value().SelectPhysicalDevice(candidate.instance);
         if (physical.HasError())
             return Outcome::Failure(physical.ErrorValue());
         const auto queue = SelectQueue(loader_, candidate.instance, physical.Value(), VK_API_VERSION_1_1);
         if (queue.HasError())
             return Outcome::Failure(queue.ErrorValue());
-        if (auto created = CreateDevice(runtime.Value(), instance, system, physical.Value(), queue.Value(), candidate); created.HasError())
+        if (auto created = CreateDevice(runtime.Value(), physical.Value(), queue.Value(), candidate); created.HasError())
             return Outcome::Failure(created.ErrorValue());
         binding_ = {XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR,
                     nullptr,

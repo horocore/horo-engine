@@ -194,9 +194,10 @@ namespace Horo::Render {
                     .enabledExtensionCount = extensionCount,
                     .ppEnabledExtensionNames = extensionNames.data(),
                 };
-                if (const VkResult result = dispatch_.createInstance(&createInfo, nullptr, &instance_); result != VK_SUCCESS) {
-                    return Result<void>::Failure(NativeFailure("vkCreateInstance", result));
-                }
+                const auto createdInstance = loaderPort_->CreateGraphicsInstance(dispatch_.createInstance, createInfo);
+                if (createdInstance.HasError())
+                    return Result<void>::Failure(createdInstance.ErrorValue());
+                instance_ = createdInstance.Value();
                 if (auto loaded = LoadInstanceDispatch(); loaded.HasError())
                     return loaded;
                 if (std::ranges::find(admitted.enabledExtensions, VK_KHR_SURFACE_EXTENSION_NAME) != admitted.enabledExtensions.end()) {
@@ -319,10 +320,10 @@ namespace Horo::Render {
                     .enabledExtensionCount = static_cast<std::uint32_t>(extensionNames.size()),
                     .ppEnabledExtensionNames = extensionNames.data(),
                 };
-                if (const VkResult result = dispatch_.createDevice(selected->device, &createInfo, nullptr, &device_);
-                    result != VK_SUCCESS) {
-                    return Result<void>::Failure(NativeFailure("vkCreateDevice", result));
-                }
+                const auto createdDevice = loaderPort_->CreateGraphicsDevice(dispatch_.createDevice, selected->device, createInfo);
+                if (createdDevice.HasError())
+                    return Result<void>::Failure(createdDevice.ErrorValue());
+                device_ = createdDevice.Value();
                 if (auto dispatch = LoadDeviceDispatch(admitted); dispatch.HasError()) {
                     return dispatch;
                 }

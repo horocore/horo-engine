@@ -6,6 +6,9 @@
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
 #include "OpenXRSessionProbe.h"
 #endif
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+#include "OpenXRRendererSessionProbe.h"
+#endif
 
 #include <android/log.h>
 #include <array>
@@ -66,6 +69,22 @@ namespace Horo::AndroidQualification {
             __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
                                 "host-openxr-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u%s", OpenXRLoaderAbi,
                                 session.referenceSpaces, session.swapchainFormats, evidence.data());
+        }
+#endif
+
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+        /** @brief Emits only redacted census or typed failure for the renderer-owned process observation. */
+        void ReportRendererSession(const Result<OpenXRSessionObservation> &observed) noexcept {
+            if (observed.HasError()) {
+                __android_log_print(ANDROID_LOG_ERROR, "HoroPackageQualification",
+                                    "host-openxr-renderer-session abi=%s outcome=failed code=%s", OpenXRLoaderAbi,
+                                    observed.ErrorValue().code.Value().c_str());
+                return;
+            }
+            const auto &session = observed.Value();
+            __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
+                                "host-openxr-renderer-session abi=%s outcome=passed referenceSpaces=%u swapchainFormats=%u",
+                                OpenXRLoaderAbi, session.referenceSpaces, session.swapchainFormats);
         }
 #endif
 
@@ -148,8 +167,17 @@ namespace Horo::AndroidQualification {
         Report(StageName(result.stage), result.result, result.runtimeVersion, result.recommendedViews);
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
         if (result.stage == AndroidOpenXRProbeStage::Discovered && result.result == XR_SUCCESS) {
-            session_ = std::make_unique<OpenXRSessionProbe>(std::move(loaderLease), native, digest.Value());
+            session_ = std::make_unique<OpenXRSessionProbe>(loaderLease, native, digest.Value());
             ReportSession(session_->Run());
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+            if (const auto retired = session_->Retire(); retired.HasError()) {
+                ReportRendererSession(Result<OpenXRSessionObservation>::Failure(retired.ErrorValue()));
+                return;
+            }
+            session_.reset();
+            rendererSession_ = std::make_unique<OpenXRRendererSessionProbe>(std::move(loaderLease), native, digest.Value());
+            rendererSession_->Run();
+#endif
         }
 #endif
     }
@@ -180,6 +208,16 @@ namespace Horo::AndroidQualification {
 
     /** @copydoc OpenXRDiagnosticHost::PollRetirement */
     bool OpenXRDiagnosticHost::PollRetirement() noexcept {
+#if defined(HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+        if (rendererSession_) {
+            const auto retired = rendererSession_->Retire();
+            if (retired.HasError() || !retired.Value())
+                return false;
+            if (const auto *result = rendererSession_->CompletedObservation())
+                ReportRendererSession(*result);
+            rendererSession_.reset();
+        }
+#endif
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_SESSION)
         if (session_) {
             if (session_->Retire().HasError())

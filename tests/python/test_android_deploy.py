@@ -43,6 +43,7 @@ FRAME = ("host-frame stage=present outcome=accepted attempts=2 presentAccepted=1
          "executePending=0 presentPending=0 completion=unobserved")
 OPENXR = "host-openxr abi=arm64-v8a stage=discovered result=0 runtimeMajor=1 runtimeMinor=1 runtimePatch=63"
 OPENXR_SESSION = "host-openxr-session abi=arm64-v8a outcome=passed referenceSpaces=3 swapchainFormats=8"
+OPENXR_RENDERER_SESSION = "host-openxr-renderer-session abi=arm64-v8a outcome=passed referenceSpaces=3 swapchainFormats=11"
 ENTRY = project.DEPLOY_ENTRY_MARKER
 OPENXR_OPTIONS = ("--host", "linux-x64", "--connection", "emulator", "--runtime", "openxr")
 LAUNCH_NONCE = "d" * 32
@@ -469,6 +470,54 @@ class AndroidDeployTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(project.AndroidDeployError, "openxr_session_diagnostic_invalid"):
                         project.openxr_session_log_evidence(message, "I")
+
+    def test_renderer_session_requires_its_own_same_process_census(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        serial = "TESTHEADSET"
+        prefix = log_line(OPENXR) + log_line(OPENXR_SESSION)
+        fake = log_line(OPENXR_RENDERER_SESSION, pid=999)
+        options = ("--host", "linux-x64", "--connection", "usb", "--runtime", "openxr", "--require-openxr-renderer-session")
+        status, report, _ = self.execute({
+            ("devices", "-l"): f"List of devices attached\n{serial} device usb:1-2 transport_id:{TRANSPORT}",
+            LOGCAT: [prefix + fake, prefix + fake + log_line(OPENXR_RENDERER_SESSION)],
+        }, options, name, serial=serial)
+        self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
+        self.assertEqual(report["cleanup"], {"status": "stopped"})
+        self.assertEqual(report["qualification"]["physicalXrQualification"], "not_run")
+        self.assertEqual(report["observed"]["openxrSession"]["swapchainFormats"], 8)
+        self.assertEqual(report["observed"]["openxrRendererSession"],
+                         {"abi": "arm64-v8a", "outcome": "passed", "referenceSpaces": 3, "swapchainFormats": 11})
+
+        receipt = project.canonical_json(report)
+        declaration = validate_android_preflight({
+            "receiptSha256": hashlib.sha256(receipt).hexdigest(), "apkSha256": DIGEST,
+            "deviceBuildSha256": DEVICE_BUILD_DIGEST, "profile": name, "adbConnection": "usb",
+        })
+        check_android_preflight(receipt, declaration, SOURCE_REVISION, "1.1.63", require_session=True)
+
+    def test_renderer_session_failure_never_counts_as_successful_deployment(self):
+        name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        options = (*OPENXR_OPTIONS, "--require-openxr-renderer-session")
+        cold = log_line(OPENXR)
+        baseline = log_line(OPENXR_SESSION)
+        passed = log_line(OPENXR_RENDERER_SESSION)
+        failed = log_line("host-openxr-renderer-session abi=arm64-v8a outcome=failed code=render.vulkan.device_creation_failed",
+                          tag="E/HoroPackageQualification")
+        cases = (
+            (cold + passed + baseline, "openxr_renderer_session_diagnostic_out_of_order"),
+            (cold + baseline + passed * 2, "openxr_renderer_session_diagnostic_ambiguous"),
+            (cold + baseline + passed.replace("arm64-v8a", "x86_64"), "openxr_renderer_session_diagnostic_abi_mismatch"),
+            (cold + baseline + passed.replace("referenceSpaces=3", "referenceSpaces=1"), "openxr_renderer_session_diagnostic_invalid"),
+            (cold + baseline + failed, "openxr_renderer_session_probe_failed"),
+            (cold + baseline, "openxr_renderer_session_diagnostic_timeout"),
+        )
+        for captured, error in cases:
+            with self.subTest(error=error):
+                status, report, _ = self.execute({LOGCAT: captured}, options, name)
+                self.assertEqual((status, report["status"], report["error"]), (1, "partial", error))
+                self.assertEqual(report["cleanup"], {"status": "stopped"})
+                if error == "openxr_renderer_session_probe_failed":
+                    self.assertEqual(report["observed"]["openxrRendererSession"]["error"], "render.vulkan.device_creation_failed")
 
     def test_openxr_session_rejects_malformed_or_wrong_session_and_stops(self):
         name = project.OPENXR_QUEST_DEVELOPMENT_PROFILE

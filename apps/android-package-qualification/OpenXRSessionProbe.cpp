@@ -12,26 +12,26 @@ namespace Horo::AndroidQualification {
 
     namespace {
         constexpr XRLoaderApiVersion Api{1, 0, 0};
-
-        /** @brief Binds this one-attempt diagnostic to the verified installed loader image. */
-        XRLoaderPreflightRequest MakeSelection(const Sha256Digest &digest) {
-            std::uint64_t install{};
-            for (const auto byte : std::span{digest.bytes}.first<8>())
-                install = (install << 8U) | byte;
-            const auto admitted = XRInstallRecordId::Create(install);
-            return {.attempt = XRLoaderPreflightAttempt::Create(1).Value(),
-                    .backend = XRBackendId::Create(1).Value(),
-                    .installRecord = admitted.HasValue() ? admitted.Value() : XRInstallRecordId{},
-                    .productProfile = XRProductProfileId::Create(1).Value(),
-                    .productMode = XRPreflightProductMode::Development,
-                    .admittedLoaderVersions = {Api, Api}};
-        }
     }  // namespace
+
+    /** @copydoc MakeOpenXRQualificationSelection */
+    XRLoaderPreflightRequest MakeOpenXRQualificationSelection(const Sha256Digest &digest) {
+        std::uint64_t install{};
+        for (const auto byte : std::span{digest.bytes}.first<8>())
+            install = (install << 8U) | byte;
+        const auto admitted = XRInstallRecordId::Create(install);
+        return {.attempt = XRLoaderPreflightAttempt::Create(1).Value(),
+                .backend = XRBackendId::Create(1).Value(),
+                .installRecord = admitted.HasValue() ? admitted.Value() : XRInstallRecordId{},
+                .productProfile = XRProductProfileId::Create(1).Value(),
+                .productMode = XRPreflightProductMode::Development,
+                .admittedLoaderVersions = {Api, Api}};
+    }
 
     /** @copydoc OpenXRSessionProbe::OpenXRSessionProbe */
     OpenXRSessionProbe::OpenXRSessionProbe(std::shared_ptr<const Platform::DynamicLibrary> loader,
                                            NativeOpenXRAndroidApplication application, const Sha256Digest &digest)
-        : selection_(MakeSelection(digest)), graphics_({&vkGetInstanceProcAddr, &vkDestroyInstance, &vkDestroyDevice}),
+        : selection_(MakeOpenXRQualificationSelection(digest)), graphics_({&vkGetInstanceProcAddr, &vkDestroyInstance, &vkDestroyDevice}),
           owner_(std::move(loader), graphics_, *this, std::move(application)) {}
 
     /** @copydoc OpenXRSessionProbe::ValidatePreparation */
