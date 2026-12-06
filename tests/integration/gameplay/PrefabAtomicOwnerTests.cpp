@@ -337,6 +337,24 @@ namespace Horo::Application::PrefabAtomicTest {
             REQUIRE(replacement.HasValue());
             CHECK(replacement.Value()->SourceCount() == 1);
             CHECK(replacement.Value()->ListenerCount() == 1);
+
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1},
+                         .components = {.aiAgent = fixture.controller.agent.agent, .aiController = fixture.controller.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), replacementScene.RuntimeId());
+            REQUIRE(foreign.HasValue());
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE_FALSE(replacementScene.SameIncarnation(foreignView));
+            REQUIRE(foreignView.Find({1}) == replacementScene.Find({1}));
+            const auto rejected = fixture.ai.PublishPerceptionAtSafePoint(foreignView, 3, replacementPositions.Value(), broadphase);
+            CHECK(rejected.HasError());
+            if (rejected.HasError())
+                AI::TestSupport::ExpectError(rejected, AI::AIErrors::PerceptionSpatialStale);
+            CHECK(broadphase.Current() == replacement.Value());
+            CHECK(replacement.Value()->ReadAuthorization()->IsCurrent());
+            CHECK(fixture.ai.PublishPerceptionAtSafePoint(replacementScene, 3, replacementPositions.Value(), broadphase).HasValue());
         }
 
         TEST_CASE("Configured headless Scene requires authored Perception endpoints and authoritative positions",

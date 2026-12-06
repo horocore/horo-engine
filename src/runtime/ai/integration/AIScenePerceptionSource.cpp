@@ -467,6 +467,7 @@ namespace Horo::AI {
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Publication::Failure(owner.ErrorValue());
         if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene ||
+            (active_->sceneOwner && !active_->sceneOwner->SameIncarnation(scene)) ||
             (active_->perceptionSpatial && !active_->perceptionSpatial->CurrentFor(scene)))
             return Publication::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         auto prepared = Detail::PerceptionGroupPublication::PrepareScene(spatial, scene, revision, positions, filtering, active_->agents);
