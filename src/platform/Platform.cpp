@@ -540,12 +540,6 @@ namespace Horo {
         m_now = m_now + elapsed;
     }
 
-    /** @copydoc SteadyClock::MonotonicNow */
-    Duration SteadyClock::MonotonicNow() const {
-        return Duration::FromNanoseconds(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-    }
-
     /** @copydoc WallClock::UtcNow */
     std::chrono::system_clock::time_point SystemWallClock::UtcNow() const {
         return std::chrono::system_clock::now();

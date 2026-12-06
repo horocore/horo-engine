@@ -83,8 +83,13 @@ namespace {
             script.clockExtension = qualifiedClock;
             script.extensionCount = 1 + script.depthExtension + script.synthesisExtension + script.spaceWarpExtension + qualifiedClock;
             std::vector<NativeXR::NativeExtensionRequest> extensions;
-            if (qualifiedClock)
+            if (qualifiedClock) {
                 extensions.push_back({XRTest::ClockExtension, true});
+                static constexpr std::array<std::string_view, 1> controllerProfiles{XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME};
+                script.extraExtensions = controllerProfiles;
+                ++script.extensionCount;
+                extensions.push_back({controllerProfiles.front(), true});
+            }
             if (script.depthExtension)
                 extensions.push_back({XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME, true});
             if (enable && route != NativeXR::NativeReprojectionRoute::None)
@@ -742,9 +747,11 @@ namespace {
             Projection,
             RejectSubmit,
             Pause,
-            RuntimeLoss
+            RuntimeLoss,
+            ActiveInput
         };
-        const auto expected = GENERATE(Outcome::Projection, Outcome::RejectSubmit, Outcome::Pause, Outcome::RuntimeLoss);
+        const auto expected =
+            GENERATE(Outcome::Projection, Outcome::RejectSubmit, Outcome::Pause, Outcome::RuntimeLoss, Outcome::ActiveInput);
         XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true,
                                 true};
         auto &native = fixture.session;
@@ -789,6 +796,102 @@ namespace {
         CHECK(frames.layers == 0);
         CHECK(clock.conversions == 0);
         CHECK_FALSE(host.Finished());
+        if (expected == Outcome::ActiveInput) {
+            Horo::Input::RawInputCollector raw;
+            std::uint64_t rawFrame{};
+            const auto pump = [&](bool resumed = true, bool windowFocused = true, bool windowFocusInterrupted = false) {
+                raw.BeginFrame(++rawFrame);
+                raw.SetWindowState({.focused = windowFocused});
+                clock.sample += 1'000'000;
+                host.Pump(resumed, &raw.Commit(), windowFocusInterrupted);
+            };
+            const Horo::Input::ActionId primary{"xr.qualify.primary"};
+            const Horo::Input::ActionId squeeze{"xr.qualify.squeeze"};
+            const Horo::Input::ActionId stick{"xr.qualify.stick"};
+            actions.native.currentProfiles[1] = actions.native.Find("/interaction_profiles/oculus/touch_controller");
+            REQUIRE(actions.native.currentProfiles[1] != XR_NULL_PATH);
+            events.Push(XR_SESSION_STATE_VISIBLE);
+            events.Push(XR_SESSION_STATE_FOCUSED);
+            pump();
+            INFO((input.SampleRefusal() ? input.SampleRefusal()->message : "native sample reached committed canonical Input"));
+            CHECK(input.SampleRefusal() == nullptr);
+            CHECK(input.ReadCommitted(primary).pressed);
+            CHECK(input.ReadCommitted(squeeze).x == actions.native.sample.scalar);
+            const auto axis = input.ReadCommitted(stick);
+            CHECK(axis.x == actions.native.sample.vector.x);
+            CHECK(axis.y == actions.native.sample.vector.y);
+            CHECK(actions.native.syncs == 1);
+
+            events.Push(XR_SESSION_STATE_VISIBLE);
+            events.Push(XR_SESSION_STATE_FOCUSED);
+            const auto beforeInterruption = clock.conversions;
+            pump();
+            CHECK(actions.native.syncs == 1);
+            CHECK(clock.conversions == beforeInterruption);
+            CHECK(input.ReadCommitted(primary).released);
+            CHECK(input.ReadCommitted(squeeze).x == 0);
+            CHECK(input.ReadCommitted(stick).y == 0);
+
+            pump();
+            CHECK(input.ReadCommitted(primary).pressed);
+            const auto beforeWindowLoss = actions.native.syncs;
+            pump(true, false);
+            CHECK(actions.native.syncs == beforeWindowLoss);
+            CHECK_FALSE(input.ReadCommitted(primary).down);
+            pump();
+            CHECK(input.ReadCommitted(primary).pressed);
+            const auto beforeWindowReentry = actions.native.syncs;
+            pump(true, true, true);
+            CHECK(actions.native.syncs == beforeWindowReentry);
+            CHECK(input.ReadCommitted(primary).released);
+            pump();
+            CHECK(input.ReadCommitted(primary).pressed);
+            actions.native.tracking.poseActive = XR_FALSE;
+            pump();
+            CHECK(input.ReadCommitted(primary).released);
+            CHECK(input.ReadCommitted(stick).x == 0);
+            actions.native.tracking.poseActive = XR_TRUE;
+            pump();
+            CHECK(input.ReadCommitted(primary).pressed);
+
+            native.script.fail = "sync";
+            pump();
+            CHECK(input.SampleRefusal() != nullptr);
+            CHECK(input.ReadCommitted(primary).released);
+            native.script.fail = {};
+            pump();
+            CHECK(input.ReadCommitted(primary).pressed);
+
+            const auto beforeProfileChange = actions.native.syncs;
+            actions.native.currentProfiles[1] = actions.native.Find("/interaction_profiles/meta/touch_controller_plus");
+            REQUIRE(actions.native.currentProfiles[1] != XR_NULL_PATH);
+            pump();
+            CHECK(actions.native.syncs == beforeProfileChange);
+            CHECK(input.ReadCommitted(primary).released);
+            pump();
+            CHECK(input.SampleRefusal() == nullptr);
+            CHECK(input.ReadCommitted(primary).pressed);
+            CHECK(actions.native.syncs == beforeProfileChange + 1);
+            CHECK(actions.native.attaches == 1);
+
+            const auto beforeUnknown = actions.native.syncs;
+            actions.native.currentProfiles[1] = XR_NULL_PATH;
+            pump();
+            CHECK(actions.native.syncs == beforeUnknown);
+            CHECK(input.ReadCommitted(primary).released);
+            pump(false);
+            events.Push(XR_SESSION_STATE_STOPPING);
+            pump(false);
+            CHECK(events.ends == 1);
+            REQUIRE(host.Observation());
+            CHECK(host.Observation()->HasError());
+            REQUIRE(host.Retire().Value());
+            REQUIRE(input.Close().HasValue());
+            REQUIRE(native.owner.RetireSession().HasValue());
+            REQUIRE(host.FinishRetirement().HasValue());
+            XRTest::EventScript::active = nullptr;
+            return;
+        }
         frames.render = true;
         fixture.xr.timeout = true;
         host.Pump(true);

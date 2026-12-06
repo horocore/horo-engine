@@ -3,6 +3,7 @@
 /** @file OpenXRQualificationFrame.h @brief Opt-in renderer-owned stereo clear qualification. */
 
 #include "Horo/Runtime/Render/RenderFrontend.h"
+#include "Horo/Runtime/RuntimeHost.h"
 #include "OpenXRFrameCompositor.h"
 #include "OpenXRPlatformTime.h"
 #include "OpenXRQualificationInput.h"
@@ -63,7 +64,7 @@ namespace Horo::AndroidQualification {
                                             const XR::XRFeaturePlan &) const;
 
         /** @brief Advances at most one frame opportunity and bounded event/retirement progress on the Activity owner lane. */
-        void Pump(bool resumed);
+        void Pump(bool resumed, const Input::RawInputSnapshot *raw = nullptr, bool windowFocusInterrupted = false);
 
         /** @brief True after the original frame transaction and native event protocol are done.
          * @details A terminal notification can require host-proved loss retirement before logical frame reset.
@@ -80,6 +81,7 @@ namespace Horo::AndroidQualification {
         [[nodiscard]] Result<void> FinishRetirement();
 
     private:
+        class CutoffDriver;
         [[nodiscard]] Result<void> Prepare(XR::XRSessionPreparation stage, const XR::XRSessionId &session,
                                            const XR::XRFeaturePlan &plan) override;
         void Release(XR::XRSessionPreparation, const XR::XRSessionId &) noexcept override;
@@ -89,6 +91,10 @@ namespace Horo::AndroidQualification {
         [[nodiscard]] Result<void> Submit(const XR::XRFrameSnapshot &snapshot);
         [[nodiscard]] Result<void> FinishFrame(const XR::XRFrameId &frame);
         [[nodiscard]] Result<bool> ObserveGpu();
+        [[nodiscard]] Result<void> StartInputHost();
+        [[nodiscard]] Result<void> BuildInputCutoff(const Runtime::FrameContext &context);
+        [[nodiscard]] Result<XR::XRTimeEvidence> SampleInputTime(const Runtime::FrameContext &context) const;
+        void PumpInput(const Input::RawInputSnapshot &raw, bool interrupted);
         void Fail(const Error &error);
 
         XR::OpenXRInternal::OpenXRNativeSession &native_;
@@ -105,6 +111,11 @@ namespace Horo::AndroidQualification {
         XR::XRFrameLifecycle frames_{sessions_};
         XR::OpenXRInternal::OpenXRSessionEvents events_{native_, sessions_, frames_};
         XR::OpenXRInternal::OpenXRFrameCompositor compositor_{native_, frames_, *this};
+        SteadyClock inputClock_;
+        std::unique_ptr<Runtime::RuntimeHost> inputHost_;
+        Runtime::RuntimeDispatchSource inputDispatch_;
+        const Input::RawInputSnapshot *rawCutoff_{};
+        bool inputInterrupted_{};
         std::optional<XR::XRCapabilitySnapshot> capabilities_;
         std::optional<XR::OpenXRInternal::NativeFeatureProviderHandle> clock_;
         std::optional<XR::OpenXRInternal::NativeProjectionViews> views_;

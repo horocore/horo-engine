@@ -9,6 +9,10 @@ if(ANDROID AND HORO_ANDROID_PACKAGE_QUALIFICATION AND HORO_ANDROID_QUALIFICATION
         include("${fragment}")
     endforeach()
     include(runtime/xr/openxr/vulkan/SwapchainTargets.cmake)
+    if(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        include(foundation/time/DurationTargets.cmake)
+        include(cmake/RuntimeFrameTargets.cmake)
+    endif()
     return()
 endif()
 
@@ -473,30 +477,7 @@ include(runtime/save/ProjectionTargets.cmake)
 
 include(foundation/time/DurationTargets.cmake)
 
-# Non-installed, owner-scoped presentation baseline qualification; no repository-wide includes.
-add_library(HoroRuntimeFrameInternal INTERFACE)
-target_include_directories(HoroRuntimeFrameInternal INTERFACE
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/frame/internal>)
-target_link_libraries(HoroRuntimeFrameInternal INTERFACE HoroEngine::Foundation)
-
-add_library(HoroRuntimeFrame STATIC
-        runtime/frame/FrameScheduler.cpp
-        runtime/frame/FrameSchedulerDispatch.cpp
-        runtime/frame/RuntimeDispatchEvidence.cpp
-        runtime/frame/RuntimeSimulationLeases.cpp
-        runtime/frame/RuntimeSimulationControl.cpp
-        runtime/frame/RuntimeSimulationCutoff.cpp
-        runtime/frame/RuntimeSimulationAccumulator.cpp
-        runtime/lifecycle/RuntimeLifecycle.cpp
-        runtime/lifecycle/RuntimeHost.cpp
-        runtime/lifecycle/RuntimeErrors.cpp
-)
-add_library(HoroEngine::RuntimeFrame ALIAS HoroRuntimeFrame)
-target_compile_features(HoroRuntimeFrame PUBLIC cxx_std_20)
-target_link_libraries(HoroRuntimeFrame PUBLIC HoroEngine::Foundation)
-target_include_directories(HoroRuntimeFrame PRIVATE
-        $<TARGET_PROPERTY:HoroRationalDurationInternal,INTERFACE_INCLUDE_DIRECTORIES>)
-add_dependencies(HoroRuntimeFrame HoroRationalDurationInternal)
+include(cmake/RuntimeFrameTargets.cmake)
 
 add_library(HoroSaveCanonicalData STATIC
         runtime/save/SaveArchiveMetadata.cpp

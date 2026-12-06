@@ -207,11 +207,11 @@ namespace Horo::AndroidQualification {
 
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
     /** @copydoc OpenXRRendererSessionProbe::PumpFrame */
-    bool OpenXRRendererSessionProbe::PumpFrame(bool resumed, const Input::RawInputSnapshot &raw) {
+    bool OpenXRRendererSessionProbe::PumpFrame(bool resumed, const Input::RawInputSnapshot &raw, bool windowFocusInterrupted) {
         if (!frame_ || frameObservation_)
             return true;
         try {
-            frame_->Pump(resumed);
+            frame_->Pump(resumed, &raw, windowFocusInterrupted);
             const auto *outcome = frame_->Observation();
             if (!outcome)
                 return false;

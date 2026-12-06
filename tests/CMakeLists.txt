@@ -1947,7 +1947,7 @@ if(HORO_BUILD_XR_OPENXR)
     target_include_directories(HoroXROpenXRTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         "${PROJECT_SOURCE_DIR}/apps/android-package-qualification")
     target_link_libraries(HoroXROpenXRTests PRIVATE HoroEngine::XROpenXR HoroXROpenXRHostInterface HoroEngine::XRApi
-        HoroXROpenXRAnchorSaveHost HoroOpenXRApplicationClock HoroEngine::XRInputBindings Vulkan::Headers)
+        HoroXROpenXRAnchorSaveHost HoroOpenXRApplicationClock HoroEngine::XRInputBindings HoroXRRuntimeHostInterface Vulkan::Headers)
     target_compile_definitions(HoroXROpenXRTests PRIVATE XR_USE_GRAPHICS_API_VULKAN)
     horo_register_catch_test(HoroXROpenXRTests LABELS "unit;xr;headless;native;lifecycle")
 
@@ -6455,7 +6455,8 @@ if (HORO_BUILD_RENDER_VULKAN)
         target_link_libraries(HoroXROpenXRVulkanHostInterfaceConsumer PRIVATE HoroXROpenXRVulkanHostInterface)
         add_dependencies(HoroRenderVulkanTests HoroXROpenXRVulkanHostInterfaceConsumer)
         target_link_libraries(HoroRenderVulkanTests PRIVATE HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkan
-            HoroOpenXRApplicationClock HoroEngine::XRInputBindings HoroRenderGraphTemplateInterface)
+            HoroOpenXRApplicationClock HoroEngine::XRInputBindings HoroRenderGraphTemplateInterface HoroXRRuntimeHostInterface
+            HoroEngine::RuntimeFrame)
     endif ()
     if (TARGET HoroEditorVulkanXrHostInterface)
         target_sources(HoroRenderVulkanTests PRIVATE unit/editor/EditorVulkanXrMirrorTests.cpp)

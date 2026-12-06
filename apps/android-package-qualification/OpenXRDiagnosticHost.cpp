@@ -235,6 +235,8 @@ namespace Horo::AndroidQualification {
             resumed_ = true;
         else if (command == APP_CMD_PAUSE || command == APP_CMD_STOP || command == APP_CMD_DESTROY)
             resumed_ = false;
+        if (command == APP_CMD_LOST_FOCUS)
+            inputFocusInterrupted_ = true;
 #endif
         if (state_ == State::Attempted)
             return;
@@ -247,8 +249,11 @@ namespace Horo::AndroidQualification {
     /** @copydoc OpenXRDiagnosticHost::Pump */
     void OpenXRDiagnosticHost::Pump(android_app &app, const Input::RawInputSnapshot &raw) noexcept {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
-        if (rendererSession_ && !rendererSession_->PumpFrame(resumed_ && !app.destroyRequested, raw))
-            return;
+        if (rendererSession_) {
+            const auto focusInterrupted = std::exchange(inputFocusInterrupted_, false);
+            if (!rendererSession_->PumpFrame(resumed_ && !app.destroyRequested, raw, focusInterrupted))
+                return;
+        }
 #endif
         if (!PollRetirement())
             return;

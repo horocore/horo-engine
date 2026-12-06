@@ -53,7 +53,7 @@ namespace Horo::AndroidQualification {
 #endif
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
         /** @brief Advances the opt-in frame while the exact Activity is live and reports when retirement may proceed. */
-        [[nodiscard]] bool PumpFrame(bool resumed, const Input::RawInputSnapshot &raw);
+        [[nodiscard]] bool PumpFrame(bool resumed, const Input::RawInputSnapshot &raw, bool windowFocusInterrupted);
         /** @brief Supplies the actual stereo projection outcome after complete retirement. */
         [[nodiscard]] const Result<void> *CompletedFrame() const noexcept;
 #endif
