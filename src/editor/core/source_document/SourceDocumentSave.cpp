@@ -315,8 +315,8 @@ namespace Horo::Editor {
     }
 
     namespace {
-        /** @brief Checks portable filename aliases while the caller holds the destination lease. */
-        Result<void> RequireFreeRenameDestination(const std::filesystem::path &path, const DurableFileSystem &files,
+        /** @brief Confirms that no existing name occupies the exact or portable destination. */
+        Result<void> RequireFreeSourceDestination(const std::filesystem::path &path, const DurableFileSystem &files,
                                                   const CancellationToken &stop) {
             constexpr auto MaximumDirectoryEntries = 8192;
             const auto entries = files.ListDirectory(path.parent_path(), MaximumDirectoryEntries, stop);
@@ -410,7 +410,7 @@ namespace Horo::Editor {
     /** @copydoc SourceDocumentService::Storage::LockMove */
     Result<void> SourceDocumentService::Storage::LockMove(StagedMove &rename, DurableFileSystem &files,
                                                           const CancellationToken cancellation) const {
-        const auto free = RequireFreeRenameDestination(rename.destination, files, cancellation);
+        const auto free = RequireFreeSourceDestination(rename.destination, files, cancellation);
         if (free.HasError())
             return free;
         if (!rename.restore) {
@@ -449,7 +449,7 @@ namespace Horo::Editor {
             } else if (!IsSourceTrashPayload(projectRoot, move.destination)) {
                 return &SaveConflict;
             }
-            if (RequireFreeRenameDestination(move.destination, files, cancellation).HasError())
+            if (RequireFreeSourceDestination(move.destination, files, cancellation).HasError())
                 return cancellation.IsCancellationRequested() ? &Cancelled : &SaveConflict;
             if (move.restore) {
                 if (!IsSourceTrashPayload(projectRoot, move.From()))
@@ -472,7 +472,7 @@ namespace Horo::Editor {
     /** @copydoc SourceDocumentService::Storage::MoveSources */
     Result<void> SourceDocumentService::Storage::MoveSources(const std::span<StagedMove> renames, DurableFileSystem &files,
                                                              const CancellationToken cancellation, const SourceBatchDiskEvidence *evidence,
-                                                             const StagedBatch *edits) const {
+                                                             const StagedBatch *edits, const std::span<const DraftRequest> drafts) const {
         std::size_t visible{};
         const ErrorCodeDescriptor *failure{};
         for (const auto &move : renames) {
@@ -482,9 +482,16 @@ namespace Horo::Editor {
             if (failure)
                 break;
         }
-        if (!failure && edits && !edits->items.empty()) {
+        if (!failure) {
             try {
-                if (VerifyBatchEvidence(*edits, *evidence, files, cancellation).HasError())
+                const auto vacant = [&](const DraftRequest &draft) {
+                    const auto path = Detail::SourcePath(projectRoot, draft.identity, draft.path);
+                    return path.HasValue() && path.Value() == draft.path &&
+                           RequireFreeSourceDestination(draft.path, files, cancellation).HasValue();
+                };
+                const bool editsChanged =
+                    edits && !edits->items.empty() && VerifyBatchEvidence(*edits, *evidence, files, cancellation).HasError();
+                if (editsChanged || !std::ranges::all_of(drafts, vacant))
                     failure =
                         cancellation.IsCancellationRequested() ? &SourceDocumentErrors::Cancelled : &SourceDocumentErrors::SaveConflict;
             } catch (...) {

@@ -200,9 +200,10 @@ namespace Horo::Editor {
         [[nodiscard]] const ErrorCodeDescriptor *TrySourceMove(const StagedMove &rename, DurableFileSystem &files,
                                                                AtomicFileReplacementReceipt &receipt,
                                                                CancellationToken cancellation) const noexcept;
-        /** @brief Moves a group under its leases and restores visible moves in reverse order on failure. */
+        /** @brief Moves a group under its leases and restores visible moves if any final evidence, including draft vacancy, fails. */
         [[nodiscard]] Result<void> MoveSources(std::span<StagedMove> renames, DurableFileSystem &files, CancellationToken cancellation,
-                                               const SourceBatchDiskEvidence *evidence = nullptr, const StagedBatch *edits = nullptr) const;
+                                               const SourceBatchDiskEvidence *evidence = nullptr, const StagedBatch *edits = nullptr,
+                                               std::span<const DraftRequest> drafts = {}) const;
         /** @brief Publishes rekeys and retires deleted records after every physical move reaches durability. */
         void PublishMoves(std::span<StagedMove> moves) noexcept;
         /** @brief Reserves disk read scratch alongside the staged text, then verifies every original disk base. */

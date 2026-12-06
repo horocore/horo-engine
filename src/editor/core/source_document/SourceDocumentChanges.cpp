@@ -451,10 +451,9 @@ namespace Horo::Editor {
             }
             if (cancellation.IsCancellationRequested())
                 return Failure<SourceFileReviewBatch>(SourceDocumentErrors::Cancelled);
-            if (!moves.empty()) {
-                if (const auto moved = storage_->MoveSources(moves, files, cancellation, &evidence, &batch); moved.HasError())
-                    return Output::Failure(moved.ErrorValue());
-            }
+            const auto *recheckEdits = moves.empty() ? nullptr : &batch;
+            if (const auto moved = storage_->MoveSources(moves, files, cancellation, &evidence, recheckEdits, drafts); moved.HasError())
+                return Output::Failure(moved.ErrorValue());
             storage_->PublishStagedEdits(batch.items);
             storage_->PublishMoves(moves);
             static_assert(std::is_nothrow_move_constructible_v<Storage::Record>);

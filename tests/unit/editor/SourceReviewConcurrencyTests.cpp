@@ -859,6 +859,7 @@ namespace {
             int failOnMove{};
             int moves{};
             const ErrorCodeDescriptor *nativeRefusal{};
+            std::filesystem::path lateDraftOccupant;
 
             Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
                                              std::filesystem::perms mode) override {
@@ -871,6 +872,10 @@ namespace {
                 if (moves == failOnMove && nativeRefusal)
                     return Result<void>::Failure(MakeError(*nativeRefusal));
                 auto moved = native.MoveFileNoReplaceTracked(from, to, receipt);
+                if (moves == 1 && receipt.WasCommitted() && !lateDraftOccupant.empty()) {
+                    std::ofstream external{lateDraftOccupant, std::ios::binary};
+                    external << "external draft destination";
+                }
                 if (moves == failOnMove && receipt.WasCommitted())
                     return Result<void>::Failure(MakeError(SourceDocumentErrors::ReadFailed));
                 return moved;
@@ -936,6 +941,11 @@ namespace {
         SourceReviewCommand command;
         REQUIRE(QueueSourceReview("workspace", decisions, policy, plan, lifetime.Token(), command));
         REQUIRE(reviews.Process(command, open.Documents(), &jobs, project.directory, &files, &open));
+        bool cancelledBeforeMove = false;
+        SECTION("Cancellation before publication starts preserves every original") {
+            lifetime.RequestCancellation();
+            cancelledBeforeMove = true;
+        }
         SECTION("The second visible move cannot confirm durability") {
             files.failOnMove = 2;
         }
@@ -946,6 +956,9 @@ namespace {
         SECTION("A filesystem without exclusive moves reports platform support") {
             files.failOnMove = 2;
             files.nativeRefusal = &DurableFileErrors::MoveUnsupported;
+        }
+        SECTION("An external draft destination appears during the first visible move") {
+            files.lateDraftOccupant = project.directory / "draft.cpp";
         }
         if (includeDeletion) {
             SECTION("The Trash move fails after completing both renames") {
@@ -963,14 +976,23 @@ namespace {
         };
         drain();
         const auto trash = project.directory / ".horo/local/trash";
-        if (files.failOnMove) {
+        if (cancelledBeforeMove || files.failOnMove || !files.lateDraftOccupant.empty()) {
             auto expected = SourceTransactionFeedback::Conflict;
-            if (files.nativeRefusal == &DurableFileErrors::CrossVolume)
+            if (cancelledBeforeMove)
+                expected = SourceTransactionFeedback::Cancelled;
+            else if (files.nativeRefusal == &DurableFileErrors::CrossVolume)
                 expected = SourceTransactionFeedback::CrossVolume;
-            if (files.nativeRefusal == &DurableFileErrors::MoveUnsupported)
+            else if (files.nativeRefusal == &DurableFileErrors::MoveUnsupported)
                 expected = SourceTransactionFeedback::MoveUnsupported;
             CHECK(reviews.Status().feedback == expected);
-            CHECK(files.moves == 2 * files.failOnMove - static_cast<int>(files.nativeRefusal != nullptr));
+            if (files.lateDraftOccupant.empty()) {
+                CHECK(files.moves == 2 * files.failOnMove - static_cast<int>(files.nativeRefusal != nullptr));
+            } else {
+                CHECK(files.moves == (includeDeletion ? 6 : 4));
+                std::ifstream external{files.lateDraftOccupant, std::ios::binary};
+                CHECK(std::string(std::istreambuf_iterator<char>{external}, {}) == "external draft destination");
+            }
+            CHECK_FALSE(reviews.Status().audit);
             CHECK(a.IsCurrent());
             CHECK(b.IsCurrent());
             CHECK(edit.IsCurrent());
@@ -978,11 +1000,18 @@ namespace {
             CHECK(open.DocumentRegistry().IsCurrent(a.Identity()));
             CHECK(open.DocumentRegistry().IsCurrent(b.Identity()));
             CHECK_FALSE(open.DocumentRegistry().Find({DocumentKind::Source, draft}));
-            CHECK(std::filesystem::is_regular_file(project.directory / "a.cpp"));
-            CHECK(std::filesystem::is_regular_file(project.directory / "b.cpp"));
+            const auto read = [&](const char *name) {
+                std::ifstream disk{project.directory / name, std::ios::binary};
+                return std::string(std::istreambuf_iterator<char>{disk}, {});
+            };
+            CHECK(read("a.cpp") == "alpha");
+            CHECK(read("b.cpp") == "beta");
+            CHECK(read("edit.cpp") == "base");
+            CHECK(read("delete.cpp") == "remove");
+            if (files.lateDraftOccupant.empty())
+                CHECK_FALSE(std::filesystem::exists(project.directory / "draft.cpp"));
             CHECK_FALSE(std::filesystem::exists(project.directory / "new-a.cpp"));
             CHECK_FALSE(std::filesystem::exists(project.directory / "new-b.cpp"));
-            CHECK(std::filesystem::is_regular_file(project.directory / "delete.cpp"));
             CHECK((!std::filesystem::exists(trash) || std::filesystem::is_empty(trash)));
             return;
         }
