@@ -2089,7 +2089,8 @@ namespace Horo::Editor {
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_impact"), Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(),
                                 fonts);
-                if (Button(locale, "ask_with_scene_count", CanSendPrompt())) {
+                const bool exhausted = DrawReviewQuotaExhaustion(locale);
+                if (Button(locale, "ask_with_scene_count", CanSendPrompt() && !exhausted)) {
                     sceneQueryReview_.reset();
                     Send(prompt_, review.scene.count);
                     return;

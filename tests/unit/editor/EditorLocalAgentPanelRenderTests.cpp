@@ -1983,6 +1983,51 @@ namespace {
         CHECK(fixture.DrawnText().find("Current scene objects " + std::to_string(scene.count)) != std::string::npos);
     }
 
+    TEST_CASE("An exhausted provider budget preserves the scene count review until denial or retirement",
+              "[editor][agent][gui][provider-budget]") {
+        const bool session = GENERATE(false, true);
+        const EditorProviderOperationLimits limits =
+            session ? EditorProviderOperationLimits{.session = 0} : EditorProviderOperationLimits{.project = 0};
+        AgentSceneCountSnapshot scene{1, 1, 3};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.sceneObjectCount = [&] {
+                return scene;
+            };
+        }, {}, {.limits = limits, .policy = EditorModelProviderPolicy::LocalOnly}};
+        const auto *reason =
+            session ? "AI provider operation limit for this editor session" : "AI provider operation limit for this project";
+        const auto *usage = session ? "Editor session AI operations 0/0" : "Project AI operations 0/0";
+        constexpr std::string_view evidence = "Current scene objects 3";
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Count the objects");
+        fixture.Activate("###scene_query_review");
+        const auto reviewed = fixture.DrawnText();
+        REQUIRE(reviewed.find(evidence) != std::string::npos);
+        CHECK(reviewed.find(reason) != std::string::npos);
+        CHECK(reviewed.find(usage) != std::string::npos);
+
+        fixture.Activate("###ask_with_scene_count");
+        const auto exhausted = fixture.DrawnText();
+        CHECK(exhausted.find(evidence) != std::string::npos);
+        CHECK(exhausted.find(reason) != std::string::npos);
+        CHECK(exhausted.find(usage) != std::string::npos);
+        CHECK(exhausted.find("Waiting for the local model service") == std::string::npos);
+
+        fixture.Activate("###scene_query_deny");
+        const auto denied = fixture.DrawnText();
+        CHECK(denied.find("Scene object count query was denied.") != std::string::npos);
+        CHECK(denied.find(evidence) == std::string::npos);
+
+        fixture.Activate("###scene_query_review");
+        REQUIRE(fixture.DrawnText().find(evidence) != std::string::npos);
+        ++scene.documentRevision;
+        const auto retired = fixture.DrawnText();
+        CHECK(retired.find(evidence) == std::string::npos);
+        CHECK(retired.find(usage) != std::string::npos);
+    }
+
     TEST_CASE("Model discovery preserves the viewport review for the next inference", "[.][chat-http]") {
         const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(modelEndpoint);
