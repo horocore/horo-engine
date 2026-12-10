@@ -970,8 +970,14 @@ namespace Horo::AI {
             ExpectError(GenerateBuiltinQueryCandidates(plan.Value(), *contexts.Value(), output), AIErrors::EnvironmentQueryContextStale);
 
             const AgentHandle agent{AiRuntimeIncarnation::Create(7).Value(), {1, 1}};
-            auto execution = AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value()},
-                                                    {.submittedTick = 4, .deadlineTick = 44, .maximumCandidates = 3, .bestCount = best});
+            QueryExecutionSettings settings{.submittedTick = 4, .deadlineTick = 44, .bestCount = best};
+            ExpectError(AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value()}, settings),
+                        AIErrors::EnvironmentQueryLimitExceeded);
+            settings.maximumCandidates = EnvironmentQuerySchemaLimits::MaximumResults + 1;
+            ExpectError(AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value()}, settings),
+                        AIErrors::EnvironmentQueryLimitExceeded);
+            settings.maximumCandidates = EnvironmentQuerySchemaLimits::MaximumResults;
+            auto execution = AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value()}, settings);
             REQUIRE(execution.HasValue());
             RunPointQuery(*execution.Value(), 5);
             const auto *published = execution.Value()->Published();

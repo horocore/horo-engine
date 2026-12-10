@@ -335,7 +335,8 @@ namespace Horo::AI {
                                                                                 QueryScoringPlan scoring, QueryExecutionSettings settings,
                                                                                 std::unique_ptr<IOwnerQueryExecutionSource> source,
                                                                                 QueryExecutionMode mode);
-        void BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse);
+        /** @brief Binds reuse to the caller's requested capacity, independently of captured storage bounds. */
+        void BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse, std::size_t requestedCandidates);
         [[nodiscard]] bool TryPublishCached();
 
         QueryExecution(QueryExecutionInputs inputs, QueryGeneratorProvenance provenance, QueryScoringPlan scoring,

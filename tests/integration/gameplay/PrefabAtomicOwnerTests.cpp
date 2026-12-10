@@ -1131,7 +1131,7 @@ namespace Horo::Application::PrefabAtomicTest {
             REQUIRE(limited.HasValue());
             REQUIRE(smaller.HasValue());
             Sha256Builder replayProfile;
-            constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v3"};
+            constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v4"};
             (void)replayProfile.Update(std::as_bytes(std::span{scheduleContract.data(), scheduleContract.size()}));
             (void)replayProfile.Update(std::as_bytes(std::span{digest.bytes}));
             CHECK(defaults.Value()->ReplayProfile() == replayProfile.Finalize());

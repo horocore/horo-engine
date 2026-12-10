@@ -956,21 +956,28 @@ namespace Horo::Application::CharacterSceneProductTest {
             GameplayMixed,
             GameplayDeterministic,
             GameplayUnqualified,
+            AuthoredPointDefaultBudget,
+            AuthoredPointProjectBudget,
             PendingOnShutdown,
             PendingOnCellWithdrawal
         };
-        const auto scenario = GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
-                                       Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface,
-                                       Scenario::SurfaceVisibility, Scenario::SurfaceNavigation, Scenario::SurfaceMixed,
-                                       Scenario::AuthoredMixed, Scenario::GameplayMixed, Scenario::GameplayDeterministic,
-                                       Scenario::GameplayUnqualified, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal);
+        const auto scenario =
+            GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
+                     Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
+                     Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
+                     Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::AuthoredPointDefaultBudget,
+                     Scenario::AuthoredPointProjectBudget, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal);
         const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
         const bool withdrawQuerier = scenario == Scenario::PendingOnCellWithdrawal;
         const bool surfaceVisibility = scenario == Scenario::SurfaceVisibility || scenario == Scenario::SurfaceMixed;
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
-        const bool deterministic = scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
-        const bool gameplayTest = deterministic || scenario == Scenario::GameplayMixed;
+        const bool authoredProjectBudget = scenario == Scenario::AuthoredPointProjectBudget;
+        const bool detachedPoint = authoredProjectBudget || scenario == Scenario::AuthoredPointDefaultBudget;
+        const bool gameplayTest =
+            scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified || scenario == Scenario::GameplayMixed;
+        const bool deterministic =
+            detachedPoint || scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
         const bool authored = gameplayTest || scenario == Scenario::AuthoredMixed;
         const bool scoreCost = scenario != Scenario::Reachability;
         const bool usesDistance =
@@ -1009,10 +1016,10 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                         MakeIdentity<QueryResultSchemaId>(1), "Authored tactical positions", points, 1);
         }
         const auto destination = Math::WorldCoordinate64::FromMillimeters(1500, 0, 1500);
-        if (withdrawQuerier) {
+        if (withdrawQuerier || detachedPoint) {
             const std::array points{destination};
             generator = CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
-                                                        MakeIdentity<QueryResultSchemaId>(1), "Streamed querier destination", points, 1);
+                                                        MakeIdentity<QueryResultSchemaId>(1), "Authored tactical destination", points, 1);
         }
         REQUIRE(generator.HasValue());
         if (scenario == Scenario::VisibilityFirst) {
@@ -1101,6 +1108,9 @@ namespace Horo::Application::CharacterSceneProductTest {
         REQUIRE(schemaBytes.HasValue());
 
         NavigationProductFixture fixture;
+        constexpr std::size_t smallQueryBudget = 2048;
+        if (authoredProjectBudget)
+            fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"query":{"maximumWorkUnitsPerTick":2048}})");
         const auto add = [&](const std::uint8_t serial, const std::string_view type, const std::string &path,
                              std::vector<std::uint8_t> bytes) {
             const auto id = Assets::AssetId::FromBytes({serial});
@@ -1196,6 +1206,8 @@ namespace Horo::Application::CharacterSceneProductTest {
                 input.mountedWorld = mountedWorld;
                 input.worldJobs = &project.jobs;
             }
+            if (authoredProjectBudget)
+                CHECK(project.queryWorkUnitsLimit == smallQueryBudget);
             input.cookedDecisions = std::make_shared<const Internal::HeadlessCookedDecisionInput>(
                 Internal::HeadlessCookedDecisionInput{.committed = *project.committed,
                                                       .bindings = {{controller, assets.front().record.id}},
@@ -1205,7 +1217,8 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                                                                       ? AiSchedulingMode::Deterministic
                                                                                                       : AiSchedulingMode::BestEffort},
                                                                                          {}},
-                                                      .provider = Internal::HeadlessDecisionProvider::SelectedNativeGameplay});
+                                                      .provider = Internal::HeadlessDecisionProvider::SelectedNativeGameplay,
+                                                      .queryWorkUnitsLimit = project.queryWorkUnitsLimit});
         });
         if (scenario == Scenario::GameplayUnqualified) {
             REQUIRE(started.HasError());
@@ -1252,10 +1265,11 @@ namespace Horo::Application::CharacterSceneProductTest {
         auto read = [&] {
             return Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, key);
         };
-        if (!surface && !deterministic)
+        if (detachedPoint || (!surface && !deterministic))
             CHECK_FALSE(read().Value());
+        const std::size_t publicationAttempts = detachedPoint ? 6 : 80;
         std::optional<BlackboardValue> winner;
-        for (std::size_t attempt = 0; attempt < 80 && !winner; ++attempt) {
+        for (std::size_t attempt = 0; attempt < publicationAttempts && !winner; ++attempt) {
             if (!deterministic)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             product.RunFrame();
@@ -1268,6 +1282,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(value.HasValue());
             winner = std::move(value).Value();
         }
+        CAPTURE(static_cast<int>(scenario), product.tick, authoredProjectBudget);
         REQUIRE(winner);
         const auto actual = std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*winner));
         // This Detour provider scores through the cooked triangle's center, so the upper corner of the small lattice costs least.
@@ -1279,6 +1294,8 @@ namespace Horo::Application::CharacterSceneProductTest {
             expected = Math::WorldCoordinate64::FromMillimeters(1000, 0, 1000);
         if (gameplayTest)
             expected = Math::WorldCoordinate64::FromMillimeters(1500, 0, 500);
+        if (detachedPoint)
+            CHECK(product.tick <= 8);
         CAPTURE(static_cast<int>(scenario), actual.Millimeters(), expected.Millimeters());
         CHECK(actual == expected);
     }

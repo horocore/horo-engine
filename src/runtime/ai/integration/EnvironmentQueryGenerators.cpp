@@ -133,6 +133,19 @@ namespace Horo::AI {
             return base + delta;
         }
 
+        /** @brief Counts the square slots enclosing the validated lattice, before ring and range exclusions. */
+        [[nodiscard]] std::size_t LatticeSlotCount(const QueryPointLattice &lattice) noexcept {
+            const std::size_t width = 2U * lattice.outerSteps + 1U;
+            return width * width;
+        }
+
+        /** @brief Bounds detached candidate storage and ranking from the already captured generator. */
+        [[nodiscard]] std::size_t DetachedCandidateLimit(const BuiltinDetachedPointCandidates &generator) noexcept {
+            if (const auto *points = std::get_if<AuthoredPoints>(&generator.source))
+                return points->count;
+            return LatticeSlotCount(std::get<BuiltinDetachedPointCandidates::Lattice>(generator.source).policy);
+        }
+
         /** @brief Evaluates a bounded square/annulus in canonical lattice order, with an optional publication destination. */
         [[nodiscard]] QueryGenerationResult SampleLattice(const Math::WorldCoordinate64 center, const QueryPointLattice &lattice,
                                                           const QueryGeneratorProvenance &origin,
@@ -508,8 +521,7 @@ namespace Horo::AI {
         if (const auto *lattice = std::get_if<Lattice>(&source)) {
             if (!ValidLattice(lattice->policy))
                 return 0;
-            const std::size_t width = 2U * lattice->policy.outerSteps + 1U;
-            return 2 * width * width;
+            return 2 * LatticeSlotCount(lattice->policy);
         }
         const auto &points = std::get<Authored>(source);
         return points.count <= points.values.size() ? points.count : 0;
@@ -948,12 +960,17 @@ namespace Horo::AI {
         // Reserve the complete generation pass and one stage lookup plus distance evaluation.
         const QueryOwnerWorkLimits limits{captured.values.WorkUnits(), 1U + std::bit_width(tests.Value().kernels.size())};
         settings.generatorWorkUnits = limits.generationUnits;
+        const auto requestedCandidates = settings.maximumCandidates;
+        if (requestedCandidates > EnvironmentQuerySchemaLimits::MaximumResults)
+            return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+        const auto &detached = std::get<BuiltinDetachedPointCandidates>(captured.values.source);
+        settings.maximumCandidates = std::min(requestedCandidates, DetachedCandidateLimit(detached));
         auto source = std::make_unique<PointOwnerSource>(scene, std::move(captured.values), std::move(tests).Value().kernels, limits);
         const auto mode = reuse.cache ? QueryExecutionMode::AdaptiveRealtime : QueryExecutionMode::DeterministicWorkUnits;
         auto admitted = QueryExecution::AdmitOwner(std::move(inputs), captured.provenance, std::move(scoring).Value(), settings,
                                                    std::move(source), mode);
         if (reuse.cache && admitted.HasValue() && HasOnlyBuiltinPointContexts(plan))
-            admitted.Value()->BindPointCache(scene, reuse);
+            admitted.Value()->BindPointCache(scene, reuse, requestedCandidates);
         return admitted;
     }
 

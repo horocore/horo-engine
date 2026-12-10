@@ -344,14 +344,15 @@ namespace Horo::AI {
         return admitted;
     }
 
-    void QueryExecution::BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse) {
+    /** @copydoc QueryExecution::BindPointCache */
+    void QueryExecution::BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse,
+                                        const std::size_t requestedCandidates) {
         if ((debug_ && !reuse.allowCachedInspection) || inputs_.outputAuthorization || reuse.artifact == Sha256Digest{})
             return;
         static_assert(EnvironmentQuerySchemaLimits::MaximumResults <= 0xffffU);
-        const auto candidates = settings_.maximumCandidates;
         const auto winners = settings_.bestCount;
-        const std::array parameters{std::byte{1}, std::byte(candidates >> 8U), std::byte(candidates), std::byte(winners >> 8U),
-                                    std::byte(winners)};
+        const std::array parameters{std::byte{1}, std::byte(requestedCandidates >> 8U), std::byte(requestedCandidates),
+                                    std::byte(winners >> 8U), std::byte(winners)};
         cache_ = std::make_unique<CacheBinding>(CacheBinding{scene, reuse.cache, reuse.artifact, parameters});
     }
 
