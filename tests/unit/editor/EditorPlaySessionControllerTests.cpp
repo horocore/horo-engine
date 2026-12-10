@@ -1455,14 +1455,14 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     const auto projectFactory =
         MakeEditorProjectSceneFactory(reloadJobs ? *reloadJobs : project.jobs,
                                       {.cooked = SceneCookSelection{project.cooked.path, target},
-                                       .decisions =
-                                           EditorPlayDecisionSelection{project.project.dir.path,
-                                                                       project.sceneId,
-                                                                       {{controller, decisionId, {}}},
-                                                                       std::move(disclosure),
-                                                                       livePerception ? perceptionPath : "",
-                                                                       Duration::FromMilliseconds(10),
-                                                                       decisionDebug || projectDisallowsDebug || deferStepUntilWake},
+                                       .decisions = EditorPlayDecisionSelection{project.project.dir.path,
+                                                                                project.sceneId,
+                                                                                {{controller, decisionId, {}}},
+                                                                                std::move(disclosure),
+                                                                                livePerception ? perceptionPath : "",
+                                                                                Duration::FromMilliseconds(10),
+                                                                                decisionDebug || projectDisallowsDebug ||
+                                                                                    deferStepUntilWake || reloadController},
                                        .perceptionEvents = std::move(hearingProducer)});
     const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
         return projectFactory(project.project.dir.path, id, definition);
@@ -1514,7 +1514,7 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     REQUIRE(scenePolicy);
     using DebugAccess = Editor::EditorPlayDecisionDebugAccess;
     auto expectedDebug = DebugAccess::ReadOnly;
-    if (decisionDebug || deferStepUntilWake)
+    if (decisionDebug || deferStepUntilWake || reloadController)
         expectedDebug = DebugAccess::ControlsGranted;
     if (projectDisallowsDebug)
         expectedDebug = DebugAccess::DeniedByProject;
@@ -1569,11 +1569,20 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     CHECK(inspection.tick == 1);
     if (reloadController) {
         using ReloadState = Editor::EditorPlayDecisionReloadState;
+        using enum Editor::EditorPlayDecisionDebugAction;
         const auto initial = play.ReadDecisionReloadRequest();
         REQUIRE(initial);
         CHECK(initial->controller == controller);
         CHECK(initial->artifact == decisionId);
         CHECK(initial->currentPlan == decision->Digest());
+        const auto debugAgent = inspection.agent;
+        play.SetDecisionDebugView(debugAgent);
+        const auto initialDebug = play.ReadDecisionDebugState();
+        REQUIRE(initialDebug);
+        REQUIRE(initialDebug->trace);
+        const Editor::EditorPlayDecisionBreakpoint breakpoint{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0,
+                                                              initialDebug->trace->Header().planDigest};
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, SetBreakpoint, breakpoint}));
         const auto jobsBefore = reloadJobs->SnapshotIfChanged(0);
         REQUIRE(play.QueueDecisionReload(*initial).HasValue());
         REQUIRE(play.QueueDecisionReload(*initial).HasValue());
@@ -1597,6 +1606,10 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         const auto unchanged = play.ReadDecisionReloadOutcome(*initial);
         REQUIRE(unchanged);
         CHECK(unchanged->state == ReloadState::AlreadyCurrent);
+        REQUIRE(play.ReadDecisionDebugState());
+        CHECK(play.ReadDecisionDebugState()->breakpoint == breakpoint);
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Pause}));
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Step}));
         const auto reload = [&](const Editor::EditorPlayDecisionReloadRequest &scope) {
             REQUIRE(play.QueueDecisionReload(scope).HasValue());
             REQUIRE(play.QueueDecisionReload(scope).HasValue());
@@ -1644,6 +1657,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         CHECK(rejected.error->Value() == AI::AIErrors::DecisionAssetActivationInvalid.code.Value());
         CHECK(play.ReadDecisionReloadRequest() == initial);
         CHECK(retainedTask.IsCurrent());
+        REQUIRE(play.ReadDecisionDebugState());
+        CHECK(play.ReadDecisionDebugState()->breakpoint == breakpoint);
 
         publish(scene.Value());
         CHECK(reload(*initial).state == ReloadState::Applied);
@@ -1653,6 +1668,12 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         CHECK(active->currentPlan == replacement->Digest());
         CHECK_FALSE(retainedTask.IsCurrent());
         CHECK(play.QueueDecisionReload(*initial).HasError());
+        const auto reloadedDebug = play.ReadDecisionDebugState();
+        REQUIRE(reloadedDebug);
+        CHECK_FALSE(reloadedDebug->breakpoint);
+        CHECK(reloadedDebug->paused);
+        CHECK(reloadedDebug->stepPending);
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Resume}));
         REQUIRE(play.Resume().HasValue());
         REQUIRE(tick().HasValue());
         CHECK(providerState->startTick == 3);

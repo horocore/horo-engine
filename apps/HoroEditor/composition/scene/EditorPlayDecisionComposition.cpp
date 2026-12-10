@@ -433,7 +433,16 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             reject(published.ErrorValue().code);
             return;
         }
-        committedDecisionTrace_.reset();
+        if (decisionTraceOwner_) {
+            const auto inspected = scene->Get(*decisionTraceOwner_);
+            if (inspected.HasValue() && inspected.Value().components && inspected.Value().components->aiController &&
+                inspected.Value().components->aiController->controller == request.controller) {
+                committedDecisionTrace_.reset();
+                if (decisionDebug_ && decisionDebug_->breakpoint && decisionDebug_->breakpoint->planDigest == previous->Digest() &&
+                    IsAgentInspectionCurrent(*decisionTraceOwner_, decisionDebug_->agent))
+                    decisionDebug_->breakpoint.reset();
+            }
+        }
         outcome.state = State::Applied;
     }
 
