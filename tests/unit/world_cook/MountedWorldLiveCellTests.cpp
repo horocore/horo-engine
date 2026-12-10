@@ -686,13 +686,36 @@ namespace Horo::WorldCook {
         REQUIRE(descriptors.HasValue());
         auto resident = AI::TestSupport::MakeFixture(815, 814, 101, 0);
         resident.agent.controller->requiredCapabilities = required;
+        const AI::PerceptionBlackboardProjection keys{MakeIdentity<AI::BlackboardKeyId>(94), MakeIdentity<AI::BlackboardKeyId>(95)};
+        const auto collection = [](const AI::BlackboardKeyId key, const AI::BlackboardValueKind kind) {
+            return AI::BlackboardKeyDescriptor{.key = key,
+                                               .kind = kind,
+                                               .cardinality = AI::BlackboardValueCardinality::Collection,
+                                               .maximumCollectionElements = 1,
+                                               .defaultValue = AI::BlackboardValue{AI::BlackboardCollectionValue{.elementKind = kind}}};
+        };
+        const auto unrelated = resident.schema->Keys().front().key;
+        const std::array schemaKeys{resident.schema->Keys().front(), collection(keys.sources, AI::BlackboardValueKind::EntityReference),
+                                    collection(keys.positions, AI::BlackboardValueKind::WorldCoordinate)};
+        auto schema = AI::BlackboardSchema::Capture(
+            {MakeIdentity<AI::BlackboardSchemaId>(816), 1, AI::BlackboardUnknownValuePolicy::Reject, schemaKeys});
+        REQUIRE(schema.HasValue());
+        resident.schema = std::make_shared<const AI::BlackboardSchema>(std::move(schema).Value());
+        resident.plan = AI::TestSupport::MakePlan(resident.schema, 817);
+        resident.descriptor.decisionAsset = resident.plan->Asset();
+        resident.descriptor.blackboardSchema = resident.schema;
+        resident.descriptor.decisionPlan = resident.plan;
+        resident.agent.controller->decisionAsset = resident.plan->Asset();
+        resident.agent.controller->blackboardSchema = resident.schema->Identity();
         const auto perception = std::make_shared<const ProjectScenePerceptionPolicy>(
             ProjectScenePerceptionPolicy{.definition = {99},
                                          .revision = {1},
                                          .controllers = {{.controller = controller.descriptor.controller,
                                                           .listeners = {listener},
                                                           .sources = {sense}},
-                                                         {.controller = resident.descriptor.controller, .listeners = {listener}}}});
+                                                         {.controller = resident.descriptor.controller,
+                                                          .listeners = {listener},
+                                                          .blackboardProjection = keys}}});
         auto catalog =
             BindProjectPerceptionEndpoints(*perception,
                                            std::make_shared<const AI::PerceptionDescriptorRegistry>(std::move(descriptors).Value()),
@@ -841,6 +864,44 @@ namespace Horo::WorldCook {
         REQUIRE(originalScene);
         const auto observer = originalScene->Find({42});
         REQUIRE(observer);
+        const auto observerAgent = capability.ResolveAgent(resident.agent.agent.agent);
+        REQUIRE(observerAgent.HasValue());
+        const auto trueValue = AI::BlackboardValue{AI::BlackboardScalarValue{true}};
+        auto opened = capability.BeginBlackboardWrite(observerAgent.Value());
+        REQUIRE(opened.HasValue());
+        auto write = std::move(opened).Value();
+        REQUIRE(write.Stage({unrelated, trueValue}).HasValue());
+        REQUIRE(capability.CommitBlackboardWrite(observerAgent.Value(), std::move(write)).HasValue());
+        const auto snapshot = [&]() {
+            auto captured = ai.CaptureDecisionSnapshotAtSafePoint(observerAgent.Value());
+            REQUIRE(captured.HasValue());
+            return std::move(captured).Value();
+        };
+        const auto checkUnrelated = [&](const AI::BlackboardSnapshot &board) {
+            const auto value = board.Read(unrelated);
+            REQUIRE(value.HasValue());
+            CHECK(value.Value() == trueValue);
+        };
+        const auto checkProjection = [&](const AI::BlackboardSnapshot &board, const std::optional<S::EntityRef> source) {
+            const auto sources = board.Read(keys.sources);
+            const auto positions = board.Read(keys.positions);
+            REQUIRE(sources.HasValue());
+            REQUIRE(positions.HasValue());
+            REQUIRE(sources.Value());
+            REQUIRE(positions.Value());
+            const auto &sourceList = std::get<AI::BlackboardCollectionValue>(*sources.Value());
+            const auto &positionList = std::get<AI::BlackboardCollectionValue>(*positions.Value());
+            REQUIRE(sourceList.count == static_cast<std::size_t>(source.has_value()));
+            REQUIRE(positionList.count == sourceList.count);
+            if (source) {
+                CHECK(std::get<AI::BlackboardStoredEntityReference>(sourceList.elements[0]) ==
+                      AI::BlackboardStoredEntityReference{source->runtime.value, source->entity.index, source->entity.generation});
+                CHECK(std::get<Math::WorldCoordinate64>(positionList.elements[0]) == originalPosition.Value());
+            }
+            checkUnrelated(board);
+        };
+        const auto initialBoard = snapshot();
+        checkProjection(initialBoard, std::nullopt);
         const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
         REQUIRE(ai.PollPerceptionAtSensePoll(*originalScene, spatial, 1, quantum).HasValue());
         const auto observed = ai.ReadPerceptionAtSafePoint(*originalScene, *observer);
@@ -849,6 +910,13 @@ namespace Horo::WorldCook {
         const auto originalSource = AI::ProjectPerceptionSource(originalOwner.Value());
         CHECK(observed.Value().entries[0].key.source == originalSource);
         CHECK(observed.Value().entries[0].firstSensedTick == 1);
+        const auto stagedBoard = snapshot();
+        CHECK(stagedBoard.CapturedRevision() == initialBoard.CapturedRevision());
+        checkProjection(stagedBoard, std::nullopt);
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*originalScene, spatial, 1).HasValue());
+        const auto firstBoard = snapshot();
+        CHECK(firstBoard.CapturedRevision() == initialBoard.CapturedRevision() + 1);
+        checkProjection(firstBoard, originalOwner.Value());
         const auto originalFence = cellReadiness.Value().fence;
         CHECK(mount->IsLiveRegionPublished(*originalScene, request.occurrence, originalFence));
         CHECK_FALSE(mount->IsLiveRegionPublished(*originalScene, sibling.occurrence, originalFence));
@@ -876,6 +944,10 @@ namespace Horo::WorldCook {
         stage(Stage::Active);
         REQUIRE(attached());
         REQUIRE(siblingAttached());
+        REQUIRE(scene.ActiveScene());
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*scene.ActiveScene(), spatial, 1).HasValue());
+        const auto beforeWithdrawal = snapshot();
+        checkProjection(beforeWithdrawal, originalOwner.Value());
         REQUIRE(ai.ConfigureTaskSchedulerAtSafePoint(jobs).HasValue());
         const auto scheduler = ai.TaskSchedulerAtSafePoint();
         REQUIRE(scheduler.HasValue());
@@ -906,6 +978,14 @@ namespace Horo::WorldCook {
         REQUIRE(withdrawnMemory.HasValue());
         CHECK(withdrawnMemory.Value().count == 0);
         CHECK(scene.ActiveScene()->Get(originalOwner.Value()).HasError());
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.sources), AI::AIErrors::BlackboardInstanceStale);
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.positions), AI::AIErrors::BlackboardInstanceStale);
+        checkUnrelated(beforeWithdrawal);
+        REQUIRE(ai.PollPerceptionAtSensePoll(*scene.ActiveScene(), spatial, 2, quantum).HasValue());
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*scene.ActiveScene(), spatial, 2).HasValue());
+        const auto withdrawnBoard = snapshot();
+        CHECK(withdrawnBoard.CapturedRevision() == beforeWithdrawal.CapturedRevision() + 1);
+        checkProjection(withdrawnBoard, std::nullopt);
         CHECK_FALSE(mount->IsLiveRegionPublished(*scene.ActiveScene(), request.occurrence, originalFence));
         frame();
         stage(Stage::Active);
@@ -948,14 +1028,22 @@ namespace Horo::WorldCook {
         const auto beforeReacquisition = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
         REQUIRE(beforeReacquisition.HasValue());
         CHECK(beforeReacquisition.Value().count == 0);
-        REQUIRE(ai.PollPerceptionAtSensePoll(*scene.ActiveScene(), spatial, 2, quantum).HasValue());
+        REQUIRE(scene.ActiveScene()->Find(agentEntity.object) == replacementOwner.Value());
+        REQUIRE(ai.PollPerceptionAtSensePoll(*scene.ActiveScene(), spatial, 3, quantum).HasValue());
         const auto reacquired = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
         REQUIRE(reacquired.HasValue());
         REQUIRE(reacquired.Value().count == 1);
         const auto &currentStimulus = reacquired.Value().entries[0];
         CHECK(currentStimulus.key.source == AI::ProjectPerceptionSource(replacementOwner.Value()));
         CHECK(currentStimulus.key.source != originalSource);
-        CHECK(currentStimulus.firstSensedTick == 2);
+        CHECK(currentStimulus.firstSensedTick == 3);
+        CHECK(snapshot().CapturedRevision() == withdrawnBoard.CapturedRevision());
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*scene.ActiveScene(), spatial, 3).HasValue());
+        const auto replacementBoard = snapshot();
+        CHECK(replacementBoard.CapturedRevision() == withdrawnBoard.CapturedRevision() + 1);
+        checkProjection(replacementBoard, replacementOwner.Value());
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.sources), AI::AIErrors::BlackboardInstanceStale);
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.positions), AI::AIErrors::BlackboardInstanceStale);
         CHECK_FALSE(ai.Find(replacement.Value()).Value().hasRunningTask);
         CHECK(capability.CompleteTask(replacement.Value(), originalTask.Value()).HasError());
         CHECK(capability.CompleteTask(original.Value(), originalTask.Value()).HasError());
