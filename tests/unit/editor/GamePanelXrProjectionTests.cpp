@@ -19,8 +19,11 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cmath>
+#include <filesystem>
 #include <imgui_internal.h>
 #include <limits>
+#include <utility>
 
 namespace Horo::Editor::Tests {
     namespace {
@@ -56,12 +59,12 @@ namespace Horo::Editor::Tests {
         };
 
         std::size_t DrawImages(EditorGuiContextFixture &gui, GamePanel &panel, const EditorWorkspaceViewModel &model,
-                               const std::uintptr_t identity, const float width = 640.0F) {
+                               const std::uintptr_t identity, const float width = 640.0F, const float height = 300.0F) {
             std::size_t images{};
             for (int frame = 0; frame != 2; ++frame) {
                 gui.imgui.BeginFrame();
                 ImGui::SetNextWindowPos({0, 0});
-                ImGui::SetNextWindowSize({width, 300});
+                ImGui::SetNextWindowSize({width, height});
                 ImGui::Begin("Game projection", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
                 EditorWorkspaceViewCommandData commands;
                 panel.DrawPanel({0, 0}, ImGui::GetContentRegionAvail(), model, commands, gui.context);
@@ -256,6 +259,76 @@ namespace Horo::Editor::Tests {
         CHECK(DrawImages(gui, panel, model, viewport.identity) == 0);
         model.simulatorPreviewAvailable = true;
         CHECK(DrawImages(gui, panel, model, viewport.identity) != 0);
+        panel.OnDetach();
+    }
+
+    TEST_CASE("The Game panel keeps simulator recovery guidance readable in a narrow dock", "[unit][editor][gui][xr][simulator]") {
+        const auto locale = GENERATE("en-US", "tr-TR");
+        CAPTURE(locale);
+        EditorGuiContextFixture gui;
+        const auto catalogs = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
+        REQUIRE(gui.localization.LoadCatalogFile(catalogs / (std::string{locale} + ".json")));
+        REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        ImGui::GetStyle().Colors[ImGuiCol_Text] = Theme::Text();
+
+        LogicalViewport viewport;
+        viewport.ready = true;
+        GamePanel panel;
+        PanelContext context{gui.editorEvents, nullptr, &viewport};
+        panel.OnAttach(context);
+        EditorWorkspaceViewModel model;
+        model.playState = EditorPlayState::Playing;
+        model.playViewSource = EditorPlayViewSource::Simulator;
+        model.simulatorPreviewAvailable = true;
+        REQUIRE(DrawImages(gui, panel, model, viewport.identity) != 0);
+        model.simulatorPreviewAvailable = false;
+
+        const auto readGuidance = [&](const float width, const float height) {
+            REQUIRE(DrawImages(gui, panel, model, viewport.identity, width, height) == 0);
+            const auto textColor = ImGui::ColorConvertFloat4ToU32(Theme::Text());
+            std::size_t glyphIndices{};
+            std::optional<ImRect> bounds;
+            for (const auto *list : ImGui::GetDrawData()->CmdLists) {
+                for (const auto &command : list->CmdBuffer) {
+                    const ImRect clipped{command.ClipRect.x, command.ClipRect.y, command.ClipRect.z, command.ClipRect.w};
+                    for (unsigned index = command.IdxOffset; index < command.IdxOffset + command.ElemCount; ++index) {
+                        const auto &vertex = list->VtxBuffer[command.VtxOffset + list->IdxBuffer[index]];
+                        if (vertex.col != textColor || vertex.pos.y < 55.0F || !clipped.Contains(vertex.pos))
+                            continue;
+                        ++glyphIndices;
+                        if (!bounds)
+                            bounds.emplace(vertex.pos, vertex.pos);
+                        bounds->Add(vertex.pos);
+                    }
+                }
+            }
+            REQUIRE(bounds);
+            return std::pair{glyphIndices, *bounds};
+        };
+
+        const auto [visible, wide] = readGuidance(900.0F, 300.0F);
+        CHECK(std::abs(wide.GetCenter().x - 450.0F) < 10.0F);
+        for (const auto dock : std::array{ImVec2{220, 195}, ImVec2{174, 315}}) {
+            const auto [narrowVisible, narrow] = readGuidance(dock.x, dock.y);
+            CHECK(narrowVisible == visible);
+            CHECK(narrow.GetHeight() > wide.GetHeight());
+        }
+
+        model.playState = EditorPlayState::Idle;
+        model.playViewSource = EditorPlayViewSource::AuthoredCamera;
+        const auto [idleCount, idle] = readGuidance(900.0F, 300.0F);
+        model.playViewSource = EditorPlayViewSource::SelectedXr;
+        const auto [xrIdleCount, xrIdle] = readGuidance(900.0F, 300.0F);
+        CHECK(idleCount == xrIdleCount);
+        CHECK(std::abs(idle.GetCenter().x - 450.0F) < 10.0F);
+        CHECK(std::abs(xrIdle.GetCenter().x - 450.0F) < 10.0F);
+
+        model.playState = EditorPlayState::Failed;
+        model.playError = GamePanel::kTextScope.Text(gui.localization, "simulator_unavailable");
+        const auto [errorCount, error] = readGuidance(174.0F, 315.0F);
+        CHECK(errorCount == visible);
+        CHECK(error.GetHeight() > wide.GetHeight());
         panel.OnDetach();
     }
 
