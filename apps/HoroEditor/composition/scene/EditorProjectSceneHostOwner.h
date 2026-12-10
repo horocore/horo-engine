@@ -870,7 +870,6 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         std::vector<EditorPlayInspectionKey> inspectionKeys_;
         std::optional<Editor::EditorPlayAiPolicy> inspectionPolicy_;
         std::optional<Editor::EditorPlayDecisionDebugState> decisionDebug_;
-        Sha256Digest decisionBreakpointPlan_{};
         bool decisionDebugGranted_{};
         bool queryInspectionGranted_{};
         std::optional<SceneQueryInspectionSelection> liveQueryInspection_;

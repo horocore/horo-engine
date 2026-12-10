@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <imgui_internal.h>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -203,9 +204,9 @@ namespace Horo::Editor {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, color, context.fonts);
             };
             line(std::format("{} · {} {}", text("ai_inspection_trace"), text("ai_problem_tick"), trace.Header().tick), Theme::Muted());
-            const auto records = trace.Records();
-            for (std::size_t index = 0; index < records.size(); ++index) {
-                const auto &record = records[index];
+            const auto &plan = trace.Header().planDigest;
+            const auto planId = ImHashData(plan.bytes.data(), plan.bytes.size(), ImGui::GetID("##DecisionBreakpoint"));
+            for (const auto &record : trace.Records()) {
                 using enum AI::DecisionStepRecordKind;
                 if (record.kind == UtilityScore) {
                     line(UtilityScoreText(record, context.localization), Theme::Muted());
@@ -215,13 +216,14 @@ namespace Horo::Editor {
                          Theme::Muted());
                 } else if (record.kind == StateMachineStep ||
                            (record.kind == BehaviorNode && (debug || record.state == AI::AiTaskState::Running))) {
-                    const EditorPlayDecisionBreakpoint target{record.occurrence.graph, record.node, record.occurrence.occurrence};
+                    const EditorPlayDecisionBreakpoint target{record.occurrence.graph, record.node, record.occurrence.occurrence, plan};
                     const bool armed = debug && debug->breakpoint == target;
                     line(std::format("{} {} · {} {} · {}", text("ai_problem_graph"), record.occurrence.graph.Value(),
                                      text("ai_problem_node"), record.node.Value(), text(TaskState(record.state))),
                          armed ? Theme::Warn() : Theme::Muted());
                     if (debug && command && !armed && target.node.IsValid()) {
-                        ImGui::PushID(static_cast<int>(index));
+                        const std::array<std::uint64_t, 3> address{target.graph.Value(), target.node.Value(), target.occurrence};
+                        ImGui::PushOverrideID(ImHashData(address.data(), sizeof(address), planId));
                         DebugButton("ai_debug_set_breakpoint", *debug, EditorPlayDecisionDebugAction::SetBreakpoint, *command, context,
                                     target);
                         ImGui::PopID();

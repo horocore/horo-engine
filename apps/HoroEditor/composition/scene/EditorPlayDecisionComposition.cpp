@@ -166,7 +166,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
     /** @copydoc ProjectPlaySceneHost::HasDecisionBreakpoint */
     bool ProjectPlaySceneHost::HasDecisionBreakpoint(const AI::DecisionStepTrace &trace,
                                                      const Editor::EditorPlayDecisionBreakpoint &breakpoint) {
-        if (!breakpoint.graph.IsValid() || !breakpoint.node.IsValid())
+        if (!breakpoint.graph.IsValid() || !breakpoint.node.IsValid() || breakpoint.planDigest != trace.Header().planDigest)
             return false;
         return std::ranges::any_of(trace.Records(), [&](const AI::DecisionStepRecord &record) {
             return record.kind != AI::DecisionStepRecordKind::UtilityScore && breakpoint.graph == record.occurrence.graph &&
@@ -180,7 +180,6 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             !HasDecisionBreakpoint(*committedDecisionTrace_, *command.breakpoint))
             return false;
         decisionDebug_->breakpoint = command.breakpoint;
-        decisionBreakpointPlan_ = committedDecisionTrace_->Header().planDigest;
         return true;
     }
 
@@ -217,7 +216,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         state.stepPending = false;
         if (!state.breakpoint || !committedDecisionTrace_ || committedDecisionTrace_->Header().tick != committedDecisionTick_)
             return;
-        if (committedDecisionTrace_->Header().planDigest != decisionBreakpointPlan_) {
+        if (committedDecisionTrace_->Header().planDigest != state.breakpoint->planDigest) {
             state.breakpoint.reset();
             return;
         }

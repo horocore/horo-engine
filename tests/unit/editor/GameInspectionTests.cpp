@@ -1,4 +1,6 @@
+#include "../../support/DecisionGraphCompilerTestSupport.h"
 #include "Horo/AI/AiAgentInspection.h"
+#include "Horo/AI/DecisionStepTrace.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "editor/screens/workspace/panels/game/GameAgentInspection.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
@@ -6,6 +8,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <imgui_internal.h>
@@ -55,15 +58,37 @@ namespace Horo::Editor::Tests {
 
         /** @brief Queues a keyboard activation scoped to an exact displayed debugger owner. */
         void ActivateDebugger(ImGuiWindow &window, const LocalizationService &localization, const AI::AgentHandle agent,
-                              const std::string_view key) {
+                              const std::string_view key, ImGuiID scope = 0) {
             const auto incarnation = agent.incarnation.Value();
             const std::array parts{static_cast<int>(incarnation >> 32U), static_cast<int>(incarnation & 0xffffffffU),
                                    static_cast<int>(agent.slot.index), static_cast<int>(agent.slot.generation)};
-            auto seed = window.IDStack.back();
+            auto seed = scope == 0 ? window.IDStack.back() : scope;
             for (const auto part : parts)
                 seed = ImHashData(&part, sizeof part, seed);
             ImGui::FocusWindow(&window);
             ImGui::ActivateItemByID(ImHashStr(kGameTextScope.Text(localization, key).c_str(), 0, seed));
+        }
+
+        /** @brief Produces committed redacted records through the cooked Decision owner. */
+        std::shared_ptr<const AI::DecisionStepTrace> TraceAt(AI::DecisionGraphTestSupport::Fixture &runtime,
+                                                             AI::DecisionGraphInstance &instance, std::uint64_t tick,
+                                                             std::span<const AI::StateMachineEventId> events = {}) {
+            const auto blackboard = runtime.blackboard->Snapshot();
+            REQUIRE(blackboard.HasValue());
+            auto trace = std::make_shared<AI::DecisionStepTrace>();
+            REQUIRE(instance.StepWithTrace({tick, runtime.binding, blackboard.Value(), events}, *trace).HasValue());
+            return trace;
+        }
+
+        /** @brief Queues activation of the selectable node in the exact displayed cooked trace. */
+        void ActivateBreakpoint(ImGuiWindow &window, const LocalizationService &localization, const AI::AgentHandle agent,
+                                const AI::DecisionStepTrace &trace) {
+            REQUIRE(trace.Records().size() == 1);
+            const auto &record = trace.Records().front();
+            const auto &digest = trace.Header().planDigest.bytes;
+            const auto plan = ImHashData(digest.data(), digest.size(), window.GetID("##DecisionBreakpoint"));
+            const std::array<std::uint64_t, 3> address{record.occurrence.graph.Value(), record.node.Value(), record.occurrence.occurrence};
+            ActivateDebugger(window, localization, agent, "ai_debug_set_breakpoint", ImHashData(address.data(), sizeof(address), plan));
         }
 
         /** @brief Reads the actual inspector text through a headless ImGui frame. */
@@ -158,6 +183,81 @@ namespace Horo::Editor::Tests {
         CHECK_FALSE(draw({}).visibleAgent);
         CHECK_FALSE(FindInspectionChild(window));
         CHECK_FALSE(draw(newHistory).visibleAgent);
+    }
+
+    TEST_CASE("Game inspector cannot arm a replacement breakpoint from an old trace row", "[unit][editor][game][ai]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        Fixture runtime;
+        const auto agent = runtime.binding.agent;
+        const std::array events{MakeIdentity<StateMachineEventId>(1)};
+        auto source = TerminalMachine(1);
+        std::get<StateMachineAssetDescriptor>(
+            source.body) = {.initial = Node(1),
+                            .states = {{.id = Node(1)}, {.id = Node(2)}},
+                            .transitions = {{.id = Node(3), .source = Node(1), .target = Node(2), .event = events.front()}}};
+        auto machine = runtime.Instance(runtime.Compile({&source, 1}, 1));
+        const auto previous = TraceAt(runtime, *machine, 1);
+        static_cast<void>(TraceAt(runtime, *machine, 2, events));
+        const auto current = TraceAt(runtime, *machine, 3);
+        const auto nextTick = TraceAt(runtime, *machine, 4);
+        REQUIRE(previous->Records().size() == 1);
+        REQUIRE(current->Records().size() == 1);
+        REQUIRE(previous->Records().front().node == Node(1));
+        REQUIRE(current->Records().front().node == Node(2));
+        REQUIRE(current->Header().planDigest == previous->Header().planDigest);
+
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        GameAgentInspection inspection;
+        const auto draw = [&](const std::shared_ptr<const DecisionStepTrace> &trace) {
+            const std::array history{Snapshot(agent, trace->Header().tick)};
+            const EditorPlayDecisionDebugState debug{.agent = agent, .trace = trace};
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({440, 760});
+            ImGui::Begin("Decision breakpoint test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            const auto result = inspection.Draw(history, &debug, true, context);
+            ImGui::End();
+            gui.EndFrame();
+            return result;
+        };
+
+        CHECK_FALSE(draw(previous).visibleAgent);
+        auto *window = ImGui::FindWindowByName("Decision breakpoint test");
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        REQUIRE(draw(previous).visibleAgent == agent);
+        auto *child = FindInspectionChild(window);
+        REQUIRE(child);
+        ActivateBreakpoint(*child, localization, agent, *previous);
+        CHECK_FALSE(draw(current).action);
+        ActivateBreakpoint(*child, localization, agent, *current);
+        const auto fresh = draw(nextTick);
+        REQUIRE(fresh.action);
+        REQUIRE(fresh.action->breakpoint);
+        CHECK(fresh.action->action == EditorPlayDecisionDebugAction::SetBreakpoint);
+        CHECK(fresh.action->breakpoint->node == Node(2));
+        CHECK(fresh.action->breakpoint->planDigest == nextTick->Header().planDigest);
+
+        auto replacementSource = source;
+        ++std::get<StateMachineAssetDescriptor>(replacementSource.body).maximumTransitionsPerStep;
+        auto replacementMachine = runtime.Instance(runtime.Compile({&replacementSource, 1}, 1));
+        static_cast<void>(TraceAt(runtime, *replacementMachine, 5, events));
+        const auto replacement = TraceAt(runtime, *replacementMachine, 6);
+        REQUIRE(replacement->Records().size() == 1);
+        REQUIRE(replacement->Records().front().node == current->Records().front().node);
+        REQUIRE(replacement->Records().front().occurrence == current->Records().front().occurrence);
+        REQUIRE(replacement->Header().planDigest != current->Header().planDigest);
+        ActivateBreakpoint(*child, localization, agent, *nextTick);
+        CHECK_FALSE(draw(replacement).action);
+        ActivateBreakpoint(*child, localization, agent, *replacement);
+        const auto afterReplacement = draw(replacement);
+        REQUIRE(afterReplacement.action);
+        REQUIRE(afterReplacement.action->breakpoint);
+        CHECK(afterReplacement.action->breakpoint->node == Node(2));
+        CHECK(afterReplacement.action->breakpoint->planDigest == replacement->Header().planDigest);
     }
 
     TEST_CASE("Game inspection distinguishes current and remembered Perception at the same age", "[unit][editor][game][ai]") {

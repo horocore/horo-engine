@@ -1524,11 +1524,20 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         CHECK(play.ReadDecisionDebugState()->trace->Header().tick == 3);
         REQUIRE(tick().HasValue());
         CHECK(providerState->checkTick == 3);
-        const Editor::EditorPlayDecisionBreakpoint target{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0};
-        auto foreignOccurrence = target;
+        const auto displayedPlan = play.ReadDecisionDebugState()->trace->Header().planDigest;
+        const Editor::EditorPlayDecisionBreakpoint breakpoint{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0,
+                                                              displayedPlan};
+        auto foreignOccurrence = breakpoint;
         ++foreignOccurrence.occurrence;
         CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, foreignOccurrence}));
-        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, target}));
+        auto unproven = breakpoint;
+        unproven.planDigest = {};
+        CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, unproven}));
+        auto retiredPlan = breakpoint;
+        retiredPlan.planDigest.bytes.front() ^= 1U;
+        CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, retiredPlan}));
+        CHECK_FALSE(play.ReadDecisionDebugState()->breakpoint);
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, breakpoint}));
         REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, Resume}));
         REQUIRE(tick().HasValue());
         CHECK(providerState->checkTick == 5);
