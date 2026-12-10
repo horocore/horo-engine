@@ -129,6 +129,10 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRSessionEvents::ApplyState(const XrSessionState next, const XRSessionState previous) {
         switch (next) {
             using enum Horo::XR::XRSessionEvent;
+            case XR_SESSION_STATE_IDLE:
+                if (!running_ && previous == XRSessionState::Stopping)
+                    return sessions_->ApplyEvent(session_, Idle);
+                return Result<void>::Success();
             case XR_SESSION_STATE_READY:
                 return sessions_->ApplyEvent(session_, Ready);
             case XR_SESSION_STATE_VISIBLE:
@@ -209,11 +213,11 @@ namespace Horo::XR::OpenXRInternal {
         }
         if (end) {
             const auto result = dispatch_.end(current.Value().session);
-            if (result == XR_SUCCESS)
-                running_ = false;
+            // OpenXR ends the running epoch even on error. Keep failed canonical progress fenced until native IDLE.
+            running_ = false;
+            exitRequested_ = false;
             if (auto checked = CheckCall("xrEndSession", result); checked.HasError() || loss_ != NativeSessionEventLoss::None)
                 return checked;
-            exitRequested_ = false;
             return sessions_->ApplyEvent(session_, XRSessionEvent::Idle);
         }
         return Result<void>::Success();

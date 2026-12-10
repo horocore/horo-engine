@@ -114,10 +114,8 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(session == active->session);
             REQUIRE(active->running);
             ++active->ends;
-            const auto result = std::exchange(active->endResult, XR_SUCCESS);
-            if (result == XR_SUCCESS)
-                active->running = false;
-            return result;
+            active->running = false;
+            return std::exchange(active->endResult, XR_SUCCESS);
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL GetProc(XrInstance, const char *name, PFN_xrVoidFunction *output) {

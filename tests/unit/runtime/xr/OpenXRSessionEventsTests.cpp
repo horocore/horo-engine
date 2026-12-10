@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <span>
+#include <string>
 #include <type_traits>
 
 namespace Horo::Tests::OpenXR {
@@ -161,6 +162,47 @@ namespace Horo::Tests::OpenXR {
             }
             REQUIRE(f.native.script.liveSessions == 1);
             REQUIRE(std::ranges::count(f.native.script.calls, "session") == 1);
+        }
+
+        TEST_CASE("OpenXR recovers after an unsuccessful native End without retrying it", "[xr][native][events][end-recovery]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.events.Running());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+
+            f.script.Push(XR_SESSION_STATE_STOPPING);
+            f.script.endResult = XR_ERROR_RUNTIME_FAILURE;
+            const auto failed = f.events.Poll(false);
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+            CHECK(failed.ErrorValue().message ==
+                  "xrEndSession failed (XrResult " + std::to_string(static_cast<std::int32_t>(XR_ERROR_RUNTIME_FAILURE)) + ")");
+            CHECK(f.script.ends == 1);
+            CHECK_FALSE(f.script.running);
+            REQUIRE_FALSE(f.events.Running());
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Stopping);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.exits == 0);
+
+            f.script.Push(XR_SESSION_STATE_IDLE);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Inactive);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            f.script.Push(XR_SESSION_STATE_READY);
+            REQUIRE(f.events.Poll(true).HasValue());
+            CHECK(f.events.Running());
+            CHECK(f.script.begins == 2);
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.exits == 0);
+            CHECK(f.sessions.Snapshot().session == f.session);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
         }
 
         TEST_CASE("OpenXR terminal exit ignores queued readiness for the same session", "[xr][native][events][terminal-exit]") {
