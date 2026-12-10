@@ -1,6 +1,7 @@
 #include "AgentTurnMcp.h"
 #include "EditorInspectionMcpTools.h"
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/XR/XRSpatialHitTest.h"
 #include "ImmersiveSpeechTestSupport.h"
 
 #include <algorithm>
@@ -614,7 +615,7 @@ namespace Horo::Editor {
             press.cutoff.sampledAt = now;
             press.candidate.shape = Math::Ray{{1, 2, 1}, {0, -1, 0}, 0, 3};
             press.candidate.space = scope.space;
-            press.surfaces->hits[0] = {wall.id, wall.classification, {1, 0, 1}};
+            press.surfaces->hits[0] = {wall.id, wall.classification, 2, {1, 0, 1}};
             ImmersiveSpatialObservation poseOnly;
             poseOnly.candidate = press.candidate;
             const std::array repeated{press, poseOnly, press};
@@ -758,6 +759,51 @@ namespace Horo::Editor {
             const auto regranted = publication.Read(replacement, later);
             REQUIRE(regranted.HasValue());
             CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, regranted.Value()));
+        }
+
+        TEST_CASE("Immersive replay retains a measured oblique room hit far from the World origin", "[agent][immersive][replay]") {
+            SpeechFixture fixture;
+            fixture.mode = ImmersiveAuthoringMode::Simulate;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            auto sample = SpatialObservation(context, 1, 1'005'000, 1'015'000);
+            const Math::Ray ray{{1000, 2, 1000}, {0.31F, -1.0F, 0.27F}, 0, 5};
+            sample.candidate.shape = ray;
+            sample.controllerPress = ImmersiveControllerPress{sample.earliest, sample.latest};
+
+            const XR::XRPlaneScope scope{sample.cutoff.session, sample.candidate.space, XR::XRPlaneGrant::Create(1).Value()};
+            const auto now = sample.cutoff.sampledAt;
+            const XR::XRPlaneObservation floor{.id = {scope.session, {1, 1}},
+                                               .centerMeters = {1000, 0, 1000},
+                                               .extentMeters = {4, 4},
+                                               .classification = XR::XRPlaneClassification::Floor,
+                                               .confidence = XR::XRTrackingConfidence::High};
+            constexpr auto age = Duration::FromNanoseconds(100);
+            XR::XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {1, Duration::FromNanoseconds(1), age}).HasValue());
+            REQUIRE(publication.Publish(scope, now, std::span{&floor, 1}).HasValue());
+            const auto planes = publication.Read(scope, now);
+            REQUIRE(planes.HasValue());
+            const auto hits = XR::QueryXRPlaneHits(planes.Value(), {scope, ray, now, age, 1});
+            REQUIRE(hits.HasValue());
+            REQUIRE(hits.Value().Hits().size() == 1);
+            const auto &hit = hits.Value().Hits().front();
+            const auto world = context.Identity().worldGeneration;
+            sample.surfaces = ImmersiveSurfaceHits{.scope = scope, .sampledAt = now, .worldGeneration = world, .count = 1};
+            sample.surfaces->hits[0] = {hit.plane, hit.classification, hit.intersection.distance, hit.intersection.position};
+
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            REQUIRE(capture.RecordPointing(sample) == ImmersiveSpatialCaptureStatus::Recorded);
+            capture.Seal();
+            const auto preview = capture.AssemblePreview(speech, sample.cutoff);
+            REQUIRE(preview.envelope);
+            CHECK(preview.status == ImmersiveCommandStatus::Aligned);
+            const auto review = CollectImmersiveSurfaceHits(preview.envelope->Spatial(), world, planes.Value());
+            REQUIRE(review);
+            REQUIRE(review->count == 1);
+            CHECK(review->hits.front().worldPosition == hit.intersection.position);
+            CHECK(review->hits.front().distanceMeters == hit.intersection.distance);
         }
 
         TEST_CASE("Immersive commands reject uncertain timing and mismatched provenance", "[agent][immersive][speech]") {
@@ -905,33 +951,44 @@ namespace Horo::Editor {
                 sample.surfaces->sampledAt = XR::XRRuntimeTime::Create(sample.cutoff.sampledAt.Nanoseconds() + 1).Value();
             }
             SECTION("a valid room hit lies on the measured segment") {
-                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, 2, {0, 0, -2}};
                 sample.surfaces->count = 1;
                 admitted = true;
             }
             SECTION("the room hit cites an invalid plane") {
-                sample.surfaces->hits[0] = {{}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->hits[0] = {{}, XR::XRPlaneClassification::Wall, 2, {0, 0, -2}};
                 sample.surfaces->count = 1;
             }
             SECTION("the room hit cites a plane from another session") {
                 auto foreign = sample.cutoff.session;
                 ++foreign.slot.generation;
-                sample.surfaces->hits[0] = {{foreign, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -2}};
+                sample.surfaces->hits[0] = {{foreign, {1, 1}}, XR::XRPlaneClassification::Wall, 2, {0, 0, -2}};
                 sample.surfaces->count = 1;
             }
             SECTION("the room hit cites an invalid classification value") {
-                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Count, {0, 0, -2}};
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Count, 2, {0, 0, -2}};
                 sample.surfaces->count = 1;
             }
             SECTION("an aggregated room result cannot serve as a single-press receipt") {
                 sample.surfaces->hasMissedPress = true;
             }
             SECTION("the room receipt cites a point off the measured ray") {
-                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {1, 0, -2}};
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, 2, {1, 0, -2}};
                 sample.surfaces->count = 1;
             }
             SECTION("the room receipt cites a point beyond the measured segment") {
-                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, {0, 0, -6}};
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, 6, {0, 0, -6}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room receipt reports a distance for a different point on the ray") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}}, XR::XRPlaneClassification::Wall, 1, {0, 0, -2}};
+                sample.surfaces->count = 1;
+            }
+            SECTION("the room receipt reports a nonfinite distance") {
+                sample.surfaces->hits[0] = {{sample.cutoff.session, {1, 1}},
+                                            XR::XRPlaneClassification::Wall,
+                                            std::numeric_limits<float>::quiet_NaN(),
+                                            {0, 0, -2}};
                 sample.surfaces->count = 1;
             }
 

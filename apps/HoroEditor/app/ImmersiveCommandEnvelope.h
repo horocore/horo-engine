@@ -82,6 +82,7 @@ namespace Horo::Editor {
         struct Hit final {
             XR::XRPlaneId plane;
             XR::XRPlaneClassification classification{};
+            float distanceMeters{}; /**< Distance measured by the original bounded plane query. */
             Math::Vec3 worldPosition;
         };
 

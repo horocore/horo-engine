@@ -120,11 +120,10 @@ namespace Horo::Editor {
                 return false;
             const auto &measured = segment.Value();
             return std::ranges::all_of(std::span{hits.hits}.first(hits.count), [&](const auto &hit) {
-                if (!hit.plane.IsValid() || hit.plane.session != hits.scope.session ||
-                    hit.classification >= XR::XRPlaneClassification::Count || !Math::IsFinite(hit.worldPosition))
-                    return false;
-                const auto distance = Math::Dot(hit.worldPosition - measured.origin, measured.direction);
-                return PointMatchesRay(measured, hit.worldPosition, distance);
+                return hit.plane.IsValid() && hit.plane.session == hits.scope.session &&
+                       hit.classification < XR::XRPlaneClassification::Count && Math::IsFinite(hit.worldPosition) &&
+                       std::isfinite(hit.distanceMeters) && hit.distanceMeters >= 0.0F &&
+                       PointMatchesRay(measured, hit.worldPosition, hit.distanceMeters);
             });
         }
 
