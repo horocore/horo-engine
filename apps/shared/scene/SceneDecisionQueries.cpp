@@ -499,7 +499,7 @@ namespace Horo::Application::Internal {
     /** @copydoc SceneDecisionQueries::ReplayProfile */
     Sha256Digest SceneDecisionQueries::ReplayProfile() const noexcept {
         Sha256Builder hash;
-        constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v4"};
+        constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v5"};
         (void)hash.Update(std::as_bytes(std::span{scheduleContract.data(), scheduleContract.size()}));
         for (const auto &entry : plans_)
             (void)hash.Update(std::as_bytes(std::span{entry.second.digest.bytes}));

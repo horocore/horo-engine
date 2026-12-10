@@ -958,6 +958,8 @@ namespace Horo::Application::CharacterSceneProductTest {
             GameplayUnqualified,
             AuthoredPointDefaultBudget,
             AuthoredPointProjectBudget,
+            AuthoredNavigationDefaultBudget,
+            AuthoredNavigationProjectBudget,
             AuthoredPointAdaptiveNoCache,
             AuthoredPointAdaptiveSmallCache,
             AuthoredPointAdaptiveImpossibleCache,
@@ -971,7 +973,8 @@ namespace Horo::Application::CharacterSceneProductTest {
                      Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
                      Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
                      Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::AuthoredPointDefaultBudget,
-                     Scenario::AuthoredPointProjectBudget, Scenario::AuthoredPointAdaptiveNoCache,
+                     Scenario::AuthoredPointProjectBudget, Scenario::AuthoredNavigationDefaultBudget,
+                     Scenario::AuthoredNavigationProjectBudget, Scenario::AuthoredPointAdaptiveNoCache,
                      Scenario::AuthoredPointAdaptiveSmallCache, Scenario::AuthoredPointAdaptiveImpossibleCache, Scenario::PendingOnShutdown,
                      Scenario::PendingOnCellWithdrawal, Scenario::MountedVisibilityWithoutBody, Scenario::MountedVisibilityWithBody);
         const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
@@ -983,6 +986,8 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
         const bool authoredProjectBudget = scenario == Scenario::AuthoredPointProjectBudget;
+        const bool navigationProjectBudget = scenario == Scenario::AuthoredNavigationProjectBudget;
+        const bool authoredNavigation = navigationProjectBudget || scenario == Scenario::AuthoredNavigationDefaultBudget;
         const bool smallAdaptiveCache = scenario == Scenario::AuthoredPointAdaptiveSmallCache;
         const bool impossibleCache = scenario == Scenario::AuthoredPointAdaptiveImpossibleCache;
         const bool adaptivePoint = smallAdaptiveCache || impossibleCache || scenario == Scenario::AuthoredPointAdaptiveNoCache;
@@ -1029,7 +1034,7 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                         MakeIdentity<QueryResultSchemaId>(1), "Authored tactical positions", points, 1);
         }
         const auto destination = Math::WorldCoordinate64::FromMillimeters(1500, 0, 1500);
-        if (withdrawQuerier || detachedPoint) {
+        if (withdrawQuerier || detachedPoint || authoredNavigation) {
             const std::array points{destination};
             generator = CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
                                                         MakeIdentity<QueryResultSchemaId>(1), "Authored tactical destination", points, 1);
@@ -1124,6 +1129,9 @@ namespace Horo::Application::CharacterSceneProductTest {
         constexpr std::size_t smallQueryBudget = 2048;
         if (authoredProjectBudget)
             fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"query":{"maximumWorkUnitsPerTick":2048}})");
+        if (navigationProjectBudget)
+            fixture.project.WriteProjectMetadata(
+                R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048}})");
         if (impossibleCache) {
             fixture.project.WriteProjectMetadata(
                 R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":16}}})");
@@ -1257,10 +1265,10 @@ namespace Horo::Application::CharacterSceneProductTest {
                 input.mountedWorld = mountedWorld;
                 input.worldJobs = &project.jobs;
             }
-            if (authoredProjectBudget || adaptivePoint)
+            if (authoredProjectBudget || adaptivePoint || navigationProjectBudget)
                 CHECK(project.queryWorkUnitsLimit == smallQueryBudget);
             AiTaskSchedulerSettings scheduler{.mode = deterministic ? AiSchedulingMode::Deterministic : AiSchedulingMode::BestEffort};
-            if (adaptivePoint) {
+            if (adaptivePoint || navigationProjectBudget) {
                 CHECK(project.decisionScheduler.mode == AiSchedulingMode::BestEffort);
                 scheduler = project.decisionScheduler;
                 REQUIRE(project.queryCacheLimits.has_value() == (smallAdaptiveCache || impossibleCache));
@@ -1375,7 +1383,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(value.HasValue());
             winner = std::move(value).Value();
         }
-        CAPTURE(static_cast<int>(scenario), product.tick, authoredProjectBudget);
+        CAPTURE(static_cast<int>(scenario), product.tick, authoredProjectBudget, navigationProjectBudget);
         REQUIRE(winner);
         const auto actual = std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*winner));
         // This Detour provider scores through the cooked triangle's center, so the upper corner of the small lattice costs least.

@@ -1,5 +1,6 @@
 #include "Horo/AI/EnvironmentQueryPhysics.h"
 
+#include "EnvironmentQueryPointBounds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Physics/PhysicsErrors.h"
 
@@ -219,8 +220,9 @@ namespace Horo::AI {
         if (live && live->maximumCandidates > capacity)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         auto source = std::make_unique<PointVisibilitySource>(captured.Value(), scene, querier, *eye, owner);
-        return Admission::Success({captured.Value().generator, rule, captured.Value().candidates.WorkUnits(),
-                                   live ? live->maximumCandidates : capacity, capacity, std::move(source)});
+        const auto candidates = std::min(capacity, Detail::PointQuery::CandidateLimit(captured.Value().candidates));
+        return Admission::Success(
+            {captured.Value().generator, rule, captured.Value().candidates.WorkUnits(), candidates, capacity, std::move(source)});
     }
 
     /** @copydoc QueryPhysicsProbe::~QueryPhysicsProbe */

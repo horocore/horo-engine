@@ -4302,9 +4302,11 @@ exact agent generation and each group shares one per-agent allowance. The next
 tick starts after the first group that spent shared work. Within each group,
 the order resumes after its first query that spent work, using the stable
 binding order even when other queries retire. Waiting queries do not take the
-leading budget position. Detached built-in point queries bound candidate
-storage and reduction work by the captured authored point count or the
-enclosing lattice square, within the caller's candidate limit. Replay
+leading budget position. Detached built-in point queries, including those with
+Navigation, Physics or contributed tests, bound candidate storage and
+reduction work by the captured authored point count or enclosing lattice
+square. This bound intersects the caller and provider limits. Live surface
+generators use their pinned provider capacity. Replay
 comparison binds the effective budget and the version of the work accounting
 and ordering rules. Replays recorded with older rules require a matching build.
 

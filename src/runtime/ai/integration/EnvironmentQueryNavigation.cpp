@@ -1,5 +1,6 @@
 #include "Horo/AI/EnvironmentQueryNavigation.h"
 
+#include "EnvironmentQueryPointBounds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/Navigation/NavigationErrors.h"
@@ -478,8 +479,9 @@ namespace Horo::AI {
 
         auto source =
             std::make_unique<PointNavigationSource>(captured.Value(), scene, querier, *start, settings.deadlineTick, owner, *access);
-        return Admission::Success({captured.Value().generator, captured.Value().Rule(), captured.Value().candidates.WorkUnits(),
-                                   live ? live->maximumCandidates : settings.maximumCandidates, settings.testWorkUnits, std::move(source)});
+        const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.Value().candidates));
+        return Admission::Success({captured.Value().generator, captured.Value().Rule(), captured.Value().candidates.WorkUnits(), capacity,
+                                   settings.testWorkUnits, std::move(source)});
     }
 
     /** @copydoc EvaluateBuiltinPointNavigationPath */

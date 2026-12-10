@@ -1,11 +1,12 @@
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 
-#include <BuiltinQuerySourceProperties.h>
 #include "BuiltinQueryDescriptorIds.h"
+#include "EnvironmentQueryPointBounds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
 
+#include <BuiltinQuerySourceProperties.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -546,6 +547,13 @@ namespace Horo::AI {
         return std::get<BuiltinDetachedPointCandidates>(source).WorkUnits();
     }
 
+    /** @copydoc Detail::PointQuery::CandidateLimit */
+    std::size_t Detail::PointQuery::CandidateLimit(const BuiltinPointQueryCandidates &candidates) noexcept {
+        if (const auto *live = std::get_if<LivePointQueryGenerator>(&candidates.source))
+            return live->maximumCandidates;
+        return DetachedCandidateLimit(std::get<BuiltinDetachedPointCandidates>(candidates.source));
+    }
+
     Result<QueryGenerationResult> BuiltinPointQueryCandidates::Generate(const Runtime::RuntimeSceneView &scene,
                                                                         const QueryExecutionInputs &inputs,
                                                                         const QueryGeneratorOutput &output) const {
@@ -857,10 +865,10 @@ namespace Horo::AI {
             return Prepared::Failure(candidates.ErrorValue());
         auto captured = std::move(candidates).Value();
         const QueryOwnerWorkLimits limits{captured.values.WorkUnits(), binding->workUnits};
+        const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.values));
         const QueryScoreRule rule{stageId, binding->requiredFilter, binding->score};
         auto source = std::make_unique<GameplayPointTestSource>(scene, std::move(captured.values), gameplay, *binding, *stage, limits);
-        return Prepared::Success({captured.provenance, rule, limits.generationUnits,
-                                  live ? live->maximumCandidates : settings.maximumCandidates, limits.testUnits, std::move(source)});
+        return Prepared::Success({captured.provenance, rule, limits.generationUnits, capacity, limits.testUnits, std::move(source)});
     }
 
     /** @copydoc AdmitBuiltinPointProviderQuery */
@@ -890,14 +898,15 @@ namespace Horo::AI {
             tests.push_back(std::move(provider));
         const auto &captured = generator.Value();
         const QueryOwnerWorkLimits limits{captured.values.WorkUnits(), 2};
+        const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.values));
         for (const auto &stage : stages | std::views::filter(distance)) {
             auto local = CapturePointOwnerTests(std::span{&stage, 1}, *inputs.contexts, registry);
             if (local.HasError())
                 return Admission::Failure(local.ErrorValue());
             auto prepared = std::move(local).Value();
             auto source = std::make_unique<PointOwnerSource>(scene, captured.values, std::move(prepared.kernels), limits);
-            tests.push_back({captured.provenance, prepared.rules.front(), limits.generationUnits, settings.maximumCandidates,
-                             limits.testUnits, std::move(source)});
+            tests.push_back(
+                {captured.provenance, prepared.rules.front(), limits.generationUnits, capacity, limits.testUnits, std::move(source)});
         }
         return AdmitPreparedPointQuery(plan, registry, std::move(inputs), settings, tests, mode);
     }
@@ -963,8 +972,7 @@ namespace Horo::AI {
         const auto requestedCandidates = settings.maximumCandidates;
         if (requestedCandidates > EnvironmentQuerySchemaLimits::MaximumResults)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
-        const auto &detached = std::get<BuiltinDetachedPointCandidates>(captured.values.source);
-        settings.maximumCandidates = std::min(requestedCandidates, DetachedCandidateLimit(detached));
+        settings.maximumCandidates = std::min(requestedCandidates, Detail::PointQuery::CandidateLimit(captured.values));
         auto source = std::make_unique<PointOwnerSource>(scene, std::move(captured.values), std::move(tests).Value().kernels, limits);
         const auto mode = reuse.cache ? QueryExecutionMode::AdaptiveRealtime : QueryExecutionMode::DeterministicWorkUnits;
         auto admitted = QueryExecution::AdmitOwner(std::move(inputs), captured.provenance, std::move(scoring).Value(), settings,
