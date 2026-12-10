@@ -246,6 +246,10 @@ namespace Horo::AI::Detail {
                 return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>("AI structural mutation revision is exhausted.");
 
             auto &state = *candidate->state;
+            const auto catalog = state.controllerCatalog;
+            if (catalog && (!descriptors_.empty() || perception_ || reduced_))
+                return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(
+                    "Use the owned controller catalog for structural activation.");
             if (state.perceptionExecution && !destroyed.empty()) {
                 candidate->retiredPerceptionSources.reserve(destroyed.size());
                 for (const auto entity : destroyed)
@@ -280,7 +284,9 @@ namespace Horo::AI::Detail {
                             "AI group conflicts with a resident agent identity.");
                 }
             }
-            auto prepared = PrepareStructuralAgents(state.binding, agents, descriptors_, runtime_->settings_, candidate->slots);
+            const auto descriptors =
+                catalog ? std::span<const AiControllerDescriptor>{*catalog} : std::span<const AiControllerDescriptor>{descriptors_};
+            auto prepared = PrepareStructuralAgents(state.binding, agents, descriptors, runtime_->settings_, candidate->slots);
             if (prepared.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(prepared.ErrorValue());
             candidate->additions = std::move(prepared).Value();
@@ -449,7 +455,7 @@ namespace Horo::AI {
         using Output = Result<std::unique_ptr<Runtime::SceneStructuralParticipant>>;
         if (!IsOwnerThread())
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
-        if (!population || !positions)
+        if (!population || !positions || controllerCatalog_)
             return Output::Failure(MakeError(AIErrors::SceneActivationInvalid, "Reduced transfers require a population and world poses."));
         return Output::Success(std::make_unique<Detail::AiSceneStructuralParticipant>(
             *this, descriptors, std::move(perception), std::move(population), std::move(positions)));

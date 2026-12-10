@@ -190,6 +190,10 @@ namespace Horo::AI {
          * @return True after a no-callback compatible replacement, false for a safely restartable mismatch, or owner error.
          * @pre The Scene owner has validated its exact predecessor and completed the current scheduler tick. */
         [[nodiscard]] Result<bool> TryRetainCompatibleClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate);
+        /** @brief Checks whether the entire live closure can be retained without changing any occurrence. */
+        [[nodiscard]] Result<bool> ValidateRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) const;
+        /** @brief Rebinds every occurrence after successful validation under the same owner fence. */
+        void PublishRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) noexcept;
         /** @brief Validates one occurrence's layout, callback bindings and instance before any rebind. */
         [[nodiscard]] Result<bool> ValidateRetainedOccurrence(std::size_t index, const CookedDecisionPlan &candidate) const;
         /** @brief Rebinds one validated occurrence without restarting work or invoking a provider. */

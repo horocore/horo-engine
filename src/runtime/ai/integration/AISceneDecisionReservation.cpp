@@ -33,6 +33,20 @@ namespace Horo::AI {
                    (!state.sceneOwner || state.sceneOwner->SameIncarnation(scene));
         }
 
+        /** @brief Checks whether an owned catalog plan is schedulable even before it has any live agents. */
+        Result<void> ValidateReloadablePlan(const CookedDecisionPlan &plan, const AiSceneCookedDecisionExecution &execution) {
+            const auto &root = plan.Graphs()[plan.Occurrences().front().plan];
+            if (!root.executionTask.IsValid())
+                return Result<void>::Failure(
+                    MakeError(AIErrors::TaskContextInvalid, "Cooked controller requires an authored execution task."));
+            const auto work = plan.MaximumDecisionWorkUnits();
+            if (!work)
+                return Result<void>::Failure(MakeError(AIErrors::CapabilityUnavailable, "Cooked controller requires a bounded decision."));
+            if (*work > std::min(execution.agent.workUnitsPerTick, execution.scheduler.workUnitsPerTick))
+                return Result<void>::Failure(MakeError(AIErrors::SchedulerBudgetExhausted));
+            return Result<void>::Success();
+        }
+
         /** @brief Keeps nested provider callbacks from replacing the decision being prepared or retired. */
         class DecisionReplacementGuard final {
         public:
@@ -584,6 +598,176 @@ namespace Horo::AI {
         }
     }
 
+    /** @copydoc AiSceneRuntime::UseCookedControllerCatalogAtSafePoint */
+    Result<void> AiSceneRuntime::UseCookedControllerCatalogAtSafePoint(std::vector<AiControllerDescriptor> descriptors) {
+        using Outcome = Result<void>;
+        if (IsShutdown() || controllerCatalog_ || nextPublicationToken_ != 1 || !decisionExecution_)
+            return Outcome::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        const auto &execution = *decisionExecution_;
+        if (execution.timing != AiCookedDecisionTiming::Deterministic || execution.queryTasks || execution.intents ||
+            execution.localPolicies)
+            return Outcome::Failure(MakeError(AIErrors::SchedulerPolicyInvalid));
+        if (descriptors.empty() || descriptors.size() > MaximumAiSceneAgents)
+            return Outcome::Failure(MakeError(AIErrors::AgentCapacityExceeded));
+        for (const auto &descriptor : descriptors) {
+            if (descriptor.perceptionEndpoints)
+                return Outcome::Failure(MakeError(AIErrors::CapabilityUnavailable));
+            if (auto valid = ValidateAiControllerDescriptor(descriptor); valid.HasError())
+                return valid;
+            if (descriptor.cookedPlan)
+                if (auto valid = ValidateReloadablePlan(*descriptor.cookedPlan, execution); valid.HasError())
+                    return valid;
+        }
+        std::ranges::sort(descriptors, {}, &AiControllerDescriptor::controller);
+        if (std::ranges::adjacent_find(descriptors, {}, &AiControllerDescriptor::controller) != descriptors.end())
+            return Outcome::Failure(MakeError(AIErrors::DescriptorConflict));
+        try {
+            controllerCatalog_ = std::make_shared<const std::vector<AiControllerDescriptor>>(std::move(descriptors));
+            return Outcome::Success();
+        } catch (const std::bad_alloc &) {
+            return Outcome::Failure(MakeError(AIErrors::DecisionAssetStorageUnavailable));
+        }
+    }
+
+    /** @copydoc AiSceneRuntime::ReadCookedControllerPlanAtSafePoint */
+    std::shared_ptr<const CookedDecisionPlan> AiSceneRuntime::ReadCookedControllerPlanAtSafePoint(
+        const ControllerTypeId controller) const noexcept {
+        if (IsShutdown() || !active_ || active_->closed || !controllerCatalog_ || active_->controllerCatalog != controllerCatalog_)
+            return {};
+        const auto entry = std::ranges::lower_bound(*controllerCatalog_, controller, {}, &AiControllerDescriptor::controller);
+        return entry != controllerCatalog_->end() && entry->controller == controller ? entry->cookedPlan : nullptr;
+    }
+
+    /** @copydoc AiSceneRuntime::ReplaceCookedControllerAtSafePoint */
+    Result<void> AiSceneRuntime::ReplaceCookedControllerAtSafePoint(const Runtime::RuntimeSceneView &scene,
+                                                                    const ControllerTypeId controller,
+                                                                    const std::shared_ptr<const CookedDecisionPlan> previous,
+                                                                    const std::shared_ptr<const CookedDecisionPlan> replacement) {
+        using Outcome = Result<void>;
+        if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
+            return owner;
+        const auto state = active_;
+        const auto catalog = controllerCatalog_;
+        auto *scheduler = state->scheduler.get();
+        if (!catalog || state->controllerCatalog != catalog || !scheduler || !OwnsCurrentDecisionScene(*state, scene) ||
+            !state->sceneOwner || state->perceptionExecution || state->perceptionSpatial)
+            return Outcome::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        const auto tick = scheduler->report_.tick;
+        const auto schedulerRevision = scheduler->populationRevision_;
+        const auto revision = state->revision;
+        if (state->replacingDecision || state->decisionReplay || !scheduler->CanChangePopulation(true) ||
+            tick == std::numeric_limits<std::uint64_t>::max() || revision == std::numeric_limits<std::uint64_t>::max())
+            return Outcome::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        const auto descriptor = std::ranges::lower_bound(*catalog, controller, {}, &AiControllerDescriptor::controller);
+        if (descriptor == catalog->end() || descriptor->controller != controller || !previous || descriptor->cookedPlan != previous ||
+            descriptor->cookedPlan.owner_before(previous) || previous.owner_before(descriptor->cookedPlan) || !replacement ||
+            replacement == previous || replacement->Root() != previous->Root() || replacement->Capabilities() != previous->Capabilities() ||
+            !previous->IsCurrent() || !replacement->IsCurrent() || replacement->providers_ != previous->providers_ ||
+            replacement->providers_.owner_before(previous->providers_) || previous->providers_.owner_before(replacement->providers_))
+            return Outcome::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+        const auto &root = replacement->Graphs()[replacement->Occurrences().front().plan];
+        if (root.bindings->BlackboardSchema() != descriptor->blackboardSchema)
+            return Outcome::Failure(MakeError(AIErrors::DecisionAssetSchemaIncompatible));
+        if (auto valid = ValidateReloadablePlan(*replacement, *decisionExecution_); valid.HasError())
+            return valid;
+
+        const DecisionReplacementGuard replacing{state->replacingDecision};
+        const auto stillCurrent = [&] {
+            return active_ == state && !state->closed && state->revision == revision && state->scheduler.get() == scheduler &&
+                   scheduler->populationRevision_ == schedulerRevision && scheduler->report_.tick == tick &&
+                   scheduler->CanChangePopulation(true) && !state->decisionReplay && controllerCatalog_ == catalog && scene.IsCurrent() &&
+                   previous->IsCurrent() && replacement->IsCurrent();
+        };
+        try {
+            auto nextCatalog = std::make_shared<std::vector<AiControllerDescriptor>>(*catalog);
+            auto &updated = (*nextCatalog)[static_cast<std::size_t>(descriptor - catalog->begin())];
+            updated.decisionPlan = root.bindings;
+            updated.cookedPlan = replacement;
+            if (auto valid = ValidateAiControllerDescriptor(updated); valid.HasError())
+                return valid;
+
+            struct ReloadAgent final {
+                AgentHandle handle;
+                ScheduledCookedDecision *retained{};
+            };
+
+            std::vector<ReloadAgent> affected;
+            for (const auto &slot : state->agents)
+                if (!slot.retired && slot.record.state == AiAgentActivationState::Active && slot.record.controller &&
+                    slot.record.controller->controller == controller)
+                    affected.push_back({slot.record.handle});
+
+            auto cursor = state->nextTaskSlot;
+            std::vector<AiScheduledDecisionRegistration> restarts;
+            for (auto &agent : affected) {
+                auto slot = DecisionAgent(*state, agent.handle);
+                if (slot.HasError() || slot.Value()->cookedPlan != previous || slot.Value()->schema != descriptor->blackboardSchema)
+                    return Outcome::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+                const auto registered = scheduler->ValidateDecisionReplacement(agent.handle, previous);
+                if (registered.HasError())
+                    return Outcome::Failure(registered.ErrorValue());
+                auto *executor = dynamic_cast<ScheduledCookedDecision *>(registered.Value());
+                if (!executor)
+                    return Outcome::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+                const auto retains = executor->Decision().ValidateRetainedClosure(replacement);
+                if (retains.HasError())
+                    return Outcome::Failure(retains.ErrorValue());
+                if (retains.Value()) {
+                    agent.retained = executor;
+                    continue;
+                }
+                auto staged = PrepareCookedDecisionRegistration(state, *slot.Value(), replacement, cursor);
+                if (staged.HasError())
+                    return Outcome::Failure(staged.ErrorValue());
+                if (!stillCurrent())
+                    return Outcome::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+                restarts.push_back(std::move(staged).Value());
+            }
+
+            std::unique_ptr<AiTaskScheduler::PopulationChange> schedulerChange;
+            if (!restarts.empty()) {
+                const std::vector<std::shared_ptr<const void>> images(restarts.size(), previous);
+                auto staged = scheduler->PrepareDecisionReplacements(restarts, images);
+                if (staged.HasError())
+                    return Outcome::Failure(staged.ErrorValue());
+                schedulerChange = std::move(staged).Value();
+            }
+            if (!stillCurrent() || affected.size() + restarts.size() > std::numeric_limits<std::uint64_t>::max() - schedulerRevision)
+                return Outcome::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+            for (const auto &agent : affected) {
+                const auto registered = scheduler->ValidateDecisionReplacement(agent.handle, previous);
+                if (registered.HasError())
+                    return Outcome::Failure(registered.ErrorValue());
+                if (agent.retained) {
+                    const auto valid = agent.retained->Decision().ValidateRetainedClosure(replacement);
+                    if (registered.Value() != agent.retained || valid.HasError() || !valid.Value())
+                        return Outcome::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+                }
+            }
+            if (schedulerChange) {
+                if (auto valid = schedulerChange->ValidatePublication(); valid.HasError())
+                    return valid;
+                schedulerChange->Publish();
+            }
+            for (const auto &agent : affected) {
+                if (agent.retained) {
+                    agent.retained->Decision().PublishRetainedClosure(replacement);
+                    scheduler->PublishRetainedDecisionImage(agent.handle, replacement);
+                }
+                state->agents[agent.handle.slot.index].cookedPlan = replacement;
+            }
+            state->nextTaskSlot = cursor;
+            state->controllerCatalog = nextCatalog;
+            controllerCatalog_ = std::move(nextCatalog);
+            ++state->revision;
+            if (schedulerChange)
+                schedulerChange->FinishRetirements();
+            return Outcome::Success();
+        } catch (const std::bad_alloc &) {
+            return Outcome::Failure(MakeError(AIErrors::DecisionAssetStorageUnavailable));
+        }
+    }
+
     /** @copydoc AiSceneRuntime::ReplaceCookedDecisionAtSafePoint */
     Result<void> AiSceneRuntime::ReplaceCookedDecisionAtSafePoint(const AgentHandle agent,
                                                                   const std::shared_ptr<const CookedDecisionPlan> previous,
@@ -596,7 +780,7 @@ namespace Horo::AI {
         auto *scheduler = state->scheduler.get();
         if (state->replacingDecision)
             return Outcome::Failure(MakeError(AIErrors::SchedulerPhaseInvalid, "A cooked decision replacement is already in progress."));
-        if (!decisionExecution_ || !scheduler)
+        if (!decisionExecution_ || !scheduler || controllerCatalog_)
             return Outcome::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto selected = DecisionAgent(*state, agent);
         if (selected.HasError())

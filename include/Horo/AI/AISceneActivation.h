@@ -525,6 +525,34 @@ namespace Horo::AI {
          */
         [[nodiscard]] Result<void> ActivateCookedDecisionsAtSafePoint(AiSceneCookedDecisionExecution execution);
 
+        /** @brief Installs the immutable controller catalog used by reloadable Scene and structural activation.
+         * @param descriptors Complete authored controller catalog for this runtime.
+         * @return Success or typed refusal, leaving the runtime unconfigured on failure.
+         * @pre Owner lane, before the first Scene preparation, with deterministic cooked execution configured.
+         * @details Pass empty descriptor spans to activation and structural adapters in this mode. This mode
+         * excludes restore, Perception, reduced populations, query tasks, learned policies and external intents.
+         */
+        [[nodiscard]] Result<void> UseCookedControllerCatalogAtSafePoint(std::vector<AiControllerDescriptor> descriptors);
+
+        /** @brief Pins the exact plan currently published by the owned controller catalog.
+         * @param controller Catalog identity to read.
+         * @return The current immutable plan, or empty when no owned publication or matching plan exists.
+         * @pre Call on the Scene owner lane. */
+        [[nodiscard]] std::shared_ptr<const CookedDecisionPlan> ReadCookedControllerPlanAtSafePoint(
+            ControllerTypeId controller) const noexcept;
+
+        /** @brief Atomically renews an exact controller's cooked plan for current and future Scene agents.
+         * @param scene Exact current published Scene.
+         * @param controller Catalog identity whose plan is being replaced.
+         * @param previous Exact expected catalog plan.
+         * @param replacement New plan of the same kind, root, schema, provider generation and capabilities.
+         * @return Success or typed rejection preserving the current catalog, Blackboard and task registrations.
+         * @pre Owner lane, at a completed deterministic tick boundary, with the owned catalog configured.
+         */
+        [[nodiscard]] Result<void> ReplaceCookedControllerAtSafePoint(const Runtime::RuntimeSceneView &scene, ControllerTypeId controller,
+                                                                      std::shared_ptr<const CookedDecisionPlan> previous,
+                                                                      std::shared_ptr<const CookedDecisionPlan> replacement);
+
         /** @brief Replaces one budgeted cooked decision at the owner's completed tick boundary.
          * @param agent Exact active Scene agent generation.
          * @param previous Exact currently published cooked plan and image owner.
@@ -535,6 +563,7 @@ namespace Horo::AI {
          * retires active nodes with PlanReplaced and restarts the root. A schema migration stages a new Blackboard and revokes
          * the previous read, write and task reservation leases at publication. Agents with separate live task or sensing
          * authorities require coordinated Scene replacement for a schema migration. All other accepted closures restart as a unit.
+         * An owned reloadable controller catalog requires the controller-wide replacement operation instead.
          * @pre Actual Scene owner lane, before the first evaluation or after the current intent dispatch. */
         [[nodiscard]] Result<void> ReplaceCookedDecisionAtSafePoint(AgentHandle agent, std::shared_ptr<const CookedDecisionPlan> previous,
                                                                     std::shared_ptr<const CookedDecisionPlan> replacement,
@@ -742,6 +771,7 @@ namespace Horo::AI {
 
     private:
         friend class AiSceneActivationCandidate;
+        friend class AiSceneActivationParticipant;
         friend class Detail::AiSceneStructuralParticipant;
 
         struct PerceptionPollWindow;
@@ -804,6 +834,7 @@ namespace Horo::AI {
         const std::thread::id owner_{std::this_thread::get_id()};
         AiSceneRuntimeSettings settings_;
         std::optional<AiSceneCookedDecisionExecution> decisionExecution_;
+        std::shared_ptr<const std::vector<AiControllerDescriptor>> controllerCatalog_;
         std::shared_ptr<Detail::AiSceneRuntimeState> active_;
         std::uint64_t nextPublicationToken_{1};
         std::uint64_t activePublicationToken_{};

@@ -110,6 +110,7 @@ namespace Horo::AI {
         friend class DecisionGraphCompiler;
         friend class DecisionPlanCodec;
         friend class DecisionGraphInstance;
+        friend class AiSceneRuntime;
         std::vector<DecisionCompiledGraph> graphs_;
         std::vector<DecisionCallOccurrence> occurrences_;
         DecisionStorageRequirements storage_;

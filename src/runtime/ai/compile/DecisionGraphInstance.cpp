@@ -265,6 +265,14 @@ namespace Horo::AI {
 
     /** @copydoc DecisionGraphInstance::TryRetainCompatibleClosure */
     Result<bool> DecisionGraphInstance::TryRetainCompatibleClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) {
+        auto retained = ValidateRetainedClosure(candidate);
+        if (retained.HasValue() && retained.Value())
+            PublishRetainedClosure(candidate);
+        return retained;
+    }
+
+    /** @copydoc DecisionGraphInstance::ValidateRetainedClosure */
+    Result<bool> DecisionGraphInstance::ValidateRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) const {
         using Retained = Result<bool>;
         if (!candidate || std::this_thread::get_id() != owner_ || evaluating_)
             return Invalid<bool>(AIErrors::DecisionAssetActivationInvalid);
@@ -279,11 +287,14 @@ namespace Horo::AI {
             if (valid.HasError() || !valid.Value())
                 return valid;
         }
-        // Every occurrence is validated. Publishing the new plans needs no callbacks or storage.
+        return Retained::Success(true);
+    }
+
+    /** @copydoc DecisionGraphInstance::PublishRetainedClosure */
+    void DecisionGraphInstance::PublishRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) noexcept {
         for (std::size_t index = 0; index < occurrences_.size(); ++index)
             PublishRetainedOccurrence(index, *candidate);
         plan_ = candidate;
-        return Retained::Success(true);
     }
 
     /** @copydoc DecisionGraphInstance::ValidateRetainedOccurrence */

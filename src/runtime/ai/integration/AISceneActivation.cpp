@@ -330,7 +330,7 @@ namespace Horo::AI {
     /** @copydoc AiSceneRuntime::MakeStructuralParticipant */
     std::unique_ptr<Runtime::SceneStructuralParticipant> AiSceneRuntime::MakeStructuralParticipant(
         const std::span<const AiControllerDescriptor> descriptors, std::optional<AiScenePerceptionGroupInput> perception) {
-        if (!IsOwnerThread())
+        if (!IsOwnerThread() || (controllerCatalog_ && (!descriptors.empty() || perception)))
             return {};
         return Detail::MakeStructuralParticipant(*this, descriptors, std::move(perception));
     }
@@ -399,6 +399,8 @@ namespace Horo::AI {
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation candidate has no owned staged state.");
         if (auto valid = runtime_->ValidateCandidate(binding_); valid.HasError())
             return valid;
+        if (state_->controllerCatalog != runtime_->controllerCatalog_)
+            return Result<void>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
         if (restoreCancellation_.IsCancellationRequested())
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
         if (restoredScene_ && !restoredScene_->IsCurrent())
@@ -457,8 +459,9 @@ namespace Horo::AI {
 
     AiSceneRuntime::AiSceneRuntime(AiSceneRuntime &&other) noexcept
         : owner_(other.owner_), settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)),
-          active_(std::move(other.active_)), nextPublicationToken_(other.nextPublicationToken_),
-          activePublicationToken_(other.activePublicationToken_), shutdown_(other.shutdown_) {
+          controllerCatalog_(std::move(other.controllerCatalog_)), active_(std::move(other.active_)),
+          nextPublicationToken_(other.nextPublicationToken_), activePublicationToken_(other.activePublicationToken_),
+          shutdown_(other.shutdown_) {
         other.activePublicationToken_ = 0;
         other.shutdown_ = true;
     }
@@ -512,7 +515,7 @@ namespace Horo::AI {
     /** @copydoc AiSceneRuntime::PrepareSceneInternal */
     Result<std::unique_ptr<AiSceneActivationCandidate>> AiSceneRuntime::PrepareSceneInternal(
         const AiSceneActivationBinding binding, const std::span<const AiSceneAgentDescriptor> agents,
-        const std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore) {
+        std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore) {
         if (IsShutdown())
             return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::RuntimeUnavailable,
                                                                         "The AI scene runtime is unavailable on this thread.");
@@ -522,6 +525,13 @@ namespace Horo::AI {
         if (agents.size() > settings_.maximumAgents)
             return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::AgentCapacityExceeded,
                                                                         "The AI scene exceeds its configured agent capacity.");
+        const auto catalog = controllerCatalog_;
+        if (catalog) {
+            if (restore || !descriptors.empty())
+                return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::DecisionAssetActivationInvalid,
+                                                                            "Use the owned controller catalog for Scene activation.");
+            descriptors = *catalog;
+        }
 
         if (const Result<void> valid = ValidateSceneInputs(agents, descriptors, binding); valid.HasError())
             return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(valid.ErrorValue());
@@ -530,6 +540,7 @@ namespace Horo::AI {
         if (state.HasError())
             return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(state.ErrorValue());
         std::unique_ptr<Detail::AiSceneRuntimeState> ownedState = std::move(state).Value();
+        ownedState->controllerCatalog = catalog;
         if (restore) {
             ownedState->sceneOwner = restore->scene;
             if (const auto restored = Detail::RestoreDetachedScene(*ownedState, *restore, settings_); restored.HasError())
@@ -721,7 +732,7 @@ namespace Horo::AI {
 
     bool AiSceneRuntime::PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                           const std::uint64_t publicationToken) noexcept {
-        if (IsShutdown() || state == nullptr || state->binding != binding)
+        if (IsShutdown() || state == nullptr || state->binding != binding || state->controllerCatalog != controllerCatalog_)
             return false;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
         active_ = std::move(state);
@@ -777,6 +788,8 @@ namespace Horo::AI {
     Result<std::unique_ptr<Runtime::SceneActivationCandidate>> AiSceneActivationParticipant::Prepare(
         const Runtime::RuntimeSceneDefinition &definition, const Runtime::RuntimeSceneView &scene) {
         using Candidate = Result<std::unique_ptr<Runtime::SceneActivationCandidate>>;
+        if (runtime_->IsShutdown() || (runtime_->controllerCatalog_ && (perception_ || restore_)))
+            return Candidate::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto restored = restore_ ? restore_(scene) : Result<AiSceneRestoredPopulation>::Success({});
         if (restored.HasError())
             return Candidate::Failure(restored.ErrorValue());

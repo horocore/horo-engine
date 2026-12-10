@@ -3230,6 +3230,19 @@ Restarts reserve a fresh task interval and retire the previous nodes with
 `PlanReplaced`. The Scene owner rejects nested replacement during provider
 construction and retirement. The replacement first evaluates on the next tick.
 
+A deterministic Scene host can install an owned cooked controller catalog
+before initial preparation. Activation and structural admission then consume
+that same immutable catalog. A controller replacement validates the exact
+expected plan and stages every affected resident before publishing the new
+catalog, slot plans and scheduler registrations together. Compatible tasks
+continue under their existing identities, and restarted registrations first
+run on the next tick. A stale activation candidate cannot publish a previous
+catalog, and later structural additions use the new plan. Hosts without the
+owned catalog retain their per-agent replacement path. The owned mode requires
+the same Blackboard schema and provider generation, and excludes restore,
+Perception, reduced populations, query tasks, learned policies and external
+intents until those owners participate in the same transaction.
+
 Scene-owned graph composition acquires its exclusive physical task range through
 `AiSceneRuntime::ReserveDecisionTaskSlotsAtSafePoint`. Compiler occurrence offsets
 are relative to that range; they cannot establish ownership of live Scene task

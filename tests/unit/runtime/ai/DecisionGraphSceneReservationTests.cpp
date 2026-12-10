@@ -1108,6 +1108,169 @@ namespace Horo::AI {
             CHECK(old.probe.cleanups == 1);
         }
 
+        TEST_CASE("Scene controller reload preserves a complete population on rejection and admits future agents from the new catalog",
+                  "[unit][ai][scene][decision_reservation][scheduler][controller_reload]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 100;
+
+            struct ReloadFactory final {
+                Probe &probe;
+                int rejectOn{};
+            } factory{fixture.probe};
+
+            auto registration = Registration(fixture.probe);
+            registration.factory.userData = &factory;
+            registration.factory.create = [](void *user, std::span<const BehaviorTreeProperty> properties) -> IBehaviorTreeExecutor * {
+                auto &state = *static_cast<ReloadFactory *>(user);
+                if (state.rejectOn > 0 && --state.rejectOn == 0)
+                    return nullptr;
+                return Create(&state.probe, properties);
+            };
+            auto provider = DecisionNodeGeneration::Capture({&registration, 1}, fixture.admission);
+            REQUIRE(provider.HasValue());
+            fixture.providers = std::move(provider).Value();
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto leaf = TreeNode(3, DecisionControlKind::Task);
+            auto edited = Tree(11, {TreeNode(1, DecisionControlKind::Root), leaf}, {Edge(1, 1, 3)});
+            edited.executionTask = source.executionTask;
+            const auto prior = fixture.Compile(std::span{&source, 1}, 11);
+            const auto compatible = fixture.Compile(std::span{&source, 1}, 11);
+            const auto changed = fixture.Compile(std::span{&edited, 1}, 11);
+            edited.executionTask = {};
+            const auto withoutRunner = fixture.Compile(std::span{&edited, 1}, 11);
+            auto authored = SceneFixture(fixture, *prior);
+            authored.descriptor.cookedPlan = prior;
+            auto unrelated = authored.descriptor;
+            unrelated.controller = MakeIdentity<ControllerTypeId>(99);
+            auto unoccupied = authored.descriptor;
+            unoccupied.controller = MakeIdentity<ControllerTypeId>(98);
+
+            const auto components = [&](const std::uint64_t id, const ControllerTypeId controller) {
+                auto agent = authored.agent.agent;
+                agent.agent = MakeIdentity<AgentId>(id);
+                auto binding = *authored.agent.controller;
+                binding.controller = controller;
+                return Runtime::RuntimeComponentSet{.aiAgent = agent, .aiController = binding};
+            };
+            const auto controller = authored.descriptor.controller;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = components(1, controller)});
+            builder.Add({.object = {2}, .components = components(2, controller)});
+            builder.Add({.object = {3}, .components = components(3, unrelated.controller)});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            REQUIRE(runtime.UseCookedControllerCatalogAtSafePoint({authored.descriptor, unrelated, unoccupied}).HasValue());
+            CHECK_FALSE(runtime.ReadCookedControllerPlanAtSafePoint(controller));
+            Assets::AssetRegistry registry;
+            REQUIRE(registry.Publish(std::vector<Assets::AssetRecord>{}).status == Assets::AssetRegistryBuildStatus::Complete);
+            Assets::MemoryAssetProvider bytes;
+            Assets::AssetLoadService loads{jobs, bytes};
+            Runtime::RuntimeSceneService scenes{registry, loads, {}, authored.binding.scene};
+            REQUIRE(scenes
+                        .AddActivationParticipant(
+                            std::make_unique<AiSceneActivationParticipant>(runtime, std::span<const AiControllerDescriptor>{}))
+                        .HasValue());
+            REQUIRE(scenes.AddStructuralParticipant(runtime.MakeStructuralParticipant({})).HasValue());
+            REQUIRE(scenes.Startup({}).HasValue());
+            REQUIRE(scenes.QueuePreparation(definition.Value()).HasValue());
+            const CancellationToken cancellation;
+            const auto cutoff = [&](const std::uint64_t frame) {
+                REQUIRE(scenes
+                            .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
+                                     {.frameNumber = frame, .cancellation = cancellation})
+                            .HasValue());
+            };
+            cutoff(1);
+            auto scene = scenes.ActiveScene();
+            REQUIRE(scene);
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == prior);
+            TestSupport::ExpectError(runtime.ReplaceCookedControllerAtSafePoint(*scene, unoccupied.controller, prior, withoutRunner),
+                                     AIErrors::TaskContextInvalid);
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, unoccupied.controller, prior, compatible).HasValue());
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            std::vector<AiTaskContinuation> starts;
+            starts.reserve(8);
+            fixture.probe.onStart = [&] {
+                starts.push_back(fixture.probe.continuation);
+            };
+            const auto tick = [&](const std::uint64_t value) {
+                REQUIRE(scheduler->EvaluateAtDecision(value).HasValue());
+                REQUIRE(scheduler->CommitAtIntentDispatch(value).HasValue());
+            };
+            tick(1);
+            REQUIRE(starts.size() == 3);
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, controller, prior, compatible).HasValue());
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == compatible);
+            const auto first = starts[0];
+            const auto second = starts[1];
+            const auto unrelatedTask = starts[2];
+            CHECK(first.IsCurrent());
+            CHECK(second.IsCurrent());
+            CHECK(fixture.probe.aborts == 0);
+
+            factory.rejectOn = 2;
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, controller, compatible, changed).HasError());
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == compatible);
+            CHECK(factory.rejectOn == 0);
+            CHECK(first.IsCurrent());
+            CHECK(second.IsCurrent());
+            CHECK(unrelatedTask.IsCurrent());
+            CHECK(fixture.probe.aborts == 0);
+
+            const auto spawn = [&](const std::uint64_t id, const std::uint64_t frame) {
+                Runtime::SceneCommandBuffer commands;
+                const Runtime::SceneStructuralAdmission admission{scene->RuntimeId(), registry.Snapshot().Revision()};
+                REQUIRE(
+                    commands
+                        .CreateGroup({{.info = {.authoredObject = Runtime::SceneObjectId{id}, .components = components(id, controller)}}},
+                                     {}, admission)
+                        .HasValue());
+                const auto queued = scenes.QueueTrackedStructuralCommands(std::move(commands));
+                REQUIRE(queued.HasValue());
+                cutoff(frame);
+                REQUIRE(queued.Value()->Complete());
+                REQUIRE(queued.Value()->ResultValue());
+                scene = scenes.ActiveScene();
+                REQUIRE(scene);
+            };
+            spawn(4, 2);
+            tick(2);
+            REQUIRE(starts.size() == 4);
+            CHECK(starts.back().Operation().taskDefinition == first.Operation().taskDefinition);
+
+            auto shadow = Runtime::RuntimeScene::Create(definition.Value(), Runtime::SceneRuntimeId{81});
+            REQUIRE(shadow.HasValue());
+            AiSceneActivationParticipant shadowOwner{runtime, {}};
+            auto stale = shadowOwner.Prepare(definition.Value(), shadow.Value()->View());
+            REQUIRE(stale.HasValue());
+            REQUIRE(stale.Value()->ValidatePublication().HasValue());
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, controller, compatible, changed).HasValue());
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == changed);
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(unrelated.controller) == prior);
+            TestSupport::ExpectError(stale.Value()->ValidatePublication(), AIErrors::DecisionAssetActivationInvalid);
+            CHECK_FALSE(first.IsCurrent());
+            CHECK_FALSE(second.IsCurrent());
+            CHECK(unrelatedTask.IsCurrent());
+            CHECK(fixture.probe.aborts == 3);
+            CHECK(starts.size() == 4);
+
+            spawn(5, 3);
+            tick(3);
+            REQUIRE(starts.size() == 8);
+            const auto spawned = runtime.CapabilityAtSafePoint().ResolveAgent(MakeIdentity<AgentId>(5));
+            REQUIRE(spawned.HasValue());
+            const auto latest = std::ranges::find_if(starts, [&](const auto &task) {
+                return task.Operation().agent == spawned.Value();
+            });
+            REQUIRE(latest != starts.end());
+            CHECK(latest->Operation().taskDefinition == leaf.task);
+            CHECK(unrelatedTask.IsCurrent());
+        }
+
         TEST_CASE("Scene decision reload publishes a migrated Blackboard and retires the old generation at one cutoff",
                   "[unit][ai][scene][decision_reservation][scheduler]") {
             Fixture old;

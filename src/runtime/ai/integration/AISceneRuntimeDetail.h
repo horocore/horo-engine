@@ -129,6 +129,7 @@ namespace Horo::AI::Detail {
         const std::thread::id owner{std::this_thread::get_id()};
         AiSceneActivationBinding binding;
         std::optional<Runtime::RuntimeSceneView> sceneOwner; /**< Weak identity of the Scene that published this population. */
+        std::shared_ptr<const std::vector<AiControllerDescriptor>> controllerCatalog; /**< Exact opt-in catalog for this population. */
         std::vector<AgentRuntimeState> agents;
         std::unordered_multimap<Runtime::EntityRef, std::size_t, EntityRefHash> agentsByOwner;
         std::uint32_t nextTaskSlot{};
