@@ -411,6 +411,61 @@ namespace Horo::Editor {
         CHECK(model.PrefabSelection()->instance == workspace.project.instance);
     }
 
+    TEST_CASE("Agent numeric viewport review belongs to the authored Scene outside an isolated Prefab stage",
+              "[editor][prefab][native][agent][viewport-context]") {
+        Workspace workspace;
+        auto &owner = *workspace.controller;
+        const auto &model = owner.ViewModel();
+        REQUIRE_FALSE(model.ActiveDocument());
+        REQUIRE_FALSE(model.objects.empty());
+        const auto object = model.objects.front().id;
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::SelectObject, .objectPayload = object});
+        const auto revision = model.documentRevision;
+        using enum AgentViewportComponents;
+
+        const auto before = owner.CaptureAgentViewport(LocalTransforms);
+        REQUIRE(before);
+        REQUIRE(before->viewport);
+        CHECK(before->documentRevision == revision.value);
+        REQUIRE(before->transformCount == 1);
+        CHECK(before->transforms.front().object == object.value);
+        CHECK_FALSE(before->lifetime.IsCancellationRequested());
+
+        workspace.OpenPrefab();
+        REQUIRE(model.prefabDocuments.size() == 1);
+        const auto firstPrefab = model.prefabDocuments.front().identity.instance;
+        REQUIRE(model.ActiveDocument() == firstPrefab);
+        REQUIRE(model.prefabDocuments.front().stageActive);
+        CHECK(before->lifetime.IsCancellationRequested());
+        CHECK_FALSE(owner.CaptureAgentViewport(None));
+        CHECK_FALSE(owner.CaptureAgentViewport(LocalTransforms));
+
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = firstPrefab});
+        REQUIRE(model.prefabDocuments.empty());
+        REQUIRE_FALSE(model.ActiveDocument());
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::SelectObject, .objectPayload = object});
+        const auto current = owner.CaptureAgentViewport(LocalTransforms);
+        REQUIRE(current);
+        REQUIRE(current->viewport);
+        REQUIRE(current->transformCount == 1);
+        CHECK(current->transforms.front().object == object.value);
+        CHECK(current->documentEpoch == before->documentEpoch);
+        CHECK(current->documentRevision == before->documentRevision);
+        CHECK(current->viewport->revision != before->viewport->revision);
+        CHECK_FALSE(current->lifetime.IsCancellationRequested());
+        CHECK(before->lifetime.IsCancellationRequested());
+
+        workspace.OpenPrefab();
+        REQUIRE(model.prefabDocuments.size() == 1);
+        REQUIRE(model.prefabDocuments.front().identity.instance != firstPrefab);
+        REQUIRE(model.ActiveDocument() == model.prefabDocuments.front().identity.instance);
+        REQUIRE(model.prefabDocuments.front().stageActive);
+        CHECK(current->lifetime.IsCancellationRequested());
+        CHECK_FALSE(owner.CaptureAgentViewport(None));
+        CHECK(model.documentRevision == revision);
+        CHECK_FALSE(model.isDirty);
+    }
+
     TEST_CASE("Workspace prefab source opening preserves native Unicode paths and UTF-8 identity", "[editor][prefab][native]") {
         const std::u8string_view name = u8"köprü_日本_ş";
         Workspace workspace{std::string{name.begin(), name.end()}};

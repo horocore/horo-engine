@@ -921,7 +921,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::CaptureAgentViewport */
     std::optional<AgentSceneSelectionSnapshot> EditorWorkspaceController::CaptureAgentViewport(const AgentViewportComponents components) {
         const auto &camera = m_viewport.Current().camera;
-        if (!InspectSceneRevision().HasValue() || m_cameraPreview || m_activeTerrainDocument || !camera.IsValid())
+        if (!InspectSceneRevision().HasValue() || m_cameraPreview || m_activePrefabDocument || m_activeTerrainDocument || !camera.IsValid())
             return std::nullopt;
         if (!m_agentViewportLifetime) {
             m_agentViewportLifetime.emplace();
