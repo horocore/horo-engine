@@ -398,9 +398,11 @@ namespace Horo::AndroidQualification {
             Fail(MakeError(XRErrors::IdentityStale), SessionLoss);
             return;
         }
-        if ((events.Value().exitRequested || events.Value().referenceChange) && !observation_)
-            Fail(MakeError(XRErrors::OperationUnavailable),
-                 events.Value().exitRequested ? SessionExit : ReferencePhase(events.Value().referenceChange->kind));
+        const auto &change = events.Value().referenceChange;
+        // This projection and its Input cutoff use Local and View. An unadmitted Stage notice still leaves event debt to drain.
+        const bool referenceChanged = change && change->kind != XRSpaceKind::Stage;
+        if ((events.Value().exitRequested || referenceChanged) && !observation_)
+            Fail(MakeError(XRErrors::OperationUnavailable), events.Value().exitRequested ? SessionExit : ReferencePhase(change->kind));
         if (raw && !Finished()) {
             PumpInput(*raw, observation_.has_value() || windowFocusInterrupted || events.Value().actionsInterrupted ||
                                 events.Value().bindingsChanged || events.Value().morePending);

@@ -751,14 +751,16 @@ namespace {
             ActiveInput,
             StartupStage,
             StartupLocal,
+            StartupView,
             StartupPause,
             StartupExit,
             StartupEvents,
             StartupWait
         };
         const auto expected = GENERATE(Outcome::Projection, Outcome::RejectSubmit, Outcome::Pause, Outcome::RuntimeLoss,
-                                       Outcome::ActiveInput, Outcome::StartupStage, Outcome::StartupLocal, Outcome::StartupPause,
-                                       Outcome::StartupExit, Outcome::StartupEvents, Outcome::StartupWait);
+                                       Outcome::ActiveInput, Outcome::StartupStage, Outcome::StartupLocal, Outcome::StartupView,
+                                       Outcome::StartupPause, Outcome::StartupExit, Outcome::StartupEvents, Outcome::StartupWait);
+        const bool acceptsProjection = expected == Outcome::Projection || expected == Outcome::StartupStage;
         XRBridgeFixture fixture{false, {&FakeCreateImageView, &FakeDestroyImageView}, NativeXR::NativeReprojectionRoute::None, true, true,
                                 true};
         auto &native = fixture.session;
@@ -794,22 +796,25 @@ namespace {
         INFO((started.HasError() && started.ErrorValue().cause ? started.ErrorValue().cause.Get()->message : ""));
         REQUIRE(started.HasValue());
         events.session = SubmissionTest::Take(native.owner.Borrow(native.owner.Session())).session;
+        const auto queueReference = [&events](XrReferenceSpaceType space) {
+            events.referenceChange = XrEventDataReferenceSpaceChangePending{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING,
+                                                                            nullptr,
+                                                                            events.session,
+                                                                            space,
+                                                                            1,
+                                                                            XR_FALSE};
+        };
         using Phase = OpenXRQualificationFrameFailure;
         Phase startupFailure = Phase::None;
         switch (expected) {
-            case Outcome::StartupStage:
-            case Outcome::StartupLocal: {
-                const bool stage = expected == Outcome::StartupStage;
-                events.referenceChange =
-                    XrEventDataReferenceSpaceChangePending{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING,
-                                                           nullptr,
-                                                           events.session,
-                                                           stage ? XR_REFERENCE_SPACE_TYPE_STAGE : XR_REFERENCE_SPACE_TYPE_LOCAL,
-                                                           1,
-                                                           XR_FALSE};
-                startupFailure = stage ? Phase::ReferenceStage : Phase::ReferenceLocal;
+            case Outcome::StartupLocal:
+                queueReference(XR_REFERENCE_SPACE_TYPE_LOCAL);
+                startupFailure = Phase::ReferenceLocal;
                 break;
-            }
+            case Outcome::StartupView:
+                queueReference(XR_REFERENCE_SPACE_TYPE_VIEW);
+                startupFailure = Phase::ReferenceView;
+                break;
             case Outcome::StartupPause:
                 startupFailure = Phase::ActivityPause;
                 break;
@@ -852,6 +857,13 @@ namespace {
         }
         events.Push(XR_SESSION_STATE_READY);
         frames.render = false;
+        if (expected == Outcome::StartupStage) {
+            queueReference(XR_REFERENCE_SPACE_TYPE_STAGE);
+            host.Pump(true);
+            CHECK(events.begins == 0);
+            CHECK(frames.waits == 0);
+            REQUIRE(host.FailurePhase() == Phase::None);
+        }
         host.Pump(true);
         CHECK(frames.waits == 1);
         CHECK(frames.begins == 1);
@@ -859,6 +871,13 @@ namespace {
         CHECK(frames.layers == 0);
         CHECK(clock.conversions == 0);
         CHECK_FALSE(host.Finished());
+        if (expected == Outcome::StartupStage) {
+            queueReference(XR_REFERENCE_SPACE_TYPE_STAGE);
+            host.Pump(true);
+            CHECK(frames.waits == 1);
+            CHECK(events.exits == 0);
+            CHECK(host.FailurePhase() == Phase::None);
+        }
         if (expected == Outcome::ActiveInput) {
             Horo::Input::RawInputCollector raw;
             std::uint64_t rawFrame{};
@@ -1041,7 +1060,7 @@ namespace {
         host.Pump(expected != Outcome::Pause);
         CHECK(frames.ends == 2);
         CHECK(fixture.xr.releases == 1);
-        if (expected != Outcome::Projection) {
+        if (!acceptsProjection) {
             CHECK(frames.layers == 0);
         } else {
             CHECK(frames.layers == 1);
@@ -1055,7 +1074,7 @@ namespace {
         events.Push(XR_SESSION_STATE_STOPPING);
         host.Pump(true);
         REQUIRE(host.Observation());
-        CHECK(host.Observation()->HasValue() == (expected == Outcome::Projection));
+        CHECK(host.Observation()->HasValue() == acceptsProjection);
         CHECK(host.FailurePhase() == (expected == Outcome::Pause          ? Phase::ActivityPause
                                       : expected == Outcome::RejectSubmit ? Phase::Progress
                                                                           : Phase::None));
