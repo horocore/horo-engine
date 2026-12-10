@@ -114,9 +114,13 @@ def unique_members(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
+def reject_non_json_constant(_: str) -> None:
+    raise ValueError("Invalid JSON numeric constant")
+
+
 def decode_record(data: bytes) -> object:
     require(len(data) <= MAX_RECORD_BYTES, "Record exceeds the size limit")
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members, parse_constant=reject_non_json_constant)
 
 
 def load_record(path: Path) -> object:

@@ -145,6 +145,9 @@ def test_identified_physical_observation_requires_matching_level_and_schema(tmp_
 
 @pytest.mark.parametrize(("data", "error"), [
     (b'{"schemaVersion": 1, "schemaVersion": 1}', "Invalid physical observation JSON"),
+    (b'{"timing": NaN}', "Invalid physical observation JSON"),
+    (b'[{"timing": Infinity}]', "Invalid physical observation JSON"),
+    (b'{"timing": -Infinity}', "Invalid physical observation JSON"),
     (b'\xef\xbb\xbf{"tuple":', "Invalid physical observation JSON"),
     (b'{"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification"}', "missing qualification identity"),
     (b'{"data": "redacted observation"}', None),
