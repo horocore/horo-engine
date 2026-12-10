@@ -23,6 +23,7 @@
 #include <array>
 #include <charconv>
 #include <format>
+#include <imgui_internal.h>
 #include <limits>
 #include <string_view>
 #include <type_traits>
@@ -253,15 +254,42 @@ namespace Horo::Editor {
     }
 
     namespace {
+        /** @brief Extends the control scope with the exact disk identity, including an absent sidecar. */
+        ImGuiID HashExternalIdentity(ImGuiID seed, const Assets::AssetSourceIdentity &source) {
+            const std::array<std::size_t, 2> shape{source.bytes, source.exists ? 1U : 0U};
+            seed = ImHashData(shape.data(), sizeof(shape), seed);
+            return ImHashData(source.digest.bytes.data(), source.digest.bytes.size(), seed);
+        }
+
+        /** @brief Keeps a pending activation attached to the document and disk pair the user saw. */
+        ImGuiID DecisionExternalActionScope(const DecisionGraphWorkspaceDocument &document) {
+            const std::array<std::uint64_t, 2> fence{document.identity.instance.Value(), document.revision};
+            auto seed = ImHashData(fence.data(), sizeof(fence), ImGui::GetID("##DecisionExternalAction"));
+            if (const auto &review = document.externalReview) {
+                seed = HashExternalIdentity(seed, review->source);
+                seed = HashExternalIdentity(seed, review->layout);
+                if (review->interruptedSave)
+                    seed = HashExternalIdentity(seed, *review->interruptedSave);
+            } else if (document.interruptedSave) {
+                seed = HashExternalIdentity(seed, *document.interruptedSave);
+            }
+            return seed;
+        }
+
+        /** @brief Draws the exact reviewed choices for editable drafts and interrupted saves. */
         void DrawDecisionExternalActions(const DecisionGraphWorkspaceDocument &document, const EditorGuiContext &context,
                                          EditorWorkspaceViewCommandData &command) {
             if (!document.conflict || !document.editable)
                 return;
+            const auto scope = DecisionExternalActionScope(document);
             const auto text = [&](const char *key) -> const std::string & {
                 return context.localization.Get("editor", key);
             };
             const auto button = [&](const char *key, DecisionExternalAction action) {
-                if (Ui::Button({.label = text(key).c_str(), .font = context.theme.fonts.sans}))
+                ImGui::PushOverrideID(scope);
+                const bool activated = Ui::Button({.label = text(key).c_str(), .font = context.theme.fonts.sans});
+                ImGui::PopID();
+                if (activated)
                     command = {.command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
                                .ai = WorkspaceAiAuthoringRequests{
                                    .decisionExternal = DecisionExternalRequest{{document.identity.instance, document.revision},
@@ -375,25 +403,15 @@ namespace Horo::Editor {
             feedback == "workspace.decision_graph.diagnostic_key_unavailable" ||
             (opened->conflict && feedback == "workspace.decision_graph.invalid"))
             label(text(feedback), Theme::Warn());
-        if (opened->conflict && opened->dirty && !opened->interruptedSave && !opened->externalReview &&
-            Ui::Button({.label = text("workspace.decision_graph.merge_external").c_str(), .font = m_context.theme.fonts.sans})) {
-            outCommand = {.command = EditorWorkspaceViewCommand::MergeExternalDecisionGraph,
-                          .decisionGraphFence = DecisionGraphDocumentFence{opened->identity.instance, opened->revision}};
-            return true;
-        }
-        if (opened->conflict && opened->dirty && !opened->interruptedSave && !opened->externalReview &&
-            Ui::Button({.label = text("workspace.decision_graph.keep_local").c_str(), .font = m_context.theme.fonts.sans})) {
-            outCommand = {.command = EditorWorkspaceViewCommand::KeepLocalDecisionGraph,
-                          .decisionGraphFence = DecisionGraphDocumentFence{opened->identity.instance, opened->revision}};
-            return true;
-        }
-        if (opened->conflict &&
+        if (opened->conflict && !opened->interruptedSave && (!opened->dirty || !opened->editable) &&
             Ui::Button({.label = text("workspace.decision_graph.reload_external").c_str(), .font = m_context.theme.fonts.sans})) {
             outCommand = {.command = EditorWorkspaceViewCommand::ReloadExternalDecisionGraph,
                           .decisionGraphFence = DecisionGraphDocumentFence{opened->identity.instance, opened->revision}};
             return true;
         }
         DrawDecisionExternalActions(*opened, m_context, outCommand);
+        if (outCommand.command == EditorWorkspaceViewCommand::ResolveDecisionExternalChange)
+            return true;
         DrawDecisionRecoveryActions(*opened, m_context, outCommand);
 
         const auto *propertyMachine = std::get_if<AI::StateMachineAssetDescriptor>(&opened->graph->body);

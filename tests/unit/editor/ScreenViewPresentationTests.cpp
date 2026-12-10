@@ -12,6 +12,9 @@
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "EditorPlayState.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
@@ -20,6 +23,7 @@
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "support/DecisionGraphCompilerTestSupport.h"
 
 #include <algorithm>
 #include <array>
@@ -385,6 +389,110 @@ TEST_CASE("Environment Query channel picker exposes its name and preserves a ret
     model.physicsQueryChannels.insert(model.physicsQueryChannels.begin(), {Physics::PhysicsQueryChannelId::FromBytes({4}), "New channel"});
     draw();
     CHECK(control("Line of sight").item == candidate.item);
+}
+
+TEST_CASE("Decision graph conflict actions require the displayed external review", "[editor][gui][workspace][decision]") {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    Horo::Editor::Tests::EditorGuiContextFixture fixture;
+    REQUIRE(fixture.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
+    REQUIRE(fixture.localization.Prepare(LocaleTag{"en-US"}));
+    REQUIRE(fixture.localization.ActivatePrepared());
+    WorkspacePanelRegistry panels;
+    auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
+    EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
+    EditorWorkspaceViewModel model;
+    DocumentIdentityRegistry identities;
+    WorkspacePanelHost host{model.PanelPresentation(), identities};
+    const auto source = SourceDocumentId::Parse("assets/guard.horo_sm");
+    REQUIRE(source.HasValue());
+    const auto opened = host.OpenDocument({DocumentKind::DecisionGraph, source.Value()});
+    REQUIRE(opened.HasValue());
+    model.Ai().decisionGraphDocuments.push_back(
+        {.identity = opened.Value().identity,
+         .asset = Assets::AssetId::FromBytes({1}),
+         .graph = std::make_shared<const AI::DecisionGraphSource>(AI::DecisionGraphTestSupport::TerminalMachine(1)),
+         .revision = 2,
+         .editable = true,
+         .layout = std::make_shared<const DecisionGraphLayout>(),
+         .dirty = true,
+         .canUndo = true,
+         .conflict = true});
+    auto &document = model.Ai().decisionGraphDocuments.front();
+    Detail::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
+    const auto draw = [&] {
+        EditorWorkspaceViewCommandData command;
+        fixture.imgui.BeginFrame();
+        view.Draw(model, command, GuiContentRegion{0, 0, 1280, 800});
+        fixture.imgui.EndFrame();
+        return command;
+    };
+    const auto control = [&](const std::string_view key) {
+        const auto frame = capture.Frame();
+        const auto &label = fixture.localization.Get("editor", key);
+        const auto item = std::ranges::find_if(frame.controls, [&](const auto &entry) {
+            return frame.Text(entry.name) == label;
+        });
+        return item == frame.controls.end() ? ImGuiID{} : item->item;
+    };
+    const auto activate = [&](const std::string_view key) {
+        const auto item = control(key);
+        REQUIRE(item != 0);
+        ImGui::ActivateItemByID(item);
+        return draw();
+    };
+    const auto checkRequest = [&](const EditorWorkspaceViewCommandData &command, DecisionExternalAction action) {
+        REQUIRE(command.command == EditorWorkspaceViewCommand::ResolveDecisionExternalChange);
+        const auto *requests = command.ai.Values();
+        REQUIRE(requests);
+        REQUIRE(requests->decisionExternal);
+        const auto &request = *requests->decisionExternal;
+        CHECK(request.action == action);
+        CHECK(request.fence.instance == document.identity.instance);
+        CHECK(request.fence.revision == document.revision);
+        CHECK(request.reviewed == document.externalReview);
+    };
+    const auto review = "workspace.decision_graph.external_review";
+    const auto reload = "workspace.decision_graph.external_reload";
+    const auto directReload = "workspace.decision_graph.reload_external";
+    const auto acceptPair = "workspace.decision_graph.external_accept_pair";
+
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    CHECK(control(directReload) == 0);
+    CHECK(control("workspace.decision_graph.merge_external") == 0);
+    CHECK(control("workspace.decision_graph.keep_local") == 0);
+    CHECK(control(reload) == 0);
+    checkRequest(activate(review), DecisionExternalAction::Review);
+
+    document.externalReview = DecisionExternalReview{.source = {true, 20, {{1}}}, .revision = document.revision, .graphChanged = true};
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    CHECK(control(directReload) == 0);
+    checkRequest(activate(reload), DecisionExternalAction::Reload);
+    const auto prior = control(reload);
+    REQUIRE(prior != 0);
+    ImGui::ActivateItemByID(prior);
+    document.externalReview->source.digest.bytes.front() = 2;
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    checkRequest(activate(reload), DecisionExternalAction::Reload);
+    checkRequest(activate("workspace.decision_graph.external_merge"), DecisionExternalAction::Merge);
+    checkRequest(activate("workspace.decision_graph.external_keep"), DecisionExternalAction::KeepDraft);
+
+    document.interruptedSave = Assets::AssetSourceIdentity{true, 9, {{3}}};
+    document.externalReview->interruptedSave = document.interruptedSave;
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    CHECK(control(directReload) == 0);
+    CHECK(control(reload) == 0);
+    checkRequest(activate(acceptPair), DecisionExternalAction::AcceptDiskPair);
+
+    document.interruptedSave.reset();
+    document.externalReview.reset();
+    document.dirty = false;
+    for (const bool editable : {true, false}) {
+        document.editable = editable;
+        CHECK(draw().command == EditorWorkspaceViewCommand::None);
+        CHECK(activate(directReload).command == EditorWorkspaceViewCommand::ReloadExternalDecisionGraph);
+    }
 }
 
 TEST_CASE("Workspace menus and project transport occupy separate rows with aligned menu labels", "[editor][gui][workspace][toolbar]") {
