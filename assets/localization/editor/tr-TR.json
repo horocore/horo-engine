@@ -264,6 +264,7 @@
     "workspace.local_agent.xr_edit_plan_staged": {"text": "Görünüm alanı incelemesi açıldı. Uygulamadan önce değişiklikleri orada incele."},
     "workspace.local_agent.xr_edit_plan_unavailable": {"text": "İncelenebilecek güncel bir Sahne önerisi yok."},
     "workspace.local_agent.xr_play_selection_empty": {"text": "Seçili sahne nesnesi yok."},
+    "workspace.local_agent.xr_play_selection_limit": {"text": "En fazla {} sahne nesnesi seçip yeniden incele."},
     "workspace.local_agent.xr_pointing_review": {"text": "İşaret edilen referansları incele"},
     "workspace.local_agent.xr_location_review": {"text": "İşaret edilen konumları incele"},
     "workspace.local_agent.xr_location_coordinates": {"text": "Kayıt anındaki konum (m)"},

@@ -127,7 +127,8 @@ namespace Horo::Editor {
             REQUIRE(std::filesystem::create_directory(root / ".horo"));
             const auto sample = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/xr-simulator/.horo/project.json";
             REQUIRE(std::filesystem::copy_file(sample, root / ".horo/project.json"));
-            const std::array<SceneSource::SceneObjectSnapshot, 3> objects{{
+            constexpr auto MaximumSelection = AgentSceneSelectionSnapshot::MaximumObjects;
+            std::array<SceneSource::SceneObjectSnapshot, MaximumSelection + 1> objects{{
                 {.id = {1}, .name = "Tracking root", .localTransform = {.translation = {5, 0, 0}}},
                 {.id = {2},
                  .name = "Near box",
@@ -139,6 +140,10 @@ namespace Horo::Editor {
                  .primitiveMesh = Runtime::PrimitiveMeshDescriptor{},
                  .editorState = {.locked = true}},
             }};
+            for (std::size_t index = 3; index < objects.size(); ++index) {
+                objects[index].id = {index + 1};
+                objects[index].name = "Selection subject " + std::to_string(index + 1);
+            }
             const auto saved = SceneSource::EncodeSceneSource({.objects = objects});
             REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << saved));
 
@@ -260,8 +265,52 @@ namespace Horo::Editor {
             CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
             CHECK(hits == std::array{Runtime::SceneObjectId{2}, Runtime::SceneObjectId{3}});
 
+            EditorWorkspaceViewCommandData select{.command = EditorWorkspaceViewCommand::SelectObject,
+                                                  .objectSelection = ObjectSelectionRequest{}};
+            for (const auto &object : std::span{objects}.first(MaximumSelection))
+                select.objectSelection->objects.push_back(object.id);
+            select.objectSelection->primary = objects.front().id;
+            workspace.ProcessCommand(select);
+            const auto full = workspace.ReadSelectedPlayReferences();
+            REQUIRE(full);
+            CHECK(full->outcome == AgentSceneReferenceReview::Outcome::Candidates);
+            CHECK(full->Candidates().size() == MaximumSelection);
+            CHECK(workspace.AgentSceneReferencesCurrent(*full));
+
+            select.objectSelection->objects.push_back(objects.back().id);
+            workspace.ProcessCommand(select);
+            const auto oversized = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
+            REQUIRE(oversized);
+            REQUIRE(oversized->truncated);
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*full));
+            const auto clarification = workspace.ReadSelectedPlayReferences();
+            REQUIRE(clarification);
+            CHECK(clarification->outcome == AgentSceneReferenceReview::Outcome::SelectionLimitExceeded);
+            CHECK(clarification->Candidates().empty());
+            CHECK(clarification->candidates.front().object == 0);
+            CHECK(clarification->RequiresClarification());
+            CHECK(clarification->lifetime == oversized->lifetime);
+            CHECK(workspace.AgentSceneReferencesCurrent(*clarification));
+
+            select.objectSelection->objects.pop_back();
+            workspace.ProcessCommand(select);
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*clarification));
+            CHECK(clarification->lifetime.IsCancellationRequested());
+            const auto narrowed = workspace.ReadSelectedPlayReferences();
+            REQUIRE(narrowed);
+            CHECK(narrowed->outcome == AgentSceneReferenceReview::Outcome::Candidates);
+            CHECK(narrowed->Candidates().size() == MaximumSelection);
+
+            select.objectSelection->objects.push_back(objects.back().id);
+            workspace.ProcessCommand(select);
+            const auto finalClarification = workspace.ReadSelectedPlayReferences();
+            REQUIRE(finalClarification);
+            REQUIRE(finalClarification->outcome == AgentSceneReferenceReview::Outcome::SelectionLimitExceeded);
+            REQUIRE(workspace.AgentSceneReferencesCurrent(*finalClarification));
             workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
             CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*review));
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*finalClarification));
+            CHECK(finalClarification->lifetime.IsCancellationRequested());
             CHECK(selection->lifetime.IsCancellationRequested());
             CHECK_FALSE(simulator.Value()->ReadSimulatorAim(controller));
             CHECK(workspace.ViewModel().documentRevision.value == selection->documentRevision);

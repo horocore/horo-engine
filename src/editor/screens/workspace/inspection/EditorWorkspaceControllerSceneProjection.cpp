@@ -843,13 +843,17 @@ namespace Horo::Editor {
         if (!play || !CanReviewSelectedPlayReferences())
             return std::nullopt;
         const auto selection = CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
-        if (!selection || selection->truncated)
+        if (!selection)
             return std::nullopt;
-        return ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
-                                           .documentRevision = selection->documentRevision,
-                                           .worldGeneration = play->RuntimeId().value,
-                                           .objects = std::span{selection->objects}.first(selection->objectCount),
-                                           .lifetime = selection->lifetime});
+        const auto candidateCount = selection->truncated ? 0 : selection->objectCount;
+        auto review = ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
+                                                  .documentRevision = selection->documentRevision,
+                                                  .worldGeneration = play->RuntimeId().value,
+                                                  .objects = std::span{selection->objects}.first(candidateCount),
+                                                  .lifetime = selection->lifetime});
+        if (review && selection->truncated)
+            review->outcome = AgentSceneReferenceReview::Outcome::SelectionLimitExceeded;
+        return review;
     }
 
     /** @copydoc EditorWorkspaceController::CanReviewSelectedPlayReferences */

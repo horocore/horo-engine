@@ -107,6 +107,12 @@ namespace Horo::Editor {
 
     /** @brief Bounded reference review. Multiple requests stay ambiguous regardless of their eligibility. */
     struct AgentSceneReferenceReview final {
+        /** @brief Presentation of the exact current reference scope. */
+        enum class Outcome : std::uint8_t {
+            Candidates,
+            SelectionLimitExceeded /**< The current selection exceeds the review bound and publishes no candidates. */
+        };
+
         struct Candidate final {
             std::uint64_t object{};
             AgentSceneReferenceState state{AgentSceneReferenceState::OutOfScope};
@@ -122,10 +128,11 @@ namespace Horo::Editor {
         std::uint64_t structuralRevision{}; /**< Published topology used to classify the candidates. */
         std::uint64_t selectionRevision{};  /**< Selection used by the workspace for this review. */
         CancellationToken lifetime;         /**< Workspace lifetime shared with the original request. */
+        Outcome outcome{Outcome::Candidates};
 
-        /** @brief Indicates that the captured evidence admits multiple distinct referents. */
+        /** @brief Indicates that the current evidence has multiple candidates or needs a narrower selection. */
         [[nodiscard]] bool RequiresClarification() const noexcept {
-            return count > 1;
+            return count > 1 || outcome == Outcome::SelectionLimitExceeded;
         }
 
         [[nodiscard]] std::span<const Candidate> Candidates() const & noexcept {

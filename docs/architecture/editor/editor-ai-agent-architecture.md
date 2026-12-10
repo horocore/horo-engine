@@ -574,6 +574,11 @@ If the complete hit query exceeds the review's distinct object budget, the
 panel asks the user to aim again and publishes no candidate subset.
 The panel withdraws results when the XR source or workspace evidence retires.
 
+Play selection review retains the current Scene and selection identity when the
+selection exceeds its bounded candidate count. It asks for a narrower selection
+and publishes no candidate subset. Changing the selection or leaving Play
+withdraws that clarification.
+
 In the XR Simulator, keyboard controls inspect the explicitly chosen left or
 right controller Aim from the current committed input frame. The simulator
 offers each Aim independently of Grip or the other controller. The review names

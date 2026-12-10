@@ -740,6 +740,51 @@ namespace {
         CHECK(reads == 1);
     }
 
+    TEST_CASE("Play selection review explains an oversized current selection", "[editor][agent][gui][play]") {
+        const bool turkish = GENERATE(false, true);
+        std::size_t reads{};
+        bool current = true, playing = true;
+        LocalAgentFixture fixture{turkish ? "tr-TR" : "en-US", [&](PanelContext &context) {
+            context.readSelectedPlayReferences = [&]() -> std::optional<AgentSceneReferenceReview> {
+                ++reads;
+                return AgentSceneReferenceReview{.documentRevision = 9,
+                                                 .outcome = AgentSceneReferenceReview::Outcome::SelectionLimitExceeded};
+            };
+            context.agentSceneReferencesCurrent = [&](const auto &review) {
+                CHECK(review.documentRevision == 9);
+                return current;
+            };
+            context.canReviewSelectedPlayReferences = [&] {
+                return playing;
+            };
+        }};
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        const auto initial = fixture.DrawnText(185);
+        const auto &label = fixture.gui.localization.Get("editor", "workspace.local_agent.xr_play_selection_review");
+        REQUIRE_FALSE(FindLoggedButton(initial, label).empty());
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        ImGui::FocusWindow(chat);
+        ImGui::ActivateItemByID(chat->GetID("###xr_play_selection_review"));
+        const auto review = fixture.DrawnText(185);
+        CHECK(reads == 1);
+        const auto guidance = turkish ? "En fazla 16" : "Select up to 16";
+        CHECK(review.find(guidance) != std::string::npos);
+        const auto &stale = fixture.gui.localization.Get("editor", "workspace.local_agent.xr_reference_stale");
+        CHECK(review.find(stale) == std::string::npos);
+        CHECK(review.find(turkish ? "Kullanılabilir #" : "Available #") == std::string::npos);
+        current = false;
+        const auto withdrawn = fixture.DrawnText(185);
+        CHECK(withdrawn.find(guidance) == std::string::npos);
+        CHECK(withdrawn.find(stale) != std::string::npos);
+        current = true;
+        playing = false;
+        CHECK(FindLoggedButton(fixture.DrawnText(185), label).empty());
+        playing = true;
+        CHECK(fixture.DrawnText(185).find(guidance) == std::string::npos);
+        CHECK(reads == 1);
+    }
+
     TEST_CASE("Simulator Aim offers a distinct keyboard review with setup guidance", "[editor][agent][gui][play]") {
         using Pointing = EditorLocalAgentXrPointingPort;
         using enum XR::XRTrackedDeviceRole;

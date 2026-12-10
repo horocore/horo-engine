@@ -221,6 +221,7 @@
     "workspace.local_agent.xr_reference_review": {"text": "Review selected references"},
     "workspace.local_agent.xr_play_selection_review": {"text": "Review current Play selection"},
     "workspace.local_agent.xr_play_selection_empty": {"text": "No scene objects are selected."},
+    "workspace.local_agent.xr_play_selection_limit": {"text": "Select up to {} scene objects and review again."},
     "workspace.local_agent.xr_play_pointing_review": {"text": "Inspect XR pointing"},
     "workspace.local_agent.xr_play_simulator_left_aim_review": {"text": "Inspect left Aim"},
     "workspace.local_agent.xr_play_simulator_right_aim_review": {"text": "Inspect right Aim"},

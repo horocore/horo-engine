@@ -888,6 +888,12 @@ namespace Horo::Editor {
                     Ui::WrappedText(width, LocalizedText(locale, "xr_reference_mounted"), Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "xr_reference_revision") + " " + std::to_string(review.documentRevision),
                                 Theme::Muted(), fonts);
+                if (review.outcome == AgentSceneReferenceReview::Outcome::SelectionLimitExceeded) {
+                    constexpr auto limit = AgentSceneSelectionSnapshot::MaximumObjects;
+                    const auto guidance = std::vformat(LocalizedText(locale, "xr_play_selection_limit"), std::make_format_args(limit));
+                    Ui::WrappedText(width, guidance, Theme::Text(), fonts);
+                    return;
+                }
                 if (review.Candidates().empty())
                     Ui::WrappedText(width, LocalizedText(locale, emptyKey), Theme::Muted(), fonts);
                 else if (missedPress)
