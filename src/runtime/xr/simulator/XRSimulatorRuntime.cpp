@@ -341,7 +341,8 @@ namespace Horo::XR {
 
     /** @copydoc XRSimulatorRuntime::Controls */
     const XRSimulatorStep &XRSimulatorRuntime::Controls() const noexcept {
-        return impl_->controls;
+        static constexpr XRSimulatorStep unavailable{.executeFrame = false, .shouldRender = false};
+        return std::this_thread::get_id() == impl_->lane ? impl_->controls : unavailable;
     }
 
     /** @copydoc XRSimulatorRuntime::Shutdown */

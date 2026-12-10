@@ -2,6 +2,7 @@
 #include "support/xr/XRSimulatorTestSupport.h"
 
 #include <algorithm>
+#include <thread>
 
 namespace {
     using namespace Horo::XR;
@@ -119,6 +120,29 @@ namespace {
         REQUIRE(
             ValidateXRTrackingSnapshot(retained, recreated->Snapshot().session.session, retained.Revision(), retained.WorldOriginRevision())
                 .HasError());
+    }
+
+    TEST_CASE("Simulator does not expose live controls to a foreign lane", "[xr][simulator][lifecycle]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->Controls().sourceCount > 0);
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(runtime->Tracking());
+
+        bool foreignSession{};
+        bool foreignTracking{};
+        bool foreignControls{};
+        {
+            const std::jthread reader{[&] {
+                foreignSession = runtime->Snapshot().session.session.IsValid();
+                foreignTracking = runtime->Tracking() != nullptr;
+                const auto &controls = runtime->Controls();
+                foreignControls = controls.executeFrame || controls.shouldRender || controls.sourceCount != 0;
+            }};
+        }
+        CHECK_FALSE(foreignSession);
+        CHECK_FALSE(foreignTracking);
+        CHECK_FALSE(foreignControls);
+        CHECK(runtime->Controls().sourceCount > 0);
     }
 
     TEST_CASE("Simulator queued old-session events never cross successful replacement", "[xr][simulator][lifecycle]") {
