@@ -20,6 +20,7 @@
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Platform/DynamicLibrary.h"
 #include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Scene/CookedSceneDefinition.h"
 #include "NetworkProductHost.h"
 #include "navigation/ProjectSceneNavigationFixture.h"
 
@@ -422,6 +423,82 @@ namespace Horo::Application::CharacterSceneProductTest {
         CHECK(RunCli(std::move(fixedOwner)).exitCode == (HORO_TEST_NAVIGATION_NATIVE ? 0 : 3));
         arguments.insert(arguments.end(), {filter, "32"});
         CHECK(RunCli(std::move(arguments)).exitCode == (HORO_TEST_NAVIGATION_NATIVE ? 0 : 3));
+    }
+
+    TEST_CASE("Dedicated scene capture keeps its selected reduced AI population", "[ai][product][scene][qualification]") {
+        NavigationProductFixture fixture;
+        const auto population = Assets::AssetId::FromBytes({103});
+        const auto unrelated = Assets::AssetId::FromBytes({104});
+        const auto texture = Assets::AssetId::FromBytes({105});
+        const auto malformed = Assets::AssetId::FromBytes({106});
+        const auto makeManifest = [&](Assets::AssetId id, const std::string &path, Runtime::SceneObjectId object) {
+            using AI::DecisionGraphTestSupport::MakeIdentity;
+            Runtime::SceneDefinitionBuilder builder{SceneCook::SceneDefinitionIdForAsset(id), {1}};
+            builder.Add(
+                {.object = object,
+                 .components = {.aiAgent = AI::AiAgentComponent{.agent = MakeIdentity<AI::AgentId>(object.value)},
+                                .aiController = AI::AiControllerComponent{.controller = MakeIdentity<AI::ControllerTypeId>(70),
+                                                                          .decisionAsset = MakeIdentity<AI::DecisionGraphAssetId>(71),
+                                                                          .blackboardSchema = MakeIdentity<AI::BlackboardSchemaId>(72)}}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            auto cooked = SceneCook::EncodeCookedSceneDefinition(definition.Value());
+            REQUIRE(cooked.HasValue());
+            fixture.project.WriteText(path, "Cooked reduced population source");
+            fixture.project.WriteText(path + ".horo", SidecarJson(id.ToString(), "core.scene"));
+            return NavigationProductFixture::AddedAsset{Fixture::Record(id, "core.scene", path), std::move(cooked).Value()};
+        };
+        constexpr auto preview = "assets/preview.horoasset";
+        fixture.project.WriteText(preview, "Preview source");
+        fixture.project.WriteText(std::string{preview} + ".horo", SidecarJson(texture.ToString(), "core.texture"));
+        constexpr auto brokenScene = "assets/malformed.horo";
+        fixture.project.WriteText(brokenScene, "Malformed Scene source");
+        fixture.project.WriteText(std::string{brokenScene} + ".horo", SidecarJson(malformed.ToString(), "core.scene"));
+        const std::array added{makeManifest(population, "assets/reduced.horo", {51}),
+                               makeManifest(unrelated, "assets/unselected.horo", {52}),
+                               NavigationProductFixture::AddedAsset{Fixture::Record(texture, "core.texture", preview), {0, 0, 0, 255}},
+                               NavigationProductFixture::AddedAsset{Fixture::Record(malformed, "core.scene", brokenScene), {0}}};
+        fixture.Publish(NavigationProductFixture::Input::MissingSurface, NavigationProductFixture::Client::None, added, {},
+                        Runtime::SceneAssetDependency{fixture.definitionId, Type("core.navmesh")});
+
+        Internal::HeadlessProjectSceneOptions options{.projectRoot = fixture.project.project.dir.path,
+                                                      .scene = "cooked:" + fixture.project.sceneId.ToString(),
+                                                      .cookedRoot = fixture.project.cooked.path,
+                                                      .cookTarget = fixture.project.request.assets.target.Value()};
+        const auto standalone = Internal::PrepareHeadlessProjectSceneResources(options);
+        REQUIRE(standalone.HasValue());
+        const auto &unfiltered = *standalone.Value()->committed;
+        REQUIRE(unfiltered.DecodeScene(population).HasValue());
+        REQUIRE(unfiltered.DecodeScene(unrelated).HasValue());
+        REQUIRE(unfiltered.Find(texture));
+
+        options.simulationAssets = Internal::HeadlessSimulationAssets{.reducedPopulation = population};
+        const auto dedicated = Internal::PrepareHeadlessProjectSceneResources(options);
+        REQUIRE(dedicated.HasValue());
+        const auto &filtered = *dedicated.Value()->committed;
+        const auto decoded = filtered.DecodeScene(population);
+        CHECK(decoded.HasValue());
+        if (decoded.HasValue()) {
+            REQUIRE(decoded.Value().Entities().size() == 1);
+            CHECK(decoded.Value().Entities().front().object == Runtime::SceneObjectId{51});
+        }
+        CHECK(filtered.Find(fixture.project.sceneId));
+        CHECK(filtered.Find(fixture.definitionId));
+        CHECK_FALSE(filtered.Find(unrelated));
+        CHECK_FALSE(filtered.Find(texture));
+
+        for (const auto invalid : {Assets::AssetId::FromBytes({107}), texture, malformed}) {
+            options.simulationAssets->reducedPopulation = invalid;
+            const auto expected = unfiltered.DecodeScene(invalid);
+            REQUIRE(expected.HasError());
+            const auto prepared = Internal::PrepareHeadlessProjectSceneResources(options);
+            REQUIRE(prepared.HasValue());
+            const auto &selected = *prepared.Value()->committed;
+            CHECK((selected.Find(invalid) != nullptr) == (invalid == malformed));
+            const auto rejected = selected.DecodeScene(invalid);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == expected.ErrorValue().code.Value());
+        }
     }
 
 #if HORO_TEST_NAVIGATION_NATIVE

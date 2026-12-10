@@ -9,6 +9,7 @@ namespace Horo::Application::Internal {
     struct HeadlessSimulationAssets final {
         std::vector<Assets::AssetId> decisions;
         bool runtimePrefabs{};
+        Assets::AssetId reducedPopulation{}; /**< Explicit cooked Scene holding the independent reduced agent manifest. */
     };
 
     /** @brief Keeps typed Scene dependencies and opted-in gameplay catalogs from the verified generation. */

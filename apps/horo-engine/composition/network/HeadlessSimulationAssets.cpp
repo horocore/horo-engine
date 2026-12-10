@@ -81,6 +81,9 @@ namespace Horo::Application::Internal {
         AssetClosure closure{committed};
         closure.Add(cookedScene);
         closure.AddScene(scene);
+        // The reduced provider admits an independent, assetless Scene. Its own loader validates the payload after retention.
+        if (const auto *population = committed.Find(selection.reducedPopulation); population && population->type.Value() == "core.scene")
+            closure.Add(population->id);
         for (const auto &child : scene.ChildScenes()) {
             const auto definition = committed.DecodeChildScene(child);
             if (definition.HasError())

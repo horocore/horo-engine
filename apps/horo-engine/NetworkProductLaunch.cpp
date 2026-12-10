@@ -274,6 +274,7 @@ namespace Horo::Application::Internal {
                 selection.cpuWorkerCount = std::clamp(std::thread::hardware_concurrency(), 1U, maximumCpuWorkers);
                 auto &assets = selection.simulationAssets.emplace();
                 assets.runtimePrefabs = launch.gameplay && launch.gameplay->prefabPermission == GameplayPrefabPermission::Granted;
+                assets.reducedPopulation = launch.reducedPopulation;
                 for (const auto &binding : launch.cookedDecisionBindings) {
                     assets.decisions.push_back(binding.artifact);
                     if (binding.prefab)
