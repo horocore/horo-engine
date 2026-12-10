@@ -4282,6 +4282,11 @@ The optional `development` object declares boolean `liveMutation` and
 `replayCapture` permissions. Both default to false in an authored AI policy.
 Editor Play requires both the project permission and the explicit
 `--play-ai-debug` request for live mutation when an AI policy is present.
+The Game panel's active AI policy shows read-only Decision debugging,
+an explicit request denied by the project, or granted controls. It also shows
+whether the running Scene has a live EQS query source and whether the project
+allows its inspection. Inspecting a specific query requires a matching cooked
+query and an eligible selected agent in the current Scene.
 For the standalone development CLI, authored settings must grant
 `replayCapture` before an explicit AI replay request can proceed. Legacy
 projects without an AI policy retain the explicit development command.

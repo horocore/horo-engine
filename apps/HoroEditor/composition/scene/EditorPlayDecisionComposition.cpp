@@ -422,6 +422,15 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (!reactive && mode == AI::AiSchedulingMode::BestEffort)
                 execution.timing = AI::AiCookedDecisionTiming::BestEffortQueries;
         }
+        using DebugAccess = Editor::EditorPlayDecisionDebugAccess;
+        using QueryInspectionAccess = Editor::EditorPlayQueryInspectionAccess;
+        auto debugAccess = DebugAccess::ReadOnly;
+        if (policy.decisions->decisionDebugGranted)
+            debugAccess = configured.debugGranted ? DebugAccess::ControlsGranted : DebugAccess::DeniedByProject;
+        auto queryInspectionAccess = QueryInspectionAccess::NoLiveSource;
+        if (decisionQueries_)
+            queryInspectionAccess =
+                configured.queryInspectionGranted ? QueryInspectionAccess::AllowedByProject : QueryInspectionAccess::DeniedByProject;
         const auto activePolicy =
             Editor::EditorPlayAiPolicy{.scheduler = execution.scheduler,
                                        .perceptionLimit = configured.perceptionWorkUnitsLimit,
@@ -431,7 +440,9 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                        .queryLimit = configured.queryWorkUnitsLimit,
                                        .queryCache = decisionQueries_ && mode == AI::AiSchedulingMode::BestEffort
                                                          ? configured.queryCacheLimits
-                                                         : std::nullopt};
+                                                         : std::nullopt,
+                                       .debugAccess = debugAccess,
+                                       .queryInspectionAccess = queryInspectionAccess};
         auto admitted = RegisterPresentationParticipants(policy, std::move(execution));
         if (admitted.HasValue()) {
             localPolicies_ = std::move(models);

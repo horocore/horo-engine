@@ -961,9 +961,12 @@ namespace {
                                           "workspace.game.ai_debug_resume",
                                           "workspace.game.ai_debug_set_breakpoint",
                                           "workspace.game.ai_debug_clear_breakpoint"};
-        constexpr std::array policyKeys{"workspace.game.ai_policy_agent_capacity", "workspace.game.ai_policy_commands",
+        constexpr std::array policyKeys{"workspace.game.ai_policy_agent_capacity",     "workspace.game.ai_policy_commands",
                                         "workspace.game.ai_policy_worker_submissions", "workspace.game.ai_policy_pending_workers",
-                                        "workspace.game.ai_policy_starvation_ticks"};
+                                        "workspace.game.ai_policy_starvation_ticks",   "workspace.game.ai_policy_debug_read_only",
+                                        "workspace.game.ai_policy_debug_denied",       "workspace.game.ai_policy_debug_granted",
+                                        "workspace.game.ai_policy_eqs_unavailable",    "workspace.game.ai_policy_eqs_denied",
+                                        "workspace.game.ai_policy_eqs_allowed"};
         for (const auto locale : {"en-US", "tr-TR"}) {
             Horo::Editor::LocalizationService service{Horo::Editor::LocaleTag{locale}};
             Horo::Editor::LocalizationError error;

@@ -1462,6 +1462,14 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     CHECK(play.AgentInspectionHistory().empty());
     const auto scenePolicy = play.ReadActiveAiPolicy();
     REQUIRE(scenePolicy);
+    using DebugAccess = Editor::EditorPlayDecisionDebugAccess;
+    auto expectedDebug = DebugAccess::ReadOnly;
+    if (decisionDebug)
+        expectedDebug = DebugAccess::ControlsGranted;
+    if (projectDisallowsDebug)
+        expectedDebug = DebugAccess::DeniedByProject;
+    CHECK(scenePolicy->debugAccess == expectedDebug);
+    CHECK(scenePolicy->queryInspectionAccess == Editor::EditorPlayQueryInspectionAccess::NoLiveSource);
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
     const auto selectedEntity = multipleProviderFailures ? play.SceneView()->Find(peerObject) : entity;
@@ -2387,6 +2395,10 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     REQUIRE(play.SceneView());
     const auto owner = play.SceneView()->Find({3});
     REQUIRE(owner);
+    const auto scenePolicy = play.ReadActiveAiPolicy();
+    REQUIRE(scenePolicy);
+    using QueryAccess = Editor::EditorPlayQueryInspectionAccess;
+    CHECK(scenePolicy->queryInspectionAccess == (allowInspection ? QueryAccess::AllowedByProject : QueryAccess::DeniedByProject));
     const auto resolved = play.ResolveQueryInspectionSource(query.Value());
     CHECK(resolved == (allowInspection ? std::optional{cookedDigest} : std::nullopt));
     if (unsupportedQuery) {

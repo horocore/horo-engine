@@ -267,13 +267,13 @@ namespace Horo::Editor::Tests {
         LocalizationService localization{LocaleTag{"en-US"}};
         LoadCatalog(localization, locale);
         const GameInspectionDrawContext context{localization, gui.Fonts()};
-        const EditorPlayAiPolicy policy{.scheduler = {.maximumAgents = 271,
-                                                      .evaluationsPerTick = 38,
-                                                      .workUnitsPerTick = 702,
-                                                      .commandsPerTick = 83,
-                                                      .workerSubmissionsPerTick = 17,
-                                                      .pendingWorkers = 42,
-                                                      .starvationTicks = 23}};
+        EditorPlayAiPolicy policy{.scheduler = {.maximumAgents = 271,
+                                                .evaluationsPerTick = 38,
+                                                .workUnitsPerTick = 702,
+                                                .commandsPerTick = 83,
+                                                .workerSubmissionsPerTick = 17,
+                                                .pendingWorkers = 42,
+                                                .starvationTicks = 23}};
         GamePanelFrame frame{.state = EditorPlayState::Playing, .aiPolicy = &policy};
         GameAgentInspection inspection;
         const auto draw = [&] {
@@ -308,6 +308,9 @@ namespace Horo::Editor::Tests {
                                  "Bekleyen işçi görevi kapasitesi 42", "Çalışma bekleme eşiği (adım) 23"};
         for (const auto *row : std::string_view{locale} == "en-US" ? english : turkish)
             CHECK(text.find(row) != std::string::npos);
+        const bool englishLocale = std::string_view{locale} == "en-US";
+        CHECK(text.find(englishLocale ? "Read-only" : "Salt okunur") != std::string::npos);
+        CHECK(text.find(englishLocale ? "No live EQS query source" : "Canlı EQS sorgu kaynağı yok") != std::string::npos);
         const auto *values = FindInspectionChild(child, "##PlayAiPolicyValues");
         REQUIRE(values);
         CHECK(values->ScrollMax.x == 0.0F);
@@ -319,6 +322,19 @@ namespace Horo::Editor::Tests {
         CHECK(draw().find(capacity) != std::string::npos);
         frame.agentHistory = {};
         CHECK(draw().find(capacity) != std::string::npos);
+
+        policy.debugAccess = EditorPlayDecisionDebugAccess::DeniedByProject;
+        policy.queryInspectionAccess = EditorPlayQueryInspectionAccess::DeniedByProject;
+        const auto denied = draw();
+        CHECK(denied.find(englishLocale ? "Controls denied by project policy" : "Proje ilkesi denetimlere izin vermiyor") !=
+              std::string::npos);
+        CHECK(denied.find(englishLocale ? "Denied by project policy" : "Proje ilkesi izin vermiyor") != std::string::npos);
+
+        policy.debugAccess = EditorPlayDecisionDebugAccess::ControlsGranted;
+        policy.queryInspectionAccess = EditorPlayQueryInspectionAccess::AllowedByProject;
+        const auto granted = draw();
+        CHECK(granted.find(englishLocale ? "Controls granted" : "Denetimlere izin verildi") != std::string::npos);
+        CHECK(granted.find(englishLocale ? "Allowed by project policy" : "Proje ilkesi izin veriyor") != std::string::npos);
 
         frame.state = EditorPlayState::Stopping;
         CHECK(draw().find(title) == std::string::npos);

@@ -236,7 +236,7 @@ namespace Horo::Editor {
                 line(std::format("{} {}", text("ai_inspection_trace_overflow"), trace.DroppedRecords()), Theme::Warn());
         }
 
-        /** @brief Shows the active Scene budgets without writing project or user settings. */
+        /** @brief Shows the active Scene budgets and development permissions. */
         void DrawAiPolicyRows(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
             const auto text = [&](const std::string_view key) -> const std::string & {
                 return kGameTextScope.Text(context.localization, key);
@@ -244,6 +244,28 @@ namespace Horo::Editor {
             const auto line = [&](const std::string &value) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, Theme::Muted(), context.fonts);
             };
+            switch (policy.debugAccess) {
+                case EditorPlayDecisionDebugAccess::ReadOnly:
+                    line(text("ai_policy_debug_read_only"));
+                    break;
+                case EditorPlayDecisionDebugAccess::DeniedByProject:
+                    line(text("ai_policy_debug_denied"));
+                    break;
+                case EditorPlayDecisionDebugAccess::ControlsGranted:
+                    line(text("ai_policy_debug_granted"));
+                    break;
+            }
+            switch (policy.queryInspectionAccess) {
+                case EditorPlayQueryInspectionAccess::NoLiveSource:
+                    line(text("ai_policy_eqs_unavailable"));
+                    break;
+                case EditorPlayQueryInspectionAccess::DeniedByProject:
+                    line(text("ai_policy_eqs_denied"));
+                    break;
+                case EditorPlayQueryInspectionAccess::AllowedByProject:
+                    line(text("ai_policy_eqs_allowed"));
+                    break;
+            }
             const auto &scheduler = policy.scheduler;
             const auto mode = scheduler.mode == AI::AiSchedulingMode::BestEffort ? "ai_policy_best_effort" : "ai_policy_deterministic";
             line(std::format("{} · {} {} · {} {}", text(mode), text("ai_policy_evaluations"), scheduler.evaluationsPerTick,
