@@ -283,41 +283,42 @@ namespace Horo::Runtime::Ui {
         auto *canvas = generation ? generation->Canvas(storage_->definition.canvas) : nullptr;
         const bool withdrawn =
             canvas && storage_->publisher.IsCurrent(frame.generation) && WorldPresentationWithdrawn(*generation, *canvas, source);
-        if (!withdrawn)
-            interaction.CancelTransient();
+        interaction.InvalidatePendingGestures();
         if (frame.controls.size() > MaximumUiInteractionTargets)
             return Result<void>::Failure(MakeError(UiErrors::EventDispatchCapacityExceeded));
-        for (const auto target : targets) {
-            if (!target.IsValid())
+        for (auto position = targets.begin(); position != targets.end(); ++position) {
+            const auto target = *position;
+            if (!target.IsValid() || std::find(targets.begin(), position, target) != position)
                 continue;
             const auto record = std::ranges::find(frame.controls, target, [](const auto &entry) {
                 return entry.source.element;
             });
             if (record == frame.controls.end() || record->source.owner.instance != source.instance ||
                 record->source.owner.canvas != source.canvas || record->source.owner.document != source.document ||
-                record->source.owner.treeRevision != source.tree || record->source.owner.interaction != source.interaction)
+                record->source.owner.treeRevision != source.tree || record->source.owner.interaction != source.interaction) {
+                interaction.ForgetCancelledTarget(target);
                 continue;
+            }
             if (nextSequence == 0 || nextSequence == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(UiErrors::EventDispatchCapacityExceeded));
             const UiControlInput input{record->source, UiControlInputKind::Cancel, UiControlActivationSource::Pointer, nextSequence++};
             if (!withdrawn) {
                 if (const auto cancelled = HandleControl(source.view, input); cancelled.HasError())
                     return Result<void>::Failure(cancelled.ErrorValue());
-                continue;
+            } else {
+                if (const auto admitted = AdmitCommand(*storage_); admitted.HasError())
+                    return admitted;
+                const auto control = std::ranges::find(canvas->controls, record->element, &UiReloadControl::id);
+                if (control != canvas->controls.end() && control->control.Owner() == input.source.owner &&
+                    control->control.Element() == target) {
+                    if (const auto cancelled = control->control.Handle(input); cancelled.HasError())
+                        return Result<void>::Failure(cancelled.ErrorValue());
+                    ++storage_->commandRevision;
+                    ++storage_->pendingCommands;
+                }
             }
-            if (const auto admitted = AdmitCommand(*storage_); admitted.HasError())
-                return admitted;
-            const auto control = std::ranges::find(canvas->controls, record->element, &UiReloadControl::id);
-            if (control == canvas->controls.end() || control->control.Owner() != input.source.owner || control->control.Element() != target)
-                continue;
-            if (const auto cancelled = control->control.Handle(input); cancelled.HasError())
-                return Result<void>::Failure(cancelled.ErrorValue());
-            ++storage_->commandRevision;
-            ++storage_->pendingCommands;
+            interaction.ForgetCancelledTarget(target);
         }
-        // The withdrawal receipt already cancelled the leases. Keep the affected targets until owner cleanup succeeds.
-        if (withdrawn)
-            interaction.CancelTransient();
         return Result<void>::Success();
     }
 

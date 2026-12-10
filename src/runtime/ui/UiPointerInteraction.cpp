@@ -156,12 +156,28 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiPointerInteraction::CancelTransient */
     void UiPointerInteraction::CancelTransient() noexcept {
-        ++transientRevision_;
+        InvalidatePendingGestures();
         for (auto &contact : contacts_)
             contact = {};
         accessibleDrag_.reset();
         hovered_ = {};
+    }
+
+    /** @copydoc UiPointerInteraction::InvalidatePendingGestures */
+    void UiPointerInteraction::InvalidatePendingGestures() noexcept {
+        ++transientRevision_;
         lastTap_ = {};
+    }
+
+    /** @copydoc UiPointerInteraction::ForgetCancelledTarget */
+    void UiPointerInteraction::ForgetCancelledTarget(const UiElementHandle target) noexcept {
+        for (auto &contact : contacts_)
+            if (contact.capture.State() != UiPointerCaptureState::Inactive && contact.capture.Request().route.target == target)
+                contact = {};
+        if (accessibleDrag_ == target)
+            accessibleDrag_.reset();
+        if (hovered_ == target)
+            hovered_ = {};
     }
 
     /** @copydoc UiPointerInteraction::TargetsInFlight */

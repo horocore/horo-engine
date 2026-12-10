@@ -157,7 +157,14 @@ namespace Horo::Runtime::Ui {
         void CancelTransient() noexcept;
 
     private:
+        friend class UiAnimationOwner;
+
         UiPointerInteraction() = default;
+
+        /** @brief Invalidates in-flight routes and tap history while retaining targets awaiting control cancellation. */
+        void InvalidatePendingGestures() noexcept;
+        /** @brief Releases the contacts and other transient state for one completed control cancellation. */
+        void ForgetCancelledTarget(UiElementHandle target) noexcept;
 
         struct Contact final {
             UiPointerCaptureToken capture;
