@@ -11,6 +11,7 @@
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -60,6 +61,8 @@ namespace Horo::AI {
             std::optional<Runtime::EntityRef> actor;
             std::size_t pointCount{2};
             std::optional<bool> filter;
+            std::optional<QueryStageId> filterOnlyStage;
+            std::optional<QueryStageId> nonFiniteStage;
             std::optional<QueryTestAvailability> nextAvailability;
             std::function<void()> onCurrent;
             std::function<void()> onGenerate;
@@ -110,10 +113,13 @@ namespace Horo::AI {
                 if (probe_.backpressure)
                     return Result<bool>::Success(false);
                 const auto *point = std::get_if<Math::WorldCoordinate64>(&item);
+                double metric = point ? static_cast<double>(point->Millimeters()[0]) / 2.0 : 1.0;
+                if (probe_.nonFiniteStage == stage)
+                    metric = std::numeric_limits<double>::quiet_NaN();
                 sample_ = {.stage = stage,
                            .availability = std::exchange(probe_.nextAvailability, std::nullopt).value_or(QueryTestAvailability::Available),
                            .filter = probe_.filter,
-                           .metric = point ? static_cast<double>(point->Millimeters()[0]) / 2.0 : 1.0};
+                           .metric = metric};
                 if (probe_.onTestStart)
                     probe_.onTestStart();
                 if (probe_.revokeOnStart)
@@ -227,10 +233,13 @@ namespace Horo::AI {
             const auto registry = fixture.Registry(std::span{&test, 1});
             const auto plan = fixture.Plan(registry, test.id, reverseStages);
             std::vector<QueryScoreRule> rules;
-            for (const auto &stage : plan.Stages().subspan(1))
+            for (const auto &stage : plan.Stages().subspan(1)) {
+                const bool filterOnly = probe.filterOnlyStage == stage.id;
+                const bool needsFilter = probe.filterOnlyStage ? filterOnly : probe.filter.has_value();
                 rules.push_back({.stage = stage.id,
-                                 .requiredFilterValue = probe.filter.has_value() ? std::optional{true} : std::nullopt,
-                                 .score = QueryScoreRange{}});
+                                 .requiredFilterValue = needsFilter ? std::optional{true} : std::nullopt,
+                                 .score = filterOnly ? std::nullopt : std::optional{QueryScoreRange{}}});
+            }
             auto scoring = QueryScoringPlan::Capture(plan, registry, rules, QueryScoreTieBreak::StableIndex);
             REQUIRE(scoring.HasValue());
             const auto providers = QueryContextProviderRegistry::Capture({}, registry);
@@ -1868,6 +1877,49 @@ namespace Horo::AI {
             CHECK(query->Published()->status == QueryExecutionStatus::PartialSuccess);
             REQUIRE(query->Published()->winners.size() == 1);
             CHECK(query->Published()->winners[0].score.scoreKey == QueryScoringPlan::ScoreKeyScale / 2);
+        }
+
+        TEST_CASE("EQS only reports invalid scores for otherwise eligible candidates", "[unit][ai][eqs][execution]") {
+            const auto filter = GENERATE(std::optional<bool>{true}, std::optional<bool>{false}, std::optional<bool>{});
+            const auto filterHasLowerIdentity = GENERATE(true, false);
+            CAPTURE(filter.has_value(), filter.value_or(false), filterHasLowerIdentity);
+            auto scene = MakeScene();
+            const auto lower = MakeIdentity<QueryStageId>(16);
+            const auto higher = MakeIdentity<QueryStageId>(18);
+            const auto filterStage = filterHasLowerIdentity ? lower : higher;
+            const auto scoreStage = filterHasLowerIdentity ? higher : lower;
+            ExecutionProbe probe{.pointCount = 1, .filter = filter, .filterOnlyStage = filterStage, .nonFiniteStage = scoreStage};
+            auto query = MakeExecution(probe, *scene, true, false, nullptr, {1});
+            AiWorkBudget budget{32};
+            REQUIRE_FALSE(query->Sync(5));
+            query->Advance(5, {budget, budget, budget});
+            REQUIRE_FALSE(query->Sync(6));
+            query->Advance(6, {budget, budget, budget});
+            REQUIRE(query->Sync(7));
+
+            const auto *result = query->Published();
+            REQUIRE(result);
+            auto reason = QueryScoreStatus::InvalidScore;
+            if (filter == false)
+                reason = QueryScoreStatus::Filtered;
+            else if (!filter && filterHasLowerIdentity)
+                reason = QueryScoreStatus::MissingSample;
+            const bool invalidScore = reason == QueryScoreStatus::InvalidScore;
+            CHECK(result->status == (invalidScore ? QueryExecutionStatus::Failed : QueryExecutionStatus::Completed));
+            CHECK(result->evaluated == 1);
+            CHECK(result->winners.empty());
+            REQUIRE(result->failure);
+            CHECK(result->failure->reason == reason);
+            CHECK(result->failure->stage == (invalidScore ? scoreStage : filterStage));
+            CHECK(result->failure->provider == ExecutionTestProvider());
+
+            const auto debug = query->ReadDebugSnapshot(scene->View());
+            REQUIRE(debug);
+            const auto scored = std::ranges::find_if(debug->stages, [scoreStage](const QueryDebugStage &stage) {
+                return stage.score.stage == scoreStage;
+            });
+            REQUIRE(scored != debug->stages.end());
+            CHECK(scored->score.status == QueryScoreStatus::InvalidScore);
         }
 
         TEST_CASE("EQS isolates generator admission and poll exceptions from other queries", "[unit][ai][eqs][execution]") {

@@ -200,6 +200,30 @@ namespace Horo::AI {
         QueryCandidateScore result{.itemIndex = itemIndex, .tieBreakKey = tieBreakKey};
         if (itemIndex >= EnvironmentQuerySchemaLimits::MaximumResults || samples.size() > stages_.size())
             return result;
+
+        // A complete explicit filter rejection removes the candidate from scoring. Keep the original numeric diagnostic
+        // when later evidence is missing, unavailable, or otherwise inconclusive.
+        const auto diagnoseInvalidScore = [&](std::size_t next) noexcept {
+            if (samples.size() != stages_.size())
+                return result;
+            for (; next < samples.size(); ++next) {
+                const auto &stage = stages_[next];
+                const auto &sample = samples[next];
+                if (sample.stage != stage.rule.stage)
+                    break;
+                const auto status = Status(sample, stage.rule);
+                if (status == QueryScoreStatus::Filtered) {
+                    result.status = status;
+                    result.failedStage = stage.rule.stage;
+                    result.failedProvider = stage.provider;
+                    break;
+                }
+                if (status != QueryScoreStatus::Eligible && status != QueryScoreStatus::InvalidScore)
+                    break;
+            }
+            return result;
+        };
+
         double score = 0;
         for (std::size_t index = 0; index < stages_.size(); ++index) {
             const auto &stage = stages_[index];
@@ -211,13 +235,15 @@ namespace Horo::AI {
             }
             const auto &sample = samples[index];
             result.status = Status(sample, stage.rule);
+            if (result.status == QueryScoreStatus::InvalidScore)
+                return diagnoseInvalidScore(index + 1);
             if (result.status != QueryScoreStatus::Eligible)
                 return result;
             if (stage.rule.score)
                 score += WeightedScore(*stage.rule.score, *sample.metric);
             if (!std::isfinite(score)) {
                 result.status = QueryScoreStatus::InvalidScore;
-                return result;
+                return diagnoseInvalidScore(index + 1);
             }
         }
         const double normalized = totalWeight_ > 0 ? std::clamp(score / totalWeight_, 0.0, 1.0) : 0;
