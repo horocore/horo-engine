@@ -86,6 +86,12 @@ namespace Horo::Application::Internal {
          * @pre Do not retain the scope in jobs, callbacks, modules or through Scene lifecycle operations.
          */
         [[nodiscard]] Result<Physics::Detail::PhysicsSceneHostScope> Borrow();
+        /** @brief Resolves the exact resident rigid body of a current Scene entity for an owner-lane query.
+         * @param scene Current committed Scene view. @param entity Exact entity generation.
+         * @return The matching resident body, no body for an unbound entity, or a typed lane or stale Scene error.
+         */
+        [[nodiscard]] Result<std::optional<Physics::BodyHandle>> ResolveRigidBody(const Runtime::RuntimeSceneView &scene,
+                                                                                  Runtime::EntityRef entity) const;
         /** @brief Resolves the exact controller for one enabled actor in the published Scene.
          * @param scene Current committed Scene view. @param actor Exact entity generation.
          * @return Controller handle or the original scene, actor or native binding failure.

@@ -4285,6 +4285,10 @@ enclosing lattice square, within the caller's candidate limit. Replay
 comparison binds the effective budget and the version of the work accounting
 and ordering rules. Replays recorded with older rules require a matching build.
 
+Visibility excludes the querier's own enabled resident rigid body, including a
+body published by a structural attachment. The Scene owner resolves that body
+from the querier's current entity generation and typed body slot.
+
 The Scene owner may reuse successful blocking visibility batches during the
 same fixed tick. Reuse requires identical ordered local rays, effective Physics
 filters (including the excluded body), and the exact live Physics publication.

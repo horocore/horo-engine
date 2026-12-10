@@ -372,9 +372,11 @@ namespace Horo::Application::Internal {
         if (native.HasError())
             return Captured::Failure(native.ErrorValue());
         const auto &binding = native.Value();
-        const auto querier = scope_->scene.Get(request.querier);
-        if (binding.scene != scope_->scene.RuntimeId() || querier.HasError())
+        if (binding.scene != scope_->scene.RuntimeId())
             return Captured::Failure(MakeError(Physics::PhysicsErrors::QuerySnapshotStale));
+        const auto body = scope_->physics->ResolveRigidBody(scope_->scene, request.querier);
+        if (body.HasError())
+            return Captured::Failure(body.ErrorValue());
         if (auto capability = PrepareVisibilityCapability(binding.physics); capability.HasError())
             return Captured::Failure(std::move(capability).ErrorValue());
 
@@ -389,11 +391,7 @@ namespace Horo::Application::Internal {
                 visibility_.ValidateQueryPublication(publication.sceneGeneration, publication.completedTick, publication.revision);
             return valid.HasValue() ? Captured::Success(result) : Captured::Failure(valid.ErrorValue());
         }
-        Physics::PhysicsQueryFilter filter{.channel = request.channel, .blockingOnly = true};
-        const auto body = std::ranges::find(binding.bodyBindings, querier.Value().authoredObject.value_or(Runtime::SceneObjectId{}),
-                                            &Physics::PhysicsSceneBodyBinding::object);
-        if (body != binding.bodyBindings.end())
-            filter.excludedBody = body->handle;
+        const Physics::PhysicsQueryFilter filter{.channel = request.channel, .excludedBody = body.Value(), .blockingOnly = true};
         auto &batches = scope_->visibilityBatches;
         if (!batches)
             batches.emplace();

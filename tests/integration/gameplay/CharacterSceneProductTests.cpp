@@ -959,16 +959,22 @@ namespace Horo::Application::CharacterSceneProductTest {
             AuthoredPointDefaultBudget,
             AuthoredPointProjectBudget,
             PendingOnShutdown,
-            PendingOnCellWithdrawal
+            PendingOnCellWithdrawal,
+            MountedVisibilityWithoutBody,
+            MountedVisibilityWithBody
         };
         const auto scenario =
             GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
                      Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
                      Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
                      Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::AuthoredPointDefaultBudget,
-                     Scenario::AuthoredPointProjectBudget, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal);
+                     Scenario::AuthoredPointProjectBudget, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal,
+                     Scenario::MountedVisibilityWithoutBody, Scenario::MountedVisibilityWithBody);
         const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
         const bool withdrawQuerier = scenario == Scenario::PendingOnCellWithdrawal;
+        const bool selfCollider = scenario == Scenario::MountedVisibilityWithBody;
+        const bool mountedVisibility = selfCollider || scenario == Scenario::MountedVisibilityWithoutBody;
+        const bool mountedQuerier = withdrawQuerier || mountedVisibility;
         const bool surfaceVisibility = scenario == Scenario::SurfaceVisibility || scenario == Scenario::SurfaceMixed;
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
@@ -978,11 +984,11 @@ namespace Horo::Application::CharacterSceneProductTest {
             scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified || scenario == Scenario::GameplayMixed;
         const bool deterministic =
             detachedPoint || scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
-        const bool authored = gameplayTest || scenario == Scenario::AuthoredMixed;
+        const bool authored = gameplayTest || scenario == Scenario::AuthoredMixed || mountedVisibility;
         const bool scoreCost = scenario != Scenario::Reachability;
-        const bool usesDistance =
-            authored || scenario == Scenario::DistancePriority || scenario == Scenario::CostPriority || scenario == Scenario::SurfaceMixed;
-        const bool visibility = surfaceVisibility || (!surface && usesDistance && !deterministic) ||
+        const bool usesDistance = (authored && !mountedVisibility) || scenario == Scenario::DistancePriority ||
+                                  scenario == Scenario::CostPriority || scenario == Scenario::SurfaceMixed;
+        const bool visibility = mountedVisibility || surfaceVisibility || (!surface && usesDistance && !deterministic) ||
                                 scenario == Scenario::VisibilityFirst || scenario == Scenario::NavigationFirst || pendingOnShutdown;
         std::optional<Fixture> character;
         if (visibility)
@@ -1031,7 +1037,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(generator.HasValue());
         }
         const auto weight = scenario == Scenario::CostPriority ? 100u : 1u;
-        auto query = deterministic ? std::move(generator)
+        auto query = deterministic || mountedVisibility ? std::move(generator)
                      : surface && !surfaceNavigation
                          ? AddBuiltinPointDistanceTest(generator.Value(), MakeIdentity<QueryStageId>(2), {2'000, true})
                          : AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2),
@@ -1136,7 +1142,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         fixture.Publish(NavigationProductFixture::Input::Valid, NavigationProductFixture::Client::None, assets, [&](auto &source) {
             auto &actor = source.objects.front();
             actor.localTransform.translation = {1, 0, 1};
-            if (!withdrawQuerier) {
+            if (!mountedQuerier) {
                 actor.components.aiAgent = authoredAgent;
                 actor.components.aiController = authoredController;
             }
@@ -1152,18 +1158,49 @@ namespace Horo::Application::CharacterSceneProductTest {
             }
         }, materialDependency);
 
+        std::optional<Assets::AssetDependency> cellMaterial;
         std::optional<WorldCook::PublicationTestSupport::Fixture> cellCook;
         std::shared_ptr<const Internal::CommittedWorldSelection> mountedWorld;
         Internal::CommittedWorldInitialCell demand;
         Runtime::SceneObjectId querierObject;
         std::optional<HeldNavigationWorker> heldPaths;
-        if (withdrawQuerier) {
+        if (mountedQuerier) {
             cellCook.emplace(false, false);
             auto &entity = cellCook->entities.back();
             entity.components.aiAgent = authoredAgent;
             entity.components.aiController = authoredController;
             entity.localTransform.translation = {1, 0, 1};
             querierObject = entity.object;
+            Internal::MountedWorldLiveLimits limits{.maximumFrameNanoseconds = 20'000'000,
+                                                    .maximumUnitNanoseconds = 1'000'000,
+                                                    .maximumCellEntities = 1};
+            if (selfCollider) {
+                using WorldCook::PublicationTestSupport::Asset;
+                entity.components.rigidBody = character->source.objects[1].components.rigidBody;
+                auto collider = character->source.objects[1].components.colliders.front();
+                collider.body.object = {entity.object.value};
+                collider.source = Runtime::PhysicsAnalyticCollider{Runtime::PhysicsSphereCollider{0.25F}};
+                entity.components.colliders = {std::move(collider)};
+
+                cellMaterial.emplace(character->materialId, Type("core.physics_material"));
+                cellCook->inputs.back().source.dependencies = {&*cellMaterial, 1};
+                const auto &payload = assets.back().payload;
+                const auto digest = ComputeSha256(std::as_bytes(std::span{payload}));
+                auto envelope = Assets::EncodeCookedArtifact(
+                    {cellMaterial->id, cellMaterial->expectedType, cellCook->Release().target, digest, digest, digest, payload});
+                REQUIRE(envelope.HasValue());
+                cellCook->dependencyArtifacts.push_back(
+                    {.id = cellMaterial->id, .content = ComputeSha256(std::as_bytes(std::span{envelope.Value()})), .revision = 1});
+                limits.maximumCellAssets = 1;
+                limits.maximumCellAssetBytes = envelope.Value().size();
+                cellCook->baseArtifacts.push_back(std::move(envelope).Value());
+                const std::array chunks{Assets::AssetChunkDefinition{Assets::AssetChunkId::Parse("base").Value(),
+                                                                     Assets::AssetChunkKind::Base,
+                                                                     {Asset(4), Asset(5), Asset(6), Asset(7), cellMaterial->id}}};
+                auto packages = Assets::AssetChunkPlan::Create(chunks);
+                REQUIRE(packages.HasValue());
+                cellCook->packages = std::move(packages).Value();
+            }
             const auto published = cellCook->Publish();
             REQUIRE(published.HasValue());
             REQUIRE(published.Value().publication);
@@ -1177,11 +1214,9 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                   .index = release.indexArtifact,
                                                   .dependencies = release.dependencyArtifact,
                                                   .origin = Math::WorldCoordinate64::FromMillimeters(0, 0, 0),
-                                                  .liveCell = Internal::CommittedWorldLiveSelection{{.maximumFrameNanoseconds = 20'000'000,
-                                                                                                     .maximumUnitNanoseconds = 1'000'000,
-                                                                                                     .maximumCellEntities = 1},
-                                                                                                    demand}});
-            heldPaths.emplace();
+                                                  .liveCell = Internal::CommittedWorldLiveSelection{limits, demand}});
+            if (withdrawQuerier)
+                heldPaths.emplace();
         }
         std::optional<JobSystem> pendingPaths;
         if (pendingOnShutdown)
@@ -1259,6 +1294,35 @@ namespace Horo::Application::CharacterSceneProductTest {
         if (heldPaths) {
             CheckStreamedQueryRetirement(product, *heldPaths, demand, querierObject, agent, key, destination);
             return;
+        }
+        if (mountedVisibility) {
+            std::optional<Runtime::EntityRef> mountedActor;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+            for (std::size_t frame = 0; frame < 80 && std::chrono::steady_clock::now() < deadline; ++frame) {
+                const auto current = Internal::InspectHeadlessScene(product.SceneService());
+                REQUIRE(current);
+                mountedActor = current->Find(querierObject);
+                if (mountedActor)
+                    break;
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(mountedActor);
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            const auto entity = current->Get(*mountedActor);
+            REQUIRE(entity.HasValue());
+            CHECK(entity.Value().components->rigidBody.has_value() == selfCollider);
+            if (selfCollider) {
+                const auto references = entity.Value().physicsReferences;
+                REQUIRE(references.size() == 1);
+                CHECK(references.front().kind == Runtime::GroupPhysicsReferenceKind::ColliderBody);
+                CHECK(references.front().target == *mountedActor);
+                CHECK(references.front().body == entity.Value().components->rigidBody->body);
+            }
+            const auto beforeQuery = Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, key);
+            REQUIRE(beforeQuery.HasValue());
+            CHECK_FALSE(beforeQuery.Value());
         }
         product.RunFrame();
         product.RunFrame();
