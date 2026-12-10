@@ -446,6 +446,51 @@ def test_desktop_preflight_cli_checks_exact_receipt_and_physical_gate(tmp_path, 
     assert b"Physical headset evidence is required" in rejected.stderr
 
 
+def test_desktop_preflight_cli_preserves_exact_native_target_labels(tmp_path, smoke, desktop_identity, monkeypatch, capsys):
+    desktop_identity.update(runtime="Selected Runtime (Preview)", headsetModel="HMD Édition")
+    receipt = tmp_path / "receipt.txt"
+    data = desktop_preflight_receipt(desktop_identity)
+    receipt.write_bytes(data)
+    desktop_identity["packageReceiptSha256"] = hashlib.sha256(data).hexdigest()
+    command = desktop_preflight_command(tmp_path, smoke, receipt)
+    monkeypatch.setattr(sys, "argv", command[1:])
+    assert xr.main() == 0
+    assert "Physical smoke evidence matches the declaration" in capsys.readouterr().out
+
+    desktop_identity["headsetModel"] = "HMD Edition"
+    command = desktop_preflight_command(tmp_path, smoke, receipt)
+    monkeypatch.setattr(sys, "argv", command[1:])
+    with pytest.raises(SystemExit) as rejected:
+        xr.main()
+    assert rejected.value.code == 1
+    assert "Desktop preflight uses a different runtime or system" in capsys.readouterr().err
+    assert receipt.read_bytes() == data
+
+
+@pytest.mark.parametrize(("field", "label"), [
+    ("runtime", "-runtime"), ("headsetModel", "HMD\x00Other"), ("runtime", "Runtime\x1fControl"),
+    ("headsetModel", "HMD\x7fControl"), ("runtime", "é" * 128), ("headsetModel", "HMD \ud800"),
+])
+def test_desktop_preflight_rejects_malformed_native_target_labels(smoke, desktop_identity, field, label):
+    desktop_identity[field] = label
+    with pytest.raises(ValueError, match=f"Invalid identity in {field}"):
+        xr.validate_record(smoke)
+
+
+@pytest.mark.parametrize(("host", "connection", "field"), [
+    ("Linux", "Tethered", "runtimeVersion"),
+    ("Other", "Tethered", "runtime"),
+    ("Android", "Standalone", "runtime"),
+])
+def test_native_target_label_shape_is_limited_to_desktop_pcvr_names(smoke, host, connection, field):
+    identity = smoke["tuple"]
+    identity["hostPlatform"] = host
+    set_connection(identity, connection)
+    identity[field] = "Runtime (Preview)"
+    with pytest.raises(ValueError, match=f"Invalid identity in {field}"):
+        xr.validate_record(smoke)
+
+
 @pytest.mark.parametrize(("component", "corrupt_digest", "error"), [
     ("2" * 64, False, None),
     (None, False, "Separate Desktop preflight requires the package component digest"),

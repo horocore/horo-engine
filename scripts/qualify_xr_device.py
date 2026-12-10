@@ -184,6 +184,17 @@ def is_token(value: object) -> bool:
     return isinstance(value, str) and value == value.strip() and TOKEN.fullmatch(value) is not None
 
 
+def is_desktop_target_label(value: object) -> bool:
+    """Match the native desktop probe's bounds on the exact UTF-8 target label bytes."""
+    if not isinstance(value, str) or not value or value.startswith("-"):
+        return False
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return len(encoded) < 256 and not any(byte < 0x20 or byte == 0x7f for byte in encoded)
+
+
 def is_digest(value: object) -> bool:
     return isinstance(value, str) and SHA256.fullmatch(value) is not None
 
@@ -206,6 +217,10 @@ def validate_identity(value: object, *, complete: bool) -> dict:
     if isinstance(value, dict) and "streamingClient" in value:
         keys.add("streamingClient")
     identity = fields(value, keys, "tuple")
+    host = identity["hostPlatform"]
+    connection = identity["connectionMode"]
+    desktop_pcvr = (isinstance(host, str) and host.lower() in DESKTOP_HOSTS
+                    and isinstance(connection, str) and connection in DESKTOP_CONNECTIONS)
     for key in IDENTITY_FIELDS[:-1]:
         entry = identity[key]
         if entry is None and not complete:
@@ -214,6 +229,8 @@ def validate_identity(value: object, *, complete: bool) -> dict:
             require(in_set(entry, CONNECTION_MODES), "Invalid connection mode")
         elif key.endswith("Sha256"):
             require(is_digest(entry), f"Invalid digest in {key}")
+        elif desktop_pcvr and key in {"runtime", "headsetModel"}:
+            require(is_desktop_target_label(entry), f"Invalid identity in {key}")
         elif key == "interactionProfile" and isinstance(entry, str) and entry.startswith("/"):
             require(len(entry) <= 255 and NATIVE_INTERACTION_PROFILE.fullmatch(entry) is not None,
                     "Invalid OpenXR interaction profile path")
