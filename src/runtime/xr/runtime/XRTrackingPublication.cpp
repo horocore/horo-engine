@@ -416,6 +416,10 @@ namespace Horo::XR::RuntimeInternal {
                                                     session_, origin_);
         if (candidate.HasError())
             return Result<void>::Failure(candidate.ErrorValue());
+        if (std::ranges::any_of(candidate.Value().HandJoints(), [&](const XRHandJointRecord &joint) {
+            return joint.sample->Time() != request.time;
+        }))
+            return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         current_.emplace(std::move(candidate).Value());
         lastRuntimeSample_ = request.time.runtimeSample;
         lastSimulationSample_ = *request.time.simulation;

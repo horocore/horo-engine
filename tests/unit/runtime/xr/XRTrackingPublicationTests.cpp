@@ -191,6 +191,50 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(fixture.owner.Devices().front() == hand);
     }
 
+    TEST_CASE("XRRuntime rejects whole hand samples from an earlier simulation cutoff", "[xr][tracking-owner][hands]") {
+        PublicationFixture fixture{true};
+        auto request = fixture.Request();
+        auto pose = fixture.Source(XRTrackedDeviceRole::Head).pose;
+        std::array hands{TrackingHandSourceEvidence{XRHandedness::Left, XRHandJoint::IndexTip, pose, true}};
+        REQUIRE(fixture.owner.ObserveSources(request.time, {}, hands).HasValue());
+        REQUIRE(fixture.owner.Devices().size() == 1);
+        const auto device = fixture.owner.Devices().front().id;
+        const auto tip = XRPoseSample::Create(pose, fixture.session, request.origin);
+        REQUIRE(tip.HasValue());
+        std::array joints{XRHandJointRecord{device, XRHandedness::Left, XRHandJoint::IndexTip, tip.Value(), 0.01F}};
+        request.handJoints = joints;
+        REQUIRE(fixture.owner.Publish(request).HasValue());
+        REQUIRE(fixture.owner.Current());
+        const auto sequence = fixture.owner.Current()->Sequence();
+
+        request.time.simulation = Value<XRSimulationTime>(81);
+        pose.time = request.time;
+        pose.components.orientation = {};
+        pose.components.confidence = XRTrackingConfidence::Low;
+        pose.components.loss = XRTrackingLossState::OrientationLost;
+        hands.front().pose = pose;
+        REQUIRE(fixture.owner.ObserveSources(request.time, {}, hands).HasValue());
+        const auto rejected = fixture.owner.Publish(request);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TimeDomainIncompatible.code.Value());
+        CHECK(fixture.owner.Current() == nullptr);
+        CHECK(fixture.owner.Devices().front().id == device);
+
+        const auto fresh = XRPoseSample::Create(pose, fixture.session, request.origin);
+        REQUIRE(fresh.HasValue());
+        joints.front().sample = fresh.Value();
+        REQUIRE(fixture.owner.Publish(request).HasValue());
+        const auto *current = fixture.owner.Current();
+        REQUIRE(current);
+        CHECK(current->Sequence() == sequence + 1);
+        REQUIRE(current->HandJoints().size() == 1);
+        const auto &joint = current->HandJoints().front();
+        CHECK(joint.device == device);
+        REQUIRE(joint.sample);
+        CHECK(joint.sample->Time() == request.time);
+        CHECK(joint.sample->Components().loss == XRTrackingLossState::OrientationLost);
+    }
+
     TEST_CASE("XRRuntime validates articulated hand evidence atomically with ordinary physical sources", "[xr][tracking-owner]") {
         PublicationFixture fixture{true};
         const auto request = fixture.Request();
