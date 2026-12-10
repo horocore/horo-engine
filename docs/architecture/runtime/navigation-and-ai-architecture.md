@@ -3522,6 +3522,12 @@ resumes from its committed position with a fresh route request. This policy
 does not take renderer visibility as input. Qualified fixed-owner crowd
 execution continues to use its recorded complete-capture contract.
 
+When a best-effort capture provider fails or reports capacity exhaustion, the
+headless host fails the active unsuspended motion tasks that require that
+capture. Other fixed stages continue. The host retains no snapshot or motion
+publication for the failed capture. An invalid, foreign, or wrong-tick snapshot
+fails the fixed tick, as does a failed qualified fixed-owner capture.
+
 The best-effort worker host can opt into authored per-tick and per-cell solve
 limits. Unserved demand carries its original age with the registered agent
 across captures and cell changes. The oldest requests enter the bounded batch

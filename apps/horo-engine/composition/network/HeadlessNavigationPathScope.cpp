@@ -577,14 +577,32 @@ namespace Horo::Application::Internal {
             else if (auto *motion = actor.owner->Motion())
                 motion->Reject(std::move(sample).ErrorValue());
         }
-        auto captured = policy.capture(scene, activation_, population.Value(), samples_, motionTick_);
-        if (captured.HasValue()) {
-            const auto &snapshot = captured.Value();
-            if (!snapshot.IsValid() || snapshot.Binding() != context_->Binding().scene || snapshot.CaptureTick() != motionTick_)
-                return Capture::Failure(MakeError(Nav::NavigationErrors::StaleSnapshot));
-            if (policy.crowdDiagnostics)
-                RetainCrowdDiagnostics(snapshot);
+        auto captured = [&]() -> Capture {
+            try {
+                return policy.capture(scene, activation_, population.Value(), samples_, motionTick_);
+            } catch (const std::bad_alloc &) {
+                return Capture::Failure(DescribeMotionProviderFailure(Nav::NavigationErrors::CapacityExceeded));
+            } catch (...) {
+                return Capture::Failure(DescribeMotionProviderFailure(Nav::NavigationErrors::ProviderFailed));
+            }
+        }();
+        if (captured.HasError()) {
+            const auto &error = captured.ErrorValue();
+            if (policy.qualified || error.domain.Value() != Nav::NavigationErrors::ProviderFailed.domain.Value() ||
+                (error.code.Value() != Nav::NavigationErrors::ProviderFailed.code.Value() &&
+                 error.code.Value() != Nav::NavigationErrors::CapacityExceeded.code.Value()))
+                return captured;
+            for (auto &actor : actors_) {
+                if (auto *motion = actor.owner->Motion(); motion && actor.crowdWork != Nav::NavigationCrowdWork::Suspended)
+                    motion->Reject(error);
+            }
+            return Capture::Success({});
         }
+        const auto &snapshot = captured.Value();
+        if (!snapshot.IsValid() || snapshot.Binding() != context_->Binding().scene || snapshot.CaptureTick() != motionTick_)
+            return Capture::Failure(MakeError(Nav::NavigationErrors::StaleSnapshot));
+        if (policy.crowdDiagnostics)
+            RetainCrowdDiagnostics(snapshot);
         return captured;
     }
 

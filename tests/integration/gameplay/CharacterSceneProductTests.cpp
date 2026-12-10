@@ -1719,6 +1719,12 @@ namespace Horo::Application::CharacterSceneProductTest {
             FollowTargetRetiredDuringSolve,
             CrowdProviderFailure,
             CrowdProviderCapacity,
+            CrowdCaptureProviderFailure,
+            CrowdCaptureCapacity,
+            CrowdCapturePreviousTick,
+            CrowdCaptureInvalid,
+            CrowdCaptureForeignScene,
+            QualifiedCrowdCaptureCapacity,
             MissingAnimation,
             Animated,
             Dedicated,
@@ -1733,6 +1739,8 @@ namespace Horo::Application::CharacterSceneProductTest {
         const auto scenario =
             GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
                      Scenario::FollowTargetRetiredDuringSolve, Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity,
+                     Scenario::CrowdCaptureProviderFailure, Scenario::CrowdCaptureCapacity, Scenario::CrowdCapturePreviousTick,
+                     Scenario::CrowdCaptureInvalid, Scenario::CrowdCaptureForeignScene, Scenario::QualifiedCrowdCaptureCapacity,
                      Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker,
                      Scenario::QualifiedCrowd, Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence,
                      Scenario::RelevanceProviderFailure, Scenario::RelevanceProviderCapacity);
@@ -1742,14 +1750,23 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure || retiringFollowTarget;
         const bool crowdCapacity = scenario == Scenario::CrowdProviderCapacity;
         const bool failingCrowd = scenario == Scenario::CrowdProviderFailure || crowdCapacity;
+        const bool captureCapacity = scenario == Scenario::CrowdCaptureCapacity;
+        const bool captureThrows = scenario == Scenario::CrowdCaptureProviderFailure;
+        const bool previousCaptureTick = scenario == Scenario::CrowdCapturePreviousTick;
+        const bool invalidCapture = scenario == Scenario::CrowdCaptureInvalid;
+        const bool foreignCapture = scenario == Scenario::CrowdCaptureForeignScene;
+        const bool qualifiedCaptureCapacity = scenario == Scenario::QualifiedCrowdCaptureCapacity;
+        const bool failingCapture =
+            captureThrows || captureCapacity || previousCaptureTick || invalidCapture || foreignCapture || qualifiedCaptureCapacity;
         const bool failingQualifiedCrowd = scenario == Scenario::QualifiedCrowdProviderFailure;
         const bool relevanceCapacity = scenario == Scenario::RelevanceProviderCapacity;
         const bool failingRelevance = scenario == Scenario::RelevanceProviderFailure || relevanceCapacity;
-        const bool dedicated = scenario == Scenario::Dedicated || failingQualifiedCrowd;
+        const bool dedicated = scenario == Scenario::Dedicated || failingQualifiedCrowd || failingCapture;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
         const bool workerDeadline = workerPressure || scenario == Scenario::MissedWorker;
-        const bool qualifiedCrowd = scenario == Scenario::QualifiedCrowd || failingQualifiedCrowd || retiringFollowTarget;
+        const bool qualifiedCrowd =
+            scenario == Scenario::QualifiedCrowd || failingQualifiedCrowd || retiringFollowTarget || qualifiedCaptureCapacity;
         JobSystem queuedJobs({.workerCount = 0, .maxQueuedJobs = 1});
         std::optional<JobHandle> blocker;
         if (workerPressure) {
@@ -1785,8 +1802,11 @@ namespace Horo::Application::CharacterSceneProductTest {
         Math::Vec3 position;
         Math::Vec3 velocity;
         std::size_t captures{};
+        bool failCapture{};
+        std::optional<NavigationCrowdSnapshot> previousCapture;
+        constexpr auto captureCapacityDetail = "Crowd input capacity exceeded at the capture boundary";
         auto policy = std::make_shared<Internal::HeadlessNavigationMotionPolicy>();
-        policy->crowdDiagnostics = workerPressure;
+        policy->crowdDiagnostics = workerPressure || failingCapture;
         NavigationCrowdRelevance relevance;
         std::optional<CrowdAgentHandle> observedAgent;
         bool failRelevance = false;
@@ -1844,11 +1864,39 @@ namespace Horo::Application::CharacterSceneProductTest {
         if (workerDeadline)
             policy->workerBudget.emplace(4, 2);
         policy->capture = [&](const auto &, const auto &active, const auto &agents, const auto samples, const std::uint64_t tick) {
+            using Capture = Result<NavigationCrowdSnapshot>;
             REQUIRE(samples.size() == 1);
             if (captures++ == 0)
                 REQUIRE(dynamic.CommitAtSafePoint(active, tick).HasValue());
             position = samples.front().position;
             velocity = samples.front().velocity;
+            if (std::exchange(failCapture, false)) {
+                if (captureThrows)
+                    throw std::runtime_error("Crowd capture provider failed");
+                if (previousCaptureTick) {
+                    REQUIRE(previousCapture);
+                    CHECK(previousCapture->CaptureTick() + 1 == tick);
+                    return Capture::Success(*previousCapture);
+                }
+                if (invalidCapture)
+                    return Capture::Success({});
+                if (foreignCapture) {
+                    auto other = active;
+                    other.scene = NavigationSceneRuntimeId::Create(active.scene.Value() == 1 ? 2 : 1).Value();
+                    auto otherRegistry = NavigationAgentRegistry::Create().Value();
+                    auto otherPopulation = otherRegistry.PrepareScene({other.world, other.scene, other.sceneGeneration}, {}).Value();
+                    otherPopulation->Publish();
+                    auto otherDynamic = NavigationDynamicRegistry::Create().Value();
+                    REQUIRE(otherDynamic.CommitAtSafePoint(other, tick).HasValue());
+                    auto snapshot =
+                        BuildNavigationCrowdSnapshot(otherRegistry.Snapshot().Value(), otherDynamic.Snapshot().Value(), {}, {}, {}, tick);
+                    REQUIRE(snapshot.HasValue());
+                    CHECK(snapshot.Value().Binding().scene != active.scene);
+                    CHECK(snapshot.Value().CaptureTick() == tick);
+                    return snapshot;
+                }
+                return Capture::Failure(MakeError(NavigationErrors::CapacityExceeded, captureCapacityDetail));
+            }
             const std::array profiles{NavigationCrowdProfileFacts{.profile = agents.Agents().front().profile}};
             NavigationCrowdSnapshotLimits captureLimits;
             if (policy->qualified) {
@@ -1856,7 +1904,10 @@ namespace Horo::Application::CharacterSceneProductTest {
                 captureLimits.mode = AvoidanceExecutionMode::DeterministicQualified;
                 captureLimits.deterministicStamp = {active.topology, admitted.topologyContent, admitted.profile};
             }
-            return BuildNavigationCrowdSnapshot(agents, dynamic.Snapshot().Value(), samples, profiles, captureLimits, tick);
+            auto captured = BuildNavigationCrowdSnapshot(agents, dynamic.Snapshot().Value(), samples, profiles, captureLimits, tick);
+            if (previousCaptureTick && captured.HasValue())
+                previousCapture = captured.Value();
+            return captured;
         };
         policy->follow = [&](const Runtime::RuntimeSceneView &scene, const NavigationAgentOwner owner, const std::uint64_t) {
             using Target = Result<std::optional<NavigationMovementTarget>>;
@@ -1921,6 +1972,63 @@ namespace Horo::Application::CharacterSceneProductTest {
         const auto actor = scene->Find({3});
         REQUIRE(actor);
         goal.y = scene->Get(*actor).Value().localTransform->translation.y;
+        if (failingCapture) {
+            CAPTURE(static_cast<int>(scenario));
+            REQUIRE(product.scheduled);
+            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(staged);
+            REQUIRE(std::hypot(velocity.x, velocity.z) > 0);
+            REQUIRE(decision.probe.cleanups == 0);
+            const auto priorTick = product.tick;
+            const auto capturesBeforeFault = captures;
+            const auto priorDebug = Internal::InspectHeadlessCrowdDebug(product.PhysicsService(), priorTick);
+            REQUIRE(priorDebug.HasValue());
+            REQUIRE(priorDebug.Value().stamp.tick == priorTick);
+            const auto before = scene->Get(*actor).Value().localTransform->translation;
+            failCapture = true;
+            ++product.tick;
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            const auto failedCaptureFrame = product.scheduled->RunFrame();
+            CHECK(captures == capturesBeforeFault + 1);
+            if (previousCaptureTick || invalidCapture || foreignCapture || qualifiedCaptureCapacity) {
+                REQUIRE(failedCaptureFrame.HasError());
+                const auto &expected = qualifiedCaptureCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::StaleSnapshot;
+                CHECK(failedCaptureFrame.ErrorValue().code.Value() == expected.code.Value());
+                CHECK(failedCaptureFrame.ErrorValue().domain.Value() == expected.domain.Value());
+                if (qualifiedCaptureCapacity)
+                    CHECK(failedCaptureFrame.ErrorValue().message == captureCapacityDetail);
+                CHECK_FALSE(scene->IsCurrent());
+                return;
+            }
+            if (failedCaptureFrame.HasError())
+                UNSCOPED_INFO(failedCaptureFrame.ErrorValue().code.Value());
+            REQUIRE(failedCaptureFrame.HasValue());
+            CHECK(Internal::InspectHeadlessCrowdDebug(product.PhysicsService(), priorTick).HasError());
+            CHECK(Internal::InspectHeadlessCrowdDebug(product.PhysicsService(), product.tick).HasError());
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            const auto location = current->Get(*actor);
+            REQUIRE(location.HasValue());
+            CHECK(location.Value().localTransform->translation.x == before.x);
+            CHECK(location.Value().localTransform->translation.z == before.z);
+            product.RunFrame();
+            product.RunFrame();
+            CHECK(product.tick == priorTick + 3);
+            CHECK(captures == capturesBeforeFault + 1);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            const auto &expected = captureCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::ProviderFailed;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            CHECK(decision.probe.lastFailure->domain.Value() == expected.domain.Value());
+            if (captureCapacity)
+                CHECK(decision.probe.lastFailure->message == captureCapacityDetail);
+            return;
+        }
         if (failingQualifiedCrowd) {
             REQUIRE(product.scheduled);
             const auto initial = scene->Get(*actor).Value().localTransform->translation;
