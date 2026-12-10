@@ -730,6 +730,161 @@ namespace {
         CHECK(readHistory(secondRoot) == secondBytes);
     }
 
+    TEST_CASE("Saved conversation search preserves read-only review state within its owner", "[editor][agent][gui][history]") {
+        using namespace Agent;
+        constexpr auto mainTitle = "Continuity owner";
+        constexpr auto otherTitle = "Other conversation";
+        constexpr auto draftTitle = "Unsaved continuity title";
+        constexpr auto query = "shared continuity phrase";
+        constexpr auto newestAnswer = "Newest answer with shared continuity phrase.";
+        constexpr auto olderAnswer = "Older answer with shared continuity phrase.";
+        constexpr auto otherAnswer = "Other owner's answer with shared continuity phrase.";
+        Horo::Tests::OwnedTestDirectory project{"saved-search-owner-continuity"};
+        const auto root = std::filesystem::canonical(project.Path());
+        NativeDurableFileSystem files;
+        const auto now = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        {
+            auto store = AgentConversationStore::Open(files, root, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            REQUIRE(store.RecordCompleted({.title = otherTitle, .userText = "Other prompt", .now = now - 7}, {otherAnswer, {}}).HasValue());
+            const auto older = store.RecordCompleted({.title = mainTitle, .userText = "Older prompt", .now = now - 6}, {olderAnswer, {}});
+            REQUIRE(older.HasValue());
+            const auto owner = older.Value().conversation;
+            for (std::uint64_t offset = 5; offset != 1; --offset) {
+                REQUIRE(store
+                            .RecordCompleted({.conversation = owner, .userText = "Ordinary prompt", .now = now - offset},
+                                             {"Unrelated answer.", {}})
+                            .HasValue());
+            }
+            REQUIRE(
+                store.RecordCompleted({.conversation = owner, .userText = "Newest prompt", .now = now - 1}, {newestAnswer, {}}).HasValue());
+        }
+        const auto diskPath = root / ".horo/local/agent/conversations.sqlite";
+        const auto readHistory = [&] {
+            std::ifstream disk{diskPath, std::ios::binary};
+            REQUIRE(disk.good());
+            return std::string(std::istreambuf_iterator<char>{disk}, {});
+        };
+        const auto stored = readHistory();
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.projectFileRoot = &root;
+        }, {}, {}, true, {}, {}, 1};
+        REQUIRE(Await([&] {
+            return !FindLoggedButton(fixture.DrawnText(), "Saved conversations").empty();
+        }));
+        fixture.Activate("Saved conversations##history_manage");
+        const auto initial = fixture.DrawnText();
+        REQUIRE(initial.find(mainTitle) != std::string::npos);
+        REQUIRE(initial.find(newestAnswer) != std::string::npos);
+        REQUIRE(initial.find(olderAnswer) == std::string::npos);
+        REQUIRE_FALSE(FindLoggedButton(initial, "Preview JSON export").empty());
+
+        constexpr auto exportControl = "Copy JSON export";
+        constexpr auto exportOwner = "\"title\":\"Continuity owner\"";
+        fixture.Activate("Preview JSON export##history_export");
+        REQUIRE(Await([&] {
+            const auto rendered = fixture.DrawnText();
+            return !FindLoggedButton(rendered, exportControl).empty() && rendered.find(exportOwner) != std::string::npos;
+        }));
+
+        const auto press = [&](const ImGuiKey key) {
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(key, true);
+            fixture.Draw(420);
+            io.AddKeyEvent(key, false);
+            fixture.Draw(420);
+            fixture.Draw(420);
+        };
+        constexpr auto nameField = "##LocalHistoryName";
+        {
+            INFO("Seed the unsaved title in the real name field");
+            fixture.Activate(nameField, true);
+            REQUIRE(ImGui::GetActiveID() == fixture.ChatWindow()->GetID(nameField));
+            auto &io = ImGui::GetIO();
+            const auto selectAll = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            io.AddKeyEvent(selectAll, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            fixture.Draw(420);
+            const auto *selected = ImGui::GetInputTextState(ImGui::GetActiveID());
+            REQUIRE(selected);
+            REQUIRE(selected->HasSelection());
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(selectAll, false);
+            fixture.Draw(420);
+            io.AddInputCharactersUTF8(draftTitle);
+            fixture.Draw(420);
+            const auto *edited = ImGui::GetInputTextState(ImGui::GetActiveID());
+            REQUIRE(edited);
+            REQUIRE(std::string_view{edited->TextA.Data} == draftTitle);
+            ImGui::ClearActiveID();
+        }
+
+        const auto readName = [&] {
+            fixture.Activate(nameField, true);
+            const auto id = fixture.ChatWindow()->GetID(nameField);
+            REQUIRE(ImGui::GetActiveID() == id);
+            const auto *input = ImGui::GetInputTextState(id);
+            REQUIRE(input);
+            std::string name{input->TextA.Data};
+            ImGui::ClearActiveID();
+            return name;
+        };
+        const auto nextMatch = [&] {
+            REQUIRE_FALSE(FindLoggedButton(fixture.DrawnText(), "Next match").empty());
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            const auto search = chat->GetID("Search##history_search");
+            ImGui::FocusWindow(chat);
+            ImGui::SetFocusID(search, chat);
+            ImGui::SetNavCursorVisible(true);
+            fixture.Draw(420);
+            const auto *navigation = ImGui::GetCurrentContext();
+            REQUIRE(navigation->NavId == search);
+            REQUIRE(navigation->NavIdIsAlive);
+            press(ImGuiKey_Tab);
+            REQUIRE(navigation->NavWindow == chat);
+            REQUIRE(navigation->NavId != search);
+            REQUIRE(navigation->NavIdIsAlive);
+            press(ImGuiKey_Enter);
+        };
+
+        {
+            INFO("Search finds the latest message in the current conversation");
+            fixture.Enter("##LocalHistorySearch", query);
+            fixture.Activate("Search##history_search");
+            const auto firstHit = fixture.DrawnText();
+            REQUIRE(firstHit.find("Current search match") != std::string::npos);
+            REQUIRE(firstHit.find(newestAnswer) != std::string::npos);
+            CHECK(readName() == draftTitle);
+            CHECK_FALSE(FindLoggedButton(firstHit, exportControl).empty());
+            CHECK(firstHit.find(exportOwner) != std::string::npos);
+        }
+        {
+            INFO("Next match opens an older page in the same conversation");
+            nextMatch();
+            const auto sameOwner = fixture.DrawnText();
+            REQUIRE(sameOwner.find("Current search match") != std::string::npos);
+            REQUIRE(sameOwner.find(olderAnswer) != std::string::npos);
+            REQUIRE(sameOwner.find("Messages 1–4 of 12") != std::string::npos);
+            CHECK(readName() == draftTitle);
+            CHECK_FALSE(FindLoggedButton(sameOwner, exportControl).empty());
+            CHECK(sameOwner.find(exportOwner) != std::string::npos);
+        }
+        {
+            INFO("Next match switches to a different conversation");
+            nextMatch();
+            const auto crossOwner = fixture.DrawnText();
+            REQUIRE(crossOwner.find("Current search match") != std::string::npos);
+            REQUIRE(crossOwner.find(otherAnswer) != std::string::npos);
+            CHECK(readName() == otherTitle);
+            CHECK(FindLoggedButton(crossOwner, exportControl).empty());
+            CHECK(crossOwner.find(exportOwner) == std::string::npos);
+        }
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(readHistory() == stored);
+    }
+
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {
         Horo::Tests::OwnedTestDirectory directory{"cloud-profile"};
         const auto path = directory.Path() / "connection.profile";

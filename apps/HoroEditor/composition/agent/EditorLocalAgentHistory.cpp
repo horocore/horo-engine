@@ -511,7 +511,8 @@ namespace Horo::Editor {
         if (!first || (advance && !encounteredCurrent))
             return false;
         const auto &selected = following ? *following : *first;
-        Select(*selected.conversation);
+        if (selected.conversation->id != selected_)
+            Select(*selected.conversation);
         messagePageFromNewest_ = selected.page;
         searchMatch_ = selected.identity;
         searchCanAdvance_ = multiple;
