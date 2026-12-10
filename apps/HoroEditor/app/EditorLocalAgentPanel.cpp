@@ -1730,7 +1730,8 @@ namespace Horo::Editor {
                     field("xr_edit_plan_context_bytes", item.candidate.text);
                 field("prompt", offer.request.messages.front().text);
                 DrawModelRequestBudget(locale, offer.request);
-                if (Button(locale, "xr_edit_plan_send", CanRunTurn()))
+                const bool exhausted = DrawReviewQuotaExhaustion(locale);
+                if (Button(locale, "xr_edit_plan_send", CanRunTurn() && !exhausted))
                     SendEditPlan();
             }
 
@@ -2327,7 +2328,8 @@ namespace Horo::Editor {
                 ImGui::PopTextWrapPos();
                 if (DrawViewportComponentChoice(locale))
                     return;
-                if (Button(locale, "context_approve", CanSendPrompt())) {
+                const bool exhausted = DrawReviewQuotaExhaustion(locale);
+                if (Button(locale, "context_approve", CanSendPrompt() && !exhausted)) {
                     const bool selected = ReviewSelectionCurrent();
                     auto approved = std::exchange(contextPreview_, std::nullopt);
                     if (selected && approved->Approve())
@@ -3051,6 +3053,15 @@ namespace Horo::Editor {
                     show("session_model_budget_usage", providerBudget_.SessionOperations(), *limits.session);
                 if (limits.project)
                     show("project_model_budget_usage", providerBudget_.ProjectOperations(contextProject_), *limits.project);
+            }
+
+            /** @brief Explains an already exhausted budget beside the disabled approval. */
+            bool DrawReviewQuotaExhaustion(const ILocalizationService &locale) const {
+                const auto exhausted = providerBudget_.Exhaustion(contextProject_);
+                if (!exhausted)
+                    return false;
+                ImGui::TextWrapped("%s", LocalizedText(locale, ProviderBudgetFailureKey(*exhausted)).c_str());
+                return true;
             }
 
             [[nodiscard]] bool Start(std::optional<ModelRequest> request, std::optional<std::size_t> sceneCount = {},

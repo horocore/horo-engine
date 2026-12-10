@@ -983,6 +983,53 @@ namespace {
         CHECK(captured == 1);
     }
 
+    TEST_CASE("An exhausted provider budget preserves the viewport disclosure until discard", "[editor][agent][gui][provider-budget]") {
+        const bool session = GENERATE(false, true);
+        const EditorProviderOperationLimits limits =
+            session ? EditorProviderOperationLimits{.session = 0} : EditorProviderOperationLimits{.project = 0};
+        const CancellationSource owner;
+        std::size_t captures{};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.captureAgentViewport = [&](AgentViewportComponents) {
+                ++captures;
+                return AgentSceneSelectionSnapshot{.documentEpoch = 1,
+                                                   .lifetime = owner.Token(),
+                                                   .viewport = AgentViewportOverview{.revision = 1,
+                                                                                     .position = {4, 5, 6},
+                                                                                     .target = {},
+                                                                                     .up = {0, 1, 0},
+                                                                                     .verticalExtent = 1,
+                                                                                     .nearPlane = 0.1F,
+                                                                                     .farPlane = 100}};
+            };
+        }, {}, {.limits = limits, .policy = EditorModelProviderPolicy::LocalOnly}};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Explain the reviewed viewport");
+        fixture.Activate("###context_viewport_offer");
+        constexpr std::string_view evidence = "camera.position = [4, 5, 6]";
+        const auto *reason =
+            session ? "AI provider operation limit for this editor session" : "AI provider operation limit for this project";
+        const auto *usage = session ? "Editor session AI operations 0/0" : "Project AI operations 0/0";
+        const auto reviewed = fixture.DrawnText();
+        REQUIRE(reviewed.find(evidence) != std::string::npos);
+        CHECK(reviewed.find(reason) != std::string::npos);
+        CHECK(reviewed.find(usage) != std::string::npos);
+
+        fixture.Activate("###context_approve");
+        const auto exhausted = fixture.DrawnText();
+        CHECK(exhausted.find(evidence) != std::string::npos);
+        CHECK(exhausted.find(reason) != std::string::npos);
+        CHECK(exhausted.find(usage) != std::string::npos);
+        CHECK(exhausted.find("Waiting for the local model service") == std::string::npos);
+        CHECK(captures == 1);
+        CHECK_FALSE(owner.Token().IsCancellationRequested());
+
+        fixture.Activate("###context_cancel");
+        CHECK(fixture.DrawnText().find(evidence) == std::string::npos);
+    }
+
     TEST_CASE("A viewport action opens an editable chat preview with opt-in transforms", "[editor][agent][gui][viewport]") {
         CancellationSource owner;
         CancellationSource replacement;
@@ -1337,11 +1384,18 @@ namespace {
                 CHECK_FALSE(documentLifetime.Token().IsCancellationRequested());
                 fixture.Enter("##Prompt", "New request after discarding");
                 fixture.Activate("###xr_edit_plan_offer");
+                const auto reviewed = fixture.DrawnText();
+                CHECK(reviewed.find("AI provider operation limit for this editor session") != std::string::npos);
+                CHECK(reviewed.find("Exact Scene context sent") != std::string::npos);
                 fixture.Activate("###xr_edit_plan_send");
                 const auto exhausted = fixture.DrawnText();
                 CHECK(exhausted.find("AI provider operation limit for this editor session") != std::string::npos);
+                CHECK(exhausted.find("Exact Scene context sent") != std::string::npos);
                 CHECK(exhausted.find("Planning the Scene proposal") == std::string::npos);
+                CHECK(exhausted.find("Editor session AI operations 1/1") != std::string::npos);
                 CHECK(stages == 1);
+                fixture.Activate("###xr_edit_plan_deny");
+                CHECK(fixture.DrawnText().find("Exact Scene context sent") == std::string::npos);
             }
             SECTION("a staged review does not second-guess the transaction owner's revision advance") {
                 currentScene.documentRevision = 1;
