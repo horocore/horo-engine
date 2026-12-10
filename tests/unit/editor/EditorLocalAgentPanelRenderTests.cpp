@@ -528,6 +528,25 @@ namespace {
         }
     }
 
+    /** @brief Finds the complete action text in ImGui's button log, allowing presentation line breaks. */
+    std::string_view FindLoggedButton(const std::string_view log, const std::string_view label) {
+        const auto withoutLayoutWhitespace = [](std::string value) {
+            std::erase_if(value, [](const char character) {
+                return character == ' ' || character == '\n' || character == '\r';
+            });
+            return value;
+        };
+        const auto letters = withoutLayoutWhitespace(std::string{label});
+        for (auto begin = log.find('['); begin != std::string_view::npos; begin = log.find('[', begin + 1)) {
+            const auto end = log.find(']', begin + 1);
+            REQUIRE(end != std::string_view::npos);
+            const auto button = log.substr(begin + 1, end - begin - 1);
+            if (withoutLayoutWhitespace(std::string{button}) == letters)
+                return button;
+        }
+        return {};
+    }
+
     TEST_CASE("Narrow Turkish Play pointing buttons wrap and retain their keyboard identity", "[editor][agent][gui][play]") {
         CancellationSource selectionLifetime;
         using Pointing = EditorLocalAgentXrPointingPort;
@@ -563,23 +582,7 @@ namespace {
         fixture.Draw(185);
         const auto drawn = fixture.DrawnText(185);
         const auto &translated = fixture.gui.localization.Get("editor", "workspace.local_agent.xr_play_pointing_cancel");
-        const auto withoutLayoutWhitespace = [](std::string text) {
-            std::erase_if(text, [](const char value) {
-                return value == ' ' || value == '\n' || value == '\r';
-            });
-            return text;
-        };
-        const auto letters = withoutLayoutWhitespace(translated);
-        std::string_view wrapped;
-        for (auto begin = drawn.find('['); begin != std::string::npos; begin = drawn.find('[', begin + 1)) {
-            const auto end = drawn.find(']', begin + 1);
-            REQUIRE(end != std::string::npos);
-            const auto button = std::string_view{drawn}.substr(begin + 1, end - begin - 1);
-            if (withoutLayoutWhitespace(std::string{button}) == letters) {
-                wrapped = button;
-                break;
-            }
-        }
+        const auto wrapped = FindLoggedButton(drawn, translated);
         REQUIRE_FALSE(wrapped.empty());
         CHECK(wrapped.find('\n') != std::string_view::npos);
 
@@ -599,6 +602,53 @@ namespace {
 
         fixture.Activate("###xr_play_pointing_cancel");
         CHECK(cancellations == 1);
+    }
+
+    TEST_CASE("Narrow Play review choices remain legible and usable without speech", "[editor][agent][gui][play]") {
+        const bool contacts = GENERATE(false, true);
+        std::size_t selectionReads{}, contactReads{};
+        LocalAgentFixture fixture{"tr-TR", [&](PanelContext &context) {
+            context.canReviewSelectedPlayReferences = [] {
+                return true;
+            };
+            context.readSelectedPlayReferences = [&] {
+                ++selectionReads;
+                return std::optional{AgentSceneReferenceReview{.documentRevision = 9}};
+            };
+            context.agentSceneReferencesCurrent = [](const auto &) {
+                return true;
+            };
+            context.canReviewAgentSceneContacts = [] {
+                return true;
+            };
+            context.readAgentSceneContacts = [&] {
+                ++contactReads;
+                return std::optional{AgentSceneContactReview{.object = 301, .completedTick = 405}};
+            };
+            context.agentSceneContactsCurrent = [](const auto &) {
+                return true;
+            };
+        }};
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        constexpr float width = 185.0F;
+        fixture.Draw(width);
+        fixture.Draw(width);
+        const auto text = fixture.DrawnText(width);
+        const auto key = contacts ? "workspace.local_agent.xr_contacts_review" : "workspace.local_agent.xr_play_selection_review";
+        const auto &label = fixture.gui.localization.Get("editor", key);
+        const auto wrapped = FindLoggedButton(text, label);
+        CHECK_FALSE(wrapped.empty());
+        CHECK(wrapped.find('\n') != std::string_view::npos);
+        CHECK(selectionReads == 0);
+        CHECK(contactReads == 0);
+
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        ImGui::FocusWindow(chat);
+        ImGui::ActivateItemByID(chat->GetID(contacts ? "###xr_contacts_review" : "###xr_play_selection_review"));
+        fixture.Draw(width);
+        CHECK(selectionReads == (contacts ? 0U : 1U));
+        CHECK(contactReads == (contacts ? 1U : 0U));
     }
 
     TEST_CASE("Play contact review works without a speech provider and clears when its scene retires", "[editor][agent][gui][play]") {
@@ -622,9 +672,9 @@ namespace {
         }};
         constexpr std::string_view button = "Review selected object's physics events";
         constexpr std::string_view contact = "Trigger entry #507";
-        CHECK(fixture.DrawnText().find(button) == std::string::npos);
+        CHECK(FindLoggedButton(fixture.DrawnText(), button).empty());
         playing = true;
-        CHECK(fixture.DrawnText().find(button) != std::string::npos);
+        CHECK_FALSE(FindLoggedButton(fixture.DrawnText(), button).empty());
         CHECK(reads == 0);
 
         fixture.Activate("###xr_contacts_review");
@@ -643,7 +693,7 @@ namespace {
         CHECK(withdrawn.find("A complete physics event review is unavailable") != std::string::npos);
         current = true;
         playing = false;
-        CHECK(fixture.DrawnText().find(button) == std::string::npos);
+        CHECK(FindLoggedButton(fixture.DrawnText(), button).empty());
         playing = true;
         CHECK(fixture.DrawnText().find(contact) == std::string::npos);
         CHECK(reads == 1);
@@ -670,9 +720,9 @@ namespace {
         }};
         constexpr std::string_view button = "Review current Play selection";
         constexpr std::string_view candidate = "Available #42";
-        CHECK(fixture.DrawnText().find(button) == std::string::npos);
+        CHECK(FindLoggedButton(fixture.DrawnText(), button).empty());
         playing = true;
-        CHECK(fixture.DrawnText().find(button) != std::string::npos);
+        CHECK_FALSE(FindLoggedButton(fixture.DrawnText(), button).empty());
         CHECK(reads == 0);
 
         fixture.Activate("###xr_play_selection_review");
@@ -683,7 +733,7 @@ namespace {
         CHECK(fixture.DrawnText().find("The captured selection or Play scene is no longer current.") != std::string::npos);
         current = true;
         playing = false;
-        CHECK(fixture.DrawnText().find(button) == std::string::npos);
+        CHECK(FindLoggedButton(fixture.DrawnText(), button).empty());
         playing = true;
         CHECK(fixture.DrawnText().find(candidate) == std::string::npos);
         CHECK(reads == 1);
@@ -827,7 +877,7 @@ namespace {
         fixture.Activate("###cloud_use");
         const auto cloud = fixture.DrawnText(330);
         CHECK(cloud.find("Yerel model kullan") != std::string::npos);
-        CHECK(cloud.find("Play modundaki güncel seçimi incele") != std::string::npos);
+        CHECK_FALSE(FindLoggedButton(cloud, "Play modundaki güncel seçimi incele").empty());
         CHECK(reads == 0);
 
         fixture.Activate("###xr_play_selection_review");

@@ -914,7 +914,7 @@ namespace Horo::Editor {
                     return;
                 }
                 const auto &locale = context.localization;
-                if (Button(locale, "xr_play_selection_review", true)) {
+                if (PlayReviewButton(locale, "xr_play_selection_review", reviewSelectionButton_)) {
                     playSelectionReview_ = readSelectedPlayReferences_();
                     playSelectionRequested_ = true;
                 }
@@ -994,11 +994,11 @@ namespace Horo::Editor {
                     !reviewAgentSceneReferences_ || !agentSceneReferencesCurrent_)
                     return;
                 const auto &locale = context.localization;
-                if (pointing_.available() && PointingButton(locale, "xr_play_pointing_review", reviewPointingButton_))
+                if (pointing_.available() && PlayReviewButton(locale, "xr_play_pointing_review", reviewPointingButton_))
                     StartPointingReview();
                 if (!pointingRequested_)
                     return;
-                if (PointingButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
+                if (PlayReviewButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
                     ResetPointingReview();
                     return;
                 }
@@ -1039,8 +1039,8 @@ namespace Horo::Editor {
             bool pointingRequested_{};
             bool pointingReviewRead_{};
 
-            /** @brief Keeps the two pointing labels stable on steady-state frames. */
-            struct PointingButtonPresentation final {
+            /** @brief Caches a Play review action label across steady-state frames. */
+            struct PlayReviewButtonPresentation final {
                 struct MeasureKey final {
                     const ImFont *font{};
                     float fontSize{}, width{}, paddingX{}, paddingY{}, minimumHeight{};
@@ -1052,8 +1052,10 @@ namespace Horo::Editor {
                 Ui::WrappedButtonLabel layout;
             };
 
-            PointingButtonPresentation reviewPointingButton_;
-            PointingButtonPresentation dismissPointingButton_;
+            PlayReviewButtonPresentation reviewSelectionButton_;
+            PlayReviewButtonPresentation reviewPointingButton_;
+            PlayReviewButtonPresentation dismissPointingButton_;
+            PlayReviewButtonPresentation reviewContactsButton_;
 
             /** @brief Clears the explicitly requested Physics snapshot. */
             void ResetContactReview() noexcept {
@@ -1085,7 +1087,7 @@ namespace Horo::Editor {
                     return;
                 }
                 const auto &locale = context.localization;
-                if (Button(locale, "xr_contacts_review", true)) {
+                if (PlayReviewButton(locale, "xr_contacts_review", reviewContactsButton_)) {
                     contactReview_ = readAgentSceneContacts_();
                     contactsRequested_ = true;
                 }
@@ -1206,16 +1208,16 @@ namespace Horo::Editor {
             }
 
             /** @brief Keeps the full localized action legible and preserves the stable navigation ID. */
-            [[nodiscard]] bool PointingButton(const ILocalizationService &locale, const char *key,
-                                              PointingButtonPresentation &presentation) {
+            [[nodiscard]] bool PlayReviewButton(const ILocalizationService &locale, const char *key,
+                                                PlayReviewButtonPresentation &presentation) {
                 const auto &visible = LocalizedText(locale, key);
                 const auto &tokens = Theme::GetActiveTokens();
                 const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
                 const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
                 {
                     const Theme::ScopedTextStyle textStyle{nullptr, metrics.fontSize, Theme::FontPx::Sans};
-                    const PointingButtonPresentation::MeasureKey geometry{ImGui::GetFont(), ImGui::GetFontSize(), available,
-                                                                          metrics.paddingX, metrics.paddingY,     metrics.minimumHeight};
+                    const PlayReviewButtonPresentation::MeasureKey geometry{ImGui::GetFont(), ImGui::GetFontSize(), available,
+                                                                            metrics.paddingX, metrics.paddingY,     metrics.minimumHeight};
                     if (geometry != presentation.geometry || visible != presentation.source) {
                         presentation.layout = Ui::MeasureWrappedButtonLabel(visible, key, available, metrics);
                         presentation.source = visible;
