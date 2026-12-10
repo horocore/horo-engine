@@ -940,6 +940,16 @@ namespace Horo::Tests::OpenXR {
             };
             const auto submission =
                 GENERATE(Submission::Valid, Submission::WrongOrder, Submission::OversizedInset, Submission::DisplacedInset);
+            const bool optionalReprojection = GENERATE(false, true);
+            CAPTURE(optionalReprojection);
+            std::optional<NativeReprojectionProvider> stereoProvider;
+            if (optionalReprojection) {
+                CompositorFixture stereo{false, true, true};
+                stereo.CreateSynthesisPair();
+                const auto provider = stereo.native.owner.RegisterReprojectionProvider(stereo.session, stereo.native.preflight.Attempt());
+                REQUIRE(provider.HasValue());
+                stereoProvider.emplace(provider.Value());
+            }
             CompositorFixture f{XRFeatureProfile::FoveatedInsetProjection};
             REQUIRE(f.swapScript.created.arraySize == 4);
             f.Bind();
@@ -988,13 +998,26 @@ namespace Horo::Tests::OpenXR {
                                                        {XRViewAdmissionMode::BoundedNView, 4});
             REQUIRE(plan.HasValue());
             const std::array owners{NativeProjectionTarget{&f.color, image}};
-            CHECK(f.compositor.EndProjection(frame, plan.Value(), owners).HasError());
+            const XRReprojectionInputs inputs{};
+            const auto endProjection = [&]() -> Result<void> {
+                if (!stereoProvider)
+                    return f.compositor.EndProjection(frame, plan.Value(), owners);
+                const NativeReprojectionSubmission synthesis{*stereoProvider, f.motionOwner, f.synthesisDepthOwner, inputs};
+                const auto ended = f.compositor.EndReprojectedProjection(frame, plan.Value(), owners, synthesis);
+                if (ended.HasError())
+                    return Result<void>::Failure(ended.ErrorValue());
+                CHECK(ended.Value() == XRReprojectionStatus::BaselineProjection);
+                return Result<void>::Success();
+            };
+            RequireFailureIdentity(endProjection(), XRErrors::ViewPlanInvalid);
+            CHECK(f.frames.Snapshot().frame == frame);
             CHECK(f.script.ends == 0);
+            CHECK(f.swapScript.releases == 0);
             f.images.complete = true;
             REQUIRE(f.frames.Submit(frame, images) == XRFrameStatus::Ok);
             REQUIRE(f.color.PollRelease().Value());
             REQUIRE(f.frames.Release(frame, image) == XRFrameStatus::Ok);
-            const auto ended = f.compositor.EndProjection(frame, plan.Value(), owners);
+            const auto ended = endProjection();
             if (submission != Submission::Valid) {
                 REQUIRE(ended.HasError());
                 CHECK(ended.ErrorValue().code.Value() == MakeError(XRErrors::ViewPlanInvalid).code.Value());
@@ -1002,11 +1025,20 @@ namespace Horo::Tests::OpenXR {
                 f.Empty(frame);
                 return;
             }
-            REQUIRE(ended.HasValue());
+            CHECK(ended.HasValue());
+            if (ended.HasError()) {
+                f.Empty(frame);
+                return;
+            }
+            CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
             CHECK(f.script.ends == 1);
             CHECK(f.script.layers == 1);
+            CHECK(f.swapScript.releases == 1);
+            CHECK(endProjection().HasError());
+            CHECK(f.script.ends == 1);
             REQUIRE(f.script.views == views.size());
             for (std::size_t index = 0; index < views.size(); ++index) {
+                CHECK(f.script.encoded[index].next == nullptr);
                 const auto &subImage = f.script.encoded[index].subImage;
                 CHECK(subImage.imageArrayIndex == layers[index]);
                 CHECK(subImage.imageRect.offset.x == targets[index].renderRectangle.x);

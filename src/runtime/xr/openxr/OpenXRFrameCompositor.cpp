@@ -577,9 +577,9 @@ namespace Horo::XR::OpenXRInternal {
         const ProjectionEncoding encoding{plan, targets, nullptr};
         if (const auto baseline = ValidateProjection(frame, encoding); baseline.HasError())
             return Outcome::Failure(baseline.ErrorValue());
-        if (plan.Configuration().type != XRViewConfigurationType::PrimaryStereo)
-            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
-        const auto status = frames_->ValidateReprojection(frame, plan, synthesis.inputs);
+        const auto status = plan.Configuration().type == XRViewConfigurationType::PrimaryStereo
+                                ? frames_->ValidateReprojection(frame, plan, synthesis.inputs)
+                                : XRReprojectionStatus::BaselineProjection;
         const bool ready = status == XRReprojectionStatus::Ready;
         const auto ended = EndEncodedProjection(frame, encoding, ready ? &synthesis : nullptr);
         if (ended.HasError())
