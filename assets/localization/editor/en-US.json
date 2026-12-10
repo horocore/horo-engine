@@ -243,6 +243,8 @@
     "workspace.local_agent.xr_edit_plan_selection": {"text": "Selected object IDs"},
     "workspace.local_agent.xr_edit_plan_no_selection": {"text": "Selection is empty."},
     "workspace.local_agent.xr_edit_plan_context_bytes": {"text": "Exact Scene context sent"},
+    "workspace.local_agent.xr_edit_plan_attachment_bytes": {"text": "Scene attachment size in UTF-8 bytes"},
+    "workspace.local_agent.xr_edit_plan_limits": {"text": "Maximum model rounds {0} · Maximum proposal inspections {1}"},
     "workspace.local_agent.xr_edit_plan_send": {"text": "Approve and request plan"},
     "workspace.local_agent.xr_edit_plan_deny": {"text": "Decline request"},
     "workspace.local_agent.xr_edit_plan_dismiss": {"text": "Cancel XR Edit plan and preview"},

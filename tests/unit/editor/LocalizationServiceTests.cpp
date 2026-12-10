@@ -306,6 +306,8 @@ namespace {
             "workspace.local_agent.xr_edit_plan_selection",
             "workspace.local_agent.xr_edit_plan_no_selection",
             "workspace.local_agent.xr_edit_plan_context_bytes",
+            "workspace.local_agent.xr_edit_plan_attachment_bytes",
+            "workspace.local_agent.xr_edit_plan_limits",
             "workspace.local_agent.xr_edit_plan_send",
             "workspace.local_agent.xr_edit_plan_deny",
             "workspace.local_agent.xr_edit_plan_dismiss",

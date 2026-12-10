@@ -1988,6 +1988,13 @@ namespace {
         CHECK(shows("Editor session AI operations 3/3"));
     }
 
+    constexpr std::string_view XrEditConsentSceneAttachment = "Editor context evidence (selection)\n"
+                                                              "Origin: scene selection\n"
+                                                              "Revision: scene:5:0:0\n"
+                                                              "Offset: 0\n"
+                                                              "Partial: no\n\n"
+                                                              "Edit Scene identity: {\"epoch\":5,\"revision\":0}\n";
+
     TEST_CASE("XR Edit planning requires separate local inference and viewport decisions", "[.][chat-http]") {
         const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(modelEndpoint);
@@ -2102,7 +2109,11 @@ namespace {
         CHECK(consent.find(R"({"epoch":5,"revision":0})") != std::string::npos);
         CHECK(consent.find("Selected object ID 42") != std::string::npos);
         CHECK(consent.find("Rename the selected object for review") != std::string::npos);
+        const auto attachmentBytes = XrEditConsentSceneAttachment.size() + std::string_view{"Selected object ID 42\n"}.size();
+        CHECK(consent.find(std::format("Scene attachment size in UTF-8 bytes {}", attachmentBytes)) != std::string::npos);
+        CHECK(consent.find("Maximum model rounds 1 · Maximum proposal inspections 1") != std::string::npos);
         CHECK(consent.find("Maximum output tokens 1024") != std::string::npos);
+        CHECK(consent.find("Editor session AI operations 0/1") != std::string::npos);
         CHECK(consent.find("Planning the Scene proposal") == std::string::npos);
         CHECK(stages == 0);
 
@@ -2370,6 +2381,12 @@ namespace {
             cursor += label.size();
         }
         CHECK(consent.find("Selected object ID") == std::string::npos);
+        auto compactConsent = consent;
+        std::erase_if(compactConsent, [](const char byte) {
+            return byte == ' ' || byte == '\n' || byte == '\r';
+        });
+        CHECK(compactConsent.find(std::format("Sahneekiboyutu(UTF-8bayt){}", XrEditConsentSceneAttachment.size())) != std::string::npos);
+        CHECK(compactConsent.find("Modelturuüstsınırı1·Öneriincelemesiüstsınırı1") != std::string::npos);
         CHECK(stages == 0);
         activateFollowingAction("###xr_edit_plan_deny", "###xr_edit_plan_send");
         REQUIRE(Await([&] {

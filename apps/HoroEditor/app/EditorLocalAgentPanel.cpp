@@ -74,6 +74,8 @@ namespace Horo::Editor {
         using SceneReviewClock = std::chrono::steady_clock;
         using ModelRoute = std::pair<bool, std::string>;
 
+        constexpr AgentTurnLimits XrEditPlanLimits{.maximumRounds = 1, .maximumToolCalls = 1};
+
         /** @brief The exact disclosed destination and payload retained until a local decision. */
         struct CloudTurnReview final {
             ModelProviderConfig config;
@@ -1522,7 +1524,7 @@ namespace Horo::Editor {
                     const auto &request = *cloudReview_->request;
                     show(request.model);
                     show(request.messages.front().text);
-                    DrawModelRequestBudget(locale, request);
+                    DrawModelRequestBudget(locale, request, AgentTurnLimits{});
                 }
                 if (Button(locale, "cloud_approve", !Busy()))
                     SendCloudReview();
@@ -1579,9 +1581,10 @@ namespace Horo::Editor {
             }
 
             /** @brief Displays known request bounds without treating bytes as token counts or billing. */
-            void DrawModelRequestBudget(const ILocalizationService &locale, const ModelRequest &request) const {
+            void DrawModelRequestBudget(const ILocalizationService &locale, const ModelRequest &request,
+                                        const AgentTurnLimits &limits) const {
                 ImGui::TextWrapped("%s %zu", LocalizedText(locale, "message_utf8_bytes").c_str(), request.messages.front().text.size());
-                const auto outputCap = std::min(request.maximumOutputTokens, AgentTurnLimits{}.maximumOutputTokens);
+                const auto outputCap = std::min(request.maximumOutputTokens, limits.maximumOutputTokens);
                 ImGui::TextWrapped("%s %u", LocalizedText(locale, "model_output_cap").c_str(), static_cast<unsigned>(outputCap));
             }
 
@@ -1757,8 +1760,7 @@ namespace Horo::Editor {
                         config.enabledFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
                         auto model = CreateOllamaModelProvider(std::move(config));
                         auto context = consent->Dispatch(stop);
-                        const AgentTurnLimits limits{.maximumRounds = 1, .maximumToolCalls = 1};
-                        return EditPlanReply{serial, request.Plan(*model, serial, limits, {}, stop, &context, progress.get())};
+                        return EditPlanReply{serial, request.Plan(*model, serial, XrEditPlanLimits, {}, stop, &context, progress.get())};
                     }};
                     response_.clear();
                     modelUsage_.reset();
@@ -1834,10 +1836,18 @@ namespace Horo::Editor {
                         std::format_to(std::back_inserter(selected), "{}#{}", selected.empty() ? "" : " · ", id);
                     field("xr_edit_plan_selection", selected);
                 }
-                for (const auto &item : offer.consent.Items())
+                std::size_t attachmentBytes{};
+                for (const auto &item : offer.consent.Items()) {
                     field("xr_edit_plan_context_bytes", item.candidate.text);
+                    attachmentBytes += item.candidate.text.size();
+                }
+                ImGui::TextWrapped("%s %zu", LocalizedText(locale, "xr_edit_plan_attachment_bytes").c_str(), attachmentBytes);
                 field("prompt", offer.request.messages.front().text);
-                DrawModelRequestBudget(locale, offer.request);
+                DrawModelRequestBudget(locale, offer.request, XrEditPlanLimits);
+                const auto planLimits =
+                    std::vformat(LocalizedText(locale, "xr_edit_plan_limits"),
+                                 std::make_format_args(XrEditPlanLimits.maximumRounds, XrEditPlanLimits.maximumToolCalls));
+                Ui::WrappedText(width, planLimits, Theme::Muted(), fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
                 if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, CanRunTurn() && !exhausted))
                     SendEditPlan();

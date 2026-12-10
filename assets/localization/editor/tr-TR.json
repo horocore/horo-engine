@@ -241,6 +241,8 @@
     "workspace.local_agent.xr_edit_plan_selection": {"text": "Seçili nesne kimlikleri"},
     "workspace.local_agent.xr_edit_plan_no_selection": {"text": "Seçim boş."},
     "workspace.local_agent.xr_edit_plan_context_bytes": {"text": "Gönderilecek Sahne bağlamının tam içeriği"},
+    "workspace.local_agent.xr_edit_plan_attachment_bytes": {"text": "Sahne eki boyutu (UTF-8 bayt)"},
+    "workspace.local_agent.xr_edit_plan_limits": {"text": "Model turu üst sınırı {0} · Öneri incelemesi üst sınırı {1}"},
     "workspace.local_agent.xr_edit_plan_send": {"text": "Onayla ve plan iste"},
     "workspace.local_agent.xr_edit_plan_deny": {"text": "İsteği reddet"},
     "workspace.local_agent.xr_edit_plan_dismiss": {"text": "XR Düzenleme planını ve önizlemesini iptal et"},
