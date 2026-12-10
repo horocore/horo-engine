@@ -431,6 +431,13 @@ namespace Horo::AI {
         /** @brief Reserves one exact same-agent decision replacement for the Scene owner's aggregate commit. */
         [[nodiscard]] Result<std::unique_ptr<PopulationChange>> PrepareDecisionReplacement(
             const AiScheduledDecisionRegistration &replacement, const std::shared_ptr<const void> &previousImage);
+        /** @brief Stages one deterministic replacement transaction for exact same-agent registrations.
+         * @param replacements New registrations in the same order as their expected predecessor images.
+         * @param previousImages Exact currently admitted predecessor images, one per replacement.
+         * @return Detached aggregate candidate or typed rejection with all existing registrations preserved.
+         * @pre On the simulation owner lane before evaluation or after intent dispatch. */
+        [[nodiscard]] Result<std::unique_ptr<PopulationChange>> PrepareDecisionReplacements(
+            std::span<const AiScheduledDecisionRegistration> replacements, std::span<const std::shared_ptr<const void>> previousImages);
         struct Entry;
         struct RelevanceSlot;
         /** @brief Locates an exact handle in the active registration index, including the insertion point. */

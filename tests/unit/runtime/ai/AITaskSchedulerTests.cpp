@@ -70,6 +70,9 @@ namespace Horo::AI {
             const std::array retire{h.Handle(0)};
             const AgentHandle next{h.incarnation, {0, 2}};
             const std::array add{AiScheduledDecisionRegistration{next, MakeIdentity<AgentId>(1), policy, h.image, replacement}};
+            const std::array sameGeneration{
+                AiScheduledDecisionRegistration{h.Handle(0), MakeIdentity<AgentId>(1), policy, h.image, replacement}};
+            ExpectError(h.scheduler->PreparePopulationChange(sameGeneration, retire), AIErrors::DescriptorConflict);
             {
                 auto rolledBack = h.scheduler->PreparePopulationChange(add, retire);
                 REQUIRE(rolledBack.HasValue());

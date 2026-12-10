@@ -160,6 +160,11 @@ namespace Horo::AI {
                 if (const auto *entry = scheduler.Find(agent))
                     removals.push_back(static_cast<std::size_t>(entry - scheduler.entries_.data()));
             }
+            return ReserveRetirements();
+        }
+
+        /** @brief Sorts exact retiring slots and reserves the publication's callback-free retirement storage. */
+        [[nodiscard]] Result<void> ReserveRetirements() {
             if (!Unique(removals))
                 return Result<void>::Failure(MakeError(AIErrors::DescriptorConflict));
             retired.reserve(removals.size());
@@ -167,8 +172,8 @@ namespace Horo::AI {
         }
 
         /** @brief Resolves final capacity, uniqueness and deterministic allowances before staging any admission. */
-        [[nodiscard]] Result<void> PrepareAdditions(AiTaskScheduler &scheduler, std::span<const AiScheduledDecisionRegistration> requested,
-                                                    const Entry *predecessor = nullptr) {
+        [[nodiscard]] Result<void> PrepareAdditions(AiTaskScheduler &scheduler,
+                                                    std::span<const AiScheduledDecisionRegistration> requested) {
             if (requested.empty())
                 return Result<void>::Success();
 
@@ -200,7 +205,9 @@ namespace Horo::AI {
             for (const auto &input : requested) {
                 if (!scheduler.ValidRegistration(input))
                     return Result<void>::Failure(MakeError(AIErrors::SchedulerPolicyInvalid));
-                if (const auto *active = scheduler.Find(input.agent); active && active != predecessor)
+                if (const auto *active = scheduler.Find(input.agent);
+                    active && (!decisionReplacement ||
+                               !std::ranges::binary_search(removals, static_cast<std::size_t>(active - scheduler.entries_.data()))))
                     return Result<void>::Failure(MakeError(AIErrors::DescriptorConflict));
                 if (deterministic && !allowance.Reserve(input.policy))
                     return Result<void>::Failure(MakeError(AIErrors::SchedulerBudgetExhausted));
@@ -238,6 +245,10 @@ namespace Horo::AI {
         if (!scheduler_ || !scheduler_->CanChangePopulation(!storage_->additions.empty()) || scheduler_->populationRevision_ != revision_ ||
             scheduler_->report_.tick != tick_)
             return Result<void>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        if (storage_->decisionReplacement && std::ranges::any_of(storage_->removals, [this](const std::size_t index) {
+            return scheduler_->entries_[index].cancellation.IsCancellationRequested();
+        }))
+            return Result<void>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
         if (std::ranges::any_of(storage_->additions, [](const auto &addition) {
             return addition.second.cancellation.IsCancellationRequested();
         }))
@@ -492,20 +503,38 @@ namespace Horo::AI {
     /** @copydoc AiTaskScheduler::PrepareDecisionReplacement */
     Result<std::unique_ptr<AiTaskScheduler::PopulationChange>> AiTaskScheduler::PrepareDecisionReplacement(
         const AiScheduledDecisionRegistration &replacement, const std::shared_ptr<const void> &previousImage) {
+        return PrepareDecisionReplacements(std::span{&replacement, 1}, std::span{&previousImage, 1});
+    }
+
+    /** @copydoc AiTaskScheduler::PrepareDecisionReplacements */
+    Result<std::unique_ptr<AiTaskScheduler::PopulationChange>> AiTaskScheduler::PrepareDecisionReplacements(
+        const std::span<const AiScheduledDecisionRegistration> replacements,
+        const std::span<const std::shared_ptr<const void>> previousImages) {
         using Prepared = Result<std::unique_ptr<PopulationChange>>;
-        if (auto valid = ValidateDecisionReplacement(replacement.agent, previousImage); valid.HasError())
-            return Prepared::Failure(valid.ErrorValue());
-        const auto *old = Find(replacement.agent);
-        if (old->identity != replacement.identity || old->image == replacement.image || old->executor == replacement.executor)
-            return Prepared::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+        if (settings_.mode != AiSchedulingMode::Deterministic || !CanChangePopulation(true) ||
+            report_.tick == std::numeric_limits<std::uint64_t>::max())
+            return Prepared::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        if (replacements.empty() || replacements.size() != previousImages.size())
+            return Prepared::Failure(MakeError(AIErrors::TaskContextInvalid));
+        if (replacements.size() > settings_.maximumAgents)
+            return Prepared::Failure(MakeError(AIErrors::AgentCapacityExceeded));
         try {
             std::unique_ptr<PopulationChange> candidate(new PopulationChange(*this));
             auto &storage = *candidate->storage_;
-            if (auto removed = storage.PrepareRemovals(*this, std::span{&replacement.agent, 1}); removed.HasError())
+            storage.removals.reserve(replacements.size());
+            for (std::size_t index = 0; index < replacements.size(); ++index) {
+                const auto &replacement = replacements[index];
+                const auto *old = FindBoundDecision(replacement.agent, previousImages[index]);
+                if (!old || old->identity != replacement.identity || old->image == replacement.image ||
+                    old->executor == replacement.executor)
+                    return Prepared::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+                storage.removals.push_back(static_cast<std::size_t>(old - entries_.data()));
+            }
+            if (auto removed = storage.ReserveRetirements(); removed.HasError())
                 return Prepared::Failure(removed.ErrorValue());
-            if (auto added = storage.PrepareAdditions(*this, std::span{&replacement, 1}, old); added.HasError())
-                return Prepared::Failure(added.ErrorValue());
             storage.decisionReplacement = true;
+            if (auto added = storage.PrepareAdditions(*this, replacements); added.HasError())
+                return Prepared::Failure(added.ErrorValue());
             return Prepared::Success(std::move(candidate));
         } catch (const std::bad_alloc &) {
             return Prepared::Failure(MakeError(AIErrors::BehaviorTreeStorageUnavailable));
