@@ -368,6 +368,8 @@ namespace {
             "workspace.source_review.next",
             "workspace.source_review.conflict",
             "workspace.source_review.no_text_changes",
+            "workspace.source_review.rename_destination",
+            "workspace.source_review.delete_file",
             "workspace.source_review.dismiss",
             "workspace.source_review.source_diagnostics",
             "workspace.source_review.applied_diagnostics",

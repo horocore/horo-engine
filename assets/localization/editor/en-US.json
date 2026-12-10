@@ -1266,6 +1266,8 @@
     "workspace.source_review.previous": { "text": "Previous change" },
     "workspace.source_review.conflict": { "text": "The source changed. Request a new proposal to review it." },
     "workspace.source_review.no_text_changes": { "text": "This proposal does not change the source text." },
+    "workspace.source_review.rename_destination": { "text": "Proposed rename destination" },
+    "workspace.source_review.delete_file": { "text": "This file is proposed for deletion." },
     "workspace.source_review.dismiss": { "text": "Dismiss review" },
     "workspace.source_review.source_diagnostics": { "text": "Current source diagnostics" },
     "workspace.source_review.applied_diagnostics": { "text": "Applied source diagnostics" },

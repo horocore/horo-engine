@@ -192,11 +192,14 @@ namespace Horo::Editor {
         overlay.source_ = preview->before;
         overlay.proposal_ = plan.proposal;
         if (std::holds_alternative<Proposals::DeleteFile>(operation)) {
+            overlay.structure_ = SourceReviewFileDeletion{};
             const auto begin = overlay.source_.Metadata().utf8Bom ? 3U : 0U;
-            auto removed = Change(overlay.source_, begin, overlay.source_.Text().substr(begin), {});
-            removed.kind = SourceReviewKind::Removed;
-            overlay.changes_.push_back(std::move(removed));
+            const auto text = overlay.source_.Text().substr(begin);
+            if (!text.empty())
+                overlay.changes_.push_back(Change(overlay.source_, begin, text, {}));
         } else {
+            if (const auto *rename = std::get_if<Proposals::RenameFile>(&operation))
+                overlay.structure_ = rename->destination;
             overlay.changes_.reserve(hunks.size());
             for (std::size_t index = 0; index < hunks.size(); ++index) {
                 const auto remainingHunks = hunks.size() - index - 1;

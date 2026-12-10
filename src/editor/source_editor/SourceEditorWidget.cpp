@@ -83,6 +83,7 @@ namespace Horo::Editor {
         std::set<std::shared_ptr<Zep::RangeMarker>> reviewMarkers;
         std::vector<ReviewLocation> reviewLocations;
         const Zep::RangeMarker *reviewReadout{};
+        SourceReviewStructuralChange reviewStructure;
         bool pending{};
         bool pointerCaptured{};
         Zep::GlyphIterator pointerAnchor;
@@ -101,6 +102,7 @@ namespace Horo::Editor {
         /** @brief Removes native markers before the editor can replace or mutate the mirror. */
         void RemoveReviewMarkers() {
             reviewReadout = nullptr;
+            reviewStructure = std::monostate{};
             reviewLocations.clear();
             if (!reviewMarkers.empty())
                 buffer->ClearRangeMarkers(reviewMarkers);
@@ -707,6 +709,7 @@ namespace Horo::Editor {
         if (!state.buffer || state.pending || !state.source.IsCurrent() || !state.source.SharesStateWith(overlay.Source()))
             return false;
         ClearReview();
+        state.reviewStructure = overlay.Structure();
         state.reviewLocations.reserve(overlay.Changes().size());
         const auto bom = state.source.Metadata().utf8Bom ? 3U : 0U;
         ReviewOffset starts{state.source.Text(), bom};
@@ -750,6 +753,12 @@ namespace Horo::Editor {
         if (state.reviewStatus == SourceReviewStatus::Ready && (state.pending || !state.source.IsCurrent()))
             return SourceReviewStatus::Conflicted;
         return state.reviewStatus;
+    }
+
+    /** @copydoc SourceEditorWidget::ReviewStructure */
+    const SourceReviewStructuralChange *SourceEditorWidget::ReviewStructure() const noexcept {
+        const auto &structure = storage_->reviewStructure;
+        return !std::holds_alternative<std::monostate>(structure) && ReviewStatus() == SourceReviewStatus::Ready ? &structure : nullptr;
     }
 
     /** @copydoc SourceEditorWidget::HasReviewLocations */

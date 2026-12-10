@@ -724,6 +724,92 @@ TEST_CASE("Keyboard Source review navigation exposes only the current hunk's lit
     }
 }
 
+TEST_CASE("Inline Source structural reviews identify the pending file operation and retire its summary",
+          "[editor][source][review][structural]") {
+    const auto *language = GENERATE("en-US", "tr-TR");
+    const bool rename = GENERATE(false, true);
+    CAPTURE(language, rename);
+    const bool turkish = std::string_view{language} == "tr-TR";
+    const float width = turkish ? 185.0F : 420.0F;
+    const auto *renameLabel = turkish ? "Önerilen yeni dosya yolu" : "Proposed rename destination";
+    const auto *deleteLabel = turkish ? "Dosyanın silinmesi öneriliyor." : "This file is proposed for deletion.";
+    constexpr std::string_view destinationPath = "src/ölçüm##%.cpp";
+    const std::string_view original = rename ? "return 1\n" : "";
+    WidgetFixture fixture;
+    const auto source = fixture.Open("code.cpp", original);
+    const auto instance = source.Identity().instance;
+    const auto path = source.Identity().key.source;
+    const auto destination = SourceDocumentId::Parse(destinationPath);
+    REQUIRE(destination.HasValue());
+    const auto policy = ProjectPolicy::Capture("workspace", 1, {{path, false}, {destination.Value(), false}});
+    REQUIRE(policy.HasValue());
+    const auto base = FileBase::Capture(source);
+    REQUIRE(base.HasValue());
+    FileOperation operation =
+        rename ? FileOperation{RenameFile{base.Value(), destination.Value(), {}}} : FileOperation{DeleteFile{base.Value()}};
+    const auto proposal = ChangeSet::Capture(policy.Value(), {"review", 1, {"provider", "model", "request"}, {std::move(operation)}});
+    REQUIRE(proposal.HasValue());
+    const std::array observed{SourcePathObservation{path, source}, SourcePathObservation{destination.Value(), SourcePathState::Absent}};
+    const auto plan = PlanWorkspaceEdits(proposal.Value(), policy.Value(), observed);
+    REQUIRE(plan.HasValue());
+    auto overlay = SourceReviewOverlay::Capture(proposal.Value(), plan.Value(), 0);
+    REQUIRE(overlay.HasValue());
+    SourceEditorSession session;
+    auto *view = session.Acquire(instance);
+    REQUIRE(view);
+    REQUIRE(session.StageReview(std::make_shared<const SourceReviewOverlay>(std::move(overlay).Value())));
+    view->Publish(source);
+    REQUIRE(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+
+    EngineDataBus engineEvents;
+    EditorDataBus editorEvents;
+    LocalizationService locale{LocaleTag{language}};
+    const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (std::string{language} + ".json");
+    REQUIRE(locale.LoadCatalogFile(catalog));
+    REQUIRE(locale.Prepare(LocaleTag{language}));
+    REQUIRE(locale.ActivatePrepared());
+    const ThemeContext theme{fixture.gui.Fonts()};
+    const EditorSettingsSnapshot settings;
+    const EditorGuiContext context{engineEvents, editorEvents, locale, theme, settings};
+    const auto draw = [&] {
+        fixture.gui.BeginFrame();
+        ImGui::SetNextWindowSize({width, 500});
+        ImGui::Begin("Inline structural review", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        ImGui::LogToBuffer();
+        CHECK_FALSE(view->tools.Draw(view->widget, source, {}, {}, context));
+        const std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+        ImGui::LogFinish();
+        const auto available = ImGui::GetContentRegionAvail();
+        CHECK_FALSE(view->widget.Draw({available.x, available.y, 1.0F, view->tools.TakeFocusRequest(), true}));
+        ImGui::End();
+        fixture.gui.EndFrame();
+        return log;
+    };
+    const auto structural = draw();
+    CHECK((structural.find(renameLabel) != std::string::npos) == rename);
+    CHECK((structural.find(destinationPath) != std::string::npos) == rename);
+    CHECK((structural.find(deleteLabel) != std::string::npos) == !rename);
+    if (!rename) {
+        CHECK_FALSE(view->widget.HasReviewLocations());
+        CHECK(structural.find(locale.Get("editor", "workspace.source_review.previous")) == std::string::npos);
+        CHECK(structural.find(locale.Get("editor", "workspace.source_review.next")) == std::string::npos);
+    }
+
+    const auto replacement = std::make_shared<const SourceReviewOverlay>(Overlay(source, {{0, "", "-- added\n"}}));
+    REQUIRE(session.StageReview(replacement));
+    view->Publish(source);
+    REQUIRE(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+    const auto textOnly = draw();
+    CHECK(textOnly.find(renameLabel) == std::string::npos);
+    CHECK(textOnly.find(destinationPath) == std::string::npos);
+    CHECK(textOnly.find(deleteLabel) == std::string::npos);
+    const auto &documents = fixture.documents.Documents();
+    CHECK(documents.Snapshot(instance).Value().SharesStateWith(source));
+    CHECK(documents.History(instance).Value().undoEntries == 0);
+    std::ifstream disk{fixture.directory.Path() / "code.cpp", std::ios::binary};
+    CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == original);
+}
+
 TEST_CASE("Source review retains language diagnostics only for its current source revision", "[editor][source][review]") {
     using enum Language::LanguageSeverity;
     WidgetFixture fixture;

@@ -4,6 +4,7 @@
  * @brief GUI-private, replaceable source interaction boundary. All offsets are exact document UTF-8 bytes.
  */
 #include "Horo/Editor/SourceEditingCommand.h"
+#include "SourceReviewOverlay.h"
 
 #include <memory>
 #include <optional>
@@ -23,7 +24,6 @@ namespace Horo::Editor {
     struct CodeEditorSettings;
     class SourceDocumentSnapshot;
     struct SourceEditingPublication;
-    class SourceReviewOverlay;
     struct SourceSyntax;
 
     /** @brief Display status of the selected revision-bound source review. */
@@ -147,6 +147,8 @@ namespace Horo::Editor {
         void ShowReviewConflict();
         /** @brief Reads the active review state against the current document publication. */
         [[nodiscard]] SourceReviewStatus ReviewStatus() const noexcept;
+        /** @brief Borrows the file operation for the exact current review. @return Null for stale or text-only reviews. */
+        [[nodiscard]] const SourceReviewStructuralChange *ReviewStructure() const noexcept;
 
         /** @brief Identifies the selected review presentation for controls that can receive queued input. */
         [[nodiscard]] std::uint64_t ReviewPresentationRevision() const noexcept {

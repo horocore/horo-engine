@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace Horo::Editor {
@@ -30,6 +31,12 @@ namespace Horo::Editor {
         SourceReviewKind kind{};
         std::string description;
     };
+
+    /** @brief Marks a pending file deletion independently of any text range. */
+    struct SourceReviewFileDeletion final {};
+
+    /** @brief An optional file operation to display beside the current source text. The path is the reviewed rename destination. */
+    using SourceReviewStructuralChange = std::variant<std::monostate, SourceDocumentId, SourceReviewFileDeletion>;
 
     /** @brief Detached visual review of one operation, bound to an immutable source lease and proposal digest. */
     class SourceReviewOverlay final {
@@ -57,9 +64,15 @@ namespace Horo::Editor {
             return changes_;
         }
 
+        /** @brief Returns the detached Rename or Delete presentation, when applicable. */
+        const SourceReviewStructuralChange &Structure() const noexcept {
+            return structure_;
+        }
+
     private:
         SourceDocumentSnapshot source_;
         Sha256Digest proposal_;
         std::vector<SourceReviewChange> changes_;
+        SourceReviewStructuralChange structure_;
     };
 }  // namespace Horo::Editor

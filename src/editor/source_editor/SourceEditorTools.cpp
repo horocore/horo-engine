@@ -177,6 +177,17 @@ namespace Horo::Editor {
         const auto status = widget.ReviewStatus();
         if (status == SourceReviewStatus::None)
             return;
+        const auto *structure = widget.ReviewStructure();
+        const bool deletesFile = structure && std::holds_alternative<SourceReviewFileDeletion>(*structure);
+        if (structure) {
+            const auto width = ImGui::GetContentRegionAvail().x;
+            if (const auto *destination = std::get_if<SourceDocumentId>(structure)) {
+                Ui::WrappedText(width, Text(context, "workspace.source_review.rename_destination"), Theme::Text(), context.theme.fonts);
+                Ui::WrappedText(width, destination->Value(), Theme::Muted(), context.theme.fonts);
+            } else {
+                Ui::WrappedText(width, Text(context, "workspace.source_review.delete_file"), Theme::ConsoleWarning(), context.theme.fonts);
+            }
+        }
         const auto revision = widget.ReviewPresentationRevision();
         ImGui::PushID(static_cast<int>(revision >> 32U));
         ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
@@ -193,7 +204,7 @@ namespace Horo::Editor {
             };
             step("workspace.source_review.previous", false);
             step("workspace.source_review.next", true);
-        } else {
+        } else if (!deletesFile) {
             const bool conflict = status == SourceReviewStatus::Conflicted;
             const auto *key = conflict ? "workspace.source_review.conflict" : "workspace.source_review.no_text_changes";
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, key), conflict ? Theme::ConsoleWarning() : Theme::Muted(),
