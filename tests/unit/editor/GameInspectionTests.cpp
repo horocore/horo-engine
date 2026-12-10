@@ -260,6 +260,51 @@ namespace Horo::Editor::Tests {
         CHECK(afterReplacement.action->breakpoint->planDigest == replacement->Header().planDigest);
     }
 
+    TEST_CASE("Game AI policy shows the admitted scheduler limits on a narrow panel", "[unit][editor][game][ai]") {
+        const auto *locale = GENERATE("en-US", "tr-TR");
+        CAPTURE(locale);
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, locale);
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        const AI::AgentHandle agent{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
+        auto current = Snapshot(agent, 7);
+        current.policy = EditorPlayAiPolicy{.scheduler = {.maximumAgents = 271,
+                                                          .evaluationsPerTick = 38,
+                                                          .workUnitsPerTick = 702,
+                                                          .commandsPerTick = 83,
+                                                          .workerSubmissionsPerTick = 17,
+                                                          .pendingWorkers = 42,
+                                                          .starvationTicks = 23}};
+        const auto history = std::array{std::move(current)};
+
+        GameAgentInspection inspection;
+        const auto draw = [&] {
+            return DrawInspectionText(gui, "AI policy inspection test", {225, 710}, inspection, history, context);
+        };
+        static_cast<void>(draw());
+        auto *window = ImGui::FindWindowByName("AI policy inspection test");
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        const auto collapsed = draw();
+        CHECK(collapsed.find("271") == std::string::npos);
+
+        auto *child = FindInspectionChild(window);
+        REQUIRE(child);
+        const auto &title = kGameTextScope.Text(localization, "ai_policy_title");
+        ImGui::FocusWindow(child);
+        ImGui::ActivateItemByID(child->GetID(std::format("{}###PlayAiPolicy", title).c_str()));
+        const auto text = draw();
+        REQUIRE(text.find("702") != std::string::npos);
+        const std::array english{"Agent capacity 271", "Commands per tick 83", "Worker submissions per tick 17",
+                                 "Pending worker capacity 42", "Starvation threshold (ticks) 23"};
+        const std::array turkish{"Ajan kapasitesi 271", "Adım başına komut 83", "Adım başına işçi görevi 17",
+                                 "Bekleyen işçi görevi kapasitesi 42", "Çalışma bekleme eşiği (adım) 23"};
+        for (const auto *row : std::string_view{locale} == "en-US" ? english : turkish)
+            CHECK(text.find(row) != std::string::npos);
+        CHECK(child->ScrollMax.x == 0.0F);
+    }
+
     TEST_CASE("Game inspection distinguishes current and remembered Perception at the same age", "[unit][editor][game][ai]") {
         HeadlessEditorGuiFixture gui;
         LocalizationService localization{LocaleTag{"en-US"}};

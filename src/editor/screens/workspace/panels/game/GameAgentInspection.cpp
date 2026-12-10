@@ -249,6 +249,11 @@ namespace Horo::Editor {
             const auto mode = scheduler.mode == AI::AiSchedulingMode::BestEffort ? "ai_policy_best_effort" : "ai_policy_deterministic";
             line(std::format("{} · {} {} · {} {}", text(mode), text("ai_policy_evaluations"), scheduler.evaluationsPerTick,
                              text("ai_policy_decision_work"), scheduler.workUnitsPerTick));
+            line(std::format("{} {}", text("ai_policy_agent_capacity"), scheduler.maximumAgents));
+            line(std::format("{} {}", text("ai_policy_commands"), scheduler.commandsPerTick));
+            line(std::format("{} {}", text("ai_policy_worker_submissions"), scheduler.workerSubmissionsPerTick));
+            line(std::format("{} {}", text("ai_policy_pending_workers"), scheduler.pendingWorkers));
+            line(std::format("{} {}", text("ai_policy_starvation_ticks"), scheduler.starvationTicks));
             if (const auto &profile = scheduler.simulationProfile)
                 line(std::format("{} {}/{}/{} · {} {}/{}", text("ai_policy_distance_bands"), profile->fullDistanceMillimeters,
                                  profile->reducedDistanceMillimeters, profile->suspensionDistanceMillimeters, text("ai_policy_cadence"),

@@ -930,6 +930,9 @@ namespace {
                                           "workspace.game.ai_debug_resume",
                                           "workspace.game.ai_debug_set_breakpoint",
                                           "workspace.game.ai_debug_clear_breakpoint"};
+        constexpr std::array policyKeys{"workspace.game.ai_policy_agent_capacity", "workspace.game.ai_policy_commands",
+                                        "workspace.game.ai_policy_worker_submissions", "workspace.game.ai_policy_pending_workers",
+                                        "workspace.game.ai_policy_starvation_ticks"};
         for (const auto locale : {"en-US", "tr-TR"}) {
             Horo::Editor::LocalizationService service{Horo::Editor::LocaleTag{locale}};
             Horo::Editor::LocalizationError error;
@@ -937,6 +940,7 @@ namespace {
             REQUIRE(service.Prepare(Horo::Editor::LocaleTag{locale}, &error));
             REQUIRE(service.ActivatePrepared(&error));
             RequireCatalogKeys(service, providerKeys);
+            RequireCatalogKeys(service, policyKeys);
         }
     }
 
