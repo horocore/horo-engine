@@ -291,6 +291,32 @@ namespace {
         }
     }
 
+    TEST_CASE("Simulator scenario replacement retires held interactive actions before explicit replay",
+              "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        const auto artifact = host.Artifact();
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        REQUIRE(host.runtime->Tracking()->Actions().front().active);
+        const auto previous = host.runtime->Snapshot().session.session;
+
+        REQUIRE(host.runtime->LoadScenario(artifact).HasValue());
+        REQUIRE(host.runtime->Snapshot().session.session != previous);
+        REQUIRE(host.runtime->Tracking() == nullptr);
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        CHECK(host.runtime->Tracking()->Actions().empty());
+
+        REQUIRE(host.runtime->Replay().HasValue());
+        REQUIRE(host.runtime->Tick(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        CHECK(host.runtime->Tracking()->Actions().front().active);
+        CHECK(host.runtime->Tracking()->Actions().front().x == 0.5F);
+    }
+
     TEST_CASE("Simulator rejects forged binding ordinals before replacing a published session", "[xr][simulator][bindings]") {
         BoundHost host;
         REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());

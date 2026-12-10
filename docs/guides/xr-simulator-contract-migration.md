@@ -170,7 +170,9 @@ when a later durability operation reports an error. No arbitrary user-path
 write, native tracking snapshot, or consent boolean is introduced into the model.
 
 
-Cold scenario import preserves paused simulator admission. Before another cold
+Cold scenario import preserves paused simulator admission. The replacement
+session starts with no held interactive actions. Explicit Replay consumes the
+actions stored in the imported scenario. Before another cold
 activation (including Replay), the existing Input source must retire through an
 actual canonical Input cutoff. Immediate repeated activation rejects with the
 original typed `input.collection.stale` cause and preserves the loaded owner;

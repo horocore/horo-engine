@@ -210,6 +210,9 @@ namespace Horo::XR {
         impl_->pendingEvent.reset();
         impl_->controls.event.reset();
         impl_->controls.failure = XRFakeFailure::None;
+        // Held actions belonged to the retired session, even when the new binding descriptors are equivalent.
+        impl_->controls.actions = {};
+        impl_->controls.actionCount = 0;
         impl_->replay = false;
         return Result<void>::Success();
     }
