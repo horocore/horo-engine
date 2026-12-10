@@ -57,7 +57,7 @@ namespace {
 
     struct LocalAgentFixture final {
         Editor::Tests::EditorGuiContextFixture gui;
-        Editor::Tests::ScopedJobSystem jobs;
+        JobSystem jobs;
         NativeDurableFileSystem files;
         WorkspacePanelRegistry panels;
         Input::InputContextToken workspace{
@@ -72,9 +72,10 @@ namespace {
         explicit LocalAgentFixture(const std::string locale, const std::function<void(PanelContext &)> &configure = {},
                                    std::shared_ptr<EditorCloudModelProfileStore> profiles = {}, EditorModelProviderOptions options = {},
                                    const bool enabled = true, EditorLocalAgentXrPointingPort pointing = {},
-                                   EditorImmersiveEditPlanningPort editPlanning = {})
-            : agent(enabled ? MakeEditorLocalAgentPanel(jobs.Get(), files, std::move(profiles), nullptr, nullptr, options,
-                                                        std::move(pointing), std::move(editPlanning))
+                                   EditorImmersiveEditPlanningPort editPlanning = {}, const std::size_t ioWorkerCount = 0)
+            : jobs(JobSystemConfig{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = ioWorkerCount}),
+              agent(enabled ? MakeEditorLocalAgentPanel(jobs, files, std::move(profiles), nullptr, nullptr, options, std::move(pointing),
+                                                        std::move(editPlanning))
                             : EditorLocalAgentPanelHost{}) {
             ImGui::GetIO().IniFilename = nullptr;
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -264,6 +265,152 @@ namespace {
         CHECK(messages.front().text == "A recoverable prompt");
         CHECK(messages.back().state == AgentHistoryMessageState::Cancelled);
         CHECK(messages.back().text.empty());
+    }
+
+    std::string_view FindLoggedButton(std::string_view log, std::string_view label);
+
+    TEST_CASE("Saved conversations can page older recovered messages within their current project", "[editor][agent][gui][history]") {
+        using namespace Agent;
+        Horo::Tests::OwnedTestDirectory firstProject{"history-page-first"};
+        Horo::Tests::OwnedTestDirectory secondProject{"history-page-second"};
+        const auto firstRoot = std::filesystem::canonical(firstProject.Path());
+        const auto secondRoot = std::filesystem::canonical(secondProject.Path());
+        NativeDurableFileSystem files;
+        AgentConversationId firstConversation;
+        {
+            auto store = AgentConversationStore::Open(files, firstRoot, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            const auto created = store.Create("First conversation", 1);
+            REQUIRE(created.HasValue());
+            firstConversation = created.Value();
+            const auto begun = store.BeginTurn(firstConversation, "Original approved prompt", {}, 2);
+            REQUIRE(begun.HasValue());
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::Document, 41, 12}};
+            REQUIRE(store
+                        .Checkpoint(firstConversation, begun.Value(), AgentHistoryMessageState::Streaming, "Original approved draft",
+                                    references, {15, 2}, 3)
+                        .HasValue());
+        }
+        const auto recordTurns = [](AgentConversationStore &store, const AgentConversationId conversation, const std::string_view label) {
+            for (std::size_t turn = 1; turn <= 5; ++turn) {
+                const auto prompt = std::string{label} + " prompt " + std::to_string(turn);
+                const auto answer = std::string{label} + " answer " + std::to_string(turn);
+                REQUIRE(
+                    store.RecordCompleted({.conversation = conversation, .userText = prompt, .now = turn + 3}, {answer, {}}).HasValue());
+            }
+        };
+        {
+            auto store = AgentConversationStore::Open(files, firstRoot, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Recovered);
+            recordTurns(store, firstConversation, "First follow-up");
+        }
+        {
+            auto store = AgentConversationStore::Open(files, secondRoot, "replacement-history", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            const auto created = store.Create("Replacement conversation", 1);
+            REQUIRE(created.HasValue());
+            REQUIRE(created.Value() == firstConversation);
+            recordTurns(store, created.Value(), "Replacement");
+        }
+        {
+            const auto persisted = AgentConversationStore::Open(files, firstRoot, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(persisted.Availability() == AgentHistoryAvailability::Ready);
+            REQUIRE(persisted.Conversations().size() == 1);
+            REQUIRE(persisted.Conversations().front().messages.size() == 12);
+        }
+
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.projectFileRoot = &firstRoot;
+        }, {}, {}, true, {}, {}, 1};
+        const auto openSaved = [&] {
+            std::string rendered;
+            const bool available = Await([&] {
+                rendered = fixture.DrawnText();
+                return rendered.find("Saved conversations") != std::string::npos;
+            });
+            if (!available)
+                UNSCOPED_INFO(rendered);
+            REQUIRE(available);
+            fixture.Activate("Saved conversations##history_manage");
+            return fixture.DrawnText();
+        };
+        const auto press = [&](const ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            fixture.Draw(420);
+            ImGui::GetIO().AddKeyEvent(key, false);
+            fixture.Draw(420);
+            fixture.Draw(420);
+        };
+        const auto activatePageAction = [&] {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            const auto preceding = chat->GetID("Delete conversation##history_delete");
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetFocusID(preceding, chat);
+            ImGui::SetNavCursorVisible(true);
+            fixture.Draw(420);
+            const auto *context = ImGui::GetCurrentContext();
+            REQUIRE(context->NavWindow == chat);
+            REQUIRE(context->NavId == preceding);
+            REQUIRE(context->NavIdIsAlive);
+            REQUIRE(context->NavFocusScopeId == chat->NavRootFocusScopeId);
+            press(ImGuiKey_Tab);
+            REQUIRE(context->NavWindow == chat);
+            REQUIRE(context->NavId != preceding);
+            REQUIRE(context->NavIdIsAlive);
+            const auto focused = ImGui::WindowRectRelToAbs(chat, chat->NavRectRel[ImGuiNavLayer_Main]);
+            CHECK(focused.GetHeight() > 0.0F);
+            CHECK(focused.Min.y >= chat->InnerClipRect.Min.y - 1.0F);
+            CHECK(focused.Max.y <= chat->InnerClipRect.Max.y + 1.0F);
+            const auto action = context->NavId;
+            press(ImGuiKey_Enter);
+            return action;
+        };
+
+        const auto newest = openSaved();
+        CHECK(newest.find("First follow-up prompt 2") != std::string::npos);
+        CHECK(newest.find("First follow-up answer 5") != std::string::npos);
+        CHECK(newest.find("First follow-up answer 1") == std::string::npos);
+        CHECK(newest.find("Incomplete response") == std::string::npos);
+        CHECK(newest.find("Messages 5–12 of 12") != std::string::npos);
+        REQUIRE_FALSE(FindLoggedButton(newest, "Older messages").empty());
+        const auto retiredOlderAction = activatePageAction();
+        const auto older = fixture.DrawnText();
+        CHECK(older.find("Messages 1–4 of 12") != std::string::npos);
+        CHECK(older.find("Original approved prompt") != std::string::npos);
+        CHECK(older.find("Original approved draft") != std::string::npos);
+        CHECK(older.find("Incomplete response") != std::string::npos);
+        CHECK(older.find("Source document reference #41 (revision 12)") != std::string::npos);
+        CHECK(older.find("Input tokens 15") != std::string::npos);
+        CHECK(older.find("First follow-up prompt 2") == std::string::npos);
+        activatePageAction();
+        CHECK(fixture.DrawnText().find("Messages 5–12 of 12") != std::string::npos);
+        activatePageAction();
+        CHECK(fixture.DrawnText().find("Original approved draft") != std::string::npos);
+
+        fixture.panels.DetachAll();
+        PanelContext replacement{.dataBus = fixture.gui.editorEvents,
+                                 .inputRouter = &fixture.gui.input,
+                                 .workspaceInputContext = &fixture.workspace,
+                                 .projectIdentity = "replacement-history",
+                                 .projectFileRoot = &secondRoot};
+        fixture.panels.AttachAll(replacement);
+        const auto replaced = openSaved();
+        CHECK(replaced.find("Messages 3–10 of 10") != std::string::npos);
+        CHECK(replaced.find("Original approved draft") == std::string::npos);
+        CHECK(replaced.find("Source document reference #41") == std::string::npos);
+        ImGui::FocusWindow(fixture.ChatWindow());
+        ImGui::ActivateItemByID(retiredOlderAction);
+        const auto stillNewest = fixture.DrawnText();
+        CHECK(stillNewest.find("Replacement prompt 1") == std::string::npos);
+        CHECK(stillNewest.find("Replacement answer 5") != std::string::npos);
+        activatePageAction();
+        const auto replacementOlder = fixture.DrawnText();
+        CHECK(replacementOlder.find("Messages 1–2 of 10") != std::string::npos);
+        CHECK(replacementOlder.find("Replacement prompt 1") != std::string::npos);
+        CHECK(replacementOlder.find("Source document reference #41") == std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
     }
 
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {

@@ -98,6 +98,9 @@ namespace Horo::Editor {
         /** @brief Displays present, bounded counts beside the text whose save the user approves. */
         void DrawTokenUsage(const ILocalizationService &locale, Agent::AgentHistoryUsage usage) const;
         [[nodiscard]] bool DrawManager(const EditorGuiContext &context, const Agent::AgentHistorySessionView &view);
+        /** @brief Draws at most eight sanitized messages for the exact selected project and conversation. */
+        void DrawMessagePage(const ILocalizationService &locale, Agent::AgentHistoryProjectRevision project,
+                             const Agent::AgentConversation &conversation);
         [[nodiscard]] bool DrawActions(const EditorGuiContext &context, const Agent::AgentHistorySessionView &view,
                                        const Agent::AgentConversation &conversation);
         void DrawDeletion(const ILocalizationService &locale, const Agent::AgentHistorySessionView &view);
@@ -112,8 +115,10 @@ namespace Horo::Editor {
         std::optional<Pending> pending_;
         std::optional<Deletion> deletion_;
         Agent::AgentConversationId selected_;
+        std::size_t messagePageFromNewest_{};
         std::string title_;
         std::string buttonLabel_; /**< Scratch for localized history controls. */
+        std::string messageRangeLabel_; /**< Scratch for the localized range of the displayed messages. */
         std::optional<std::string> export_;
         const char *status_{};
         bool managing_{};

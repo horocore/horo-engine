@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
+#include <iterator>
 #include <utility>
 
 namespace Horo::Editor {
@@ -89,6 +91,7 @@ namespace Horo::Editor {
         pending_.reset();
         deletion_.reset();
         selected_ = {};
+        messagePageFromNewest_ = 0;
         title_.clear();
         export_.reset();
         status_ = nullptr;
@@ -384,6 +387,7 @@ namespace Horo::Editor {
 
     void EditorLocalAgentHistory::Select(const AgentConversation &conversation) {
         selected_ = conversation.id;
+        messagePageFromNewest_ = 0;
         title_ = conversation.title;
         export_.reset();
     }
@@ -411,10 +415,45 @@ namespace Horo::Editor {
         ImGui::EndDisabled();
         const auto &conversation = conversations[static_cast<std::size_t>(index)];
         const bool textActive = DrawActions(context, view, conversation);
+        DrawMessagePage(locale, view.project, conversation);
+        return textActive;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::DrawMessagePage */
+    void EditorLocalAgentHistory::DrawMessagePage(const ILocalizationService &locale, const AgentHistoryProjectRevision project,
+                                                  const AgentConversation &conversation) {
+        constexpr std::size_t MessagesPerPage = 8;
         const auto messages = std::span{conversation.messages};
-        if (messages.size() > 8)
-            ImGui::TextUnformatted(LocalizedText(locale, "history_recent_messages").c_str());
-        for (const auto &message : messages.last(std::min(messages.size(), std::size_t{8}))) {
+        const auto total = messages.size();
+        const auto oldestPage = total == 0 ? 0 : (total - 1) / MessagesPerPage;
+        messagePageFromNewest_ = std::min(messagePageFromNewest_, oldestPage);
+        if (oldestPage != 0) {
+            // Conversation IDs are only unique within one project. Scope queued keyboard input to both owners.
+            ImGui::PushID(static_cast<int>(project.value >> 32U));
+            ImGui::PushID(static_cast<int>(project.value & 0xffffffffU));
+            ImGui::PushID(static_cast<int>(conversation.id.value >> 32U));
+            ImGui::PushID(static_cast<int>(conversation.id.value & 0xffffffffU));
+            const bool older = Button(locale, "history_messages_older", messagePageFromNewest_ < oldestPage);
+            const bool newer = Button(locale, "history_messages_newer", messagePageFromNewest_ != 0);
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            if (older)
+                ++messagePageFromNewest_;
+            else if (newer)
+                --messagePageFromNewest_;
+        }
+        const auto end = total - messagePageFromNewest_ * MessagesPerPage;
+        const auto begin = end - std::min(end, MessagesPerPage);
+        if (oldestPage != 0) {
+            const auto first = begin + 1;
+            messageRangeLabel_.clear();
+            std::vformat_to(std::back_inserter(messageRangeLabel_), LocalizedText(locale, "history_messages_range"),
+                            std::make_format_args(first, end, total));
+            DrawText(messageRangeLabel_);
+        }
+        for (const auto &message : messages.subspan(begin, end - begin)) {
             if (const auto key = ResponseStateKey(message.state))
                 ImGui::TextUnformatted(LocalizedText(locale, key).c_str());
             DrawText(message.text);
@@ -422,7 +461,6 @@ namespace Horo::Editor {
             for (const auto reference : message.references)
                 DrawReference(locale, reference);
         }
-        return textActive;
     }
 
     bool EditorLocalAgentHistory::DrawActions(const EditorGuiContext &context, const AgentHistorySessionView &view,
