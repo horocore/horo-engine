@@ -7,9 +7,34 @@
 #include <array>
 #include <imgui.h>
 #include <numbers>
+#include <utility>
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Finds the insertion point for one source in canonical role and pose order. */
+        auto FindSource(XR::XRSimulatorStep &controls, const XR::XRTrackedDeviceRole role, const XR::XRTrackedPoseKind kind) {
+            const auto begin = controls.sources.begin();
+            return std::ranges::lower_bound(begin, begin + controls.sourceCount, std::pair{role, kind}, {},
+                                            [](const XR::XRSimulatorSource &source) {
+                return std::pair{source.role, source.kind};
+            });
+        }
+
+        /** @brief Inserts one synthetic pose without dropping another role or overwriting another pose. */
+        XR::XRSimulatorSource *FindOrInsertSource(XR::XRSimulatorStep &controls, const XR::XRTrackedDeviceRole role,
+                                                  const XR::XRTrackedPoseKind kind) {
+            const auto end = controls.sources.begin() + controls.sourceCount;
+            const auto position = FindSource(controls, role, kind);
+            if (position != end && position->role == role && position->kind == kind)
+                return &*position;
+            if (controls.sourceCount == controls.sources.size())
+                return nullptr;
+            std::move_backward(position, end, end + 1);
+            ++controls.sourceCount;
+            *position = {role, kind, XR::XRTrackedDeviceState::Tracked, {}};
+            return &*position;
+        }
+
         /** @brief Carries a head pose delta to every synthetic view without changing eye offsets. */
         void MoveView(XR::XRSimulatorStep &controls, const XR::XRSimulatorSource &source, const Math::Vec3 before,
                       const Math::Quaternion prior) {
@@ -21,14 +46,15 @@ namespace Horo::Editor {
         }
 
         /** @brief Seeds synthetic palms and the bounded joint table for both hands. */
-        void EnableHands(XR::XRSimulatorStep &controls) {
-            controls.sourceCount = 5;
+        bool EnableHands(XR::XRSimulatorStep &controls) {
             controls.jointCount = XR::XRHandTrackingHardLimits::MaximumJoints;
             for (std::size_t hand = 0; hand < 2; ++hand) {
                 const Math::Vec3 palm{hand == 0 ? -0.25F : 0.25F, 1.2F, 2.6F};
                 const auto role = hand == 0 ? XR::XRTrackedDeviceRole::LeftHand : XR::XRTrackedDeviceRole::RightHand;
-                controls.sources[3 + hand] = {role, XR::XRTrackedPoseKind::Palm, XR::XRTrackedDeviceState::Tracked, {}};
-                controls.sources[3 + hand].pose.position = palm;
+                auto *source = FindOrInsertSource(controls, role, XR::XRTrackedPoseKind::Palm);
+                if (!source)
+                    return false;
+                *source = {role, XR::XRTrackedPoseKind::Palm, XR::XRTrackedDeviceState::Tracked, {.position = palm}};
                 for (std::size_t joint = 0; joint < XR::XRHandTrackingHardLimits::JointsPerHand; ++joint) {
                     auto &value = controls.joints[hand * XR::XRHandTrackingHardLimits::JointsPerHand + joint];
                     value = {static_cast<XR::XRHandedness>(hand), static_cast<XR::XRHandJoint>(joint), {}, 0.008F};
@@ -36,6 +62,7 @@ namespace Horo::Editor {
                         palm + Math::Vec3{static_cast<float>(joint / 5) * 0.015F, static_cast<float>(joint % 5) * 0.015F, 0};
                 }
             }
+            return true;
         }
     }  // namespace
 
@@ -48,7 +75,10 @@ namespace Horo::Editor {
         auto euler = prior.ToEulerRadians();
         ImGui::PushID(static_cast<int>(index));
         constexpr std::array roles{"head", "left_controller", "right_controller", "source", "left_hand", "right_hand"};
-        if (const auto role = static_cast<std::size_t>(source.role); role < roles.size())
+        if (source.kind == XR::XRTrackedPoseKind::Aim) {
+            const auto *key = source.role == XR::XRTrackedDeviceRole::LeftController ? "left_controller_aim" : "right_controller_aim";
+            ImGui::TextWrapped("%s", scope.Text(localization, key).c_str());
+        } else if (const auto role = static_cast<std::size_t>(source.role); role < roles.size())
             ImGui::TextWrapped("%s", scope.Text(localization, roles[role]).c_str());
         bool changed = ImGui::DragFloat3(scope.Text(localization, "position").c_str(), &source.pose.position.x, 0.01F, -100, 100);
         changed |= ImGui::DragFloat3(scope.Text(localization, "rotation").c_str(), &euler.x, 0.01F, -std::numbers::pi_v<float>,
@@ -65,6 +95,27 @@ namespace Horo::Editor {
         return true;
     }
 
+    /** @copydoc CanEnableXRSimulatorAim */
+    bool CanEnableXRSimulatorAim(const XR::XRSimulatorStep &controls) noexcept {
+        constexpr auto role = XR::XRTrackedDeviceRole::LeftController;
+        constexpr auto kind = XR::XRTrackedPoseKind::Aim;
+        return controls.sourceCount < controls.sources.size() &&
+               std::ranges::none_of(std::span{controls.sources}.first(controls.sourceCount), [=](const XR::XRSimulatorSource &source) {
+            return source.role == role && source.kind == kind;
+        });
+    }
+
+    /** @copydoc EnableXRSimulatorAim */
+    bool EnableXRSimulatorAim(XR::XRSimulatorStep &controls) noexcept {
+        if (!CanEnableXRSimulatorAim(controls))
+            return false;
+        auto *source = FindOrInsertSource(controls, XR::XRTrackedDeviceRole::LeftController, XR::XRTrackedPoseKind::Aim);
+        if (!source)
+            return false;
+        source->pose.position = {-0.2F, 1.2F, 2.7F};
+        return true;
+    }
+
     /** @copydoc DrawXRSimulatorMovement */
     bool DrawXRSimulatorMovement(XR::XRSimulatorStep &controls, const GuiLocalizationScope &scope,
                                  const ILocalizationService &localization) {
@@ -74,10 +125,8 @@ namespace Horo::Editor {
     /** @copydoc DrawXRSimulatorHands */
     bool DrawXRSimulatorHands(XR::XRSimulatorStep &controls, int &selectedJoint, const bool enableHands, const GuiLocalizationScope &scope,
                               const ILocalizationService &localization) {
-        if (enableHands) {
-            EnableHands(controls);
-            return true;
-        }
+        if (enableHands)
+            return EnableHands(controls);
         if (controls.jointCount == 0)
             return false;
         const auto maximumJoint = static_cast<int>(controls.jointCount) - 1;

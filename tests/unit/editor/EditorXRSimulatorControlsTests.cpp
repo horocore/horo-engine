@@ -21,10 +21,13 @@ TEST_CASE("XR simulator controls keep passive poses and enable bounded tracked h
     LocalizationService localization{LocaleTag{"en-US"}};
     constexpr GuiLocalizationScope scope{"workspace.xr.simulator"};
     XR::XRSimulatorStep draft;
-    draft.sourceCount = 3;
+    draft.sourceCount = 4;
     draft.viewCount = 2;
     draft.actionCount = 1;
     draft.sources.front().pose.position = {0, 1, 2};
+    draft.sources[1] = {XR::XRTrackedDeviceRole::LeftController, XR::XRTrackedPoseKind::Grip, XR::XRTrackedDeviceState::Tracked, {}};
+    draft.sources[2] = {XR::XRTrackedDeviceRole::LeftController, XR::XRTrackedPoseKind::Aim, XR::XRTrackedDeviceState::Tracked, {}};
+    draft.sources[3] = {XR::XRTrackedDeviceRole::RightController, XR::XRTrackedPoseKind::Grip, XR::XRTrackedDeviceState::Tracked, {}};
     draft.views[1].position = {0.1F, 1, 2};
     draft.actions.front().x = 0.25F;
     int joint = static_cast<int>(XR::XRHandTrackingHardLimits::MaximumJoints);
@@ -43,11 +46,13 @@ TEST_CASE("XR simulator controls keep passive poses and enable bounded tracked h
     CHECK(draft.sources.front().pose.position == Math::Vec3{0, 1, 2});
     CHECK(draft.views[1].position == Math::Vec3{0.1F, 1, 2});
     CHECK(draft.actions.front().x == 0.25F);
-    REQUIRE(draft.sourceCount == 5);
-    CHECK(draft.sources[3].role == XR::XRTrackedDeviceRole::LeftHand);
-    CHECK(draft.sources[4].role == XR::XRTrackedDeviceRole::RightHand);
-    CHECK(draft.sources[3].state == XR::XRTrackedDeviceState::Tracked);
+    REQUIRE(draft.sourceCount == 6);
+    CHECK(draft.sources[2].kind == XR::XRTrackedPoseKind::Aim);
+    CHECK(draft.sources[3].role == XR::XRTrackedDeviceRole::RightController);
+    CHECK(draft.sources[4].role == XR::XRTrackedDeviceRole::LeftHand);
+    CHECK(draft.sources[5].role == XR::XRTrackedDeviceRole::RightHand);
     CHECK(draft.sources[4].state == XR::XRTrackedDeviceState::Tracked);
+    CHECK(draft.sources[5].state == XR::XRTrackedDeviceState::Tracked);
     CHECK(draft.jointCount == XR::XRHandTrackingHardLimits::MaximumJoints);
     CHECK(joint == static_cast<int>(draft.jointCount) - 1);
 }

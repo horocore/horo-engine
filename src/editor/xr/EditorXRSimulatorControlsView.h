@@ -22,6 +22,16 @@ namespace Horo::Editor {
     [[nodiscard]] bool DrawXRSimulatorSource(XR::XRSimulatorStep &controls, std::size_t index, const GuiLocalizationScope &scope,
                                              const ILocalizationService &localization);
 
+    /** @brief Reports whether an independent left controller Aim can be added to this draft.
+     * @param controls Current validated synthetic draft.
+     * @return True when the source is missing and a slot is available. */
+    [[nodiscard]] bool CanEnableXRSimulatorAim(const XR::XRSimulatorStep &controls) noexcept;
+
+    /** @brief Inserts an independent left controller Aim in the current draft.
+     * @param controls Current validated synthetic draft.
+     * @return True when a source was added. */
+    [[nodiscard]] bool EnableXRSimulatorAim(XR::XRSimulatorStep &controls) noexcept;
+
     /** @brief Edits the admitted movement action when the draft includes actions.
      * @param controls Synthetic draft copied from the active model snapshot.
      * @param scope Borrowed localization scope for these controls.

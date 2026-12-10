@@ -739,6 +739,65 @@ namespace {
         CHECK(reads == 1);
     }
 
+    TEST_CASE("Simulator Aim offers a distinct keyboard review with setup guidance", "[editor][agent][gui][play]") {
+        using Pointing = EditorLocalAgentXrPointingPort;
+        CancellationSource selectionLifetime;
+        bool available{};
+        bool current{true};
+        std::size_t inspections{}, reviews{};
+        const Pointing pointing{[&] {
+            return available;
+        }, [&](const CancellationToken lifetime) -> std::optional<std::uint64_t> {
+            CHECK(lifetime == selectionLifetime.Token());
+            ++inspections;
+            return 1;
+        }, [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+            CHECK(id == 1);
+            if (!current)
+                return std::nullopt;
+            return EditorLocalAgentXrPointingEvidence{.worldGeneration = 3, .structuralRevision = 5, .objects = {42}, .count = 1};
+        }, [](std::uint64_t) {
+        }, Pointing::Source::SimulatorAim};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
+                CHECK(purpose == AgentSceneSelectionPurpose::ImmersivePlay);
+                return std::optional{AgentSceneSelectionSnapshot{.lifetime = selectionLifetime.Token()}};
+            };
+            context.reviewAgentSceneReferences = [&](const AgentSceneReferenceRequest &request) {
+                CHECK(request.source == AgentSceneReferenceSource::Pointing);
+                CHECK(request.worldGeneration == 3);
+                CHECK(request.structuralRevision == 5);
+                REQUIRE(request.objects.size() == 1);
+                ++reviews;
+                AgentSceneReferenceReview review;
+                review.candidates[0] = {request.objects[0], AgentSceneReferenceState::Available};
+                review.count = 1;
+                return std::optional{review};
+            };
+            context.agentSceneReferencesCurrent = [](const auto &) {
+                return true;
+            };
+        }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
+
+        const auto initial = fixture.DrawnText();
+        CHECK_FALSE(FindLoggedButton(initial, "Inspect simulated Aim").empty());
+        CHECK(initial.find("Enable left controller Aim in XR Simulator") != std::string::npos);
+        fixture.Activate("###xr_play_simulator_aim_review");
+        CHECK(inspections == 0);
+
+        available = true;
+        fixture.Activate("###xr_play_simulator_aim_review");
+        CHECK(inspections == 1);
+        const auto inspected = fixture.DrawnText();
+        CHECK(inspected.find("Available #42") != std::string::npos);
+        CHECK(inspected.find("press the controller's select control") == std::string::npos);
+        CHECK(reviews == 1);
+
+        current = false;
+        CHECK(fixture.DrawnText().find("Available #42") == std::string::npos);
+        CHECK(reviews == 1);
+    }
+
     TEST_CASE("Play pointing review waits for a current non-voice controller capture", "[editor][agent][gui][play]") {
         CancellationSource selectionLifetime;
         using Pointing = EditorLocalAgentXrPointingPort;

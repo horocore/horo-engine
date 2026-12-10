@@ -63,6 +63,12 @@ namespace Horo::Editor {
 
     /** @brief Owner-lane access to a complete pointing query and its revocable source generation. */
     struct EditorLocalAgentXrPointingPort final {
+        /** @brief Distinguishes an asynchronous controller press from an explicit inspection of simulator Aim. */
+        enum class Source : std::uint8_t {
+            ControllerPress,
+            SimulatorAim
+        };
+
         /** @brief The complete query has more distinct candidates than the review can show. */
         struct RequiresNarrowerTarget final {
             std::uint64_t worldGeneration;
@@ -84,6 +90,7 @@ namespace Horo::Editor {
         std::function<std::optional<std::uint64_t>(CancellationToken)> start;
         std::function<std::optional<Capture>(std::uint64_t)> read;
         std::function<void(std::uint64_t)> cancel;
+        Source source{Source::ControllerPress};
     };
 
     /** @brief Exact active native XR Edit publication. A retired source cancels its lifetime. */

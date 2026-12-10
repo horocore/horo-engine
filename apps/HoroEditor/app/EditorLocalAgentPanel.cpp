@@ -995,8 +995,14 @@ namespace Horo::Editor {
                     !reviewAgentSceneReferences_ || !agentSceneReferencesCurrent_)
                     return;
                 const auto &locale = context.localization;
-                if (pointing_.available() && PlayReviewButton(locale, "xr_play_pointing_review", reviewPointingButton_))
+                const bool simulator = pointing_.source == EditorLocalAgentXrPointingPort::Source::SimulatorAim;
+                const bool available = pointing_.available();
+                const auto *action = simulator ? "xr_play_simulator_aim_review" : "xr_play_pointing_review";
+                if ((available || simulator) && PlayReviewButton(locale, action, reviewPointingButton_, available))
                     StartPointingReview();
+                if (simulator && !available)
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "xr_play_simulator_aim_setup"), Theme::Muted(),
+                                    context.theme.fonts);
                 if (!pointingRequested_)
                     return;
                 if (PlayReviewButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
@@ -1210,7 +1216,7 @@ namespace Horo::Editor {
 
             /** @brief Keeps the full localized action legible and preserves the stable navigation ID. */
             [[nodiscard]] bool PlayReviewButton(const ILocalizationService &locale, const char *key,
-                                                PlayReviewButtonPresentation &presentation) {
+                                                PlayReviewButtonPresentation &presentation, const bool enabled = true) {
                 const auto &visible = LocalizedText(locale, key);
                 const auto &tokens = Theme::GetActiveTokens();
                 const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
@@ -1227,6 +1233,7 @@ namespace Horo::Editor {
                 }
                 const bool clicked = Ui::Button({.label = presentation.layout.label.c_str(),
                                                  .size = {0, presentation.layout.height / tokens.sizes.uiScale},
+                                                 .enabled = enabled,
                                                  .style = {.width = Ui::StyleWidth::FillAvailable}});
                 if (presentation.layout.label.find('\n') != std::string::npos &&
                     (ImGui::IsItemFocused() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)))

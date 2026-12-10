@@ -115,3 +115,36 @@ TEST_CASE("XR simulator requests a Play step only after the current session acce
         CHECK(command.expectedSession == session);
     }
 }
+
+TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    const XR::XRSessionId session{{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = session;
+    auto &controls = port->snapshot.controls;
+    controls.sourceCount = 3;
+    controls.sources[1] = {XR::XRTrackedDeviceRole::LeftController,
+                           XR::XRTrackedPoseKind::Grip,
+                           XR::XRTrackedDeviceState::Tracked,
+                           {.position = {-1, 0, 0}}};
+    controls.sources[2] = {XR::XRTrackedDeviceRole::RightController, XR::XRTrackedPoseKind::Grip, XR::XRTrackedDeviceState::Tracked, {}};
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    CHECK(port->commands.empty());
+
+    fixture.Activate("enable_left_aim");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 1);
+    const auto &command = port->commands.front();
+    CHECK(command.kind == XRSimulatorCommandKind::Controls);
+    CHECK(command.expectedSession == session);
+    REQUIRE(command.controls.sourceCount == 4);
+    CHECK(command.controls.sources[1].kind == XR::XRTrackedPoseKind::Grip);
+    CHECK(command.controls.sources[1].pose.position == controls.sources[1].pose.position);
+    CHECK(command.controls.sources[2].role == XR::XRTrackedDeviceRole::LeftController);
+    CHECK(command.controls.sources[2].kind == XR::XRTrackedPoseKind::Aim);
+    CHECK(command.controls.sources[3].role == XR::XRTrackedDeviceRole::RightController);
+    CHECK(command.controls.actionCount == controls.actionCount);
+}

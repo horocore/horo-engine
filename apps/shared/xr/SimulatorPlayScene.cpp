@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace Horo::Application::Internal {
     using namespace XR;
@@ -20,6 +21,64 @@ namespace Horo::Application::Internal {
             return Editor::EditorPlayXrPreview{position, orientation};
         }
     }  // namespace
+
+    /** @copydoc SimulatorPlayHost::Impl::CurrentAim */
+    std::optional<SimulatorPlayHost::Impl::ActiveAim> SimulatorPlayHost::Impl::CurrentAim() const noexcept {
+        if (!Readable() || !input || !input->RoutingEligible() || !committedInputFrame ||
+            committedInputFrame != composition.router.Snapshot().frame || !activeInput || !activeInput->projection ||
+            !activeInput->coordinator->Current())
+            return std::nullopt;
+        const auto *tracking = runtime->Tracking();
+        if (!tracking || tracking->Session() != activeInput->session || tracking->Focus() != XRTrackingFocusState::Focused ||
+            tracking->State() != XRTrackingState::Active || tracking->BindingRevision() != activeInput->coordinator->Revision())
+            return std::nullopt;
+        const auto devices = tracking->Devices();
+        const auto controller = std::ranges::find(devices, XRTrackedDeviceRole::LeftController, &XRTrackedDeviceRecord::role);
+        if (controller == devices.end() || controller->state != XRTrackedDeviceState::Tracked)
+            return std::nullopt;
+        const auto poses = tracking->Poses();
+        const auto aim = std::ranges::find_if(poses, [&](const XRTrackedPoseRecord &pose) {
+            return pose.device == controller->id && pose.kind == XRTrackedPoseKind::Aim;
+        });
+        if (aim == poses.end())
+            return std::nullopt;
+        const auto &pose = aim->sample;
+        const auto &parts = pose.Components();
+        if (pose.Purpose() != XRPosePurpose::SimulationInput || pose.Session() != tracking->Session() ||
+            pose.Time().runtimeSample != tracking->SampledAt() || pose.Source().kind != XRSpaceKind::Action ||
+            pose.Target().kind != XRSpaceKind::Local || pose.Target().worldOriginRevision != tracking->WorldOriginRevision() ||
+            parts.confidence != XRTrackingConfidence::High || parts.positionMeters.validity != XRPoseComponentValidity::Tracked ||
+            parts.orientation.validity != XRPoseComponentValidity::Tracked)
+            return std::nullopt;
+        return ActiveAim{{controller->id, DescribeXRInteractionCutoff(*tracking), scene->identity, scene->structuralRevision,
+                          scene->trackingRootRevision, committedInputFrame, input->ReadPlayerAssignmentRevision()},
+                         &pose};
+    }
+
+    /** @copydoc SimulatorPlayHost::ReadSimulatorAim */
+    std::optional<SimulatorAimSample> SimulatorPlayHost::ReadSimulatorAim() const noexcept {
+        const auto current = impl_->CurrentAim();
+        return current ? std::optional{current->publication} : std::nullopt;
+    }
+
+    /** @copydoc SimulatorPlayHost::QuerySimulatorAim */
+    Result<std::size_t> SimulatorPlayHost::QuerySimulatorAim(const SimulatorAimSample &expected,
+                                                             const std::span<Runtime::SceneObjectId> output) const {
+        const auto current = impl_->CurrentAim();
+        if (!current || current->publication != expected)
+            return Result<std::size_t>::Failure(MakeError(XRErrors::IdentityStale));
+        const auto &parts = current->pose->Components();
+        const auto placed = WorldView(impl_->scene->root, *parts.positionMeters.value, *parts.orientation.value);
+        if (!placed)
+            return Result<std::size_t>::Failure(MakeError(XRErrors::PoseInvalid));
+        constexpr float rangeMeters = 10.0F;
+        const Math::Ray ray{placed->position, placed->orientation.Rotate({0, 0, -1}), 0, rangeMeters};
+        std::array<Editor::EditorXrGeometryHit, Editor::PreparedEditorXrGeometry::MaximumInstances> hits;
+        const auto count = impl_->scene->geometry->QueryPointing(ray, hits);
+        if (count.HasValue() && count.Value() <= output.size())
+            std::ranges::transform(std::span{hits}.first(count.Value()), output.begin(), &Editor::EditorXrGeometryHit::object);
+        return count;
+    }
 
     class SimulatorPlayHost::Impl::Candidate final : public Runtime::SceneActivationCandidate {
     public:
@@ -119,6 +178,7 @@ namespace Horo::Application::Internal {
             return Output::Failure(root.ErrorValue());
         scene = std::make_shared<SceneState>();
         scene->identity = view.RuntimeId();
+        scene->structuralRevision = view.StructuralRevision();
         scene->root = root.Value();
         scene->geometry = std::move(geometry).Value();
 
@@ -182,8 +242,16 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(root.ErrorValue());
         }
         // A changed tracking root invalidates the previous consumed World view until the next real cutoff.
-        if (root.Value().translation != impl_->scene->root.translation || root.Value().rotation != impl_->scene->root.rotation)
+        if (root.Value().translation != impl_->scene->root.translation || root.Value().rotation != impl_->scene->root.rotation) {
+            if (impl_->scene->trackingRootRevision == std::numeric_limits<std::uint64_t>::max()) {
+                impl_->Revoke();
+                return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+            }
+            ++impl_->scene->trackingRootRevision;
             impl_->preview.reset();
+            impl_->committedInputFrame = 0;
+        }
+        impl_->scene->structuralRevision = view.StructuralRevision();
         impl_->scene->root = root.Value();
         return Result<void>::Success();
     }

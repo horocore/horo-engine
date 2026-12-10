@@ -53,8 +53,10 @@ namespace Horo::Application::Internal {
     }
 
     void SimulatorPlayHost::Impl::Neutralize(const XRSessionId &session, const std::uint64_t) noexcept {
-        if (activeInput && activeInput->session == session)
+        if (activeInput && activeInput->session == session) {
             preview.reset();
+            committedInputFrame = 0;
+        }
     }
 
     const XRActionBindingCoordinator *SimulatorPlayHost::Impl::Coordinator() const noexcept {
@@ -103,6 +105,7 @@ namespace Horo::Application::Internal {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
+        impl_->committedInputFrame = 0;
         if (impl_->input) {
             const auto refreshed = impl_->composition.router.RefreshPlayerActionCollection(*impl_->input);
             if (refreshed.HasError()) {
@@ -139,10 +142,17 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(opened.ErrorValue());
         }
         auto frame = std::move(opened).Value();
+        const auto *prior = impl_->runtime->Tracking();
+        const auto sequence = prior ? prior->Sequence() : 0U;
         const auto sampled = impl_->Append(context, frame);
         if (auto committed = frame.Commit(); committed.HasError()) {
             impl_->Revoke();
             return committed;
+        }
+        if (sampled.HasValue() && raw.frame == context.frameNumber) {
+            const auto *published = impl_->runtime->Tracking();
+            if (published && published->Sequence() != sequence)
+                impl_->committedInputFrame = raw.frame;
         }
         // Failed simulation publishes no synthetic candidate; the same commit preserves physical input.
         return sampled;

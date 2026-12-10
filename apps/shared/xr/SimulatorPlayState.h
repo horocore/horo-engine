@@ -20,7 +20,15 @@ namespace Horo::Application::Internal {
             Runtime::SceneRuntimeId identity;
             std::unique_ptr<Editor::PreparedEditorXrGeometry> geometry;
             Math::Transform root;
+            std::uint64_t structuralRevision{};
+            std::uint64_t trackingRootRevision{1};
             bool published{};
+        };
+
+        /** @brief Owner-lane Aim pose borrow paired with its exact committed input and Scene facts. */
+        struct ActiveAim final {
+            SimulatorAimSample publication;
+            const XR::XRPoseSample *pose;
         };
         class Participant;
         class Candidate;
@@ -35,6 +43,7 @@ namespace Horo::Application::Internal {
         std::optional<Editor::EditorPlayXrPreview> preview;
         XR::XRSessionId previewSession;
         std::uint64_t previewTime{};
+        Input::FrameNumber committedInputFrame{};
         Editor::EditorPlayState play{Editor::EditorPlayState::Idle};
         bool admitted{};
         bool pendingStep{};
@@ -58,6 +67,8 @@ namespace Horo::Application::Internal {
                                                 const Runtime::RuntimeSceneView &view) const noexcept;
         [[nodiscard]] bool HasConsumedView(const XR::XRSimulatorAdvance &advanced) const noexcept;
         [[nodiscard]] Result<void> Validate(const std::shared_ptr<SceneState> &state) const;
+        /** @brief Borrows only an exact current, focused simulator Aim pose until the next host mutation. */
+        [[nodiscard]] std::optional<ActiveAim> CurrentAim() const noexcept;
         [[nodiscard]] Result<std::shared_ptr<SceneState>> PrepareScene(const Runtime::RuntimeSceneDefinition &definition,
                                                                        const Runtime::RuntimeSceneView &view);
         [[nodiscard]] Result<XR::XRSimulatorCutoff> Cutoff(const Runtime::FrameContext &context) const;

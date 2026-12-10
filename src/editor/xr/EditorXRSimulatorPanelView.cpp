@@ -72,7 +72,7 @@ namespace Horo::Editor {
     /** @copydoc XRSimulatorPanelView::DrawControls */
     void XRSimulatorPanelView::DrawControls(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
         auto controls = snapshot.controls;
-        bool changed{};
+        bool changed = CanEnableXRSimulatorAim(controls) && Button(context, "enable_left_aim") && EnableXRSimulatorAim(controls);
         for (std::size_t index = 0; index < controls.sourceCount; ++index)
             changed |= DrawXRSimulatorSource(controls, index, textScope_, context.localization);
         changed |= DrawXRSimulatorMovement(controls, textScope_, context.localization);

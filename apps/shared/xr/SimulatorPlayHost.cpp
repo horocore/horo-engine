@@ -30,12 +30,14 @@ namespace Horo::Application::Internal {
     void SimulatorPlayHost::Impl::Adopt() noexcept {
         if (candidateInput)
             activeInput = std::move(candidateInput);
+        committedInputFrame = 0;
         preview.reset();
     }
 
     void SimulatorPlayHost::Impl::Revoke() noexcept {
         admitted = false;
         pendingStep = false;
+        committedInputFrame = 0;
         preview.reset();
     }
 

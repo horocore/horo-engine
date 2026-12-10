@@ -70,9 +70,15 @@ namespace {
         std::unique_ptr<XRSimulatorModel> model;
         std::unique_ptr<Runtime::RuntimeHost> host;
 
-        explicit Fixture(const float rootX = 0, const std::optional<Input::PlayerId> player = std::nullopt) {
+        explicit Fixture(const float rootX = 0, const std::optional<Input::PlayerId> player = std::nullopt,
+                         const bool pointingTarget = false) {
             SceneSource::SceneSourceDocument authored;
             authored.objects.push_back({.id = {1}, .name = "Tracking origin", .localTransform = {.translation = {rootX, 0, 0}}});
+            if (pointingTarget)
+                authored.objects.push_back({.id = {2},
+                                            .name = "Aim target",
+                                            .localTransform = {.translation = {rootX, 0, 0}},
+                                            .primitiveMesh = Runtime::PrimitiveMeshDescriptor{}});
             auto document = EditorSimulatorSceneSource::Create(std::move(authored), {1});
             Require(document);
             source = std::move(document).Value();
@@ -119,6 +125,58 @@ namespace {
         REQUIRE_FALSE(fixture.simulator->Preview().has_value());
         REQUIRE_FALSE(fixture.model->Snapshot().available);
         REQUIRE(fixture.model->Apply({before.state.session.session, XRSimulatorCommandKind::Reset, {}}).HasError());
+    }
+
+    TEST_CASE("Shared simulator inspects Scene geometry only from the current committed Aim", "[xr][simulator][lifecycle][pointing]") {
+        Fixture fixture{5.0F, std::nullopt, true};
+        const auto initial = fixture.model->Snapshot();
+        const auto session = initial.state.session.session;
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+
+        auto controls = initial.controls;
+        controls.sources[3] = controls.sources[2];
+        controls.sources[2] = {XRTrackedDeviceRole::LeftController,
+                               XRTrackedPoseKind::Aim,
+                               XRTrackedDeviceState::Tracked,
+                               {.position = {0, 0, 3}}};
+        controls.sourceCount = 4;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+        fixture.Frame();
+
+        const auto aim = fixture.simulator->ReadSimulatorAim();
+        REQUIRE(aim);
+        CHECK(aim->cutoff.session == session);
+        CHECK(aim->inputFrame == fixture.router.Snapshot().frame);
+        std::array<Runtime::SceneObjectId, 2> hits{};
+        const auto inspected = fixture.simulator->QuerySimulatorAim(*aim, hits);
+        Require(inspected);
+        REQUIRE(inspected.Value() == 1);
+        CHECK(hits.front().value == 2);
+        const auto count = fixture.simulator->QuerySimulatorAim(*aim, {});
+        Require(count);
+        CHECK(count.Value() == 1);
+
+        fixture.Frame();
+        const auto next = fixture.simulator->ReadSimulatorAim();
+        REQUIRE(next);
+        CHECK(next->SharesSource(*aim));
+        const auto previous = hits;
+        CHECK(fixture.simulator->QuerySimulatorAim(*aim, hits).HasError());
+        CHECK(hits == previous);
+
+        controls.sources[2].state = XRTrackedDeviceState::TrackingLost;
+        controls.sources[2].pose.positionValid = false;
+        controls.sources[2].pose.orientationValid = false;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+        CHECK(fixture.simulator->QuerySimulatorAim(*aim, hits).HasError());
+
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Reset, {}}));
+        fixture.Frame();
+        CHECK(fixture.model->Snapshot().state.session.session != session);
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
     }
 
     TEST_CASE("Shared simulator rebinds assigned input after a live map change without replacing the session",

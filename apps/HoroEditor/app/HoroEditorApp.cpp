@@ -4851,6 +4851,63 @@ namespace Horo::Editor {
                 }
                 EditorLocalAgentXrPointingPort pointing;
                 EditorImmersiveEditPlanningPort editPlanning;
+                if (xrComposition.simulator) {
+                    using Pointing = EditorLocalAgentXrPointingPort;
+                    using AimSample = Application::Internal::SimulatorAimSample;
+
+                    /** @brief Keeps only the current read-only review and its simulator capture identity. */
+                    struct AimReview final {
+                        std::uint64_t id{};
+                        std::optional<AimSample> sample;
+                        CancellationToken lifetime;
+                        Pointing::Capture capture;
+                    };
+
+                    const std::weak_ptr simulator{xrComposition.simulator};
+                    const auto active = std::make_shared<AimReview>();
+                    pointing = {.available = [simulator] {
+                        const auto host = simulator.lock();
+                        return host && host->ReadSimulatorAim().has_value();
+                    }, .start = [simulator, active](const CancellationToken lifetime) -> std::optional<std::uint64_t> {
+                        active->sample.reset();
+                        const auto host = simulator.lock();
+                        if (!host || lifetime.IsCancellationRequested() || active->id == (std::numeric_limits<std::uint64_t>::max)())
+                            return std::nullopt;
+                        const auto sample = host->ReadSimulatorAim();
+                        if (!sample)
+                            return std::nullopt;
+                        std::array<Runtime::SceneObjectId, AgentSceneSelectionSnapshot::MaximumObjects> objects{};
+                        const auto count = host->QuerySimulatorAim(*sample, objects);
+                        if (count.HasError() || lifetime.IsCancellationRequested())
+                            return std::nullopt;
+                        if (count.Value() > objects.size()) {
+                            active->capture = Pointing::RequiresNarrowerTarget{sample->scene.value, sample->structuralRevision, false};
+                        } else {
+                            EditorLocalAgentXrPointingEvidence evidence{.worldGeneration = sample->scene.value,
+                                                                        .structuralRevision = sample->structuralRevision,
+                                                                        .count = count.Value()};
+                            std::ranges::transform(std::span{objects}.first(evidence.count), evidence.objects.begin(),
+                                                   &Runtime::SceneObjectId::value);
+                            active->capture = evidence;
+                        }
+                        active->sample = sample;
+                        active->lifetime = lifetime;
+                        return ++active->id;
+                    }, .read = [simulator, active](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+                        if (id != active->id || !active->sample)
+                            return std::nullopt;
+                        const auto host = simulator.lock();
+                        const auto current = host ? host->ReadSimulatorAim() : std::nullopt;
+                        if (active->lifetime.IsCancellationRequested() || !current || !current->SharesSource(*active->sample)) {
+                            active->sample.reset();
+                            return std::nullopt;
+                        }
+                        return active->capture;
+                    }, .cancel = [active](const std::uint64_t id) {
+                        if (id == active->id)
+                            active->sample.reset();
+                    }, .source = Pointing::Source::SimulatorAim};
+                }
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 if (agentPointing)
                     pointing = agentPointing->Access();
