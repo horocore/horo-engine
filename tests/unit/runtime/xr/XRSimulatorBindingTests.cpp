@@ -317,6 +317,51 @@ namespace {
         CHECK(host.runtime->Tracking()->Actions().front().x == 0.5F);
     }
 
+    TEST_CASE("Simulator resets interactive controls independently of stale replay bindings", "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        constexpr std::array startup{XRSessionEvent::Started, XRSessionEvent::BecameVisible, XRSessionEvent::BecameFocused};
+        const std::array steps{Event(startup[0]), Event(startup[1]), Event(startup[2]), host.Controls()};
+        const auto artifact =
+            XRSimulatorScenario::Create({.initialState = XRSimulatorInitialState::Ready, .steps = steps, .bindings = host.Fingerprint()});
+        REQUIRE(artifact.HasValue());
+        REQUIRE(host.runtime->LoadScenario(artifact.Value()).HasValue());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        const auto previous = host.runtime->Snapshot().session.session;
+        host.action.id = Input::ActionId{"gameplay.look"};
+        REQUIRE(host.router.SetActionMap({host.action}).HasValue());
+
+        const auto reset = host.runtime->Reset();
+        REQUIRE(reset.HasValue());
+        const auto replacement = host.runtime->Snapshot();
+        CHECK(replacement.session.session != previous);
+        CHECK(replacement.session.state == XRSessionState::Ready);
+        CHECK(replacement.playback == XRSimulatorPlayback::Paused);
+        CHECK(host.Fingerprint() != artifact.Value().BindingFingerprint());
+        CHECK(host.runtime->Controls().actionCount == 0);
+        CHECK(host.runtime->Tracking() == nullptr);
+
+        std::uint64_t serial = 1;
+        for (const auto event : startup) {
+            REQUIRE(host.runtime->SetControls(Event(event)).HasValue());
+            REQUIRE(host.runtime->Step(Cutoff(serial++)).Value().consumed);
+        }
+        REQUIRE(host.runtime->Step(Cutoff(serial++)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        CHECK(host.runtime->Tracking()->Actions().empty());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(serial)).Value().consumed);
+        const auto *interactive = host.runtime->Tracking();
+        REQUIRE(interactive);
+        REQUIRE(interactive->Actions().size() == 1);
+        CHECK(interactive->Actions().front().active);
+
+        const auto replay = host.runtime->Replay();
+        REQUIRE(replay.HasError());
+        CHECK(ErrorChainContains(replay.ErrorValue(), XRErrors::OperationIncompatible.domain, XRErrors::OperationIncompatible.code));
+        CHECK(host.runtime->Snapshot().session.session == replacement.session.session);
+        CHECK(host.runtime->Tracking() == interactive);
+    }
+
     TEST_CASE("Simulator rejects forged binding ordinals before replacing a published session", "[xr][simulator][bindings]") {
         BoundHost host;
         REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());

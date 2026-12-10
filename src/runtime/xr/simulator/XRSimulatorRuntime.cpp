@@ -128,7 +128,7 @@ namespace Horo::XR {
         return Result<void>::Success();
     }
 
-    Result<void> XRSimulatorRuntime::Impl::Activate(const XRSimulatorScenario *scenario) {
+    Result<void> XRSimulatorRuntime::Impl::Activate(const XRSimulatorInitialState initial, const XRSimulatorScenario *scenario) {
         struct ScenarioBorrow final {
             const XRSimulatorScenario *&slot;
 
@@ -139,7 +139,6 @@ namespace Horo::XR {
 
         activatingScenario = scenario;
         const ScenarioBorrow borrow{activatingScenario};
-        const auto initial = scenario ? scenario->InitialState() : XRSimulatorInitialState::Focused;
         const auto capabilities = Capabilities(incarnation);
         const auto budget = query ? static_cast<std::uint32_t>(XRFakeLimits::MaximumActions) : 0U;
         if (const auto activated = host.Activate(capabilities, Plan(capabilities), {2, 1, 1},
@@ -203,7 +202,7 @@ namespace Horo::XR {
         } catch (const std::bad_alloc &) {
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         }
-        if (auto activated = impl_->Activate(&*candidate); activated.HasError())
+        if (auto activated = impl_->Activate(candidate->InitialState(), &*candidate); activated.HasError())
             return activated;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->scenario = std::move(candidate);
@@ -261,7 +260,7 @@ namespace Horo::XR {
         if (!impl_->scenario)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         Impl::Operation operation{*impl_};
-        if (auto active = impl_->Activate(&*impl_->scenario); active.HasError())
+        if (auto active = impl_->Activate(impl_->scenario->InitialState(), &*impl_->scenario); active.HasError())
             return active;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->pendingEvent.reset();
@@ -277,8 +276,8 @@ namespace Horo::XR {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
-        const auto *scenario = impl_->scenario ? &*impl_->scenario : nullptr;
-        if (auto active = impl_->Activate(scenario); active.HasError())
+        const auto initial = impl_->scenario ? impl_->scenario->InitialState() : XRSimulatorInitialState::Focused;
+        if (auto active = impl_->Activate(initial); active.HasError())
             return active;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->replay = false;

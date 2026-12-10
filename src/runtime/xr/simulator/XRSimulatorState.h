@@ -56,7 +56,8 @@ namespace Horo::XR {
         [[nodiscard]] Result<void> Lane() const;
         void Close() noexcept;
         void Finish() noexcept;
-        [[nodiscard]] Result<void> Activate(const XRSimulatorScenario *scenario = nullptr);
+        [[nodiscard]] Result<void> Activate(XRSimulatorInitialState initial = XRSimulatorInitialState::Focused,
+                                            const XRSimulatorScenario *scenario = nullptr);
         [[nodiscard]] Result<void> Bootstrap(XRSimulatorInitialState initial);
         [[nodiscard]] Result<void> Prepare(XRSessionPreparation stage, const XRSessionId &candidate, const XRFeaturePlan &plan) override;
         void Release(XRSessionPreparation stage, const XRSessionId &session) noexcept override;
