@@ -342,6 +342,21 @@ namespace Horo::XR::OpenXRInternal {
         return Outcome::Success(observation);
     }
 
+    /** @copydoc OpenXRSessionEvents::ObserveInputFocusRefusal */
+    Result<void> OpenXRSessionEvents::ObserveInputFocusRefusal(const XRSessionId &session) {
+        if (std::this_thread::get_id() != lane_ || dispatching_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (!running_ || session != session_ || !session.IsValid())
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const DispatchScope scope{dispatching_};
+        if (const auto current = Current(); current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        if (auto applied = sessions_->ApplyEvent(session, XRSessionEvent::FocusLost); applied.HasError())
+            return applied;
+        native_->RevokeCompositionObservations();
+        return Result<void>::Success();
+    }
+
     /** @copydoc OpenXRSessionEvents::Running */
     bool OpenXRSessionEvents::Running() const noexcept {
         return std::this_thread::get_id() == lane_ && running_;

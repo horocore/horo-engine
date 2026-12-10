@@ -913,6 +913,8 @@ namespace Horo::Application::Internal {
          * @post Native/frame/image debt remains owned for the explicit retirement path.
          */
         void RevokeEventAdmission() noexcept;
+        /** @brief Withdraws synchronous input focus while retaining the signed source for real refocus. */
+        [[nodiscard]] Result<void> SuspendNativeInputFocus();
         /** @brief Retires the current frame owner on definitive native session or instance loss.
          * @pre The caller is inside an owner-lane operation with an attached frame owner. */
         void RevokeFrameOwnerAdmission() noexcept;

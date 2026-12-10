@@ -56,6 +56,11 @@ namespace Horo::XR::OpenXRInternal {
          * session retirement and cannot be followed by a begin on the same binding.
          */
         [[nodiscard]] Result<NativeSessionEventObservation> Poll(bool wantsPlay);
+        /** @brief Withdraws focus on same-session native Sync refusal before the event arrives.
+         * @param session Exact session whose native action Sync reported a focus refusal.
+         * @return Success or stale native/lifecycle ownership; no native event receipt is fabricated.
+         */
+        [[nodiscard]] Result<void> ObserveInputFocusRefusal(const XRSessionId &session);
         /** @brief Borrows no state and performs no native work. @return Whether successful native begin still requires end/retirement. */
         [[nodiscard]] bool Running() const noexcept;
 

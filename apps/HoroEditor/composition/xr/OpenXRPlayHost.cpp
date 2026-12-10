@@ -3,6 +3,7 @@
 #include "Horo/Foundation/Assertions.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Physics/CharacterWorld.h"
+#include "OpenXRActionBindings.h"
 #include "OpenXRPlayFrameState.h"
 
 #include <algorithm>
@@ -312,6 +313,26 @@ namespace Horo::Application::Internal {
             scene_->Retire(*this);
         else
             RevokeSource();
+    }
+
+    /** @copydoc OpenXRPlayHost::SuspendNativeInputFocus */
+    Result<void> OpenXRPlayHost::SuspendNativeInputFocus() {
+        const auto session = sessions_->Snapshot().session;
+        if (!eventsBound_ || !events_) {
+            RevokeEventAdmission();
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        }
+        if (const auto suspended = events_->ObserveInputFocusRefusal(session); suspended.HasError()) {
+            RevokeEventAdmission();
+            return suspended;
+        }
+        RevokeSensitiveObservations();
+        composition_.session.RequestHapticCancellation();
+        if (auto stopped = composition_.session.ProgressHapticCancellation(session); stopped.HasError()) {
+            RevokeEventAdmission();
+            return stopped;
+        }
+        return Result<void>::Success();
     }
 
     /** @copydoc OpenXRPlayHost::RetireIfInputProfileChanged */
@@ -1071,6 +1092,8 @@ namespace Horo::Application::Internal {
             return committed;
         }
         if (sampled.HasError()) {
+            if (ErrorChainContains(sampled.ErrorValue(), NativeActionSyncUnfocused.domain, NativeActionSyncUnfocused.code))
+                return SuspendNativeInputFocus();
             RevokeSource();
             return sampled;
         }

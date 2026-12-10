@@ -3038,6 +3038,144 @@ namespace Horo::Tests::OpenXRApplication {
         scene->Shutdown();
     }
 
+    namespace {
+        enum class FocusCutoffSource : std::uint8_t {
+            NativeRefusalThenVisible,
+            NativeRefusalThenFocused,
+            NativeFailure,
+            PlatformEvent
+        };
+
+        /** @brief Uses one signed, tracked hand for held input, pointing and vibration. */
+        std::string FocusCutoffBindings() {
+            auto document = OpenXRProduct::Json::parse(PointerBindingDocument());
+            document["profiles"][0]["path"] = "/interaction_profiles/oculus/touch_controller";
+            document["controls"][0]["path"] = "/user/hand/left/input/thumbstick/touch";
+            document["haptics"].push_back({{"profile", 1},
+                                           {"set", 1},
+                                           {"role", static_cast<unsigned>(XR::XRTrackedDeviceRole::LeftController)},
+                                           {"path", "/user/hand/left/output/haptic"},
+                                           {"label", "Vibration"}});
+            return document.dump();
+        }
+
+        /** @brief Installs the action sampler with the real profile confirmation and scheduler. */
+        const AppInputSample *StartFocusCutoffInput(ApplicationFixture &fixture) {
+            auto &script = fixture.script;
+            script.actions.currentProfiles[0] = script.actions.Find("/interaction_profiles/oculus/touch_controller");
+            REQUIRE(script.actions.currentProfiles[0] != XR_NULL_PATH);
+            script.events.interactionProfileChanged = true;
+            RequireValue(fixture.play->PollEvents());
+            auto sample = std::make_unique<AppInputSample>(*fixture.play);
+            const auto *observed = sample.get();
+            RequireValue(fixture.scheduler->AddParticipant(std::move(sample)));
+            RequireValue(fixture.scheduler->Startup());
+            return observed;
+        }
+
+        /** @brief Proves an immediate neutral cutoff through native Sync refusal or the normal event. */
+        void InterruptFocusCutoff(ApplicationFixture &fixture, const AppInputSample &observed, const FocusCutoffSource source) {
+            auto &script = fixture.script;
+            if (source == FocusCutoffSource::PlatformEvent) {
+                script.events.Push(XR_SESSION_STATE_VISIBLE);
+                RequireValue(fixture.play->PollEvents());
+            } else {
+                script.native.fail = "sync";
+                script.native.failureResult =
+                    source == FocusCutoffSource::NativeFailure ? XR_ERROR_RUNTIME_FAILURE : XR_SESSION_NOT_FOCUSED;
+            }
+            RequireValue(fixture.scheduler->RunFrame());
+            script.native.fail = {};
+            REQUIRE(observed.result);
+            const bool failed = source == FocusCutoffSource::NativeFailure;
+            CHECK(observed.result->HasError() == failed);
+            if (observed.result->HasError() && failed)
+                CHECK(observed.result->ErrorValue().message.find(std::to_string(XR_ERROR_RUNTIME_FAILURE)) != std::string::npos);
+        }
+
+        /** @brief Checks withdrawal across all consumers that shared the same focused input cutoff. */
+        void CheckFocusCutoffWithdrawn(ApplicationFixture &fixture, const Input::PlayerId player,
+                                       const Editor::EditorXrHapticPreviewId receipt) {
+            using enum Editor::EditorXrHapticHand;
+            CHECK(fixture.play->ReadInspection().trackingRevision == 0);
+            CHECK_FALSE(fixture.play->ReadInteractionSources(player).HasValue());
+            CHECK_FALSE(fixture.play->ReadWorldUiPointer(player));
+            auto &preview = *fixture.play->HapticPreview();
+            CHECK_FALSE(preview.CanPreviewHaptic(Left));
+            fixture.play->PumpHapticPreview();
+            CHECK(preview.ReadHapticPreview(receipt) == Editor::EditorXrHapticPreviewState::Cancelled);
+        }
+
+        /** @brief Proves that native Sync success cannot replace exact event-driven focus admission. */
+        void RecoverFocusCutoff(ApplicationFixture &fixture, const AppInputSample &observed, const FocusCutoffSource source,
+                                const Host::OpenXRWorldUiPointerSource &expected) {
+            auto &script = fixture.script;
+            const auto syncs = script.actions.syncs;
+            RequireValue(fixture.scheduler->RunFrame());
+            CHECK(script.actions.syncs == syncs);
+            CHECK_FALSE(fixture.play->ReadWorldUiPointer(expected.player));
+            CHECK_FALSE(fixture.play->HapticPreview()->CanPreviewHaptic(Editor::EditorXrHapticHand::Left));
+
+            if (source == FocusCutoffSource::NativeRefusalThenVisible)
+                script.events.Push(XR_SESSION_STATE_VISIBLE);
+            script.events.Push(XR_SESSION_STATE_FOCUSED);
+            RequireValue(fixture.play->PollEvents());
+            CHECK_FALSE(fixture.play->ReadWorldUiPointer(expected.player));
+            RequireValue(fixture.scheduler->RunFrame());
+            REQUIRE(observed.result);
+            CHECK(observed.result->HasValue());
+            CHECK(script.actions.syncs == syncs + 1);
+            const auto restored = fixture.play->ReadWorldUiPointer(expected.player);
+            CHECK(restored.has_value());
+            if (restored)
+                CHECK(restored->source == expected);
+            const auto action = fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, expected.player);
+            CHECK(action.down);
+            CHECK(action.pressed);
+            CHECK(fixture.play->HapticPreview()->CanPreviewHaptic(Editor::EditorXrHapticHand::Left));
+        }
+    }  // namespace
+
+    TEST_CASE("Installed XR Play recovers native action focus refusal without replacing the input source",
+              "[xr][application][play][focus][recovery]") {
+        using enum XR::XRProjectFeaturePolicy;
+        using enum Editor::EditorXrHapticHand;
+        using enum FocusCutoffSource;
+        const auto source = GENERATE(NativeRefusalThenVisible, NativeRefusalThenFocused, NativeFailure, PlatformEvent);
+        CAPTURE(source);
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, FocusCutoffBindings()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        const auto *observed = StartFocusCutoffInput(fixture);
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        const auto pointer = fixture.play->ReadWorldUiPointer(player);
+        REQUIRE(pointer);
+        CHECK(fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, player).down);
+
+        auto &preview = *fixture.play->HapticPreview();
+        REQUIRE(preview.CanPreviewHaptic(Left));
+        fixture.script.actions.haptic.boundCount = 1;
+        const auto receipt = RequireValue(preview.QueueHapticPreview({Left, 0.45F, Duration::FromMilliseconds(500)}));
+        fixture.play->PumpHapticPreview();
+        REQUIRE(preview.ReadHapticPreview(receipt) == Editor::EditorXrHapticPreviewState::Submitted);
+
+        InterruptFocusCutoff(fixture, *observed, source);
+        const auto neutral = fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, player);
+        CHECK_FALSE(neutral.down);
+        CHECK(neutral.released);
+        CheckFocusCutoffWithdrawn(fixture, player, receipt);
+        if (source != NativeFailure) {
+            CHECK(fixture.play->ReadInspection().status == Editor::EditorXrInspectionStatus::Unfocused);
+            RecoverFocusCutoff(fixture, *observed, source, pointer->source);
+        }
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
     TEST_CASE("Installed Play previews vibration through the assigned controller and exact app receipt", "[xr][application][haptics]") {
         using enum XR::XRProjectFeaturePolicy;
         using enum Editor::EditorXrHapticHand;

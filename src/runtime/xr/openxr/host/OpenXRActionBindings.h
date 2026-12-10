@@ -4,12 +4,16 @@
  * @brief Non-installed OpenXR action ownership, suggested paths and active-profile adapter.
  */
 
+#include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Foundation/Time.h"
 #include "Horo/XR/XRActionBindings.h"
 #include "Horo/XR/XRInteraction.h"
 #include "OpenXRNativeSession.h"
 
 namespace Horo::XR::OpenXRInternal {
+    /** @brief Exact cause identifying a focus refusal from the authorized native action sync. */
+    extern const ErrorCodeDescriptor NativeActionSyncUnfocused;
+
     /** @brief Registered native profile path; native spellings never enter persistence or gameplay identity. */
     struct NativeInteractionProfilePath final {
         XRInteractionProfileId profile;

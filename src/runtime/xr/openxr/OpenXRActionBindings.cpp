@@ -6,6 +6,14 @@
 #include <limits>
 
 namespace Horo::XR::OpenXRInternal {
+    const ErrorCodeDescriptor NativeActionSyncUnfocused{.domain = ErrorDomainId{"horo.xr.openxr.action"},
+                                                        .code = ErrorCode{"xr.openxr.action.sync_unfocused"},
+                                                        .defaultSeverity = ErrorSeverity::Info,
+                                                        .summary = "The current OpenXR session is not focused.",
+                                                        .remediationHint = {},
+                                                        .retryable = true,
+                                                        .deprecatedBy = std::nullopt};
+
     namespace {
         /** @brief Preserves phase and native evidence while translating to Horo-owned error categories. */
         Error NativeFailure(const char *phase, const XrResult result) {
@@ -524,7 +532,10 @@ namespace Horo::XR::OpenXRInternal {
             return XrActiveActionSet{set.native, XR_NULL_PATH};
         });
         const XrActionsSyncInfo info{XR_TYPE_ACTIONS_SYNC_INFO, nullptr, static_cast<std::uint32_t>(sets_.size()), sets.data()};
-        if (const auto result = dispatch_.sync(native.Value().session, &info); result != XR_SUCCESS)
+        const auto result = dispatch_.sync(native.Value().session, &info);
+        if (result == XR_SESSION_NOT_FOCUSED)
+            return Result<void>::Failure(WithCause(NativeFailure("synchronize action sets", result), MakeError(NativeActionSyncUnfocused)));
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("synchronize action sets", result));
         if (auto valid = session_->Validate(session); valid.HasError())
             return valid;
