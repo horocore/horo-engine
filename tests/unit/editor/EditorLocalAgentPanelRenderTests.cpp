@@ -14,6 +14,7 @@
 #include "EditorLocalAgentHistory.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SceneTransactionPolicy.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspaceMcpControls.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
@@ -2004,7 +2005,9 @@ namespace {
         const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(), xrLifetime.Token()};
         bool nativeEditAvailable{};
         bool targetRevisionCurrent = true;
+        bool refuseStage{};
         AgentSceneCountSnapshot currentScene{5, 0, 3};
+        std::size_t stageAttempts{};
         std::size_t stages{};
         std::size_t cameraImpactReads{};
         std::function<bool()> canApply;
@@ -2046,6 +2049,9 @@ namespace {
             CHECK(creations.front().transform.rotation == Math::Quaternion{0.8F, 0, 0, 0.6F});
             CHECK(creations.front().transform.scale == Math::Vec3{1.5F, 0.5F, 2.0F});
             CHECK(authorized());
+            ++stageAttempts;
+            if (refuseStage)
+                return Result<std::uint64_t>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Unauthorized)));
             canApply = std::move(authorized);
             ++stages;
             pendingReview = 55;
@@ -2250,14 +2256,28 @@ namespace {
             CHECK(stages == 0);
         }
         SECTION("losing the target revision withdraws the cached impact and staging action") {
+            refuseStage = true;
+            fixture.Activate("###xr_edit_plan_stage");
+            REQUIRE(stageAttempts == 1);
+            CHECK_FALSE(canApply);
+            CHECK_FALSE(pendingReview);
+            const auto failedAttempt = fixture.DrawnText();
+            CHECK(failedAttempt.find("Viewport preview preparation") != std::string::npos);
+            CHECK(failedAttempt.find("Open viewport review") != std::string::npos);
+            CHECK(failedAttempt.find("Viewport review opened") == std::string::npos);
+            CHECK(failedAttempt.find("Remove object #43") != std::string::npos);
+            CHECK(stageAttempts == 1);
+
             targetRevisionCurrent = false;
             const auto withdrawn = fixture.DrawnText();
             CHECK(withdrawn.find("Open viewport review") == std::string::npos);
             CHECK(withdrawn.find("Remove object #43") == std::string::npos);
             CHECK(withdrawn.find("can change a Scene camera's world transform") == std::string::npos);
             CHECK(withdrawn.find("Model inference") == std::string::npos);
+            CHECK(withdrawn.find("Viewport preview preparation") == std::string::npos);
             for (const auto *row : operands)
                 CHECK(withdrawn.find(row) == std::string::npos);
+            CHECK(stageAttempts == 1);
             CHECK(stages == 0);
         }
     }

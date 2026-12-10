@@ -1947,6 +1947,8 @@ namespace Horo::Editor {
                 }
                 Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_impact"), Theme::Text(), fonts);
                 DrawEditPlanTiming(locale, fonts, draft->timing);
+                if (state.previewPreparation)
+                    DrawEditPlanTime(locale, fonts, "xr_edit_plan_preview_preparation_ms", state.previewPreparation->count());
                 if (state.impact->changesPlacementOrRemovesObjects)
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_spatial_warning"), Theme::ConsoleWarning(), fonts);
                 if (state.impact->changesCamera)
@@ -1971,13 +1973,12 @@ namespace Horo::Editor {
                     if (!editPlan_ || editPlan_->turn != turn)
                         return;
                     editPlan_->review.emplace(std::move(review));
+                    editPlan_->previewPreparation = duration;
                     editPlan_->staged = opened.HasValue();
-                    if (editPlan_->staged) {
+                    if (editPlan_->staged)
                         editPlan_->stagedTiming = timing;
-                        editPlan_->previewPreparation = duration;
-                    } else {
+                    else
                         status_ = "xr_edit_plan_unavailable";
-                    }
                 }
             }
 
