@@ -83,6 +83,8 @@ namespace Horo::XR {
          * @param scenario Immutable bounded artifact. @return Typed replacement result; prior owner survives rejected preparation. */
         [[nodiscard]] Result<void> LoadScenario(const XRSimulatorScenario &scenario);
         /** @brief Stage authored simulator controls; effective values and recording change only on admitted consumption.
+         * @details A queued event-only step retains its slot until consumed or the session is replaced.
+         *          Paused live sessions admit controls. Replay and terminal playback refuse live edits.
          * @param controls Complete bounded synthetic values. @return Typed shape, binding or lifecycle result. */
         [[nodiscard]] Result<void> SetControls(const XRSimulatorStep &controls);
         /** @brief Resume admitted interactive/replay work. @return Typed lifecycle result. */

@@ -2,6 +2,7 @@
 #include "support/xr/XRSimulatorTestSupport.h"
 
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 #include <thread>
 
 namespace {
@@ -129,6 +130,32 @@ namespace {
         REQUIRE(runtime->Snapshot().playback == XRSimulatorPlayback::Failed);
         REQUIRE(runtime->Run().HasError());
         REQUIRE(runtime->Reset().HasValue());
+    }
+
+    TEST_CASE("Terminal simulator owners cannot admit new controls or events", "[xr][simulator][runtime]") {
+        const bool loss = GENERATE(false, true);
+        auto runtime = Runtime();
+        if (loss) {
+            REQUIRE(runtime->SetControls(Event(XRSessionEvent::SessionLost)).HasValue());
+            REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        } else {
+            REQUIRE(runtime->Stop().HasValue());
+        }
+        const auto terminal = runtime->Snapshot();
+        const auto position = runtime->Controls().sources.front().pose.position;
+        auto controls = runtime->Controls();
+        controls.sources.front().pose.position.x += 1.0F;
+        const auto edited = runtime->SetControls(controls);
+        CHECK(edited.HasError());
+        if (edited.HasError())
+            CHECK(edited.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+        const auto queued = runtime->SetControls(Event(XRSessionEvent::BecameFocused));
+        CHECK(queued.HasError());
+        if (queued.HasError())
+            CHECK(queued.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+        CHECK(runtime->Snapshot().playback == terminal.playback);
+        CHECK(runtime->Snapshot().cursor == terminal.cursor);
+        CHECK(runtime->Controls().sources.front().pose.position == position);
     }
 
     TEST_CASE("Simulator rejects unsupported view count without partially acquiring images", "[xr][simulator][runtime]") {

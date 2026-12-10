@@ -7,6 +7,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdlib>
 #include <fstream>
 
@@ -500,6 +501,54 @@ namespace {
         REQUIRE(workflow->Step().HasValue());
         Frame(*workflow);
         CHECK(X(*workflow) == Catch::Approx(initial + 2.0F));
+    }
+
+    TEST_CASE("Simulator project rejects live edits while replay owns the stream", "[xr][simulator][workflow]") {
+        enum class Replay {
+            Running,
+            Paused,
+            Exhausted
+        };
+        const auto mode = GENERATE(Replay::Running, Replay::Paused, Replay::Exhausted);
+        Project project;
+        auto workflow = Open(project.root);
+        const auto asset = workflow->Artifacts()->ReadScenario("Scenarios/recorded-movement.json");
+        REQUIRE(asset.HasValue());
+        const auto scenario = ParseXRSimulatorScenario(asset.Value());
+        REQUIRE(scenario.HasValue());
+        REQUIRE(workflow->Model().Import(workflow->Model().Snapshot().state.session.session, asset.Value()).HasValue());
+        Frame(*workflow);
+        Apply(*workflow, XRSimulatorCommandKind::Replay);
+        Frame(*workflow);
+        if (mode == Replay::Paused)
+            REQUIRE(workflow->Pause().HasValue());
+        if (mode == Replay::Exhausted)
+            for (std::size_t step = 0; step < scenario.Value().Steps().size(); ++step)
+                Frame(*workflow);
+
+        const auto before = workflow->Model().Snapshot();
+        REQUIRE(before.state.playback == (mode == Replay::Running ? XRSimulatorPlayback::Replaying : XRSimulatorPlayback::Paused));
+        auto edited = before.controls;
+        edited.sources.front().pose.position.x += 1.0F;
+        for (const auto &controls : {edited, LifecycleEvent(XRSessionEvent::SessionLost)}) {
+            const auto refused = workflow->Model().Apply({before.state.session.session, XRSimulatorCommandKind::Controls, controls});
+            CHECK(refused.HasError());
+            if (refused.HasError())
+                CHECK(refused.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+        }
+        const auto retained = workflow->Model().Snapshot();
+        CHECK(retained.state.session.session == before.state.session.session);
+        CHECK(retained.state.cursor == before.state.cursor);
+        CHECK(retained.state.relativeNanoseconds == before.state.relativeNanoseconds);
+        CHECK(retained.controls.sources.front().pose.position == before.controls.sources.front().pose.position);
+
+        Apply(*workflow, XRSimulatorCommandKind::Reset);
+        const auto live = workflow->Model().Snapshot();
+        REQUIRE(live.state.session.session != before.state.session.session);
+        auto controls = live.controls;
+        controls.sources.front().pose.position.x += 1.0F;
+        REQUIRE(workflow->Model().Apply({live.state.session.session, XRSimulatorCommandKind::Controls, controls}).HasValue());
+        CHECK(workflow->Model().Snapshot().controls.sources.front().pose.position == controls.sources.front().pose.position);
     }
 
     TEST_CASE("Simulator weak model and project artifact capability revoke on actual parent retirement", "[xr][simulator][workflow]") {

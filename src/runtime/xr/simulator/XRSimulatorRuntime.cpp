@@ -218,8 +218,13 @@ namespace Horo::XR {
 
     /** @copydoc XRSimulatorRuntime::SetControls */
     Result<void> XRSimulatorRuntime::SetControls(const XRSimulatorStep &controls) {
+        using enum Horo::XR::XRSimulatorPlayback;
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
+        if (impl_->playback == Failed || impl_->playback == Stopped)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (impl_->replay || (!controls.executeFrame && impl_->pendingEvent))
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (auto shape = ValidateXRSimulatorStep(controls); shape.HasError())
             return shape;
         if (auto binding = impl_->ValidateControlBindings(controls, impl_->activeBindings); binding.HasError())

@@ -46,6 +46,10 @@ namespace {
         frame.failure = XRFakeFailure::Wait;
         REQUIRE(runtime->SetControls(frame).HasValue());
         REQUIRE(runtime->SetControls(Event(XRSessionEvent::FocusLost)).HasValue());
+        const auto competing = runtime->SetControls(Event(XRSessionEvent::SessionLost));
+        CHECK(competing.HasError());
+        if (competing.HasError())
+            CHECK(competing.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
         REQUIRE(runtime->ArmCapture().HasValue());
         REQUIRE(runtime->Step({}).HasError());
         CHECK(runtime->Snapshot().capture.steps == 0);

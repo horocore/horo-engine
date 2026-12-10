@@ -101,6 +101,11 @@ Capture accepts only admitted simulator interaction during execution, including
 midrun control edits and consumed events. It cannot consume native snapshots or
 grant native capture consent. The manifest fixes purpose to simulator development,
 retention to memory until explicit export, and export to synthetic controls only.
+One event-only command can await the next admitted simulator step. It runs before
+the independently staged frame controls, and a competing event receives a typed
+refusal. Live controls remain available during an interactive pause. Replay owns
+its controls through pause or exhaustion, and terminal playback rejects live
+edits until a successful reset or load.
 Capture has independent step, conservative encoded-byte and logical-duration
 bounds (hard maximum 60 seconds). Byte accounting reserves the manifest and
 measures encoded steps, not RSS or `sizeof` storage. Exhaustion preserves a
