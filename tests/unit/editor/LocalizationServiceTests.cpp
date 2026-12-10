@@ -481,6 +481,8 @@ namespace {
             "workspace.local_agent.source_patch_transaction_cancelled",
             "workspace.local_agent.source_patch_transaction_preparing",
             "workspace.local_agent.source_patch_audit_proposal",
+            "workspace.local_agent.source_patch_audit_sequence",
+            "workspace.local_agent.source_patch_audit_files",
             "workspace.local_agent.source_patch_audit_historical",
             "workspace.local_agent.source_patch_audit_applied",
             "workspace.local_agent.source_patch_audit_saved",

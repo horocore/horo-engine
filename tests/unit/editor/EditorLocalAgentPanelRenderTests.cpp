@@ -31,6 +31,7 @@
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceEditorSession.h"
 #include "editor/source_editor/SourceReviewApplication.h"
+#include "editor/source_editor/SourceReviewHistory.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
@@ -3393,6 +3394,112 @@ namespace {
         const auto stale = fixture.DrawnText();
         CHECK(stale.find("Validation is stale.") != std::string::npos);
         CHECK(stale.find("Approve tests") == std::string::npos);
+    }
+
+    TEST_CASE("Restored source audit identifies its exact application and accepted file count", "[editor][agent][source][history]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        project.Put("one", "a.cpp");
+        project.Put("two", "b.cpp");
+        project.Put("three", "c.cpp");
+        SourceFileOpenService sources{project.directory};
+        const auto open = [&](const char *name) {
+            const auto opened = sources.Open({.path = name});
+            REQUIRE(opened.HasValue());
+            REQUIRE(opened.Value().sourceSnapshot);
+            return *opened.Value().sourceSnapshot;
+        };
+        const auto first = open("a.cpp");
+        const auto rejected = open("b.cpp");
+        const auto last = open("c.cpp");
+        auto planned = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[
+                {"kind":"edit","path":"a.cpp","hunks":[{"offset":0,"before":"one","after":"private replacement"}]},
+                {"kind":"edit","path":"b.cpp","hunks":[{"offset":0,"before":"two","after":"reject this"}]},
+                {"kind":"edit","path":"c.cpp","hunks":[{"offset":0,"before":"three","after":"another replacement"}]}
+            ]})",
+            {{first, rejected, last}, "private model", 1}, "layout-test", 1);
+        REQUIRE(planned.HasValue());
+        auto review = std::move(planned).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {0}, ReviewChoice::Accept).HasValue());
+        REQUIRE(review.decisions.Decide(*review.plan, {1}, ReviewChoice::Reject).HasValue());
+        REQUIRE(review.decisions.Decide(*review.plan, {2}, ReviewChoice::Accept).HasValue());
+        const auto redacted = Audit(review.proposal);
+        REQUIRE(redacted.HasValue());
+        const auto decisions = review.decisions.Encode();
+        const SourceReviewAudit record{.proposal = redacted.Value(),
+                                       .decisionDigest = ComputeSha256(std::as_bytes(std::span{decisions})),
+                                       .choices = {{ReviewState::Accepted}, {ReviewState::Rejected}, {ReviewState::Accepted}},
+                                       .revisions = {{0, first.Revision(), first.Revision() + 1},
+                                                     {2, last.Revision(), last.Revision() + 1}}};
+        const auto historyPath = project.directory / ".horo/local/agent/source-review-history";
+        const auto readDisk = [](const std::filesystem::path &path) {
+            std::ifstream disk{path, std::ios::binary};
+            REQUIRE(disk.good());
+            return std::string(std::istreambuf_iterator<char>{disk}, {});
+        };
+        std::uint64_t sequence{};
+        SECTION("Latest persisted application is numbered even for an identical proposal digest") {
+            NativeDurableFileSystem files;
+            ProjectMutationCoordinator mutations{files};
+            for (std::uint64_t expected = 1; expected <= 2; ++expected) {
+                const auto written =
+                    WriteSourceReviewHistory(project.directory, record, 0, SourceReviewDisposition::Saved, mutations, files);
+                REQUIRE(written.HasValue());
+                REQUIRE_FALSE(written.Value().durabilityError);
+                CHECK(written.Value().sequence == expected);
+                sequence = written.Value().sequence;
+            }
+        }
+        SECTION("A historical record without a sequence has no invented application number") {
+            const auto encoded = EncodeSourceReviewAudit(record);
+            REQUIRE(encoded.HasValue());
+            std::filesystem::create_directories(historyPath.parent_path());
+            std::ofstream disk{historyPath, std::ios::binary};
+            REQUIRE(static_cast<bool>(disk << "horo.source-review-history.v1\n" << encoded.Value() << '\n'));
+        }
+        const auto beforeHistory = readDisk(historyPath);
+        SourceReviewTransactions history;
+        unsigned undoRequests{};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.sourceReviewTransaction = [&] {
+                return history.Status();
+            };
+            panel.requestSourceReviewUndo = [&](const auto &, auto &) {
+                ++undoRequests;
+                return true;
+            };
+        }, {}, {}, true, {}, {}, 1};
+        const auto idle = fixture.DrawnText();
+        CHECK(idle.find("Application #") == std::string::npos);
+        CHECK(idle.find("Files in this application") == std::string::npos);
+        REQUIRE(Await([&] {
+            history.UpdateAuditHistory(&fixture.jobs, project.directory, nullptr, nullptr);
+            return history.Status().audit || history.Status().auditHistoryError;
+        }));
+        const auto status = history.Status();
+        REQUIRE_FALSE(status.auditHistoryError);
+        REQUIRE(status.audit);
+        CHECK(status.audit->historySequence == sequence);
+        CHECK(status.audit->revisions.size() == 2);
+        CHECK_FALSE(status.canUndo);
+        const auto loaded = fixture.DrawnText();
+        CHECK(loaded.find("Last applied proposal") != std::string::npos);
+        CHECK((loaded.find("Application #") != std::string::npos) == (sequence != 0));
+        CHECK((loaded.find("Application #2") != std::string::npos) == (sequence == 2));
+        CHECK(loaded.find("Application #0") == std::string::npos);
+        CHECK(loaded.find("Application #1") == std::string::npos);
+        CHECK(loaded.find("Files in this application 2") != std::string::npos);
+        CHECK(loaded.find("Undo applied changes") == std::string::npos);
+        CHECK(loaded.find("private replacement") == std::string::npos);
+        CHECK(loaded.find("private model") == std::string::npos);
+        CHECK(loaded.find("a.cpp") == std::string::npos);
+        CHECK(undoRequests == 0);
+        CHECK(readDisk(historyPath) == beforeHistory);
+        CHECK(readDisk(project.directory / "a.cpp") == "one");
+        CHECK(readDisk(project.directory / "b.cpp") == "two");
+        CHECK(readDisk(project.directory / "c.cpp") == "three");
     }
 
     TEST_CASE("A queued group undo cannot revert a replacement source review", "[editor][agent][source]") {

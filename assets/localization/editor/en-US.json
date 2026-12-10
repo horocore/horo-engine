@@ -488,6 +488,8 @@
     "workspace.local_agent.source_patch_transaction_cancelled": {"text": "The source review action was cancelled."},
     "workspace.local_agent.source_patch_transaction_preparing": {"text": "Preparing accepted source changes…"},
     "workspace.local_agent.source_patch_audit_proposal": {"text": "Last applied proposal"},
+    "workspace.local_agent.source_patch_audit_sequence": {"text": "Application #{0}"},
+    "workspace.local_agent.source_patch_audit_files": {"text": "Files in this application {0}"},
     "workspace.local_agent.source_patch_audit_historical": {"text": "From history"},
     "workspace.local_agent.source_patch_audit_applied": {"text": "Applied"},
     "workspace.local_agent.source_patch_audit_saved": {"text": "Saved"},

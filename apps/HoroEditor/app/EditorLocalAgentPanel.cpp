@@ -2941,15 +2941,25 @@ namespace Horo::Editor {
                                                    state, contextLifetime_->Token(), command);
             }
 
-            /** @brief Presents the content-free proposal identifier for the latest successful application. */
+            /** @brief Presents the redacted attribution for the latest successful application. */
             void DrawSourceAudit(const Proposals::SourceReviewAudit &audit, const Proposals::SourceReviewDisposition disposition,
                                  const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 constexpr std::array keys{"source_patch_audit_historical", "source_patch_audit_applied", "source_patch_audit_saved",
                                           "source_patch_audit_reverted", "source_patch_audit_stale"};
-                const auto label =
-                    std::format("{} {} · {}", LocalizedText(locale, "source_patch_audit_proposal"), FormatSha256(audit.proposal.digest),
-                                LocalizedText(locale, keys[static_cast<std::size_t>(disposition)]));
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, label, Theme::Muted(), fonts);
+                const auto width = ImGui::GetContentRegionAvail().x;
+                sourceAuditLine_.clear();
+                std::format_to(std::back_inserter(sourceAuditLine_), "{} {} · {}", LocalizedText(locale, "source_patch_audit_proposal"),
+                               FormatSha256(audit.proposal.digest), LocalizedText(locale, keys[static_cast<std::size_t>(disposition)]));
+                Ui::WrappedText(width, sourceAuditLine_, Theme::Muted(), fonts);
+                const auto drawNumber = [&](const char *key, const std::uint64_t number) {
+                    sourceAuditLine_.clear();
+                    std::vformat_to(std::back_inserter(sourceAuditLine_), LocalizedText(locale, key), std::make_format_args(number));
+                    Ui::WrappedText(width, sourceAuditLine_, Theme::Muted(), fonts);
+                };
+                if (audit.historySequence)
+                    drawNumber("source_patch_audit_sequence", audit.historySequence);
+                if (!audit.revisions.empty())
+                    drawNumber("source_patch_audit_files", audit.revisions.size());
             }
 
             /** @brief Explicitly checkpoints the exact inert proposal and current unit decisions on the storage worker. */
@@ -3449,6 +3459,7 @@ namespace Horo::Editor {
             decltype(PanelContext::sourceReviewTransaction) sourceReviewTransaction_;
             decltype(PanelContext::requestSourceReviewValidation) requestSourceReviewValidation_;
             std::weak_ptr<const Proposals::SourceReviewAudit> sourceReviewActionAudit_;
+            std::string sourceAuditLine_;
             Proposals::SourceReviewValidation sourceReviewActionValidation_{};
             bool sourceReviewActionCanRunTests_{};
             bool sourceReviewActionCanUndo_{};
