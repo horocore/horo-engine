@@ -306,6 +306,9 @@ namespace Horo::Application::Internal {
         const auto implementation = observed.runtime.runtimeVersion;
         const OpenXRRuntimeVersion runtime{XR_VERSION_MAJOR(implementation), XR_VERSION_MINOR(implementation),
                                            XR_VERSION_PATCH(implementation)};
+        if (runtime.major == 0)
+            return Outcome::Failure(
+                MakeError(XRErrors::OperationInvalid, "Packaged XR qualification requires a nonzero runtime implementation major."));
         const auto &component = loader_->Component();
         const auto &manifest = component.Manifest();
         const auto &deployment = loader_->Deployment();

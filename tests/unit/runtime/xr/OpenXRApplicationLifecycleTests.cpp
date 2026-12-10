@@ -1673,6 +1673,57 @@ namespace Horo::Tests::OpenXRApplication {
         }
     }  // namespace
 
+    TEST_CASE("XR desktop qualification requires a nonzero runtime implementation major",
+              "[xr][application][setup][implementation-version]") {
+        using enum Editor::EditorXrSetupTestState;
+        using enum Editor::EditorXrSetupIssue;
+        const auto implementation = GENERATE(XR_MAKE_VERSION(0, 0, 0), XR_MAKE_VERSION(0, 8, 70'000), XR_MAKE_VERSION(9, 8, 70'000));
+        // Raw OpenXR discovery permits major zero; packaged launcher qualification requires a nonzero major.
+        const bool qualifiedVersion = XR_VERSION_MAJOR(implementation) != 0;
+        CAPTURE(implementation);
+        ApplicationFixture fixture{true};
+        fixture.script.census.implementationVersion = implementation;
+        const auto renderer = fixture.frontend->Capabilities().support;
+        const auto component = fixture.product.Candidate().component.IdentityDigest();
+        const Host::OpenXRDesktopProbeTarget target{fixture.product.platform.operatingSystem, "Actual scripted runtime",
+                                                    "Observed native system", component};
+        fixture.CreatePlay();
+        const auto initial = fixture.play->ReadSetup();
+        REQUIRE(initial.rendererReady);
+        REQUIRE(initial.loaderMajor == 1);
+        CHECK(RequireValue(fixture.session->BorrowPreparation()).system.runtime.runtimeVersion == implementation);
+        RequireValue(fixture.play->RequestSetupTest());
+        fixture.play->PumpSetupTest();
+        const auto setup = fixture.play->ReadSetup();
+        CHECK(setup.loaderMajor == initial.loaderMajor);
+        CHECK(setup.rendererReady);
+        CHECK(setup.test == (qualifiedVersion ? Passed : Failed));
+        CHECK(setup.issue == (qualifiedVersion ? None : Invalid));
+        CHECK(setup.display.has_value() == qualifiedVersion);
+        CHECK(fixture.play->ReadDeviceQualificationPreflight().HasValue() == qualifiedVersion);
+        CHECK(fixture.script.native.liveSessions == 0);
+
+        const auto packaged = fixture.session->ProbeDesktopTarget(*fixture.bindings, target, renderer);
+        CHECK(fixture.script.native.liveSessions == 0);
+        CHECK(fixture.script.events.begins == 0);
+        CHECK(fixture.script.swapchain.creates == 0);
+        if (qualifiedVersion) {
+            REQUIRE(packaged.HasValue());
+            const Host::OpenXRRuntimeVersion version{XR_VERSION_MAJOR(implementation), XR_VERSION_MINOR(implementation),
+                                                     XR_VERSION_PATCH(implementation)};
+            CHECK(packaged.Value().Compatibility().runtimeVersion == version);
+            CHECK(packaged.Value().Compatibility().loader.LoaderApiVersion().major == initial.loaderMajor);
+        } else {
+            CHECK(packaged.HasError());
+            if (packaged.HasError()) {
+                const auto &expected = XR::XRErrors::OperationInvalid;
+                CHECK(packaged.ErrorValue().domain.Value() == expected.domain.Value());
+                CHECK(packaged.ErrorValue().code.Value() == expected.code.Value());
+            }
+        }
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
     TEST_CASE("XR Setup and desktop preflight require the selected renderer to admit stereo", "[xr][application][setup][selected-stereo]") {
         using enum Editor::EditorXrSetupTestState;
         using enum Editor::EditorXrSetupIssue;
