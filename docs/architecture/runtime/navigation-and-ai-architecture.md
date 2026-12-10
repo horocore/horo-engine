@@ -4311,7 +4311,7 @@ template's authored object and AI identity together. Streamed baselines cannot
 claim either identity. Ordinary group creation using either identity must match the
 independent cooked template's exact object, agent and controller binding.
 The product proposes nearby agents at the structural
-cutoff, limits the batch to free scheduler slots and yields the command slot to
+cutoff, limits the batch to free scheduler and canonical AI slots, and yields the command slot to
 pending structural work. On a mounted World it retains global positions and
 projects them through the current origin before creating entities. An agent
 already suspended by the scheduler can return to the reduced population when

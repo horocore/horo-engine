@@ -94,7 +94,7 @@ namespace Horo::AI {
         }
 
         TEST_CASE("Scene structural publication transfers a reduced identity with its canonical AI", "[ai][reduced-population][scene]") {
-            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            auto runtime = std::move(AiSceneRuntime::Create({.maximumAgents = 1})).Value();
             const auto fixture = TestSupport::MakeFixture(10, 20, 30, 0);
             const auto identity = fixture.agent.agent.agent;
             const std::array manifest{AiReducedAgent{identity, {1000, 0, 0}}};
@@ -160,8 +160,10 @@ namespace Horo::AI {
                 return commit(std::move(commands));
             };
             std::array<AiReducedAgent, 1> nearby{};
+            CHECK(runtime.LimitStructuralAdditionsAtSafePoint(2).Value() == 1);
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 1);
             REQUIRE(promote()->ResultValue());
+            CHECK(runtime.LimitStructuralAdditionsAtSafePoint(2).Value() == 0);
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
             const auto scene = scenes.ActiveScene();
             REQUIRE(scene);
@@ -176,10 +178,12 @@ namespace Horo::AI {
                 return commit(std::move(commands));
             };
             REQUIRE(demote()->Failure());
+            CHECK(runtime.LimitStructuralAdditionsAtSafePoint(2).Value() == 0);
             CHECK(capability.ResolveAgent(identity).Value() == canonical.Value());
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
             allowDemotion = true;
             REQUIRE(demote()->ResultValue());
+            CHECK(runtime.LimitStructuralAdditionsAtSafePoint(2).Value() == 1);
             CHECK(capability.ResolveAgent(identity).HasError());
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 1);
             CHECK(nearby.front().agent == identity);
@@ -189,6 +193,7 @@ namespace Horo::AI {
             const auto replacement = capability.ResolveAgent(identity);
             REQUIRE(replacement.HasValue());
             CHECK(replacement.Value() != canonical.Value());
+            CHECK(runtime.LimitStructuralAdditionsAtSafePoint(2).Value() == 0);
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
             scenes.Shutdown();
         }

@@ -691,6 +691,15 @@ namespace Horo::AI {
         /** @brief Returns the exact active AI/Scene binding. */
         [[nodiscard]] Result<AiSceneActivationBinding> ActiveBinding() const;
 
+        /** @brief Bounds a detached structural addition batch by the currently available canonical agent slots.
+         * @param requested Maximum number of additions the Scene host would propose without retiring any current owners.
+         * @return The admitted capacity limit or a typed unavailable-owner failure.
+         * @details Includes never-used and recyclable retired slots. Existing owners reserve their slots regardless of scheduler
+         * registration or activation state. Consumes no slots, invokes no callbacks and does not replace transaction validation.
+         * @pre Call on the active Scene's simulation owner lane.
+         */
+        [[nodiscard]] Result<std::size_t> LimitStructuralAdditionsAtSafePoint(std::size_t requested) const;
+
         /** @brief Cancels owned work and closes admission; retained external snapshots remain valid.
          * @details A call from another thread leaves shutdown to the simulation owner.
          */

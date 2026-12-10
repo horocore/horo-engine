@@ -142,7 +142,8 @@ namespace Horo::WorldCook {
                 return std::move(compiled.Value().plan);
             }
 
-            MountedReducedPopulation(A::AssetRegistry &registry, JobSystem &jobs, const GameplayWorldSelection *native) {
+            MountedReducedPopulation(A::AssetRegistry &registry, JobSystem &jobs, const GameplayWorldSelection *native,
+                                     const bool twoNearbyCandidates) {
                 namespace D = AI::DecisionGraphTestSupport;
                 std::vector<std::uint8_t> cookedNativeGraph;
                 const auto plan = CookPlan(native, cookedNativeGraph);
@@ -156,12 +157,12 @@ namespace Horo::WorldCook {
                 S::SceneDefinitionBuilder builder{SceneCook::SceneDefinitionIdForAsset(manifestId), {1}};
                 for (const auto member : {Agent, DistantAgent}) {
                     S::RuntimeEntityDefinition entity{.object = member};
-                    entity.localTransform.translation.x = member == Agent ? -2.0F : 20.0F;
+                    entity.localTransform.translation.x = member == Agent || twoNearbyCandidates ? -2.0F : 20.0F;
                     entity.components.aiAgent = AI::AiAgentComponent{.agent = D::MakeIdentity<AI::AgentId>(member.value)};
                     entity.components.aiController = AI::AiControllerComponent{.controller = controller,
-                                                                                 .decisionAsset = plan->Root(),
-                                                                                 .blackboardSchema = decisions.schema->Identity(),
-                                                                                 .enabled = true};
+                                                                               .decisionAsset = plan->Root(),
+                                                                               .blackboardSchema = decisions.schema->Identity(),
+                                                                               .enabled = true};
                     builder.Add(std::move(entity));
                 }
                 const auto definition = std::move(builder).Build();
@@ -200,16 +201,19 @@ namespace Horo::WorldCook {
                 AI::AiSceneCookedDecisionExecution execution{jobs, {}, {}};
                 execution.scheduler.mode = AI::AiSchedulingMode::BestEffort;
                 execution.scheduler.simulationProfile = AI::AiDecisionSimulationProfile{200, 400, 600, 2, 1};
-                input = std::make_shared<const HeadlessCookedDecisionInput>(HeadlessCookedDecisionInput{
-                    .committed = *assets,
-                    .environment = native ? AI::DecisionCompilationEnvironment{} : decisions.Environment(),
-                    .bindings = native ? std::vector<HeadlessCookedDecisionBinding>{{controller, graphId}}
-                                       : std::vector<HeadlessCookedDecisionBinding>{},
-                    .execution = execution,
-                    .provider = native ? HeadlessDecisionProvider::SelectedNativeGameplay : HeadlessDecisionProvider::Captured,
-                    .simulationAnchor = Anchor,
-                    .reducedPopulation = HeadlessReducedPopulationSelection{
-                        std::make_shared<const S::RuntimeSceneDefinition>(std::move(population).Value()), 1}});
+                input = std::make_shared<const HeadlessCookedDecisionInput>(
+                    HeadlessCookedDecisionInput{.committed = *assets,
+                                                .environment = native ? AI::DecisionCompilationEnvironment{} : decisions.Environment(),
+                                                .bindings = native ? std::vector<HeadlessCookedDecisionBinding>{{controller, graphId}}
+                                                                   : std::vector<HeadlessCookedDecisionBinding>{},
+                                                .execution = execution,
+                                                .provider = native ? HeadlessDecisionProvider::SelectedNativeGameplay
+                                                                   : HeadlessDecisionProvider::Captured,
+                                                .simulationAnchor = Anchor,
+                                                .reducedPopulation =
+                                                    HeadlessReducedPopulationSelection{std::make_shared<const S::RuntimeSceneDefinition>(
+                                                                                           std::move(population).Value()),
+                                                                                       twoNearbyCandidates ? 2U : 1U}});
             }
         };
 
@@ -247,11 +251,11 @@ namespace Horo::WorldCook {
             explicit MountedCellProduct(const bool enableLive, const bool firstDemand, const std::size_t maximumResidents = 1,
                                         const bool withReducedPopulation = false,
                                         const std::optional<GameplayWorldSelection> &gameplay = std::nullopt,
-                                        const bool nativeDecisions = false) {
+                                        const bool nativeDecisions = false, const bool limitCanonicalPopulation = false) {
                 namespace N = Network;
                 if (withReducedPopulation) {
                     REQUIRE((!nativeDecisions || gameplay.has_value()));
-                    reduced_.emplace(registry_, jobs_, nativeDecisions ? &*gameplay : nullptr);
+                    reduced_.emplace(registry_, jobs_, nativeDecisions ? &*gameplay : nullptr, limitCanonicalPopulation);
                     // These two mutually exclusive cells represent the same moving gameplay anchor.
                     fixture_.entities.front().localTransform.translation.x = -2;
                     fixture_.entities.back().localTransform.translation.x = -1;
@@ -298,6 +302,8 @@ namespace Horo::WorldCook {
                                                    .cookedDecisions = reduced_ ? reduced_->input : nullptr,
                                                    .mountedWorld = std::make_shared<const CommittedWorldSelection>(std::move(selection)),
                                                    .worldJobs = &jobs_};
+                if (limitCanonicalPopulation)
+                    input.aiSettings.maximumAgents = 1;
                 auto composition =
                     ComposeHeadlessSceneNetworkServices(std::make_shared<const S::RuntimeSceneDefinition>(std::move(built).Value()),
                                                         std::move(input), {}, gameplay);
@@ -828,7 +834,11 @@ namespace Horo::WorldCook {
         using Population = MountedReducedPopulation;
         std::optional<GameplayWorldSelection> gameplay;
         std::optional<NativeDecisionCounters> native;
+        bool limitCanonicalPopulation = false;
         SECTION("with only Scene and AI owners") {}
+        SECTION("one canonical slot bounds two nearby promotion candidates") {
+            limitCanonicalPopulation = true;
+        }
         SECTION("with a selected native Gameplay owner") {
             gameplay.emplace();
             gameplay->moduleId = "game.tests";
@@ -846,8 +856,10 @@ namespace Horo::WorldCook {
             REQUIRE((revision >> gameplay->descriptorRevision));
             native.emplace(gameplay->nativeArtifact);
         }
-        MountedCellProduct product{true, false, 1, true, gameplay, native.has_value()};
-        const auto starts = [&] { return native ? native->Starts() : product.ReducedDecisions().starts; };
+        MountedCellProduct product{true, false, 1, true, gameplay, native.has_value(), limitCanonicalPopulation};
+        const auto starts = [&] {
+            return native ? native->Starts() : product.ReducedDecisions().starts;
+        };
         const auto initialHeight = product.ParentHeight();
         REQUIRE_FALSE(product.Find(Population::Anchor));
         REQUIRE_FALSE(product.Find(Population::Agent));
@@ -867,6 +879,14 @@ namespace Horo::WorldCook {
         CHECK(product.WorldPosition(*first).Value() == Math::WorldCoordinate64::FromMillimeters(-1000, 0, 0));
         if (gameplay && !native)
             CHECK(product.ParentHeight() < initialHeight);
+        if (limitCanonicalPopulation) {
+            for (int frame = 0; frame < 4; ++frame)
+                static_cast<void>(product.RunFrame());
+            CHECK(product.Find(Population::Agent) == first);
+            CHECK_FALSE(product.Find(Population::DistantAgent));
+            CHECK(starts() == 1);
+            return;
+        }
 
         product.Withdraw();
         static_cast<void>(product.UntilAttached(false));

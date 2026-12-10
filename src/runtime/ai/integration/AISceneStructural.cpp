@@ -45,6 +45,11 @@ namespace Horo::AI::Detail {
                    (!state.sceneOwner || state.sceneOwner->SameIncarnation(scene));
         }
 
+        /** @brief Checks whether this slot can issue another exact agent generation when retired. */
+        [[nodiscard]] bool CanRecycleSlot(const AgentRuntimeState &agent) noexcept {
+            return agent.record.handle.slot.generation < std::numeric_limits<std::uint32_t>::max();
+        }
+
         using ReducedPositionSource = std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)>;
 
         /** @brief Detached additions and preallocated indexes; existing tasks never move during preparation. */
@@ -258,8 +263,7 @@ namespace Horo::AI::Detail {
             // Reuse only retired slots with a fresh generation. Exhausted generations remain permanent tombstones.
             for (std::size_t index = 0; index < state.agents.size() && candidate->slots.size() < agents.size(); ++index) {
                 const auto &agent = state.agents[index];
-                if ((agent.retired || std::ranges::find(candidate->removals, index) != candidate->removals.end()) &&
-                    agent.record.handle.slot.generation < std::numeric_limits<std::uint32_t>::max())
+                if ((agent.retired || std::ranges::find(candidate->removals, index) != candidate->removals.end()) && CanRecycleSlot(agent))
                     candidate->slots.push_back({static_cast<std::uint32_t>(index), agent.record.handle.slot.generation + 1});
             }
             const auto appended = agents.size() - candidate->slots.size();
@@ -421,6 +425,22 @@ namespace Horo::AI::Detail {
 }  // namespace Horo::AI::Detail
 
 namespace Horo::AI {
+    /** @copydoc AiSceneRuntime::LimitStructuralAdditionsAtSafePoint */
+    Result<std::size_t> AiSceneRuntime::LimitStructuralAdditionsAtSafePoint(const std::size_t requested) const {
+        using Count = Result<std::size_t>;
+        if (const auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
+            return Count::Failure(owner.ErrorValue());
+        const auto &slots = active_->agents;
+        auto capacity = std::min(requested, settings_.maximumAgents - slots.size());
+        for (const auto &slot : slots) {
+            if (capacity == requested)
+                break;
+            if (slot.retired && Detail::CanRecycleSlot(slot))
+                ++capacity;
+        }
+        return Count::Success(capacity);
+    }
+
     /** @copydoc AiSceneRuntime::MakeReducedPopulationStructuralParticipant */
     Result<std::unique_ptr<Runtime::SceneStructuralParticipant>> AiSceneRuntime::MakeReducedPopulationStructuralParticipant(
         const std::span<const AiControllerDescriptor> descriptors, std::shared_ptr<AiReducedPopulation> population,

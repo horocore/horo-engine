@@ -740,19 +740,26 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             const auto admission =
                 Runtime::SceneStructuralAdmission{scene->RuntimeId(), input.registry.Snapshot().Revision(), record_->sceneCancellation};
             const auto &profile = *input.cookedDecisions->execution->scheduler.simulationProfile;
-            if (auto demoted = record_->reducedPopulation->QueueDemotions(
-                    *record_->scenes, *scene, std::span(handles).first(scheduled.Value()), *scheduler.Value(),
-                    record_->ai->CapabilityAtSafePoint(), admission, [&](const Runtime::EntityRef entity) {
-                        if (entity == *anchorOwner)
-                            return false;
-                        const auto position = CaptureProjectSceneWorldPosition(*scene, entity, origin.Value().Origin());
-                        return position.HasValue() && OutsideReducedRadius(anchor.Value(), position.Value(),
-                                                                            profile.suspensionDistanceMillimeters);
-                    });
+            if (auto demoted =
+                    record_->reducedPopulation->QueueDemotions(*record_->scenes, *scene, std::span(handles).first(scheduled.Value()),
+                                                               *scheduler.Value(), record_->ai->CapabilityAtSafePoint(), admission,
+                                                               [&](const Runtime::EntityRef entity) {
+                if (entity == *anchorOwner)
+                    return false;
+                const auto position = CaptureProjectSceneWorldPosition(*scene, entity, origin.Value().Origin());
+                return position.HasValue() && OutsideReducedRadius(anchor.Value(), position.Value(), profile.suspensionDistanceMillimeters);
+            });
                 demoted.HasError())
                 return demoted;
-            return record_->reducedPopulation->QueuePromotions(
-                *record_->scenes, origin.Value(), anchor.Value(), handles.size() - scheduled.Value(), admission);
+            if (record_->reducedPopulation->pending)
+                return Result<void>::Success();
+            const auto requested =
+                std::min(handles.size() - scheduled.Value(), input.cookedDecisions->reducedPopulation->maximumPromotions);
+            const auto capacity = record_->ai->LimitStructuralAdditionsAtSafePoint(requested);
+            if (capacity.HasError())
+                return Result<void>::Failure(capacity.ErrorValue());
+            return record_->reducedPopulation->QueuePromotions(*record_->scenes, origin.Value(), anchor.Value(), capacity.Value(),
+                                                               admission);
         }
 
         /** @brief Tests the same axis-aligned metric as reduced promotion, using the outer hysteresis radius. */
