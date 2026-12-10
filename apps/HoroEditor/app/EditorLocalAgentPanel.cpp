@@ -3070,6 +3070,10 @@ namespace Horo::Editor {
                     status_ = "source_patch_checkpoint_missing";
                     return;
                 }
+                if (ValidateRestoredEditorPatchCheckpoint(*loaded.Value()).HasError()) {
+                    status_ = "source_patch_checkpoint_stale";
+                    return;
+                }
                 PresentPatchReview(std::move(loaded).Value().value());
                 response_.clear();
                 status_ = "source_patch_checkpoint_loaded";

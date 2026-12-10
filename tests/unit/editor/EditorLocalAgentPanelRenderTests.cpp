@@ -3454,6 +3454,63 @@ namespace {
         CHECK(readDisk(project.directory / "file.cpp") == exactDisk);
     }
 
+    TEST_CASE("A loaded source checkpoint rechecks accepted leases before publication", "[editor][agent][source][history]") {
+        using namespace Proposals;
+        const auto decision = GENERATE(ReviewState::Pending, ReviewState::Accepted, ReviewState::Rejected);
+        CAPTURE(decision);
+        TestSupport::SourceProject project;
+        constexpr auto original = "one two";
+        project.Put(original, "file.cpp");
+        const auto path = project.directory / "file.cpp";
+        const auto identity = project.Identity("file.cpp", 1);
+        SourceDocumentService owner{project.directory};
+        const auto opened = owner.Open(identity, path);
+        REQUIRE(opened.HasValue());
+        const auto &source = opened.Value();
+        auto planned = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"file.cpp","hunks":[{"offset":0,"before":"one","after":"three"}]}]})",
+            {{source}, "test", 1}, "layout-test", 1);
+        REQUIRE(planned.HasValue());
+        auto review = std::move(planned).Value();
+        if (decision != ReviewState::Pending) {
+            const auto choice = decision == ReviewState::Accepted ? ReviewChoice::Accept : ReviewChoice::Reject;
+            REQUIRE(review.decisions.Decide(*review.plan, {0, 0}, choice).HasValue());
+        }
+        NativeDurableFileSystem files;
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        const auto checkpoint = project.directory / ".horo/local/agent/source-review";
+        const auto stored = files.ReadFileBounded(checkpoint, 4096);
+        REQUIRE(stored.HasValue());
+        const auto loaded = LoadEditorPatchCheckpoint(project.directory, "layout-test", std::span{&source, 1}, {}, &files);
+        REQUIRE(loaded.HasValue());
+        REQUIRE(loaded.Value());
+        const auto &restored = *loaded.Value();
+        CHECK(restored.proposal.Digest() == review.proposal.Digest());
+        REQUIRE(restored.decisions.State({0, 0}).Value() == decision);
+        REQUIRE(ValidateRestoredEditorPatchCheckpoint(restored).HasValue());
+
+        const auto changed = owner.Edit(identity.instance, {source.Revision(), 0, 3, "new"});
+        REQUIRE(changed.HasValue());
+        REQUIRE_FALSE(source.IsCurrent());
+        const auto publication = ValidateRestoredEditorPatchCheckpoint(restored);
+        if (decision == ReviewState::Accepted) {
+            REQUIRE(publication.HasError());
+            CHECK(publication.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
+        } else {
+            CHECK(publication.HasValue());
+        }
+        CHECK(restored.decisions.State({0, 0}).Value() == decision);
+        CHECK(changed.Value().Text() == "new two");
+        CHECK(changed.Value().IsCurrent());
+        const auto retained = files.ReadFileBounded(checkpoint, 4096);
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value() == stored.Value());
+        std::ifstream disk{path, std::ios::binary};
+        REQUIRE(disk.good());
+        CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == original);
+    }
+
     TEST_CASE("A review checkpoint retains the full set of offered source paths", "[editor][agent][source]") {
         using namespace Proposals;
         TestSupport::SourceProject project;

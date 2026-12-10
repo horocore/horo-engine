@@ -242,4 +242,11 @@ namespace Horo::Editor {
             return LoadResult::Failure(MakeError(Errors::Malformed));
         return Restore(std::move(*envelope), project, sources, canonical.Value(), files, stop);
     }
+
+    /** @copydoc ValidateRestoredEditorPatchCheckpoint */
+    Result<void> ValidateRestoredEditorPatchCheckpoint(const EditorLocalAgentPatchReview &review) {
+        if (review.decisions.HasAcceptedChanges() && !EditorPatchApplyKind(review))
+            return Result<void>::Failure(MakeError(Errors::StaleBase));
+        return Result<void>::Success();
+    }
 }  // namespace Horo::Editor
