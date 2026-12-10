@@ -1628,6 +1628,8 @@
     "workspace.blackboard.use_empty_collection_default": {"text": "Boş koleksiyon kullan"},
     "workspace.blackboard.empty_collection_default": {"text": "Varsayılan: boş koleksiyon"},
     "workspace.blackboard.add_default_element": {"text": "Varsayılan öğe ekle"},
+    "workspace.blackboard.new_default_element": {"text": "Yeni öğe"},
+    "workspace.blackboard.remove_default_element": {"text": "Öğeyi kaldır"},
     "workspace.blackboard.collection_default_item": {"text": "Varsayılan öğe"},
     "workspace.blackboard.usage_review": {"text": "Anahtar kullanımlarını incele"},
     "workspace.blackboard.review_change": {"text": "Önerilen anahtar değişikliğini incele"},

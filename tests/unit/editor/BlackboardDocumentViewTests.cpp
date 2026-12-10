@@ -43,15 +43,18 @@ namespace Horo::Editor {
             const AI::BlackboardKeyId first = AI::BlackboardKeyId::Create(3).Value();
             const AI::BlackboardKeyId second = AI::BlackboardKeyId::Create(7).Value();
 
-            explicit BlackboardDocumentRenderFixture(const AI::BlackboardValueKind firstKind = AI::BlackboardValueKind::Boolean) {
+            explicit BlackboardDocumentRenderFixture(AI::BlackboardValueKind firstKind = AI::BlackboardValueKind::Boolean)
+                : BlackboardDocumentRenderFixture(AI::BlackboardKeyDescriptor{.kind = firstKind}) {}
+
+            explicit BlackboardDocumentRenderFixture(AI::BlackboardKeyDescriptor descriptor) {
                 auto &io = ImGui::GetIO();
                 io.IniFilename = nullptr;
                 io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
                 Theme::ApplyCurrentTheme();
 
                 const auto schemaId = AI::BlackboardSchemaId::Create(11).Value();
-                const std::array keys{AI::BlackboardKeyDescriptor{.key = first, .kind = firstKind},
-                                      AI::BlackboardKeyDescriptor{.key = second}};
+                descriptor.key = first;
+                const std::array keys{std::move(descriptor), AI::BlackboardKeyDescriptor{.key = second}};
                 auto captured = AI::BlackboardSchema::Capture({.identity = schemaId, .keys = keys});
                 REQUIRE(captured.HasValue());
                 const auto schema = std::make_shared<const AI::BlackboardSchema>(std::move(captured).Value());
@@ -166,6 +169,47 @@ namespace Horo::Editor {
             CHECK_FALSE(fixture.draft.proposed.defaultValue);
             CHECK(fixture.draft.coordinateDefault == std::array<std::string, 3>{});
         }
+    }
+
+    TEST_CASE("Blackboard collection changes stay in the selected key proposal until durable review", "[unit][editor][blackboard]") {
+        AI::BlackboardCollectionValue saved{.elementKind = AI::BlackboardValueKind::SignedInteger, .count = 2};
+        saved.elements[0] = std::int64_t{42};
+        saved.elements[1] = std::int64_t{13};
+        BlackboardDocumentRenderFixture fixture{AI::BlackboardKeyDescriptor{.kind = AI::BlackboardValueKind::SignedInteger,
+                                                                            .cardinality = AI::BlackboardValueCardinality::Collection,
+                                                                            .maximumCollectionElements = 2,
+                                                                            .defaultValue = saved}};
+        fixture.document.usageReviewAvailable = true;
+        REQUIRE_FALSE(fixture.Draw().request);
+        REQUIRE(fixture.draft.collectionDefaultItem == 1);
+        CHECK(fixture.draft.numericDefault == "13");
+
+        fixture.draft.numericDefault = "17";
+        CHECK_FALSE(fixture.Draw().request);
+        CHECK(fixture.draft.proposed.defaultValue == AI::BlackboardValue{saved});
+        fixture.Activate("apply_default", true);
+        CHECK_FALSE(fixture.Draw().request);
+        auto expected = saved;
+        expected.elements[1] = std::int64_t{17};
+        REQUIRE(fixture.draft.proposed.defaultValue == AI::BlackboardValue{expected});
+        CHECK(fixture.document.snapshot.source->rows.front().descriptor.defaultValue == AI::BlackboardValue{saved});
+
+        fixture.Activate("review_change", true);
+        const auto output = fixture.Draw();
+        REQUIRE(output.request);
+        CHECK(output.request->operation == BlackboardDocumentOperation::ReviewUsages);
+        CHECK(output.request->fence.instance == fixture.document.snapshot.document.instance);
+        CHECK(output.request->fence.revision == fixture.document.snapshot.revision);
+        REQUIRE(output.request->edit);
+        const auto *change = std::get_if<EditBlackboardKey>(&*output.request->edit);
+        REQUIRE(change);
+        CHECK(change->descriptor.key == fixture.first);
+        CHECK(change->descriptor.defaultValue == AI::BlackboardValue{expected});
+
+        ++fixture.document.snapshot.revision;
+        REQUIRE_FALSE(fixture.Draw().request);
+        CHECK(fixture.draft.numericDefault == "13");
+        CHECK(fixture.draft.proposed.defaultValue == AI::BlackboardValue{saved});
     }
 
     TEST_CASE("Blackboard recovery actions retain the displayed record and staged edits hide key controls", "[unit][editor][blackboard]") {

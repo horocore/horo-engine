@@ -30,6 +30,7 @@ namespace Horo::Editor {
         std::string name;
         std::string numericDefault;
         std::array<std::string, 3> coordinateDefault;
+        std::optional<std::size_t> collectionDefaultItem;
         AI::BlackboardKeyDescriptor proposed;
         std::optional<AI::BlackboardKeyId> replacement;
         std::size_t usagePage{};

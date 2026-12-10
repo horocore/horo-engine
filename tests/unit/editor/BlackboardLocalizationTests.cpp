@@ -64,6 +64,8 @@ TEST_CASE("Blackboard workspace controls resolve in both shipped locales", "[uni
         "use_empty_collection_default",
         "empty_collection_default",
         "add_default_element",
+        "new_default_element",
+        "remove_default_element",
         "collection_default_item",
         "usage_review",
         "review_change",

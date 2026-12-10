@@ -1155,8 +1155,10 @@ the same runtime projection and stable key IDs. A command creates an exact
 semantic history entry only after the candidate validates. Changing or deleting
 a key from the opened durable source requires a reference-resolution transaction.
 Collection defaults retain their element type and order. The shared key form
-can author an empty collection explicitly, including for a required key, and
-edit Boolean collection items within the key's declared capacity.
+can author an empty collection explicitly, including for a required key. It
+can append, replace and remove Boolean, numeric and world-coordinate items
+within the key's declared capacity. An edited item commits only after its full
+typed input validates. Removing the last item leaves an explicit empty default.
 The model opens the registered `core.blackboard_schema` source and encodes its
 validated revision for the shared source writer. The authoring envelope retains
 labels and row order. Legacy semantic-only assets open with unlabeled rows in

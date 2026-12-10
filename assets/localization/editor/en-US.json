@@ -1628,6 +1628,8 @@
     "workspace.blackboard.use_empty_collection_default": {"text": "Use empty collection"},
     "workspace.blackboard.empty_collection_default": {"text": "Default: empty collection"},
     "workspace.blackboard.add_default_element": {"text": "Add default item"},
+    "workspace.blackboard.new_default_element": {"text": "New item"},
+    "workspace.blackboard.remove_default_element": {"text": "Remove item"},
     "workspace.blackboard.collection_default_item": {"text": "Default item"},
     "workspace.blackboard.usage_review": {"text": "Review key usages"},
     "workspace.blackboard.review_change": {"text": "Review proposed key change"},

@@ -706,7 +706,7 @@ namespace Horo::Editor {
                 name("##NewBlackboardName", "workspace.blackboard.create_schema_name", draft.request.name);
                 name("##NewBlackboardKey", "workspace.blackboard.create_key_name", draft.request.keyName);
                 DrawBlackboardKeyFields({context.localization, fonts, textInputOwned}, draft.request.key, draft.numericDefault,
-                                        draft.coordinateDefault, true);
+                                        draft.coordinateDefault, draft.collectionDefaultItem, true);
                 if (draft.request.key.presence == AI::BlackboardKeyPresence::Required && !draft.request.key.defaultValue)
                     Ui::ErrorText(text("workspace.blackboard.create_required_default").c_str(), fonts);
                 ImGui::Dummy({0.0F, 12.0F});

@@ -569,6 +569,12 @@ namespace Horo::Editor {
             CHECK(collection().count == 2);
             CHECK(collection().elements[0] == BlackboardScalarValue{true});
             CHECK(collection().elements[1] == BlackboardScalarValue{false});
+            const auto &remove = fixture.labels.Get("editor", "workspace.blackboard.remove_default_element");
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(remove.c_str(), 0, window->GetID(0)));
+            draw();
+            CHECK(collection().count == 1);
+            CHECK(collection().elements.front() == BlackboardScalarValue{false});
         }
         const auto expected = collection();
         press("workspace.blackboard.create_confirm");
@@ -579,6 +585,90 @@ namespace Horo::Editor {
         CHECK(created->key.cardinality == BlackboardValueCardinality::Collection);
         CHECK(created->key.maximumCollectionElements == 2);
         CHECK(created->key.defaultValue == BlackboardValue{expected});
+    }
+
+    TEST_CASE("New Blackboard authors exact numeric and coordinate collection items", "[unit][editor][blackboard][assets]") {
+        using namespace AI;
+        using enum BlackboardValueKind;
+        const auto kind = GENERATE(SignedInteger, Scalar, WorldCoordinate);
+        const bool coordinate = kind == WorldCoordinate;
+        AuthoringWidgetsFixture fixture;
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateBlackboard("assets");
+        auto &state = browser.State();
+        auto &draft = state.createBlackboard;
+        draft.request.name = "Guard checks";
+        draft.request.keyName = "Check results";
+        draft.request.key.kind = kind;
+        draft.request.key.cardinality = BlackboardValueCardinality::Collection;
+        draft.request.key.maximumCollectionElements = 1;
+        draft.request.key.presence = BlackboardKeyPresence::Required;
+        const BlackboardCollectionValue empty{.elementKind = kind};
+        draft.request.key.defaultValue = empty;
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, {}, emit, textInputOwned);
+        };
+        draw();
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
+        REQUIRE(window);
+        const auto press = [&](std::string_view key) {
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(window->GetID(fixture.labels.Get("editor", key).c_str()));
+            draw();
+        };
+        const auto collection = [&]() -> const BlackboardCollectionValue & {
+            return std::get<BlackboardCollectionValue>(*draft.request.key.defaultValue);
+        };
+
+        draft.numericDefault = kind == SignedInteger ? "9223372036854775808" : "NaN";
+        draft.coordinateDefault = {"-9223372036854775808", "", "9223372036854775807"};
+        press("workspace.blackboard.add_default_element");
+        CHECK(collection() == empty);
+
+        draft.numericDefault = kind == SignedInteger ? "9223372036854775807" : "0.10000000000000002";
+        draft.coordinateDefault[1] = "9007199254740993";
+        const BlackboardScalarValue exact =
+            coordinate ? BlackboardScalarValue{Math::WorldCoordinate64::FromMillimeters(std::numeric_limits<std::int64_t>::min(),
+                                                                                        9'007'199'254'740'993LL,
+                                                                                        std::numeric_limits<std::int64_t>::max())}
+            : kind == SignedInteger ? BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()}
+                                    : BlackboardScalarValue{0.10000000000000002};
+        press("workspace.blackboard.add_default_element");
+        REQUIRE(collection().count == 1);
+        REQUIRE(collection().elements.front() == exact);
+        press("workspace.blackboard.add_default_element");
+        CHECK(collection().count == 1);
+        CHECK(collection().elements.front() == exact);
+
+        draft.numericDefault = kind == SignedInteger ? "17" : "-0.75";
+        draft.coordinateDefault[1] = "42";
+        draw();
+        CHECK(collection().elements.front() == exact);
+        press("workspace.blackboard.apply_default");
+        const BlackboardScalarValue replacement =
+            coordinate ? BlackboardScalarValue{Math::WorldCoordinate64::FromMillimeters(std::numeric_limits<std::int64_t>::min(), 42,
+                                                                                        std::numeric_limits<std::int64_t>::max())}
+            : kind == SignedInteger ? BlackboardScalarValue{std::int64_t{17}}
+                                    : BlackboardScalarValue{-0.75};
+        CHECK(collection().count == 1);
+        CHECK(collection().elements.front() == replacement);
+
+        press("workspace.blackboard.remove_default_element");
+        CHECK(collection() == empty);
+        CHECK(AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft));
+        press("workspace.blackboard.create_confirm");
+        REQUIRE(commands.size() == 1);
+        const auto *created = std::get_if<BlackboardCreationRequest>(&commands.front());
+        REQUIRE(created);
+        CHECK(created->key.presence == BlackboardKeyPresence::Required);
+        CHECK(created->key.maximumCollectionElements == 1);
+        CHECK(created->key.defaultValue == BlackboardValue{empty});
     }
 
     TEST_CASE("Package Decision contributions follow shared theme tokens without calling provider code",
