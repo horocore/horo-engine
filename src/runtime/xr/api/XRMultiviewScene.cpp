@@ -250,9 +250,12 @@ namespace Horo::XR {
             const auto projection = Projection(source[index].projection, input.nearPlane, input.farPlane, input.depthRange);
             if (projection.HasError())
                 return Result<XRMultiviewScene>::Failure(projection.ErrorValue());
-            const auto worldToView = WorldToView(source[index], input.referenceToWorld[index], active);
+            const auto &reference = input.referenceToWorld[index];
+            const auto worldToView = WorldToView(source[index], reference, active);
             if (worldToView.HasError())
                 return Result<XRMultiviewScene>::Failure(worldToView.ErrorValue());
+            if (reference.Target() != input.referenceToWorld.front().Target())
+                return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
             views[index] = {.index = static_cast<std::uint32_t>(index),
                             .worldToClip = Math::Multiply(projection.Value(), worldToView.Value()),
                             .depthRange = input.depthRange};

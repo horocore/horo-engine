@@ -587,6 +587,38 @@ namespace Horo::XR {
             RequireFailureIdentity(scene.Value().ProjectWorldCanvas(canvas, active), XRErrors::OriginRevisionStale);
         }
 
+        TEST_CASE("XR World canvas eyes must share one exact calibrated World space", "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture;
+            auto &rightEye = fixture.views[1].pose;
+            ++rightEye.target.id.slot.index;
+            const auto plan = fixture.Create();
+            const auto active = MultiviewOwner(fixture);
+            std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1, 3.064F)};
+            REQUIRE(origins.front().Source() != origins.back().Source());
+            REQUIRE(origins.front().Target() == origins.back().Target());
+            const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+            const auto sharedWorld = XRMultiviewScene::Create(input, active);
+            REQUIRE(sharedWorld.HasValue());
+            XRWorldCanvasDescriptor canvas{Math::Mat4::Identity(), 120};
+            canvas.worldFromCanvas.values[12] = 3;
+            canvas.worldFromCanvas.values[13] = 1.7F;
+            canvas.worldFromCanvas.values[14] = -2;
+            const auto projected = sharedWorld.Value().ProjectWorldCanvas(canvas, active);
+            REQUIRE(projected.HasValue());
+            CHECK(projected.Value().drawable);
+            CHECK(projected.Value().views.front().canvasToClip.At(0, 3) != projected.Value().views.back().canvasToClip.At(0, 3));
+
+            auto foreign = rightEye;
+            foreign.source = origins.back().Source();
+            foreign.target = origins.back().Target();
+            ++foreign.target.id.slot.generation;
+            foreign.components = origins.back().Components();
+            const auto replacement = XRPoseSample::Create(foreign, fixture.session, fixture.origin);
+            REQUIRE(replacement.HasValue());
+            origins.back() = replacement.Value();
+            RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::CoordinateSpaceIncompatible);
+        }
+
         TEST_CASE("XR multiview converts actual asymmetric projections and declared reference poses", "[unit][xr][multiview]") {
             PlanFixture fixture;
             fixture.views[0].projection = {-0.5F, 1.5F, -1.0F, 1.0F};
