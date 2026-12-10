@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
 #include <thread>
+#include <utility>
 
 namespace {
     using namespace Horo::XR;
@@ -271,6 +272,72 @@ namespace {
         REQUIRE(QueryXRHandJoint(retained, device, XRHandJoint::Palm, retained.Session(), runtime->Tracking()->Revision(),
                                  retained.WorldOriginRevision())
                     .HasError());
+    }
+
+    /** @brief Reads one complete canonical cutoff in head, left grip/aim, right grip/aim order. */
+    std::array<XRCoordinateSpace, 5> SimulatedPoseSources(const XRSimulatorRuntime &runtime) {
+        using enum XRTrackedDeviceRole;
+        constexpr std::array routes{std::pair{Head, XRTrackedPoseKind::Head}, std::pair{LeftController, XRTrackedPoseKind::Grip},
+                                    std::pair{LeftController, XRTrackedPoseKind::Aim}, std::pair{RightController, XRTrackedPoseKind::Grip},
+                                    std::pair{RightController, XRTrackedPoseKind::Aim}};
+        const auto *tracking = runtime.Tracking();
+        REQUIRE(tracking);
+        const auto devices = tracking->Devices();
+        std::array<XRCoordinateSpace, routes.size()> sources;
+        for (std::size_t index = 0; index < routes.size(); ++index) {
+            const auto &[role, kind] = routes[index];
+            const auto device = std::ranges::find(devices, role, &XRTrackedDeviceRecord::role);
+            REQUIRE(device != devices.end());
+            const auto pose =
+                QueryXRTrackedPose(*tracking, device->id, kind, tracking->Session(), tracking->Revision(), tracking->WorldOriginRevision());
+            REQUIRE(pose.HasValue());
+            sources[index] = pose.Value().Source();
+        }
+        return sources;
+    }
+
+    TEST_CASE("Simulator keeps exact head and controller pose space identities across cutoffs and reconnect",
+              "[xr][simulator][runtime][spaces]") {
+        using enum XRTrackedDeviceState;
+        auto runtime = Runtime();
+        auto controls = runtime->Controls();
+        controls.sourceCount = 5;
+        controls.sources[3] = controls.sources[2];
+        controls.sources[2] = {XRTrackedDeviceRole::LeftController, XRTrackedPoseKind::Aim, Tracked, {}};
+        controls.sources[4] = {XRTrackedDeviceRole::RightController, XRTrackedPoseKind::Aim, Tracked, {}};
+        REQUIRE(runtime->SetControls(controls).HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        const auto initial = SimulatedPoseSources(*runtime);
+        CHECK(initial[0].kind == XRSpaceKind::View);
+        for (std::size_t index = 1; index < initial.size(); ++index) {
+            const auto earlier = std::span{initial}.first(index);
+            CHECK(initial[index].kind == XRSpaceKind::Action);
+            CHECK(std::ranges::find(earlier, initial[index].id, &XRCoordinateSpace::id) == earlier.end());
+        }
+        REQUIRE(runtime->Step(Cutoff(2)).Value().consumed);
+        CHECK(SimulatedPoseSources(*runtime) == initial);
+
+        auto disconnected = controls;
+        for (const std::size_t index : {1U, 2U}) {
+            auto &source = disconnected.sources[index];
+            source.state = Disconnected;
+            source.pose.positionValid = false;
+            source.pose.orientationValid = false;
+        }
+        REQUIRE(runtime->SetControls(disconnected).HasValue());
+        REQUIRE(runtime->Step(Cutoff(3)).Value().consumed);
+        REQUIRE(runtime->Tracking());
+        CHECK(runtime->Tracking()->Poses().size() == 3);
+        REQUIRE(runtime->SetControls(controls).HasValue());
+        REQUIRE(runtime->Step(Cutoff(4)).Value().consumed);
+        const auto reconnected = SimulatedPoseSources(*runtime);
+        for (const std::size_t index : {1U, 2U}) {
+            CHECK(reconnected[index].id.slot.index == initial[index].id.slot.index);
+            CHECK(reconnected[index].id.slot.generation == initial[index].id.slot.generation + 1);
+        }
+        CHECK(reconnected[0] == initial[0]);
+        CHECK(reconnected[3] == initial[3]);
+        CHECK(reconnected[4] == initial[4]);
     }
 
     TEST_CASE("Simulator Head tracking loss normalizes source activity independently from live controller poses",

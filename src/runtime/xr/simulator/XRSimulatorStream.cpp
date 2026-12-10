@@ -162,8 +162,17 @@ namespace Horo::XR {
         for (std::size_t index = 0; index < step.sourceCount; ++index) {
             const auto &source = step.sources[index];
             const auto *device = Device(host.Devices(), source.role);
-            if (device && source.state == XRTrackedDeviceState::Tracked)
-                poses[count++] = {device->id, source.kind, sources[index].pose};
+            if (!device || source.state != XRTrackedDeviceState::Tracked)
+                continue;
+            auto pose = sources[index].pose;
+            using enum XRTrackedDeviceRole;
+            if (source.role == LeftController || source.role == RightController) {
+                constexpr std::uint32_t firstControllerPoseSlot = 3;  // View and Local own slots 1 and 2.
+                const auto handOffset = source.role == RightController ? 2U : 0U;
+                const auto poseOffset = source.kind == XRTrackedPoseKind::Aim ? 1U : 0U;
+                pose.source.id.slot = {firstControllerPoseSlot + handOffset + poseOffset, device->id.slot.generation};
+            }
+            poses[count++] = {device->id, source.kind, pose};
         }
         std::array<XRTrackedActionRecord, XRFakeLimits::MaximumActions> actions{};
         const auto actionCount = ActionRecords(step, outcome, actions);
