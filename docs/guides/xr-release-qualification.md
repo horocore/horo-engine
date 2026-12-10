@@ -18,10 +18,10 @@ Run them from a build configured with `BUILD_TESTING=ON`.
 
 | Example | Run | Observe |
 | --- | --- | --- |
-| Controller input | `HoroXRActionBindingTests "[unit][xr][input]"` | Submit a scalar sample through the existing Input cutoff. Replace the session and verify stale provenance is refused. |
-| Hand tracking | `HoroXRCoreTests "[xr][hands]"` | Inspect the bounded joint snapshot and exact gesture policy. Inject tracking loss and verify that the next snapshot has no stale joints. |
-| World-space UI | `HoroRuntimeUiCanvasSpaceTests "[runtime_ui][canvas]"` | Resolve a logical world canvas. The fixture requires external projection before pointing at it. |
-| Comfort | `HoroXRCharacterLocomotionTests "[xr][character][locomotion]"` | Exercise movement and recenter ownership, reject unsupported input, and check that shutdown withdraws comfort hints. |
+| Controller input | Replay `Scenarios/synthetic-movement.json` in the simulator sample | Observe the cube move as the authored `gameplay.move` action crosses the Input cutoff. At replay end, confirm neutral input and an unavailable preview. |
+| Hand tracking | Replay `Scenarios/hand-tracking.json` in the simulator sample | The second left-hand sample omits the index fingertip and moves the palm. Both yield a consumed preview, and the cube stays still throughout. |
+| World-space UI | Run the authored canvas and OpenXR projection fixtures below | Attach a small canvas to a Scene object. Check its rendered panel, occlusion and interaction admission. |
+| Comfort | `HoroRenderVulkanTests "[xr][application][play][locomotion][teleport]"` on the Linux installed-application fixture below | Compare primary teleport, reduced-motion opt-in, reduced-motion opt-out, and a package with no reduced-motion teleport binding. Check that the selected route reaches the Character commit. |
 
 These examples exercise deterministic or simulator paths. For physical smoke,
 repeat the corresponding flows on the selected device with the release package.
@@ -32,6 +32,52 @@ check the runtime's enumeration support and record an explicit limitation. If
 tracking stops, verify neutral input before recovering or replacing the session.
 Keep exported evidence redacted and scoped to the permission and consent that
 were active during the run.
+
+### Try the authored World Canvas example
+
+The [authored canvas fixture](../../tests/integration/renderer/EditorVulkanPresentationSmoke.cpp)
+creates a world-space canvas with a single green panel. It registers the cooked
+UI document and attaches the canvas to a Scene object through `UiCanvasComponent`.
+Build `HoroEditorVulkanPresentationSmoke` on Windows or Linux with Vulkan Editor
+support and `HORO_ENABLE_GPU_SMOKE_TESTS=ON`. Use a display and set
+`HORO_EDITOR_VULKAN_ASSET_ROOT` and `HORO_VULKAN_UI_PAINT_ASSET_ROOT` to the
+matching cooked shader roots. Run:
+
+```sh
+build/tests/HoroEditorVulkanPresentationSmoke '[native-smoke][vulkan][gui][viewport][authored-canvas]'
+```
+
+The fixture uses the real project UI paint source and Vulkan renderer. It admits
+interaction after the test supplies a successful presentation receipt. The
+[OpenXR projection fixture](../../tests/unit/runtime/xr/OpenXRRealVulkanReprojectionSmoke.inl)
+starts with a prepared canvas snapshot and exercises the installed OpenXR host
+with a scripted runtime. On Linux, set `HORO_XR_PLAY_NATIVE_COOK_ROOT` and
+`HORO_VULKAN_UI_PAINT_ASSET_ROOT` to the matching package roots and run:
+
+```sh
+build/tests/HoroRenderVulkanTests '[xr][application][play][reprojection][native-positive][canvas]'
+```
+
+Observe the XR projection use the presented canvas, then rebuild synthesis
+history when the canvas leaves the view. Record both fixtures as deterministic
+evidence. Record device visibility and controller interaction in the physical
+smoke procedure for the selected release tuple.
+
+### Try the reduced-motion teleport example
+
+The [installed XR Play teleport fixture](../../tests/unit/runtime/xr/OpenXRApplicationLifecycleTests.cpp)
+authors a `select` action and a left-controller Aim pose. Its `locomotion`
+binding selects actor `17`, an artificial movement speed of 2.5 m/s, and a
+6 m teleport limit. For the configuration with arm swing, the fixture adds
+left and right Grip poses and authors `reducedMotionTeleport` as a separate
+route. The route is selected only when both `xr.locomotion.reduced_motion`
+and `xr.locomotion.teleport_when_reduced` are enabled.
+
+Run the comfort command above after building the Linux fixture. Watch the
+fixture's Comfort projection distinguish Available, Selected and Unavailable.
+Only primary teleport and the selected reduced-motion route should query and
+commit the target. For a physical run, confirm the matching route and limits
+in **XR Setup**, then record the actual comfort result for that release tuple.
 
 ## Reproduce OpenXR backend checks
 
