@@ -462,12 +462,19 @@ namespace Horo::Tests::OpenXRApplication {
             }
 
             Input::InputActionCollection InputPort(const std::optional<Input::PlayerId> player = std::nullopt) {
-                const std::vector<Input::ActionDescriptor> registered{
-                    {Input::ActionId{"select"},
-                     bindings->schema.actions.front().valueType,
-                     Input::InputContextId{"gameplay"},
-                     true,
-                     {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}}};
+                std::vector<Input::ActionDescriptor> registered{{Input::ActionId{"select"},
+                                                                 bindings->schema.actions.front().valueType,
+                                                                 Input::InputContextId{"gameplay"},
+                                                                 true,
+                                                                 {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}}};
+                if (bindings->schema.actions.size() == 2) {
+                    const auto &second = bindings->schema.actions.back();
+                    registered.push_back({second.action,
+                                          second.valueType,
+                                          second.context,
+                                          true,
+                                          {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Enter}}});
+                }
                 REQUIRE(router.SetActionMap(registered).HasValue());
                 inputContext = router.PushContext(Input::InputContextId{"gameplay"}, Input::InputContextKind::Gameplay);
                 return RequireValue(player ? router.ActionCollectionForPlayer(inputContext, *player)
@@ -1275,6 +1282,8 @@ namespace Horo::Tests::OpenXRApplication {
                 if (phase == Runtime::RuntimePhase::BuildInputSnapshot) {
                     raw_.BeginFrame(context.frameNumber);
                     result.emplace(play_.BuildInputSnapshot(context, raw_.Commit()));
+                    if (result->HasValue() && onInput)
+                        onInput(context);
                 }
                 if (phase == Runtime::RuntimePhase::RenderExecution && onRender)
                     onRender(context);
@@ -1287,6 +1296,7 @@ namespace Horo::Tests::OpenXRApplication {
             }
 
             std::optional<Result<void>> result;
+            std::function<void(const Runtime::FrameContext &)> onInput;
             std::function<void(const Runtime::FrameContext &)> onRender;
             std::function<void(const Runtime::FixedStepContext &)> onFixed;
             std::function<void(const Runtime::FixedStepContext &)> onCommit;
@@ -4289,6 +4299,162 @@ namespace Horo::Tests::OpenXRApplication {
         sample();
         CHECK(probe.queries == 2 * expectedQueries);
         CHECK(RequireValue(character.world->ControllerTransform(character.controller)).position == committed.position);
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("XR World UI owns a held select gesture before authored teleport runs", "[xr][application][play][locomotion][world_ui]") {
+        using namespace Character::TestDetail;
+        using Routing = Host::OpenXRWorldUiPressRouting;
+        enum class Case {
+            Consumed,
+            Unresolved,
+            OtherAction,
+            OtherController,
+            StaleCutoff
+        };
+        const auto mode = GENERATE(Case::Consumed, Case::Unresolved, Case::OtherAction, Case::OtherController, Case::StaleCutoff);
+        const bool right = mode == Case::OtherController;
+        const bool distinct = right || mode == Case::OtherAction;
+        const bool ownsHeldPress = mode == Case::Consumed || mode == Case::Unresolved;
+        CAPTURE(right, distinct, ownsHeldPress);
+        auto document = OpenXRProduct::Json::parse(PointerBindingDocument());
+        if (distinct) {
+            const auto role = right ? XR::XRTrackedDeviceRole::RightController : XR::XRTrackedDeviceRole::LeftController;
+            auto action = document["actions"][0];
+            action["id"] = "teleport";
+            action["label"] = "Teleport";
+            action["role"] = static_cast<unsigned>(role);
+            document["actions"].push_back(action);
+            auto control = document["controls"][0];
+            control["id"] = 2;
+            control["role"] = action["role"];
+            control["path"] = right ? "/user/hand/right/input/select/click" : "/user/hand/left/input/menu/click";
+            document["controls"].push_back(control);
+            document["suggestions"].push_back({{"action", "teleport"}, {"profile", 1}, {"control", 2}});
+            if (right) {
+                auto aim = document["poses"][0];
+                aim["role"] = action["role"];
+                aim["path"] = "/user/hand/right/input/aim/pose";
+                document["poses"].push_back(aim);
+            }
+        }
+        document["locomotion"] = {{"actor", 17},
+                                  {"speedMetersPerSecond", 2.5},
+                                  {"teleport", {{"action", distinct ? "teleport" : "select"}, {"maximumDistanceMeters", 6.0}}}};
+        ConfigurationResolutionRequest settings;
+        if (right)
+            settings.invocation.emplace(SettingKey{"xr.limits.devices"}, ConfigurationInputValue{std::int64_t{3}, std::nullopt});
+        ApplicationFixture fixture{document.dump(), std::move(settings), right ? 7 : 6};
+        fixture.script.actions.tracking.enabled = true;
+        fixture.script.actions.tracking.suggestedPoseBindings = static_cast<unsigned>(document["poses"].size());
+        if (distinct)
+            fixture.script.actions.secondScalarLabel = "Teleport";
+        fixture.script.actions.sample.boolean = XR_FALSE;
+        constexpr Input::PlayerId player = 7;
+        auto scene = PublishPlay(fixture, player);
+        auto character = SpawnedActiveWorldWithController();
+        const auto runtime = fixture.scene->View().RuntimeId();
+        const auto original = RequireValue(character.world->ControllerTransform(character.controller)).position;
+
+        struct DestinationProbe final {
+            Math::Vec3 target{0.25F, 1.0F, 0.5F};
+            unsigned queries{};
+            unsigned queues{};
+            std::optional<Character::CharacterTeleportRequest> queued;
+        } probe;
+
+        const Host::OpenXRPlayTeleportStep teleport{&probe, [](void *context, const Math::Ray &) -> Result<std::optional<Math::Vec3>> {
+            auto &state = *static_cast<DestinationProbe *>(context);
+            ++state.queries;
+            return Result<std::optional<Math::Vec3>>::Success(state.target);
+        }, [](void *context, const Character::CharacterTeleportRequest &request, const CancellationToken &lifetime) {
+            CHECK_FALSE(lifetime.IsCancellationRequested());
+            auto &state = *static_cast<DestinationProbe *>(context);
+            ++state.queues;
+            state.queued = request;
+            return Result<void>::Success();
+        }};
+
+        auto input = std::make_unique<AppInputSample>(*fixture.play);
+        auto *observed = input.get();
+        Routing routing = Routing::Scene;
+        std::optional<XR::XRInteractionCutoff> previous;
+        unsigned heldReports{};
+        observed->onInput = [&](const Runtime::FrameContext &context) {
+            auto pointer = fixture.play->ReadWorldUiPointer(player);
+            if (pointer && !pointer->sample.selectDown)
+                previous = pointer->cutoff;
+            if (routing != Routing::Scene) {
+                REQUIRE(pointer);
+                REQUIRE(pointer->sample.selectDown);
+                ++heldReports;
+                if (mode == Case::StaleCutoff) {
+                    REQUIRE(previous);
+                    pointer->cutoff = *previous;
+                }
+            }
+            fixture.play->ObserveWorldUiPressRouting(context, player, pointer, routing);
+        };
+        using FixedAccess = Character::Detail::CharacterSceneFixedAccess;
+        OverlapProbe clearance{.calls = 1};
+        unsigned fixedTicks{};
+        observed->onFixed = [&](const Runtime::FixedStepContext &step) {
+            ++fixedTicks;
+            RequireValue(StageTestLocomotion(*fixture.play, runtime, character.controller, *character.world, step, &teleport));
+            RequireValue(FixedAccess::Stage(*character.world, {step.simulationTick, step.attemptNumber},
+                                            {.delta = step.fixedDelta,
+                                             .query = clearance.Context(character.world->Descriptor(), step.simulationTick),
+                                             .teleport = std::exchange(probe.queued, std::nullopt)}));
+        };
+        observed->onCommit = [&](const Runtime::FixedStepContext &step) noexcept {
+            FixedAccess::Commit(*character.world, {step.simulationTick, step.attemptNumber});
+            PublishTestLocomotion(*fixture.play, runtime, character.controller, *character.world, step);
+        };
+        RequireValue(fixture.scheduler->AddParticipant(std::move(input)));
+        RequireValue(fixture.scheduler->Startup());
+        const auto sample = [&](const bool advance = true) {
+            if (advance)
+                fixture.schedulerClock.Advance(Duration::FromMilliseconds(10));
+            fixture.script.clock.sample += 1'000'000;
+            RequireValue(fixture.scheduler->RunFrame());
+            REQUIRE(observed->result);
+            RequireValue(*observed->result);
+        };
+        sample(false);
+        sample();
+        sample();
+        REQUIRE(fixedTicks != 0);
+        REQUIRE(previous);
+
+        fixture.script.actions.sample.boolean = XR_TRUE;
+        routing = mode == Case::Unresolved ? Routing::Unresolved : Routing::WorldUi;
+        const auto beforePress = fixedTicks;
+        sample(false);
+        CHECK(fixedTicks == beforePress);
+        CHECK(heldReports == 1);
+        CHECK(probe.queries == 0);
+
+        routing = Routing::Scene;
+        sample();  // A new Input cutoff loses the canvas while the same press remains held.
+        REQUIRE(fixedTicks > beforePress);
+        const unsigned initialTeleports = ownsHeldPress ? 0U : 1U;
+        CHECK(probe.queries == initialTeleports);
+        CHECK(probe.queues == initialTeleports);
+        CHECK(RequireValue(character.world->ControllerTransform(character.controller)).position ==
+              (ownsHeldPress ? original : probe.target));
+        sample();
+        CHECK(probe.queries == initialTeleports);
+        CHECK(probe.queues == initialTeleports);
+
+        fixture.script.actions.sample.boolean = XR_FALSE;
+        sample();
+        fixture.script.actions.sample.boolean = XR_TRUE;
+        sample();
+        CHECK(probe.queries == initialTeleports + 1);
+        CHECK(probe.queues == initialTeleports + 1);
+        CHECK(RequireValue(character.world->ControllerTransform(character.controller)).position == probe.target);
         fixture.scheduler->Shutdown();
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));

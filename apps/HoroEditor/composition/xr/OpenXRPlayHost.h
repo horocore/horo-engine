@@ -199,6 +199,13 @@ namespace Horo::Application::Internal {
         bool operator==(const OpenXRWorldUiPointerSource &) const noexcept = default;
     };
 
+    /** @brief World UI ownership decision for one Input cutoff. */
+    enum class OpenXRWorldUiPressRouting : std::uint8_t {
+        Scene,
+        WorldUi,
+        Unresolved
+    };
+
     /** @brief Admitted product-selected World UI controller evidence for the current frame. */
     struct OpenXRWorldUiPointerFrame final {
         OpenXRWorldUiPointerSource source;
@@ -536,6 +543,15 @@ namespace Horo::Application::Internal {
          * @param player Current Play assignment. @return Empty when disabled, blocked or no current ray/selection is available.
          */
         [[nodiscard]] std::optional<OpenXRWorldUiPointerFrame> ReadWorldUiPointer(Input::PlayerId player) const;
+
+        /** @brief Records ownership of the current held selection during its admitted Input dispatch.
+         * @param context Current BuildInputSnapshot evidence from the owning scheduler.
+         * @param player Exact World UI player assignment.
+         * @param pointer World UI controller and cutoff used for routing, when available.
+         * @param routing Result from the owner of World UI hit testing and capture.
+         */
+        void ObserveWorldUiPressRouting(const Runtime::FrameContext &context, Input::PlayerId player,
+                                        const std::optional<OpenXRWorldUiPointerFrame> &pointer, OpenXRWorldUiPressRouting routing);
 
         /** @brief Clips a current World UI ray against the opaque draws submitted with its exact headset canvas.
          * @param pointer Current controller evidence on the owner lane.
@@ -976,6 +992,8 @@ namespace Horo::Application::Internal {
             std::unique_ptr<XR::XRActionBindingCoordinator> coordinator;
             XR::XRWorldOriginRevision origin;
             std::optional<std::uint64_t> interactionAssignment;
+            std::optional<OpenXRWorldUiPointerSource>
+                worldUiHeldPress;                    /**< UI-owned hold, including across cutoffs without a fixed tick. */
             std::uint64_t inspectionConfiguration{}; /**< Input configuration at the committed tracking cutoff. */
             std::optional<Math::Transform> sampledWorldPlacement; /**< Offset applied to the current tracking publication. */
             std::optional<std::pair<OpenXRPlayInteractionScope, XR::XRLocomotionComfortHint>> comfortHint;

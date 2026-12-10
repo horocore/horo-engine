@@ -2962,6 +2962,11 @@ namespace Horo::Editor {
                     const auto pointer = composition.xrPlay->ReadWorldUiPointer(p_->options.xrInputPlayer->player);
                     const auto routed = xrWorldUiPointer_.Update(pointer, *composition.xrPlay, authorities_.ui, milliseconds);
                     const auto route = routed.HasError() ? ImmersivePointingPressEdge::Route::Unresolved : routed.Value();
+                    using PressRouting = Application::Internal::OpenXRWorldUiPressRouting;
+                    const auto ownership = route == ImmersivePointingPressEdge::Route::WorldUi      ? PressRouting::WorldUi
+                                           : route == ImmersivePointingPressEdge::Route::Unresolved ? PressRouting::Unresolved
+                                                                                                    : PressRouting::Scene;
+                    composition.xrPlay->ObserveWorldUiPressRouting(context, p_->options.xrInputPlayer->player, pointer, ownership);
                     if (authorities_.agentPointing)
                         authorities_.agentPointing->Observe(pointer, route);
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION)

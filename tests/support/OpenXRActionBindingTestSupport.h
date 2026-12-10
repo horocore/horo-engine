@@ -26,6 +26,7 @@ namespace Horo::Tests::OpenXRAction {
         unsigned liveSets{};
         unsigned liveActions{};
         unsigned suggestions{};
+        std::optional<std::string_view> secondScalarLabel;
         unsigned attaches{};
         unsigned syncs{};
 
@@ -162,7 +163,9 @@ namespace Horo::Tests::OpenXRAction {
                 REQUIRE(std::string_view{info->localizedActionName} == "Vibration");
             } else if (!gaze) {
                 REQUIRE(info->actionType == active->sample.expectedType);
-                REQUIRE(std::string_view{info->localizedActionName} == "Select");
+                const bool second = std::string_view{info->actionName} == "horo_action_1";
+                const auto expected = second ? active->secondScalarLabel.value_or("Select") : "Select";
+                REQUIRE(std::string_view{info->localizedActionName} == expected);
             }
             active->actionNames.emplace_back(info->actionName);
             const auto result = Script::Record("create-action");
@@ -216,7 +219,8 @@ namespace Horo::Tests::OpenXRAction {
                 }
             }
             const auto expectedPoses = active->tracking.enabled ? active->tracking.suggestedPoseBindings : 0U;
-            REQUIRE(info->countSuggestedBindings == 1U + expectedPoses + hapticBindings);
+            const auto scalarBindings = active->secondScalarLabel ? 2U : 1U;
+            REQUIRE(info->countSuggestedBindings == scalarBindings + expectedPoses + hapticBindings);
             REQUIRE(info->suggestedBindings[0].action != XR_NULL_HANDLE);
             ++active->suggestions;
             return Script::Record("suggest");

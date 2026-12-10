@@ -156,6 +156,7 @@ namespace Horo::Application::Internal {
         if (OwnsEditorPreview() && composition_.session.HasInputProjection())
             input_.editorPreviewNeutralPending = true;
         input_.admitted = false;
+        input_.worldUiHeldPress.reset();
         WithdrawEditorPreviewEvidence();
         CancelAuthoredLocomotion();
         tracking_.Revoke();
@@ -790,6 +791,11 @@ namespace Horo::Application::Internal {
     }
 
     namespace {
+        /** @brief Preserves the exact stable controller lineage common to World UI and authored teleport. */
+        OpenXRWorldUiPointerSource WorldUiPointerSourceFor(const OpenXRPlayInteractionScope &scope, const XRDeviceId &device) noexcept {
+            return {device, scope.cutoff.origin, scope.cutoff.bindingRevision, scope.scene, scope.player, scope.assignmentRevision};
+        }
+
         /** @brief Borrows an active action from the committed binding and tracking cutoff. */
         const XRTrackedActionRecord *ActiveAction(const XRTrackingSnapshot &tracking,
                                                   const std::span<const XRResolvedActionBinding> bindings, const Input::ActionId &action) {
@@ -834,8 +840,14 @@ namespace Horo::Application::Internal {
         if (const auto &teleport = authoredCharacter_->teleport) {
             const auto &action = teleport->route.action;
             if (const auto *input = ActiveAction(current.tracking, bindings, action); input && input_.port->ReadCollectedButton(action)) {
-                sample.teleportPressed = input->x != 0.0F;
-                sample.teleportSource = input->device;
+                const auto &worldUi = composition_.bindings->worldUiPointer;
+                const bool held = input->x != 0.0F;
+                const bool uiOwned = worldUi && worldUi->action == action &&
+                                     input_.worldUiHeldPress == WorldUiPointerSourceFor(current.scope, input->device);
+                if (!held || !uiOwned) {
+                    sample.teleportPressed = held;
+                    sample.teleportSource = input->device;
+                }
             }
         }
         return sample;
@@ -949,11 +961,38 @@ namespace Horo::Application::Internal {
                                                           XRTrackingConfidence::High});
         if (sample.HasError())
             return std::nullopt;
-        return OpenXRWorldUiPointerFrame{{device->id, scope.cutoff.origin, scope.cutoff.bindingRevision, scope.scene, scope.player,
-                                          scope.assignmentRevision},
-                                         sample.Value(),
-                                         scope.cutoff,
-                                         sources.captureTime_};
+        return OpenXRWorldUiPointerFrame{WorldUiPointerSourceFor(scope, device->id), sample.Value(), scope.cutoff, sources.captureTime_};
+    }
+
+    /** @copydoc OpenXRPlayHost::ObserveWorldUiPressRouting */
+    void OpenXRPlayHost::ObserveWorldUiPressRouting(const Runtime::FrameContext &context, const Input::PlayerId player,
+                                                    const std::optional<OpenXRWorldUiPointerFrame> &pointer,
+                                                    const OpenXRWorldUiPressRouting routing) {
+        const auto &binding = composition_.bindings->worldUiPointer;
+        Runtime::RuntimeDispatchFacts facts;
+        if (!binding ||
+            context.dispatchEvidence.Read(composition_.dispatch, Runtime::RuntimePhase::BuildInputSnapshot, facts) !=
+                Runtime::RuntimeDispatchStatus::Valid ||
+            facts.frame != context.frameNumber)
+            return;
+        const auto current = CurrentInteractionTracking(player);
+        if (current.HasError())
+            return;
+        const auto &tracking = *current.Value();
+        const auto *select = ActiveAction(tracking, input_.coordinator->Current()->bindings, binding->action);
+        if (!select)
+            return;
+        const auto cutoff = DescribeXRInteractionCutoff(tracking);
+        const auto source = WorldUiPointerSourceFor({cutoff, scene_->scene, player, *input_.interactionAssignment}, select->device);
+        if (input_.worldUiHeldPress != source)
+            input_.worldUiHeldPress.reset();
+        if (select->x == 0.0F) {
+            input_.worldUiHeldPress.reset();
+            return;
+        }
+        if (routing != OpenXRWorldUiPressRouting::Scene && pointer && pointer->source == source && pointer->cutoff == cutoff &&
+            pointer->sample.selectDown)
+            input_.worldUiHeldPress = source;
     }
 
     /** @copydoc OpenXRPlayHost::BuildInputSnapshot */
