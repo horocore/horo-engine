@@ -104,7 +104,9 @@ a run prevented by a prerequisite and `NotRun` for a pending run. A missing
 headset is `Blocked` or `NotRun` depending on whether the run was attempted.
 A `PassedWithLimitations` record requires at least one passing observation
 and a documented limitation. A failed check requires a `Failed` record,
-including failures in optional checks that were exercised.
+including failures in optional checks that were exercised. Every `Failed`
+record includes at least one failed check. A partially completed `Blocked`
+run includes its run ID when any check has an observed result.
 If a runtime cannot enumerate refresh rates, leave the refresh list empty and
 record the reason on the display check. Use its recommended width and height
 values if the view enumeration succeeded.

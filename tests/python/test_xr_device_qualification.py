@@ -300,6 +300,23 @@ def test_blocked_smoke_record_cannot_hide_a_failed_optional_check(smoke):
     assert xr.validate_record(smoke)["status"] == "Failed"
 
 
+def test_failed_smoke_record_requires_a_failed_observation(smoke):
+    smoke["status"] = "Failed"
+    with pytest.raises(ValueError, match="A Failed record requires a failed check"):
+        xr.validate_record(smoke)
+
+
+def test_partially_observed_blocked_run_requires_a_run_identity(smoke):
+    smoke["status"] = "Blocked"
+    smoke["checks"]["input"].update(status="Blocked", evidenceSha256=None, issue="controller-unavailable")
+    smoke["provenance"]["runId"] = None
+    with pytest.raises(ValueError, match="Missing or invalid provenance run identity"):
+        xr.validate_record(smoke)
+
+    smoke["provenance"]["runId"] = "partial-run"
+    assert xr.validate_record(smoke)["status"] == "Blocked"
+
+
 def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke):
     smoke["tuple"]["admittedExtensions"].insert(0, "XR_ANDROID_light_estimation")
     record_path = tmp_path / "device.json"

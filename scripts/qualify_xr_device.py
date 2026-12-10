@@ -324,7 +324,9 @@ def validate_summary(status: str, checks: dict) -> None:
     """Reject aggregate outcomes that contradict the individual observations."""
     check_statuses = {check["status"] for check in checks.values()}
     require("Failed" not in check_statuses or status == "Failed", "A failed check requires a Failed record")
-    if status == "Passed":
+    if status == "Failed":
+        require("Failed" in check_statuses, "A Failed record requires a failed check")
+    elif status == "Passed":
         require(check_statuses == {"Passed"}, "A fully passed record requires every check to pass")
     elif status == "PassedWithLimitations":
         require(bool(check_statuses & {"Passed", "PassedWithLimitations"}),
@@ -380,13 +382,14 @@ def validate_record(value: object) -> dict:
     require(in_set(record["category"], CATEGORIES), "Invalid planning category")
     require(in_set(record["evidenceLevel"], LEVELS), "Invalid evidence level")
     require(in_set(record["status"], STATUSES), "Invalid record status")
-    observed = record["status"] not in {"Blocked", "NotRun"}
-    validate_identity(record["tuple"], complete=observed and record["evidenceLevel"] == "PhysicalDeviceQualification")
-    validate_provenance(record["provenance"], record["tuple"], observed=observed)
+    observed_record = record["status"] not in {"Blocked", "NotRun"}
+    validate_identity(record["tuple"], complete=observed_record and record["evidenceLevel"] == "PhysicalDeviceQualification")
     checks = fields(record["checks"], ALL_CHECKS, "checks")
     for name, check in checks.items():
         validate_check(check, name)
     validate_summary(record["status"], checks)
+    observed_check = any(check["status"] in {"Passed", "PassedWithLimitations", "Failed"} for check in checks.values())
+    validate_provenance(record["provenance"], record["tuple"], observed=observed_record or observed_check)
     validate_display_check(record["display"], checks["displayEnumeration"])
     return record
 
