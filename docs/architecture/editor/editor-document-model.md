@@ -1188,10 +1188,14 @@ Decision document tabs project canonical graph nodes, pins and edges into a
 shared visual snapshot. The private imgui-node-editor adapter owns canvas
 navigation and selection for each open revision. Selected authored nodes and
 links drive their family controls. State Machine link gestures submit normal
-revision-fenced document commands. A released drag or explicitly accepted
-automatic layout records bounded logical placement by stable node identity in
-the same document history. The canonical .meta sidecar binds placement to
-both the Asset Registry and graph identities. It has its own accepted file
+revision-fenced document commands. Connecting an existing Behavior Tree branch
+input to another supported composite output moves the branch through the same
+history. The edit retains the branch and edge identities and keeps the relative
+order of existing siblings. The controller checks both parents' child limits
+and validates the complete tree before committing the new connection. A node
+placement drag or explicitly accepted automatic layout records bounded logical
+positions by stable node identity in the same document history. The canonical
+.meta sidecar binds placement to both the Asset Registry and graph identities. It has its own accepted file
 identity and publication receipt under the Project mutation lease. Saving
 placement alone leaves runtime source bytes untouched. Each durable receipt
 advances its own saved baseline, so a failed second write keeps its changes

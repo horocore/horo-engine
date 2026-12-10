@@ -148,6 +148,6 @@ namespace Horo::Editor {
                                                                                  const AI::StateMachineTransition &transition);
 
     /** @brief Maps supported visual intents into the canonical typed Decision document command. */
-    [[nodiscard]] std::optional<StateMachineEditRequest> ResolveDecisionCanvasEdit(const GraphViewSnapshot &snapshot,
-                                                                                   const GraphEditCommand &intent);
+    [[nodiscard]] std::optional<DecisionCanvasEdit> ResolveDecisionCanvasEdit(const GraphViewSnapshot &snapshot,
+                                                                              const GraphEditCommand &intent);
 }  // namespace Horo::Editor

@@ -221,7 +221,8 @@ namespace Horo::Editor {
 
         /** @brief Offers complete topology intents and refuses links that began on a different revision. */
         void ReadTopologyIntent(const GraphViewSnapshot &graph, bool currentPointerGesture, DecisionCanvasInteraction &out) {
-            if (!graph.editable || graph.family != AI::DecisionPlanKind::StateMachine)
+            const bool stateMachine = graph.family == AI::DecisionPlanKind::StateMachine;
+            if (!graph.editable || (!stateMachine && graph.family != AI::DecisionPlanKind::BehaviorTree))
                 return;
             const DecisionGraphDocumentFence fence{graph.instance, graph.revision};
             if (Widget::BeginCreate()) {
@@ -241,6 +242,8 @@ namespace Horo::Editor {
                 }
             }
             Widget::EndCreate();
+            if (!stateMachine)
+                return;
             if (Widget::BeginDelete()) {
                 Widget::NodeId node;
                 while (Widget::QueryDeletedNode(&node))

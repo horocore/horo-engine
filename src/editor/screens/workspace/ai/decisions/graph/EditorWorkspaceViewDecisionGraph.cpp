@@ -187,10 +187,14 @@ namespace Horo::Editor {
             default:
                 break;
         }
-        if (interaction.edit)
-            outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                          .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = interaction.edit}};
-        else if (interaction.layout)
+        if (interaction.edit) {
+            if (const auto *machine = std::get_if<StateMachineEditRequest>(&*interaction.edit))
+                outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                              .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = *machine}};
+            else
+                outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+                              .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = std::get<BehaviorTreeEditRequest>(*interaction.edit)}};
+        } else if (interaction.layout)
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
                           .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = interaction.layout}};
     }

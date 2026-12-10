@@ -1071,9 +1071,11 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         REQUIRE(to != projection.pins.end());
         const auto newConnection = ResolveDecisionCanvasEdit(projection, {canvasFence, GraphConnectIntent{*to, *from}});
         REQUIRE(newConnection.has_value());
-        CHECK(newConnection->operation == Connect);
-        CHECK(newConnection->node == initial);
-        CHECK(newConnection->target == addedId);
+        const auto *stateConnection = std::get_if<StateMachineEditRequest>(&*newConnection);
+        REQUIRE(stateConnection);
+        CHECK(stateConnection->operation == Connect);
+        CHECK(stateConnection->node == initial);
+        CHECK(stateConnection->target == addedId);
         CHECK_FALSE(ResolveDecisionCanvasEdit(projection, {canvasFence, GraphConnectIntent{*from, *from}}));
         CHECK_FALSE(ResolveDecisionCanvasEdit(projection, {canvasFence, GraphConnectIntent{GraphPinView{addedId, 0, true}, *to}}));
         CHECK_FALSE(ResolveDecisionCanvasEdit(projection, {{instance, view.revision + 1},
@@ -1082,8 +1084,10 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture,
         const auto remove =
             ResolveDecisionCanvasEdit(projection, {canvasFence, GraphRemoveLinkIntent{GraphLinkRole::Transition, edge.Value()}});
         REQUIRE(remove.has_value());
+        const auto *removedEdge = std::get_if<StateMachineEditRequest>(&*remove);
+        REQUIRE(removedEdge);
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                                   .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = remove}});
+                                   .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = *removedEdge}});
         CHECK(view.diagnostic.has_value());
         edit(RemoveState, initial);
         CHECK(view.diagnostic.has_value());
@@ -1513,7 +1517,9 @@ TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine canvas interaction
             CHECK_FALSE(event.layout);
             if (event.edit) {
                 REQUIRE_FALSE(requested);
-                requested = event.edit;
+                const auto *stateEdit = std::get_if<StateMachineEditRequest>(&*event.edit);
+                REQUIRE(stateEdit);
+                requested = *stateEdit;
             }
         }
         CHECK(view.revision == revision);
@@ -4038,6 +4044,186 @@ TEST_CASE("workspace Decision palette reprojects attached and withdrawn package 
     controller.SetPackageDecisionNodeSource({});
     CHECK(model.availableBehaviorsRevision > revision);
     CHECK(model.Ai().decisionTaskPaletteChoices.empty());
+}
+
+TEST_CASE("Behavior Tree canvas connects an existing branch to a different composite", "[unit][editor][decision][tree-reparent]") {
+    using namespace AI;
+    using namespace AI::DecisionGraphTestSupport;
+    BlackboardWorkspaceFixture project;
+    project.Write("Unused key", BlackboardKeyPresence::Optional);
+    Horo::Tests::WriteReplicationProject(project.root);
+    const auto manifest = Horo::Tests::WriteGameplayModuleManifest(project.root, HORO_TEST_AI_MODULE_PATH, "game.ai.tests",
+                                                                   Gameplay::CurrentGameplayBuildFingerprint(),
+                                                                   Horo::Tests::ReadDescriptorRevision(HORO_TEST_AI_MODULE_REVISION_PATH));
+    REQUIRE(std::filesystem::is_regular_file(manifest));
+
+    constexpr auto path = "assets/branch_move.horo_bt";
+    const auto composite = [](std::uint64_t id, DecisionControlKind control, const char *label) {
+        auto node = TreeNode(id, control);
+        node.kind = BehaviorTreeNodeKind::Composite;
+        node.displayName = label;
+        node.minimumChildren = 1;
+        node.maximumChildren = 3;
+        node.pins.back().cardinality = BehaviorTreePinCardinality::Multiple;
+        return node;
+    };
+    const auto task = [](std::uint64_t id, const char *label) {
+        auto node = TreeNode(id, DecisionControlKind::Task);
+        node.type = BehaviorTreeNodeTypeId::Create(101).Value();
+        node.displayName = label;
+        return node;
+    };
+    auto branchChild = task(8, "Branch task");
+    branchChild.properties.emplace_back(BehaviorTreePropertyId::Create(9).Value(), "throw", BehaviorTreePropertyKind::Boolean, true);
+    enum class ReceiverCase {
+        Room,
+        Full,
+        MaximumOrder,
+    };
+    const auto receiverCase = GENERATE(ReceiverCase::Room, ReceiverCase::Full, ReceiverCase::MaximumOrder);
+    auto receiverNode = composite(4, DecisionControlKind::Selector, "Receiver");
+    receiverNode.maximumChildren = receiverCase == ReceiverCase::Full ? 1 : 3;
+    const auto receiverOrder = receiverCase == ReceiverCase::MaximumOrder ? BehaviorTreeAssetHardLimits::ChildrenPerNode : 0;
+    auto graph = Tree(11,
+                      {TreeNode(1, DecisionControlKind::Root), composite(2, DecisionControlKind::Sequence, "Outer"),
+                       composite(3, DecisionControlKind::Sequence, "Donor"), std::move(receiverNode),
+                       composite(5, DecisionControlKind::Sequence, "Moving branch"), task(6, "Donor task"), task(7, "Receiver task"),
+                       std::move(branchChild)},
+                      {Edge(10, 1, 2), Edge(20, 2, 3), Edge(21, 2, 4, 1), Edge(30, 3, 5), Edge(31, 3, 6, 1), Edge(40, 4, 7, receiverOrder),
+                       Edge(50, 5, 8)});
+    graph.blackboard = project.schema;
+    graph.executionTask = TaskId::Create(9000).Value();
+    const auto encoded = DecisionPlanCodec::EncodeSource(std::span{&graph, 1}, graph.asset);
+    REQUIRE(encoded.HasValue());
+    {
+        std::ofstream out(project.root / path, std::ios::binary);
+        out.write(reinterpret_cast<const char *>(encoded.Value().data()), static_cast<std::streamsize>(encoded.Value().size()));
+        REQUIRE(static_cast<bool>(out));
+    }
+    project.WriteSidecar(path, Assets::AssetId::FromBytes({0x18}), Application::DecisionBehaviorTreeSourceType);
+    project.RebuildRegistry();
+    EditorWorkspaceController controller(project.root, project.runtime, project.registry.Snapshot(),
+                                         {.assets = {.mutableAssetRegistry = &project.registry},
+                                          .mutations = &project.mutations,
+                                          .durableFiles = &project.files});
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
+                               .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
+    const auto &model = controller.ViewModel();
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    const auto &document = model.Ai().decisionGraphDocuments.front();
+    REQUIRE(document.editable);
+    const DecisionGraphDocumentFence fence{document.identity.instance, document.revision};
+    const auto snapshot = ProjectDecisionCanvas(*document.graph, fence, document.editable);
+    const auto pin = [&](std::uint64_t node, bool output) -> const GraphPinView & {
+        const auto expected = GraphPinView{Node(node), node * 2 + static_cast<std::uint64_t>(output), output};
+        const auto found = std::ranges::find(snapshot.pins, expected);
+        REQUIRE(found != snapshot.pins.end());
+        return *found;
+    };
+    const auto &receiver = pin(4, true);
+    const auto &branch = pin(5, false);
+    const auto movingLink = std::ranges::find(snapshot.links, std::uint64_t{30}, &GraphLinkView::authoredId);
+    REQUIRE(movingLink != snapshot.links.end());
+    REQUIRE(movingLink->role == GraphLinkRole::Child);
+    CHECK(snapshot.pins[movingLink->from] == pin(3, true));
+    CHECK(snapshot.pins[movingLink->to] == branch);
+    const auto connect = [&](const GraphPinView &output, const GraphPinView &input) {
+        return ResolveDecisionCanvasEdit(snapshot, {fence, GraphConnectIntent{input, output}});
+    };
+    CHECK_FALSE(connect(pin(3, true), branch));
+    CHECK_FALSE(connect(pin(5, true), branch));
+    CHECK_FALSE(connect(pin(8, true), branch));
+    CHECK_FALSE(ResolveDecisionCanvasEdit(snapshot, {fence, GraphRemoveLinkIntent{GraphLinkRole::Child, 30}}));
+    CHECK_FALSE(ResolveDecisionCanvasEdit(snapshot, {{fence.instance, fence.revision + 1}, GraphConnectIntent{receiver, branch}}));
+    auto invalidSnapshot = snapshot;
+    invalidSnapshot.links[static_cast<std::size_t>(movingLink - snapshot.links.begin())].from = snapshot.pins.size();
+    CHECK_FALSE(ResolveDecisionCanvasEdit(invalidSnapshot, {fence, GraphConnectIntent{receiver, branch}}));
+    const auto request = connect(receiver, branch);
+    REQUIRE(request);
+    const auto *reparent = std::get_if<BehaviorTreeEditRequest>(&*request);
+    REQUIRE(reparent);
+    REQUIRE(reparent->reparent);
+    CHECK(reparent->operation == BehaviorTreeEditOperation::ReparentBranch);
+    CHECK(reparent->node == Node(5));
+    CHECK(reparent->reparent->edge == BehaviorTreeEdgeId::Create(30).Value());
+    CHECK(reparent->reparent->input == BehaviorTreePinId::Create(10).Value());
+    CHECK(reparent->reparent->parent == BehaviorTreeNodeId::Create(4).Value());
+    CHECK(reparent->reparent->output == BehaviorTreePinId::Create(9).Value());
+    const auto before = document.graph;
+    const auto change = [&](const BehaviorTreeEditRequest &edit) {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+                                   .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = edit}});
+    };
+    const auto reject = [&](const BehaviorTreeEditRequest &edit) {
+        change(edit);
+        CHECK(document.diagnostic.has_value());
+        CHECK(document.graph == before);
+        CHECK(document.revision == fence.revision);
+        CHECK_FALSE(document.canUndo);
+        CHECK_FALSE(document.dirty);
+    };
+    auto wrongPin = *reparent;
+    wrongPin.reparent->output = BehaviorTreePinId::Create(7).Value();
+    reject(wrongPin);
+    const auto orphansDonor = connect(pin(3, true), pin(7, false));
+    REQUIRE(orphansDonor);
+    reject(std::get<BehaviorTreeEditRequest>(*orphansDonor));
+    const auto cycle = connect(pin(5, true), pin(3, false));
+    REQUIRE(cycle);
+    reject(std::get<BehaviorTreeEditRequest>(*cycle));
+    if (receiverCase == ReceiverCase::Full) {
+        reject(*reparent);
+        return;
+    }
+
+    change(*reparent);
+    REQUIRE_FALSE(document.diagnostic);
+    REQUIRE(document.dirty);
+    REQUIRE(document.canUndo);
+    REQUIRE(document.revision > fence.revision);
+    const auto &priorTree = *std::get<std::shared_ptr<const BehaviorTreeAsset>>(before->body);
+    const auto verifyMoved = [&](const DecisionGraphWorkspaceDocument &current, std::size_t order) {
+        const auto &tree = *std::get<std::shared_ptr<const BehaviorTreeAsset>>(current.graph->body);
+        CHECK(std::ranges::equal(tree.Nodes(), priorTree.Nodes()));
+        REQUIRE(tree.Edges().size() == priorTree.Edges().size());
+        for (const auto &old : priorTree.Edges()) {
+            const auto found = std::ranges::find(tree.Edges(), old.id, &BehaviorTreeEdge::id);
+            REQUIRE(found != tree.Edges().end());
+            if (old.id == reparent->reparent->edge)
+                CHECK(*found == Edge(30, 4, 5, order));
+            else if (old.id == BehaviorTreeEdgeId::Create(40).Value())
+                CHECK(*found == Edge(40, 4, 7, 1 - order));
+            else
+                CHECK(*found == old);
+        }
+    };
+    verifyMoved(document, 1);
+    const auto moved = document.graph;
+    change(*reparent);
+    CHECK(document.diagnostic.has_value());
+    CHECK(document.graph == moved);
+    controller.ProcessCommand(MakeDecisionHistoryCommand(document, DecisionHistoryAction::Undo));
+    CHECK(document.graph == before);
+    controller.ProcessCommand(MakeDecisionHistoryCommand(document, DecisionHistoryAction::Redo));
+    CHECK(document.graph == moved);
+    verifyMoved(document, 1);
+
+    change({.instance = document.identity.instance,
+            .revision = document.revision,
+            .operation = BehaviorTreeEditOperation::MoveEarlier,
+            .node = Node(5)});
+    REQUIRE_FALSE(document.diagnostic);
+    verifyMoved(document, 0);
+    controller.ProcessCommand(MakeDecisionHistoryCommand(document, DecisionHistoryAction::Save));
+    REQUIRE_FALSE(document.diagnostic);
+    REQUIRE_FALSE(document.dirty);
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = document.identity.instance});
+    REQUIRE(model.Ai().decisionGraphDocuments.empty());
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
+                               .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    verifyMoved(model.Ai().decisionGraphDocuments.front(), 0);
 }
 
 TEST_CASE("Behavior Tree provider node references validate the current graph and round-trip through workspace history",

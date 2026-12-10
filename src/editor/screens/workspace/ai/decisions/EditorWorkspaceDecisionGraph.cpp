@@ -846,6 +846,50 @@ namespace Horo::Editor {
             return true;
         }
 
+        /** @brief Redirects the exact existing Child edge without replacing either the edge or its branch. */
+        Result<bool> ReparentTreeBranch(AI::BehaviorTreeAssetDescriptor &tree, AI::BehaviorTreeEdge &incoming,
+                                        const BehaviorTreeReparent &move) {
+            using Edit = Result<bool>;
+            const auto invalid = [] {
+                return Edit::Failure(MakeError(AI::AIErrors::BehaviorTreeTopologyInvalid));
+            };
+            if (incoming.id != move.edge || incoming.targetPin != move.input || incoming.targetNode == move.parent ||
+                incoming.sourceNode == move.parent)
+                return invalid();
+            const auto donor = std::ranges::find(tree.nodes, incoming.sourceNode, &AI::BehaviorTreeNode::id);
+            const auto receiver = std::ranges::find(tree.nodes, move.parent, &AI::BehaviorTreeNode::id);
+            if (donor == tree.nodes.end() || receiver == tree.nodes.end() || receiver->kind != AI::BehaviorTreeNodeKind::Composite)
+                return invalid();
+            const auto output = std::ranges::find(receiver->pins, AI::BehaviorTreePinDirection::Output, &AI::BehaviorTreePin::direction);
+            if (output == receiver->pins.end() || output->id != move.output ||
+                std::ranges::count(receiver->pins, AI::BehaviorTreePinDirection::Output, &AI::BehaviorTreePin::direction) != 1)
+                return invalid();
+
+            const auto donorChildren = std::ranges::count(tree.edges, donor->id, &AI::BehaviorTreeEdge::sourceNode);
+            const auto receiverChildren = std::ranges::count(tree.edges, receiver->id, &AI::BehaviorTreeEdge::sourceNode);
+            if (static_cast<std::size_t>(donorChildren) <= donor->minimumChildren)
+                return invalid();
+            if (static_cast<std::size_t>(receiverChildren) >= receiver->maximumChildren)
+                return Edit::Failure(MakeError(Assets::AssetSourceErrors::Limit));
+
+            std::size_t order{};
+            for (const auto &edge : tree.edges)
+                if (edge.sourceNode == receiver->id)
+                    order = std::max(order, edge.order + 1);
+            if (order > AI::BehaviorTreeAssetHardLimits::ChildrenPerNode) {
+                // Captured siblings are already sorted by semantic order.
+                order = 0;
+                for (auto &edge : tree.edges)
+                    if (edge.sourceNode == receiver->id)
+                        edge.order = order++;
+            }
+            incoming.sourceNode = receiver->id;
+            incoming.sourcePin = output->id;
+            incoming.order = order;
+            // The canonical Tree capture rejects cycles before the candidate can enter history.
+            return Edit::Success(true);
+        }
+
         /** @brief Rejects removing a semantic node still used by another node's typed property. */
         bool HasTreeNodeReference(const AI::BehaviorTreeAssetDescriptor &tree, AI::BehaviorTreeNodeId id) {
             return std::ranges::any_of(tree.nodes, [id](const auto &node) {
@@ -934,6 +978,12 @@ namespace Horo::Editor {
                     node->call = call;
                     break;
                 }
+                case ReparentBranch:
+                    if (!request.reparent)
+                        return invalid();
+                    if (auto edited = ReparentTreeBranch(tree, *incoming, *request.reparent); edited.HasError())
+                        return edited;
+                    break;
                 case MoveEarlier:
                 case MoveLater:
                     if (!MoveTreeSibling(tree, *incoming, request.operation == MoveLater))
