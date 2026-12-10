@@ -214,10 +214,13 @@ namespace Horo::AI {
                                                                     bool reverseStages = false, bool deterministic = false,
                                                                     QueryExecutionInputs *capturedInputs = nullptr,
                                                                     QueryDebugCaptureSettings debugCapture = {},
-                                                                    CancellationToken ownerCancellation = {}) {
+                                                                    CancellationToken ownerCancellation = {},
+                                                                    std::optional<BuiltinQueryContext> entityContext = {}) {
             QueryFixture fixture;
             if (probe.actor)
                 fixture.items.front().kind = QueryItemKind::Actor;
+            if (entityContext)
+                fixture.generator.contexts = {{BuiltinQueryContextId(*entityContext), {1, 1}}};
             auto testOrigin = fixture.generator.origin;
             testOrigin.provider = ExecutionTestProvider();
             const QueryTestDescriptor test{MakeIdentity<QueryTestId>(17), testOrigin, fixture.items[0].id, {1, 1}, {}, {}};
@@ -234,7 +237,10 @@ namespace Horo::AI {
             REQUIRE(providers.HasValue());
             QueryContextCapture capture;
             const auto view = scene.View();
-            const auto contexts = capture.Capture(plan, registry, providers.Value(), view, Source(view));
+            auto source = Source(view);
+            if (entityContext == BuiltinQueryContext::Group)
+                source.group = std::span{&source.querier, 1};
+            const auto contexts = capture.Capture(plan, registry, providers.Value(), view, source);
             REQUIRE(contexts.HasValue());
             const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}},
                                               contexts.Value(),
@@ -1302,6 +1308,69 @@ namespace Horo::AI {
                 CHECK_FALSE(cache.Lookup(scene->View(), inputs, authority, key, tick));
                 CHECK(std::get<Runtime::EntityRef>(actors->winners.front().item) == entity);
             }
+        }
+
+        TEST_CASE("EQS cache misses after structural replacement with the same live entity footprint", "[unit][ai][eqs][cache]") {
+            auto scene = MakeScene();
+            Runtime::SceneCommandBuffer create;
+            REQUIRE(create.Create({}).IsValid());
+            const auto created = scene->Commit(std::move(create));
+            REQUIRE(created.HasValue());
+            REQUIRE(created.Value().created.size() == 1);
+            const auto temporary = created.Value().created.front().entity;
+
+            const auto original = scene->View();
+            const auto survivor = original.Find({1});
+            REQUIRE(survivor);
+            const auto context = GENERATE(std::optional<BuiltinQueryContext>{}, std::optional{BuiltinQueryContext::Querier},
+                                          std::optional{BuiltinQueryContext::Group});
+            ExecutionProbe probe;
+            if (!context)
+                probe.actor = *survivor;
+            const ExecutionSource authority{probe};
+            QueryExecutionInputs first;
+            const auto query = MakeExecution(probe, *scene, false, false, &first, {}, {}, context);
+            RunPointQuery(*query, 5);
+            const auto *result = query->Published();
+            REQUIRE(result);
+            REQUIRE(result->status == QueryExecutionStatus::Completed);
+            REQUIRE_FALSE(result->winners.empty());
+            const auto tick = result->publicationTick;
+            const auto fingerprint = ComputeSha256(std::as_bytes(std::span{"entity footprint fixture"}));
+            const std::array canonical{std::byte{1}};
+            const QueryCacheKey key{first.contexts->Query(), fingerprint, canonical, {}, true};
+            auto prepared = QueryResultCache::Create(original, {1, 8192, 3});
+            REQUIRE(prepared.HasValue());
+            auto cache = std::move(prepared).Value();
+            REQUIRE(cache.Store(original, first, authority, key, *result, tick).Value());
+            const auto historical = cache.Lookup(original, first, authority, key, tick);
+            REQUIRE(historical);
+
+            Runtime::SceneCommandBuffer replace;
+            replace.Destroy(temporary);
+            REQUIRE(replace.Create({}).IsValid());
+            const auto replaced = scene->Commit(std::move(replace));
+            REQUIRE(replaced.HasValue());
+            REQUIRE(replaced.Value().created.size() == 1);
+            CHECK(replaced.Value().created.front().entity != temporary);
+            const auto current = scene->View();
+            REQUIRE(current.SameIncarnation(original));
+            REQUIRE(current.Get(*survivor).HasValue());
+            CHECK_FALSE(first.contexts->MatchesScene(current));
+
+            QueryExecutionInputs recaptured;
+            const auto next = MakeExecution(probe, *scene, false, false, &recaptured, {}, {}, context);
+            REQUIRE(recaptured.contexts->MatchesScene(current));
+            CHECK(recaptured.contexts->Revision() == first.contexts->Revision());
+            CHECK_FALSE(cache.Lookup(current, recaptured, authority, key, tick + 1));
+            REQUIRE(historical->winners.size() == result->winners.size());
+            CHECK(historical->winners.front().item == result->winners.front().item);
+
+            RunPointQuery(*next, 5);
+            const auto *fresh = next->Published();
+            REQUIRE(fresh);
+            REQUIRE(cache.Store(current, recaptured, authority, key, *fresh, fresh->publicationTick).Value());
+            CHECK(cache.Lookup(current, recaptured, authority, key, fresh->publicationTick));
         }
 
         TEST_CASE("Deterministic EQS uses real reserved owner scheduling and publishes the same semantic result tick",

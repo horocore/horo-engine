@@ -55,7 +55,7 @@ namespace Horo::AI {
                                          const IQueryExecutionSource &source, const QueryCacheKey &key, const QueryExecutionResult &result,
                                          std::uint64_t tick);
 
-        /** @brief Reads a matching unexpired result after revalidating authorization and entity generations.
+        /** @brief Reads a matching unexpired result after revalidating authorization and entity-bearing Scene revisions.
          * @param scene Fresh matching Scene view. @param inputs Exact current request owner/context.
          * @param source Live authorization for the captured inputs. @param key Complete host-owned cache identity.
          * @param tick Current simulation tick. @return Retained historical result without publication authority, or null on miss.
@@ -72,6 +72,7 @@ namespace Horo::AI {
             QueryId query;
             Sha256Digest artifact;
             AgentHandle privateOwner;
+            std::uint64_t entitySceneRevision{}; /**< Zero for a known footprint without typed Scene entities. */
             std::vector<QueryCapturedContext> contexts;
             std::vector<std::byte> canonicalInputs;
             std::vector<QueryCacheDependency> dependencies;

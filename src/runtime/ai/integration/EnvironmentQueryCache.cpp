@@ -63,6 +63,16 @@ namespace Horo::AI {
             });
         }
 
+        /** @brief Identifies the typed inputs and winners that depend on a structural Scene publication. */
+        bool HasEntityFootprint(std::span<const QueryCapturedContext> contexts, const QueryExecutionResult &result) {
+            return std::ranges::any_of(contexts, [](const auto &context) {
+                return std::holds_alternative<Runtime::EntityRef>(context.value) ||
+                       std::holds_alternative<std::vector<Runtime::EntityRef>>(context.value);
+            }) || std::ranges::any_of(result.winners, [](const auto &winner) {
+                return std::holds_alternative<Runtime::EntityRef>(winner.item);
+            });
+        }
+
         /** @brief Compares normalized captured values, including the live prefix of any provider payload. */
         bool SameContext(const QueryCapturedContext &left, const QueryCapturedContext &right) {
             if (left.id != right.id)
@@ -146,6 +156,7 @@ namespace Horo::AI {
             !CurrentWinners(scene, result, key.sharedPointData))
             return Output::Success(false);
         const auto contexts = inputs.contexts->Values();
+        const auto entitySceneRevision = !key.sharedPointData && HasEntityFootprint(contexts, result) ? scene.StructuralRevision() : 0;
         const auto charge = sizeof(QueryExecutionResult) + ContextBytes(contexts) + key.canonicalInputs.size_bytes() +
                             key.dependencies.size_bytes() + result.winners.size() * sizeof(QueryExecutionWinner);
         const auto storage = entries_.capacity() * sizeof(Entry);
@@ -172,6 +183,7 @@ namespace Horo::AI {
             Entry candidate{.query = key.query,
                             .artifact = key.artifact,
                             .privateOwner = key.sharedPointData ? AgentHandle{} : inputs.agent,
+                            .entitySceneRevision = entitySceneRevision,
                             .contexts = std::vector(contexts.begin(), contexts.end()),
                             .canonicalInputs = std::vector(key.canonicalInputs.begin(), key.canonicalInputs.end()),
                             .dependencies = std::vector(key.dependencies.begin(), key.dependencies.end()),
@@ -192,7 +204,10 @@ namespace Horo::AI {
                                                                          const std::uint64_t tick) const {
         if (!IsFor(scene) || !CurrentRequest(scene, inputs, source, key))
             return {};
+        const auto sceneRevision = scene.StructuralRevision();
         for (const auto &entry : entries_ | std::views::reverse) {
+            if (entry.entitySceneRevision != 0 && entry.entitySceneRevision != sceneRevision)
+                continue;
             if (!Expired(entry, tick) && Matches(entry, key, inputs))
                 return CurrentWinners(scene, *entry.result, key.sharedPointData) ? entry.result : nullptr;
         }
