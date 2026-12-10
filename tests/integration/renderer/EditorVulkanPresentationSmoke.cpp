@@ -387,35 +387,95 @@ namespace Horo::Tests::VulkanEditor {
         using Render::Test::UiRequire;
         CameraViewportFixture fixture;
         Editor::XrSceneDetail::CanvasOcclusionFrames occlusion;
+        const auto identity = Math::Mat4::Identity();
+        const Editor::XrSceneDetail::CanvasVisibility visibility{identity,
+                                                                 {identity, identity},
+                                                                 {Math::ClipDepthRange::ZeroToOne, Math::ClipDepthRange::ZeroToOne}};
         const Math::Ray ray{{0, 0, 2}, {0, 0, -1}, 0, 4};
         const auto clip = [&](const std::uint64_t frame) {
             return occlusion.Clip(frame, ray, fixture.meshes);
         };
 
-        REQUIRE(occlusion.Prepare(1, fixture.instances));
+        REQUIRE(occlusion.Prepare(1, fixture.instances, visibility));
         CHECK(clip(1).HasError());
         occlusion.Complete(1, true);
         CHECK(UiRequire(clip(1)).maximumDistance == Catch::Approx(2.0F));
 
         fixture.instances.front().localToWorld.values[14] = -1;
-        REQUIRE(occlusion.Prepare(2, fixture.instances));
+        REQUIRE(occlusion.Prepare(2, fixture.instances, visibility));
         occlusion.Complete(1, false);
         CHECK(UiRequire(clip(1)).maximumDistance == Catch::Approx(2.0F));
         CHECK(clip(2).HasError());
         occlusion.Complete(2, true);
         CHECK(clip(1).HasError());
-        CHECK_FALSE(occlusion.Prepare(1, fixture.instances));
+        CHECK_FALSE(occlusion.Prepare(1, fixture.instances, visibility));
         CHECK(UiRequire(clip(2)).maximumDistance == Catch::Approx(3.0F));
 
-        REQUIRE(occlusion.Prepare(3, fixture.instances));
+        REQUIRE(occlusion.Prepare(3, fixture.instances, visibility));
         occlusion.Complete(3, false);
         CHECK(clip(2).HasError());
         CHECK(clip(3).HasError());
-        REQUIRE(occlusion.Prepare(4, fixture.instances));
+        REQUIRE(occlusion.Prepare(4, fixture.instances, visibility));
         occlusion.Complete(4, true);
         REQUIRE(clip(4).HasValue());
         occlusion.Invalidate();
         CHECK(clip(4).HasError());
+
+        auto invalidDraws = fixture.instances;
+        invalidDraws.front().material = {};
+        REQUIRE(occlusion.Prepare(5, invalidDraws, visibility));
+        occlusion.Complete(5, true);
+        const Math::Ray onPlane{ray.origin, ray.direction, 2.0F, 2.0F};
+        CHECK(occlusion.Clip(5, onPlane, fixture.meshes).HasError());
+    }
+
+    TEST_CASE("XR canvas hit rays stay within either presented eye", "[xr][world-canvas][headless]") {
+        using Render::Test::UiRequire;
+        using enum Math::ClipDepthRange;
+        Editor::XrSceneDetail::CanvasVisibility visibility{Math::Mat4::Identity(),
+                                                           {Math::Mat4::Identity(), Math::Mat4::Identity()},
+                                                           {ZeroToOne, ZeroToOne}};
+        visibility.canvasFromWorld.values[12] = -3.0F;
+        for (auto &eye : visibility.eyeClips) {
+            eye.values[0] = 4.0F;
+            eye.values[14] = 0.5F;
+        }
+        visibility.eyeClips[0].values[12] = -0.5F;
+        visibility.eyeClips[1].values[12] = 0.5F;
+
+        Editor::XrSceneDetail::CanvasOcclusionFrames occlusion;
+        const auto clip = [&](std::uint64_t frame, float x, float height = 2.0F) {
+            return occlusion.Clip(frame, {{3.0F + x, 0, height}, {0, 0, -1}, 0, 4}, {});
+        };
+        REQUIRE(occlusion.Prepare(1, {}, visibility));
+        CHECK(clip(1, 0).HasError());
+        occlusion.Complete(1, true);
+        CHECK(UiRequire(clip(1, 0)).maximumDistance == 4.0F);
+        CHECK(UiRequire(clip(1, 0.25F)).maximumDistance == 4.0F);
+        CHECK(UiRequire(clip(1, -0.25F)).maximumDistance == 4.0F);
+        CHECK(UiRequire(clip(1, 0.45F)).maximumDistance < 2.0F);
+        CHECK(UiRequire(clip(1, -0.45F)).maximumDistance < 2.0F);
+        CHECK(UiRequire(clip(1, 0.75F)).maximumDistance == 4.0F);  // Captured movement can extend outside the authored quad.
+        const auto fromPlane = UiRequire(clip(1, 0.45F, 0.0F));
+        CHECK(fromPlane.minimumDistance > 0.0F);
+        CHECK(fromPlane.minimumDistance <= fromPlane.maximumDistance);
+
+        visibility.eyeClips[0].values[12] = -1.0F;
+        REQUIRE(occlusion.Prepare(2, {}, visibility));
+        CHECK(clip(2, 0.45F).HasError());
+        CHECK(UiRequire(clip(1, 0.45F)).maximumDistance < 2.0F);
+        occlusion.Complete(2, true);
+        CHECK(clip(1, 0.45F).HasError());
+        CHECK(UiRequire(clip(2, 0.45F)).maximumDistance == 4.0F);
+
+        visibility.eyeClips[0].values[14] = -0.5F;
+        REQUIRE(occlusion.Prepare(3, {}, visibility));
+        occlusion.Complete(3, true);
+        CHECK(UiRequire(clip(3, 0.45F)).maximumDistance < 2.0F);
+        visibility.depthRanges[0] = NegativeOneToOne;
+        REQUIRE(occlusion.Prepare(4, {}, visibility));
+        occlusion.Complete(4, true);
+        CHECK(UiRequire(clip(4, 0.45F)).maximumDistance == 4.0F);
     }
 
     /** @brief Counts the fixture's opaque magenta pixels independently of the clear color and destination alpha. */

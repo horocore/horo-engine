@@ -156,6 +156,70 @@ namespace Horo::Editor {
             triangleBudget -= triangles;
             return IntersectPointingMesh(ray, instance, *mesh);
         }
+
+        /** @brief Clips a normalized ray to the nearest opaque draw with a fixed triangle budget. */
+        Result<Math::Ray> ClipOpaqueDraws(Math::Ray visible, const std::span<const Render::RenderStaticMeshInstance> instances,
+                                          const std::span<const Render::RenderMeshResourceView> meshes) {
+            using Segment = Result<Math::Ray>;
+            std::size_t triangleBudget = 16'384;
+            for (const auto &instance : instances) {
+                if (instance.material != Render::CoreDefaultMaterial)
+                    return Segment::Failure(GeometryError("XR canvas occlusion requires an admitted opaque projection draw."));
+                const auto distance = QueryPointingDraw(visible, instance, meshes, triangleBudget);
+                if (distance.HasError())
+                    return Segment::Failure(distance.ErrorValue());
+                if (distance.Value())
+                    visible.maximumDistance = *distance.Value();
+            }
+            return Segment::Success(visible);
+        }
+
+        /** @brief Preserves the point when at least one of the exact presented eyes can display it. */
+        Result<bool> VisibleInEitherEye(const XrSceneDetail::CanvasVisibility &visibility, const Math::Vec3 point) {
+            using Visible = Result<bool>;
+            bool visible = false;
+            for (std::size_t eye = 0; eye < visibility.eyeClips.size(); ++eye) {
+                const auto clip = Math::TransformHomogeneous(visibility.eyeClips[eye], {point.x, point.y, 0, 1});
+                const auto depth = visibility.depthRanges[eye];
+                if (!Math::IsFinite(clip) || (depth != Math::ClipDepthRange::ZeroToOne && depth != Math::ClipDepthRange::NegativeOneToOne))
+                    return Visible::Failure(GeometryError("XR canvas presentation has invalid eye clip evidence."));
+                const auto nearDepth = depth == Math::ClipDepthRange::ZeroToOne ? 0.0F : -clip.w;
+                visible |=
+                    clip.w > 0.0F && std::abs(clip.x) <= clip.w && std::abs(clip.y) <= clip.w && clip.z >= nearDepth && clip.z <= clip.w;
+            }
+            return Visible::Success(visible);
+        }
+
+        /** @brief Removes an unrendered canvas intersection while keeping a finite pointer sample for capture release. */
+        Result<Math::Ray> ClipCanvasProjection(Math::Ray ray, const XrSceneDetail::CanvasVisibility &visibility) {
+            using Segment = Result<Math::Ray>;
+            const auto origin = Math::TransformPoint(visibility.canvasFromWorld, ray.origin);
+            const auto direction = Math::TransformDirection(visibility.canvasFromWorld, ray.direction);
+            if (!Math::IsFinite(origin) || !Math::IsFinite(direction))
+                return Segment::Failure(GeometryError("XR canvas presentation has an invalid pointing transform."));
+            if (direction.z == 0.0F)
+                return Segment::Success(ray);
+            const auto distance = -origin.z / direction.z;
+            if (!std::isfinite(distance) || distance < ray.minimumDistance || distance > ray.maximumDistance)
+                return Segment::Success(ray);
+            const auto point = origin + direction * distance;
+            if (!Math::IsFinite(point))
+                return Segment::Failure(GeometryError("XR canvas pointing produced an invalid intersection."));
+            if (std::abs(point.x) > 0.5F || std::abs(point.y) > 0.5F)
+                return Segment::Success(ray);  // Captured movement outside the authored quad still uses the shared World UI plane.
+            const auto visible = VisibleInEitherEye(visibility, point);
+            if (visible.HasError())
+                return Segment::Failure(visible.ErrorValue());
+            if (visible.Value())
+                return Segment::Success(ray);
+            if (distance > ray.minimumDistance)
+                ray.maximumDistance = ray.minimumDistance;
+            else if (ray.maximumDistance > distance)
+                ray.minimumDistance = ray.maximumDistance;
+            else
+                return Segment::Failure(GeometryError("XR canvas pointing has no endpoint outside the clipped plane."));
+            return Segment::Success(ray);
+        }
     }  // namespace
 
     struct PreparedEditorXrGeometry::Impl final {
@@ -323,29 +387,18 @@ namespace Horo::Editor {
         if (instances.size() > PreparedEditorXrGeometry::MaximumInstances)
             return Segment::Failure(GeometryError("XR canvas occlusion exceeded its draw capacity."));
         const auto normalized = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
-        if (normalized.HasError())
-            return normalized;
-        auto visible = normalized.Value();
-        std::size_t triangleBudget = 16'384;
-        for (const auto &instance : instances) {
-            if (instance.material != Render::CoreDefaultMaterial)
-                return Segment::Failure(GeometryError("XR canvas occlusion requires an admitted opaque projection draw."));
-            const auto distance = QueryPointingDraw(visible, instance, meshes, triangleBudget);
-            if (distance.HasError())
-                return Segment::Failure(distance.ErrorValue());
-            if (distance.Value())
-                visible.maximumDistance = *distance.Value();
-        }
-        return Segment::Success(visible);
+        return normalized.HasError() ? normalized : ClipOpaqueDraws(normalized.Value(), instances, meshes);
     }
 
     /** @copydoc XrSceneDetail::CanvasOcclusionFrames::Prepare */
     bool XrSceneDetail::CanvasOcclusionFrames::Prepare(const std::uint64_t frame,
-                                                       const std::span<const Render::RenderStaticMeshInstance> instances) noexcept {
+                                                       const std::span<const Render::RenderStaticMeshInstance> instances,
+                                                       const CanvasVisibility &visibility) noexcept {
         auto &pending = slots_[1 - presented_];
         if (frame <= slots_[presented_].frame || frame <= pending.frame || instances.size() > pending.draws.size())
             return false;
         std::ranges::copy(instances, pending.draws.begin());
+        pending.visibility = visibility;
         pending.count = instances.size();
         pending.frame = frame;
         return true;
@@ -375,7 +428,16 @@ namespace Horo::Editor {
         const auto &current = slots_[presented_];
         if (frame == 0 || frame != current.frame)
             return Result<Math::Ray>::Failure(GeometryError("XR canvas occlusion receipt is stale."));
-        return ClipOpaqueCanvasRay(ray, std::span{current.draws}.first(current.count), meshes);
+        const auto normalized = Math::TryMakeRay(ray.origin, ray.direction, ray.minimumDistance, ray.maximumDistance);
+        if (normalized.HasError())
+            return normalized;
+        const auto projected = ClipCanvasProjection(normalized.Value(), current.visibility);
+        if (projected.HasError())
+            return projected;
+        const auto &visible = projected.Value();
+        if (visible.minimumDistance != normalized.Value().minimumDistance || visible.maximumDistance != normalized.Value().maximumDistance)
+            return projected;
+        return ClipOpaqueDraws(visible, std::span{current.draws}.first(current.count), meshes);
     }
 
     /** @copydoc PreparedEditorXrGeometry::Update */

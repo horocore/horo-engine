@@ -254,6 +254,13 @@ namespace Horo::Runtime::Ui {
                 REQUIRE(fixture.PumpWorld(release, 3).Value().activePointers == 0);
                 CHECK(fixture.observer.Count(UiGestureKind::Tap) == 0);
             }
+            SECTION("a ray reduced to an endpoint releases capture without tapping") {
+                auto release = WorldSample(UiPointerEdge::Release);
+                release.worldRay->maximumDistance = release.worldRay->minimumDistance;
+                REQUIRE(fixture.PumpWorld(std::span{&release, 1}, 2).Value().activePointers == 0);
+                CHECK(fixture.observer.Count(UiGestureKind::Release) == 1);
+                CHECK(fixture.observer.Count(UiGestureKind::Tap) == 0);
+            }
             SECTION("an active drag keeps capture without reusing its last position as an update") {
                 const std::array drag{WorldSample(UiPointerEdge::Move, 0.9F)};
                 REQUIRE(fixture.PumpWorld(drag, 2).Value().activePointers == 1);

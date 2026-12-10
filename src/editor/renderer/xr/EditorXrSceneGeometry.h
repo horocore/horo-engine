@@ -102,22 +102,31 @@ namespace Horo::Editor {
     };
 
     namespace XrSceneDetail {
-        /** @brief Keeps only the current presented and pending opaque draws, without retaining triangle storage. */
+        /** @brief Exact canvas-local transform and visible clip volumes submitted for the headset presentation. */
+        struct CanvasVisibility final {
+            Math::Mat4 canvasFromWorld;
+            std::array<Math::Mat4, 2> eyeClips;
+            std::array<Math::ClipDepthRange, 2> depthRanges;
+        };
+
+        /** @brief Keeps the presented and pending canvas visibility and opaque draws without retaining triangles. */
         class CanvasOcclusionFrames final {
         public:
-            /** @brief Stages the exact bound draw transforms in the inactive slot. */
-            [[nodiscard]] bool Prepare(std::uint64_t frame, std::span<const Render::RenderStaticMeshInstance> instances) noexcept;
+            /** @brief Stages the exact bound draw transforms and presented canvas geometry in the inactive slot. */
+            [[nodiscard]] bool Prepare(std::uint64_t frame, std::span<const Render::RenderStaticMeshInstance> instances,
+                                       const CanvasVisibility &visibility) noexcept;
             /** @brief Publishes only a matching successful completion and invalidates the previous presentation. */
             void Complete(std::uint64_t frame, bool presented) noexcept;
             /** @brief Revokes both slots on authoritative presentation or Scene loss. */
             void Invalidate() noexcept;
-            /** @brief Resolves a ray against the current frame with the caller's validated owner resources. */
+            /** @brief Resolves a ray against the current eye volumes and opaque draws with the caller's validated owner resources. */
             [[nodiscard]] Result<Math::Ray> Clip(std::uint64_t frame, const Math::Ray &ray,
                                                  std::span<const Render::RenderMeshResourceView> meshes) const;
 
         private:
             struct Frame final {
                 std::array<Render::RenderStaticMeshInstance, PreparedEditorXrGeometry::MaximumInstances> draws;
+                CanvasVisibility visibility;
                 std::size_t count{};
                 std::uint64_t frame{};
             };

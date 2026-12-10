@@ -776,12 +776,18 @@ namespace Horo::Application::Internal {
     }
 
     namespace {
+        /** @brief The same eye clips used to draw the canvas and determine what can receive pointer input. */
+        struct WorldCanvasPlacement final {
+            Editor::EditorVulkanXrViewportAccess::CanvasPlacement renderer;
+            Editor::XrSceneDetail::CanvasVisibility visibility;
+        };
+
         /** @brief Resolves the same eye transforms and minimum raster span for both acquired layers. */
-        Result<std::optional<Editor::EditorVulkanXrViewportAccess::CanvasPlacement>> ProjectCanvasPlacement(
-            const OpenXRPlayHost::WorldCanvasFrame *canvas, const XRMultiviewScene &scene, const XRMultiviewOwnerState &owner,
-            const std::uint32_t minimumSpanPixels) {
-            using Viewport = Editor::EditorVulkanXrViewportAccess;
-            using Outcome = Result<std::optional<Viewport::CanvasPlacement>>;
+        Result<std::optional<WorldCanvasPlacement>> ProjectCanvasPlacement(const OpenXRPlayHost::WorldCanvasFrame *canvas,
+                                                                           const XRMultiviewScene &scene,
+                                                                           const XRMultiviewOwnerState &owner,
+                                                                           const std::uint32_t minimumSpanPixels) {
+            using Outcome = Result<std::optional<WorldCanvasPlacement>>;
             if (!canvas)
                 return Outcome::Success(std::nullopt);
             const auto projected = scene.ProjectWorldCanvas({canvas->worldFromCanvas, static_cast<float>(minimumSpanPixels)}, owner);
@@ -789,8 +795,14 @@ namespace Horo::Application::Internal {
                 return Outcome::Failure(projected.ErrorValue());
             if (!projected.Value().drawable)
                 return Outcome::Success(std::nullopt);
-            const auto &eyes = projected.Value().views;
-            return Outcome::Success(Viewport::CanvasPlacement{owner.renderer, {eyes.front().canvasToClip, eyes.back().canvasToClip}});
+            const auto local = Math::TryInverseAffine(projected.Value().worldFromCanvas);
+            if (local.HasError())
+                return Outcome::Failure(local.ErrorValue());
+            const auto &projectedEyes = projected.Value().views;
+            const auto eyes = scene.Scene().Views();
+            const std::array clips{projectedEyes.front().canvasToClip, projectedEyes.back().canvasToClip};
+            return Outcome::Success(
+                WorldCanvasPlacement{{owner.renderer, clips}, {local.Value(), clips, {eyes.front().depthRange, eyes.back().depthRange}}});
         }
     }  // namespace
 
@@ -1002,12 +1014,13 @@ namespace Horo::Application::Internal {
         const auto bind = [&](const Viewport::AuxiliaryImages *auxiliary) {
             return Viewport::Bind(composition_.viewport, render_->acquisition->texture, activeViews, publication,
                                   converted.Value().Scene().Views(), instances, prepareMotion ? &motion : nullptr, alpha, auxiliary,
-                                  environmentInput, std::span{rectangles}.first(viewCount), placement ? &*placement : nullptr, vignette);
+                                  environmentInput, std::span{rectangles}.first(viewCount), placement ? &placement->renderer : nullptr,
+                                  vignette);
         };
         if (auto baseline = bind(nullptr); baseline.HasError())
             return baseline;
         if (placement) {
-            if (!render_->canvasOcclusion.Prepare(frameNumber, instances))
+            if (!render_->canvasOcclusion.Prepare(frameNumber, instances, placement->visibility))
                 return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
             render_->pendingCanvasOcclusionOwner = {scene_, reference.Value().Target()};
         }
