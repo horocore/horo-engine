@@ -498,6 +498,59 @@ namespace Horo::Editor::Tests {
         CHECK(draw().find(title) == std::string::npos);
     }
 
+    TEST_CASE("Game AI policy identifies effective Decision timing independently of scheduler mode", "[unit][editor][game][ai]") {
+        const bool narrow = GENERATE(false, true);
+        const char *relevance = narrow ? "Karar zamanlaması · Mesafeye göre planlama" : "Decision timing · Relevance scheduling";
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, narrow ? "tr-TR" : "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        EditorPlayAiPolicy policy;
+        GamePanelFrame frame{.state = EditorPlayState::Playing, .aiPolicy = &policy};
+        GameAgentInspection inspection;
+        constexpr const char *Window = "Effective Decision timing test";
+        const auto draw = [&] {
+            gui.BeginFrame();
+            const ImVec2 size{narrow ? 225.0F : 410.0F, 710.0F};
+            ImGui::SetNextWindowSize(size);
+            ImGui::Begin(Window, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            const auto view = DrawGamePanel(size, frame, nullptr, inspection, context);
+            const std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            CHECK_FALSE(view.visibleAgent);
+            CHECK(std::holds_alternative<std::monostate>(view.action));
+            return text;
+        };
+        const auto &title = kGameTextScope.Text(localization, "ai_policy_title");
+        CHECK(draw().find(title) != std::string::npos);
+        auto *window = ImGui::FindWindowByName(Window);
+        REQUIRE(window);
+        auto *child = FindInspectionChild(window, "##GameContent");
+        REQUIRE(child);
+        ImGui::FocusWindow(child);
+        ImGui::ActivateItemByID(child->GetID(std::format("{}###PlayAiPolicy", title).c_str()));
+        const auto baseline = draw();
+        CHECK(baseline.find(kGameTextScope.Text(localization, "ai_policy_deterministic")) != std::string::npos);
+        CHECK(baseline.find(relevance) == std::string::npos);
+
+        policy.scheduler.mode = AI::AiSchedulingMode::BestEffort;
+        policy.scheduler.simulationProfile = AI::AiDecisionSimulationProfile{1200, 3600, 8400, 3, 5};
+        policy.decisionTiming = EditorPlayDecisionTiming::SimulationRelevance;
+        const auto active = draw();
+        CHECK(active.find(kGameTextScope.Text(localization, "ai_policy_best_effort")) != std::string::npos);
+        CHECK(active.find("1200/3600/8400") != std::string::npos);
+        CHECK(active.find(relevance) != std::string::npos);
+
+        policy.decisionTiming = EditorPlayDecisionTiming::ReactivePerception;
+        const auto reactive = draw();
+        CHECK(reactive.find(kGameTextScope.Text(localization, "ai_policy_best_effort")) != std::string::npos);
+        CHECK(reactive.find(narrow ? "Karar zamanlaması · Tepkisel algı" : "Decision timing · Reactive Perception") != std::string::npos);
+        CHECK(reactive.find(relevance) == std::string::npos);
+    }
+
     TEST_CASE("Game inspection distinguishes current and remembered Perception at the same age", "[unit][editor][game][ai]") {
         HeadlessEditorGuiFixture gui;
         LocalizationService localization{LocaleTag{"en-US"}};

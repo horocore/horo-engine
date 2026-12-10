@@ -9,6 +9,25 @@
 
 namespace Horo::Application::Internal::EditorProjectSceneDetail {
     namespace {
+        /** @brief Projects the already-selected runtime timing without publishing an execution contract. */
+        std::optional<Editor::EditorPlayDecisionTiming> DescribeDecisionTiming(AI::AiCookedDecisionTiming timing) noexcept {
+            using Timing = Editor::EditorPlayDecisionTiming;
+            using enum AI::AiCookedDecisionTiming;
+            switch (timing) {
+                case Deterministic:
+                    return Timing::Deterministic;
+                case BestEffortExternalFeedback:
+                    return Timing::ExternalFeedback;
+                case BestEffortReactive:
+                    return Timing::ReactivePerception;
+                case BestEffortQueries:
+                    return Timing::AdaptiveQueries;
+                case BestEffortRelevance:
+                    return Timing::SimulationRelevance;
+            }
+            return std::nullopt;
+        }
+
         /** @brief Authoritative scheduler settings and the effective development grant for one Play startup. */
         struct EditorDecisionPolicy final {
             AI::AiTaskSchedulerSettings scheduler;
@@ -445,7 +464,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                          ? configured.queryCacheLimits
                                                          : std::nullopt,
                                        .debugAccess = debugAccess,
-                                       .queryInspectionAccess = queryInspectionAccess};
+                                       .queryInspectionAccess = queryInspectionAccess,
+                                       .decisionTiming = DescribeDecisionTiming(execution.timing)};
         auto admitted = RegisterPresentationParticipants(policy, std::move(execution));
         if (admitted.HasValue()) {
             localPolicies_ = std::move(models);

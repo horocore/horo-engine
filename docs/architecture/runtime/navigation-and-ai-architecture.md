@@ -4243,6 +4243,8 @@ visualization preferences stay outside the AI policy.
 The Game panel exposes the admitted Play Scene's active policy as soon as the
 Scene is ready. Agent selection and Decision sampling are independent of this
 read-only view. The policy is removed when its Scene retires.
+For best-effort scheduling the panel also names the cooked Decision timing
+contract selected by the Scene owner.
 
 The optional `scheduler` object accepts `maximumAgents`,
 `evaluationsPerTick`, `workUnitsPerTick`, `commandsPerTick`,

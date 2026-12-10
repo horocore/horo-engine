@@ -977,7 +977,9 @@ namespace {
                                         "workspace.game.ai_policy_starvation_ticks",   "workspace.game.ai_policy_debug_read_only",
                                         "workspace.game.ai_policy_debug_denied",       "workspace.game.ai_policy_debug_granted",
                                         "workspace.game.ai_policy_eqs_unavailable",    "workspace.game.ai_policy_eqs_denied",
-                                        "workspace.game.ai_policy_eqs_allowed"};
+                                        "workspace.game.ai_policy_eqs_allowed",        "workspace.game.ai_policy_decision_timing",
+                                        "workspace.game.ai_policy_timing_feedback",    "workspace.game.ai_policy_timing_reactive",
+                                        "workspace.game.ai_policy_timing_queries",     "workspace.game.ai_policy_timing_relevance"};
         for (const auto locale : {"en-US", "tr-TR"}) {
             Horo::Editor::LocalizationService service{Horo::Editor::LocaleTag{locale}};
             Horo::Editor::LocalizationError error;

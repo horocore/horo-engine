@@ -40,6 +40,15 @@ namespace Horo::Editor {
         AllowedByProject
     };
 
+    /** @brief The cooked Decision timing contract selected for the active Play Scene. */
+    enum class EditorPlayDecisionTiming : std::uint8_t {
+        Deterministic,
+        ExternalFeedback,
+        ReactivePerception,
+        AdaptiveQueries,
+        SimulationRelevance
+    };
+
     /** @brief Scheduler budgets and development permissions admitted by the active Play Scene. */
     struct EditorPlayAiPolicy final {
         AI::AiTaskSchedulerSettings scheduler;
@@ -49,6 +58,7 @@ namespace Horo::Editor {
         std::optional<AI::QueryResultCacheLimits> queryCache;
         EditorPlayDecisionDebugAccess debugAccess{EditorPlayDecisionDebugAccess::ReadOnly};
         EditorPlayQueryInspectionAccess queryInspectionAccess{EditorPlayQueryInspectionAccess::NoLiveSource};
+        std::optional<EditorPlayDecisionTiming> decisionTiming;
     };
 
     /** @brief Owned observations captured for the exact Play Scene and agent. */

@@ -1557,6 +1557,9 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     }
     const auto &activePolicy = *scenePolicy;
     CHECK(activePolicy.scheduler.mode == watchedScheduler.value_or(AI::AiSchedulingMode::Deterministic));
+    CHECK(activePolicy.decisionTiming == (watchedScheduler == AI::AiSchedulingMode::BestEffort
+                                              ? Editor::EditorPlayDecisionTiming::ReactivePerception
+                                              : Editor::EditorPlayDecisionTiming::Deterministic));
     if (projectDisallowsDebug || watchedScheduler) {
         CHECK(activePolicy.scheduler.evaluationsPerTick == (watchedScheduler ? 2 : 1));
         CHECK(activePolicy.queryLimit == 2048);
@@ -1960,6 +1963,8 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     REQUIRE(activePolicy);
     CHECK(activePolicy->scheduler.simulationProfile.has_value() == profile);
     CHECK(activePolicy->scheduler.mode == (profile ? AiSchedulingMode::BestEffort : AiSchedulingMode::Deterministic));
+    CHECK(activePolicy->decisionTiming ==
+          (profile ? Editor::EditorPlayDecisionTiming::SimulationRelevance : Editor::EditorPlayDecisionTiming::Deterministic));
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
     play.RefreshAgentInspection(entity);
@@ -2452,6 +2457,8 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     REQUIRE(scenePolicy);
     using QueryAccess = Editor::EditorPlayQueryInspectionAccess;
     CHECK(scenePolicy->queryInspectionAccess == (allowInspection ? QueryAccess::AllowedByProject : QueryAccess::DeniedByProject));
+    CHECK(scenePolicy->decisionTiming ==
+          (deterministicPoints ? Editor::EditorPlayDecisionTiming::Deterministic : Editor::EditorPlayDecisionTiming::AdaptiveQueries));
     const auto resolved = play.ResolveQueryInspectionSource(query.Value());
     CHECK(resolved == (allowInspection ? std::optional{cookedDigest} : std::nullopt));
     if (unsupportedQuery) {

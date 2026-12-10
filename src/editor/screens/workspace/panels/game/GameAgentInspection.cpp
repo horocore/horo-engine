@@ -306,6 +306,24 @@ namespace Horo::Editor {
                 line(std::format("{} {}", text("ai_inspection_trace_overflow"), trace.DroppedRecords()), Theme::Warn());
         }
 
+        /** @brief Names the admitted best-effort timing contracts that need a distinction beyond scheduler mode. */
+        const char *PlayTimingLabel(EditorPlayDecisionTiming timing) noexcept {
+            using enum EditorPlayDecisionTiming;
+            switch (timing) {
+                case ExternalFeedback:
+                    return "ai_policy_timing_feedback";
+                case ReactivePerception:
+                    return "ai_policy_timing_reactive";
+                case AdaptiveQueries:
+                    return "ai_policy_timing_queries";
+                case SimulationRelevance:
+                    return "ai_policy_timing_relevance";
+                case Deterministic:
+                    return nullptr;
+            }
+            return nullptr;
+        }
+
         /** @brief Shows the active Scene budgets and development permissions. */
         void DrawAiPolicyRows(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
             const auto text = [&](const std::string_view key) -> const std::string & {
@@ -340,6 +358,8 @@ namespace Horo::Editor {
             const auto mode = scheduler.mode == AI::AiSchedulingMode::BestEffort ? "ai_policy_best_effort" : "ai_policy_deterministic";
             line(std::format("{} · {} {} · {} {}", text(mode), text("ai_policy_evaluations"), scheduler.evaluationsPerTick,
                              text("ai_policy_decision_work"), scheduler.workUnitsPerTick));
+            if (const auto *timing = policy.decisionTiming ? PlayTimingLabel(*policy.decisionTiming) : nullptr)
+                line(std::format("{} · {}", text("ai_policy_decision_timing"), text(timing)));
             line(std::format("{} {}", text("ai_policy_agent_capacity"), scheduler.maximumAgents));
             line(std::format("{} {}", text("ai_policy_commands"), scheduler.commandsPerTick));
             line(std::format("{} {}", text("ai_policy_worker_submissions"), scheduler.workerSubmissionsPerTick));
