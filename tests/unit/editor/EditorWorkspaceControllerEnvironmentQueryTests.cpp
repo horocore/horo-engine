@@ -1017,12 +1017,12 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     const auto registry = CaptureBuiltinQuerySchema();
     REQUIRE(registry.HasValue());
     const auto initial =
-        CreateBuiltinLatticeQuery(QueryId::Create(14).Value(), QueryStageId::Create(41).Value(), QueryResultSchemaId::Create(8).Value(),
+        CreateBuiltinLatticeQuery(QueryId::Create(14).Value(), QueryStageId::Create(71).Value(), QueryResultSchemaId::Create(8).Value(),
                                   "Editable points", {.stepMillimeters = 500, .outerSteps = 3}, 9);
     REQUIRE(initial.HasValue());
     const auto first = AddBuiltinPointDistanceTest(initial.Value(), QueryStageId::Create(52).Value(), {1500, true});
     REQUIRE(first.HasValue());
-    const auto native = AddBuiltinPointDistanceTest(first.Value(), QueryStageId::Create(53).Value(), {1200, false});
+    const auto native = AddBuiltinPointDistanceTest(first.Value(), QueryStageId::Create(35).Value(), {1200, false});
     REQUIRE(native.HasValue());
     project.WriteAsset(native.Value());
     EditorWorkspaceController controller(project.root, project.runtime, project.registry.Snapshot(),
@@ -1222,6 +1222,10 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     }
     SECTION("three-way merge keeps local stages and the external display name until explicit save") {
         const auto &base = native.Value();
+        const std::array expectedStages{QueryStageId::Create(71).Value(), QueryStageId::Create(52).Value(),
+                                        QueryStageId::Create(35).Value()};
+        REQUIRE(std::ranges::equal(base.Stages(), expectedStages, {}, &QueryAssetStage::id));
+        REQUIRE(std::ranges::equal(document.query->Stages(), expectedStages, {}, &QueryAssetStage::id));
         const auto external =
             EnvironmentQueryAsset::Capture({.id = base.Id(),
                                             .displayName = "External label",
@@ -1242,10 +1246,16 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
         CHECK(document.settings->lattice.stepMillimeters == 800);
         CHECK(document.settings->distanceTests.front().test.radiusMillimeters == 2400);
         CHECK(disk().Value().identity == observed.Value().identity);
+        REQUIRE(std::ranges::equal(document.query->Stages(), expectedStages, {}, &QueryAssetStage::id));
         issue(Save);
         REQUIRE_FALSE(document.diagnostic);
         CHECK_FALSE(document.dirty);
         CHECK(disk().Value().identity != observed.Value().identity);
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
+        REQUIRE(documents.empty());
+        Project::Open(controller, Project::Path);
+        REQUIRE(documents.size() == 1);
+        CHECK(std::ranges::equal(documents.front().query->Stages(), expectedStages, {}, &QueryAssetStage::id));
     }
     SECTION("keep local fences the next save after a competing stage edit") {
         const auto settings = AI::ReadBuiltinPointQuerySettings(native.Value(), registry.Value());
