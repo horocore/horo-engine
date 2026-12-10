@@ -412,6 +412,8 @@ namespace Horo::XR::OpenXRInternal {
                 std::ranges::find(targets.first(index), target.image, &NativeProjectionTarget::image) != targets.first(index).end();
             if (!target.owner || !target.image.IsValid() || !known || duplicate)
                 return Result<void>::Failure(MakeError(XRErrors::ExternalTargetInvalid));
+            if (target.owner->session_ != session_)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         }
         if (!std::ranges::all_of(plan.Targets(), [&](const auto &target) {
             return std::ranges::find(targets, target.image, &NativeProjectionTarget::image) != targets.end();

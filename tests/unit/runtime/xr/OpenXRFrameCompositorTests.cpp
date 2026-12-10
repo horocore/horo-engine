@@ -1118,6 +1118,53 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.color.PollRelease().Value());
         }
 
+        TEST_CASE("Native XR projection rejects a foreign owner with a colliding released image identity",
+                  "[unit][xr][compositor][retirement]") {
+            CompositorFixture f;
+            Graphics foreignGraphics;
+            Fence foreignFence;
+            OpenXRNativeSession foreign{f.native.library, foreignGraphics, foreignFence};
+            auto request = f.native.Request();
+            request.candidate = f.session;
+            REQUIRE(foreign.Create(request).HasValue());
+            Images foreignImages;
+            OpenXRSwapchain foreignColor{foreign, foreignImages};
+            REQUIRE(foreignColor.Create(f.allocation, &SwapchainScript::GetProc).HasValue());
+            f.Bind();
+            const auto frame = f.Begin();
+            const auto image = f.Acquire(frame);
+            const auto plan = f.Plan(frame, image);
+            const std::array completed{image};
+            REQUIRE(f.frames.Submit(frame, completed) == XRFrameStatus::Ok);
+            f.images.complete = true;
+            REQUIRE(f.color.PollRelease().Value());
+            REQUIRE(f.frames.Release(frame, image) == XRFrameStatus::Ok);
+
+            REQUIRE(foreignColor.Acquire().HasValue());
+            REQUIRE(foreignColor.Wait(0).Value());
+            const auto foreignImage = foreignColor.Import();
+            REQUIRE(foreignImage.HasValue());
+            REQUIRE(foreignImage.Value().image == image);
+            foreignImages.complete = true;
+            REQUIRE(foreignColor.PollRelease().Value());
+            REQUIRE(foreignColor.BorrowReleased(image).Value().swapchain != f.color.BorrowReleased(image).Value().swapchain);
+
+            const std::array foreignTarget{NativeProjectionTarget{&foreignColor, image}};
+            const auto rejected = f.compositor.EndProjection(frame, plan, foreignTarget);
+            CHECK(rejected.HasError());
+            if (rejected.HasError())
+                CHECK(rejected.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+            CHECK(f.script.ends == 0);
+            CHECK(foreignColor.Close().Value());
+            CHECK(foreign.Close().HasValue());
+
+            const std::array currentTarget{NativeProjectionTarget{&f.color, image}};
+            CHECK(f.compositor.EndProjection(frame, plan, currentTarget).HasValue());
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.layers == 1);
+            CHECK(f.script.encoded.front().subImage.swapchain == f.color.BorrowReleased(image).Value().swapchain);
+        }
+
         TEST_CASE("Native XR depth composition preserves explicit depth conventions and complete view chains",
                   "[unit][xr][compositor][depth]") {
             CompositorFixture f{true};
