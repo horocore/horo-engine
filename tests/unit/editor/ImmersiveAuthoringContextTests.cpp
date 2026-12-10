@@ -396,6 +396,9 @@ namespace Horo::Editor {
             CHECK(failure->code == *model.failure);
             CHECK(failure->retryAfter == expectedRetry);
             CHECK_FALSE(review.Read(*context));
+            const auto timing = review.ReadTiming(*context);
+            REQUIRE(timing);
+            CHECK_FALSE(timing->toolInspection);
             CHECK(model.calls == 1);
 
             SECTION("another owner cannot read the reason") {
@@ -403,17 +406,46 @@ namespace Horo::Editor {
                 const auto foreign = other.Publish(Opening(), {});
                 REQUIRE(foreign);
                 CHECK_FALSE(review.ProviderFailure(*foreign));
+                CHECK_FALSE(review.ReadTiming(*foreign));
             }
             SECTION("the original scope is revoked") {
                 owner.Revoke();
                 CHECK(review.Status() == Agent::AgentTurnStatus::ContextDenied);
                 CHECK_FALSE(review.ProviderFailure(*context));
+                CHECK_FALSE(review.ReadTiming(*context));
             }
             SECTION("the worker is cancelled before presentation") {
                 stop.request_stop();
                 CHECK(review.Status() == Agent::AgentTurnStatus::Cancelled);
                 CHECK_FALSE(review.ProviderFailure(*context));
+                CHECK_FALSE(review.ReadTiming(*context));
             }
+        }
+
+        TEST_CASE("Immersive review preserves measured inspection timing without a failed draft", "[agent][immersive][turn][plan]") {
+            using enum Agent::AgentTurnStatus;
+            ImmersiveAuthoringContext owner;
+            const auto context = owner.Publish(Opening(), {});
+            REQUIRE(context);
+            auto prompt = Prompt();
+            prompt.tools.emplace_back("scene.change", "Propose a scene change", R"({"type":"object"})");
+            prompt.requiredFeatures.bits |= static_cast<std::uint32_t>(Agent::ModelFeature::Tools);
+            auto request = owner.CapturePlan(*context, std::move(prompt));
+            REQUIRE(request);
+            PlanningModel model;
+            model.tools = {{"change", "scene.change", "{}"}};
+
+            const auto review = request->Plan(model, 1, {}, [](const Agent::ModelToolIntent &) {
+                return Agent::AgentPlanToolInspection{ToolDenied};
+            });
+            REQUIRE(review.Status() == ToolDenied);
+            CHECK_FALSE(review.Read(*context));
+            CHECK_FALSE(review.ReadSceneProposal(*context));
+            const auto timing = review.ReadTiming(*context);
+            REQUIRE(timing);
+            CHECK(timing->toolInspection.has_value());
+            owner.Revoke();
+            CHECK_FALSE(review.ReadTiming(*context));
         }
 
         TEST_CASE("Immersive planning requires the exact scene scope for proposed writes", "[agent][immersive][turn][plan]") {
@@ -660,6 +692,7 @@ namespace Horo::Editor {
                 project.deadline = std::chrono::steady_clock::now();
                 const auto expired = pending->Plan(model, 1, {}, {}, {}, &approved);
                 CHECK(expired.Status() == TimedOut);
+                CHECK_FALSE(expired.ReadTiming(*context));
                 CHECK(model.calls == 0);
                 CHECK(expired.StageScenePreview(*context).HasError());
                 CHECK(staged == 0);
@@ -680,6 +713,7 @@ namespace Horo::Editor {
                 const auto expired = pending->Plan(model, 1, {.timeout = std::chrono::milliseconds{50}}, {}, {}, &slow);
                 CHECK(untilDelay == 0);
                 CHECK(expired.Status() == TimedOut);
+                CHECK_FALSE(expired.ReadTiming(*context));
                 CHECK(model.calls == 0);
                 CHECK(expired.StageScenePreview(*context).HasError());
                 CHECK(staged == 0);

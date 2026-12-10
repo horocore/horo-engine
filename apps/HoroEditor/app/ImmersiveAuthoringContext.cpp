@@ -273,6 +273,15 @@ namespace Horo::Editor {
         return ProviderFailureInfo{code, code == Agent::ModelErrorCode::RateLimited ? plan_.retryAfter : std::nullopt};
     }
 
+    /** @copydoc ImmersivePlanReview::ReadTiming */
+    std::optional<Agent::AgentPlanTiming> ImmersivePlanReview::ReadTiming(const ImmersivePlanningContext &current) const noexcept {
+        using enum Agent::AgentTurnStatus;
+        if (!plan_.timing || plan_.status == Cancelled || plan_.status == ContextDenied || !context_.SharesGeneration(current) ||
+            !HasCurrentAuthority() || stop_.stop_requested())
+            return std::nullopt;
+        return plan_.timing;
+    }
+
     /** @copydoc ImmersivePlanReview::Read */
     const Agent::AgentTurnPlan *ImmersivePlanReview::Read(const ImmersivePlanningContext &current,
                                                           const TargetValidator &inspectTargets) const & noexcept {

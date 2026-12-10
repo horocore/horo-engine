@@ -167,6 +167,12 @@ namespace Horo::Editor {
          */
         [[nodiscard]] std::optional<ProviderFailureInfo> ProviderFailure(const ImmersivePlanningContext &current) const noexcept;
 
+        /** @brief Returns measured phases even if the request produced no publishable draft.
+         * @param current Editor-owned context at presentation time.
+         * @return Timing only for a still-authorized request that reached inference.
+         */
+        [[nodiscard]] std::optional<Agent::AgentPlanTiming> ReadTiming(const ImmersivePlanningContext &current) const noexcept;
+
         /** @brief Borrows the validated draft and effects for the exact current authoring generation.
          * @param current Editor-owned context at presentation time.
          * @param inspectTargets Current workspace admission on the owner lane, required for scoped tools.

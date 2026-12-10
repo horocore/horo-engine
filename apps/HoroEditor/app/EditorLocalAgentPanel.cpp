@@ -1779,6 +1779,8 @@ namespace Horo::Editor {
                         const auto elapsed =
                             std::chrono::duration_cast<std::chrono::seconds>(SceneReviewClock::now() - *state.dispatchedAt);
                         DrawEditPlanTime(locale, fonts, "xr_edit_plan_elapsed_seconds", elapsed.count());
+                    } else if (state.review) {
+                        DrawEditPlanTiming(locale, fonts, state.review->ReadTiming(state.context));
                     }
                     return;
                 }
