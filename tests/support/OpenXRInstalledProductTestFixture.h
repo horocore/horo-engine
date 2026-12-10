@@ -95,7 +95,8 @@ namespace Horo::Tests::OpenXRProduct {
         std::shared_ptr<Application::PackageApplication> application;
 
         explicit InstalledProductFixture(const std::filesystem::path &loader, std::optional<std::string> bindingDocument = std::nullopt,
-                                         std::optional<Json> osDependencies = std::nullopt) {
+                                         std::optional<Json> osDependencies = std::nullopt,
+                                         std::optional<XR::XRLoaderApiVersion> maximumLoaderVersion = std::nullopt) {
             REQUIRE(roots->Add(key.root).HasValue());
             verifier = std::make_shared<Security::ArtifactVerifier>(Security::CreateMbedTlsSignatureProvider(), roots);
             std::ifstream input{loader, std::ios::binary};
@@ -117,7 +118,9 @@ namespace Horo::Tests::OpenXRProduct {
             if (osDependencies)
                 deploymentFields["osAbiDependencies"] = std::move(*osDependencies);
             const auto deployment = deploymentFields.dump();
-            const auto component = Component(loaderPath, loaderSignature.artifactDigest, ComputeSha256(TextBytes(deployment))).dump();
+            const auto admittedVersion = maximumLoaderVersion.value_or(XR::XRLoaderApiVersion{1, 1, 63});
+            const auto component =
+                Component(loaderPath, loaderSignature.artifactDigest, ComputeSha256(TextBytes(deployment)), admittedVersion).dump();
             const auto bindings = bindingDocument ? std::move(*bindingDocument) : Bindings().dump();
             const std::vector<std::pair<std::string, std::string>> contents{{"horo-package.toml", "schemaVersion = 1\n"},
                                                                             {"runtime/xr/component.json", component},
@@ -270,7 +273,8 @@ namespace Horo::Tests::OpenXRProduct {
                     {"osAbiDependencies", {platform.operatingSystem == "windows" ? "kernel32.dll" : "libc.so.6"}}};
         }
 
-        Json Component(const std::string &loaderPath, const Sha256Digest &loader, const Sha256Digest &provenance) const {
+        Json Component(const std::string &loaderPath, const Sha256Digest &loader, const Sha256Digest &provenance,
+                       XR::XRLoaderApiVersion maximumLoaderVersion) const {
             return {{"schemaVersion", 1},
                     {"backend", 7},
                     {"contractVersion", {1, 2, 0}},
@@ -280,7 +284,9 @@ namespace Horo::Tests::OpenXRProduct {
                     {"linkage", "dynamic"},
                     {"loaderSource", "bundled_verified"},
                     {"loader", {{"path", loaderPath}, {"sha256", FormatSha256(loader)}}},
-                    {"loaderVersions", {{"minimum", {1, 0, 0}}, {"maximum", {1, 1, 63}}}},
+                    {"loaderVersions",
+                     {{"minimum", {1, 0, 0}},
+                      {"maximum", {maximumLoaderVersion.major, maximumLoaderVersion.minor, maximumLoaderVersion.patch}}}},
                     {"bridges", {{"platform", 1}, {"renderer", 1}}},
                     {"dependencies", Json::array()},
                     {"licenses", FormatSha256(ComputeSha256({}))},

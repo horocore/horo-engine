@@ -16,6 +16,7 @@
 #include "OpenXRApplicationSession.h"
 #include "OpenXRApplicationVulkanTestSupport.h"
 #include "OpenXRFrameMetricsTestSupport.h"
+#include "OpenXRPlatformTime.h"
 #include "OpenXRPlayHost.h"
 #include "RenderExternalImages.h"
 #include "VulkanExternalImages.h"
@@ -262,11 +263,12 @@ namespace Horo::Tests::OpenXRApplication {
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
                                      false, {}, nullptr, false, false, fixedFoveation, maximumProjectionViews, false, timing) {}
 
-            explicit ApplicationFixture(ProjectionFixture mode)
+            explicit ApplicationFixture(ProjectionFixture mode,
+                                        const std::optional<XR::XRLoaderApiVersion> maximumLoaderVersion = std::nullopt)
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
                                      false, {}, nullptr, false, false, false, mode == ProjectionFixture::QuadPlayStereoRenderer ? 2U : 4U,
-                                     mode != ProjectionFixture::Quad) {}
+                                     mode != ProjectionFixture::Quad, ProjectionTiming::Synthetic, {}, maximumLoaderVersion) {}
 
             explicit ApplicationFixture(const bool render = false, const std::int64_t maximumSpaces = 5,
                                         const XR::XRProjectFeaturePolicy depth = XR::XRProjectFeaturePolicy::Unrequested,
@@ -280,8 +282,9 @@ namespace Horo::Tests::OpenXRApplication {
                                         const bool anchorPersistence = false, const bool fixedFoveation = false,
                                         const std::uint32_t maximumProjectionViews = 2, const bool quadPlay = false,
                                         const ProjectionTiming timing = ProjectionTiming::Synthetic,
-                                        ConfigurationResolutionRequest request = {})
-                : product{HORO_TEST_OPENXR_LOADER, std::move(controllerBindings)} {
+                                        ConfigurationResolutionRequest request = {},
+                                        const std::optional<XR::XRLoaderApiVersion> maximumLoaderVersion = std::nullopt)
+                : product{HORO_TEST_OPENXR_LOADER, std::move(controllerBindings), std::nullopt, maximumLoaderVersion} {
                 request.invocation.emplace(SettingKey{"xr.enabled"}, ConfigurationInputValue{true, std::nullopt});
                 if (quadPlay)
                     ConfigureQuadProjection(script, request);
@@ -1828,6 +1831,84 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(receipt.HasError());
         }
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("XR Setup preserves the selected vendor or core quad route", "[xr][application][setup][quad-extension-fallback]") {
+        using enum Editor::EditorXrSetupTestState;
+        using enum Editor::EditorXrSetupIssue;
+        enum class QuadRoute {
+            VendorFallback,
+            CoreFallback,
+            CoreOfferedVendor
+        };
+        const auto route = GENERATE(QuadRoute::VendorFallback, QuadRoute::CoreFallback, QuadRoute::CoreOfferedVendor);
+        const bool vendorRoute = route == QuadRoute::VendorFallback;
+        const bool refusesObservation = route != QuadRoute::CoreOfferedVendor;
+        const auto version = vendorRoute ? XR::XRLoaderApiVersion{1, 0, 0} : XR::XRLoaderApiVersion{1, 1, 0};
+        ApplicationFixture fixture{ApplicationFixture::ProjectionFixture::QuadPlay, version};
+        auto &script = fixture.script;
+        if (refusesObservation) {
+            script.native.gazeExtension = true;
+            script.native.refusedInstanceExtension = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+            ++script.native.extensionCount;
+        }
+        constexpr std::array vendorExtensions{std::string_view{XR_VARJO_QUAD_VIEWS_EXTENSION_NAME}};
+        if (route != QuadRoute::CoreFallback) {
+            script.native.extraExtensions = vendorExtensions;
+            ++script.native.extensionCount;
+        }
+
+        fixture.CreatePlay();
+        RequireValue(fixture.play->RequestSetupTest());
+        fixture.play->PumpSetupTest();
+        CHECK(script.events.begins == 0);
+        CHECK(script.swapchain.creates == 0);
+        CHECK(script.native.liveSessions == 0);
+
+        const auto setup = fixture.play->ReadSetup();
+        const auto receipt = fixture.play->ReadDeviceQualificationPreflight();
+        CHECK(setup.requestedProfile == XR::XRFeatureProfile::FoveatedInsetProjection);
+        std::vector<std::string> expected{XR_KHR_VULKAN_ENABLE_EXTENSION_NAME, std::string{Native::OpenXRPlatformTimeRoute().extension}};
+        if (vendorRoute)
+            expected.emplace_back(XR_VARJO_QUAD_VIEWS_EXTENSION_NAME);
+        CHECK(std::ranges::count(script.native.calls, "instance") == (refusesObservation ? 2 : 1));
+        CHECK(script.native.enabledExtensions == expected);
+        CHECK(setup.test == Passed);
+        CHECK(setup.issue == None);
+        CHECK((setup.display ? setup.display->viewCount : 0U) == 4U);
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        fixture.play.reset();
+        RequireValue(fixture.session->Close());
+        fixture.session.reset();
+        CHECK(script.native.liveInstances == 0);
+
+        REQUIRE(receipt.HasValue());
+        const auto &compatibility = receipt.Value().Compatibility();
+        CHECK(compatibility.loader.LoaderApiVersion() == version);
+        CHECK(compatibility.profile == XR::XRFeatureProfile::FoveatedInsetProjection);
+        constexpr auto gaze = static_cast<std::size_t>(Host::OpenXRPackagedRoute::EyeGazeObservation);
+        CHECK(compatibility.extensionRoutes[gaze].state ==
+              (refusesObservation ? Native::NativeExtensionState::ProviderFailed : Native::NativeExtensionState::Absent));
+    }
+
+    TEST_CASE("Signed OpenXR 1.0 quad requires its vendor route before creating an instance",
+              "[xr][application][setup][quad-extension-fallback]") {
+        ApplicationFixture fixture{ApplicationFixture::ProjectionFixture::QuadPlay, XR::XRLoaderApiVersion{1, 0, 0}};
+        auto &script = fixture.script;
+        script.native.gazeExtension = true;
+        script.native.refusedInstanceExtension = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+        ++script.native.extensionCount;
+
+        const auto discovery = fixture.session->PrepareDiscovery();
+        REQUIRE(discovery.HasError());
+        CHECK(discovery.ErrorValue().domain.Value() == XR::XRErrors::OperationUnsupported.domain.Value());
+        CHECK(discovery.ErrorValue().code.Value() == XR::XRErrors::OperationUnsupported.code.Value());
+        CHECK(discovery.ErrorValue().message.find(XR_VARJO_QUAD_VIEWS_EXTENSION_NAME) != std::string::npos);
+        CHECK(std::ranges::count(script.native.calls, "instance") == 0);
+        RequireValue(fixture.session->Close());
+        fixture.session.reset();
+        CHECK(script.native.liveInstances == 0);
+        CHECK(script.native.liveSessions == 0);
     }
 
     TEST_CASE("Native editor preview and Play use one exclusive session slot", "[xr][application][editor-preview]") {

@@ -84,6 +84,7 @@ namespace Horo::Application::Internal {
                                             bool optionalReprojection, bool lightEstimation) {
             const XRLoaderApiVersion compiled{XR_VERSION_MAJOR(XR_CURRENT_API_VERSION), XR_VERSION_MINOR(XR_CURRENT_API_VERSION),
                                               XR_VERSION_PATCH(XR_CURRENT_API_VERSION)};
+            const auto requestedApi = std::min(compiled, selection.admittedLoaderVersions.maximum);
             // The editor composition owns a time provider and color projection; its renderer has no native depth provider.
             constexpr std::array<std::string_view, 1> spatialDependencies{XR_EXT_FUTURE_EXTENSION_NAME};
             constexpr std::array<std::string_view, 2> planeDependencies{XR_EXT_FUTURE_EXTENSION_NAME, XR_EXT_SPATIAL_ENTITY_EXTENSION_NAME};
@@ -108,7 +109,8 @@ namespace Horo::Application::Internal {
                 Selection{{XR_EXT_HAND_TRACKING_EXTENSION_NAME}, handsRequested},
                 Selection{{XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME}, true},
                 Selection{{XR_HTC_FOVEATION_EXTENSION_NAME}, fixedFoveation},
-                Selection{{XR_VARJO_QUAD_VIEWS_EXTENSION_NAME}, quadViews},
+                Selection{{.name = XR_VARJO_QUAD_VIEWS_EXTENSION_NAME, .required = true, .promotedToCore = XRLoaderApiVersion{1, 1, 0}},
+                          quadViews},
                 Selection{{XR_ANDROID_LIGHT_ESTIMATION_EXTENSION_NAME}, lightEstimation},
                 Selection{{XR_MSFT_SPATIAL_ANCHOR_EXTENSION_NAME}, settings.AllowsSpatialAnchorPreview() || persistence},
                 Selection{{.name = XR_MSFT_SPATIAL_ANCHOR_PERSISTENCE_EXTENSION_NAME, .dependencies = anchorDependencies}, persistence},
@@ -124,9 +126,7 @@ namespace Horo::Application::Internal {
             if (passthrough)
                 extensions[count++] = *passthrough;
             const auto requested = std::span{extensions}.first(count);
-            const NativeDiscoveryRequest request{selection, std::min(compiled, selection.admittedLoaderVersions.maximum),
-                                                 requested, {},
-                                                 false,     optionalReprojection};
+            const NativeDiscoveryRequest request{selection, requestedApi, requested, {}, false, optionalReprojection};
             return native.PrepareDiscovery(request);
         }
     }  // namespace
