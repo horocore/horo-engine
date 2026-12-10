@@ -228,6 +228,50 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR fixed foveation stops native work when its prepared owner goes stale", "[unit][xr][native][swapchain][foveation]") {
+        Fixture fixture;
+        SwapchainScript script;
+        ImagePort images;
+        OpenXRSwapchain swapchain{fixture.owner, images};
+        constexpr std::string_view extension = XR_HTC_FOVEATION_EXTENSION_NAME;
+        constexpr std::array extensions{extension};
+        constexpr std::array requested{NativeExtensionRequest{extension}};
+        fixture.script.extraExtensions = extensions;
+        ++fixture.script.extensionCount;
+        const auto &preflight = fixture.preflight;
+        const NativeDiscoveryRequest discovery{.selection = {.contractVersion = preflight.ContractVersion(),
+                                                             .attempt = preflight.Attempt(),
+                                                             .backend = preflight.Backend(),
+                                                             .installRecord = preflight.InstallRecord(),
+                                                             .productProfile = preflight.ProductProfile(),
+                                                             .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
+                                               .requestedApi = preflight.LoaderApiVersion(),
+                                               .extensions = requested};
+        const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
+        REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
+        const std::string_view revokeAfter = GENERATE("read-formats", "enumerate");
+        script.afterCall = [&](const std::string_view operation) {
+            if (operation == revokeAfter)
+                fixture.script.stale = true;
+        };
+        constexpr Render::RenderTextureDescriptor color{.extent = {800, 600},
+                                                        .format = Render::RenderTextureFormat::Rgba8Unorm,
+                                                        .layerCount = 2,
+                                                        .usage = Render::RenderTextureUsage::RenderAttachment};
+        constexpr std::array eyes{Render::FramebufferExtent{800, 540}, Render::FramebufferExtent{760, 600}};
+        const auto staged = swapchain.StageFixedProjection(preparation, color, 37, eyes, &SwapchainScript::GetProc);
+        CAPTURE(revokeAfter);
+        REQUIRE(staged.HasError());
+        CHECK(staged.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(script.foveationModes.empty());
+        const unsigned expectedAllocations = revokeAfter == "enumerate" ? 1U : 0U;
+        CHECK(script.creates == expectedAllocations);
+        REQUIRE(swapchain.Close().Value());
+        CHECK(script.destroys == expectedAllocations);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR compositor borrow requires latest completed release and fences replacement", "[unit][xr][native][swapchain]") {
         SwapchainFixture f;
         f.Create();

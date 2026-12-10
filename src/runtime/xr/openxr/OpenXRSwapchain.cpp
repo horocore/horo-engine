@@ -465,6 +465,14 @@ namespace Horo::XR::OpenXRInternal {
         if (owner.HasError())
             return Staged::Failure(owner.ErrorValue());
         const auto &native = owner.Value();
+        const auto validateOwner = [&]() -> Result<void> {
+            const auto current = session_->BorrowPreparedSession(session);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            if (current.Value().incarnation != native.incarnation)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+            return Result<void>::Success();
+        };
         PFN_xrApplyFoveationHTC apply{};
         if (auto route = Load(getProc, native.instance, "xrApplyFoveationHTC", apply); route.HasError())
             return Staged::Success(false);
@@ -483,6 +491,8 @@ namespace Horo::XR::OpenXRInternal {
         const auto formats = ReadRuntimeFormats(native.session);
         if (formats.HasError())
             return Staged::Failure(formats.ErrorValue());
+        if (const auto current = validateOwner(); current.HasError())
+            return Staged::Failure(current.ErrorValue());
         const auto offered = std::span{formats.Value().entries}.first(formats.Value().count);
         if (std::ranges::find(offered, format) == offered.end())
             return Staged::Success(false);
@@ -490,6 +500,8 @@ namespace Horo::XR::OpenXRInternal {
         lost_ = false;
         if (auto allocated = CreateAllocation(native.session, texture, NativeSwapchainRole::Color, format); allocated.HasError())
             return Staged::Failure(allocated.ErrorValue());
+        if (const auto current = validateOwner(); current.HasError())
+            return Staged::Failure(current.ErrorValue());
         for (auto &view : subImages)
             view.swapchain = native_;
         const XrFoveationApplyInfoHTC info{XR_TYPE_FOVEATION_APPLY_INFO_HTC, nullptr, XR_FOVEATION_MODE_FIXED_HTC,
@@ -503,9 +515,8 @@ namespace Horo::XR::OpenXRInternal {
                 return Staged::Failure(NativeFailure("apply fixed foveation", applied));
             return Staged::Success(false);
         }
-        const auto current = session_->BorrowPreparedSession(session);
-        if (current.HasError() || current.Value().incarnation != native.incarnation)
-            return Staged::Failure(MakeError(XRErrors::IdentityStale));
+        if (const auto current = validateOwner(); current.HasError())
+            return Staged::Failure(current.ErrorValue());
         applyFoveation_ = apply;
         foveationExtents_ = eyes;
         stagedFixedProjection_.emplace(texture, native.incarnation);

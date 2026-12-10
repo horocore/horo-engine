@@ -29,6 +29,7 @@ namespace Horo::Tests::OpenXR {
         std::uint32_t imageIndex{};
         std::uint32_t creates{};
         std::uint32_t releases{};
+        std::function<void(std::string_view)> afterCall;
         std::function<void()> onRelease;
         std::uint32_t destroys{};
         bool timeout{};
@@ -50,7 +51,10 @@ namespace Horo::Tests::OpenXR {
 
         static XrResult Record(std::string_view operation) {
             active->calls.push_back(operation);
-            return active->fail == operation ? active->failure : XR_SUCCESS;
+            const auto result = active->fail == operation ? active->failure : XR_SUCCESS;
+            if (active->afterCall)
+                active->afterCall(operation);
+            return result;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Formats(XrSession, std::uint32_t capacity, std::uint32_t *count, std::int64_t *formats) {
