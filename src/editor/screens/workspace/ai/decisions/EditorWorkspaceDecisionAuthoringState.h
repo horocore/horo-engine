@@ -15,6 +15,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <variant>
 
 namespace Horo::Editor {
     /** @brief Accepted disk identity and bounded authoring state for a single Decision session. */
@@ -36,10 +37,10 @@ namespace Horo::Editor {
     struct EditorWorkspaceController::DecisionAuthoringState final {
         using Drafts = std::map<DocumentInstanceId, DecisionGraphDraft>;
 
-        /** @brief Detached graph location associated with one published Build Output row. */
+        /** @brief Detached graph or entity location associated with one published Build Output row. */
         struct PlayDiagnosticTarget final {
             std::uint64_t sequence;
-            PlayDecisionGraphNavigationRequest request;
+            std::variant<PlayDecisionGraphNavigationRequest, PlayDecisionNavigationRequest> request;
         };
 
         Drafts drafts;

@@ -1,33 +1,32 @@
 #include "../docking/WorkspacePathText.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
-
-#include "editor/gameplay/EditorPlayInspection.h"
+#include "EditorPlayState.h"
 #include "EditorPlayXrHost.h"
 #include "Horo/Application/GameplayBuildService.h"
-#include "Horo/Runtime/FrameScheduler.h"
-#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
-#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/FrameScheduler.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/gameplay/ProjectGameplayRegistry.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionAuthoringState.h"
-#include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/gameplay/EditorPlayInspection.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
-#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionAuthoringState.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
+#include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <array>
@@ -39,6 +38,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace Horo::Editor {
     namespace {
@@ -416,18 +416,19 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::ResolvePlayDecisionProblemObject */
-    std::optional<SceneObjectId> EditorWorkspaceController::ResolvePlayDecisionProblemObject(
-        const EditorPlayDecisionProblem &problem) const {
-        if (!problem.entity || !problem.entity->IsValid() || problem.entity->runtime != problem.scene ||
+    std::optional<SceneObjectId> EditorWorkspaceController::ResolvePlayDecisionProblemObject(const AI::AgentId agent,
+                                                                                             const Runtime::EntityRef owner) const {
+        const auto state = m_playSession->State();
+        if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !owner.IsValid() ||
             m_viewModel->playViewSource == EditorPlayViewSource::MountedWorld ||
             m_playSession->AuthoringRevision() != SceneState().document.Revision())
             return std::nullopt;
         const auto scene = m_playSession->SceneView();
-        if (!scene || !scene->IsCurrent() || scene->RuntimeId() != problem.scene)
+        if (!scene || !scene->IsCurrent() || scene->RuntimeId() != owner.runtime)
             return std::nullopt;
-        const auto entity = scene->Get(*problem.entity);
+        const auto entity = scene->Get(owner);
         if (entity.HasError() || !entity.Value().authoredObject || !entity.Value().components || !entity.Value().components->aiAgent ||
-            entity.Value().components->aiAgent->agent != problem.agent)
+            entity.Value().components->aiAgent->agent != agent)
             return std::nullopt;
         const SceneObjectId object{entity.Value().authoredObject->value};
         if (!SceneState().document.Contains(object))
@@ -467,12 +468,18 @@ namespace Horo::Editor {
                      .stage = std::string{PlayDecisionDiagnosticStage},
                      .code = DiagnosticCode{error.code.Value()},
                      .message = error.message});
-                if (const auto oldest = PrunePlayDecisionDiagnosticTargets();
-                    oldest && sequence >= *oldest && problem->graph.IsValid() && problem->node.IsValid())
-                    targets.push_back({sequence, {problem->scene, problem->tick, problem->agent, problem->graph, problem->node}});
+                if (const auto oldest = PrunePlayDecisionDiagnosticTargets(); oldest && sequence >= *oldest) {
+                    if (problem->graph.IsValid() && problem->node.IsValid())
+                        targets.push_back({sequence, PlayDecisionGraphNavigationRequest{problem->scene, problem->tick, problem->agent,
+                                                                                        problem->graph, problem->node}});
+                    else if (!problem->graph.IsValid() && !problem->node.IsValid() && problem->entity && problem->entity->IsValid() &&
+                             problem->entity->runtime == problem->scene)
+                        targets.push_back({sequence, PlayDecisionNavigationRequest{problem->tick, problem->agent, *problem->entity}});
+                }
             }
         }
-        inspection.decisionObjectAvailable = problem && ResolvePlayDecisionProblemObject(*problem).has_value();
+        inspection.decisionObjectAvailable =
+            problem && problem->entity && ResolvePlayDecisionProblemObject(problem->agent, *problem->entity).has_value();
     }
 
     /** @copydoc EditorWorkspaceController::PrunePlayDecisionDiagnosticTargets */
@@ -490,8 +497,8 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::NavigatePlayDecisionDiagnostic */
     void EditorWorkspaceController::NavigatePlayDecisionDiagnostic(const std::uint64_t sequence) {
-        const auto unavailable = [this] {
-            constexpr auto message = "workspace.global_dock.build_output.source.invalid";
+        constexpr auto message = "workspace.global_dock.build_output.source.invalid";
+        const auto unavailable = [this, message] {
             m_viewModel->contentBrowserOperationError = message;
             if (m_localization)
                 NotificationService{DataBus()}.Publish(PlayDecisionDiagnosticStage, NotificationSeverity::Warning,
@@ -505,29 +512,36 @@ namespace Horo::Editor {
             return;
         }
         const auto request = selected->request;
-        if (!FocusPlayDecisionGraphSource(request))
-            unavailable();
+        if (const auto *graph = std::get_if<PlayDecisionGraphNavigationRequest>(&request)) {
+            if (FocusPlayDecisionGraphSource(*graph))
+                return;
+        } else if (FocusPlayDecisionProblemObject(std::get<PlayDecisionNavigationRequest>(request))) {
+            if (m_viewModel->contentBrowserOperationError == message)
+                m_viewModel->contentBrowserOperationError.clear();
+            return;
+        }
+        unavailable();
     }
 
     /** @copydoc EditorWorkspaceController::NavigatePlayDecisionProblem */
     void EditorWorkspaceController::NavigatePlayDecisionProblem(const PlayDecisionNavigationRequest &request) {
         const auto &problem = m_viewModel->PlayInspection().decisionProblem;
-        const auto state = m_playSession->State();
-        if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !problem || !problem->entity ||
-            request.tick != problem->tick || request.agent != problem->agent || request.entity != *problem->entity)
+        if (!problem || !problem->entity || request.entity.runtime != problem->scene || request.tick != problem->tick ||
+            request.agent != problem->agent || request.entity != *problem->entity)
             return;
-        const auto object = ResolvePlayDecisionProblemObject(*problem);
-        if (!object) {
+        if (!FocusPlayDecisionProblemObject(request))
             m_viewModel->PlayInspection().decisionObjectAvailable = false;
-            return;
-        }
-        if (m_selection.SetObjects({*object}, object).HasError()) {
-            m_viewModel->PlayInspection().decisionObjectAvailable = false;
-            return;
-        }
+    }
+
+    /** @copydoc EditorWorkspaceController::FocusPlayDecisionProblemObject */
+    bool EditorWorkspaceController::FocusPlayDecisionProblemObject(const PlayDecisionNavigationRequest &request) {
+        const auto object = ResolvePlayDecisionProblemObject(request.agent, request.entity);
+        if (!object || m_selection.SetObjects({*object}, object).HasError())
+            return false;
         m_viewModel->hierarchyRevealObject = object;
         m_viewModel->hierarchyRevealRevision = SceneState().document.Revision();
         RefreshSelectionProjection();
+        return true;
     }
 
     void EditorWorkspaceController::UpdatePlayPresentation(const float elapsedSeconds) {

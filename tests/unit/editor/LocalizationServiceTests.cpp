@@ -924,7 +924,8 @@ namespace {
 
     TEST_CASE("Play Decision provider context is translated in both supported locales", "[unit][editor][ai][localization]") {
         const auto root = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
-        constexpr std::array providerKeys{"workspace.game.ai_problem_provider",
+        constexpr std::array providerKeys{"workspace.global_dock.build_output.source.play_decision",
+                                          "workspace.game.ai_problem_provider",
                                           "workspace.game.ai_problem_graph",
                                           "workspace.game.ai_problem_node",
                                           "workspace.game.ai_inspection_title",

@@ -1625,7 +1625,9 @@ namespace Horo::Editor {
         /** @brief Projects the latest exact runtime failure while its Play scene remains active. */
         void RefreshPlayDecisionProblem();
         /** @brief Resolves a reported entity to the unchanged authored clone source, when it exists. */
-        [[nodiscard]] std::optional<SceneObjectId> ResolvePlayDecisionProblemObject(const EditorPlayDecisionProblem &problem) const;
+        [[nodiscard]] std::optional<SceneObjectId> ResolvePlayDecisionProblemObject(AI::AgentId agent, Runtime::EntityRef entity) const;
+        /** @brief Reveals an authored object only while the exact reporting Play agent still owns it. */
+        [[nodiscard]] bool FocusPlayDecisionProblemObject(const PlayDecisionNavigationRequest &request);
         /** @brief Revalidates the visible problem and its entity before changing selection. */
         void NavigatePlayDecisionProblem(const PlayDecisionNavigationRequest &request);
         /** @brief Revalidates the visible Game problem before opening its graph source. */

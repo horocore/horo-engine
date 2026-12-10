@@ -36,6 +36,7 @@
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
+#include "editor/screens/workspace/docking/GlobalDockWorkspaceView.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include "EditorPlayXrHost.h"
@@ -155,8 +156,8 @@ namespace {
                                              EditorPlayDecisionPhase::Evaluate,
                                              MakeError(Gameplay::GameplayErrors::PhysicsUnavailable),
                                              scene->Find(Runtime::SceneObjectId{object_.value}),
-                                             graph_,
-                                             problemNode.value_or(node_)};
+                                             hasProblemGraph ? graph_ : AI::DecisionGraphAssetId{},
+                                             hasProblemGraph ? problemNode.value_or(node_) : AI::DecisionNodeId{}};
         }
 
         std::optional<EditorPlayContactSnapshot> ReadAgentSceneContacts(const Runtime::EntityRef object) override {
@@ -177,6 +178,7 @@ namespace {
 
         Runtime::SceneObjectId contactPeer{1};
         bool staleContactPeer{};
+        bool hasProblemGraph{true};
         std::uint64_t problemTick{2};
         std::optional<AI::DecisionNodeId> problemNode;
 
@@ -2166,6 +2168,46 @@ namespace {
         navigate.playDecisionNavigation->tick = first.tick;
         workspace.ProcessCommand(navigate);
         CHECK(workspace.ViewModel().primarySelection == beforeStaleNavigation);
+
+        REQUIRE(activeHost);
+        ++activeHost->problemTick;
+        activeHost->hasProblemGraph = false;
+        workspace.UpdatePlayPresentation(0.0F);
+        const auto entityProblem = workspace.ViewModel().PlayInspection().decisionProblem;
+        REQUIRE(entityProblem);
+        REQUIRE(entityProblem->entity);
+        CHECK_FALSE(entityProblem->graph.IsValid());
+        CHECK_FALSE(entityProblem->node.IsValid());
+        CHECK(workspace.ViewModel().PlayInspection().decisionObjectAvailable);
+        const auto entityRows = diagnostics.SnapshotIfChanged(secondSceneRows->revision);
+        REQUIRE(entityRows);
+        REQUIRE_FALSE(entityRows->records.empty());
+        const auto &entityRow = entityRows->records.back();
+        CHECK(entityRow.stage == PlayDecisionDiagnosticStage);
+        CHECK(entityRow.code.Value() == entityProblem->error.code.Value());
+        EditorWorkspaceViewCommandData entityNavigation;
+        ApplyBuildOutputNavigation(BuildOutputPlayDecisionLink{entityRow.sequence}, entityNavigation);
+        REQUIRE(entityNavigation.command == EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic);
+        workspace.ProcessCommand(entityNavigation);
+        REQUIRE(workspace.ViewModel().primarySelection == original);
+        CHECK(workspace.ViewModel().hierarchyRevealObject == original);
+        CHECK(navigationWarnings.size() == 4);
+
+        Runtime::SceneCommandBuffer removal;
+        removal.Destroy(*entityProblem->entity);
+        REQUIRE(activeHost->Scenes().QueueStructuralCommands(std::move(removal)).HasValue());
+        REQUIRE(activeHost->Scenes()
+                    .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = 100, .cancellation = {}})
+                    .HasValue());
+        const auto revised = activeHost->Scenes().ActiveScene();
+        REQUIRE(revised);
+        CHECK(revised->RuntimeId() == entityProblem->scene);
+        CHECK(revised->Get(*entityProblem->entity).HasError());
+        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::SelectObject,
+                                  .objectSelection = ObjectSelectionRequest{.objects = {SceneObjectId{1}}, .primary = SceneObjectId{1}}});
+        workspace.ProcessCommand(entityNavigation);
+        CHECK(workspace.ViewModel().primarySelection == beforeStaleNavigation);
+        CHECK(navigationWarnings.size() == 5);
         workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
     }
 
