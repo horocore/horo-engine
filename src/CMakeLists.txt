@@ -148,6 +148,10 @@ target_link_libraries(HoroMcpEditorAgentToolsInternal
 add_library(HoroModelProviderAdapters STATIC editor/agent/ReferenceModelProviders.cpp editor/agent/ReferenceModelStream.cpp)
 add_library(HoroEngine::ModelProviderAdapters ALIAS HoroModelProviderAdapters)
 target_compile_features(HoroModelProviderAdapters PUBLIC cxx_std_20)
+set(_horo_model_endpoint_headers "${CMAKE_CURRENT_BINARY_DIR}/editor_model_endpoint_headers")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/agent/ReferenceModelEndpoint.h"
+    "${_horo_model_endpoint_headers}/ReferenceModelEndpoint.h")
+target_include_directories(HoroModelProviderAdapters INTERFACE "$<BUILD_INTERFACE:${_horo_model_endpoint_headers}>")
 target_link_libraries(HoroModelProviderAdapters
         PUBLIC HoroEngine::ModelProvider
         PRIVATE HoroEngine::Security nlohmann_json::nlohmann_json CURL::libcurl)

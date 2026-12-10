@@ -1873,6 +1873,74 @@ namespace {
         }
     }
 
+    TEST_CASE("Viewport context review discloses its current local destination without credentials", "[editor][agent][gui][viewport]") {
+        const auto *language = GENERATE("en-US", "tr-TR");
+        const float width = std::string_view{language} == "en-US" ? 420.0F : 185.0F;
+        CancellationSource owner;
+        std::optional<AgentSceneSelectionSnapshot> offered;
+        LocalAgentFixture fixture{language, [&](PanelContext &context) {
+            context.takeAgentViewportReview = [&] {
+                return std::exchange(offered, std::nullopt);
+            };
+        }, {}, {.limits = {.session = 2}}};
+        const auto label = [&](const char *key) {
+            return fixture.gui.localization.Get("editor", std::string{"workspace.local_agent."} + key);
+        };
+        const auto reviewText = [&] {
+            const auto rendered = fixture.DrawnText(width);
+            const auto first = rendered.find(label("context_review"));
+            REQUIRE(first != std::string::npos);
+            const auto last = rendered.find(label("context_cancel"), first);
+            REQUIRE(last != std::string::npos);
+            CHECK(rendered.find(label("session_model_budget_usage") + " 0/2") != std::string::npos);
+            return rendered.substr(first, last - first);
+        };
+        constexpr auto FirstAddress = "http://127.0.0.1:11434/local-models";
+        constexpr auto FirstModel = "scene-review:current";
+        constexpr auto NextAddress = "http://[::1]:11435/second-route";
+        constexpr auto NextModel = "scene-review:updated";
+        constexpr auto InvalidAddress = "http://example-name:example-secret@localhost:11434/data?example-query#example-fragment";
+        fixture.Draw(width);
+        fixture.Enter("##Endpoint", FirstAddress);
+        fixture.Enter("##Model", FirstModel);
+        fixture.Enter("##Prompt", "Explain the current camera");
+        offered.emplace(AgentSceneSelectionSnapshot{.documentEpoch = 1,
+                                                    .lifetime = owner.Token(),
+                                                    .viewport = AgentViewportOverview{.revision = 1,
+                                                                                      .position = {4, 5, 6},
+                                                                                      .up = {0, 1, 0},
+                                                                                      .verticalExtent = 1,
+                                                                                      .nearPlane = 0.1F,
+                                                                                      .farPlane = 100}});
+
+        const auto initial = reviewText();
+        CHECK_FALSE(offered);
+        CHECK(initial.find("camera.position = [4, 5, 6]") != std::string::npos);
+        CHECK(initial.find(label("endpoint")) != std::string::npos);
+        CHECK(initial.find(FirstAddress) != std::string::npos);
+        CHECK(initial.find(label("model")) != std::string::npos);
+        CHECK(initial.find(FirstModel) != std::string::npos);
+
+        fixture.Enter("##Endpoint", NextAddress);
+        fixture.Enter("##Model", NextModel);
+        const auto changed = reviewText();
+        CHECK(changed.find("camera.position = [4, 5, 6]") != std::string::npos);
+        CHECK(changed.find(NextAddress) != std::string::npos);
+        CHECK(changed.find(NextModel) != std::string::npos);
+        CHECK(changed.find(FirstAddress) == std::string::npos);
+        CHECK(changed.find(FirstModel) == std::string::npos);
+
+        fixture.Enter("##Endpoint", InvalidAddress);
+        const auto invalid = reviewText();
+        CHECK(invalid.find("example-name") == std::string::npos);
+        CHECK(invalid.find("example-secret") == std::string::npos);
+        CHECK(invalid.find("example-query") == std::string::npos);
+        CHECK(invalid.find("example-fragment") == std::string::npos);
+        CHECK(invalid.find(NextAddress) == std::string::npos);
+        fixture.Activate("###context_cancel");
+        CHECK(fixture.DrawnText(width).find(label("context_review")) == std::string::npos);
+    }
+
     TEST_CASE("Scene query approval discloses the exact count and retires a denied or changed review", "[editor][agent][gui]") {
         AgentSceneCountSnapshot scene{1, 1, 3};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {

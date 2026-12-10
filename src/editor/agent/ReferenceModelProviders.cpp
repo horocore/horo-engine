@@ -1,6 +1,7 @@
 #include "Horo/Agent/ReferenceModelProviders.h"
 
 #include "Horo/Security/CredentialStore.h"
+#include "ReferenceModelEndpoint.h"
 #include "ReferenceModelStream.h"
 
 #include <algorithm>
@@ -533,6 +534,11 @@ namespace Horo::Agent {
             std::atomic<std::uint64_t> m_nextInvocation{1};
         };
     }  // namespace
+
+    /** @copydoc IsReviewableOllamaEndpoint */
+    bool IsReviewableOllamaEndpoint(const std::string_view endpoint) {
+        return ValidEndpoint(endpoint, Protocol::Ollama, IsLoopbackEndpoint(endpoint));
+    }
 
     /** @copydoc CreateOllamaModelProvider */
     std::unique_ptr<IModelProvider> CreateOllamaModelProvider(ModelProviderConfig config) {

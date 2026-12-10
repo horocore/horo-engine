@@ -11,6 +11,7 @@
 #include "EditorLocalAgentPatch.h"
 #include "EditorLocalAgentPatchCheckpoint.h"
 #include "ImmersiveAuthoringContext.h"
+#include "ReferenceModelEndpoint.h"
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
 #include "EditorImmersiveListening.h"
 #include "Horo/Editor/EditorSettingsService.h"
@@ -2021,7 +2022,7 @@ namespace Horo::Editor {
                     return;
                 }
                 if (contextPreview_) {
-                    DrawContextReview(locale);
+                    DrawContextReview(locale, fonts);
                     return;
                 }
                 if (sourcePicker_ == SourcePickerMode::OpenTabs) {
@@ -2464,13 +2465,24 @@ namespace Horo::Editor {
                 return activeSource_(active) && contextPreview_->Matches(active);
             }
 
-            void DrawContextReview(const ILocalizationService &locale) {
+            void DrawContextReview(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 if (!ContextReviewCurrent()) {
                     contextPreview_.reset();
                     status_ = "context_stale";
                     return;
                 }
                 ImGui::TextWrapped("%s", LocalizedText(locale, "context_review").c_str());
+                if (contextPreview_->Viewport()) {
+                    const auto width = ImGui::GetContentRegionAvail().x;
+                    if (IsReviewableOllamaEndpoint(endpoint_)) {
+                        Ui::WrappedText(width, LocalizedText(locale, "endpoint"), Theme::Muted(), fonts);
+                        Ui::WrappedText(width, endpoint_, Theme::Text(), fonts);
+                    }
+                    if (!model_.empty()) {
+                        Ui::WrappedText(width, LocalizedText(locale, "model"), Theme::Muted(), fonts);
+                        Ui::WrappedText(width, model_, Theme::Text(), fonts);
+                    }
+                }
                 ImGui::PushTextWrapPos(0);
                 for (const auto &item : contextPreview_->Items()) {
                     const auto &payload = item.candidate.text;
