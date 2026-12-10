@@ -398,6 +398,18 @@ namespace Horo::AI {
             AgentHandle agent, const std::shared_ptr<const CookedDecisionPlan> &plan) noexcept;
         /** @brief Borrows the selected registered evaluator after the tick has completed. */
         [[nodiscard]] const IAiScheduledDecision *InspectDecision(AgentHandle agent, const std::shared_ptr<const void> &image) noexcept;
+
+        /** @brief One registration's most recent failure identity without provider payload. */
+        struct InspectionFailure final {
+            std::uint64_t tick{};
+            ErrorDomainId domain;
+            ErrorCode code;
+        };
+
+        /** @brief Borrows the selected live registration's typed failure for the latest committed tick.
+         * @param agent Exact agent handle. @return Evidence until the next owner mutation, or null if unavailable.
+         */
+        [[nodiscard]] const InspectionFailure *InspectFailureIdentity(AgentHandle agent) noexcept;
         /** @brief Borrows the evaluator only for an exact registered image at an eligible decision replacement boundary. */
         [[nodiscard]] Result<IAiScheduledDecision *> ValidateDecisionReplacement(AgentHandle agent,
                                                                                  const std::shared_ptr<const void> &previousImage);
@@ -415,6 +427,8 @@ namespace Horo::AI {
         [[nodiscard]] Entry *Find(AgentHandle agent) noexcept;
         /** @brief Resolves a registration whose exact executable image and lifetime are both current. */
         [[nodiscard]] Entry *FindBoundDecision(AgentHandle agent, const std::shared_ptr<const void> &image) noexcept;
+        /** @brief Stores only the typed failure identity for detached inspector use. */
+        void RecordInspectionFailure(Entry &entry, const ErrorDomainId &domain, const ErrorCode &code) noexcept;
         /** @brief Advances one admitted owner slice, retaining bounded intents and original failures. @param entry Admitted agent. */
         void EvaluateEntry(Entry &entry);
         /** @brief Commits one retained bounded intent prefix. @param entry Exact live agent. */

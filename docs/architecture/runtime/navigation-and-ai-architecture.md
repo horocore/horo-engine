@@ -4177,6 +4177,8 @@ key in the selected cooked Play Scene. The selection is carried across editor
 restarts only within the same project. Navigation registration shows the
 selected entity's live profile, filter, and enabled state when the host has
 admitted Navigation.
+The selected agent's failure identity comes from its own completed Decision tick.
+The aggregate scheduler report continues to expose the first failure for the Scene.
 Running tasks in the selected cooked decision include their graph and node
 identity. The inspector copies these directly from the live task lifecycles
 after a completed Decision tick, retains at most 32, and counts any additional

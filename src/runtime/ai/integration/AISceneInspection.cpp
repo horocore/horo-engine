@@ -44,17 +44,6 @@ namespace Horo::AI {
             return row;
         }
 
-        /** @brief Reads only failures explicitly attributed to the selected agent generation. */
-        std::optional<AiInspectionFailure> InspectDecision(const AiSchedulingReport *report, const AgentHandle agent) {
-            if (!report)
-                return std::nullopt;
-            if (report->firstFailure && report->firstFailureOrigin && report->firstFailureOrigin->agent == agent)
-                return FailureIdentity(*report->firstFailure);
-            if (report->firstAdvisoryFailure && report->firstAdvisoryFailure->origin.agent == agent)
-                return FailureIdentity(report->firstAdvisoryFailure->error);
-            return std::nullopt;
-        }
-
         /** @brief Retains only the immutable identity and age of memory entries. */
         void InspectMemory(AiAgentInspectionSnapshot &result, const PerceptionMemorySnapshot &memory) {
             result.stimuli.reserve(memory.count);
@@ -94,7 +83,8 @@ namespace Horo::AI {
             const auto schema = board.SchemaAtSafePoint();
             if (!schema)
                 return Snapshot::Failure(MakeError(AIErrors::HandleInvalid));
-            const auto *report = active_->scheduler ? active_->scheduler->CompletedReportAtSafePoint() : nullptr;
+            auto *scheduler = active_->scheduler.get();
+            const auto *report = scheduler ? scheduler->CompletedReportAtSafePoint() : nullptr;
             AiAgentInspectionSnapshot result{.agent = agent,
                                              .owner = selected->record.owner,
                                              .sceneRevision = scene.StructuralRevision(),
@@ -102,8 +92,9 @@ namespace Horo::AI {
                                              .blackboard = board.Binding(),
                                              .blackboardRevision = board.RevisionAtSafePoint(),
                                              .keys = InspectBlackboard(board, *schema, disclosedKeys),
-                                             .task = InspectTask(selected->task.get()),
-                                             .decisionFailure = InspectDecision(report, agent)};
+                                             .task = InspectTask(selected->task.get())};
+            if (const auto *failure = report ? scheduler->InspectFailureIdentity(agent) : nullptr)
+                result.decisionFailure = AiInspectionFailure{failure->domain, failure->code};
             if (report && selected->cookedPlan) {
                 std::array<DecisionActiveTask, AiAgentInspectionSnapshot::MaximumDecisionTasks> tasks{};
                 const auto total = CopyCookedDecisionTasks(agent, selected->cookedPlan, tasks);

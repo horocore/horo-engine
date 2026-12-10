@@ -988,6 +988,7 @@ namespace {
     class EditorDecisionFixtureExecutor final : public AI::IBehaviorTreeExecutor {
     public:
         enum class FailedCallback {
+            None,
             Condition,
             Start,
             Resume
@@ -999,6 +1000,9 @@ namespace {
             std::uint64_t startTick{}, resumeTick{}, checkTick{};
             unsigned factories{};
             FailedCallback failure{FailedCallback::Condition};
+            bool distinguishStartFailures{};
+            AI::AgentHandle firstFailedAgent;
+            AI::AgentHandle secondFailedAgent;
         };
 
         explicit EditorDecisionFixtureExecutor(State &state) : state_(state) {}
@@ -1007,8 +1011,18 @@ namespace {
                                       const AI::AiTaskOperationContext &) noexcept override {
             state_.startTick = context.tick;
             state_.continuation = context.continuation;
-            if (state_.failure == FailedCallback::Start)
+            if (state_.failure == FailedCallback::Start) {
+                if (state_.distinguishStartFailures) {
+                    const auto agent = context.blackboard.Binding().agent;
+                    if (!state_.firstFailedAgent.IsValid())
+                        state_.firstFailedAgent = agent;
+                    else if (state_.firstFailedAgent != agent) {
+                        state_.secondFailedAgent = agent;
+                        return Result<AI::AiTaskState>::Failure(MakeError(AI::AIErrors::CapabilityUnavailable));
+                    }
+                }
                 return Result<AI::AiTaskState>::Failure(MakeError(AI::AIErrors::TaskFailureInvalid));
+            }
             return Result<AI::AiTaskState>::Success(AI::AiTaskState::Running);
         }
 
@@ -1184,6 +1198,7 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     constexpr auto perceptionPath = "play-perception.json";
     bool livePerception = false;
     bool hearingOnly = false;
+    bool multipleProviderFailures = false;
     constexpr auto listenerId = 91U;
     std::optional<bool> admitCustomAffiliation;
     std::optional<AI::AiSchedulingMode> watchedScheduler;
@@ -1212,6 +1227,11 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         livePerception = true;
         hearingOnly = true;
     }
+    SECTION("The second failing agent exposes its own provider error in the live inspector") {
+        multipleProviderFailures = true;
+        providerState->failure = EditorDecisionFixtureExecutor::FailedCallback::Start;
+        providerState->distinguishStartFailures = true;
+    }
     SceneSource::SceneSourceDocument source;
     source.objects.push_back({.id = {7},
                               .name = "Owned AI and camera",
@@ -1220,14 +1240,14 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
                                              .aiController = AI::AiControllerComponent{.controller = controller,
                                                                                        .decisionAsset = graph.asset,
                                                                                        .blackboardSchema = inputs.schema->Identity()}}});
-    if (livePerception) {
+    if (livePerception || multipleProviderFailures) {
         auto *configured = &*source.objects.front().components.aiController;
-        configured->requiredCapabilities = AI::AiCapabilitySet::Of(AI::AiCapability::Perception);
+        if (livePerception)
+            configured->requiredCapabilities = AI::AiCapabilitySet::Of(AI::AiCapability::Perception);
         source.objects.push_back({.id = {peerObject.value},
-                                  .name = "Sensed peer",
+                                  .name = "Peer AI",
                                   .localTransform = {.translation = {1.0F, 0.0F, 0.0F}},
-                                  .components = {.aiAgent = AI::AiAgentComponent{.agent = peer},
-                                                 .aiController = *configured}});
+                                  .components = {.aiAgent = AI::AiAgentComponent{.agent = peer}, .aiController = *configured}});
     }
     const SceneSource::SceneSourceView view{source.objects, source.prefabInstances};
     const auto runtime = SceneSource::ConvertSceneSourceToRuntime(view, SceneCook::SceneDefinitionIdForAsset(project.sceneId), {1});
@@ -1440,7 +1460,9 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     REQUIRE(play.SceneView());
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
-    play.RefreshAgentInspection(entity);
+    const auto selectedEntity = multipleProviderFailures ? play.SceneView()->Find(peerObject) : entity;
+    REQUIRE(selectedEntity);
+    play.RefreshAgentInspection(selectedEntity);
     CHECK(play.AgentInspectionHistory().empty());
     CHECK(play.QuiesceForReload().HasError());
     Runtime::RuntimeLifecycle lifecycle;
@@ -1478,11 +1500,33 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     };
     REQUIRE(tick().HasValue());
     CHECK(providerState->startTick == 1);
-    play.RefreshAgentInspection(entity);
+    play.RefreshAgentInspection(selectedEntity);
     REQUIRE(play.AgentInspectionHistory().size() == 1);
     const auto &inspection = play.AgentInspectionHistory().front();
-    CHECK(inspection.owner == entity);
+    CHECK(inspection.owner == selectedEntity);
     CHECK(inspection.tick == 1);
+    if (multipleProviderFailures) {
+        REQUIRE(providerState->secondFailedAgent.IsValid());
+        REQUIRE(inspection.agent == providerState->secondFailedAgent);
+        REQUIRE(inspection.snapshot);
+        verifyProblem(1);
+        REQUIRE(inspection.snapshot->decisionFailure);
+        CHECK(inspection.snapshot->decisionFailure->code.Value() == AI::AIErrors::CapabilityUnavailable.code.Value());
+        providerState->failure = FailedCallback::None;
+        for (std::uint64_t step = 0; step < Editor::EditorPlayAgentInspectionTickSpacing; ++step)
+            REQUIRE(tick().HasValue());
+        play.RefreshAgentInspection(selectedEntity);
+        REQUIRE(play.AgentInspectionHistory().size() == 2);
+        const auto &current = play.AgentInspectionHistory().back();
+        CHECK(current.tick == 1 + Editor::EditorPlayAgentInspectionTickSpacing);
+        CHECK(current.agent == providerState->secondFailedAgent);
+        REQUIRE(current.snapshot);
+        CHECK_FALSE(current.snapshot->decisionFailure);
+        play.Stop();
+        CHECK(play.AgentInspectionHistory().empty());
+        lifecycle.Shutdown();
+        return;
+    }
     REQUIRE(inspection.policy);
     const auto &activePolicy = *inspection.policy;
     CHECK(activePolicy.scheduler.mode == watchedScheduler.value_or(AI::AiSchedulingMode::Deterministic));

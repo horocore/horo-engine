@@ -102,6 +102,7 @@ namespace Horo::AI {
         bool intents{};
         bool blackboardWakeQueued{};
         std::optional<std::vector<PerceptionListenerTypeId>> perceptionWatches;
+        InspectionFailure inspectionFailure;
     };
 
     /** @brief Bounded tier state independent of the cold executor and canonical agent storage. */
@@ -451,6 +452,15 @@ namespace Horo::AI {
         return entry ? entry->executor.get() : nullptr;
     }
 
+    /** @copydoc AiTaskScheduler::InspectFailureIdentity */
+    const AiTaskScheduler::InspectionFailure *AiTaskScheduler::InspectFailureIdentity(const AgentHandle agent) noexcept {
+        const auto *report = CompletedReportAtSafePoint();
+        const auto *entry = report ? Find(agent) : nullptr;
+        if (!entry || entry->cancellation.IsCancellationRequested() || entry->inspectionFailure.tick != report->tick)
+            return nullptr;
+        return &entry->inspectionFailure;
+    }
+
     /** @copydoc AiTaskScheduler::ValidateDecisionReplacement */
     Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionReplacement(const AgentHandle agent,
                                                                                 const std::shared_ptr<const void> &previousImage) {
@@ -466,7 +476,9 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::PublishRetainedDecisionImage */
     void AiTaskScheduler::PublishRetainedDecisionImage(const AgentHandle agent, std::shared_ptr<const void> image) noexcept {
-        Find(agent)->image = std::move(image);
+        auto &entry = *Find(agent);
+        entry.image = std::move(image);
+        entry.inspectionFailure = {};
         ++populationRevision_;
     }
 
@@ -796,6 +808,16 @@ namespace Horo::AI {
         return a.identity < b.identity;
     }
 
+    /** @copydoc AiTaskScheduler::RecordInspectionFailure */
+    void AiTaskScheduler::RecordInspectionFailure(Entry &entry, const ErrorDomainId &domain, const ErrorCode &code) noexcept {
+        try {
+            entry.inspectionFailure = {report_.tick, domain, code};
+        } catch (const std::bad_alloc &) {
+            // Inspection storage cannot affect callback results or scheduling.
+            entry.inspectionFailure = {};
+        }
+    }
+
     /** @copydoc AiTaskScheduler::EvaluateEntry */
     void AiTaskScheduler::EvaluateEntry(Entry &entry) {
         const auto tick = report_.tick;
@@ -826,16 +848,16 @@ namespace Horo::AI {
         evaluatingBudget_ = nullptr;
         if (closed_ || RetireIfCancelled(entry))
             return;
-        if (!report_.firstAdvisoryFailure) {
-            auto failure = entry.executor->TakeProviderFailure(tick);
-            if (closed_ || RetireIfCancelled(entry))
-                return;
-            if (failure && failure->asset.IsValid() && failure->node.IsValid()) {
+        auto failure = entry.executor->TakeProviderFailure(tick);
+        if (closed_ || RetireIfCancelled(entry))
+            return;
+        if (failure && failure->asset.IsValid() && failure->node.IsValid()) {
+            RecordInspectionFailure(entry, failure->error.domain, failure->error.code);
+            if (!report_.firstAdvisoryFailure)
                 report_.firstAdvisoryFailure.emplace(
                     AiSchedulingAdvisoryFailure{std::move(failure->error),
                                                 {entry.agent, entry.identity, AiSchedulingFailurePhase::Evaluate, failure->asset,
                                                  failure->node, true}});
-            }
         }
         if (evaluated.HasError() || evaluated.Value() >= AiSliceOutcome::Count) {
             ++report_.failed;
@@ -843,6 +865,10 @@ namespace Horo::AI {
                 report_.firstFailure = evaluated.HasError() ? evaluated.ErrorValue() : MakeError(AIErrors::SchedulerPolicyInvalid);
                 report_.firstFailureOrigin = AiSchedulingFailureOrigin{entry.agent, entry.identity, AiSchedulingFailurePhase::Evaluate};
             }
+            if (evaluated.HasError())
+                RecordInspectionFailure(entry, evaluated.ErrorValue().domain, evaluated.ErrorValue().code);
+            else
+                RecordInspectionFailure(entry, AIErrors::SchedulerPolicyInvalid.domain, AIErrors::SchedulerPolicyInvalid.code);
             entry.executor->Cancel();
             return;
         }
@@ -961,6 +987,7 @@ namespace Horo::AI {
                 report_.firstFailure = committed.ErrorValue();
                 report_.firstFailureOrigin = AiSchedulingFailureOrigin{entry.agent, entry.identity, AiSchedulingFailurePhase::Commit};
             }
+            RecordInspectionFailure(entry, committed.ErrorValue().domain, committed.ErrorValue().code);
             entry.executor->Cancel();
             entry.intents = false;
         } else {
