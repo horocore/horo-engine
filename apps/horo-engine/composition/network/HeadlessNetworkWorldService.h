@@ -895,6 +895,25 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             return IsAuthoritativeWorld() && owners_->configured->perceptionPositions;
         }
 
+        /** @brief Keeps a current spatial lease when neither its live endpoints nor their captured positions changed. */
+        static bool MatchesPerceptionPositions(const Runtime::RuntimeSceneView &scene, const AI::PerceptionSpatialSnapshot &snapshot,
+                                               const std::span<const AI::AiScenePerceptionPosition> positions,
+                                               const AI::PerceptionFilteringPolicy &filtering) {
+            const auto inputs = snapshot.Inputs();
+            const auto byEntity = &AI::AiScenePerceptionPosition::entity;
+            if (inputs.filtering != filtering || !snapshot.ReadAuthorization()->IsCurrent() ||
+                positions.size() > AI::MaximumAiSceneAgents || !std::ranges::is_sorted(positions, {}, byEntity) ||
+                std::ranges::adjacent_find(positions, {}, byEntity) != positions.end())
+                return false;
+            // Scene activation and structural publication already update endpoint membership before this position refresh.
+            const auto unchanged = [&](const auto &endpoint) {
+                const auto position = std::ranges::lower_bound(positions, endpoint.entity, {}, byEntity);
+                return position != positions.end() && position->entity == endpoint.entity && position->position == endpoint.position &&
+                       !endpoint.ownerCancellation.IsCancellationRequested() && scene.Get(endpoint.entity).HasValue();
+            };
+            return std::ranges::all_of(inputs.listeners, unchanged) && std::ranges::all_of(inputs.sources, unchanged);
+        }
+
         /** @brief Matches the real Scene's publication, preserving the prior spatial capture on dependency failure. */
         Result<void> PublishConfiguredPerception() const {
             if (!OwnsPerception())
@@ -909,8 +928,12 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             auto positions = owners_->configured->perceptionPositions(*scene);
             if (positions.HasError())
                 return Result<void>::Failure(positions.ErrorValue());
-            const auto published = record_->ai->PublishPerceptionAtSafePoint(*scene, revision + 1, positions.Value(), record_->perception,
-                                                                             owners_->configured->perceptionFiltering);
+            const auto &filtering = owners_->configured->perceptionFiltering;
+            if (previous && record_->perception.CurrentFor(*scene) == previous &&
+                MatchesPerceptionPositions(*scene, *previous, positions.Value(), filtering))
+                return Result<void>::Success();
+            const auto published =
+                record_->ai->PublishPerceptionAtSafePoint(*scene, revision + 1, positions.Value(), record_->perception, filtering);
             if (published.HasError())
                 return Result<void>::Failure(published.ErrorValue());
             return Result<void>::Success();

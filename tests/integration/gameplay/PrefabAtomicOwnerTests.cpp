@@ -379,7 +379,13 @@ namespace Horo::Application::PrefabAtomicTest {
                                                          loader,
                                                          load,
                                                          catalog};
-            input.perceptionPositions = PerceptionPositions;
+            Math::WorldCoordinate64 location;
+            input.perceptionPositions = [&](const Runtime::RuntimeSceneView &scene) {
+                auto positions = std::move(PerceptionPositions(scene)).Value();
+                for (auto &position : positions)
+                    position.position = location;
+                return Result<std::vector<AI::AiScenePerceptionPosition>>::Success(std::move(positions));
+            };
             bool admitted = false;
             auto role = NetworkProjectRole::Standalone;
             auto world = NetworkModeWorldKind::Standalone;
@@ -428,6 +434,7 @@ namespace Horo::Application::PrefabAtomicTest {
                     REQUIRE(physics.HasValue());
                     REQUIRE(physics.Value()->Prepare().HasValue());
                     REQUIRE(physics.Value()->Activate().HasValue());
+                    location = Math::WorldCoordinate64::FromMillimeters(500, 0, 0);
                     REQUIRE(physics.Value()->RunPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
                     const auto refreshed = Internal::InspectHeadlessPerception(sceneService);
                     REQUIRE(refreshed);
@@ -683,7 +690,43 @@ namespace Horo::Application::PrefabAtomicTest {
             bool admitAuthoredSource = true;
             bool isolateFault = false;
             bool rotating = false;
+            bool checkIdleProjection = false;
+            std::int64_t sourceOffset = 0;
+            const AI::PerceptionBlackboardProjection projection{AI::TestSupport::MakeIdentity<AI::BlackboardKeyId>(80),
+                                                                AI::TestSupport::MakeIdentity<AI::BlackboardKeyId>(81)};
             SECTION("bounded fixed dispatch and paired shutdown") {}
+            SECTION("Idle frames preserve projected facts until a real spatial change") {
+                checkIdleProjection = true;
+                const auto collection = [](const AI::BlackboardKeyId key, const AI::BlackboardValueKind kind) {
+                    return AI::BlackboardKeyDescriptor{.key = key,
+                                                       .kind = kind,
+                                                       .cardinality = AI::BlackboardValueCardinality::Collection,
+                                                       .maximumCollectionElements = 1,
+                                                       .defaultValue =
+                                                           AI::BlackboardValue{AI::BlackboardCollectionValue{.elementKind = kind}}};
+                };
+                const std::array keys{controller.schema->Keys().front(),
+                                      collection(projection.sources, AI::BlackboardValueKind::EntityReference),
+                                      collection(projection.positions, AI::BlackboardValueKind::WorldCoordinate)};
+                auto schema = AI::BlackboardSchema::Capture(
+                    {controller.schema->Identity(), controller.schema->Version(), AI::BlackboardUnknownValuePolicy::Reject, keys});
+                REQUIRE(schema.HasValue());
+                auto &descriptor = catalog.front();
+                descriptor.blackboardSchema = std::make_shared<const AI::BlackboardSchema>(std::move(schema).Value());
+                descriptor.decisionPlan = AI::TestSupport::MakePlan(descriptor.blackboardSchema, descriptor.decisionAsset.Value());
+                auto endpoints = *native.endpoints;
+                endpoints.blackboardProjection = projection;
+                descriptor.perceptionEndpoints = std::make_shared<const AI::AiControllerPerceptionEndpoints>(std::move(endpoints));
+                input.perceptionPositions = [&](const Runtime::RuntimeSceneView &scene) {
+                    auto positions = std::move(PerceptionPositions(scene)).Value();
+                    const auto source = scene.Find({2});
+                    REQUIRE(source);
+                    const auto position = std::ranges::find(positions, *source, &AI::AiScenePerceptionPosition::entity);
+                    REQUIRE(position != positions.end());
+                    position->position = Math::WorldCoordinate64::FromMillimeters(1000 + sourceOffset, 0, 0);
+                    return Result<std::vector<AI::AiScenePerceptionPosition>>::Success(std::move(positions));
+                };
+            }
             SECTION("a provider exception suspends its recipient while the other recipient and fixed tick continue") {
                 isolateFault = true;
             }
@@ -815,6 +858,37 @@ namespace Horo::Application::PrefabAtomicTest {
             }
             if (isolateFault)
                 RequirePerceptionFaultIsolation(*physics.Value(), native.probe, *observer, *source, quantum, cancellation.Token());
+            if (checkIdleProjection) {
+                const auto read = [&](const AI::BlackboardKeyId key) {
+                    return Internal::InspectHeadlessDecisionValue(*physics.Value(), observerId, key);
+                };
+                const auto positions = [&] {
+                    const auto value = read(projection.positions);
+                    REQUIRE(value.HasValue());
+                    REQUIRE(value.Value());
+                    return std::get<AI::BlackboardCollectionValue>(*value.Value());
+                };
+                const auto structural = [&] {
+                    return physics.Value()->RunPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges);
+                };
+                const auto first = positions();
+                REQUIRE(first.count == 1);
+                REQUIRE(structural().HasValue());
+                REQUIRE(structural().HasValue());
+                CHECK(positions() == first);
+                REQUIRE(read(projection.sources).HasValue());
+                CHECK(native.probe.module[1] == 2);
+
+                sourceOffset = 300;
+                REQUIRE(structural().HasValue());
+                const auto revoked = read(projection.positions);
+                REQUIRE(revoked.HasError());
+                CHECK(revoked.ErrorValue().code.Value() == AI::AIErrors::BlackboardInstanceStale.code.Value());
+                REQUIRE(physics.Value()->RunFixedTick({2, quantum, cancellation.Token()}).HasValue());
+                const auto moved = positions();
+                REQUIRE(moved.count == 1);
+                CHECK(std::get<Math::WorldCoordinate64>(moved.elements.front()) == Math::WorldCoordinate64::FromMillimeters(1300, 0, 0));
+            }
             sceneService.Value()->Shutdown();
             CHECK(Internal::InspectHeadlessPerceptionMemory(*physics.Value(), *observer).HasError());
             CHECK(native.probe.module[2] == 2);
