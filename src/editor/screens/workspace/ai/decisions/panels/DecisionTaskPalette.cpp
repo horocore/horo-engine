@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <limits>
 #include <string_view>
@@ -305,7 +306,13 @@ namespace Horo::Editor {
             return diagnostic ? text(diagnostic).c_str() : nullptr;
         },
         };
-        if (Ui::ComboControl("##DecisionTaskChoice", &selection, count + 1, items, fonts)) {
+        // An open popup's row indices belong to the catalog revision that presented them.
+        std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> revisionId;
+        const auto revision = std::to_chars(revisionId.data(), revisionId.data() + revisionId.size(), catalog.revision);
+        ImGui::PushID(revisionId.data(), revision.ptr);
+        const bool changed = Ui::ComboControl("##DecisionTaskChoice", &selection, count + 1, items, fonts);
+        ImGui::PopID();
+        if (changed) {
             draft.selected = selection == 0 ? AI::DecisionNodeTypeId{} : choice(selection).type;
             selectedAvailability = availability(selection);
         }

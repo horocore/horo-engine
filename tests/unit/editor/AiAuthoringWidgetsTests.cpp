@@ -63,13 +63,16 @@ namespace Horo::Editor {
                 Theme::ApplyCurrentTheme();
             }
 
-            const DecisionTaskChoice *DrawPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft) {
+            const DecisionTaskChoice *DrawPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft,
+                                                  ImGuiID *lastItem = nullptr) {
                 bool textInputOwned{};
                 imgui.BeginFrame();
                 ImGui::SetNextWindowPos({0, 0});
                 ImGui::SetNextWindowSize({220, 210});
                 ImGui::Begin("Decision palette test", nullptr, ImGuiWindowFlags_NoSavedSettings);
                 const auto *choice = DrawDecisionTaskPalette(catalog, draft, context, textInputOwned);
+                if (lastItem)
+                    *lastItem = ImGui::GetItemID();
                 ImGui::End();
                 imgui.EndFrame();
                 REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
@@ -153,6 +156,46 @@ namespace Horo::Editor {
 
         draw({});
         CHECK(textInputOwned);
+    }
+
+    TEST_CASE("An open Decision task palette cannot activate a replacement catalog row", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        constexpr std::uint64_t revision = 0x100000004;
+        const auto first = DecisionNodeTypeId::Create(101).Value();
+        const auto second = DecisionNodeTypeId::Create(102).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const std::array original{DecisionTaskChoice{first, provider, 1, "Original task"}};
+        const std::array replacement{DecisionTaskChoice{second, provider, 1, "Replacement task"}};
+        const DecisionTaskPaletteCatalog initial{original, revision};
+        const DecisionTaskPaletteCatalog current{replacement, revision + 0x100000000};
+        DecisionTaskPaletteDraft draft;
+
+        const auto open = [&](const DecisionTaskPaletteCatalog &catalog, ImGuiID field) {
+            auto *window = ImGui::FindWindowByName("Decision palette test");
+            REQUIRE(window);
+            REQUIRE(field != 0);
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(field);
+            REQUIRE(fixture.DrawPalette(catalog, draft) == nullptr);
+            const auto &popups = GImGui->OpenPopupStack;
+            REQUIRE_FALSE(popups.empty());
+            auto *popup = popups.back().Window;
+            REQUIRE(popup);
+            ImGui::FocusWindow(popup);
+            ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, popup->GetID(1)));
+        };
+
+        ImGuiID field{};
+        REQUIRE(fixture.DrawPalette(initial, draft, &field) == nullptr);
+        CHECK_FALSE(draft.selected.IsValid());
+        open(initial, field);
+
+        CHECK(fixture.DrawPalette(current, draft, &field) == nullptr);
+        REQUIRE_FALSE(draft.selected.IsValid());
+        open(current, field);
+        CHECK(fixture.DrawPalette(current, draft) == &replacement.front());
+        CHECK(draft.selected == second);
     }
 
     TEST_CASE("Decision task palette filters actual capability and provider declarations", "[unit][editor][decision][palette]") {
