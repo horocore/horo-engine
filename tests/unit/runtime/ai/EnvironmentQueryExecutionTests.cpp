@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
@@ -28,6 +29,8 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+Horo::AI::DecisionNodeRegistration HoroGeneratedDecisionNode_ChoosePatrolPoint();
 
 namespace Horo::AI {
     namespace {
@@ -323,20 +326,21 @@ namespace Horo::AI {
             std::unique_ptr<BlackboardInstance> blackboard;
             DecisionQueryTask *executor{};
 
-            std::shared_ptr<const BehaviorTreeExecutionPlan> BuildTree(const BlackboardValueKind kind,
-                                                                       std::shared_ptr<const BlackboardSchema> schema = {}) {
-                if (!schema) {
-                    const std::array keys{BlackboardKeyDescriptor{.key = output, .kind = kind, .presence = BlackboardKeyPresence::Optional},
-                                          BlackboardKeyDescriptor{.key = unrelated,
-                                                                  .kind = BlackboardValueKind::Boolean,
-                                                                  .presence = BlackboardKeyPresence::Optional}};
-                    auto captured = BlackboardSchema::Capture({.identity = MakeIdentity<BlackboardSchemaId>(8), .keys = keys});
-                    REQUIRE(captured.HasValue());
-                    schema = std::make_shared<const BlackboardSchema>(std::move(captured).Value());
-                }
+            void CreateBlackboard(const std::shared_ptr<const BlackboardSchema> &schema) {
                 auto created = BlackboardInstance::Create({agent, schema->Identity(), schema->Version(), 1, 1}, schema);
                 REQUIRE(created.HasValue());
                 blackboard = std::move(created).Value();
+            }
+
+            std::shared_ptr<const BehaviorTreeExecutionPlan> BuildTree(const BlackboardValueKind kind) {
+                const std::array keys{BlackboardKeyDescriptor{.key = output, .kind = kind, .presence = BlackboardKeyPresence::Optional},
+                                      BlackboardKeyDescriptor{.key = unrelated,
+                                                              .kind = BlackboardValueKind::Boolean,
+                                                              .presence = BlackboardKeyPresence::Optional}};
+                auto captured = BlackboardSchema::Capture({.identity = MakeIdentity<BlackboardSchemaId>(8), .keys = keys});
+                REQUIRE(captured.HasValue());
+                const auto schema = std::make_shared<const BlackboardSchema>(std::move(captured).Value());
+                CreateBlackboard(schema);
                 const SourceLocation authored{"tests/query_task", 1, 1};
                 const auto type = MakeIdentity<DecisionNodeTypeId>(10);
                 const DecisionAssetDescriptor asset{.asset = MakeIdentity<DecisionGraphAssetId>(11),
@@ -362,19 +366,6 @@ namespace Horo::AI {
             }
 
             Result<std::unique_ptr<DecisionQueryTask>> Bind(const BehaviorTreeExecutionPlan &tree) {
-                if (host.native.has_value()) {
-                    const auto &plan = host.native->plan;
-                    const BehaviorTreeQueryOutput property{plan.Id(),
-                                                           plan.ResultSchema().id,
-                                                           plan.ResultSchema().version,
-                                                           plan.ResultSchema().itemType,
-                                                           output,
-                                                           30};
-                    const DecisionNodeConfiguration authored{node,
-                                                             {{MakeIdentity<BehaviorTreePropertyId>(99), "Query output",
-                                                               BehaviorTreePropertyKind::QueryOutput, property}}};
-                    return DecisionQueryTask::BindAuthored(authored, plan, host.native->registry, tree, host);
-                }
                 QueryFixture fixture;
                 if (host.probe.actor)
                     fixture.items.front().kind = QueryItemKind::Actor;
@@ -385,12 +376,9 @@ namespace Horo::AI {
                                                plan, registry, tree, host);
             }
 
-            std::unique_ptr<BehaviorTreeInstance> Start(const BlackboardValueKind kind = BlackboardValueKind::WorldCoordinate,
-                                                        CancellationToken owner = {}, std::shared_ptr<const BlackboardSchema> schema = {}) {
-                const auto tree = BuildTree(kind, std::move(schema));
-                auto bound = Bind(*tree);
-                REQUIRE(bound.HasValue());
-                auto implementation = std::move(bound).Value();
+            std::unique_ptr<BehaviorTreeInstance> Activate(const std::shared_ptr<const BehaviorTreeExecutionPlan> &tree,
+                                                           std::unique_ptr<DecisionQueryTask> implementation,
+                                                           CancellationToken owner = {}) {
                 executor = implementation.get();
                 auto instance = BehaviorTreeInstance::Create(tree,
                                                              {.agent = agent,
@@ -400,6 +388,14 @@ namespace Horo::AI {
                                                              std::move(implementation));
                 REQUIRE(instance.HasValue());
                 return std::move(instance).Value();
+            }
+
+            std::unique_ptr<BehaviorTreeInstance> Start(const BlackboardValueKind kind = BlackboardValueKind::WorldCoordinate,
+                                                        CancellationToken owner = {}) {
+                const auto tree = BuildTree(kind);
+                auto bound = Bind(*tree);
+                REQUIRE(bound.HasValue());
+                return Activate(tree, std::move(bound).Value(), std::move(owner));
             }
 
             AiTaskState Evaluate(BehaviorTreeInstance &instance, const std::uint64_t tick) {
@@ -695,6 +691,20 @@ namespace Horo::AI {
             return std::move(compiled).Value();
         }
 
+        /** @brief Cooks the checked-in patrol tree with the sample's actual generated node contract. */
+        std::shared_ptr<const CookedDecisionPlan> LoadPatrolTree(const std::shared_ptr<const BlackboardSchema> &schema) {
+            const auto registration = HoroGeneratedDecisionNode_ChoosePatrolPoint();
+            const auto providers = DecisionNodeGeneration::Capture(std::span{&registration, 1}, std::make_shared<std::atomic_bool>(true));
+            REQUIRE(providers.HasValue());
+            DecisionGraphAssetId root;
+            const auto source = DecisionPlanCodec::DecodeSource(ReadGuardSample("ChoosePatrolPoint.horo_bt"), root);
+            REQUIRE(source.HasValue());
+            const auto compiled = DecisionGraphCompiler::Compile(root, source.Value(), {.nodes = providers.Value(), .schemas = {schema}});
+            REQUIRE(compiled.HasValue());
+            REQUIRE(compiled.Value().plan);
+            return compiled.Value().plan;
+        }
+
         TEST_CASE("Behavior tree EQS commits the real native lattice winner to its typed output", "[unit][ai][eqs][task]") {
             QueryTaskFixture fixture;
             fixture.output = MakeIdentity<BlackboardKeyId>(2);
@@ -720,7 +730,19 @@ namespace Horo::AI {
             auto plan = LoadPatrolQuery(registry.Value());
             fixture.host.native.emplace(std::move(plan), std::move(registry).Value());
 
-            const auto tree = fixture.Start(BlackboardValueKind::WorldCoordinate, {}, schema);
+            const auto patrol = LoadPatrolTree(schema);
+            REQUIRE(patrol->Graphs().size() == 1);
+            const auto &graph = patrol->Graphs().front();
+            REQUIRE(graph.providerProperties.size() == 1);
+            const auto *execution = std::get_if<std::shared_ptr<const BehaviorTreeExecutionPlan>>(&graph.execution);
+            REQUIRE(execution);
+            const auto &query = *fixture.host.native;
+            auto bound =
+                DecisionQueryTask::BindAuthored(graph.providerProperties.front(), query.plan, query.registry, **execution, fixture.host);
+            REQUIRE(bound.HasValue());
+            fixture.CreateBlackboard(schema);
+            CHECK_FALSE(fixture.blackboard->Snapshot().Value().Read(fixture.output).Value());
+            const auto tree = fixture.Activate(*execution, std::move(bound).Value());
             REQUIRE(fixture.Evaluate(*tree, 4) == AiTaskState::Running);
             const auto view = fixture.scene->View();
             SECTION("a retired Scene revision cannot write output") {

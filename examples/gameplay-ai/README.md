@@ -22,7 +22,9 @@ configuration when configuring. The example uses `HORO_AI_NODE` and the SDK's
 generated descriptor bundle. The check compiles `Assets/HoldWaypoint.horo_bt`
 with the native descriptor and the authored `Assets/Guard.horo_bb` schema.
 It encodes and reloads the cooked plan, then runs the graph once per fixed
-tick against a frozen Blackboard snapshot.
+tick against a frozen Blackboard snapshot. The same check cooks
+`Assets/ChoosePatrolPoint.horo_bt` with its native query task, the
+`GuardPatrol.horo_bb` schema and the result binding from `PatrolPoints.horo_eqs`.
 An engine build with tests enabled can run the same checks from a fresh copy
 using `ctest --test-dir <engine-build> -R '^HoroGameplayAiGuardSdkQualification$' --output-on-failure`.
 Copy each asset with its paired `.horo` identity file when reusing it.
@@ -57,12 +59,12 @@ has no candidates in range, move the guard closer to the origin or adjust the
 distance stage. The engine's EQS test suite cooks this asset and exercises both
 the successful Blackboard write and cancellation when the Scene changes.
 
-For a new patrol Behavior Tree, bind the tree and its Scene controller to
-`Assets/GuardPatrol.horo_bb` (schema `83015`). Add a Task that declares a point
-query output. Select **PatrolPoints** as its saved query, choose **Review query
-output**, and select **Patrol point** (key `2`) as the Blackboard output key.
-Apply the binding, save, and recook. **Patrol point** starts unset and receives
-the winning world coordinate when the query commits. Use
+For patrol point selection, bind the Scene controller to the supplied
+`Assets/ChoosePatrolPoint.horo_bt` and `Assets/GuardPatrol.horo_bb` (schema
+`83015`). The tree uses the guard module's **Choose Patrol Point** task (node
+type `83018`), already bound to **PatrolPoints**. Cook the tree, Blackboard,
+and query for the same target. **Patrol point** (key `2`) starts unset and
+receives the winning world coordinate when the query commits. Use
 `--play-ai-inspect-key 83015 2` to inspect it during Editor Play. The supplied
 Hold Waypoint and Recover Target trees use `Assets/Guard.horo_bb` (schema `83003`).
 

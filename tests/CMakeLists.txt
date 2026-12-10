@@ -1091,6 +1091,7 @@ add_test(NAME HoroPrefabAIPublicHeaderConsumer COMMAND HoroPrefabAIPublicHeaderC
 include(cmake/HoroAICoreTests.cmake)
 
 add_executable(HoroAITests
+        ${PROJECT_SOURCE_DIR}/examples/gameplay-ai/source/gameplay/GuardPatrolNode.cpp
         support/AllocationProbe.cpp
         unit/runtime/ai/AISceneActivationTests.cpp
         unit/runtime/ai/AISceneDecisionReservationTests.cpp
