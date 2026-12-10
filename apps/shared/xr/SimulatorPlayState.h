@@ -14,6 +14,7 @@ namespace Horo::Application::Internal {
             XR::XRSessionId session;
             std::unique_ptr<XR::XRActionBindingCoordinator> coordinator;
             std::optional<XR::XRInputProjection> projection;
+            Input::FrameNumber lastUnfocusedInputFrame{};
         };
 
         struct SceneState final {

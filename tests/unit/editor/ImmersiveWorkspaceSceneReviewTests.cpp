@@ -217,7 +217,8 @@ namespace Horo::Editor {
                                                                    {.position = {0, 0, 3}}};
             aim.sourceCount = 4;
             const std::array
-                steps{aim, XR::XRSimulatorStep{.event = FocusLost, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
+                steps{aim, aim,
+                      XR::XRSimulatorStep{.event = FocusLost, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
                       XR::XRSimulatorStep{.event = BecameFocused, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
                       aim};
             const auto scenario = XR::XRSimulatorScenario::Create({.steps = steps, .bindings = ReplayBindingFingerprint()});
@@ -308,15 +309,31 @@ namespace Horo::Editor {
             }
 
             frame();
-            CHECK_FALSE(simulator.Value()->ReadSimulatorAim(controller));
-            CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
+            const auto continuous = simulator.Value()->ReadSimulatorAim(controller);
+            REQUIRE(continuous);
+            CHECK(continuous->inputFrame > source->inputFrame);
+            CHECK(continuous->SharesSource(*source));
+
+            // The simulator observes focus changes while the Agent dock is not reading its Aim receipt.
             frame();
+            CHECK(model.Snapshot().state.session.state == XR::XRSessionState::Visible);
+            CHECK_FALSE(model.Snapshot().state.session.admitsActions);
+            frame();
+            CHECK(model.Snapshot().state.session.state == XR::XRSessionState::Focused);
             frame();
             const auto focused = simulator.Value()->ReadSimulatorAim(controller);
             REQUIRE(focused);
-            CHECK(focused->SharesSource(*source));
+            CHECK(focused->cutoff.session == source->cutoff.session);
+            CHECK(focused->cutoff.bindingRevision == source->cutoff.bindingRevision);
+            CHECK(focused->scene == source->scene);
+            CHECK_FALSE(focused->SharesSource(*source));
             CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
             CHECK(hits == std::array{Runtime::SceneObjectId{2}, Runtime::SceneObjectId{3}});
+            std::array<Runtime::SceneObjectId, 2> freshHits{};
+            const auto fresh = simulator.Value()->QuerySimulatorAim(*focused, freshHits);
+            REQUIRE(fresh.HasValue());
+            CHECK(fresh.Value() == freshHits.size());
+            CHECK(freshHits == hits);
 
             EditorWorkspaceViewCommandData select{.command = EditorWorkspaceViewCommand::SelectObject,
                                                   .objectSelection = ObjectSelectionRequest{}};

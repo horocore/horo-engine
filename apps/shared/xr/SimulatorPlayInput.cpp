@@ -90,6 +90,9 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(advanced.ErrorValue());
         if (!advanced.Value().consumed)
             return Result<void>::Success();
+        const auto &session = advanced.Value().frame.session;
+        if (activeInput && activeInput->session == session.session && !session.admitsActions)
+            activeInput->lastUnfocusedInputFrame = cutoff.Value().serial;
         ObserveView(advanced.Value());
         const auto *tracking = runtime->Tracking();
         if (!tracking)

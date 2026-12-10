@@ -53,7 +53,8 @@ namespace Horo::Application::Internal {
             parts.orientation.validity != XRPoseComponentValidity::Tracked)
             return std::nullopt;
         return ActiveAim{{role, controller->id, DescribeXRInteractionCutoff(*tracking), scene->identity, scene->structuralRevision,
-                          scene->trackingRootRevision, committedInputFrame, input->ReadPlayerAssignmentRevision()},
+                          scene->trackingRootRevision, committedInputFrame, activeInput->lastUnfocusedInputFrame,
+                          input->ReadPlayerAssignmentRevision()},
                          &pose};
     }
 
