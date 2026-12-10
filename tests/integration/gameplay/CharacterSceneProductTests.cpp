@@ -621,18 +621,20 @@ namespace Horo::Application::CharacterSceneProductTest {
         Result<void> StartDecisionQualificationWorld(NativeNavigationProductWorld &world, const NavigationProductFixture &fixture,
                                                      const DecisionFixture::Fixture &decision, const AI::AiControllerDescriptor &controller,
                                                      Assets::AssetId asset, const AI::AiTaskSchedulerSettings &scheduler,
-                                                     Network::NetworkProjectRole role) {
+                                                     Network::NetworkProjectRole role,
+                                                     Internal::HeadlessDecisionRelevanceSource relevance = {}) {
             const auto simulationAssets = role == Network::NetworkProjectRole::DedicatedServer
                                               ? std::optional{Internal::HeadlessSimulationAssets{.decisions = {asset}}}
                                               : std::nullopt;
             return world.Start(fixture, NavigationGameplay(), {}, Physics::PhysicsRuntimeMode::Canonical,
-                               [&controller, &decision, &scheduler, asset](auto &input, auto &assets) {
+                               [&controller, &decision, &scheduler, &relevance, asset](auto &input, auto &assets) {
                 input.aiControllers = std::span{&controller, 1};
                 input.cookedDecisions = std::make_shared<Internal::HeadlessCookedDecisionInput>(
                     Internal::HeadlessCookedDecisionInput{.committed = *assets.committed,
                                                           .environment = decision.Environment(),
                                                           .bindings = {{controller.controller, asset}},
-                                                          .execution = AI::AiSceneCookedDecisionExecution{assets.jobs, scheduler, {}}});
+                                                          .execution = AI::AiSceneCookedDecisionExecution{assets.jobs, scheduler, {}},
+                                                          .relevance = std::move(relevance)});
             }, role, simulationAssets);
         }
 
@@ -1327,6 +1329,87 @@ namespace Horo::Application::CharacterSceneProductTest {
         }
         AI::AiTaskTerminalResult late{.state = AI::AiTaskState::Succeeded};
         REQUIRE(continuation.PublishTerminal(late).Value() == AI::AiTaskPublicationDisposition::Stale);
+    }
+
+    TEST_CASE("Dedicated AI relevance failure revokes the live authority and drains its pending decision",
+              "[ai][qualification][character][product][relevance]") {
+        enum class Fault { Returned, Provider, Capacity };
+        const auto fault = GENERATE(Fault::Returned, Fault::Provider, Fault::Capacity);
+        const auto &expected = fault == Fault::Returned   ? AI::AIErrors::CapabilityUnavailable
+                              : fault == Fault::Provider ? AI::AIErrors::SchedulerPolicyInvalid
+                                                         : AI::AIErrors::TaskCapacityExceeded;
+        NavigationProductFixture fixture;
+        DecisionFixture::Fixture decision;
+        decision.probe.succeedTick = std::numeric_limits<std::uint64_t>::max();
+        auto source = DecisionFixture::TaskTree(11);
+        source.executionTask = DecisionFixture::MakeIdentity<AI::TaskId>(9000);
+        const AI::AiControllerDescriptor controller{.controller = DecisionFixture::MakeIdentity<AI::ControllerTypeId>(49),
+                                                    .decisionAsset = source.asset,
+                                                    .decisionKind = AI::DecisionPlanKind::BehaviorTree,
+                                                    .blackboardSchema = decision.schema};
+        const auto asset = PublishDecisionMotionProject(fixture, decision, source, controller, std::nullopt);
+        const AI::AiTaskSchedulerSettings scheduler{.mode = AI::AiSchedulingMode::BestEffort,
+                                                    .simulationProfile = AI::AiDecisionSimulationProfile{10'000, 20'000, 30'000, 2, 1}};
+        constexpr auto role = Network::NetworkProjectRole::DedicatedServer;
+        constexpr Network::NetworkModeWorld authority{Network::NetworkModeWorldKind::AuthorityServer, {31}};
+        constexpr auto detail = "Authority relevance source reported an unavailable capability.";
+        std::size_t samples{};
+        const auto relevance = [&](const Runtime::RuntimeSceneView &scene, const std::uint64_t tick) {
+            using Observation = Result<std::span<const Internal::HeadlessDecisionRelevance>>;
+            CHECK(scene.IsCurrent());
+            CHECK(scene.RuntimeId() == authority.scene);
+            CHECK(tick == ++samples);
+            if (tick == 1)
+                return Observation::Success({});
+            if (fault == Fault::Provider)
+                throw std::runtime_error("Authority relevance provider threw.");
+            if (fault == Fault::Capacity)
+                throw std::bad_alloc{};
+            return Observation::Failure(MakeError(AI::AIErrors::CapabilityUnavailable, detail));
+        };
+
+        NativeNavigationProductWorld product;
+        REQUIRE(StartDecisionQualificationWorld(product, fixture, decision, controller, asset, scheduler, role, relevance).HasValue());
+        REQUIRE(product.scheduled);
+        product.RunFrame();
+        const auto health = product.scheduled->AiHealth(authority);
+        REQUIRE(health);
+        CHECK(health->decisionTick == 1);
+        const auto scene = Internal::InspectHeadlessScene(product.SceneService());
+        REQUIRE(scene);
+        const auto continuation = decision.probe.continuation;
+        REQUIRE(continuation.IsCurrent());
+        REQUIRE(decision.probe.starts == 1);
+
+        product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+        const auto frame = product.scheduled->RunFrame();
+        REQUIRE(frame.HasError());
+        CHECK(frame.ErrorValue().code.Value() == expected.code.Value());
+        CHECK(frame.ErrorValue().domain.Value() == expected.domain.Value());
+        if (fault == Fault::Returned)
+            CHECK(frame.ErrorValue().message == detail);
+        CHECK(samples == 2);
+        CHECK(decision.probe.starts == 1);
+        CHECK(decision.probe.resumes == 0);
+        CHECK(decision.probe.aborts == 1);
+        CHECK(decision.probe.cleanups == 1);
+        CHECK(decision.probe.lastTerminal == AI::AiTaskState::Cancelled);
+        CHECK_FALSE(scene->IsCurrent());
+        CHECK_FALSE(continuation.IsCurrent());
+        CHECK(product.scheduled->Role(authority.kind, authority.scene).HasError());
+        CHECK_FALSE(product.scheduled->AiHealth(authority));
+        const auto retired = product.scheduled->PollShutdown(64);
+        REQUIRE(retired.HasValue());
+        REQUIRE(retired.Value());
+        product.Stop();
+        CHECK(decision.probe.cleanups == 1);
+
+        NativeNavigationProductWorld replacement;
+        REQUIRE(StartDecisionQualificationWorld(replacement, fixture, decision, controller, asset, scheduler, role).HasValue());
+        replacement.RunFrame();
+        CHECK(decision.probe.starts == 2);
+        CHECK(decision.probe.continuation.IsCurrent());
+        CHECK_FALSE(continuation.IsCurrent());
     }
 
     TEST_CASE("Cooked AI fills the same deterministic tick allowance on every product authority",

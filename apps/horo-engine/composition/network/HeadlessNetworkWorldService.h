@@ -13,6 +13,7 @@
 #include "SceneDecisionQueries.h"
 
 #include <cmath>
+#include <new>
 
 namespace Horo::Application::Internal::HeadlessNetworkDetail {
     class WorldService final : public Network::INetworkModeService {
@@ -1104,6 +1105,22 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             return result;
         }
 
+        /** @brief Samples the host callback while preserving typed failures at the fixed-step boundary. */
+        static Result<std::span<const HeadlessDecisionRelevance>> ObserveDecisionRelevance(const HeadlessDecisionRelevanceSource &source,
+                                                                                          const Runtime::RuntimeSceneView &scene,
+                                                                                          const std::uint64_t tick) {
+            using Observation = Result<std::span<const HeadlessDecisionRelevance>>;
+            try {
+                return source(scene, tick);
+            } catch (const std::bad_alloc &) {
+                const auto &error = AI::AIErrors::TaskCapacityExceeded;
+                return Observation::Failure({.code = error.code, .domain = error.domain, .severity = error.defaultSeverity});
+            } catch (...) {
+                return Observation::Failure(
+                    MakeError(AI::AIErrors::SchedulerPolicyInvalid, "The authoritative AI relevance source threw an exception."));
+            }
+        }
+
         /** @brief Translates one authority snapshot to the live scheduler's atomic relevance batch. */
         Result<void> PublishDecisionRelevance(const Runtime::FixedStepContext &context) const {
             const auto &selection = *owners_->configured->cookedDecisions;
@@ -1114,9 +1131,9 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
                 return Result<void>::Failure(MakeError(AI::AIErrors::SceneActivationInvalid));
             if (selection.simulationAnchor.IsValid())
                 return PublishAnchorRelevance(*scene, selection.simulationAnchor, context.cancellation);
-            const auto observed = selection.relevance(*scene, context.simulationTick);
+            auto observed = ObserveDecisionRelevance(selection.relevance, *scene, context.simulationTick);
             if (observed.HasError())
-                return Result<void>::Failure(observed.ErrorValue());
+                return Result<void>::Failure(std::move(observed).ErrorValue());
             if (context.cancellation.IsCancellationRequested())
                 return JobCancelled();
             if (!scene->IsCurrent())
