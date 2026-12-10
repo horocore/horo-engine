@@ -286,6 +286,8 @@ namespace Horo::XR {
             REQUIRE(publication->Publish(scope, sampledAt, std::span{&plane, 1}).HasValue());
             const auto snapshot = publication->Read(scope, sampledAt);
             REQUIRE(snapshot.HasValue());
+            CHECK_FALSE(snapshot.Value().RetainsObservation(XRRuntimeTime::Create(99).Value()));
+            CHECK(snapshot.Value().RetainsObservation(sampledAt));
             XRSpatialHitRequest request{scope,
                                         {{0, 1, 0}, {0, -1, 0}, 0, 2},
                                         XRRuntimeTime::Create(130).Value(),

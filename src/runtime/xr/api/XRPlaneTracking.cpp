@@ -10,7 +10,7 @@ namespace Horo::XR {
     /** @brief One grant-owned cutoff. The owner writes it and retained snapshots may read it concurrently. */
     struct XRPlaneSnapshot::EvidenceAuthority final {
         static constexpr std::int64_t Revoked = -1;
-        std::atomic<std::int64_t> earliest{}; /**< Earliest retained batch time, or zero before the first withdrawal. */
+        std::atomic<std::int64_t> earliest{}; /**< Earliest retained batch time, or zero before the first publication. */
     };
 
     namespace {
@@ -126,9 +126,10 @@ namespace Horo::XR {
             stored = plane;
             stored.orientation = orientation.Value();
         }
-        // A hit or miss describes a complete batch. Losing a plane invalidates older results as a whole.
-        if (planes.empty() || (current_ && !std::ranges::includes(candidate.Planes(), current_->Planes(), std::ranges::less{},
-                                                                 &XRPlaneObservation::id, &XRPlaneObservation::id)))
+        // A hit or miss describes a complete batch. Retention starts at the first one and advances on plane loss.
+        if (!current_ || planes.empty() ||
+            !std::ranges::includes(candidate.Planes(), current_->Planes(), std::ranges::less{}, &XRPlaneObservation::id,
+                                   &XRPlaneObservation::id))
             authority_->earliest.store(sampledAt.Nanoseconds(), std::memory_order_release);
         current_ = std::move(candidate);
         return Result<void>::Success();
