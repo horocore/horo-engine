@@ -349,6 +349,50 @@ namespace Horo::Application::PrefabAtomicTest {
             return nlohmann::json::parse(text.substr(newline + 1));
         }
 
+        /** @brief Checks exact passive Gameplay summary facts and their first-divergence timeline address. */
+        void ExpectGameplayTimeline(const Internal::HeadlessReplayOutput &output, const Internal::HeadlessDecisionReplayData &data) {
+            REQUIRE(data.gameplay);
+            const auto file = output.Directory() / "evidence.json";
+            const auto changedPath = (output.Directory().parent_path() / "changed gameplay summary").u8string();
+            const auto destination =
+                Internal::HeadlessReplayOutput::Parse({reinterpret_cast<const char *>(changedPath.data()), changedPath.size()});
+            REQUIRE(destination.HasValue());
+            auto changed = data;
+            ++changed.gameplay->callbacks;
+            changed.gameplay->sceneCommandsQueued = !data.gameplay->sceneCommandsQueued;
+            const auto digest = ComputeSha256(std::as_bytes(std::span{data.canonicalRecord}));
+            REQUIRE(Internal::PublishHeadlessReplayArtifact(destination.Value(), changed, digest).HasValue());
+            const auto changedFile = destination.Value().Directory() / "evidence.json";
+
+            const auto divergence = ReadDivergenceLocation(file, changedFile);
+            CHECK(divergence.at("tick") == std::to_string(data.evidence.tick));
+            CHECK(divergence.at("agentId") == std::to_string(data.evidence.subject.Value()));
+            CHECK(divergence.at("boundary") == "gameplay");
+            CHECK(divergence.at("ordinal").is_null());
+            const auto summary = [&](const std::filesystem::path &path) {
+                const auto timeline = ExportReplayTimeline(path, "512");
+                const auto &events = timeline.at("events");
+                const auto event = std::ranges::find_if(events, [&](const auto &row) {
+                    return row.at("tick") == divergence.at("tick") && row.at("agentId") == divergence.at("agentId") &&
+                           row.at("boundary") == divergence.at("boundary") && row.at("ordinal") == divergence.at("ordinal");
+                });
+                REQUIRE(event != events.end());
+                return event->at("operation");
+            };
+            const auto recorded = summary(file);
+            const auto replayed = summary(changedFile);
+            CHECK(recorded == divergence.at("recorded"));
+            CHECK(replayed == divergence.at("replayed"));
+            REQUIRE(recorded.contains("callbacks"));
+            REQUIRE(recorded.contains("sceneCommandsQueued"));
+            REQUIRE(replayed.contains("callbacks"));
+            REQUIRE(replayed.contains("sceneCommandsQueued"));
+            CHECK(recorded.at("callbacks") == data.gameplay->callbacks);
+            CHECK(recorded.at("sceneCommandsQueued") == data.gameplay->sceneCommandsQueued);
+            CHECK(replayed.at("callbacks") == changed.gameplay->callbacks);
+            CHECK(replayed.at("sceneCommandsQueued") == changed.gameplay->sceneCommandsQueued);
+        }
+
         /** @brief Checks that stimulus differences supplement only a deterministic spatial divergence. */
         void ExpectPerceptionDivergence(const std::filesystem::path &file, const Sha256Digest &differentDigest) {
             std::ifstream original{file, std::ios::binary};
@@ -807,6 +851,8 @@ namespace Horo::Application::PrefabAtomicTest {
         CHECK(references == (referenceGeneration ? 1 : 0));
         ExpectReplayComparison(data);
         ExpectReplayArtifact(output.Value(), data);
+        if (data.gameplay)
+            ExpectGameplayTimeline(output.Value(), data);
         if (hasNativeSensing) {
             REQUIRE(data.stimuli);
             CHECK(data.stimuli->available);

@@ -186,7 +186,14 @@ namespace Horo::Application::Internal {
                 case Navigation:
                     return digest("navigation", {"topology"});
                 case Gameplay:
-                    return digest("gameplay", {"revision"});
+                    if (const auto gameplay = frame.find("gameplay"); gameplay != frame.end()) {
+                        auto summary = DigestFields(*gameplay, {"revision"});
+                        const auto &records = gameplay->at("records");
+                        summary["callbacks"] = records.at("callbacks");
+                        summary["sceneCommandsQueued"] = records.at("sceneCommandsQueued");
+                        return summary;
+                    }
+                    return nullptr;
                 case Physics:
                     return digest("physics", {"publicationRevision"});
                 case AchievedCharacterMotion:
