@@ -129,9 +129,20 @@ namespace Horo::Editor {
         const auto property = QueryPropertyId::Create(31).Value();
         const auto test = QueryTestId::Create(32).Value();
         const auto stage = QueryStageId::Create(33).Value();
+        const auto replacementTest = QueryTestId::Create(34).Value();
         const QueryDescriptorOrigin origin{QueryDescriptorSourceKind::Native, QueryProviderId::Create(35).Value(), 1};
-        const std::array descriptors{
-            QueryTestDescriptor{test, origin, BuiltinQueryPointItemType(), {1, 1}, {}, {{property, QueryPropertyKind::Boolean, true}}}};
+        const std::array descriptors{QueryTestDescriptor{test,
+                                                         origin,
+                                                         BuiltinQueryPointItemType(),
+                                                         {1, 1},
+                                                         {},
+                                                         {{property, QueryPropertyKind::Boolean, true}}},
+                                     QueryTestDescriptor{replacementTest,
+                                                         origin,
+                                                         BuiltinQueryPointItemType(),
+                                                         {1, 1},
+                                                         {},
+                                                         {{property, QueryPropertyKind::Boolean, true}}}};
         const auto schema = CaptureBuiltinQuerySchema({}, descriptors);
         REQUIRE(schema.HasValue());
         const std::array stages{QueryAssetStage{.id = stage,
@@ -176,9 +187,52 @@ namespace Horo::Editor {
         REQUIRE(change->properties);
         CHECK(*change->properties == std::vector<QueryPropertyValue>{{property, true}});
 
-        ++frame.fence.revision;
-        fixture.Press("workspace.environment_query.gameplay_apply", &frame.fence);
-        REQUIRE_FALSE(fixture.Draw(frame).edit);
+        auto fence = frame.fence;
+        const auto checkPublication = [&](const EnvironmentQueryAsset &published, const DocumentInstanceId instance,
+                                          const std::optional<bool> expected) {
+            const auto previous = fence;
+            fence = {instance, fence.revision + 1};
+            const EnvironmentQueryAuthoringFrame current{.fence = fence,
+                                                         .query = published,
+                                                         .point = &settings,
+                                                         .schema = &schema.Value(),
+                                                         .recovery = fixture.recovery};
+            fixture.Press("workspace.environment_query.gameplay_apply", &previous);
+            CHECK_FALSE(fixture.Draw(current).edit);
+            fixture.Press("workspace.environment_query.gameplay_apply", &fence);
+            const auto fresh = fixture.Draw(current);
+            if (!expected) {
+                CHECK_FALSE(fresh.edit);
+                return;
+            }
+            REQUIRE(fresh.edit);
+            CHECK(fresh.edit->fence == fence);
+            const auto *selected = std::get_if<EnvironmentQueryGameplayStageEdit>(&fresh.edit->stageChange);
+            REQUIRE(selected);
+            CHECK(selected->stage == stage);
+            CHECK(selected->test == test);
+            REQUIRE(selected->properties);
+            CHECK(*selected->properties == std::vector<QueryPropertyValue>{{property, *expected}});
+        };
+
+        auto appliedStages = stages;
+        appliedStages.front().properties.front().value = true;
+        const auto applied = MakeQuery(appliedStages);
+        checkPublication(applied, frame.fence.instance, true);
+        checkPublication(query, frame.fence.instance, false);
+        checkPublication(applied, frame.fence.instance, true);
+
+        SECTION("a removed stage no longer has editable properties") {
+            checkPublication(MakeQuery(), frame.fence.instance, std::nullopt);
+        }
+        SECTION("the same stage ID for a different test does not inherit selection") {
+            auto replacement = appliedStages;
+            replacement.front().test = replacementTest;
+            checkPublication(MakeQuery(replacement), frame.fence.instance, std::nullopt);
+        }
+        SECTION("another document does not inherit the previous selection") {
+            checkPublication(applied, DocumentInstanceId::Create(23).Value(), std::nullopt);
+        }
     }
 
     TEST_CASE("EQS recovery actions preserve the displayed record and retain conflict admission", "[unit][editor][ai][eqs]") {

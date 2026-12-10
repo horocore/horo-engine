@@ -1,6 +1,7 @@
 #include "EnvironmentQueryAuthoringView.h"
 
 #include "Horo/AI/BuiltinQuerySchema.h"
+#include "Horo/AI/EnvironmentQueryGameplayRegistry.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
@@ -15,6 +16,28 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Borrows the authored stage and descriptor for one draw after a revision change. */
+        struct RetainedGameplayStage final {
+            const AI::QueryAssetStage &stage;
+            const AI::QueryTestDescriptor &descriptor;
+        };
+
+        /** @brief Retains selection only when the exact native test stage is still admitted in the same document. */
+        std::optional<RetainedGameplayStage> FindRetainedGameplayStage(const EnvironmentQueryAuthoringFrame &frame,
+                                                                       DocumentInstanceId previousDocument, AI::QueryStageId selectedStage,
+                                                                       AI::QueryTestId selectedTest) {
+            if (frame.fence.instance != previousDocument || !selectedStage.IsValid() || !frame.schema)
+                return std::nullopt;
+            const auto stages = frame.query.Stages();
+            const auto stage = std::ranges::find(stages, selectedStage, &AI::QueryAssetStage::id);
+            if (stage == stages.end() || stage->kind != AI::QueryStageKind::Test || stage->test != selectedTest)
+                return std::nullopt;
+            const auto *descriptor = frame.schema->Find(stage->test);
+            if (!descriptor || !AI::IsGameplayPointTest(*descriptor) || !stage->descriptorVersion.Contains(descriptor->origin.version))
+                return std::nullopt;
+            return RetainedGameplayStage{*stage, *descriptor};
+        }
+
         /** @brief Correlates the emitted action to the form's exact document and recovery evidence. */
         EnvironmentQueryEditRequest MakeEditRequest(const EnvironmentQueryAuthoringFrame &frame, EnvironmentQueryEditAction action) {
             return {.fence = frame.fence, .action = action, .recovery = frame.recovery};
@@ -369,6 +392,7 @@ namespace Horo::Editor {
         const auto *surface = std::get_if<AI::QueryNavigationSurfaceSettings>(&current.alternateGenerator);
         const auto fence = frame.fence;
         if (fields.fence != fence) {
+            const auto selected = FindRetainedGameplayStage(frame, fields.fence.instance, fields.gameplayStage, fields.gameplayTest);
             fields = {.fence = fence,
                       .step = current.lattice.stepMillimeters,
                       .outer = current.lattice.outerSteps,
@@ -386,6 +410,8 @@ namespace Horo::Editor {
                       .pathCostWeight = current.navigation ? current.navigation->scoreWeight : 1,
                       .providerRoom = frame.query.Stages().size() < AI::EnvironmentQuerySchemaLimits::Stages,
                       .widgetId = std::format("##EqsSettings/{}/{}", fence.instance.Value(), fence.revision)};
+            if (selected)
+                SelectGameplayQueryTest(fields, selected->descriptor, &selected->stage);
             if (const auto *points = std::get_if<std::vector<Math::WorldCoordinate64>>(&current.alternateGenerator)) {
                 fields.authoredPoints = *points;
                 fields.newDistanceRadius = 1000;
