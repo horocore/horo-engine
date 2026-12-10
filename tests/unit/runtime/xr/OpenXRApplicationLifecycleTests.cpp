@@ -5,6 +5,7 @@
 #include "Horo/Runtime/Save/SaveCaptureSnapshot.h"
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Security/SecureMemory.h"
+#include "Horo/Security/SecurityErrors.h"
 #include "Horo/WorldStreaming/WorldPartitionRegistry.h"
 #include "Horo/WorldStreaming/WorldStreamingRuntimeComposition.h"
 #include "Horo/XR/XRAnchorPersistence.h"
@@ -235,6 +236,7 @@ namespace Horo::Tests::OpenXRApplication {
             std::unique_ptr<Editor::EditorViewportRendererVulkan> viewport;
             std::unique_ptr<Host::OpenXRPlayHost> play;
             bool admission{true};
+            const ErrorCodeDescriptor *admissionFailure{&XR::XRErrors::RuntimeRejected};
             std::function<void()> onCheckAdmission;
 
             enum class ProjectionFixture {
@@ -340,7 +342,7 @@ namespace Horo::Tests::OpenXRApplication {
                                                                                                               [this] {
                     if (onCheckAdmission)
                         onCheckAdmission();
-                    return admission ? Result<void>::Success() : Result<void>::Failure(MakeError(XR::XRErrors::RuntimeRejected));
+                    return admission ? Result<void>::Success() : Result<void>::Failure(MakeError(*admissionFailure));
                 }, handGestures},
                                                                            settings, product.Candidate(), *product.policy);
                 if (render) {
@@ -1022,6 +1024,27 @@ namespace Horo::Tests::OpenXRApplication {
             fixture.play->PumpSetupTest();
             CHECK(admissionChecks == 1);
             fixture.onCheckAdmission = {};
+        }
+        SECTION("expiring installed-host authorization presents the retained qualification as stale") {
+            fixture.admission = false;
+            fixture.admissionFailure = &SecurityErrors::CredentialExpired;
+            const auto expired = fixture.play->ReadDeviceQualificationPreflight();
+            REQUIRE(expired.HasError());
+            CHECK(expired.ErrorValue().domain.Value() == SecurityErrors::CredentialExpired.domain.Value());
+            CHECK(expired.ErrorValue().code.Value() == SecurityErrors::CredentialExpired.code.Value());
+            const auto created = std::ranges::count(fixture.script.native.calls, "session");
+            fixture.play->RequestSetupRefresh();
+            CHECK(fixture.play->ReadSetup().test == Queued);
+            CHECK_FALSE(fixture.play->ReadSetup().display);
+            fixture.play->PumpSetupTest();
+
+            const auto report = fixture.play->ReadSetup();
+            CHECK(report.test == Failed);
+            CHECK(report.issue == Editor::EditorXrSetupIssue::Stale);
+            CHECK_FALSE(report.display);
+            CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
+            CHECK(std::ranges::count(fixture.script.native.calls, "session") == created);
+            CHECK(fixture.script.native.liveSessions == 0);
         }
         SECTION("current evidence returns after refresh without starting a session") {
             const auto created = std::ranges::count(fixture.script.native.calls, "session");

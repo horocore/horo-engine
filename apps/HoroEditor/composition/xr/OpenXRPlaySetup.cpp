@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Render/RenderFrontend.h"
+#include "Horo/Security/SecurityErrors.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRPlayHost.h"
 
@@ -87,7 +88,7 @@ namespace Horo::Application::Internal {
                                                             : XR::XRTrackedDeviceRole::RightController;
         }
 
-        /** @brief Projects stable XR error identities without exposing native diagnostic text to a presentation caller. */
+        /** @brief Projects stable setup error identities without exposing native diagnostic text to a presentation caller. */
         Editor::EditorXrSetupIssue SetupIssue(const Error &error) noexcept {
             using enum Editor::EditorXrSetupIssue;
             using namespace XR;
@@ -96,8 +97,10 @@ namespace Horo::Application::Internal {
                 return Cleanup;
             if (code == XRErrors::PermissionDenied.code.Value())
                 return Permission;
+            const auto &expired = SecurityErrors::CredentialExpired;
             if (code == XRErrors::IdentityStale.code.Value() || code == XRErrors::CapabilityStale.code.Value() ||
-                code == XRErrors::LoaderPreflightStale.code.Value())
+                code == XRErrors::LoaderPreflightStale.code.Value() ||
+                (error.domain.Value() == expired.domain.Value() && code == expired.code.Value()))
                 return Stale;
             if (code == XRErrors::OperationIncompatible.code.Value())
                 return Renderer;
