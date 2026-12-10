@@ -6,7 +6,11 @@
 #include "DecisionGraphCompilerTestSupport.h"
 #include "HeadlessCookedDecisionAdmission.h"
 #include "HeadlessSceneLoadBoundary.h"
+#include "Horo/AI/AIErrors.h"
+#include "Horo/AI/AIScenePerceptionSource.h"
+#include "Horo/AI/AITaskScheduler.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/AI/PerceptionSenseProvider.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
@@ -26,6 +30,7 @@
 #include "navigation/NavigationContentPolicyFixture.h"
 
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
@@ -522,6 +527,20 @@ namespace Horo::WorldCook {
 
     TEST_CASE("Mounted World streams a verified cell through the real structural cutoff and detaches only its occurrence",
               "[world_cook][native][mounted_world][live_cell][perception]") {
+        /** @brief Observes only the exact sources admitted by the mounted Scene's spatial publication. */
+        class SpatialObserver final : public AI::IPerceptionSenseProvider {
+        public:
+            Result<std::size_t> Evaluate(const AI::PerceptionSenseInput &input, const std::span<AI::PerceptionSenseSample> output,
+                                         AI::AiWorkBudget &budget) override {
+                for (std::size_t index = 0; index < input.candidates.size(); ++index) {
+                    if (!budget.Consume())
+                        return Result<std::size_t>::Failure(MakeError(AI::AIErrors::SchedulerBudgetExhausted));
+                    output[index] = {static_cast<std::uint32_t>(index), true};
+                }
+                return Result<std::size_t>::Success(input.candidates.size());
+            }
+        };
+
         enum class InitialDemand {
             Attach,
             CancelAndRetry,
@@ -572,42 +591,57 @@ namespace Horo::WorldCook {
         using AI::TestSupport::MakeIdentity;
         const AI::PerceptionDescriptorOrigin origin{AI::PerceptionDescriptorSourceKind::Native, MakeIdentity<AI::PerceptionProviderId>(91),
                                                     1};
-        const auto sense = AI::SenseTypeIds::Sight;
+        const auto sense = MakeIdentity<AI::SenseTypeId>(91);
         const auto stimulus = MakeIdentity<AI::StimulusTypeId>(92);
         const auto listener = MakeIdentity<AI::PerceptionListenerTypeId>(93);
-        const std::array senses{AI::SenseTypeDescriptor{sense, origin, "Sight"}};
+        const auto capabilities = AI::PerceptionCapabilitySet::Of(AI::PerceptionCapability::SpatialCandidateQuery);
+        const std::array senses{AI::SenseTypeDescriptor{sense, origin, "Spatial observation", capabilities}};
         const std::array stimuli{AI::StimulusTypeDescriptor{stimulus, origin, "Observation"}};
         const std::array listeners{AI::PerceptionListenerDescriptor{.identity = listener,
                                                                     .origin = origin,
-                                                                    .displayName = "Sight",
+                                                                    .displayName = "Spatial observer",
                                                                     .sense = sense,
                                                                     .stimuli = {{stimulus}},
                                                                     .stimulusCount = 1}};
-        auto descriptors = AI::PerceptionDescriptorRegistry::Capture({senses, stimuli, listeners}, {});
+        auto descriptors = AI::PerceptionDescriptorRegistry::Capture({senses, stimuli, listeners}, capabilities);
         REQUIRE(descriptors.HasValue());
+        auto resident = AI::TestSupport::MakeFixture(815, 814, 101, 0);
+        resident.agent.controller->requiredCapabilities = required;
         const auto perception = std::make_shared<const ProjectScenePerceptionPolicy>(
             ProjectScenePerceptionPolicy{.definition = {99},
                                          .revision = {1},
                                          .controllers = {{.controller = controller.descriptor.controller,
                                                           .listeners = {listener},
-                                                          .sources = {sense}}}});
+                                                          .sources = {sense}},
+                                                         {.controller = resident.descriptor.controller, .listeners = {listener}}}});
         auto catalog =
             BindProjectPerceptionEndpoints(*perception,
                                            std::make_shared<const AI::PerceptionDescriptorRegistry>(std::move(descriptors).Value()),
-                                           std::array{controller.descriptor});
+                                           std::array{controller.descriptor, resident.descriptor});
         REQUIRE(catalog.HasValue());
+        const AI::PerceptionSenseFactory factory{.create = [](void *) -> AI::IPerceptionSenseProvider * {
+            return new SpatialObserver;
+        }, .destroy = [](void *, AI::IPerceptionSenseProvider *provider) noexcept {
+            delete provider;
+        }};
+        const AI::PerceptionSenseRegistration registration{{senses.front(), stimuli.front(), sizeof(SpatialObserver), 2, 1}, factory};
+        const auto generation =
+            AI::PerceptionSenseGeneration::Capture(std::span{&registration, 1}, std::make_shared<std::atomic_bool>(true));
+        REQUIRE(generation.HasValue());
+        const AI::AiScenePerceptionExecution execution{.generation = generation.Value(),
+                                                       .capabilities = capabilities,
+                                                       .radiusMillimeters = 2000,
+                                                       .visibleLayers = 1,
+                                                       .workUnitsPerTick = 32};
         const auto positions = MakeProjectPerceptionPositionSources(perception);
         AI::PerceptionSpatialBroadphase spatial;
         auto createdAi = AI::AiSceneRuntime::Create();
         REQUIRE(createdAi.HasValue());
         auto ai = std::move(createdAi).Value();
         S::RuntimeSceneService scene{registry, loads, S::RuntimeSceneAssetLimits{}, S::SceneRuntimeId{101}};
-        REQUIRE(
-            scene
-                .AddActivationParticipant(
-                    std::make_unique<AI::AiSceneActivationParticipant>(ai, catalog.Value(),
-                                                                       AI::AiScenePerceptionActivationInput{spatial, {}, positions.scene}))
-                .HasValue());
+        const AI::AiScenePerceptionActivationInput perceptionInput{spatial, {}, positions.scene, execution};
+        REQUIRE(scene.AddActivationParticipant(std::make_unique<AI::AiSceneActivationParticipant>(ai, catalog.Value(), perceptionInput))
+                    .HasValue());
         REQUIRE(scene
                     .AddStructuralParticipant(
                         ai.MakeStructuralParticipant(catalog.Value(),
@@ -615,7 +649,7 @@ namespace Horo::WorldCook {
                                                                                      .positionsWithHierarchy = positions.group}))
                     .HasValue());
         S::SceneDefinitionBuilder startup{{99}, {1}};
-        startup.Add({.object = {42}});
+        startup.Add({.object = {42}, .components = {.aiAgent = resident.agent.agent, .aiController = resident.agent.controller}});
         auto definition = std::move(startup).Build();
         REQUIRE(definition.HasValue());
         const HeadlessSceneLoadBoundary boundary{{}, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
@@ -715,7 +749,7 @@ namespace Horo::WorldCook {
         REQUIRE(originalOwner.HasValue());
         const auto originalSpatial = spatial.Current();
         REQUIRE(originalSpatial);
-        CHECK(originalSpatial->ListenerCount() == 1);
+        CHECK(originalSpatial->ListenerCount() == 2);
         CHECK(originalSpatial->SourceCount() == 1);
         const auto originalPosition = originalSpatial->ListenerPosition(originalOwner.Value());
         REQUIRE(originalPosition.HasValue());
@@ -726,6 +760,16 @@ namespace Horo::WorldCook {
         CHECK(cellReadiness.Value().navigation == MountedWorldCellNavigationReadiness::NotDeclared);
         const auto originalScene = scene.ActiveScene();
         REQUIRE(originalScene);
+        const auto observer = originalScene->Find({42});
+        REQUIRE(observer);
+        const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+        REQUIRE(ai.PollPerceptionAtSensePoll(*originalScene, spatial, 1, quantum).HasValue());
+        const auto observed = ai.ReadPerceptionAtSafePoint(*originalScene, *observer);
+        REQUIRE(observed.HasValue());
+        REQUIRE(observed.Value().count == 1);
+        const auto originalSource = AI::ProjectPerceptionSource(originalOwner.Value());
+        CHECK(observed.Value().entries[0].key.source == originalSource);
+        CHECK(observed.Value().entries[0].firstSensedTick == 1);
         const auto originalFence = cellReadiness.Value().fence;
         CHECK(mount->IsLiveRegionPublished(*originalScene, request.occurrence, originalFence));
         CHECK_FALSE(mount->IsLiveRegionPublished(*originalScene, sibling.occurrence, originalFence));
@@ -772,12 +816,16 @@ namespace Horo::WorldCook {
         CHECK(originalLifetime.Value().IsCancellationRequested());
         CHECK_FALSE(originalPolicy->IsCurrent());
         REQUIRE(spatial.Current());
-        CHECK(spatial.Current()->ListenerCount() == 0);
+        CHECK(spatial.Current()->ListenerCount() == 1);
         CHECK(spatial.Current()->SourceCount() == 0);
         CHECK(spatial.Current()->ListenerPosition(originalOwner.Value()).HasError());
         CHECK(capability.ResolveAgent(authoredAgent).HasError());
         CHECK(capability.CompleteTask(original.Value(), originalTask.Value()).HasError());
         REQUIRE(scene.ActiveScene());
+        CHECK(scene.ActiveScene()->Find({42}) == observer);
+        const auto withdrawnMemory = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
+        REQUIRE(withdrawnMemory.HasValue());
+        CHECK(withdrawnMemory.Value().count == 0);
         CHECK(scene.ActiveScene()->Get(originalOwner.Value()).HasError());
         CHECK_FALSE(mount->IsLiveRegionPublished(*scene.ActiveScene(), request.occurrence, originalFence));
         frame();
@@ -811,12 +859,24 @@ namespace Horo::WorldCook {
         REQUIRE(replacementOwner.HasValue());
         CHECK(replacementOwner.Value() != originalOwner.Value());
         REQUIRE(spatial.Current());
-        CHECK(spatial.Current()->ListenerCount() == 1);
+        CHECK(spatial.Current()->ListenerCount() == 2);
         CHECK(spatial.Current()->SourceCount() == 1);
         CHECK(spatial.Current()->ListenerPosition(originalOwner.Value()).HasError());
         const auto replacementPosition = spatial.Current()->ListenerPosition(replacementOwner.Value());
         REQUIRE(replacementPosition.HasValue());
         CHECK(replacementPosition.Value() == originalPosition.Value());
+        CHECK(scene.ActiveScene()->Find({42}) == observer);
+        const auto beforeReacquisition = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
+        REQUIRE(beforeReacquisition.HasValue());
+        CHECK(beforeReacquisition.Value().count == 0);
+        REQUIRE(ai.PollPerceptionAtSensePoll(*scene.ActiveScene(), spatial, 2, quantum).HasValue());
+        const auto reacquired = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
+        REQUIRE(reacquired.HasValue());
+        REQUIRE(reacquired.Value().count == 1);
+        const auto &currentStimulus = reacquired.Value().entries[0];
+        CHECK(currentStimulus.key.source == AI::ProjectPerceptionSource(replacementOwner.Value()));
+        CHECK(currentStimulus.key.source != originalSource);
+        CHECK(currentStimulus.firstSensedTick == 2);
         CHECK_FALSE(ai.Find(replacement.Value()).Value().hasRunningTask);
         CHECK(capability.CompleteTask(replacement.Value(), originalTask.Value()).HasError());
         CHECK(capability.CompleteTask(original.Value(), originalTask.Value()).HasError());
