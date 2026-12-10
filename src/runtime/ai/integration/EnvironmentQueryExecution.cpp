@@ -345,7 +345,7 @@ namespace Horo::AI {
     }
 
     void QueryExecution::BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse) {
-        if (debug_ || inputs_.outputAuthorization || reuse.artifact == Sha256Digest{})
+        if ((debug_ && !reuse.allowCachedInspection) || inputs_.outputAuthorization || reuse.artifact == Sha256Digest{})
             return;
         static_assert(EnvironmentQuerySchemaLimits::MaximumResults <= 0xffffU);
         const auto candidates = settings_.maximumCandidates;
@@ -602,6 +602,8 @@ namespace Horo::AI {
         result_.status = QueryExecutionStatus::Completed;
         result_.publicationTick = lastSync_;
         published_ = true;
+        if (debug_)
+            debug_->reusedCachedResult = true;
         cache_.reset();
         return true;
     }
@@ -686,7 +688,7 @@ namespace Horo::AI {
         auto snapshot = *debug_;
         snapshot.observedTick = std::max(lastSync_, settings_.submittedTick);
         snapshot.generated = result_.generated;
-        snapshot.evaluated = scores_.size();
+        snapshot.evaluated = published_ ? result_.evaluated : scores_.size();
         snapshot.invalidCoordinates = result_.invalidCoordinates;
         snapshot.stale = stale_ || !inputs_.contexts->MatchesScene(scene) || !InputsAreCurrent() ||
                          (published_ && result_.status == QueryExecutionStatus::StaleInputs);

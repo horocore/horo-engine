@@ -4,6 +4,7 @@
 #include "EditorPlayXrHost.h"
 #include "EditorProjectSceneHost.h"
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -18,13 +19,13 @@
 #include "Horo/Runtime/Ui/UiVisualAccessibility.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
+#include "OwnedTestDirectory.h"
 #include "PrefabSceneCookHostFixture.h"
 #include "assets/AssetCookOutputFixture.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
-#include "OwnedTestDirectory.h"
 #if HORO_TEST_NAVIGATION_NATIVE
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "navigation/ProjectSceneNavigationFixture.h"
@@ -2057,6 +2058,10 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     bool allowInspection = true;
     bool enablePerception = false;
     bool nativeQuery = false;
+    bool deterministicPoints = false;
+    SECTION("Deterministic authored points publish their exact Play score breakdown") {
+        deterministicPoints = true;
+    }
     SECTION("The selected game module filters cooked tactical points") {
         nativeQuery = true;
     }
@@ -2091,13 +2096,15 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     const std::array points{Math::WorldCoordinate64::FromMillimeters(1500, 0, 500), Math::WorldCoordinate64::FromMillimeters(1500, 0, 1000),
                             Math::WorldCoordinate64::FromMillimeters(1500, 0, 1500),
                             Math::WorldCoordinate64::FromMillimeters(5000, 0, 1000)};
-    auto generator = nativeQuery ? CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1),
-                                                                   MakeIdentity<QueryResultSchemaId>(30), "Editor Play tactics", points, 1)
-                                 : CreateBuiltinLatticeQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1),
-                                                             MakeIdentity<QueryResultSchemaId>(30), "Editor Play path",
-                                                             {.stepMillimeters = 4'000, .outerSteps = 1, .innerSteps = 1}, 1);
+    auto generator =
+        nativeQuery || deterministicPoints
+            ? CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1),
+                                              MakeIdentity<QueryResultSchemaId>(30), "Editor Play tactics", points, 1)
+            : CreateBuiltinLatticeQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1), MakeIdentity<QueryResultSchemaId>(30),
+                                        "Editor Play path", {.stepMillimeters = 4'000, .outerSteps = 1, .innerSteps = 1}, 1);
     REQUIRE(generator.HasValue());
-    auto query = AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2));
+    auto query = deterministicPoints ? AddBuiltinPointDistanceTest(generator.Value(), MakeIdentity<QueryStageId>(2), {600, true})
+                                     : AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2));
     REQUIRE(query.HasValue());
 #if HORO_TEST_PHYSICS_NATIVE
     if (collision)
@@ -2130,6 +2137,36 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     auto queryTests = image.Value().owner->AcquireGameplayQueryTests();
     REQUIRE(queryTests.HasValue());
     REQUIRE(queryTests.Value().schema);
+    auto querySchema = queryTests.Value().schema;
+    std::optional<EnvironmentQueryAsset> unsupportedQuery;
+    if (deterministicPoints) {
+        const auto stages = query.Value().Stages();
+        const auto *generatorDescriptor = querySchema->Find(stages.front().generator);
+        const auto *distanceDescriptor = querySchema->Find(stages.back().test);
+        const auto *itemDescriptor = querySchema->Find(query.Value().ResultSchema().itemType);
+        REQUIRE(generatorDescriptor);
+        REQUIRE(distanceDescriptor);
+        REQUIRE(itemDescriptor);
+        auto customGenerator = *generatorDescriptor;
+        customGenerator.id = MakeIdentity<QueryGeneratorId>(950);
+        customGenerator.origin.provider = MakeIdentity<QueryProviderId>(951);
+        const std::array descriptors{*generatorDescriptor, customGenerator};
+        const auto contexts = BuiltinQueryContextDescriptors();
+        auto registry =
+            QuerySchemaRegistry::Capture({std::span{itemDescriptor, 1}, contexts, descriptors, std::span{distanceDescriptor, 1}});
+        REQUIRE(registry.HasValue());
+        querySchema = std::make_shared<const QuerySchemaRegistry>(std::move(registry).Value());
+        auto customStage = stages.front();
+        customStage.generator = customGenerator.id;
+        auto customSchema = query.Value().ResultSchema();
+        customSchema.id = MakeIdentity<QueryResultSchemaId>(952);
+        auto custom = EnvironmentQueryAsset::Capture({.id = MakeIdentity<QueryId>(953),
+                                                      .displayName = "Registered but unavailable generator",
+                                                      .result = customSchema,
+                                                      .stages = {std::move(customStage)}});
+        REQUIRE(custom.HasValue());
+        unsupportedQuery.emplace(std::move(custom).Value());
+    }
     auto task = Decisions::TreeNode(2, DecisionControlKind::Task);
     task.type = MakeIdentity<BehaviorTreeNodeTypeId>(102);
     task.requirements = {{.key = key,
@@ -2152,8 +2189,13 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     std::vector assets{add(121, DecisionAssetType(DecisionPlanKind::BehaviorTree), "assets/path.horo_bt", graphBytes.Value()),
                        add(122, BlackboardSchemaAssetType, "assets/path.horo_bb", schemaBytes.Value()),
                        add(123, EnvironmentQuerySourceAssetType, "assets/path.horo_eqs", queryBytes.Value())};
-    CookEditorPlayDecisionAssets(fixture, assets, providers.Value(), queryTests.Value().schema);
-    const auto committedQuery = Assets::DecodeCookedArtifact(assets.back().cookedEnvelope);
+    if (unsupportedQuery) {
+        const auto encoded = EnvironmentQuerySourceCodec::Encode(*unsupportedQuery);
+        REQUIRE(encoded.HasValue());
+        assets.push_back(add(124, EnvironmentQuerySourceAssetType, "assets/unavailable.horo_eqs", encoded.Value()));
+    }
+    CookEditorPlayDecisionAssets(fixture, assets, providers.Value(), querySchema);
+    const auto committedQuery = Assets::DecodeCookedArtifact(assets[2].cookedEnvelope);
     REQUIRE(committedQuery.HasValue());
     const auto cookedDigest = committedQuery.Value().payloadDigest;
     const auto root = fixture.project.project.dir.path;
@@ -2230,9 +2272,9 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     const auto insertion = metadata.find(render);
     REQUIRE(insertion != std::string::npos);
     const auto capture = allowInspection ? "true" : "false";
-    metadata.insert(insertion + render.size(),
-                    std::string{R"(,"ai":{"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"development":{"replayCapture":)"} + capture +
-                        "}}");
+    const auto schedule = deterministicPoints ? "deterministic" : "bestEffort";
+    metadata.insert(insertion + render.size(), std::string{R"(,"ai":{"schemaVersion":1,"scheduler":{"mode":")"} + schedule +
+                                                   R"("},"development":{"replayCapture":)" + capture + "}}");
     fixture.project.WriteText(".horo/project.json", metadata);
 
     constexpr auto fixedStep = Duration::FromNanoseconds(16'666'667);
@@ -2266,6 +2308,8 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     }, .perception = [&] {
         return Result<std::shared_ptr<const PerceptionSenseGeneration>>::Success(senses);
     }, .queryTests = [&] {
+        if (deterministicPoints)
+            return Result<Gameplay::GameplayQueryTests>::Success({querySchema, {}});
         if (!nativeQuery)
             return Result<Gameplay::GameplayQueryTests>::Success({});
         return image.Value().owner->AcquireGameplayQueryTests();
@@ -2285,6 +2329,13 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     REQUIRE(owner);
     const auto resolved = play.ResolveQueryInspectionSource(query.Value());
     CHECK(resolved == (allowInspection ? std::optional{cookedDigest} : std::nullopt));
+    if (unsupportedQuery) {
+        const auto unavailable = Assets::DecodeCookedArtifact(assets[3].cookedEnvelope);
+        REQUIRE(unavailable.HasValue());
+        CHECK_FALSE(play.ResolveQueryInspectionSource(*unsupportedQuery));
+        const Editor::EditorPlayQueryInspectionSelection denied{*owner, unsupportedQuery->Id(), unavailable.Value().payloadDigest};
+        CHECK_FALSE(play.InspectQuery(denied).admitted);
+    }
     if (nativeQuery) {
         QueryAssetSource edited{.id = query.Value().Id(),
                                 .displayName = query.Value().DisplayName(),
@@ -2332,7 +2383,7 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
         REQUIRE(snapshot);
         REQUIRE(snapshot->keys.size() == 1);
         winner = snapshot->keys.front().value;
-        if (frame < 2)
+        if (frame < 2 && !deterministicPoints)
             CHECK_FALSE(winner);
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
@@ -2352,6 +2403,8 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
         mixed ? Math::WorldCoordinate64::FromMillimeters(1000, 0, 5000) : Math::WorldCoordinate64::FromMillimeters(5000, 0, 1000);
     if (nativeQuery)
         expectedPoint = points.front();
+    if (deterministicPoints)
+        expectedPoint = points[1];
     CHECK(std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*winner)) == expectedPoint);
     if (allowInspection) {
         REQUIRE(terminal);

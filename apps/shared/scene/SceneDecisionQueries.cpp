@@ -1,6 +1,7 @@
 #include "SceneDecisionQueries.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/AI/EnvironmentQueryCache.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -114,6 +115,31 @@ namespace Horo::Application::Internal {
             return AI::UsesBuiltinPerceptionQuery(plan) || AI::UsesBuiltinPointVisibility(plan) || AI::UsesBuiltinPointNavigation(plan) ||
                    AI::UsesBuiltinNavigationSurface(plan);
         }
+
+        /** @brief Checks whether the compiled plan uses only the native detached point program and built-in contexts. */
+        bool IsBuiltinDetachedPointPlan(const AI::EnvironmentQueryPlan &plan, const AI::QuerySchemaRegistry &installed,
+                                        const AI::QuerySchemaRegistry &builtin) noexcept {
+            const auto stages = plan.Stages();
+            if (stages.empty())
+                return false;
+            const auto *item = builtin.Find(plan.ResultSchema().itemType);
+            const auto *generator = installed.Find(stages.front().generator);
+            const auto *expected = builtin.Find(stages.front().generator);
+            if (!item || item->kind != AI::QueryItemKind::Point || !generator || !expected || generator->origin != expected->origin ||
+                generator->outputItemType != expected->outputItemType || generator->outputItemVersion != expected->outputItemVersion)
+                return false;
+            return std::ranges::all_of(stages.subspan(1), [&](const AI::QueryPlanStage &stage) {
+                const auto *test = installed.Find(stage.test);
+                const auto *standard = builtin.Find(stage.test);
+                return test && standard && test->origin == standard->origin && test->inputItemType == standard->inputItemType &&
+                       test->inputItemVersion == standard->inputItemVersion;
+            }) && std::ranges::all_of(plan.RequiredContexts(), [&](const AI::QueryContextRequirement &requirement) {
+                const auto *context = installed.Find(requirement.id);
+                const auto *standard = builtin.Find(requirement.id);
+                return context && standard && context->origin == standard->origin;
+            });
+        }
+
     }  // namespace
 
     /** @copydoc SceneDecisionQueries::Create */
@@ -131,6 +157,12 @@ namespace Horo::Application::Internal {
             return Created::Failure(contexts.ErrorValue());
         try {
             auto owner = std::make_shared<SceneDecisionQueries>();
+            if (const auto builtin = AI::CaptureBuiltinQuerySchema(); builtin.HasValue()) {
+                for (const auto &[id, entry] : plans) {
+                    if (!HasLiveProvider(*entry.plan) && IsBuiltinDetachedPointPlan(*entry.plan, *registry, builtin.Value()))
+                        owner->inspectableDetachedPoints_.push_back(id);
+                }
+            }
             if (gameplayTests && std::ranges::any_of(plans, [&](const auto &entry) {
                 return gameplayTests->UsesTests(*entry.second.plan);
             }))
@@ -240,7 +272,8 @@ namespace Horo::Application::Internal {
             return AI::AdmitBuiltinNavigationSurfaceQuery(*plan.plan, *registry_, scope_->scene, owner.Value(), std::move(inputs), settings,
                                                           *this);
         if (!perception)
-            return AI::AdmitBuiltinPointQuery(*plan.plan, *registry_, scope_->scene, std::move(inputs), settings, {cache_, plan.digest});
+            return AI::AdmitBuiltinPointQuery(*plan.plan, *registry_, scope_->scene, std::move(inputs), settings,
+                                              {cache_, plan.digest, settings.debugCapture.maximumSamples != 0});
 
         auto observations = scope_->runtime.CaptureQueryPerceptionAtSafePoint(scope_->scene, operation.agent);
         if (observations.HasError())
@@ -404,7 +437,7 @@ namespace Horo::Application::Internal {
         const auto &compiled = *plan->second.plan;
         if (gameplayTests_ && gameplayTests_->UsesTests(compiled))
             return gameplayTests_->CanEvaluate() ? &plan->second : nullptr;
-        return HasLiveProvider(compiled) ? &plan->second : nullptr;
+        return HasLiveProvider(compiled) || std::ranges::binary_search(inspectableDetachedPoints_, query) ? &plan->second : nullptr;
     }
 
     std::optional<Sha256Digest> SceneDecisionQueries::ResolveInspectionSource(const AI::EnvironmentQueryAsset &source) const {

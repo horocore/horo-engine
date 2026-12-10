@@ -21,6 +21,7 @@ namespace Horo::AI {
     struct BuiltinPointQueryReuse final {
         std::shared_ptr<QueryResultCache> cache;
         Sha256Digest artifact;
+        bool allowCachedInspection{}; /**< Passive inspection can read a retained result summary and preserves the cache policy. */
     };
 
     /** @brief Exact owner and immutable query context passed to the host adapter. */
@@ -250,6 +251,7 @@ namespace Horo::AI {
         std::vector<QueryDebugStage> stages;           /**< Completed test rows in execution order for sampled candidates. */
         std::vector<QueryCandidateScore> winners;      /**< Ranking prefix up to the configured sample bound. */
         std::optional<QueryFailureDiagnostic> failure; /**< Representative terminal diagnostic, without provider data. */
+        bool reusedCachedResult{}; /**< Counts and winners came from an exact cache hit. Stage rows come from evaluated runs. */
     };
 
     /** @brief Scene-owner execution of one admitted tactical query with at most one retained provider result.

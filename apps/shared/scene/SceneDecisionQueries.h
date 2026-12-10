@@ -160,6 +160,7 @@ namespace Horo::Application::Internal {
         std::size_t replayCount_{};
         bool replayOverflow_{};
         std::optional<SceneQueryInspectionSelection> inspection_;
+        std::vector<AI::QueryId> inspectableDetachedPoints_; /**< Sorted query identities verified against the native point descriptors. */
         std::shared_ptr<const AI::QueryDebugSnapshot> pendingInspection_;
     };
 }  // namespace Horo::Application::Internal

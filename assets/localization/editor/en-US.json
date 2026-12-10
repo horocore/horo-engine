@@ -1345,6 +1345,7 @@
     "workspace.environment_query.gameplay_remove": {"text": "Remove gameplay test"},
     "workspace.environment_query.live_select": {"text": "Select a Play agent and open the saved query used by its decision."},
     "workspace.environment_query.live_waiting": {"text": "Waiting for the selected agent to run this query."},
+    "workspace.environment_query.live_reused_summary": {"text": "Reused a cached query result. Stage scores are shown for runs that evaluate candidates."},
     "workspace.environment_query.live_unavailable": {"text": "Live inspection requires an exact cooked query and the project’s replay capture permission."},
     "workspace.environment_query.live_actor": {"text": "Actor"},
     "workspace.environment_query.live_winner": {"text": "Winner"},

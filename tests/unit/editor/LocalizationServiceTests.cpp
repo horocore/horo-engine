@@ -1235,9 +1235,10 @@ TEST_CASE("Decision query authoring and preview copy resolve in both shipped loc
             CHECK_FALSE(service.Get("editor", full).empty());
             CHECK(service.Get("editor", full) != full);
         }
-        constexpr auto framePoint = "workspace.environment_query.preview_frame_candidate";
-        CHECK_FALSE(service.Get("editor", framePoint).empty());
-        CHECK(service.Get("editor", framePoint) != framePoint);
+        for (const auto key : {"workspace.environment_query.preview_frame_candidate", "workspace.environment_query.live_reused_summary"}) {
+            CHECK_FALSE(service.Get("editor", key).empty());
+            CHECK(service.Get("editor", key) != key);
+        }
     }
 }
 

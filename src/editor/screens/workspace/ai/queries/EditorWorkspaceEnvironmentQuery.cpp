@@ -352,13 +352,6 @@ namespace Horo::Editor {
             return document.query->Stages().size() > builtinStages;
         }
 
-        bool HasLiveQueryProvider(const EnvironmentQueryWorkspaceDocument &document) noexcept {
-            return document.perception || UsesGameplayPointTests(document) ||
-                   (document.settings &&
-                    (document.settings->visibility || document.settings->navigation ||
-                     std::holds_alternative<AI::QueryNavigationSurfaceSettings>(document.settings->alternateGenerator)));
-        }
-
         /** @brief Presents only committed evidence for the selected saved Play query. */
         void DrawLiveQueryPreview(const EditorWorkspaceViewModel &viewModel, const EnvironmentQueryWorkspaceDocument &document,
                                   const ILocalizationService &localization, const Theme::Fonts &fonts) {
@@ -392,6 +385,8 @@ namespace Horo::Editor {
                               text("workspace.environment_query.preview_shown"), snapshot.candidates.size(),
                               text("workspace.environment_query.preview_ranked"), snapshot.winnerCount),
                   Theme::Text());
+            if (snapshot.reusedCachedResult && !snapshot.stale)
+                label(text("workspace.environment_query.live_reused_summary"), Theme::Muted());
             for (const auto &winner : snapshot.winners) {
                 const auto score = static_cast<double>(winner.scoreKey) / AI::QueryScoringPlan::ScoreKeyScale;
                 label(std::format("{} #{} / {:.3f}", text("workspace.environment_query.live_winner"), winner.itemIndex, score),
@@ -1076,7 +1071,7 @@ namespace Horo::Editor {
             label(std::format("{} / {} ({})", stageType, stage.displayName, stage.id.Value()), Theme::Text());
         }
 
-        if ((liveSource || HasLiveQueryProvider(*opened)) &&
+        if ((liveSource || opened->settings || opened->perception) &&
             (viewModel.playState == EditorPlayState::Playing || viewModel.playState == EditorPlayState::Paused)) {
             DrawLiveQueryPreview(viewModel, *opened, m_context.localization, m_context.theme.fonts);
             return true;

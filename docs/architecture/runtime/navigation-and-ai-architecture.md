@@ -4195,6 +4195,12 @@ Local model-backed Utility decisions emit the same evidence for their selected
 action or authored fallback. The trace omits model feature values and the
 inspection request grants no canonical replay capture.
 Read-only inspection is available for cooked Decision Play sessions.
+The saved Environment Query document can inspect a selected agent's exact
+committed query, including deterministic lattice and authored-point plans.
+Candidate and stage rows come from bounded execution capture. When the
+configured query cache supplies an exact result, passive inspection retains
+that hit and shows the recorded counts and winner scores. Requests for a full
+trace may explicitly select evaluation instead of result reuse.
 `--play-ai-debug` grants the visible Game inspector control over its exact
 selected agent generation. Pause skips that agent's next decision slice
 without consuming the scheduler budget. Step permits a single ordinary slice,

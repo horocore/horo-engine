@@ -1345,6 +1345,7 @@
     "workspace.environment_query.gameplay_remove": {"text": "Gameplay testini kaldır"},
     "workspace.environment_query.live_select": {"text": "Bir Play ajanı seçin ve kararında kullanılan kayıtlı sorguyu açın."},
     "workspace.environment_query.live_waiting": {"text": "Seçili ajanın bu sorguyu çalıştırması bekleniyor."},
+    "workspace.environment_query.live_reused_summary": {"text": "Önbellekteki sorgu sonucu yeniden kullanıldı. Aşama puanları, adayların değerlendirildiği çalıştırmalarda gösterilir."},
     "workspace.environment_query.live_unavailable": {"text": "Canlı inceleme için pişirilmiş sorgunun eşleşmesi ve projede tekrar kaydı izninin açık olması gerekir."},
     "workspace.environment_query.live_actor": {"text": "Aktör"},
     "workspace.environment_query.live_winner": {"text": "Kazanan"},
