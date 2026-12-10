@@ -718,6 +718,7 @@ namespace Horo::Editor {
                 state.reviewLocations.push_back(change.begin);
         }
         state.reviewStatus = SourceReviewStatus::Ready;
+        ++reviewPresentationRevision_;
         return true;
     }
 
@@ -731,6 +732,7 @@ namespace Horo::Editor {
     void SourceEditorWidget::ShowReviewConflict() {
         ClearReview();
         storage_->reviewStatus = SourceReviewStatus::Conflicted;
+        ++reviewPresentationRevision_;
     }
 
     /** @copydoc SourceEditorWidget::ReviewStatus */

@@ -177,6 +177,9 @@ namespace Horo::Editor {
         const auto status = widget.ReviewStatus();
         if (status == SourceReviewStatus::None)
             return;
+        const auto revision = widget.ReviewPresentationRevision();
+        ImGui::PushID(static_cast<int>(revision >> 32U));
+        ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
         if (status == SourceReviewStatus::Ready) {
             const auto step = [&](const char *key, const bool forward) {
                 if (!Button(context, key) || !widget.NavigateReview(forward))
@@ -193,6 +196,8 @@ namespace Horo::Editor {
         }
         if (Button(context, "workspace.source_review.dismiss"))
             widget.ClearReview();
+        ImGui::PopID();
+        ImGui::PopID();
         ImGui::NewLine();
     }
 

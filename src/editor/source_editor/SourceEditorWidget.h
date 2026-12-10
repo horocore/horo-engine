@@ -147,11 +147,17 @@ namespace Horo::Editor {
         void ShowReviewConflict();
         /** @brief Reads the active review state against the current document publication. */
         [[nodiscard]] SourceReviewStatus ReviewStatus() const noexcept;
+
+        /** @brief Identifies the selected review presentation for controls that can receive queued input. */
+        [[nodiscard]] std::uint64_t ReviewPresentationRevision() const noexcept {
+            return reviewPresentationRevision_;
+        }
         /** @brief Selects and reveals the previous or next review location, wrapping around the file. */
         [[nodiscard]] bool NavigateReview(bool forward);
 
     private:
         struct Storage;
         std::unique_ptr<Storage> storage_;
+        std::uint64_t reviewPresentationRevision_{};
     };
 }  // namespace Horo::Editor

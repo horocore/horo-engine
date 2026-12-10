@@ -8,6 +8,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -188,6 +189,135 @@ TEST_CASE("Source review shows and navigates only changed bytes in the editing s
     CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
 }
 
+TEST_CASE("Queued inline review toolbar input does not act on a replacement proposal", "[editor][source][review]") {
+    const bool dismiss = GENERATE(false, true);
+    CAPTURE(dismiss);
+    WidgetFixture fixture;
+    constexpr std::string_view original = "first = 1;\nsecond = 2;\nthird = 3;\n";
+    const auto source = fixture.Open("code.cpp", original);
+    const auto instance = source.Identity().instance;
+    constexpr auto firstOffset = original.find('1');
+    constexpr auto secondOffset = original.find('2');
+    constexpr auto thirdOffset = original.find('3');
+    const auto first = std::make_shared<const SourceReviewOverlay>(Overlay(source, {{firstOffset, "1", "4"}}));
+    const auto replacement =
+        std::make_shared<const SourceReviewOverlay>(Overlay(source, {{secondOffset, "2", "5"}, {thirdOffset, "3", "6"}}));
+    REQUIRE(first->Proposal() != replacement->Proposal());
+    SourceEditorSession session;
+    auto *view = session.Acquire(instance);
+    REQUIRE(view);
+    REQUIRE(session.StageReview(first));
+    view->Publish(source);
+    REQUIRE(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+    CHECK(view->widget.Selection().caret == firstOffset);
+
+    EngineDataBus engineEvents;
+    EditorDataBus editorEvents;
+    LocalizationService locale{LocaleTag{"en-US"}};
+    REQUIRE(locale.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
+    REQUIRE(locale.Prepare(LocaleTag{"en-US"}));
+    REQUIRE(locale.ActivatePrepared());
+    const ThemeContext theme{Theme::Fonts{}};
+    const EditorSettingsSnapshot settings;
+    const EditorGuiContext context{engineEvents, editorEvents, locale, theme, settings};
+    SourceEditorTools tools;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    constexpr auto WindowName = "Review toolbar replacement";
+    ImGuiID goTo{};
+    ImGuiID currentReviewAction{};
+    const auto &actionLabel = locale.Get("editor", dismiss ? "workspace.source_review.dismiss" : "workspace.source_review.next");
+    bool focusWindow = true;
+    const auto frame = [&] {
+        fixture.gui.BeginFrame();
+        ImGui::SetNextWindowSize({580, 500});
+        if (std::exchange(focusWindow, false))
+            ImGui::SetNextWindowFocus();
+        ImGui::Begin(WindowName, nullptr, ImGuiWindowFlags_NoSavedSettings);
+        const auto identity = view->widget.Identity().value;
+        ImGui::PushID(static_cast<int>(identity >> 32U));
+        ImGui::PushID(static_cast<int>(identity & 0xffffffffU));
+        ImGui::PushID("workspace.source_edit.go_to");
+        goTo = ImGui::GetID("##icon-button");
+        ImGui::PopID();
+        const auto revision = view->widget.ReviewPresentationRevision();
+        ImGui::PushID(static_cast<int>(revision >> 32U));
+        ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
+        currentReviewAction = ImGui::GetID(actionLabel.c_str());
+        ImGui::PopID();
+        ImGui::PopID();
+        ImGui::PopID();
+        ImGui::PopID();
+        CHECK_FALSE(tools.Draw(view->widget, source, {}, {}, context));
+        const auto available = ImGui::GetContentRegionAvail();
+        CHECK_FALSE(view->widget.Draw({available.x, available.y, 1.0F, tools.TakeFocusRequest(), true}));
+        ImGui::End();
+        fixture.gui.EndFrame();
+    };
+    const auto press = [&](const ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        frame();
+        frame();
+    };
+    const auto focusReviewAction = [&] {
+        auto *window = ImGui::FindWindowByName(WindowName);
+        REQUIRE(window);
+        REQUIRE(goTo != 0);
+        ImGui::ClearActiveID();
+        ImGui::FocusWindow(window);
+        frame();
+        ImGui::SetNavCursorVisible(true);
+        auto *imgui = ImGui::GetCurrentContext();
+        for (int attempt = 0; attempt < 8 && imgui->NavId != goTo; ++attempt)
+            press(ImGuiKey_Tab);
+        REQUIRE(imgui->NavWindow == window);
+        REQUIRE(imgui->NavId == goTo);
+        REQUIRE(imgui->NavIdIsAlive);
+        const int steps = dismiss ? 3 : 2;
+        for (int step = 0; step < steps; ++step)
+            press(ImGuiKey_Tab);
+        REQUIRE(imgui->NavWindow == window);
+        REQUIRE(imgui->NavIdIsAlive);
+        REQUIRE(imgui->NavId != goTo);
+        return imgui->NavId;
+    };
+
+    frame();
+    const auto retiredAction = focusReviewAction();
+    REQUIRE(retiredAction == currentReviewAction);
+    view->Publish(source);
+    frame();
+    REQUIRE(ImGui::GetCurrentContext()->NavId == retiredAction);
+    REQUIRE(ImGui::GetCurrentContext()->NavIdIsAlive);
+
+    REQUIRE(session.StageReview(replacement));
+    view->Publish(source);
+    REQUIRE(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+    REQUIRE(view->widget.Selection().caret == secondOffset);
+    press(ImGuiKey_Enter);
+    REQUIRE(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+    REQUIRE(view->widget.Selection().caret == secondOffset);
+
+    REQUIRE(currentReviewAction != retiredAction);
+    auto *window = ImGui::FindWindowByName(WindowName);
+    REQUIRE(window);
+    ImGui::FocusWindow(window);
+    ImGui::ActivateItemByID(currentReviewAction);
+    frame();
+    if (dismiss) {
+        CHECK(view->widget.ReviewStatus() == SourceReviewStatus::None);
+        CHECK(view->widget.Selection().caret == secondOffset);
+    } else {
+        CHECK(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+        CHECK(view->widget.Selection().caret == thirdOffset);
+    }
+    const auto &documents = fixture.documents.Documents();
+    CHECK(documents.Snapshot(instance).Value().SharesStateWith(source));
+    CHECK(documents.History(instance).Value().undoEntries == 0);
+}
+
 TEST_CASE("Narrow source review keeps localized controls reachable by keyboard", "[editor][source][review]") {
     WidgetFixture fixture;
     const auto source = fixture.Open("code.cpp", "alpha\nbeta\n");
@@ -217,7 +347,12 @@ TEST_CASE("Narrow source review keeps localized controls reachable by keyboard",
         ImGui::Begin("Narrow review", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
         ImGui::PushID(0);
         ImGui::PushID(static_cast<int>(fixture.first.Identity().value));
+        const auto revision = fixture.first.ReviewPresentationRevision();
+        ImGui::PushID(static_cast<int>(revision >> 32U));
+        ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
         next = ImGui::GetID(locale.Get("editor", "workspace.source_review.next").c_str());
+        ImGui::PopID();
+        ImGui::PopID();
         ImGui::PopID();
         ImGui::PopID();
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
