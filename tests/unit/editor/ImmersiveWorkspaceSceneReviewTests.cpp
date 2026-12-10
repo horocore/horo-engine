@@ -1,16 +1,21 @@
+#include "../../support/AllocationProbe.h"
+#include "../../support/OwnedTestDirectory.h"
 #include "AgentTurnMcp.h"
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/RuntimeHost.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/SceneSource.h"
 #include "ImmersiveSpeechTestSupport.h"
 #include "McpAuthorizationTestSupport.h"
-#include "../../support/OwnedTestDirectory.h"
+#include "SimulatorPlayHost.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/gameplay/EditorPlaySceneHost.h"
+#include "editor/renderer/xr/EditorXrSceneSourcePort.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -21,11 +26,249 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 
 namespace Horo::Editor {
     namespace {
         using namespace Tests::ImmersiveSpeech;
+
+        /** @brief Step the real scheduler without wall-clock sleeps. */
+        struct SimulatorReplayClock final : Clock {
+            Duration time;
+
+            Duration MonotonicNow() const override {
+                return time;
+            }
+        };
+
+        /** @brief Supplies the isolated Play Scene service and its real simulator activation participant. */
+        class SimulatorReplayScene final : public EditorPlaySceneHost {
+        public:
+            explicit SimulatorReplayScene(Application::Internal::SimulatorPlayHost &simulator) : simulator_(simulator) {
+                REQUIRE(scenes_.AddActivationParticipant(simulator_.MakeSceneParticipant()).HasValue());
+            }
+
+            const IEditorPlayXrHost *SelectedXrHost() const noexcept override {
+                return &simulator_;
+            }
+
+            Runtime::RuntimeSceneService &Scenes() noexcept override {
+                return scenes_;
+            }
+
+            Result<void> FixedUpdate(Gameplay::FixedDeltaTime) override {
+                return Result<void>::Success();
+            }
+
+            void Shutdown() noexcept override {
+                scenes_.Shutdown();
+            }
+
+        private:
+            Application::Internal::SimulatorPlayHost &simulator_;
+            Runtime::RuntimeSceneService scenes_;
+        };
+
+        /** @brief Drives the actual input and workspace Scene cutoffs for the synthetic replay. */
+        class SimulatorReplayInput final : public Runtime::RuntimeLifecycleParticipant {
+        public:
+            SimulatorReplayInput(Application::Internal::SimulatorPlayHost &simulator, EditorWorkspaceController &workspace)
+                : simulator_(simulator), workspace_(workspace) {}
+
+            Result<void> Startup(const CancellationToken &) override {
+                return Result<void>::Success();
+            }
+
+            Result<void> OnPhase(const Runtime::RuntimePhase phase, const Runtime::FrameContext &context) override {
+                if (phase == Runtime::RuntimePhase::BeginFrame)
+                    raw_.BeginFrame(context.frameNumber);
+                else if (phase == Runtime::RuntimePhase::BuildInputSnapshot)
+                    return simulator_.BuildInputSnapshot(context, raw_.Commit());
+                else if (phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges)
+                    workspace_.UpdatePlaySceneCutoff(context);
+                return Result<void>::Success();
+            }
+
+            Result<void> OnFixedUpdate(const Runtime::FixedStepContext &) override {
+                return Result<void>::Success();
+            }
+
+            void Shutdown() noexcept override {}
+
+        private:
+            Application::Internal::SimulatorPlayHost &simulator_;
+            EditorWorkspaceController &workspace_;
+            Input::RawInputCollector raw_;
+        };
+
+        /** @brief Borrows the shipped movement map identity for an Aim-only synthetic scenario. */
+        XR::XRSimulatorBindingFingerprint ReplayBindingFingerprint() {
+            const auto path = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/xr-simulator/Scenarios/synthetic-movement.json";
+            std::ifstream input{path, std::ios::binary};
+            REQUIRE(input.good());
+            const std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+            const auto scenario = XR::ParseXRSimulatorScenario(std::as_bytes(std::span{bytes.data(), bytes.size()}));
+            REQUIRE(scenario.HasValue());
+            return scenario.Value().BindingFingerprint();
+        }
+
+        TEST_CASE("Serialized simulator Aim replays through the real workspace reference review",
+                  "[agent][immersive][replay][scene-review]") {
+            using Application::Internal::SimulatorPlayHost;
+            using HoroEditorWorkspaceControllerFilesystemTests::SceneCommand;
+            using enum XR::XRSessionEvent;
+            const Horo::Tests::OwnedTestDirectory directory{"immersive-simulator-workspace"};
+            const auto root = std::filesystem::canonical(directory.Path());
+            const auto scene = root / "Assets/Scenes/main.horo";
+            REQUIRE(std::filesystem::create_directories(scene.parent_path()));
+            REQUIRE(std::filesystem::create_directory(root / ".horo"));
+            const auto sample = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/xr-simulator/.horo/project.json";
+            REQUIRE(std::filesystem::copy_file(sample, root / ".horo/project.json"));
+            const std::array<SceneSource::SceneObjectSnapshot, 3> objects{{
+                {.id = {1}, .name = "Tracking root", .localTransform = {.translation = {5, 0, 0}}},
+                {.id = {2},
+                 .name = "Near box",
+                 .localTransform = {.translation = {5, 0, 0}},
+                 .primitiveMesh = Runtime::PrimitiveMeshDescriptor{}},
+                {.id = {3},
+                 .name = "Locked box",
+                 .localTransform = {.translation = {5, 0, -2}},
+                 .primitiveMesh = Runtime::PrimitiveMeshDescriptor{},
+                 .editorState = {.locked = true}},
+            }};
+            const auto saved = SceneSource::EncodeSceneSource({.objects = objects});
+            REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << saved));
+
+            SimulatorReplayClock clock;
+            Runtime::FrameSchedulerConfig scheduler;
+            auto runtime = Runtime::RuntimeHost::Create(clock, scheduler);
+            REQUIRE(runtime.HasValue());
+            Input::InputRouter router;
+            const auto inputContext =
+                router.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
+            REQUIRE(router
+                        .SetActionMap({Input::ActionDescriptor{Input::ActionId{"gameplay.move"}, Input::ActionValueType::Axis2D,
+                                                               Input::InputContextId{"editor.workspace"}}})
+                        .HasValue());
+            auto simulator = SimulatorPlayHost::Create({router, runtime.Value()->DispatchSource(), scheduler.fixedStep, {1}});
+            REQUIRE(simulator.HasValue());
+            Runtime::RuntimeSceneService authoredPreview;
+            EditorWorkspaceDependencies dependencies;
+            dependencies.gameplay.sceneFactory = [&](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
+                return Result<std::unique_ptr<EditorPlaySceneHost>>::Success(std::make_unique<SimulatorReplayScene>(*simulator.Value()));
+            };
+            const CancellationSource lifetime;
+            REQUIRE(authoredPreview.Startup(lifetime.Token()).HasValue());
+            EditorWorkspaceController workspace{root, authoredPreview, {}, dependencies};
+            REQUIRE_FALSE(workspace.InitializationError());
+            workspace.SelectXrPlayHost(simulator.Value().get());
+            const auto port = router.ActionCollection(inputContext);
+            REQUIRE(port.HasValue());
+            REQUIRE(simulator.Value()->AttachInput(port.Value(), workspace.XrSceneSource()).HasValue());
+            REQUIRE(workspace.BindPlayRuntimeDispatch(runtime.Value()->DispatchSource()).HasValue());
+            REQUIRE(runtime.Value()->AddParticipant(std::make_unique<SimulatorReplayInput>(*simulator.Value(), workspace)).HasValue());
+            REQUIRE(runtime.Value()->Startup().HasValue());
+            const auto frame = [&] {
+                clock.time += scheduler.fixedStep;
+                REQUIRE(runtime.Value()->RunFrame().HasValue());
+            };
+            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StartPlay));
+            UNSCOPED_INFO(workspace.ViewModel().playError);
+            for (std::size_t tick = 0; tick < 4 && workspace.ViewModel().playState == EditorPlayState::Starting; ++tick) {
+                frame();
+                workspace.UpdatePlayPresentation(0.0F);
+            }
+            INFO(workspace.ViewModel().playError);
+            REQUIRE(workspace.ViewModel().playState == EditorPlayState::Playing);
+            REQUIRE(simulator.Value()->SetPlayState(EditorPlayState::Playing).HasValue());
+            frame();
+            XRSimulatorModel model{simulator.Value()};
+            const auto initial = model.Snapshot();
+            REQUIRE(initial.available);
+            auto aim = initial.controls;
+            aim.actionCount = 0;
+            aim.sources[3] = aim.sources[2];
+            aim.sources[2] = {XR::XRTrackedDeviceRole::LeftController,
+                              XR::XRTrackedPoseKind::Aim,
+                              XR::XRTrackedDeviceState::Tracked,
+                              {.position = {0, 0, 3}}};
+            aim.sourceCount = 4;
+            const std::array
+                steps{aim, XR::XRSimulatorStep{.event = FocusLost, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
+                      XR::XRSimulatorStep{.event = BecameFocused, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
+                      aim};
+            const auto scenario = XR::XRSimulatorScenario::Create({.steps = steps, .bindings = ReplayBindingFingerprint()});
+            REQUIRE(scenario.HasValue());
+            const auto bytes = XR::EncodeXRSimulatorScenario(scenario.Value());
+            REQUIRE(bytes.HasValue());
+            REQUIRE(model.Import(initial.state.session.session, bytes.Value()).HasValue());
+            frame();  // Commits the outgoing Input owners before Replay replaces the imported runtime.
+            REQUIRE(model.Apply({model.Snapshot().state.session.session, XRSimulatorCommandKind::Replay, {}}).HasValue());
+            frame();
+            const auto source = simulator.Value()->ReadSimulatorAim();
+            REQUIRE(source);
+            CHECK(source->cutoff.session != initial.state.session.session);
+            std::array<Runtime::SceneObjectId, 2> hits;
+            const auto queried = simulator.Value()->QuerySimulatorAim(*source, hits);
+            REQUIRE(queried.HasValue());
+            REQUIRE(queried.Value() == hits.size());
+            CHECK(hits == std::array{Runtime::SceneObjectId{2}, Runtime::SceneObjectId{3}});
+            bool warmReadsStable = true;
+            Horo::Tests::AllocationProbe::Measurement allocations;
+            {
+                const Horo::Tests::AllocationProbe::ScopedMeasurement warm;
+                for (std::size_t sample = 0; sample < 32; ++sample) {
+                    const auto current = simulator.Value()->ReadSimulatorAim();
+                    const auto count = simulator.Value()->QuerySimulatorAim(*source, hits);
+                    warmReadsStable &= current == source && count.HasValue() && count.Value() == hits.size();
+                }
+                allocations = warm.Snapshot();
+            }
+            CHECK(warmReadsStable);
+            CHECK(allocations.requests == 0);
+
+            const auto selection = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
+            REQUIRE(selection);
+            const std::array identities{hits[0].value, hits[1].value};
+            const auto review = workspace.ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
+                                                                      .documentRevision = selection->documentRevision,
+                                                                      .worldGeneration = source->scene.value,
+                                                                      .objects = identities,
+                                                                      .source = AgentSceneReferenceSource::Pointing,
+                                                                      .structuralRevision = source->structuralRevision,
+                                                                      .lifetime = selection->lifetime});
+            REQUIRE(review);
+            REQUIRE(review->Candidates().size() == identities.size());
+            CHECK(review->RequiresClarification());
+            CHECK(review->Candidates()[0].state == AgentSceneReferenceState::Available);
+            CHECK(review->Candidates()[1].state == AgentSceneReferenceState::Locked);
+            CHECK(workspace.AgentSceneReferencesCurrent(*review));
+
+            frame();
+            CHECK_FALSE(simulator.Value()->ReadSimulatorAim());
+            CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
+            frame();
+            frame();
+            const auto focused = simulator.Value()->ReadSimulatorAim();
+            REQUIRE(focused);
+            CHECK(focused->SharesSource(*source));
+            CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
+            CHECK(hits == std::array{Runtime::SceneObjectId{2}, Runtime::SceneObjectId{3}});
+
+            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*review));
+            CHECK(selection->lifetime.IsCancellationRequested());
+            CHECK_FALSE(simulator.Value()->ReadSimulatorAim());
+            CHECK(workspace.ViewModel().documentRevision.value == selection->documentRevision);
+            CHECK_FALSE(workspace.ViewModel().isDirty);
+            CHECK_FALSE(workspace.ViewModel().canUndo);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
+            const auto disk = LoadProjectScene(root, scene);
+            REQUIRE(disk.HasValue());
+            CHECK(SceneSource::EncodeSceneSource({.objects = disk.Value().objects}) == saved);
+            runtime.Value()->Shutdown();
+        }
 
         TEST_CASE("Immersive replay stages and approves exactly one real Scene change", "[agent][immersive][replay][scene-review]") {
             enum class TrackingLoss {
