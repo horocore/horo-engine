@@ -1402,6 +1402,9 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "history_messages_older",
                                "history_messages_newer",
                                "history_messages_range",
+                               "history_search_query",
+                               "history_search",
+                               "history_search_not_found",
                                "history_title",
                                "history_unavailable"}) {
             INFO(locale);

@@ -426,6 +426,126 @@ namespace {
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
     }
 
+    TEST_CASE("Saved history search opens an older matching message within its current project", "[editor][agent][gui][history]") {
+        using namespace Agent;
+        const std::string locale = GENERATE("en-US", "tr-TR");
+        CAPTURE(locale);
+        Horo::Tests::OwnedTestDirectory firstProject{"history-search-first"};
+        Horo::Tests::OwnedTestDirectory secondProject{"history-search-second"};
+        const auto firstRoot = std::filesystem::canonical(firstProject.Path());
+        const auto secondRoot = std::filesystem::canonical(secondProject.Path());
+        NativeDurableFileSystem files;
+        AgentConversationId searchedConversation;
+        {
+            auto store = AgentConversationStore::Open(files, firstRoot, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            const auto searched = store.RecordCompleted({.title = "First owner title", .userText = "First older prompt", .now = 1},
+                                                        {"Earlier answer contains eski öğe 41.", {}});
+            REQUIRE(searched.HasValue());
+            searchedConversation = searched.Value().conversation;
+            for (std::size_t turn = 2; turn <= 5; ++turn) {
+                REQUIRE(store
+                            .RecordCompleted({.conversation = searchedConversation, .userText = "Other prompt", .now = turn},
+                                             {"Recent answer without the queried words.", {}})
+                            .HasValue());
+            }
+            REQUIRE(store
+                        .RecordCompleted({.title = "Most recent conversation", .userText = "Default conversation prompt", .now = 6},
+                                         {"Default conversation answer", {}})
+                        .HasValue());
+        }
+        {
+            auto store = AgentConversationStore::Open(files, secondRoot, "replacement-history", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            const auto replacement =
+                store.RecordCompleted({.title = "Replacement title", .userText = "Replacement conversation prompt", .now = 1},
+                                      {"Replacement conversation answer", {}});
+            REQUIRE(replacement.HasValue());
+            REQUIRE(replacement.Value().conversation == searchedConversation);
+        }
+
+        LocalAgentFixture fixture{locale, [&](PanelContext &context) {
+            context.projectFileRoot = &firstRoot;
+        }, {}, {}, true, {}, {}, 1};
+        const auto label = [&](const std::string_view key) -> const std::string & {
+            return fixture.gui.localization.Get("editor", std::string{"workspace.local_agent."} + std::string{key});
+        };
+        const auto activateHistory = [&](const std::string_view key) {
+            const auto action = label(key) + "##" + std::string{key};
+            fixture.Activate(action.c_str());
+        };
+        const auto openSaved = [&] {
+            REQUIRE(Await([&] {
+                return fixture.DrawnText().find(label("history_manage")) != std::string::npos;
+            }));
+            activateHistory("history_manage");
+            return fixture.DrawnText();
+        };
+        const auto search = [&](const char *query, const bool submitWithEnter = false) {
+            fixture.Activate("##LocalHistorySearch", true);
+            REQUIRE(ImGui::GetActiveID() == fixture.ChatWindow()->GetID("##LocalHistorySearch"));
+            auto &io = ImGui::GetIO();
+            const auto selectAll = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            io.AddKeyEvent(selectAll, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            fixture.Draw(420);
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(selectAll, false);
+            fixture.Draw(420);
+            io.AddInputCharactersUTF8(query);
+            fixture.Draw(420);
+            if (submitWithEnter) {
+                io.AddKeyEvent(ImGuiKey_Enter, true);
+                fixture.Draw(420);
+                io.AddKeyEvent(ImGuiKey_Enter, false);
+            } else {
+                activateHistory("history_search");
+            }
+            return fixture.DrawnText();
+        };
+
+        const auto newest = openSaved();
+        CHECK(newest.find("Default conversation answer") != std::string::npos);
+        CHECK(newest.find("Earlier answer contains") == std::string::npos);
+        REQUIRE_FALSE(FindLoggedButton(newest, label("history_search")).empty());
+
+        const auto found = search("eski öğe 41", true);
+        CHECK(found.find("First older prompt") != std::string::npos);
+        CHECK(found.find("Earlier answer contains eski öğe 41.") != std::string::npos);
+        const auto olderRange = locale == "tr-TR" ? "10 mesajdan 1–2 arası" : "Messages 1–2 of 10";
+        CHECK(found.find(olderRange) != std::string::npos);
+        CHECK(found.find("Default conversation answer") == std::string::npos);
+        CHECK(found.find("Recent answer without the queried words.") == std::string::npos);
+
+        const auto titleMatch = search("Most recent conversation");
+        CHECK(titleMatch.find("Default conversation answer") != std::string::npos);
+        CHECK(titleMatch.find("Earlier answer contains") == std::string::npos);
+        const auto missing = search("absent history phrase");
+        CHECK(missing.find(label("history_search_not_found")) != std::string::npos);
+        CHECK(missing.find("Default conversation answer") != std::string::npos);
+        const auto foundAgain = search("eski öğe 41");
+        CHECK(foundAgain.find("Earlier answer contains eski öğe 41.") != std::string::npos);
+        CHECK(foundAgain.find(label("history_search_not_found")) == std::string::npos);
+
+        fixture.panels.DetachAll();
+        PanelContext replacement{.dataBus = fixture.gui.editorEvents,
+                                 .inputRouter = &fixture.gui.input,
+                                 .workspaceInputContext = &fixture.workspace,
+                                 .projectIdentity = "replacement-history",
+                                 .projectFileRoot = &secondRoot};
+        fixture.panels.AttachAll(replacement);
+        const auto replaced = openSaved();
+        CHECK(replaced.find("Replacement conversation answer") != std::string::npos);
+        CHECK(replaced.find("Earlier answer contains") == std::string::npos);
+        activateHistory("history_search");
+        CHECK(fixture.DrawnText().find(label("history_search_not_found")) == std::string::npos);
+        const auto otherProject = search("eski öğe 41");
+        CHECK(otherProject.find(label("history_search_not_found")) != std::string::npos);
+        CHECK(otherProject.find("Replacement conversation answer") != std::string::npos);
+        CHECK(otherProject.find("Earlier answer contains") == std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+    }
+
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {
         Horo::Tests::OwnedTestDirectory directory{"cloud-profile"};
         const auto path = directory.Path() / "connection.profile";

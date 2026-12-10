@@ -1686,8 +1686,9 @@ supports rename, archive, restore, and deletion after confirmation. An export
 reads the sanitized JSON projection. The user can copy that exact preview from
 the panel.
 
-History is searchable from the chat panel. Old conversations are
-auto-archived after 30 days (configurable).
+Search in the chat panel matches saved conversation titles and approved display
+text. A message match opens its page in the current project. Old conversations
+are auto-archived after 30 days (configurable).
 
 ### Context Injection
 

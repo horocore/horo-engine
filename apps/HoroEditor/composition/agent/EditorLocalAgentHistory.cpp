@@ -14,6 +14,8 @@ namespace Horo::Editor {
     using namespace Agent;
 
     namespace {
+        constexpr std::size_t MessagesPerPage = 8;
+
         /** @brief Only healthy and recoverable project images can accept writes or exports. */
         bool Available(const AgentHistorySessionView &view) {
             using enum AgentHistoryAvailability;
@@ -93,6 +95,8 @@ namespace Horo::Editor {
         selected_ = {};
         messagePageFromNewest_ = 0;
         title_.clear();
+        searchQuery_.clear();
+        searchNotFound_ = false;
         export_.reset();
         status_ = nullptr;
         managing_ = false;
@@ -113,6 +117,8 @@ namespace Horo::Editor {
         const auto accepted = *pending_;
         const auto action = accepted.action;
         pending_.reset();
+        if (!completed->error && action != Action::Export)
+            searchNotFound_ = false;
         if (action == Action::SaveDraft) {
             AdoptDraftReceipt(!completed->error, accepted.checkpointTime);
             return false;
@@ -400,6 +406,7 @@ namespace Horo::Editor {
             managing_ = !managing_;
         if (!managing_)
             return false;
+        const bool searchActive = DrawSearch(context, view.conversations);
         const auto selected = std::ranges::find(view.conversations, selected_, &AgentConversation::id);
         if (selected == view.conversations.end())
             Select(view.conversations.back());
@@ -416,13 +423,56 @@ namespace Horo::Editor {
         const auto &conversation = conversations[static_cast<std::size_t>(index)];
         const bool textActive = DrawActions(context, view, conversation);
         DrawMessagePage(locale, view.project, conversation);
+        return searchActive || textActive;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::DrawSearch */
+    bool EditorLocalAgentHistory::DrawSearch(const EditorGuiContext &context, std::span<const AgentConversation> conversations) {
+        const auto &locale = context.localization;
+        const auto &hint = LocalizedText(locale, "history_search_query");
+        ImGui::BeginDisabled(pending_.has_value());
+        const bool submitted = Ui::InputTextControl("##LocalHistorySearch", searchQuery_, AgentHistoryLimits::MaximumTitleBytes + 1U,
+                                                    context.theme.fonts, {.hint = hint.c_str(), .submitOnEnter = true});
+        const bool textActive = ImGui::IsItemActive();
+        if (ImGui::IsItemEdited())
+            searchNotFound_ = false;
+        ImGui::EndDisabled();
+        const bool enabled = !pending_ && !searchQuery_.empty();
+        if (Button(locale, "history_search", enabled) || (enabled && submitted))
+            searchNotFound_ = !SelectSearchMatch(conversations);
+        if (searchNotFound_)
+            DrawText(LocalizedText(locale, "history_search_not_found"));
         return textActive;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::SelectSearchMatch */
+    bool EditorLocalAgentHistory::SelectSearchMatch(std::span<const AgentConversation> conversations) {
+        const auto matches = [this](const std::string_view text) {
+            return text.find(searchQuery_) != std::string_view::npos;
+        };
+        for (auto current = conversations.rbegin(); current != conversations.rend(); ++current) {
+            const auto &conversation = *current;
+            if (matches(conversation.title)) {
+                Select(conversation);
+                return true;
+            }
+            const auto begin = conversation.messages.rbegin();
+            const auto end = conversation.messages.rend();
+            const auto match = std::find_if(begin, end, [&](const AgentHistoryMessage &message) {
+                return matches(message.text);
+            });
+            if (match != end) {
+                Select(conversation);
+                messagePageFromNewest_ = static_cast<std::size_t>(std::distance(begin, match)) / MessagesPerPage;
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @copydoc EditorLocalAgentHistory::DrawMessagePage */
     void EditorLocalAgentHistory::DrawMessagePage(const ILocalizationService &locale, const AgentHistoryProjectRevision project,
                                                   const AgentConversation &conversation) {
-        constexpr std::size_t MessagesPerPage = 8;
         const auto messages = std::span{conversation.messages};
         const auto total = messages.size();
         const auto oldestPage = total == 0 ? 0 : (total - 1) / MessagesPerPage;
