@@ -564,7 +564,8 @@ namespace Horo::Editor {
         const auto endpoint = owner.BindSceneInspection("prefab-viewport-review", 1).lock();
         REQUIRE(endpoint);
         const auto objectCount = model.objects.size();
-        const auto geometryCount = owner.ViewportScene().instances.size();
+        const auto &authoredViewport = owner.ViewportScene();
+        const auto authoredGeometryCount = authoredViewport.instances.size();
         const auto canUndo = model.canUndo;
         const std::array creations{AgentSceneObjectCreation{"Scene marker", std::string{"primitive.mesh.sphere"}, {}}};
         const auto stage = [&] {
@@ -578,12 +579,14 @@ namespace Horo::Editor {
         const auto prefab = model.prefabDocuments.front().identity.instance;
         REQUIRE(model.ActiveDocument() == prefab);
         REQUIRE(model.prefabDocuments.front().stageActive);
+        const auto prefabGeometryCount = owner.ViewportScene().instances.size();
         const auto read = endpoint->readScene({.expected = scene});
         REQUIRE(read.HasValue());
         CHECK(read.Value().scene == scene);
         CHECK(stage().HasError());
         CHECK_FALSE(model.SceneReview());
-        CHECK(owner.ViewportScene().instances.size() == geometryCount);
+        CHECK(authoredViewport.instances.size() == authoredGeometryCount);
+        CHECK(owner.ViewportScene().instances.size() == prefabGeometryCount);
         CHECK(model.documentRevision == fence.revision);
         CHECK(model.objects.size() == objectCount);
         CHECK(model.canUndo == canUndo);
@@ -596,10 +599,10 @@ namespace Horo::Editor {
         REQUIRE(model.SceneReview());
         CHECK(model.SceneReview()->id == staged.Value());
         CHECK(model.SceneReview()->hasSpatialPreview);
-        CHECK(owner.ViewportScene().instances.size() == geometryCount + 1);
+        CHECK(authoredViewport.instances.size() == authoredGeometryCount + 1);
         CHECK(owner.CancelAgentSceneReview(staged.Value()));
         CHECK_FALSE(model.SceneReview());
-        CHECK(owner.ViewportScene().instances.size() == geometryCount);
+        CHECK(authoredViewport.instances.size() == authoredGeometryCount);
         CHECK(model.documentRevision == fence.revision);
         CHECK(model.objects.size() == objectCount);
         CHECK(model.canUndo == canUndo);
