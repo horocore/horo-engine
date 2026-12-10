@@ -63,7 +63,7 @@ namespace Horo::Agent {
         AgentHistoryProjectRevision project;
     };
 
-    /** @brief Serializes store lifetime changes and history writes on the existing editor I/O lane.
+    /** @brief Serializes project changes and history writes on the existing editor I/O lane.
      * @details The editor lane only requests changes and publishes immutable display snapshots. No project
      * selection, SQLite access, file reads, or history recovery is part of editor startup completion.
      * The JobSystem, filesystem, and any objects borrowed by the filter outlive this session. The filter
@@ -157,8 +157,9 @@ namespace Horo::Agent {
         /** @brief Consume the one exact write completion after Poll publishes it. Switching projects clears old completions. */
         [[nodiscard]] std::optional<AgentHistoryMutationCompletion> TakeMutation();
 
-        /** @brief Drain accepted work and release the store at the cold editor shutdown boundary.
-         * @pre Called outside scheduler callbacks, before the borrowed jobs and filesystem are destroyed.
+        /** @brief Drain the owned operation and release its quiescent store at the cold editor shutdown boundary.
+         * @details Releasing the store does not schedule another I/O operation.
+         * @pre Called on the editor owner lane outside scheduler callbacks, before the borrowed jobs and filesystem are destroyed.
          */
         void Shutdown() noexcept;
 

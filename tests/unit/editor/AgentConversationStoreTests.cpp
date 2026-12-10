@@ -491,6 +491,59 @@ namespace Horo::Agent {
         CHECK(session.View().phase == Phase::NoProject);
     }
 
+    TEST_CASE("Idle editor history shutdown releases its lease without waiting for unrelated I/O", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        Project project;
+        Seed(project, "Committed conversation");
+        const auto image = project.Image();
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2, .ioWorkerCount = 1}};
+        AgentHistorySession session{jobs, project.files, HistoryFilter};
+        session.SelectProject(AgentHistoryProject{project.root, "history-project"});
+        PollUntil(session, [&] {
+            return session.View().phase == Phase::Settled;
+        });
+        REQUIRE(session.View().availability == Availability::Ready);
+        REQUIRE(project.Open().Availability() == Availability::Unavailable);
+
+        PauseHistoryIo unrelatedIo{jobs};
+        constexpr auto backgroundQueue = static_cast<std::size_t>(JobPriority::Background);
+        REQUIRE(jobs.AdmissionSnapshot().queued[backgroundQueue] == 0);
+        enum class ReleaseReason {
+            OwnerClosed,
+            QueuedIo,
+            Deadline
+        };
+        auto releaseReason = ReleaseReason::Deadline;
+        std::promise<void> reopenedStore;
+        auto reopenedSignal = reopenedStore.get_future();
+        std::jthread release([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            while (std::chrono::steady_clock::now() < deadline) {
+                if (reopenedSignal.wait_for(std::chrono::milliseconds{1}) == std::future_status::ready) {
+                    releaseReason = ReleaseReason::OwnerClosed;
+                    break;
+                }
+                if (jobs.AdmissionSnapshot().queued[backgroundQueue] != 0) {
+                    releaseReason = ReleaseReason::QueuedIo;
+                    break;
+                }
+            }
+            unrelatedIo.Release();
+        });
+
+        session.Shutdown();
+        const auto reopened = project.Open();
+        reopenedStore.set_value();
+        release.join();
+        CHECK(releaseReason == ReleaseReason::OwnerClosed);
+        CHECK(session.View().phase == Phase::NoProject);
+        CHECK(session.View().conversations.empty());
+        REQUIRE(reopened.Availability() == Availability::Ready);
+        REQUIRE(reopened.Conversations().size() == 1);
+        CHECK(reopened.Conversations().front().title == "Committed conversation");
+        CHECK(project.Image() == image);
+    }
+
     TEST_CASE("Editor history commits visible turns and terminal responses through one bounded writer",
               "[unit][agent][conversation_history]") {
         using Phase = AgentHistorySessionPhase;

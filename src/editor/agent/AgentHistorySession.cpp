@@ -401,24 +401,24 @@ namespace Horo::Agent {
         owner.mutation.reset();
         owner.desired.reset();
         owner.settled.reset();
+        bool quiescent = !owner.flight;
         if (owner.flight) {
-            static_cast<void>(owner.flight->job.RequestCancel());
-            static_cast<void>(owner.flight->job.Wait());
+            const auto &job = owner.flight->job;
+            try {
+                static_cast<void>(job.RequestCancel());
+                quiescent = job.Wait().HasValue();
+                if (!quiescent) {
+                    // A cancelled or failed job is terminal too. A failed wait may still leave the job running.
+                    const auto snapshot = job.Snapshot();
+                    quiescent = snapshot && snapshot->terminalResult.has_value();
+                }
+            } catch (...) {
+                // If quiescence cannot be confirmed, the outstanding job retains its worker and store.
+            }
             owner.flight.reset();
         }
-        if (owner.worker->store) {
-            try {
-                auto close = owner.jobs.SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Io},
-                                                     [worker = owner.worker](const CancellationToken &) {
-                    worker->store.reset();
-                    return Result<void>::Success();
-                });
-                if (close.HasValue())
-                    static_cast<void>(close.Value().Wait());
-            } catch (const std::bad_alloc &) {
-                // The quiescent store can release its native lock on this cold boundary if the worker cannot be reached.
-            }
-        }
+        if (quiescent)
+            owner.worker->store.reset();
         owner.worker.reset();
     }
 }  // namespace Horo::Agent
