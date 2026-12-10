@@ -74,17 +74,20 @@ namespace Horo::Application::Internal {
      * @param prefabLimits Exact project limits also used by the runtime template provider.
      * @param cancellation Exact startup/Scene owner ancestry sampled before and between decodes.
      * @param queryPlans Optional output for the immutable plans from the exact same generation, assigned only on success.
+     * @param additionalDeclarations Optional verifier for controller declarations in the selected mounted startup cell.
      * @return Owned descriptors for both initial and structural owners, or original typed admission failure.
      */
     [[nodiscard]] inline Result<std::vector<AI::AiControllerDescriptor>> AdmitHeadlessCookedControllers(
         std::span<const AI::AiControllerDescriptor> catalog, const Runtime::RuntimeSceneDefinition &scene,
         const HeadlessCookedDecisionInput &input, const Prefab::PrefabLimitProfile &prefabLimits, const CancellationToken &cancellation,
-        HeadlessQueryPlanCatalog *queryPlans = nullptr, CookedSceneLocalPolicyCatalog *localPolicies = nullptr) {
+        HeadlessQueryPlanCatalog *queryPlans = nullptr, CookedSceneLocalPolicyCatalog *localPolicies = nullptr,
+        CookedDecisionDeclarationSource additionalDeclarations = {}) {
         const auto population = input.reducedPopulation && input.reducedPopulation->definition
                                     ? input.reducedPopulation->definition->Entities()
                                     : std::span<const Runtime::RuntimeEntityDefinition>{};
         return AdmitCookedSceneControllers(catalog, scene,
-                                           {input.committed, input.environment, input.bindings, input.limits, input.querySchema},
+                                           {input.committed, input.environment, input.bindings, input.limits, input.querySchema,
+                                            std::move(additionalDeclarations)},
                                            prefabLimits, cancellation, queryPlans, localPolicies, population);
     }
 }  // namespace Horo::Application::Internal

@@ -3707,9 +3707,14 @@ The exact native provider generation still comes from the host.
 The configured headless authority can explicitly select committed decision assets
 for controller identities. An authored initial Scene supplies the graph identity,
 decision family and stable schema identity when the host has no separate
-controller descriptor. All declarations of a selected controller must agree
-on those fields. Prefab-only controllers and optional Perception endpoint
-metadata still need an explicit project descriptor. Selection uses the full
+controller descriptor. Unresolved explicit bindings can use declarations from
+the exact selected initial World cell or first live demand on standalone. The
+mount verifies that cell's committed identity before admission and reuses the
+decoded payload in its ordinary publication transaction. Later cells can attach
+an admitted controller through the structural fence. All declarations of a
+selected controller must agree on graph, family and schema. Prefab-only
+controllers and optional Perception endpoint metadata still need an explicit
+project descriptor. Selection uses the full
 project AssetId and verifies the cooked plan against that declaration and the
 captured compiler environment. The shared
 initial and structural Scene owners retain the executable closure with its root

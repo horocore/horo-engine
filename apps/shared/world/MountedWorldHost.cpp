@@ -372,7 +372,13 @@ namespace Horo::Application::Internal {
             std::size_t maximumEntities{65536};
             std::size_t maximumAssets{MaximumCells};
             bool hasNavigation{};
+            [[nodiscard]] bool operator==(const CellDecodeOptions &) const noexcept = default;
         };
+
+        /** @brief Uses the same decode limits for startup inspection and the live worker. */
+        CellDecodeOptions LiveCellDecodeOptions(const MountedWorldLiveLimits &limits, const bool hasNavigation) noexcept {
+            return {limits.maximumCellEntities, limits.maximumCellAssets ? limits.maximumCellAssets : MaximumCells, hasNavigation};
+        }
 
         /** @brief Admit the committed cell's providers against its independent authored identity. */
         Result<Runtime::RuntimeSceneCellPayload> DecodeCell(const Assets::MemoryAssetProvider &provider,
@@ -769,6 +775,24 @@ namespace Horo::Application::Internal {
         std::optional<WS::WorldStreamingRuntimeComposition> composition;
         std::optional<WS::StreamingSourceRegistration> initialSource;
 
+        struct StartupCell final {
+            CommittedWorldInitialCell selected;
+            CellDecodeOptions options;
+            std::shared_ptr<Runtime::RuntimeSceneCellPayload> payload;
+        };
+
+        std::optional<StartupCell> startupCell;
+
+        /** @brief Transfers the one cold-decoded payload to its exact occurrence and decode policy. */
+        [[nodiscard]] std::shared_ptr<Runtime::RuntimeSceneCellPayload> TakeStartupCell(const Runtime::SceneCellPayloadIdentity &identity,
+                                                                                        Runtime::SceneInstanceId occurrence,
+                                                                                        const CellDecodeOptions &options) {
+            if (!startupCell || !startupCell->payload || startupCell->selected.occurrence != occurrence ||
+                startupCell->options != options || startupCell->payload->Identity() != identity)
+                return {};
+            return std::move(startupCell->payload);
+        }
+
         struct ActiveCell final {
             WS::StreamingFence fence;
             Runtime::SceneInstanceAddress address;
@@ -1042,7 +1066,54 @@ namespace Horo::Application::Internal {
         if (composition.HasError())
             return Output::Failure(composition.ErrorValue());
         state->composition.emplace(std::move(composition).Value());
+        if (selection.initialCell)
+            state->startupCell.emplace(*selection.initialCell, CellDecodeOptions{});
+        else if (selection.liveCell && selection.liveCell->firstDemand) {
+            const auto &selected = *selection.liveCell->firstDemand;
+            state->startupCell.emplace(selected, LiveCellDecodeOptions(selection.liveCell->limits, state->NavigationCell(selected.cell)));
+        }
         return Output::Success(std::unique_ptr<MountedWorld>{new MountedWorld{std::move(state)}});
+    }
+
+    /** @copydoc MountedWorld::CaptureStartupCellDeclarations */
+    Result<std::span<const Runtime::RuntimeEntityDefinition>> MountedWorld::CaptureStartupCellDeclarations(
+        const MountedWorldStartup &boundary) {
+        using Declarations = Result<std::span<const Runtime::RuntimeEntityDefinition>>;
+        if (std::this_thread::get_id() != state_->ownerThread || state_->scene.ActiveScene() || state_->initialAttempted || state_->live)
+            return Declarations::Failure(MakeError(WS::WorldArtifactErrors::Stale));
+        if (auto ready = CheckBoundary(boundary); ready.HasError())
+            return Declarations::Failure(std::move(ready).ErrorValue());
+        if (!state_->startupCell)
+            return Declarations::Success({});
+        auto &startup = *state_->startupCell;
+        if (!startup.payload) {
+            const auto &selected = startup.selected;
+            if (!selected.occurrence.IsValid())
+                return Declarations::Failure(MakeError(Runtime::SceneCellPayloadErrors::Invalid));
+            const auto partition = state_->registry->Snapshot();
+            if (partition.HasError())
+                return Declarations::Failure(partition.ErrorValue());
+            const auto handle = partition.Value().Find(selected.cell);
+            if (handle.HasError())
+                return Declarations::Failure(handle.ErrorValue());
+            const auto cell = partition.Value().Resolve(handle.Value());
+            if (cell.HasError())
+                return Declarations::Failure(cell.ErrorValue());
+            const auto metadata = std::ranges::lower_bound(state_->integrity, selected.cell, WS::StreamingCellCanonicalLess{},
+                                                           &WS::CookedWorldCellManifestEntry::cell);
+            if (metadata == state_->integrity.end() || metadata->cell != selected.cell)
+                return Declarations::Failure(MakeError(WS::WorldArtifactErrors::Stale));
+            const Runtime::SceneCellPayloadIdentity identity{state_->composition->Owner().partition, selected.cell, selected.definition,
+                                                             selected.revision};
+            auto decoded = DecodeCell(*state_->cells, *partition.Value().Descriptor(), *cell.Value(), *metadata, identity,
+                                      boundary.cancellation, startup.options);
+            if (decoded.HasError())
+                return Declarations::Failure(std::move(decoded).ErrorValue());
+            if (auto ready = CheckBoundary(boundary); ready.HasError())
+                return Declarations::Failure(std::move(ready).ErrorValue());
+            startup.payload = std::make_shared<Runtime::RuntimeSceneCellPayload>(std::move(decoded).Value());
+        }
+        return Declarations::Success(startup.payload->Definition().Entities());
     }
 
     /** @copydoc MountedWorld::State::PrepareInitialCell */
@@ -1088,7 +1159,10 @@ namespace Horo::Application::Internal {
         std::optional<Runtime::RuntimeSceneCellPayload> payload;
         const auto loaded = RunCellOperation(scheduler, *residency, {Identity<WS::StreamingCellOperationId>(1), fence},
                                              WS::StreamingCellOperationKind::Load, {BeginPreparation}, Complete, [&](const auto &) {
-            auto decoded = DecodeCell(*cells, *partition.Value().Descriptor(), *record.Value(), *metadata, identity, boundary.cancellation);
+            auto startup = TakeStartupCell(identity, selected.occurrence, {});
+            auto decoded =
+                startup ? Result<Runtime::RuntimeSceneCellPayload>::Success(std::move(*startup))
+                        : DecodeCell(*cells, *partition.Value().Descriptor(), *record.Value(), *metadata, identity, boundary.cancellation);
             if (decoded.HasError())
                 return Result<void>::Failure(decoded.ErrorValue());
             if (!decoded.Value().Definition().AssetDependencies().empty())
@@ -1405,7 +1479,8 @@ namespace Horo::Application::Internal {
         live->reservation = reserved.Value();
         live->candidate.emplace(fence, address, identity);
         auto loaded = std::make_shared<std::optional<PreparedLiveCell>>();
-        const auto maximumDependencies = live->limits.maximumCellAssets ? live->limits.maximumCellAssets : MaximumCells;
+        const auto decode = LiveCellDecodeOptions(live->limits, NavigationCell(selected.cell));
+        auto startup = TakeStartupCell(identity, selected.occurrence, decode);
         // The mount drains this job before destruction and serializes every owner mutation behind its terminal result.
         const auto *sharedAssets = live->sharedAssets ? &*live->sharedAssets : nullptr;
         const JobProducerScope noBlocking{JobProducerRole::MainEditor};
@@ -1413,10 +1488,9 @@ namespace Horo::Application::Internal {
                                            [loaded, provider = std::shared_ptr<const Assets::MemoryAssetProvider>{cells},
                                             snapshot = partition.Value(), cell = *descriptor.Value(), metadata = *metadata, identity,
                                             assets = committedAssets, registry = live->assets, target = target, limits = live->limits,
-                                            maximumDependencies, sharedAssets,
-                                            hasNavigation = NavigationCell(selected.cell) != nullptr](const CancellationToken &cancel) {
-            auto decoded = DecodeCell(*provider, *snapshot.Descriptor(), cell, metadata, identity, cancel,
-                                      {limits.maximumCellEntities, maximumDependencies, hasNavigation});
+                                            decode, sharedAssets, startup = std::move(startup)](const CancellationToken &cancel) {
+            auto decoded = startup ? Result<Runtime::RuntimeSceneCellPayload>::Success(std::move(*startup))
+                                   : DecodeCell(*provider, *snapshot.Descriptor(), cell, metadata, identity, cancel, decode);
             if (decoded.HasError())
                 return Result<void>::Failure(decoded.ErrorValue());
             const auto inventory = assets ? std::span<const MountedCellAsset>{*assets} : std::span<const MountedCellAsset>{};

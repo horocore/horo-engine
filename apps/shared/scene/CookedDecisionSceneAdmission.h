@@ -9,6 +9,7 @@
 #include "Horo/Foundation/AssetCookTargetId.h"
 #include "Horo/Prefab/PrefabLimits.h"
 
+#include <functional>
 #include <map>
 
 namespace Horo::AI {
@@ -59,6 +60,9 @@ namespace Horo::Application::Internal {
     [[nodiscard]] Result<std::vector<CookedDecisionSceneBinding>> ConfigureSceneLocalPolicies(
         std::span<const CookedDecisionSceneBinding> bindings, const ProjectLocalPolicySettings *policy, const AssetCookTargetId &target);
 
+    /** @brief Borrows exact host-verified declarations through synchronous cooked plan admission. */
+    using CookedDecisionDeclarationSource = std::function<Result<std::span<const Runtime::RuntimeEntityDefinition>>()>;
+
     /** @brief Borrowed verified asset generation and exact inert provider contract used for synchronous admission. */
     struct CookedDecisionSceneAdmissionInput final {
         const CommittedSceneAssets &committed;
@@ -66,6 +70,7 @@ namespace Horo::Application::Internal {
         std::span<const CookedDecisionSceneBinding> bindings;
         AI::DecisionCodecLimits limits;
         std::shared_ptr<const AI::QuerySchemaRegistry> querySchema;
+        CookedDecisionDeclarationSource additionalDeclarations{}; /**< Read once only when a selected controller has no declaration. */
     };
 
     /** @brief Builds an immutable descriptor catalog from authenticated plans without activating any provider.

@@ -481,7 +481,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         /** @brief Admits the exact World inventory before the root decides initial coverage. */
         Result<void> PrepareConfiguredWorldInventory() const {
             const auto &input = *owners_->configured;
-            if (!input.mountedWorld)
+            if (!input.mountedWorld || record_->mountedWorld)
                 return Result<void>::Success();
             if (request_.world != Network::NetworkModeWorldKind::Standalone)
                 return Result<void>::Failure(
@@ -543,9 +543,9 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
                 return Result<void>::Failure(structural.ErrorValue());
             if (auto added = record_->scenes->AddStructuralParticipant(std::move(structural).Value()); added.HasError())
                 return added;
-            // An absent owner must not block structural groups that require only Scene, Physics or AI.
-            if (!owners_->gameplay &&
-                (SelectsLiveMount() || (OwnsCookedDecisionExecution() && input.cookedDecisions->reducedPopulation)))
+            // Scene structure validates the Gameplay owner only when the group's components require it.
+            const bool mountsCell = SelectsLiveMount() || (input.mountedWorld && input.mountedWorld->initialCell);
+            if (!owners_->gameplay && (mountsCell || (OwnsCookedDecisionExecution() && input.cookedDecisions->reducedPopulation)))
                 return Result<void>::Success();
             if (auto added = record_->scenes->AddStructuralParticipant(MakeGameplayStructuralParticipant(record_->activeGameplay));
                 added.HasError())
@@ -830,12 +830,23 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         Result<std::vector<AI::AiControllerDescriptor>> PrepareCookedControllers(std::span<const AI::AiControllerDescriptor> catalog,
                                                                                  HeadlessCookedDecisionInput &selection,
                                                                                  HeadlessQueryPlanCatalog &queries) const {
-            auto limits = Prefab::PrefabLimitProfile::Create(owners_->configured->prefabPolicy);
+            const auto &input = *owners_->configured;
+            auto limits = Prefab::PrefabLimitProfile::Create(input.prefabPolicy);
             if (limits.HasError())
                 return Result<std::vector<AI::AiControllerDescriptor>>::Failure(limits.ErrorValue());
+            CookedDecisionDeclarationSource declarations;
+            if (input.mountedWorld &&
+                (input.mountedWorld->initialCell || (input.mountedWorld->liveCell && input.mountedWorld->liveCell->firstDemand))) {
+                declarations = [this, &input] {
+                    using Declarations = Result<std::span<const Runtime::RuntimeEntityDefinition>>;
+                    if (auto prepared = PrepareConfiguredWorldInventory(); prepared.HasError())
+                        return Declarations::Failure(std::move(prepared).ErrorValue());
+                    return record_->mountedWorld->CaptureStartupCellDeclarations({record_->sceneCancellation, input.load.deadline});
+                };
+            }
             if (selection.provider == HeadlessDecisionProvider::Captured)
                 return AdmitHeadlessCookedControllers(catalog, *owners_->definition, selection, limits.Value(), record_->sceneCancellation,
-                                                      &queries, &record_->localPolicies);
+                                                      &queries, &record_->localPolicies, std::move(declarations));
             const auto &gameplay = *owners_->gameplay;
             const Gameplay::GameModuleLoadExpectation expected{gameplay.moduleId, Gameplay::CurrentGameplayBuildFingerprint(),
                                                                gameplay.descriptorRevision};
@@ -862,7 +873,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
                 selection.gameplayQueryTests = std::move(captured.tests);
             }
             return AdmitHeadlessCookedControllers(catalog, *owners_->definition, selection, limits.Value(), record_->sceneCancellation,
-                                                  &queries, &record_->localPolicies);
+                                                  &queries, &record_->localPolicies, std::move(declarations));
         }
 
         /** @brief Installs one authoritative navigation aggregate; paired client worlds stay presentation-only. */

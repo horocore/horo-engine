@@ -371,9 +371,19 @@ namespace Horo::Application::Internal {
                 if (!descriptors.emplace(descriptor.controller, descriptor).second)
                     return Result<Catalog>::Failure(MakeError(AI::AIErrors::DescriptorConflict));
 
-            const auto selected = SelectControllers(scene, input, prefabLimits, cancellation, reducedPopulation);
+            auto selected = SelectControllers(scene, input, prefabLimits, cancellation, reducedPopulation);
             if (selected.HasError())
                 return Result<Catalog>::Failure(selected.ErrorValue());
+            auto selections = std::move(selected).Value();
+            if (input.additionalDeclarations && std::ranges::any_of(selections, [&](const auto &entry) {
+                return !entry.second.authored && !entry.second.prefab && !descriptors.contains(entry.first);
+            })) {
+                auto additional = input.additionalDeclarations();
+                if (additional.HasError())
+                    return Result<Catalog>::Failure(std::move(additional).ErrorValue());
+                if (auto captured = SelectAuthoredControllers(additional.Value(), selections, cancellation); captured.HasError())
+                    return Result<Catalog>::Failure(std::move(captured).ErrorValue());
+            }
             const auto environment = ResolveEnvironment(input, cancellation);
             if (environment.HasError())
                 return Result<Catalog>::Failure(environment.ErrorValue());
@@ -381,7 +391,7 @@ namespace Horo::Application::Internal {
             std::optional<CookedSceneQueryPlanCatalog> queries;
             CookedSceneLocalPolicyCatalog models;
             auto remaining = input.limits.compilation.maximumCoreBytes;
-            for (const auto &[identity, binding] : selected.Value()) {
+            for (const auto &[identity, binding] : selections) {
                 if (cancellation.IsCancellationRequested())
                     return Result<Catalog>::Failure(JobCancelled().ErrorValue());
                 if (binding.prefab && !binding.foundInPrefab)
