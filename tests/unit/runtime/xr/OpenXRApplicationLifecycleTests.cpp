@@ -1082,6 +1082,70 @@ namespace Horo::Tests::OpenXRApplication {
         REQUIRE(RequireValue(fixture.ClosePlay()));
     }
 
+    namespace {
+        enum class SetupProbeFailure : std::uint8_t {
+            Inventory,
+            Cleanup,
+            Both
+        };
+
+        /** @brief Checks the retained native cleanup cause without relying on the redacted UI/wire. */
+        void CheckPreflightRetirementFailure(const Error &error) {
+            const auto *retirement = error.cause.Get();
+            REQUIRE(retirement);
+            CHECK(retirement->message.find("xrDestroySession") != std::string::npos);
+            CHECK(retirement->message.find(std::to_string(XR_ERROR_RUNTIME_FAILURE)) != std::string::npos);
+        }
+    }  // namespace
+
+    TEST_CASE("XR setup preserves primary qualification failure alongside retained cleanup",
+              "[xr][application][setup][deployment][recovery]") {
+        using enum SetupProbeFailure;
+        const auto failure = GENERATE(Inventory, Cleanup, Both);
+        const bool incompatible = failure != Cleanup;
+        const bool cleanup = failure != Inventory;
+        CAPTURE(failure);
+        constexpr std::array incompatibleFormats{std::int64_t{VK_FORMAT_D32_SFLOAT}, std::int64_t{VK_FORMAT_R8G8B8A8_SRGB}};
+        constexpr std::array supportedFormats{std::int64_t{VK_FORMAT_D32_SFLOAT}, std::int64_t{VK_FORMAT_R8G8B8A8_UNORM}};
+        ApplicationFixture fixture;
+        fixture.CreatePlay();
+        const auto run = [&] {
+            return fixture.session->RunPackagedPreflight(*fixture.bindings, fixture.frontend->Capabilities().support);
+        };
+        const auto previous = RequireValue(run());
+        REQUIRE(fixture.script.native.liveSessions == 0);
+
+        auto &script = fixture.script;
+        script.census.formatPublication = incompatible ? incompatibleFormats : supportedFormats;
+        script.census.formats = supportedFormats.size();
+        script.native.failRetirement = cleanup;
+        const auto destroyAttempts = [&] {
+            return std::ranges::count(script.native.calls, "destroy-session");
+        };
+        const auto before = destroyAttempts();
+        const auto failed = run();
+        REQUIRE(failed.HasError());
+        const auto &unsupported = XR::XRErrors::OperationUnsupported;
+        const auto &expected = cleanup ? XR::XRSessionErrors::SetupCleanupPending : unsupported;
+        const auto &error = failed.ErrorValue();
+        CHECK(error.domain.Value() == expected.domain.Value());
+        CHECK(error.code.Value() == expected.code.Value());
+        CHECK(ErrorChainContains(error, unsupported.domain, unsupported.code) == incompatible);
+        if (cleanup)
+            CheckPreflightRetirementFailure(error);
+        CHECK(destroyAttempts() == before + 1);
+        CHECK(script.native.liveSessions == (cleanup ? 1 : 0));
+        CHECK(fixture.session->ValidateDeviceQualification(previous, fixture.frontend->Capabilities().support).HasError());
+
+        script.native.failRetirement = false;
+        script.census.formatPublication = supportedFormats;
+        const auto recovered = RequireValue(run());
+        RequireValue(fixture.session->ValidateDeviceQualification(recovered, fixture.frontend->Capabilities().support));
+        CHECK(destroyAttempts() == before + (cleanup ? 3 : 2));
+        CHECK(script.native.liveSessions == 0);
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
     TEST_CASE("XR setup probes the explicit installed desktop runtime and HMD in the actual package owner",
               "[xr][application][setup][deployment]") {
         ApplicationFixture fixture;

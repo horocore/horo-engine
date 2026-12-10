@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace Horo::Application::Internal {
     using namespace XR;
@@ -330,6 +332,18 @@ namespace Horo::Application::Internal {
                                  display.Value()});
     }
 
+    namespace {
+        /** @brief Appends the primary probe failure after the existing immutable cleanup causes. */
+        Error AppendSetupProbeFailure(const Error &cleanup, Error probe) {
+            std::vector<const Error *> prefix;
+            for (const Error *cause = &cleanup; cause; cause = cause->cause.Get())
+                prefix.push_back(cause);
+            for (auto cause = prefix.rbegin(); cause != prefix.rend(); ++cause)
+                probe = WithCause(**cause, std::move(probe));
+            return probe;
+        }
+    }  // namespace
+
     /** @copydoc OpenXRApplicationSession::RunPackagedPreflight */
     Result<OpenXRPackagedPreflight> OpenXRApplicationSession::RunPackagedPreflight(const OpenXRApplicationBindings &bindings,
                                                                                    const Render::RenderCapabilitySnapshot &renderer) {
@@ -349,8 +363,12 @@ namespace Horo::Application::Internal {
         const auto prepared = PrepareSession(NativeSessionPreparationScope::Session);
         auto observed = prepared.HasError() ? Result<OpenXRPackagedCompatibility>::Failure(prepared.ErrorValue())
                                             : CollectPackagedCompatibility(prepared.Value(), renderer);
-        if (auto retired = RetirePreparation(); retired.HasError())
-            return Outcome::Failure(WrapError(XRSessionErrors::SetupCleanupPending, std::move(retired).ErrorValue()));
+        if (auto retired = RetirePreparation(); retired.HasError()) {
+            auto cleanup = std::move(retired).ErrorValue();
+            if (observed.HasError())
+                cleanup = AppendSetupProbeFailure(cleanup, std::move(observed).ErrorValue());
+            return Outcome::Failure(WrapError(XRSessionErrors::SetupCleanupPending, std::move(cleanup)));
+        }
         if (observed.HasError())
             return Outcome::Failure(std::move(observed).ErrorValue());
         if (auto current = Current(); current.HasError())
