@@ -4287,6 +4287,9 @@ world composition and applies its budgets to the authoritative cooked Decision
 scheduler. The launcher's current cooked Decision path requires deterministic
 timing. Release Scene cooking validates the AI policy from the exact captured
 project document before publishing any cooked generation.
+For best-effort scheduling it uses the same retention validator as Scene
+startup and rejects a cache byte limit smaller than one retained entry's
+metadata. Deterministic scheduling leaves query caching inactive.
 
 The optional `perception.maximumWorkUnitsPerTick` sets the project ceiling for
 native Scene Perception. Editor Play and headless launch reject a selected Scene

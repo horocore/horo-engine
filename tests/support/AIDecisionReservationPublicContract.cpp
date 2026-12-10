@@ -13,6 +13,7 @@ namespace Horo::AI::PublicContract {
     static_assert(std::is_same_v<decltype(std::declval<const AiSceneRuntime &>().CaptureDecisionSnapshotAtSafePoint(AgentHandle{})),
                                  Result<BlackboardSnapshot>>);
     static_assert(std::is_same_v<decltype(QueryResultCache::ValidateLimits(QueryResultCacheLimits{})), Result<void>>);
+    static_assert(std::is_same_v<decltype(QueryResultCacheLimits{}.ValidateRetentionLimits()), Result<void>>);
     static_assert(std::is_same_v<decltype(std::declval<AiSceneRuntime &>().UseCookedControllerCatalogAtSafePoint({})), Result<void>>);
     static_assert(std::is_same_v<decltype(std::declval<const AiSceneRuntime &>().ReadCookedControllerPlanAtSafePoint(ControllerTypeId{})),
                                  std::shared_ptr<const CookedDecisionPlan>>);

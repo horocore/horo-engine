@@ -1248,7 +1248,8 @@ add_library(HoroEngine::AISceneIntegration ALIAS HoroAISceneIntegration)
 target_compile_features(HoroAISceneIntegration PUBLIC cxx_std_20)
 target_link_libraries(HoroAISceneIntegration PUBLIC HoroEngine::AI HoroEngine::AIInspectionTypes HoroEngine::RuntimeSceneCore)
 target_include_directories(HoroAISceneIntegration PRIVATE
-    "$<TARGET_PROPERTY:HoroAIBuiltinQuerySourcePropertiesInternal,INTERFACE_INCLUDE_DIRECTORIES>")
+    "$<TARGET_PROPERTY:HoroAIBuiltinQuerySourcePropertiesInternal,INTERFACE_INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:HoroAIQueryCacheStorageInternal,INTERFACE_INCLUDE_DIRECTORIES>")
 
 add_library(HoroAISaveIntegration STATIC runtime/ai/save/AISaveCapture.cpp)
 add_library(HoroEngine::AISaveIntegration ALIAS HoroAISaveIntegration)

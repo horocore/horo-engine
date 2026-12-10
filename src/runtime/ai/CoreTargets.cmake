@@ -7,6 +7,13 @@ horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/compile/BuiltinQuerySourceP
 target_include_directories(HoroAIBuiltinQuerySourcePropertiesInternal INTERFACE
     "$<BUILD_INTERFACE:${_horo_builtin_query_source_headers}>")
 
+add_library(HoroAIQueryCacheStorageInternal INTERFACE)
+set(_horo_query_cache_storage_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/ai-query-cache-storage")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/api/QueryCacheEntry.h"
+    "${_horo_query_cache_storage_headers}/QueryCacheEntry.h")
+target_include_directories(HoroAIQueryCacheStorageInternal INTERFACE
+    "$<BUILD_INTERFACE:${_horo_query_cache_storage_headers}>")
+
 add_library(HoroAI STATIC
     "${CMAKE_CURRENT_LIST_DIR}/compile/DecisionActionAdapter.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/compile/DecisionBlackboardRetarget.cpp"
@@ -66,6 +73,7 @@ add_library(HoroAI STATIC
     "${CMAKE_CURRENT_LIST_DIR}/compile/EnvironmentQueryAuthoring.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/EnvironmentQueryRegistry.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/EnvironmentQueryScoring.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/api/QueryResultCacheLimits.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/UtilitySelector.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/NullAIRuntime.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/AiDecisionTaskReservation.cpp"

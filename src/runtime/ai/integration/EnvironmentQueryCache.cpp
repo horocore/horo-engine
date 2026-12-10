@@ -1,6 +1,7 @@
 #include "Horo/AI/EnvironmentQueryCache.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "QueryCacheEntry.h"
 
 #include <algorithm>
 #include <new>
@@ -103,9 +104,7 @@ namespace Horo::AI {
 
     /** @copydoc QueryResultCache::ValidateLimits */
     Result<void> QueryResultCache::ValidateLimits(const QueryResultCacheLimits limits) {
-        if (!limits.WithinHardLimits() || limits.maximumBytes < sizeof(Entry))
-            return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
-        return Result<void>::Success();
+        return limits.ValidateRetentionLimits();
     }
 
     /** @copydoc QueryResultCache::Create */
@@ -134,6 +133,9 @@ namespace Horo::AI {
 
     QueryResultCache::QueryResultCache(QueryResultCache &&other) noexcept
         : scene_(std::exchange(other.scene_, {})), limits_(other.limits_), entries_(std::move(other.entries_)), bytes_(other.bytes_) {}
+
+    /** @copydoc QueryResultCache::~QueryResultCache */
+    QueryResultCache::~QueryResultCache() noexcept = default;
 
     bool QueryResultCache::IsFor(const Runtime::RuntimeSceneView &scene) const noexcept {
         return scene_.SameIncarnation(scene);

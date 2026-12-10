@@ -8,6 +8,10 @@
 #include "Horo/Foundation/Sha256.h"
 
 namespace Horo::AI {
+    namespace Detail {
+        struct QueryCacheEntry;
+    }
+
     /** @brief Exact version of one global or spatial dependency in the complete read footprint. */
     struct QueryCacheDependency final {
         QueryProviderId provider;
@@ -46,6 +50,8 @@ namespace Horo::AI {
         QueryResultCache &operator=(const QueryResultCache &) = delete;
         QueryResultCache(QueryResultCache &&other) noexcept;
         QueryResultCache &operator=(QueryResultCache &&) = delete;
+        /** @brief Releases the detached results retained by this Scene cache. */
+        ~QueryResultCache() noexcept;
 
         /** @brief Checks the exact Scene incarnation across structural revisions. */
         [[nodiscard]] bool IsFor(const Runtime::RuntimeSceneView &scene) const noexcept;
@@ -73,17 +79,7 @@ namespace Horo::AI {
         void Clear() noexcept;
 
     private:
-        struct Entry final {
-            QueryId query;
-            Sha256Digest artifact;
-            AgentHandle privateOwner;
-            std::uint64_t entitySceneRevision{}; /**< Zero for a known footprint without typed Scene entities. */
-            std::vector<QueryCapturedContext> contexts;
-            std::vector<std::byte> canonicalInputs;
-            std::vector<QueryCacheDependency> dependencies;
-            std::shared_ptr<const QueryExecutionResult> result;
-            std::size_t charge{};
-        };
+        using Entry = Detail::QueryCacheEntry;
 
         QueryResultCache(const Runtime::RuntimeSceneView &scene, QueryResultCacheLimits limits);
         [[nodiscard]] bool Expired(const Entry &entry, std::uint64_t tick) const noexcept;
