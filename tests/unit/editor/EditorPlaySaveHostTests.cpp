@@ -1,10 +1,12 @@
 #include "../runtime/ai/AiSceneTestSupport.h"
 #include "EditorPlaySaveAi.h"
 #include "EditorPlaySaveHost.h"
+#include "Horo/AI/PerceptionSenseProvider.h"
+#include "Horo/AI/PerceptionSpatialBroadphase.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Save/SaveDiagnostics.h"
 #include "SaveFilesystemTestSupport.h"
-#include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
 #include <atomic>
@@ -27,7 +29,7 @@ namespace {
     }
 
     /** @brief Builds real camera state, not a synthetic archive or a fixture-only production serializer. */
-    RuntimeSceneDefinition Definition(const AI::TestSupport::ActivationFixture *ai = nullptr) {
+    RuntimeSceneDefinition Definition(const AI::TestSupport::ActivationFixture *ai = nullptr, const bool perception = false) {
         SceneDefinitionBuilder builder({41}, {3});
         RuntimeEntityDefinition camera{.object = {1}};
         camera.components.camera = CameraComponent{};
@@ -36,8 +38,15 @@ namespace {
             camera.components.aiController = ai->agent.controller;
         }
         builder.Add(std::move(camera));
-        if (ai)
-            builder.Add({.object = {2}});
+        if (ai) {
+            RuntimeEntityDefinition target{.object = {2}};
+            if (perception) {
+                target.localTransform.translation.x = 1.25F;
+                target.components.aiAgent = AI::AiAgentComponent{.agent = AI::TestSupport::MakeIdentity<AI::AgentId>(2)};
+                target.components.aiController = ai->agent.controller;
+            }
+            builder.Add(std::move(target));
+        }
         return Value(std::move(builder).Build());
     }
 
@@ -189,6 +198,84 @@ namespace {
         Deferred
     };
 
+    /** @brief Uses the real native sensing path to expose the sole neighboring actor in the Save fixture. */
+    class SavePerceptionSense final : public AI::IPerceptionSenseProvider {
+    public:
+        Result<std::size_t> Evaluate(const AI::PerceptionSenseInput &input, const std::span<AI::PerceptionSenseSample> output,
+                                     AI::AiWorkBudget &budget) override {
+            if (input.candidates.empty())
+                return Result<std::size_t>::Success(0);
+            if (!budget.Consume())
+                return Result<std::size_t>::Failure(MakeError(AI::AIErrors::SchedulerBudgetExhausted));
+            output.front() = {.candidate = 0, .sensed = true};
+            return Result<std::size_t>::Success(1);
+        }
+    };
+
+    /** @brief Keeps the complete two-actor Perception authority across real Scene replacement. */
+    struct SavePerception final {
+        AI::PerceptionSpatialBroadphase spatial;
+        const AI::PerceptionBlackboardProjection keys;
+        static constexpr auto quantum = std::chrono::nanoseconds{16'666'667};
+
+        explicit SavePerception(const AI::BlackboardSchemaId schema)
+            : keys{AI::TestSupport::MakeIdentity<AI::BlackboardKeyId>(schema.Value() + 4),
+                   AI::TestSupport::MakeIdentity<AI::BlackboardKeyId>(schema.Value() + 5)} {}
+
+        [[nodiscard]] static Math::WorldCoordinate64 TargetPosition() noexcept {
+            return Math::WorldCoordinate64::FromMillimeters(1250, 0, 0);
+        }
+
+        [[nodiscard]] AI::AiScenePerceptionActivationInput Bind(AI::AiControllerDescriptor &controller) {
+            using namespace AI;
+            using AI::TestSupport::MakeIdentity;
+            const auto capabilities = PerceptionCapabilitySet::Of(PerceptionCapability::SpatialCandidateQuery);
+            const PerceptionDescriptorOrigin origin{PerceptionDescriptorSourceKind::Native, MakeIdentity<PerceptionProviderId>(91), 1};
+            const SenseTypeDescriptor sense{MakeIdentity<SenseTypeId>(91), origin, "Save observation", capabilities};
+            const StimulusTypeDescriptor stimulus{MakeIdentity<StimulusTypeId>(92), origin, "Observed actor"};
+            const PerceptionListenerDescriptor listener{.identity = MakeIdentity<PerceptionListenerTypeId>(93),
+                                                        .origin = origin,
+                                                        .displayName = "Save listener",
+                                                        .sense = sense.identity,
+                                                        .stimuli = {{stimulus.identity}},
+                                                        .stimulusCount = 1};
+            auto registry =
+                Value(PerceptionDescriptorRegistry::Capture({std::span{&sense, 1}, std::span{&stimulus, 1}, std::span{&listener, 1}},
+                                                            capabilities));
+            controller.perceptionEndpoints = std::make_shared<const AiControllerPerceptionEndpoints>(
+                AiControllerPerceptionEndpoints{.registry = std::make_shared<const PerceptionDescriptorRegistry>(std::move(registry)),
+                                                .listeners = {listener.identity},
+                                                .sources = {sense.identity},
+                                                .blackboardProjection = keys});
+            const PerceptionSenseFactory factory{.create = [](void *) -> IPerceptionSenseProvider * {
+                return new SavePerceptionSense;
+            }, .destroy = [](void *, IPerceptionSenseProvider *provider) noexcept {
+                delete provider;
+            }};
+            const PerceptionSenseRegistration registration{{sense, stimulus, sizeof(SavePerceptionSense), 2, 1}, factory};
+            auto generation =
+                Value(PerceptionSenseGeneration::Capture(std::span{&registration, 1}, std::make_shared<std::atomic_bool>(true)));
+            return {spatial,
+                    {},
+                    [](const RuntimeSceneView &scene) {
+                using Positions = Result<std::vector<AiScenePerceptionPosition>>;
+                const auto listenerEntity = scene.Find({1});
+                const auto sourceEntity = scene.Find({2});
+                if (!listenerEntity || !sourceEntity)
+                    return Positions::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
+                std::vector<AiScenePerceptionPosition> positions{{*listenerEntity, {}}, {*sourceEntity, TargetPosition()}};
+                std::ranges::sort(positions, {}, &AiScenePerceptionPosition::entity);
+                return Positions::Success(std::move(positions));
+            },
+                    AiScenePerceptionExecution{.generation = std::move(generation),
+                                               .capabilities = capabilities,
+                                               .memory = {.fixedStep = quantum},
+                                               .radiusMillimeters = 2000,
+                                               .visibleLayers = 1,
+                                               .workUnitsPerTick = 32}};
+        }
+    };
+
     /** @brief Owns a genuine scheduler, Scene, canonical participants and ordinary filesystem sandbox. */
     struct Fixture final {
         TemporaryDirectory directory;
@@ -202,6 +289,7 @@ namespace {
         Gameplay::BehaviorRegistry behaviors;
         std::shared_ptr<AI::AiSceneRuntime> aiRuntime;
         std::optional<AI::TestSupport::ActivationFixture> aiFixture;
+        std::optional<SavePerception> perception;
         RuntimeSceneService scenes{SceneRuntimeId{701}};
         std::shared_ptr<PlaySaveAiServices> ai;
         std::shared_ptr<Gameplay::BehaviorRuntimeSceneOwner> behaviorOwner;
@@ -212,7 +300,7 @@ namespace {
         bool acceptAiRestore{true};
 
         explicit Fixture(bool failOpen = false, bool sceneOwnedGameplay = false, bool sceneOwnedAi = false,
-                         HostStartup startup = HostStartup::Immediate) {
+                         HostStartup startup = HostStartup::Immediate, bool sceneOwnedPerception = false) {
             schema->identities = {{Value(PersistentEntityId::Parse("7d00b1e9-ec8b-407b-a132-d349f5ccaf76")),
                                    {1},
                                    AuthoredPersistentEntityProvenance{{41}, {1}},
@@ -224,7 +312,7 @@ namespace {
                 schema->lifecycle = Gameplay::BehaviorLifecycleParticipant();
             }
             if (sceneOwnedAi)
-                BindAi();
+                BindAi(sceneOwnedPerception);
             REQUIRE(scenes.Startup(frameToken).HasValue());
             REQUIRE(scenes.QueuePreparation(schema->baseline).HasValue());
             REQUIRE(scenes.OnPhase(RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = ++frame, .cancellation = frameToken})
@@ -253,10 +341,18 @@ namespace {
         }
 
         /** @brief Composes actual AI lifecycle and the same product capture/restore handoff. */
-        void BindAi() {
+        void BindAi(const bool withPerception) {
             aiFixture = AI::TestSupport::MakeFixture(1, 701, 701, 0, 2);
+            if (withPerception)
+                perception.emplace(aiFixture->schema->Identity());
             BindAiReferenceKeys();
-            schema->baseline = Definition(&*aiFixture);
+            std::optional<AI::AiScenePerceptionActivationInput> sensing;
+            if (perception) {
+                auto &required = aiFixture->agent.controller->requiredCapabilities;
+                required = required.Union(AI::AiCapabilitySet::Of(AI::AiCapability::Perception));
+                sensing.emplace(perception->Bind(aiFixture->descriptor));
+            }
+            schema->baseline = Definition(&*aiFixture, withPerception);
             schema->identities.push_back({Value(PersistentEntityId::Parse("42b1c909-1766-4e56-a49d-9248992aa2e7")),
                                           {3},
                                           AuthoredPersistentEntityProvenance{{41}, {2}},
@@ -269,9 +365,9 @@ namespace {
                 return owner && acceptAiRestore ? owner->Take(scene) : Result<AI::AiSceneRestoredPopulation>::Success({});
             };
             REQUIRE(scenes
-                        .AddActivationParticipant(std::make_unique<AI::AiSceneActivationParticipant>(*aiRuntime,
-                                                                                                     std::span{&aiFixture->descriptor, 1},
-                                                                                                     std::nullopt, std::move(restore)))
+                        .AddActivationParticipant(
+                            std::make_unique<AI::AiSceneActivationParticipant>(*aiRuntime, std::span{&aiFixture->descriptor, 1},
+                                                                               std::move(sensing), std::move(restore)))
                         .HasValue());
         }
 
@@ -279,15 +375,28 @@ namespace {
         void BindAiReferenceKeys() {
             using namespace AI;
             const auto identity = aiFixture->schema->Identity();
-            const std::array keys{aiFixture->schema->Keys().front(),
-                                  BlackboardKeyDescriptor{.key = AI::TestSupport::MakeIdentity<BlackboardKeyId>(identity.Value() + 2),
-                                                          .kind = BlackboardValueKind::EntityReference,
-                                                          .presence = BlackboardKeyPresence::Optional},
-                                  BlackboardKeyDescriptor{.key = AI::TestSupport::MakeIdentity<BlackboardKeyId>(identity.Value() + 3),
-                                                          .kind = BlackboardValueKind::EntityReference,
-                                                          .cardinality = BlackboardValueCardinality::Collection,
-                                                          .maximumCollectionElements = 2,
-                                                          .presence = BlackboardKeyPresence::Optional}};
+            std::vector<BlackboardKeyDescriptor> keys{aiFixture->schema->Keys().front(),
+                                                      BlackboardKeyDescriptor{.key = AI::TestSupport::MakeIdentity<BlackboardKeyId>(
+                                                                                  identity.Value() + 2),
+                                                                              .kind = BlackboardValueKind::EntityReference,
+                                                                              .presence = BlackboardKeyPresence::Optional},
+                                                      BlackboardKeyDescriptor{.key = AI::TestSupport::MakeIdentity<BlackboardKeyId>(
+                                                                                  identity.Value() + 3),
+                                                                              .kind = BlackboardValueKind::EntityReference,
+                                                                              .cardinality = BlackboardValueCardinality::Collection,
+                                                                              .maximumCollectionElements = 2,
+                                                                              .presence = BlackboardKeyPresence::Optional}};
+            if (perception) {
+                const auto add = [&](const BlackboardKeyId key, const BlackboardValueKind kind) {
+                    keys.push_back({.key = key,
+                                    .kind = kind,
+                                    .cardinality = BlackboardValueCardinality::Collection,
+                                    .maximumCollectionElements = 1,
+                                    .defaultValue = BlackboardValue{BlackboardCollectionValue{.elementKind = kind}}});
+                };
+                add(perception->keys.sources, BlackboardValueKind::EntityReference);
+                add(perception->keys.positions, BlackboardValueKind::WorldCoordinate);
+            }
             aiFixture->schema = std::make_shared<const BlackboardSchema>(
                 Value(BlackboardSchema::Capture({.identity = identity, .version = aiFixture->schema->Version(), .keys = keys})));
             aiFixture->plan = AI::TestSupport::MakePlan(aiFixture->schema, aiFixture->descriptor.decisionAsset.Value());
@@ -541,6 +650,84 @@ TEST_CASE("Play slot Save and Load replace the AI Scene owner with its saved Bla
         CHECK(Value(f.aiRuntime->CaptureCanonicalState(*original)) == live);
         CHECK(Value(f.aiRuntime->Find(agent)).hasRunningTask);
     }
+}
+
+TEST_CASE("Play slot saves durable AI values while fresh sensing rebuilds derived Blackboard projections",
+          "[editor][play][save][host][ai][perception]") {
+    using namespace AI;
+    Fixture f{false, false, true, HostStartup::Immediate, true};
+    REQUIRE(f.perception);
+    const auto original = f.scenes.ActiveScene();
+    REQUIRE(original);
+    const auto oldListener = original->Find({1});
+    const auto oldTarget = original->Find({2});
+    REQUIRE(oldListener);
+    REQUIRE(oldTarget);
+    const auto authored = f.aiFixture->agent.agent.agent;
+    const auto oldAgent = Value(f.aiRuntime->CapabilityAtSafePoint().ResolveAgent(authored));
+    const auto durable = f.aiFixture->schema->Keys().first(3);
+    const auto &sensing = *f.perception;
+    const auto checkProjection = [&](const AgentHandle agent, const std::optional<EntityRef> target) {
+        const auto snapshot = Value(f.aiRuntime->CaptureDecisionSnapshotAtSafePoint(agent));
+        const auto sources = Value(snapshot.Read(sensing.keys.sources));
+        const auto positions = Value(snapshot.Read(sensing.keys.positions));
+        REQUIRE(sources);
+        REQUIRE(positions);
+        const auto &sourceList = std::get<BlackboardCollectionValue>(*sources);
+        const auto &positionList = std::get<BlackboardCollectionValue>(*positions);
+        REQUIRE(sourceList.count == static_cast<std::size_t>(target.has_value()));
+        REQUIRE(positionList.count == sourceList.count);
+        if (target) {
+            CHECK(std::get<BlackboardStoredEntityReference>(sourceList.elements[0]) == BlackboardEntity(*target));
+            CHECK(std::get<Math::WorldCoordinate64>(positionList.elements[0]) == SavePerception::TargetPosition());
+        }
+    };
+    const auto sense = [&](const RuntimeSceneView &scene) {
+        REQUIRE(f.host->BeginMutation().HasValue());
+        REQUIRE(f.aiRuntime->PollPerceptionAtSensePoll(scene, sensing.spatial, 1, Duration::FromNanoseconds(sensing.quantum.count()))
+                    .HasValue());
+        REQUIRE(f.aiRuntime->PublishPerceptionBlackboardsAtBlackboardSync(scene, sensing.spatial, 1).HasValue());
+        REQUIRE(f.host->EndMutation().HasValue());
+    };
+
+    f.SetAiValue(oldAgent, true);
+    f.SetAiReferences(oldAgent, *oldTarget);
+    sense(*original);
+    CHECK(Value(f.aiRuntime->ReadPerceptionAtSafePoint(*original, *oldListener)).count == 1);
+    checkProjection(oldAgent, *oldTarget);
+    REQUIRE(f.host->Request({.kind = Editor::PlaySaveCommandKind::SaveNew, .displayName = "AI observation checkpoint"}).HasValue());
+    f.Ready();
+    checkProjection(oldAgent, *oldTarget);
+    const auto saved = f.Page();
+    REQUIRE(saved.rows.size() == 1);
+    const auto load = Value(f.host->Snapshot()->manager->Command(SaveManagerCommandKind::Load, saved.rows.front().slot));
+
+    f.SetAiValue(oldAgent, false);
+    f.SetAiReferences(oldAgent, *oldListener);
+    REQUIRE(f.aiRuntime->StartTaskAtSafePoint(oldAgent, AI::TestSupport::MakeIdentity<TaskId>(71)).HasValue());
+    REQUIRE(f.host->Request({.kind = Editor::PlaySaveCommandKind::Load, .selection = load}).HasValue());
+    f.Ready();
+    const auto restored = f.scenes.ActiveScene();
+    REQUIRE(restored);
+    CHECK_FALSE(restored->SameIncarnation(*original));
+    CHECK(f.aiRuntime->Find(oldAgent).HasError());
+    const auto listener = restored->Find({1});
+    const auto target = restored->Find({2});
+    REQUIRE(listener);
+    REQUIRE(target);
+    CHECK(target != oldTarget);
+    const auto agent = Value(f.aiRuntime->CapabilityAtSafePoint().ResolveAgent(authored));
+    CHECK_FALSE(Value(f.aiRuntime->Find(agent)).hasRunningTask);
+    CHECK(Value(f.aiRuntime->ReadPerceptionAtSafePoint(*restored, *listener)).count == 0);
+    checkProjection(agent, std::nullopt);
+    const auto snapshot = Value(f.aiRuntime->CaptureDecisionSnapshotAtSafePoint(agent));
+    CHECK(Value(snapshot.Read(durable[0].key)) == BlackboardValue{BlackboardScalarValue{true}});
+    CHECK(Value(snapshot.Read(durable[1].key)) == BlackboardValue{BlackboardScalarValue{BlackboardEntity(*target)}});
+    CHECK(Value(snapshot.Read(durable[2].key)) == BlackboardValue{BlackboardEntities(*target)});
+
+    sense(*restored);
+    CHECK(Value(f.aiRuntime->ReadPerceptionAtSafePoint(*restored, *listener)).count == 1);
+    checkProjection(agent, *target);
 }
 
 TEST_CASE("Play retirement retains actual accepted worker until scheduler "
