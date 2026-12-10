@@ -139,8 +139,9 @@ namespace {
                                       public ICanonicalRestorePreparedState,
                                       public IStagedRestoreFinalPublicationCheck {
     public:
-        SupplementalRestore(const CanonicalStateParticipantDescriptor &descriptor, bool &live, bool reject)
-            : requirement_{descriptor.participant, descriptor.schemaVersion, descriptor.scope}, live_(live), reject_(reject) {}
+        SupplementalRestore(const CanonicalStateParticipantDescriptor &descriptor, bool &live, bool reject, std::size_t *vetoes = nullptr)
+            : requirement_{descriptor.participant, descriptor.schemaVersion, descriptor.scope}, live_(live), reject_(reject),
+              vetoes_(vetoes) {}
 
         const StagedRestoreParticipantRequirement &Requirement() const noexcept override {
             return requirement_;
@@ -171,8 +172,11 @@ namespace {
         }
 
         Result<void> ValidateAndArm() override {
-            if (reject_)
+            if (reject_) {
+                if (vetoes_)
+                    ++*vetoes_;
                 return Result<void>::Failure(MakeError(SaveErrors::RestoreActivationStale));
+            }
             armed_ = true;
             return Result<void>::Success();
         }
@@ -189,6 +193,7 @@ namespace {
         StagedRestoreParticipantRequirement requirement_;
         bool &live_;
         bool reject_;
+        std::size_t *vetoes_{};
         bool armed_{};
     };
 
@@ -655,7 +660,29 @@ TEST_CASE("Play slot Save and Load replace the AI Scene owner with its saved Bla
 TEST_CASE("Play slot saves durable AI values while fresh sensing rebuilds derived Blackboard projections",
           "[editor][play][save][host][ai][perception]") {
     using namespace AI;
-    Fixture f{false, false, true, HostStartup::Immediate, true};
+    const auto record = Test::Id<SaveRecordId>(91);
+    const CanonicalStateParticipantDescriptor descriptor{Value(SaveParticipantId::Parse("horo.test.ai.rollback")),
+                                                         Value(ParticipantSchemaVersion::Create(1)),
+                                                         SaveParticipantScope::PersistentWorld,
+                                                         SaveParticipantRole::Capture | SaveParticipantRole::Restore,
+                                                         false,
+                                                         {1, 1, 1},
+                                                         {},
+                                                         {record}};
+    bool supplementPublished{};
+    bool rejectRestore{true};
+    std::size_t vetoes{};
+    Fixture f{false, false, true, HostStartup::Deferred, true};
+    f.OpenHost(false, EditorPlaySaveSupplement{.descriptor = descriptor,
+                                               .prepareCapture =
+                                                   [&](SaveWorldId, Security::SecureRandomSource &, const SaveOperationHandle &) {
+        return Result<std::shared_ptr<const ICanonicalStateAdapter>>::Success(std::make_shared<SupplementalCapture>(record));
+    },
+                                               .stageRestore = [&](SaveWorldId, std::span<const std::byte>) {
+        auto candidate = std::make_unique<SupplementalRestore>(descriptor, supplementPublished, rejectRestore, &vetoes);
+        auto *check = candidate.get();
+        return Result<EditorPlaySupplementRestore>::Success({std::move(candidate), check});
+    }});
     REQUIRE(f.perception);
     const auto original = f.scenes.ActiveScene();
     REQUIRE(original);
@@ -664,9 +691,17 @@ TEST_CASE("Play slot saves durable AI values while fresh sensing rebuilds derive
     REQUIRE(oldListener);
     REQUIRE(oldTarget);
     const auto authored = f.aiFixture->agent.agent.agent;
-    const auto oldAgent = Value(f.aiRuntime->CapabilityAtSafePoint().ResolveAgent(authored));
+    const auto oldCapability = f.aiRuntime->CapabilityAtSafePoint();
+    const auto oldAgent = Value(oldCapability.ResolveAgent(authored));
+    const auto oldLifetime = Value(oldCapability.CaptureAgentLifetime(oldAgent));
     const auto durable = f.aiFixture->schema->Keys().first(3);
     const auto &sensing = *f.perception;
+    const auto checkDurable = [&](const AgentHandle agent, const EntityRef target, const bool flag) {
+        const auto snapshot = Value(f.aiRuntime->CaptureDecisionSnapshotAtSafePoint(agent));
+        CHECK(Value(snapshot.Read(durable[0].key)) == BlackboardValue{BlackboardScalarValue{flag}});
+        CHECK(Value(snapshot.Read(durable[1].key)) == BlackboardValue{BlackboardScalarValue{BlackboardEntity(target)}});
+        CHECK(Value(snapshot.Read(durable[2].key)) == BlackboardValue{BlackboardEntities(target)});
+    };
     const auto checkProjection = [&](const AgentHandle agent, const std::optional<EntityRef> target) {
         const auto snapshot = Value(f.aiRuntime->CaptureDecisionSnapshotAtSafePoint(agent));
         const auto sources = Value(snapshot.Read(sensing.keys.sources));
@@ -704,12 +739,34 @@ TEST_CASE("Play slot saves durable AI values while fresh sensing rebuilds derive
 
     f.SetAiValue(oldAgent, false);
     f.SetAiReferences(oldAgent, *oldListener);
-    REQUIRE(f.aiRuntime->StartTaskAtSafePoint(oldAgent, AI::TestSupport::MakeIdentity<TaskId>(71)).HasValue());
+    const auto task = Value(f.aiRuntime->StartTaskAtSafePoint(oldAgent, AI::TestSupport::MakeIdentity<TaskId>(71)));
     REQUIRE(f.host->Request({.kind = Editor::PlaySaveCommandKind::Load, .selection = load}).HasValue());
+    const auto failed = f.Rejected();
+    REQUIRE(failed->error);
+    CHECK(failed->error->code.Value() == SaveErrors::DiagnosticUnsupported.code.Value());
+    CHECK(vetoes == 1);
+    CHECK_FALSE(supplementPublished);
+    const auto stillLive = f.scenes.ActiveScene();
+    REQUIRE(stillLive);
+    CHECK(stillLive->SameIncarnation(*original));
+    CHECK(original->IsCurrent());
+    CHECK(Value(oldCapability.ResolveAgent(authored)) == oldAgent);
+    CHECK_FALSE(oldLifetime.IsCancellationRequested());
+    CHECK(Value(oldCapability.InspectTask(oldAgent, task)).state == AiTaskState::Running);
+    checkDurable(oldAgent, *oldListener, false);
+    checkProjection(oldAgent, *oldTarget);
+    CHECK(Value(f.aiRuntime->ReadPerceptionAtSafePoint(*original, *oldListener)).count == 1);
+
+    rejectRestore = false;
+    const auto retry = Value(f.host->Snapshot()->manager->Command(SaveManagerCommandKind::Load, saved.rows.front().slot));
+    REQUIRE(f.host->Request({.kind = Editor::PlaySaveCommandKind::Load, .selection = retry}).HasValue());
     f.Ready();
+    CHECK(supplementPublished);
+    CHECK(vetoes == 1);
     const auto restored = f.scenes.ActiveScene();
     REQUIRE(restored);
     CHECK_FALSE(restored->SameIncarnation(*original));
+    CHECK(oldLifetime.IsCancellationRequested());
     CHECK(f.aiRuntime->Find(oldAgent).HasError());
     const auto listener = restored->Find({1});
     const auto target = restored->Find({2});
@@ -720,10 +777,7 @@ TEST_CASE("Play slot saves durable AI values while fresh sensing rebuilds derive
     CHECK_FALSE(Value(f.aiRuntime->Find(agent)).hasRunningTask);
     CHECK(Value(f.aiRuntime->ReadPerceptionAtSafePoint(*restored, *listener)).count == 0);
     checkProjection(agent, std::nullopt);
-    const auto snapshot = Value(f.aiRuntime->CaptureDecisionSnapshotAtSafePoint(agent));
-    CHECK(Value(snapshot.Read(durable[0].key)) == BlackboardValue{BlackboardScalarValue{true}});
-    CHECK(Value(snapshot.Read(durable[1].key)) == BlackboardValue{BlackboardScalarValue{BlackboardEntity(*target)}});
-    CHECK(Value(snapshot.Read(durable[2].key)) == BlackboardValue{BlackboardEntities(*target)});
+    checkDurable(agent, *target, true);
 
     sense(*restored);
     CHECK(Value(f.aiRuntime->ReadPerceptionAtSafePoint(*restored, *listener)).count == 1);
