@@ -533,4 +533,49 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(fixture.owner.Current() == nullptr);
         CHECK(fixture.owner.Devices().empty());
     }
+
+    TEST_CASE("XRRuntime tracking visibility must match the current lifecycle without advancing a rejected cutoff",
+              "[xr][tracking-owner]") {
+        PublicationFixture fixture;
+        const auto device =
+            fixture.owner.ObserveDevice(XRTrackedDeviceRole::LeftController, XRTrackedDeviceState::TrackingLost, fixture.capabilities);
+        REQUIRE(device.HasValue());
+        REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
+        REQUIRE(fixture.owner.Current() != nullptr);
+        const auto revision = fixture.owner.Current()->Revision();
+        auto current = fixture.Request();
+        SECTION("a focused session remains visible") {
+            REQUIRE(fixture.lifecycle.Snapshot().state == XRSessionState::Focused);
+        }
+        SECTION("focus loss keeps a visible session visible") {
+            REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::FocusLost).HasValue());
+            REQUIRE(fixture.lifecycle.Snapshot().state == XRSessionState::Visible);
+            current.focus = XRTrackingFocusState::Unfocused;
+        }
+        SECTION("visibility loss leaves a running session hidden") {
+            REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::VisibilityLost).HasValue());
+            REQUIRE(fixture.lifecycle.Snapshot().state == XRSessionState::Running);
+            current.focus = XRTrackingFocusState::Unfocused;
+            current.visibility = XRTrackingVisibilityState::Hidden;
+        }
+
+        auto mismatched = current;
+        mismatched.time = {Value<XRRuntimeTime>(200), Value<XRSimulationTime>(160), {}};
+        mismatched.visibility = current.visibility == XRTrackingVisibilityState::Visible ? XRTrackingVisibilityState::Hidden
+                                                                                         : XRTrackingVisibilityState::Visible;
+        const auto rejected = fixture.owner.Publish(mismatched);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
+        CHECK(fixture.owner.Current() == nullptr);
+
+        REQUIRE(fixture.owner.Publish(current).HasValue());
+        const auto *accepted = fixture.owner.Current();
+        REQUIRE(accepted != nullptr);
+        CHECK(accepted->Visibility() == current.visibility);
+        CHECK(accepted->Focus() == current.focus);
+        CHECK(accepted->Revision().Value() == revision.Value() + 1);
+        CHECK(accepted->SampledAt() == current.time.runtimeSample);
+        REQUIRE(accepted->Devices().size() == 1);
+        CHECK(accepted->Devices().front().id == device.Value());
+    }
 }  // namespace Horo::XR::RuntimeInternal

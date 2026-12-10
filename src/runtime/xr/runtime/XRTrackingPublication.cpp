@@ -225,10 +225,14 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Success();
         }
 
-        bool ValidPublicationTime(const TrackingPublicationRequest &request, const XRSessionSnapshot &lifecycle,
-                                  const XRWorldOriginRevision origin, const std::uint64_t revision) noexcept {
-            return (request.focus == XRTrackingFocusState::Focused) == lifecycle.admitsActions && ValidSimulationTime(request.time) &&
-                   request.origin == origin && revision != std::numeric_limits<std::uint64_t>::max();
+        /** @brief Checks the publication cutoff against the current owner lifecycle and origin. */
+        bool ValidPublicationCutoff(const TrackingPublicationRequest &request, const XRSessionSnapshot &lifecycle,
+                                    const XRWorldOriginRevision origin, const std::uint64_t revision) noexcept {
+            const auto visibility = lifecycle.state == XRSessionState::Focused || lifecycle.state == XRSessionState::Visible
+                                        ? XRTrackingVisibilityState::Visible
+                                        : XRTrackingVisibilityState::Hidden;
+            return (request.focus == XRTrackingFocusState::Focused) == lifecycle.admitsActions && request.visibility == visibility &&
+                   ValidSimulationTime(request.time) && request.origin == origin && revision != std::numeric_limits<std::uint64_t>::max();
         }
     }  // namespace
 
@@ -386,7 +390,7 @@ namespace Horo::XR::RuntimeInternal {
         const auto continuity = lifecycle_->trackingContinuity_;
         if (continuity == 0)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        if (!ValidPublicationTime(request, lifecycle_->Snapshot(), origin_, revision_))
+        if (!ValidPublicationCutoff(request, lifecycle_->Snapshot(), origin_, revision_))
             return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
         if (request.time.runtimeSample < lastRuntimeSample_ || *request.time.simulation < lastSimulationSample_)
             return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
