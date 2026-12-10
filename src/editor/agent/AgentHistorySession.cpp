@@ -1,5 +1,6 @@
 #include "AgentHistorySession.h"
 
+#include "Horo/Foundation/JobAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
 
 #include <limits>
@@ -200,7 +201,7 @@ namespace Horo::Agent {
             if (submitted.HasError()) {
                 retryAt = std::chrono::steady_clock::now() + AdmissionRetry;
                 if (desired->project)
-                    phase = Phase::Settled;
+                    phase = IsJobAdmissionPressure(submitted.ErrorValue()) ? Phase::Opening : Phase::Settled;
                 return;
             }
             if (desired->project)

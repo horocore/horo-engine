@@ -471,6 +471,38 @@ namespace Horo::Agent {
         });
     }
 
+    TEST_CASE("Editor history stays opening while I/O queue admission is full", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        Project project;
+        Seed(project, "Existing conversation");
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 1, .ioWorkerCount = 1}};
+        AgentHistorySession session{jobs, project.files, HistoryFilter};
+        PauseHistoryIo pause{jobs};
+        const auto queued = jobs.Submit({.resource = JobResource::Io}, [](const CancellationToken &) {
+        });
+        REQUIRE(queued.HasValue());
+        constexpr auto priority = static_cast<std::size_t>(JobPriority::Background);
+        const auto previousRejections = jobs.AdmissionSnapshot().rejected[priority];
+
+        session.SelectProject(AgentHistoryProject{project.root, "history-project"});
+        REQUIRE(jobs.AdmissionSnapshot().rejected[priority] == previousRejections + 1U);
+        const auto waiting = session.View();
+        REQUIRE(waiting.project.value != 0);
+        CHECK(waiting.phase == Phase::Opening);
+        CHECK_FALSE(waiting.availability);
+        CHECK(waiting.conversations.empty());
+
+        pause.Release();
+        PollUntil(session, [&] {
+            return session.View().availability == Availability::Ready;
+        });
+        const auto opened = session.View();
+        CHECK(opened.phase == Phase::Settled);
+        CHECK(opened.project == waiting.project);
+        REQUIRE(opened.conversations.size() == 1);
+        CHECK(opened.conversations.front().title == "Existing conversation");
+    }
+
     TEST_CASE("Opening local history archives idle conversations and restores their activity", "[unit][agent][conversation_history]") {
         using Phase = AgentHistorySessionPhase;
         constexpr std::uint64_t Now = 2'000'000'000;

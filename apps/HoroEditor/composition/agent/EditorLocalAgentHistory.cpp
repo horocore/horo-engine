@@ -364,8 +364,6 @@ namespace Horo::Editor {
         if (Button(locale, "history_save", Available(view) && !pending_) &&
             Queue(review_->SaveApproved(history_, LocalizedText(locale, "history_title"), WallSeconds()), Action::Save))
             review_.reset();
-        if (view.phase == AgentHistorySessionPhase::Settled && !Available(view))
-            ImGui::TextWrapped("%s", LocalizedText(locale, "history_unavailable").c_str());
     }
 
     /** @brief Shows the same reference in the review and saved history. */
@@ -578,7 +576,8 @@ namespace Horo::Editor {
         const bool enabled = Available(view) && !pending_ && !recovery_ && !recoveryPrompt_;
         ImGui::TextUnformatted(LocalizedText(locale, "history_name").c_str());
         ImGui::BeginDisabled(!enabled);
-        static_cast<void>(Ui::InputTextControl("##LocalHistoryName", title_, AgentHistoryLimits::MaximumTitleBytes, context.theme.fonts));
+        static_cast<void>(
+            Ui::InputTextControl("##LocalHistoryName", title_, AgentHistoryLimits::MaximumTitleBytes + 1U, context.theme.fonts));
         const bool textActive = ImGui::IsItemActive();
         ImGui::EndDisabled();
         if (Button(locale, "history_rename", enabled && !title_.empty() && title_ != conversation.title))
@@ -633,6 +632,8 @@ namespace Horo::Editor {
             if (Button(context.localization, "history_copy_export"))
                 ImGui::SetClipboardText(export_->c_str());
         }
+        if (view.availability && !Available(view))
+            DrawText(LocalizedText(context.localization, "history_unavailable"));
         if (status_)
             ImGui::TextWrapped("%s", LocalizedText(context.localization, status_).c_str());
         return textActive;

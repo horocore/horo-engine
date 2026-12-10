@@ -886,6 +886,143 @@ namespace {
         CHECK(readHistory() == stored);
     }
 
+    TEST_CASE("Saved conversation rename preserves maximum-length UTF-8 titles", "[editor][agent][gui][history]") {
+        using namespace Agent;
+        constexpr auto accent = "\xc3\xa9";
+        constexpr auto prompt = "Original saved prompt";
+        constexpr auto answer = "Original saved response";
+        const auto titleBytes = AgentHistoryLimits::MaximumTitleBytes;
+        const auto originalTitle = std::string(titleBytes - 2U, 'A') + accent;
+        const auto editedTitle = std::string(titleBytes - 2U, 'B') + accent;
+        REQUIRE(originalTitle.size() == titleBytes);
+        REQUIRE(editedTitle.size() == titleBytes);
+        Horo::Tests::OwnedTestDirectory project{"saved-maximum-title"};
+        const auto root = std::filesystem::canonical(project.Path());
+        NativeDurableFileSystem files;
+        const auto now = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        AgentConversationId owner;
+        {
+            auto store = AgentConversationStore::Open(files, root, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            const auto saved = store.RecordCompleted({.title = originalTitle, .userText = prompt, .now = now}, {answer, {}});
+            REQUIRE(saved.HasValue());
+            owner = saved.Value().conversation;
+        }
+
+        {
+            LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+                context.projectFileRoot = &root;
+            }, {}, {}, true, {}, {}, 1};
+            REQUIRE(Await([&] {
+                return !FindLoggedButton(fixture.DrawnText(), "Saved conversations").empty();
+            }));
+            fixture.Activate("Saved conversations##history_manage");
+            REQUIRE(fixture.DrawnText().find(answer) != std::string::npos);
+
+            constexpr auto nameField = "##LocalHistoryName";
+            fixture.Activate(nameField, true);
+            const auto id = fixture.ChatWindow()->GetID(nameField);
+            REQUIRE(ImGui::GetActiveID() == id);
+            auto *input = ImGui::GetInputTextState(id);
+            REQUIRE(input);
+            CHECK(std::string_view{input->TextA.Data} == originalTitle);
+
+            auto &io = ImGui::GetIO();
+            const auto selectAll = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            io.AddKeyEvent(selectAll, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            fixture.Draw(420);
+            REQUIRE(input->HasSelection());
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(selectAll, false);
+            fixture.Draw(420);
+            io.AddInputCharactersUTF8(editedTitle.c_str());
+            fixture.Draw(420);
+            CHECK(std::string_view{input->TextA.Data} == editedTitle);
+            ImGui::ClearActiveID();
+
+            fixture.Activate("Rename##history_rename");
+            REQUIRE(Await([&] {
+                return fixture.DrawnText().find("Conversation history updated.") != std::string::npos;
+            }));
+            CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        }
+
+        const auto reopened = AgentConversationStore::Open(files, root, "layout-test", RedactHistoryDisplayText);
+        REQUIRE(reopened.Availability() == AgentHistoryAvailability::Ready);
+        const auto conversations = reopened.ConversationSnapshot();
+        REQUIRE(conversations);
+        REQUIRE(conversations->size() == 1);
+        const auto &conversation = conversations->front();
+        CHECK(conversation.id == owner);
+        CHECK(conversation.title == editedTitle);
+        REQUIRE(conversation.messages.size() == 2);
+        CHECK(conversation.messages[0].text == prompt);
+        CHECK(conversation.messages[1].text == answer);
+    }
+
+    TEST_CASE("Saved conversations report unavailable history only for the current project", "[editor][agent][gui][history]") {
+        using namespace Agent;
+        const std::string locale = GENERATE("en-US", "tr-TR");
+        CAPTURE(locale);
+        constexpr std::string_view invalidImage{"Synthetic malformed history image"};
+        constexpr auto healthyAnswer = "Answer from the healthy project";
+        Horo::Tests::OwnedTestDirectory damaged{"saved-unavailable-history"};
+        Horo::Tests::OwnedTestDirectory healthy{"saved-available-history"};
+        const auto damagedRoot = std::filesystem::canonical(damaged.Path());
+        const auto healthyRoot = std::filesystem::canonical(healthy.Path());
+        const auto damagedImage = damagedRoot / ".horo/local/agent/conversations.sqlite";
+        NativeDurableFileSystem files;
+        REQUIRE(files.CreateDirectoryPath(damagedImage.parent_path(), DirectoryCreationMode::Parents).HasValue());
+        REQUIRE(files.WriteDurable(damagedImage, std::as_bytes(std::span{invalidImage})).HasValue());
+        const auto original = files.ReadFileBounded(damagedImage, 1024);
+        REQUIRE(original.HasValue());
+        {
+            const auto store = AgentConversationStore::Open(files, damagedRoot, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Corrupt);
+        }
+        {
+            auto store = AgentConversationStore::Open(files, healthyRoot, "healthy-history", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            REQUIRE(
+                store.RecordCompleted({.title = "Healthy history", .userText = "Saved prompt", .now = 1}, {healthyAnswer, {}}).HasValue());
+        }
+
+        LocalAgentFixture fixture{locale, [&](PanelContext &context) {
+            context.projectFileRoot = &damagedRoot;
+        }, {}, {}, true, {}, {}, 1};
+        const auto unavailable = fixture.gui.localization.Get("editor", "workspace.local_agent.history_unavailable");
+        const auto manage = fixture.gui.localization.Get("editor", "workspace.local_agent.history_manage");
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find(unavailable) != std::string::npos;
+        }));
+        const auto unavailableFrame = fixture.DrawnText();
+        CHECK(unavailableFrame.find(invalidImage) == std::string::npos);
+        CHECK(FindLoggedButton(unavailableFrame, manage).empty());
+
+        fixture.panels.DetachAll();
+        PanelContext replacement{.dataBus = fixture.gui.editorEvents,
+                                 .inputRouter = &fixture.gui.input,
+                                 .workspaceInputContext = &fixture.workspace,
+                                 .projectIdentity = "healthy-history",
+                                 .projectFileRoot = &healthyRoot};
+        fixture.panels.AttachAll(replacement);
+        CHECK(fixture.DrawnText().find(unavailable) == std::string::npos);
+        REQUIRE(Await([&] {
+            return !FindLoggedButton(fixture.DrawnText(), manage).empty();
+        }));
+        fixture.Activate((manage + "##history_manage").c_str());
+        const auto healthyFrame = fixture.DrawnText();
+        CHECK(healthyFrame.find(healthyAnswer) != std::string::npos);
+        CHECK(healthyFrame.find(unavailable) == std::string::npos);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+
+        const auto retained = files.ReadFileBounded(damagedImage, 1024);
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value() == original.Value());
+    }
+
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {
         Horo::Tests::OwnedTestDirectory directory{"cloud-profile"};
         const auto path = directory.Path() / "connection.profile";
