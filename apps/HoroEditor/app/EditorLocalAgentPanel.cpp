@@ -1113,6 +1113,35 @@ namespace Horo::Editor {
                 Ui::WrappedButtonLabel layout;
             };
 
+            /** @brief Actions in the Source proposal review share one measured label per action kind. */
+            enum class SourceReviewAction {
+                Restore,
+                Open,
+                AcceptFile,
+                RejectFile,
+                AcceptHunk,
+                RejectHunk,
+                PreviousHunk,
+                NextHunk,
+                PreviousTextPage,
+                NextTextPage,
+                ShowHunks,
+                PreviewCreation,
+                CheckSyntax,
+                CheckCpp,
+                AcceptAll,
+                RejectAll,
+                UndoDecision,
+                PreviousFilePage,
+                NextFilePage,
+                Apply,
+                ConfirmMoves,
+                ConfirmDelete,
+                ConfirmRename,
+                Save,
+                Count
+            };
+
             ReviewButtonPresentation reviewSelectionButton_;
             ReviewButtonPresentation reviewPointingButton_;
             std::array<ReviewButtonPresentation, 2> simulatorAimButtons_;
@@ -1123,6 +1152,7 @@ namespace Horo::Editor {
             ReviewButtonPresentation declineEditPlanButton_;
             ReviewButtonPresentation cancelEditPlanButton_;
             ReviewButtonPresentation openEditPlanPreviewButton_;
+            std::array<ReviewButtonPresentation, static_cast<std::size_t>(SourceReviewAction::Count)> sourceReviewButtons_;
 
             /** @brief Clears the explicitly requested Physics snapshot. */
             void ResetContactReview() noexcept {
@@ -1299,6 +1329,23 @@ namespace Horo::Editor {
                     (ImGui::IsItemFocused() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)))
                     Ui::ShowTooltip(visible.c_str());
                 return clicked;
+            }
+
+            /** @brief Reuses wrapped layout across repeated Source cards while preserving their existing ID scopes. */
+            [[nodiscard]] bool SourceReviewButton(const ILocalizationService &locale, const SourceReviewAction action, const bool enabled) {
+                constexpr std::array keys{
+                    "source_patch_checkpoint_load", "source_patch_review",         "source_patch_accept_file",
+                    "source_patch_reject_file",     "source_patch_accept_hunk",    "source_patch_reject_hunk",
+                    "source_patch_previous_hunk",   "source_patch_next_hunk",      "source_patch_previous_text_page",
+                    "source_patch_next_text_page",  "source_patch_hunks",          "source_patch_create_preview",
+                    "source_patch_check_syntax",    "source_patch_check_cpp",      "source_patch_accept_all",
+                    "source_patch_reject",          "source_patch_undo",           "source_patch_previous_file_page",
+                    "source_patch_next_file_page",  "source_patch_apply",          "source_patch_confirm_moves",
+                    "source_patch_confirm_delete",  "source_patch_confirm_rename", "source_patch_checkpoint_save",
+                };
+                static_assert(keys.size() == static_cast<std::size_t>(SourceReviewAction::Count));
+                const auto index = static_cast<std::size_t>(action);
+                return ReviewButton(locale, keys[index], sourceReviewButtons_[index], enabled);
             }
 
             [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, bool enabled) {
@@ -2558,21 +2605,21 @@ namespace Horo::Editor {
             /** @brief Draws review decisions for one canonical file or hunk. */
             void DrawUnitDecisions(EditorLocalAgentPatchReview &review, const Proposals::ReviewTarget target,
                                    const Proposals::ReviewState state, const bool conflict, const ILocalizationService &locale) {
-                const auto *accept = target.hunk ? "source_patch_accept_hunk" : "source_patch_accept_file";
-                const auto *reject = target.hunk ? "source_patch_reject_hunk" : "source_patch_reject_file";
-                if (Button(locale, accept, !conflict && state != Proposals::ReviewState::Accepted))
+                const auto accept = target.hunk ? SourceReviewAction::AcceptHunk : SourceReviewAction::AcceptFile;
+                const auto reject = target.hunk ? SourceReviewAction::RejectHunk : SourceReviewAction::RejectFile;
+                if (SourceReviewButton(locale, accept, !conflict && state != Proposals::ReviewState::Accepted))
                     DecidePatch(review, target, Proposals::ReviewChoice::Accept);
-                if (Button(locale, reject, state != Proposals::ReviewState::Rejected))
+                if (SourceReviewButton(locale, reject, state != Proposals::ReviewState::Rejected))
                     DecidePatch(review, target, Proposals::ReviewChoice::Reject);
             }
 
             /** @brief Navigates the bounded list while retaining the exact proposal hunk index. */
             void DrawHunkNavigation(EditorLocalAgentPatchReview &review, const std::size_t count, const ILocalizationService &locale) {
-                if (Button(locale, "source_patch_previous_hunk", review.displayedHunk != 0)) {
+                if (SourceReviewButton(locale, SourceReviewAction::PreviousHunk, review.displayedHunk != 0)) {
                     --review.displayedHunk;
                     review.displayedTextPage = 0;
                 }
-                if (Button(locale, "source_patch_next_hunk", review.displayedHunk + 1 < count)) {
+                if (SourceReviewButton(locale, SourceReviewAction::NextHunk, review.displayedHunk + 1 < count)) {
                     ++review.displayedHunk;
                     review.displayedTextPage = 0;
                 }
@@ -2603,9 +2650,9 @@ namespace Horo::Editor {
                     --pages;
                 auto &page = review.displayedTextPage;
                 if (pages > 1) {
-                    if (Button(locale, "source_patch_previous_text_page", page > 0))
+                    if (SourceReviewButton(locale, SourceReviewAction::PreviousTextPage, page > 0))
                         --page;
-                    if (Button(locale, "source_patch_next_text_page", page + 1 < pages))
+                    if (SourceReviewButton(locale, SourceReviewAction::NextTextPage, page + 1 < pages))
                         ++page;
                     const auto position = std::format("{} {}/{}", LocalizedText(locale, "source_patch_text_page"), page + 1, pages);
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, position, Theme::Muted(), fonts);
@@ -2634,7 +2681,7 @@ namespace Horo::Editor {
                     hunks = rename->hunks;
                 if (hunks.empty())
                     return;
-                if (Button(locale, "source_patch_hunks", true)) {
+                if (SourceReviewButton(locale, SourceReviewAction::ShowHunks, true)) {
                     review.expandedFile = review.expandedFile == file ? std::nullopt : std::optional{file};
                     review.displayedHunk = 0;
                     review.displayedTextPage = 0;
@@ -2665,7 +2712,7 @@ namespace Horo::Editor {
                 const auto *preview = std::get_if<Proposals::FilePreview>(&review.plan->entries[index]);
                 if (!preview || !preview->after)
                     return;
-                if (Button(locale, "source_patch_create_preview", true)) {
+                if (SourceReviewButton(locale, SourceReviewAction::PreviewCreation, true)) {
                     review.expandedFile = review.expandedFile == index ? std::nullopt : std::optional{index};
                     review.displayedTextPage = 0;
                 }
@@ -2742,8 +2789,8 @@ namespace Horo::Editor {
                                         Theme::ConsoleWarning(), fonts);
                     return;
                 }
-                const auto *action = script ? "source_patch_check_syntax" : "source_patch_check_cpp";
-                if (Button(locale, action, !patchCheckpoint_.Busy()))
+                const auto action = script ? SourceReviewAction::CheckSyntax : SourceReviewAction::CheckCpp;
+                if (SourceReviewButton(locale, action, !patchCheckpoint_.Busy()))
                     StartPatchDiagnostics(review.plan, index, destination, script);
                 if (observed != patchDiagnostics_.end())
                     DrawPatchFindings(observed->diagnostics, script, locale, fonts);
@@ -2763,7 +2810,7 @@ namespace Horo::Editor {
                 const bool canOpen = state != Rejected && !conflict;
                 if (file.kind == EditorPatchFileKind::Create)
                     DrawCreatePreview(review, index, locale, fonts);
-                else if (Button(locale, "source_patch_review", canOpen))
+                else if (SourceReviewButton(locale, SourceReviewAction::Open, canOpen))
                     status_ = requestSourceReview_(review.proposal, *review.plan, index, command) ? nullptr : "source_patch_unavailable";
                 DrawPatchDiagnostics(review, index, canOpen, locale, fonts);
                 DrawUnitDecisions(review, {index}, state, conflict != nullptr, locale);
@@ -2774,11 +2821,11 @@ namespace Horo::Editor {
             void DrawPatchDecisions(EditorLocalAgentPatchReview &review, const ILocalizationService &locale) {
                 using enum Proposals::ReviewState;
                 const auto state = review.decisions.State().Value();
-                if (Button(locale, "source_patch_accept_all", state != Accepted))
+                if (SourceReviewButton(locale, SourceReviewAction::AcceptAll, state != Accepted))
                     DecidePatch(review, {}, Proposals::ReviewChoice::Accept);
-                if (Button(locale, "source_patch_reject", state != Rejected))
+                if (SourceReviewButton(locale, SourceReviewAction::RejectAll, state != Rejected))
                     DecidePatch(review, {}, Proposals::ReviewChoice::Reject);
-                if (Button(locale, "source_patch_undo", review.decisions.CanUndo())) {
+                if (SourceReviewButton(locale, SourceReviewAction::UndoDecision, review.decisions.CanUndo())) {
                     const auto undone = review.decisions.Undo(*review.plan);
                     status_ = undone.HasError() ? "source_patch_stale" : nullptr;
                     if (undone.HasValue() && undone.Value())
@@ -2992,7 +3039,7 @@ namespace Horo::Editor {
             /** @brief Offers restoration when there is an attached project and no active source review. */
             void DrawPatchRestore(const ILocalizationService &locale) {
                 if (openSources_ && requestSourceReview_ && !buildRoot_.empty() &&
-                    Button(locale, "source_patch_checkpoint_load", CanCheckpointPatchReview()))
+                    SourceReviewButton(locale, SourceReviewAction::Restore, CanCheckpointPatchReview()))
                     LoadPatchReview();
             }
 
@@ -3028,9 +3075,9 @@ namespace Horo::Editor {
                 const auto count = review.files.size();
                 auto &page = review.displayedFilePage;
                 if (count > FilesPerPage) {
-                    if (Button(locale, "source_patch_previous_file_page", page > 0))
+                    if (SourceReviewButton(locale, SourceReviewAction::PreviousFilePage, page > 0))
                         --page;
-                    if (Button(locale, "source_patch_next_file_page", (page + 1) * FilesPerPage < count))
+                    if (SourceReviewButton(locale, SourceReviewAction::NextFilePage, (page + 1) * FilesPerPage < count))
                         ++page;
                 }
                 const auto first = page * FilesPerPage;
@@ -3067,28 +3114,28 @@ namespace Horo::Editor {
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_stale"), Theme::ConsoleWarning(),
                                     fonts);
                 }
-                const auto *action = PatchApplyLabel(kind.value_or(EditorPatchFileKind::Edit), accepted > 1);
+                const auto action = PatchApplyAction(kind.value_or(EditorPatchFileKind::Edit), accepted > 1);
                 ImGui::PushID(static_cast<int>(patchApplyRevision_ >> 32U));
                 ImGui::PushID(static_cast<int>(patchApplyRevision_ & 0xffffffffU));
-                const bool apply = requestSourceReviewApply_ && Button(locale, action, kind.has_value() && !writingAudit);
+                const bool apply = requestSourceReviewApply_ && SourceReviewButton(locale, action, kind.has_value() && !writingAudit);
                 ImGui::PopID();
                 ImGui::PopID();
                 if (apply)
                     QueueSourceApply(review, command);
-                if (!buildRoot_.empty() && Button(locale, "source_patch_checkpoint_save", CanCheckpointPatchReview()))
+                if (!buildRoot_.empty() && SourceReviewButton(locale, SourceReviewAction::Save, CanCheckpointPatchReview()))
                     SavePatchReview(review);
                 ImGui::EndDisabled();
             }
 
             /** @brief Gives native file moves an explicit confirmation action. */
-            static const char *PatchApplyLabel(const EditorPatchFileKind kind, const bool grouped) {
+            static SourceReviewAction PatchApplyAction(const EditorPatchFileKind kind, const bool grouped) {
                 switch (kind) {
                     case EditorPatchFileKind::Delete:
-                        return grouped ? "source_patch_confirm_moves" : "source_patch_confirm_delete";
+                        return grouped ? SourceReviewAction::ConfirmMoves : SourceReviewAction::ConfirmDelete;
                     case EditorPatchFileKind::Rename:
-                        return grouped ? "source_patch_confirm_moves" : "source_patch_confirm_rename";
+                        return grouped ? SourceReviewAction::ConfirmMoves : SourceReviewAction::ConfirmRename;
                     default:
-                        return "source_patch_apply";
+                        return SourceReviewAction::Apply;
                 }
             }
 

@@ -2757,6 +2757,138 @@ namespace {
         CHECK(offered.sources.front().Text() == "original");
     }
 
+    TEST_CASE("Restored source proposal cards keep localized review and decision actions usable at 200 percent",
+              "[editor][agent][source][keyboard]") {
+        const std::string locale = GENERATE("en-US", "tr-TR");
+        CAPTURE(locale);
+        constexpr auto path = "environment-setup-render-pipeline-configuration.cpp";
+        constexpr auto original = "int shading = 1;\n";
+        TestSupport::SourceProject project;
+        project.Put(original, path);
+        SourceFileOpenService owner{project.directory};
+        const auto opened = owner.Open({.path = path});
+        REQUIRE(opened.HasValue());
+        REQUIRE(opened.Value().sourceSnapshot);
+        const auto source = *opened.Value().sourceSnapshot;
+        const std::array sources{source};
+        const auto json = std::string{R"({"version":1,"files":[{"kind":"edit","path":")"} + path +
+                          R"(","hunks":[{"offset":14,"before":"1","after":"2"}]}]})";
+        const auto prepared = PrepareEditorLocalPatchReview(json, {{source}, "test", 1}, "layout-test", 1);
+        REQUIRE(prepared.HasValue());
+        const auto &review = prepared.Value();
+        NativeDurableFileSystem files;
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+
+        std::size_t openedReviews{};
+        LocalAgentFixture fixture{locale, [&](PanelContext &context) {
+            context.projectFileRoot = &project.directory;
+            context.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            context.requestSourceReview = [&](const Proposals::ChangeSet &, const Proposals::WorkspaceEditPlan &plan,
+                                              const std::size_t index, EditorWorkspaceViewCommandData &) {
+                const auto *planned = std::get_if<Proposals::FilePreview>(&plan.entries[index]);
+                REQUIRE(planned);
+                REQUIRE(planned->after);
+                CHECK(index == 0);
+                CHECK(planned->before.SharesStateWith(source));
+                CHECK(*planned->after == "int shading = 2;\n");
+                ++openedReviews;
+                return true;
+            };
+        }};
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        constexpr float width = 185.0F;
+        const auto label = [&](const std::string_view key) -> const std::string & {
+            return fixture.gui.localization.Get("editor", std::string{"workspace.local_agent."}.append(key));
+        };
+        const auto checkLabel = [&](const std::string &log, const std::string_view key, const bool mustWrap = false) {
+            CAPTURE(key);
+            const auto button = FindLoggedButton(log, label(key));
+            CHECK_FALSE(button.empty());
+            if (mustWrap)
+                CHECK(button.find('\n') != std::string_view::npos);
+        };
+        const auto press = [&](const ImGuiKey key) {
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(key, true);
+            fixture.Draw(width);
+            io.AddKeyEvent(key, false);
+            fixture.Draw(width);
+            fixture.Draw(width);
+        };
+        const auto activateByKeyboard = [&](const char *id) {
+            CAPTURE(id);
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            const auto prompt = chat->GetID("##Prompt");
+            const auto target = chat->GetID(id);
+            auto *gui = ImGui::GetCurrentContext();
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetFocusID(prompt, chat);
+            ImGui::SetNavCursorVisible(true);
+            fixture.Draw(width);
+            REQUIRE(gui->NavWindow == chat);
+            REQUIRE(gui->NavId == prompt);
+            REQUIRE(gui->NavIdIsAlive);
+            for (std::size_t step = 0; step < 32 && (gui->NavWindow != chat || gui->NavId != target); ++step)
+                press(ImGuiKey_Tab);
+            REQUIRE(gui->NavWindow == chat);
+            REQUIRE(gui->NavId == target);
+            REQUIRE(gui->NavIdIsAlive);
+            const auto item = ImGui::WindowRectRelToAbs(chat, chat->NavRectRel[ImGuiNavLayer_Main]);
+            CHECK(item.GetHeight() > 0.0F);
+            CHECK(item.Min.x >= chat->InnerClipRect.Min.x - 1.0F);
+            CHECK(item.Max.x <= chat->InnerClipRect.Max.x + 1.0F);
+            CHECK(item.Min.y >= chat->InnerClipRect.Min.y - 1.0F);
+            CHECK(item.Max.y <= chat->InnerClipRect.Max.y + 1.0F);
+            press(ImGuiKey_Enter);
+        };
+        const auto compact = [](std::string value) {
+            std::erase_if(value, [](const char byte) {
+                return byte == ' ' || byte == '\n' || byte == '\r';
+            });
+            return value;
+        };
+        const auto decisionIs = [&](const std::string &log, const std::string_view key) {
+            return compact(log).find(compact(label(key))) != std::string::npos;
+        };
+
+        REQUIRE((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0);
+        fixture.Draw(width);
+        checkLabel(fixture.DrawnText(width), "source_patch_checkpoint_load");
+        activateByKeyboard("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] {
+            return decisionIs(fixture.DrawnText(width), "source_patch_checkpoint_loaded");
+        }));
+        const auto pending = fixture.DrawnText(width);
+        CHECK(compact(pending).find(path) != std::string::npos);
+        CHECK(decisionIs(pending, "patch_file_pending"));
+        checkLabel(pending, "source_patch_review", true);
+        checkLabel(pending, "source_patch_reject_file");
+
+        activateByKeyboard("###source_patch_review");
+        CHECK(openedReviews == 1);
+        activateByKeyboard("###source_patch_reject_file");
+        const auto rejected = fixture.DrawnText(width);
+        CHECK(decisionIs(rejected, "patch_file_rejected"));
+        checkLabel(rejected, "source_patch_undo");
+        ImGui::ActivateItemByID(fixture.ChatWindow()->GetID("###source_patch_review"));
+        fixture.Draw(width);
+        CHECK(openedReviews == 1);
+
+        activateByKeyboard("###source_patch_undo");
+        CHECK(decisionIs(fixture.DrawnText(width), "patch_file_pending"));
+        activateByKeyboard("###source_patch_review");
+        CHECK(openedReviews == 2);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+        std::ifstream disk{project.directory / path, std::ios::binary};
+        CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == original);
+    }
+
     TEST_CASE("A restored hunk review shows both texts and pages through the entire proposal", "[editor][agent][source]") {
         enum class FinalPage {
             ProposedTail,
