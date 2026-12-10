@@ -156,7 +156,7 @@ namespace {
         std::shared_ptr<McpLocalTransport> local;
     };
 
-    TEST_CASE("Every numeric inspection query agrees through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
+    TEST_CASE("Every object inspection query agrees through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
         const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(FixtureEndpoint());
         const InspectionAdapterPair adapters(endpoint);
         const Json rect{{"minimum", {0, 0}}, {"maximum", {1, 1}}, {"aspect", 1}};
@@ -190,6 +190,76 @@ namespace {
             CHECK(outdated.at("status") == "failed");
             CHECK(outdated["error"]["code"] == "scene_stale");
         }
+    }
+
+    TEST_CASE("Authored scene snapshot pages agree through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
+        std::size_t reads{};
+        const auto readScene = [&](const ObjectInspectionRequest &request) {
+            ++reads;
+            CHECK(request.objects.empty());
+            CHECK(request.limit == 1);
+            if (request.offset == 0) {
+                CHECK_FALSE(request.expected);
+                return Result<SceneSnapshotPage>::Success({
+                    .scene = Scene,
+                    .records = {{42, {1, 2, 3}, {0, 0, 1, 0}, {1, 2, 1}}},
+                    .nextOffset = 1,
+                    .dirty = true,
+                });
+            }
+            CHECK(request.offset == 1);
+            REQUIRE(request.expected);
+            if (*request.expected != Scene)
+                return Result<SceneSnapshotPage>::Failure(MakeError(ErrorCodeDescriptor{
+                    .domain = ErrorDomainId{"editor.inspection"},
+                    .code = ErrorCode{"scene_stale"},
+                    .defaultSeverity = ErrorSeverity::Warning,
+                }));
+            return Result<SceneSnapshotPage>::Success({
+                .scene = Scene,
+                .records = {{8, {4, 5, 6}, {0, 0, 0, 1}, {1, 1, 1}}},
+                .dirty = true,
+            });
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
+            .project = "project-one",
+            .authorizationRevision = 3,
+            .owner = std::this_thread::get_id(),
+            .readScene = readScene,
+        });
+        const InspectionAdapterPair adapters(endpoint);
+        REQUIRE(adapters.toolCount == 1);
+
+        const auto first = adapters.Compare("scene.snapshot", {{"limit", 1}});
+        REQUIRE(first.at("status") == "succeeded");
+        const auto &page = first.at("result");
+        CHECK(page.at("scene").at("epoch") == Scene.epoch);
+        CHECK(page.at("scene").at("revision") == Scene.revision);
+        CHECK(page.at("dirty") == true);
+        REQUIRE(page.at("records").size() == 1);
+        const auto &record = page.at("records").front();
+        CHECK(record.at("object") == 42);
+        CHECK((record.at("translation") == Json{1, 2, 3}));
+        CHECK((record.at("rotationXYZW") == Json{0, 0, 1, 0}));
+        CHECK((record.at("scale") == Json{1, 2, 1}));
+        CHECK(page.at("nextOffset") == 1);
+
+        Json continuation{{"limit", 1}, {"offset", page.at("nextOffset")}, {"scene", page.at("scene")}};
+        const auto last = adapters.Compare("scene.snapshot", continuation);
+        REQUIRE(last.at("status") == "succeeded");
+        const auto &lastPage = last.at("result");
+        CHECK(lastPage.at("scene") == page.at("scene"));
+        CHECK(lastPage.at("dirty") == true);
+        REQUIRE(lastPage.at("records").size() == 1);
+        CHECK(lastPage.at("records").front().at("object") == 8);
+        CHECK_FALSE(lastPage.contains("nextOffset"));
+
+        continuation["scene"]["revision"] = Scene.revision - 1;
+        const auto stale = adapters.Compare("scene.snapshot", continuation);
+        CHECK(stale.at("status") == "failed");
+        CHECK(stale.at("error").at("code") == "scene_stale");
+        CHECK(stale.at("result").is_null());
+        CHECK(reads == 6);
     }
 
     TEST_CASE("Unavailable viewport geometry preserves authored inspection on both MCP transports",
