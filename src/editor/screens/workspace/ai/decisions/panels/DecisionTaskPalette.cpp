@@ -14,6 +14,7 @@
 #include <charconv>
 #include <cstddef>
 #include <limits>
+#include <ranges>
 #include <string_view>
 
 namespace Horo::Editor {
@@ -35,6 +36,24 @@ namespace Horo::Editor {
                 return !blocked && diagnostic == nullptr;
             }
         };
+
+        /** @brief Visible provider and reusable compatibility evidence for the current draw. */
+        struct PaletteRow final {
+            std::size_t choice{};
+            std::optional<TaskAvailability> evidence;
+        };
+
+        /** @brief Changes the popup identity when any visible ordinal changes provider, even within the same catalog. */
+        void TrackVisiblePaletteRows(DecisionTaskPaletteDraft &draft, std::span<const PaletteRow> rows,
+                                     std::span<const DecisionTaskChoice> choices) {
+            const auto identities = rows | std::views::transform([choices](const auto &row) {
+                return choices[row.choice].type;
+            });
+            if (std::ranges::equal(identities, draft.visibleTasks))
+                return;
+            draft.visibleTasks.assign(identities.begin(), identities.end());
+            ++draft.visibleRevision;
+        }
 
         /** @brief Displays the first exact compiler incompatibility for a declared Blackboard requirement. */
         const char *BindingDiagnostic(const AI::DecisionBlackboardBindingIssues &issues) {
@@ -234,6 +253,7 @@ namespace Horo::Editor {
             draft.capability.reset();
             draft.origin.reset();
             draft.role.reset();
+            TrackVisiblePaletteRows(draft, {}, choices);
             return nullptr;
         }
 
@@ -247,11 +267,6 @@ namespace Horo::Editor {
         DrawTaskMetadataFilters(localization, fonts, choices, draft);
         static_cast<void>(Ui::CheckboxControl(text("workspace.decision_graph.task_filter_verified_compatible").c_str(),
                                               &draft.verifiedCompatibleOnly, fonts));
-
-        struct PaletteRow final {
-            std::size_t choice{};
-            std::optional<TaskAvailability> evidence; /**< Reused by filtering, the selected row and shared combo callbacks. */
-        };
 
         constexpr auto Maximum = AI::DecisionNodeGeneration::MaximumNodes;
         std::array<PaletteRow, Maximum> visible;
@@ -271,6 +286,7 @@ namespace Horo::Editor {
             if (choices[index].type == draft.selected)
                 selection = count;
         }
+        TrackVisiblePaletteRows(draft, std::span{visible}.first(static_cast<std::size_t>(count)), choices);
         if (count == 0) {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("workspace.source_edit.no_match"), Theme::Text(), fonts);
             return nullptr;
@@ -304,11 +320,14 @@ namespace Horo::Editor {
             return diagnostic ? text(diagnostic).c_str() : nullptr;
         },
         };
-        // An open popup's row indices belong to the catalog revision that presented them.
+        // A popup can reuse row ordinals only for the same catalog and ordered visible providers.
         std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> revisionId;
         const auto revision = std::to_chars(revisionId.data(), revisionId.data() + revisionId.size(), catalog.revision);
         ImGui::PushID(revisionId.data(), revision.ptr);
+        const auto visibility = std::to_chars(revisionId.data(), revisionId.data() + revisionId.size(), draft.visibleRevision);
+        ImGui::PushID(revisionId.data(), visibility.ptr);
         const bool changed = Ui::ComboControl("##DecisionTaskChoice", &selection, count + 1, items, fonts);
+        ImGui::PopID();
         ImGui::PopID();
         if (changed) {
             draft.selected = selection == 0 ? AI::DecisionNodeTypeId{} : choice(selection).type;

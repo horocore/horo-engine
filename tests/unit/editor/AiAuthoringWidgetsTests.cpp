@@ -79,6 +79,21 @@ namespace Horo::Editor {
                 return choice;
             }
 
+            void ArmFirstPaletteRow(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft, ImGuiID field) {
+                auto *window = ImGui::FindWindowByName("Decision palette test");
+                REQUIRE(window);
+                REQUIRE(field != 0);
+                ImGui::FocusWindow(window);
+                ImGui::ActivateItemByID(field);
+                REQUIRE(DrawPalette(catalog, draft) == nullptr);
+                const auto &popups = GImGui->OpenPopupStack;
+                REQUIRE_FALSE(popups.empty());
+                auto *popup = popups.back().Window;
+                REQUIRE(popup);
+                ImGui::FocusWindow(popup);
+                ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, popup->GetID(1)));
+            }
+
             void DrawDialogs(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view, const AssetBrowserCommandSink &emit,
                              bool &textInputOwned) {
                 imgui.BeginFrame();
@@ -171,31 +186,72 @@ namespace Horo::Editor {
         const DecisionTaskPaletteCatalog current{replacement, revision + 0x100000000};
         DecisionTaskPaletteDraft draft;
 
-        const auto open = [&](const DecisionTaskPaletteCatalog &catalog, ImGuiID field) {
-            auto *window = ImGui::FindWindowByName("Decision palette test");
-            REQUIRE(window);
-            REQUIRE(field != 0);
-            ImGui::FocusWindow(window);
-            ImGui::ActivateItemByID(field);
-            REQUIRE(fixture.DrawPalette(catalog, draft) == nullptr);
-            const auto &popups = GImGui->OpenPopupStack;
-            REQUIRE_FALSE(popups.empty());
-            auto *popup = popups.back().Window;
-            REQUIRE(popup);
-            ImGui::FocusWindow(popup);
-            ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, popup->GetID(1)));
-        };
-
         ImGuiID field{};
         REQUIRE(fixture.DrawPalette(initial, draft, &field) == nullptr);
         CHECK_FALSE(draft.selected.IsValid());
-        open(initial, field);
+        fixture.ArmFirstPaletteRow(initial, draft, field);
 
         CHECK(fixture.DrawPalette(current, draft, &field) == nullptr);
         REQUIRE_FALSE(draft.selected.IsValid());
-        open(current, field);
+        fixture.ArmFirstPaletteRow(current, draft, field);
         CHECK(fixture.DrawPalette(current, draft) == &replacement.front());
         CHECK(draft.selected == second);
+    }
+
+    TEST_CASE("A saved Blackboard revision cannot retarget an open Decision palette row", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        AuthoringWidgetsFixture fixture;
+        Fixture providers;
+        const auto firstKey = MakeIdentity<BlackboardKeyId>(1);
+        const auto secondKey = MakeIdentity<BlackboardKeyId>(2);
+        std::array registrations{Registration(providers.probe, 501), Registration(providers.probe, 502)};
+        registrations[0].contract.descriptor.requirements = {
+            {.key = firstKey, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadWrite, .source = Location()}};
+        registrations[1].contract.descriptor.requirements = {
+            {.key = secondKey, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadWrite, .source = Location()}};
+        const auto nodes = DecisionNodeGeneration::Capture(registrations, providers.admission);
+        REQUIRE(nodes.HasValue());
+        const auto metadata = DecisionBlackboardProviderMetadata::Capture(*nodes.Value());
+        REQUIRE(metadata.HasValue());
+        const auto makeChoice = [](const DecisionNodeRegistration &entry, const char *label) {
+            const auto &descriptor = entry.contract.descriptor;
+            return DecisionTaskChoice{descriptor.type, descriptor.origin.provider, descriptor.origin.version, label};
+        };
+        const std::array choices{makeChoice(registrations[0], "First task"), makeChoice(registrations[1], "Replacement task")};
+
+        const auto capture = [&](BlackboardKeyId available, BlackboardKeyId unavailable) {
+            const std::array keys{BlackboardKeyDescriptor{.key = available, .kind = BlackboardValueKind::Boolean},
+                                  BlackboardKeyDescriptor{.key = unavailable, .kind = BlackboardValueKind::SignedInteger}};
+            return BlackboardSchema::Capture({SchemaId(), 1, BlackboardUnknownValuePolicy::Reject, keys});
+        };
+        const auto original = capture(firstKey, secondKey);
+        const auto refreshed = capture(secondKey, firstKey);
+        REQUIRE(original.HasValue());
+        REQUIRE(refreshed.HasValue());
+        REQUIRE(original.Value().Identity() == refreshed.Value().Identity());
+        REQUIRE(original.Value().Version() == refreshed.Value().Version());
+
+        constexpr std::uint64_t catalogRevision = 0x100000004;
+        const DecisionTaskPaletteCatalog initial{choices, catalogRevision, metadata.Value().get(), &original.Value()};
+        const DecisionTaskPaletteCatalog current{choices, catalogRevision, metadata.Value().get(), &refreshed.Value()};
+        DecisionTaskPaletteDraft draft{.verifiedCompatibleOnly = true};
+        ImGuiID field{};
+        REQUIRE(fixture.DrawPalette(initial, draft, &field) == nullptr);
+        fixture.ArmFirstPaletteRow(initial, draft, field);
+
+        SECTION("the open row selects its original provider when the saved source is unchanged") {
+            CHECK(fixture.DrawPalette(initial, draft) == &choices[0]);
+            CHECK(draft.selected == choices[0].type);
+        }
+        SECTION("a newly compatible provider requires a fresh press") {
+            CHECK(fixture.DrawPalette(current, draft, &field) == nullptr);
+            REQUIRE_FALSE(draft.selected.IsValid());
+            fixture.ArmFirstPaletteRow(current, draft, field);
+            CHECK(fixture.DrawPalette(current, draft) == &choices[1]);
+            CHECK(draft.selected == choices[1].type);
+        }
+        CHECK(providers.probe.factories == 0);
     }
 
     TEST_CASE("Decision task palette filters actual capability and provider declarations", "[unit][editor][decision][palette]") {
@@ -380,7 +436,9 @@ namespace Horo::Editor {
         auto *window = ImGui::FindWindowByName("##ContentBrowserCreateTaskDecision");
         REQUIRE(window);
         const auto revision = std::to_string(view.taskCatalogRevision);
-        const auto scope = ImHashStr("##DecisionTaskChoice", 0, window->GetID(revision.c_str()));
+        const auto visibility = std::to_string(state.initialTaskPalette.visibleRevision);
+        const auto visibleScope = ImHashStr(visibility.c_str(), 0, window->GetID(revision.c_str()));
+        const auto scope = ImHashStr("##DecisionTaskChoice", 0, visibleScope);
         ImGui::FocusWindow(window);
         ImGui::ActivateItemByID(ImHashStr("Combo#####DecisionTaskChoice", 0, scope));
         draw();
