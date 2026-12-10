@@ -36,6 +36,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -2164,12 +2165,15 @@ namespace Horo::Editor {
                 return false;
             }
 
-            /** @brief Shows the exact project-relative path and selects by the current tab's stable identity. */
+            /** @brief Shows the project-relative path and binds the row to the displayed workspace and source revision. */
             void DrawOpenSourceRow(const ILocalizationService &locale, const SourceDocumentSnapshot &source) {
                 const auto identity = source.Identity();
-                const auto id = std::to_string(identity.instance.Value());
+                constexpr std::size_t MaximumHexDigits = 2 * sizeof(std::uint64_t);
+                std::array<char, 3 * MaximumHexDigits + 2> rowId;
+                const auto id = std::format_to_n(rowId.data(), rowId.size(), "{:x}/{:x}/{:x}", contextGeneration_,
+                                                 identity.instance.Value(), source.Revision());
                 const auto &path = identity.key.source.Value();
-                ImGui::PushID(id.c_str());
+                ImGui::PushID(rowId.data(), id.out);
                 ImGui::PushTextWrapPos(0);
                 ImGui::TextUnformatted(path.data(), path.data() + path.size());
                 ImGui::PopTextWrapPos();

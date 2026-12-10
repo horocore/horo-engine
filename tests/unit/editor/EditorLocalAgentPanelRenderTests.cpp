@@ -41,6 +41,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -137,6 +138,18 @@ namespace {
             ImGui::ActivateItemByID(chat->GetID(id));
             if (text)
                 ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+            Draw(420);
+        }
+
+        /** @brief Selects a source row in this fixture's initial workspace attachment. */
+        void SelectOpenFile(const SourceDocumentSnapshot &source) {
+            auto *chat = ChatWindow();
+            REQUIRE(chat);
+            constexpr std::uint64_t InitialWorkspaceGeneration = 1;
+            const auto row =
+                std::format("{:x}/{:x}/{:x}", InitialWorkspaceGeneration, source.Identity().instance.Value(), source.Revision());
+            ImGui::FocusWindow(chat);
+            ImGui::ActivateItemByID(ImHashStr("###context_file_add", 0, chat->GetID(row.c_str())));
             Draw(420);
         }
 
@@ -3160,16 +3173,8 @@ namespace {
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Compare the explicitly selected sources");
         fixture.Activate("###context_file_offer");
-        const auto selectFile = [&](const DocumentInstanceId instance) {
-            auto *chat = fixture.ChatWindow();
-            REQUIRE(chat);
-            const auto key = std::to_string(instance.Value());
-            ImGui::FocusWindow(chat);
-            ImGui::ActivateItemByID(ImHashStr("###context_file_add", 0, chat->GetID(key.c_str())));
-            fixture.Draw(420);
-        };
-        selectFile(changing.Identity().instance);
-        selectFile(retained.Identity().instance);
+        fixture.SelectOpenFile(changing);
+        fixture.SelectOpenFile(retained);
 
         bool selectReplacement = false;
         SECTION("a closed tab is no longer an invisible selection") {
@@ -3189,7 +3194,7 @@ namespace {
         const auto picker = fixture.DrawnText();
         CHECK(picker.find("A selected source changed or closed.") != std::string::npos);
         if (selectReplacement)
-            selectFile(changing.Identity().instance);
+            fixture.SelectOpenFile(open.front());
         fixture.Activate("###context_files_preview");
         const auto reviewed = fixture.DrawnText();
         CHECK(reviewed.find("retained context line") != std::string::npos);
@@ -3197,6 +3202,86 @@ namespace {
         CHECK((reviewed.find("replacement context line") != std::string::npos) == selectReplacement);
         CHECK(reviewed.find("Review the exact context") != std::string::npos);
         CHECK(owner.Snapshot(retained.Identity().instance).Value().SharesStateWith(retained));
+    }
+
+    TEST_CASE("Queued keyboard selection belongs to the displayed open source revision", "[editor][agent][gui][source]") {
+        const auto selectFresh = GENERATE(false, true);
+        CAPTURE(selectFresh);
+        TestSupport::SourceProject project;
+        project.Put("positive context\n", "retained.cpp");
+        project.Put("original source context\n", "changing.cpp");
+        SourceDocumentService owner{project.directory};
+        const auto retained = owner.Open(project.Identity("retained.cpp", 1), project.directory / "retained.cpp").Value();
+        const auto changing = owner.Open(project.Identity("changing.cpp", 2), project.directory / "changing.cpp").Value();
+        std::array open{retained, changing};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.openSourceSnapshots = [&]() -> std::span<const SourceDocumentSnapshot> {
+                return open;
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Compare the explicitly selected sources");
+        fixture.Activate("###context_file_offer");
+        const auto initial = fixture.DrawnText();
+        REQUIRE(initial.find("retained.cpp") != std::string::npos);
+        REQUIRE(initial.find("changing.cpp") != std::string::npos);
+        REQUIRE_FALSE(FindLoggedButton(initial, "Select file").empty());
+
+        const auto press = [&](const ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(key, true);
+            fixture.Draw(420);
+            ImGui::GetIO().AddKeyEvent(key, false);
+            fixture.Draw(420);
+            fixture.Draw(420);
+        };
+        const auto focusPrevious = [&](const char *anchor, const int steps) {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            const auto anchorId = chat->GetID(anchor);
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetFocusID(anchorId, chat);
+            ImGui::SetNavCursorVisible(true);
+            fixture.Draw(420);
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(ImGuiMod_Shift, true);
+            for (int step = 0; step < steps; ++step)
+                press(ImGuiKey_Tab);
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            fixture.Draw(420);
+            const auto *context = ImGui::GetCurrentContext();
+            REQUIRE(context->NavWindow == chat);
+            REQUIRE(context->NavIdIsAlive);
+            REQUIRE(context->NavId != anchorId);
+        };
+        focusPrevious("###context_cancel", 2);
+        press(ImGuiKey_Enter);
+        REQUIRE_FALSE(FindLoggedButton(fixture.DrawnText(), "Remove from selection").empty());
+
+        focusPrevious("###context_files_preview", 1);
+        const auto revised =
+            owner.Edit(changing.Identity().instance, {changing.Revision(), 0, changing.Text().size(), "new source context\n"});
+        REQUIRE(revised.HasValue());
+        REQUIRE(revised.Value().Identity() == changing.Identity());
+        REQUIRE(revised.Value().Revision() > changing.Revision());
+        open[1] = revised.Value();
+        if (selectFresh) {
+            fixture.Draw(420);
+            focusPrevious("###context_files_preview", 1);
+        }
+        press(ImGuiKey_Enter);
+
+        fixture.Activate("###context_files_preview");
+        const auto review = fixture.DrawnText();
+        CHECK(review.find("Review the exact context") != std::string::npos);
+        CHECK(review.find("positive context") != std::string::npos);
+        CHECK(review.find("original source context") == std::string::npos);
+        CHECK((review.find("new source context") != std::string::npos) == selectFresh);
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Snapshot(retained.Identity().instance).Value().SharesStateWith(retained));
+        CHECK(owner.Snapshot(changing.Identity().instance).Value().SharesStateWith(revised.Value()));
     }
 
     TEST_CASE("Structural review requires the exact destination set", "[editor][agent][source]") {
@@ -3308,11 +3393,7 @@ namespace {
         fixture.Enter("##Model", "editor-structural-patch");
         fixture.Enter("##Prompt", "Propose a new file and rename the attached one");
         fixture.Activate("###context_file_offer");
-        auto *chat = fixture.ChatWindow();
-        REQUIRE(chat);
-        const auto instance = std::to_string(source.Identity().instance.Value());
-        ImGui::ActivateItemByID(ImHashStr("###context_file_add", 0, chat->GetID(instance.c_str())));
-        fixture.Draw(420);
+        fixture.SelectOpenFile(source);
         fixture.Activate("###context_files_preview");
         fixture.Activate("###context_approve");
         REQUIRE(Await([&] {
@@ -3432,8 +3513,8 @@ namespace {
             io.AddKeyEvent(ImGuiKey_Enter, false);
             fixture.Draw(350);
         };
-        select(fixture.ChatWindow()->GetID("2"), "###context_file_add");
-        select(fixture.ChatWindow()->GetID("1"), "###context_file_add");
+        fixture.SelectOpenFile(two);
+        fixture.SelectOpenFile(one);
         fixture.Activate("###context_files_preview");
         REQUIRE(fixture.DrawnText().find(longPath) != std::string::npos);
         fixture.Activate("###context_approve");
