@@ -1,6 +1,7 @@
 #include "OpenXRActionBindings.h"
 #include "support/OpenXRActionBindingTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <format>
 #include <new>
@@ -406,6 +407,93 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(native.stops == 3);
         CHECK(fixture.script.liveActions == 0);
+    }
+
+    TEST_CASE("OpenXR native haptic focus refusal fences both pending effects before the lifecycle event", "[xr][openxr][haptics]") {
+        std::vector<XrPath> attempted;
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        const auto checkFocusRefusal = [](const Result<void> &refused) {
+            REQUIRE(refused.HasError());
+            CHECK(refused.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+            CHECK(refused.ErrorValue().message.find(std::to_string(XR_SESSION_NOT_FOCUSED)) != std::string::npos);
+        };
+        SECTION("Apply detects lost focus while both previous effects are owned") {
+            native.applyResult = XR_SESSION_NOT_FOCUSED;
+            checkFocusRefusal(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse));
+            native.applyResult = XR_SUCCESS;
+        }
+        SECTION("Stop detects lost focus while the other effect is also owned") {
+            native.stopResult = XR_SESSION_NOT_FOCUSED;
+            checkFocusRefusal(fixture.owner.StopHaptic(session, LeftVibration.role));
+            native.stopResult = XR_SUCCESS;
+        }
+        const auto priorApplies = native.applies;
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasError());
+        CHECK(native.applies == priorApplies);
+
+        native.onStop = [&attempted](XrPath hand) {
+            attempted.push_back(hand);
+            return XR_SESSION_NOT_FOCUSED;
+        };
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        const std::vector expected{native.routes[0].hand, native.routes[1].hand};
+        CHECK(attempted == expected);
+        CHECK(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasError());
+        CHECK(native.applies == priorApplies);
+
+        attempted.clear();
+        native.onStop = [&attempted](XrPath hand) {
+            attempted.push_back(hand);
+            return XR_SUCCESS;
+        };
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(attempted == expected);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR focus refusal does not invent a stop for an unsubmitted effect", "[xr][openxr][haptics]") {
+        std::vector<XrPath> stopped;
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        const auto otherEffect = GENERATE(false, true);
+        if (otherEffect)
+            REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        native.applyResult = XR_SESSION_NOT_FOCUSED;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        native.applyResult = XR_SUCCESS;
+        // The rejected pulse owns nothing, so this hand can use its real route without waiting for a synthetic stop.
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        native.onStop = [&stopped](XrPath hand) {
+            stopped.push_back(hand);
+            return XR_SUCCESS;
+        };
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(stopped == (otherEffect ? std::vector{native.routes[1].hand} : std::vector<XrPath>{}));
+        REQUIRE(fixture.owner.Close().HasValue());
     }
 
     TEST_CASE("OpenXR haptic session loss fences output before the lifecycle event arrives", "[xr][openxr][haptics]") {

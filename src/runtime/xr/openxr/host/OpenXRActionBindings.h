@@ -684,8 +684,8 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<std::uint32_t> SuggestHaptics(const Profile &profile, std::span<XrActionSuggestedBinding> output) const;
         /** @brief Requires the admitted profile and exactly one bound output on the dedicated hand action. */
         [[nodiscard]] Result<void> ValidateHapticSource(std::size_t hand);
-        /** @brief Withdraws new vibration admission for the session and requests retirement of retained outputs on native loss. */
-        void ObserveHapticSessionLoss(XrResult result) noexcept;
+        /** @brief Requests cancellation for submitted output on focus refusal and withdraws session admission on native loss. */
+        void ObserveHapticSessionStatus(XrResult result) noexcept;
         /** @brief Stops one original action; expected focus/loss results retain native debt for the caller's lifecycle. */
         [[nodiscard]] Result<XrResult> StopNativeHaptic(std::size_t hand);
         /** @brief Stops retained outputs before destroying their native actions. Failed destruction remains retryable. */
