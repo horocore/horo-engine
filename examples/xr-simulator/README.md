@@ -44,6 +44,14 @@ two valid samples, for a total of 0.75 units along X. The Game view clears
 during the failed and unfocused steps. A reset admits a fresh session after
 the final loss.
 
+Replay `Scenarios/hand-tracking.json` for two synthetic left-hand samples. The
+first supplies a palm and index fingertip. The second moves the palm and omits
+the fingertip to model incomplete joint tracking. The cube stays still because
+neither sample supplies a movement action. To author joint positions and radii
+interactively, reset the simulator session and select **Author synthetic hand
+joints** in the simulator panel. These samples contain authored poses and radii
+only.
+
 To record, select **Record interaction**, change controls while Play runs, then
 **Finish recording** and **Export synthetic recording** before stopping Play.
 The output is under `.horo/xr-simulator/captures/` in that project. A partial

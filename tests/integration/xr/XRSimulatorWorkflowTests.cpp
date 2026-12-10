@@ -354,6 +354,43 @@ namespace {
         REQUIRE(second->Model().Snapshot().state.session.session == target.state.session.session);
     }
 
+    TEST_CASE("Shipped simulator hand scenario publishes both samples without moving gameplay", "[xr][simulator][workflow][hand-sample]") {
+        Project project;
+        auto workflow = Open(project.root);
+        const auto asset = workflow->Artifacts()->ReadScenario("Scenarios/hand-tracking.json");
+        REQUIRE(asset.HasValue());
+        const auto decoded = ParseXRSimulatorScenario(asset.Value());
+        REQUIRE(decoded.HasValue());
+        REQUIRE(decoded.Value().Provenance() == XRSimulatorProvenance::SyntheticScenario);
+        const auto steps = decoded.Value().Steps();
+        REQUIRE(steps.size() == 2);
+        REQUIRE(steps[0].jointCount == 2);
+        CHECK(steps[0].joints[0].joint == XRHandJoint::Palm);
+        CHECK(steps[0].joints[1].joint == XRHandJoint::IndexTip);
+        CHECK(steps[0].joints[1].hand == XRHandedness::Left);
+        CHECK(steps[0].joints[1].radiusMeters.value_or(0.0F) == Catch::Approx(0.008F));
+        REQUIRE(steps[1].jointCount == 1);
+        CHECK(steps[1].joints[0].joint == XRHandJoint::Palm);
+        CHECK(steps[1].joints[0].pose.position.y > steps[0].joints[0].pose.position.y);
+
+        const auto before = workflow->Model().Snapshot().state.session.session;
+        REQUIRE(workflow->Model().Import(before, asset.Value()).HasValue());
+        Frame(*workflow);
+        Apply(*workflow, XRSimulatorCommandKind::Replay);
+        const auto origin = X(*workflow);
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            CAPTURE(index);
+            Frame(*workflow);
+            CHECK(workflow->Model().Snapshot().state.cursor == index + 1);
+            REQUIRE(workflow->Preview().has_value());
+            CHECK(X(*workflow) == origin);
+        }
+        Frame(*workflow);
+        CHECK(workflow->Model().Snapshot().state.playback == XRSimulatorPlayback::Paused);
+        CHECK_FALSE(workflow->Preview().has_value());
+        CHECK(X(*workflow) == origin);
+    }
+
     TEST_CASE("Shipped XR fault scenario replays wait, focus loss and terminal retirement on fresh owners", "[xr][simulator][workflow]") {
         Project project;
         auto workflow = Open(project.root);
