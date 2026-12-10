@@ -2910,6 +2910,82 @@ namespace {
         CHECK(LoadEditorPatchCheckpoint(project.directory, "layout-test", std::span{&latest, 1}, {}).HasError());
     }
 
+    TEST_CASE("Restoring a text review checks native source evidence before reopening its Source view",
+              "[editor][agent][source][history]") {
+        using namespace Proposals;
+        const bool changedOnDisk = GENERATE(false, true);
+        CAPTURE(changedOnDisk);
+        constexpr std::string_view original = "one two\n";
+        constexpr std::string_view external = "one NEW\n";
+        static_assert(original.size() == external.size());
+        TestSupport::SourceProject project;
+        project.Put(original, "file.cpp");
+        SourceFileOpenService owner{project.directory};
+        const auto opened = owner.Open({.path = "file.cpp"});
+        REQUIRE(opened.HasValue());
+        REQUIRE(opened.Value().sourceSnapshot);
+        const auto offered = *opened.Value().sourceSnapshot;
+        const std::array sources{offered};
+        auto planned = PrepareEditorLocalPatchReview(
+            R"({"version":1,"files":[{"kind":"edit","path":"file.cpp","hunks":[{"offset":0,"before":"one","after":"three"}]}]})",
+            {{offered}, "test", 1}, "layout-test", 1);
+        REQUIRE(planned.HasValue());
+        auto review = std::move(planned).Value();
+        REQUIRE(review.offeredPaths.size() == 1);
+        CHECK(review.offeredPaths.front() == offered.Identity().key.source);
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        NativeDurableFileSystem files;
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        const auto readDisk = [](const std::filesystem::path &path) {
+            std::ifstream disk{path, std::ios::binary};
+            REQUIRE(disk.good());
+            return std::string(std::istreambuf_iterator<char>{disk}, {});
+        };
+        const auto checkpoint = project.directory / ".horo/local/agent/source-review";
+        const auto beforeRestore = readDisk(checkpoint);
+        if (changedOnDisk)
+            project.Put(external, "file.cpp");
+        REQUIRE(offered.IsCurrent());
+        REQUIRE(offered.Text() == original);
+        const auto exactDisk = changedOnDisk ? external : original;
+        REQUIRE(readDisk(project.directory / "file.cpp") == exactDisk);
+
+        unsigned routes{};
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            panel.requestSourceReview = [&](const auto &proposal, const auto &plan, const std::size_t operation, auto &) {
+                const auto overlay = SourceReviewOverlay::Capture(proposal, plan, operation);
+                REQUIRE(overlay.HasValue());
+                CHECK(overlay.Value().Source().SharesStateWith(offered));
+                CHECK(proposal.Digest() == review.proposal.Digest());
+                ++routes;
+                return true;
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Activate("###source_patch_checkpoint_load");
+        constexpr auto loaded = "Saved source review restored.";
+        constexpr auto stale = "The saved decisions require the original source versions.";
+        std::string result;
+        REQUIRE(Await([&] {
+            result = fixture.DrawnText();
+            return result.find(loaded) != std::string::npos || result.find(stale) != std::string::npos;
+        }));
+        CHECK((result.find(stale) != std::string::npos) == changedOnDisk);
+        CHECK((result.find(loaded) != std::string::npos) == !changedOnDisk);
+        fixture.Activate("###source_patch_review");
+        CHECK(routes == (changedOnDisk ? 0U : 1U));
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Documents().Snapshot(offered.Identity().instance).Value().SharesStateWith(offered));
+        CHECK(owner.Documents().History(offered.Identity().instance).Value().undoEntries == 0);
+        CHECK(readDisk(checkpoint) == beforeRestore);
+        CHECK(readDisk(project.directory / "file.cpp") == exactDisk);
+    }
+
     TEST_CASE("A review checkpoint retains the full set of offered source paths", "[editor][agent][source]") {
         using namespace Proposals;
         TestSupport::SourceProject project;

@@ -41,21 +41,15 @@ namespace Horo::Editor {
                                         const DurableFileSystem &files, std::vector<Proposals::SourcePathObservation> &observations,
                                         const CancellationToken &stop);
 
-    /** @brief Restricts saved-base observation when restoring structural review checkpoints. */
-    enum class EditorPatchSourceScope : std::uint8_t {
-        All,
-        Renames
-    };
-
     /** @brief Rechecks the saved bases of proposed source operands on an I/O worker.
      * @param cards File cards in canonical proposal order. @param root Active project root.
      * @param files Host read authority. @param plan Matching detached plan, updated with per-file conflicts on mismatches.
-     * @param stop Cooperative cancellation. @param scope Source operations to observe.
+     * @param stop Cooperative cancellation.
      * @return Success when observation completed, or the cancellation error.
      */
     [[nodiscard]] Result<void> ObserveEditorPatchSourceBases(std::span<const EditorPatchFileCard> cards, const std::filesystem::path &root,
                                                              const DurableFileSystem &files, Proposals::WorkspaceEditPlan &plan,
-                                                             const CancellationToken &stop, EditorPatchSourceScope scope);
+                                                             const CancellationToken &stop);
 
     /** @brief Read-only filesystem authority and any exact destinations selected for the current reply. */
     struct EditorPatchReviewFiles final {

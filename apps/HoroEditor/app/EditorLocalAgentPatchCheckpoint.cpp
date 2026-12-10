@@ -147,7 +147,7 @@ namespace Horo::Editor {
                 return LoadResult::Failure(planned.ErrorValue());
             auto plan = std::move(planned).Value();
             if (files) {
-                const auto checked = ObserveEditorPatchSourceBases(cards, root, *files, plan, stop, EditorPatchSourceScope::Renames);
+                const auto checked = ObserveEditorPatchSourceBases(cards, root, *files, plan, stop);
                 if (checked.HasError())
                     return LoadResult::Failure(checked.ErrorValue());
             }

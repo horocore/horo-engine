@@ -109,13 +109,12 @@ namespace Horo::Editor {
     /** @copydoc ObserveEditorPatchSourceBases */
     Result<void> ObserveEditorPatchSourceBases(const std::span<const EditorPatchFileCard> cards, const std::filesystem::path &root,
                                                const DurableFileSystem &files, Proposals::WorkspaceEditPlan &plan,
-                                               const CancellationToken &stop, const EditorPatchSourceScope scope) {
+                                               const CancellationToken &stop) {
         using enum Proposals::PlanConflictReason;
         for (std::size_t index = 0; index < cards.size(); ++index) {
             auto &entry = plan.entries[index];
             const auto *preview = std::get_if<Proposals::FilePreview>(&entry);
-            if (!preview || !preview->before.BaseRevision() ||
-                (scope == EditorPatchSourceScope::Renames && cards[index].kind != EditorPatchFileKind::Rename))
+            if (!preview || !preview->before.BaseRevision())
                 continue;
             const std::span source{&preview->before, 1};
             const auto disk = SourceBatchDiskEvidence::Capture(root, source, files, stop);
@@ -234,8 +233,7 @@ namespace Horo::Editor {
             return ReviewResult::Failure(planned.ErrorValue());
         auto plan = std::move(planned).Value();
         if (files) {
-            const auto checked =
-                ObserveEditorPatchSourceBases(cards, files->root, files->files, plan, files->stop, EditorPatchSourceScope::All);
+            const auto checked = ObserveEditorPatchSourceBases(cards, files->root, files->files, plan, files->stop);
             if (checked.HasError())
                 return ReviewResult::Failure(checked.ErrorValue());
         }
