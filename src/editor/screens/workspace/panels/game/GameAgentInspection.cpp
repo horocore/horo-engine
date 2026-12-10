@@ -321,8 +321,10 @@ namespace Horo::Editor {
                                  text(navigation->enabled ? "ai_inspection_navigation_enabled" : "ai_inspection_navigation_disabled")),
                      Theme::Muted());
             for (const auto &memory : snapshot.stimuli)
-                line(std::format("{} {} · {} {} · {} {:.2f}", text("ai_inspection_perception"), memory.key.sense.Value(),
-                                 text("ai_inspection_stimulus"), memory.key.stimulus.Value(), text("ai_inspection_age"), memory.ageSeconds),
+                line(std::format("{} {} · {} {} · {} · {} {:.2f}", text("ai_inspection_perception"), memory.key.sense.Value(),
+                                 text("ai_inspection_stimulus"), memory.key.stimulus.Value(),
+                                 text(memory.sensed ? "ai_inspection_currently_sensed" : "ai_inspection_remembered"),
+                                 text("ai_inspection_age"), memory.ageSeconds),
                      Theme::Muted());
         }
 

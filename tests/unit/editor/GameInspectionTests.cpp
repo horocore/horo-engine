@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
+#include <format>
 #include <imgui_internal.h>
 #include <memory>
 #include <string_view>
@@ -140,6 +141,57 @@ namespace Horo::Editor::Tests {
         CHECK_FALSE(draw({}).visibleAgent);
         CHECK_FALSE(FindInspectionChild(window));
         CHECK_FALSE(draw(newHistory).visibleAgent);
+    }
+
+    TEST_CASE("Game inspection distinguishes current and remembered Perception at the same age", "[unit][editor][game][ai]") {
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        const auto *locale = GENERATE("en-US", "tr-TR");
+        LoadCatalog(localization, locale);
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        const bool english = std::string_view{locale} == "en-US";
+        const auto sensed = english ? "Currently sensed" : "Şu anda algılanıyor";
+        const auto remembered = english ? "Remembered" : "Hatırlanıyor";
+
+        const AI::AgentHandle agent{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
+        auto current = Snapshot(agent, 7);
+        auto snapshot = std::make_shared<AI::AiAgentInspectionSnapshot>(*current.snapshot);
+        const auto memory = [](const std::uint64_t stimulus, const bool sensed) -> AI::AiInspectionStimulus {
+            return {{AI::PerceptionListenerTypeId::Create(3).Value(),
+                     AI::SenseTypeId::Create(7).Value(),
+                     AI::StimulusTypeId::Create(stimulus).Value(),
+                     {13, 5, 1}},
+                    1,
+                    5,
+                    1.25,
+                    sensed};
+        };
+        snapshot->stimuli = {memory(31, true), memory(32, false)};
+        current.snapshot = std::move(snapshot);
+        const std::array history{std::move(current)};
+
+        GameAgentInspection inspection;
+        const auto draw = [&] {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({225, 710});
+            ImGui::Begin("Perception inspection test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            const auto result = inspection.Draw(history, nullptr, false, context);
+            const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            CHECK_FALSE(result.action);
+            return output;
+        };
+        static_cast<void>(draw());
+        auto *window = ImGui::FindWindowByName("Perception inspection test");
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        const auto output = draw();
+        const auto &age = kGameTextScope.Text(localization, "ai_inspection_age");
+        CHECK(output.find(std::format("31 · {} · {} 1.25", sensed, age)) != std::string::npos);
+        CHECK(output.find(std::format("32 · {} · {} 1.25", remembered, age)) != std::string::npos);
     }
 
     TEST_CASE("Game diagnostic navigation honors the current problem evidence and command slot", "[unit][editor][game][ai]") {

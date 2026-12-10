@@ -3227,6 +3227,8 @@
     "workspace.game.ai_debug_set_breakpoint": {"text": "Bir sonraki ziyarette duraklat"},
     "workspace.game.ai_debug_clear_breakpoint": {"text": "Kesme noktasını kaldır"},
     "workspace.game.ai_inspection_perception": {"text": "Algı duyusu"},
+    "workspace.game.ai_inspection_currently_sensed": {"text": "Şu anda algılanıyor"},
+    "workspace.game.ai_inspection_remembered": {"text": "Hatırlanıyor"},
     "workspace.game.ai_inspection_perception_drops": {"text": "Blackboard’a alınmayan algı kayıtları"},
     "workspace.game.ai_inspection_perception_event_drops": {"text": "Reddedilen oynanış algısı iletileri"},
     "workspace.game.ai_inspection_provider": {"text": "Sağlayıcı"},
