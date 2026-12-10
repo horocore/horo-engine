@@ -9,6 +9,7 @@
 #include "Horo/XR/XRIdentity.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -231,6 +232,27 @@ namespace Horo::Editor {
         mutable std::optional<std::uint64_t> stagedPreview_;
     };
 
+    /** @brief Read-only presentation progress scoped to one immersive plan and its worker. */
+    class ImmersivePlanProgress final {
+    public:
+        /** @brief Distinguishes initial planning from inspection of a model-produced proposal. */
+        enum class Phase : std::uint8_t {
+            Planning,
+            InspectingProposal
+        };
+
+        /** @brief Reads the phase on the owner lane while the plan remains pending. */
+        [[nodiscard]] Phase CurrentPhase() const noexcept {
+            return phase_.load(std::memory_order_relaxed);
+        }
+
+    private:
+        friend class ImmersiveAgentRequest;
+
+        /** @brief The plan worker publishes the phase only. There is no associated payload. */
+        std::atomic<Phase> phase_{Phase::Planning};
+    };
+
     /** @brief An owner-admitted inference request that can move to a worker without borrowing editor state. */
     class ImmersiveAgentRequest final {
     public:
@@ -257,11 +279,13 @@ namespace Horo::Editor {
          * @param provider Host-selected provider. @param turnId Nonzero host-issued identity.
          * @param limits Host draft budget. @param validateTool Host registry and policy check.
          * @param stop Worker cancellation. @param approvedContext Optional consented context for the captured project.
+         * @param progress Optional presentation-only state for this plan, borrowed through the call.
          * @return Inert draft or terminal rejection.
          */
         [[nodiscard]] ImmersivePlanReview Plan(Agent::IModelProvider &provider, std::uint64_t turnId, const Agent::AgentTurnLimits &limits,
                                                const Agent::AgentPlanToolValidator &validateTool = {}, std::stop_token stop = {},
-                                               const Agent::AgentTurnContext *approvedContext = nullptr);
+                                               const Agent::AgentTurnContext *approvedContext = nullptr,
+                                               ImmersivePlanProgress *progress = nullptr);
 
     private:
         friend class ImmersiveAuthoringContext;

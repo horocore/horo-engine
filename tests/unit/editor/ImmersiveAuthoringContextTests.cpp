@@ -424,6 +424,8 @@ namespace Horo::Editor {
 
         TEST_CASE("Immersive review preserves measured inspection timing without a failed draft", "[agent][immersive][turn][plan]") {
             using enum Agent::AgentTurnStatus;
+            using enum ImmersivePlanProgress::Phase;
+            ImmersivePlanProgress progress;
             ImmersiveAuthoringContext owner;
             const auto context = owner.Publish(Opening(), {});
             REQUIRE(context);
@@ -434,10 +436,15 @@ namespace Horo::Editor {
             REQUIRE(request);
             PlanningModel model;
             model.tools = {{"change", "scene.change", "{}"}};
+            model.duringInference = [&] {
+                CHECK(progress.CurrentPhase() == Planning);
+            };
 
-            const auto review = request->Plan(model, 1, {}, [](const Agent::ModelToolIntent &) {
+            CHECK(progress.CurrentPhase() == Planning);
+            const auto review = request->Plan(model, 1, {}, [&](const Agent::ModelToolIntent &) {
+                CHECK(progress.CurrentPhase() == InspectingProposal);
                 return Agent::AgentPlanToolInspection{ToolDenied};
-            });
+            }, {}, nullptr, &progress);
             REQUIRE(review.Status() == ToolDenied);
             CHECK_FALSE(review.Read(*context));
             CHECK_FALSE(review.ReadSceneProposal(*context));

@@ -102,6 +102,7 @@ namespace Horo::Editor {
             ImmersivePlanningContext context;
             CancellationSource approval;
             std::shared_ptr<EditorLocalAgentContext> consent; /**< Retains exact project policy until viewport approval retires. */
+            std::shared_ptr<ImmersivePlanProgress> progress;  /**< Shared only with the worker for this exact plan. */
             std::optional<ImmersivePlanReview> review;
             std::optional<EditorScenePlanImpact> impact;
             std::optional<SceneReviewClock::time_point> dispatchedAt;
@@ -1633,15 +1634,16 @@ namespace Horo::Editor {
                         return;
                     }
                     editPlan_->consent = std::make_shared<EditorLocalAgentContext>(std::move(offer.consent));
-                    auto task =
-                        BackgroundTurn::Operation{[request = std::move(*pending), consent = editPlan_->consent, endpoint = offer.endpoint,
-                                                   serial = editPlan_->turn](const std::stop_token stop) mutable -> Reply {
+                    editPlan_->progress = std::make_shared<ImmersivePlanProgress>();
+                    auto task = BackgroundTurn::Operation{[request = std::move(*pending), consent = editPlan_->consent,
+                                                           progress = editPlan_->progress, endpoint = offer.endpoint,
+                                                           serial = editPlan_->turn](const std::stop_token stop) mutable -> Reply {
                         ModelProviderConfig config{.endpoint = std::move(endpoint)};
                         config.enabledFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
                         auto model = CreateOllamaModelProvider(std::move(config));
                         auto context = consent->Dispatch(stop);
                         const AgentTurnLimits limits{.maximumRounds = 1, .maximumToolCalls = 1};
-                        return EditPlanReply{serial, request.Plan(*model, serial, limits, {}, stop, &context)};
+                        return EditPlanReply{serial, request.Plan(*model, serial, limits, {}, stop, &context, progress.get())};
                     }};
                     response_.clear();
                     modelUsage_.reset();
@@ -1770,18 +1772,23 @@ namespace Horo::Editor {
                 const auto width = ImGui::GetContentRegionAvail().x;
                 const auto *draft = state.review ? state.review->ReadSceneProposal(state.context) : nullptr;
                 if (!draft || !state.impact) {
-                    const char *status = state.staged ? "xr_edit_plan_staged"
-                                         : Busy()     ? "xr_edit_plan_pending"
-                                                      : "xr_edit_plan_unavailable";
+                    const bool pending = !state.staged && state.dispatchedAt && Busy();
+                    const char *status = "xr_edit_plan_unavailable";
+                    if (state.staged)
+                        status = "xr_edit_plan_staged";
+                    else if (pending)
+                        status = state.progress->CurrentPhase() == ImmersivePlanProgress::Phase::InspectingProposal
+                                     ? "xr_edit_plan_inspecting"
+                                     : "xr_edit_plan_pending";
                     Ui::WrappedText(width, LocalizedText(locale, status), Theme::Text(), fonts);
                     if (state.staged && state.previewPreparation) {
                         DrawEditPlanTiming(locale, fonts, state.stagedTiming);
                         DrawEditPlanTime(locale, fonts, "xr_edit_plan_preview_preparation_ms", state.previewPreparation->count());
-                    } else if (Busy() && state.dispatchedAt) {
+                    } else if (pending) {
                         const auto elapsed =
                             std::chrono::duration_cast<std::chrono::seconds>(SceneReviewClock::now() - *state.dispatchedAt);
                         DrawEditPlanTime(locale, fonts, "xr_edit_plan_elapsed_seconds", elapsed.count());
-                    } else if (state.review) {
+                    } else if (state.review && state.review->Status() != AgentTurnStatus::Completed) {
                         DrawEditPlanTiming(locale, fonts, state.review->ReadTiming(state.context));
                     }
                     return;

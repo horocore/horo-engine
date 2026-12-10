@@ -241,6 +241,7 @@
     "workspace.local_agent.xr_edit_plan_deny": {"text": "Decline request"},
     "workspace.local_agent.xr_edit_plan_dismiss": {"text": "Cancel XR Edit plan and preview"},
     "workspace.local_agent.xr_edit_plan_pending": {"text": "Planning the Scene proposal…"},
+    "workspace.local_agent.xr_edit_plan_inspecting": {"text": "Inspecting the Scene proposal…"},
     "workspace.local_agent.xr_edit_plan_elapsed_seconds": {"text": "Elapsed since request {0} s"},
     "workspace.local_agent.xr_edit_plan_inference_ms": {"text": "Model inference {0} ms"},
     "workspace.local_agent.xr_edit_plan_tool_inspection_ms": {"text": "Proposal tool inspection {0} ms"},

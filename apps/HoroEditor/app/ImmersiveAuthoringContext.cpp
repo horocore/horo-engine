@@ -301,7 +301,8 @@ namespace Horo::Editor {
     /** @copydoc ImmersiveAgentRequest::Plan */
     ImmersivePlanReview ImmersiveAgentRequest::Plan(Agent::IModelProvider &provider, const std::uint64_t turnId,
                                                     const Agent::AgentTurnLimits &limits, const Agent::AgentPlanToolValidator &validateTool,
-                                                    const std::stop_token stop, const Agent::AgentTurnContext *approvedContext) {
+                                                    const std::stop_token stop, const Agent::AgentTurnContext *approvedContext,
+                                                    ImmersivePlanProgress *progress) {
         const bool hasExactlyOneInspector = static_cast<bool>(catalog_) != static_cast<bool>(validateTool);
         if (!reviewOnly_ || !hasExactlyOneInspector)
             return {context_, {.status = Agent::AgentTurnStatus::InvalidRequest}, stop};
@@ -317,6 +318,8 @@ namespace Horo::Editor {
             return IsCurrent();
         }};
         const Agent::AgentPlanToolValidator inspect = [&](const Agent::ModelToolIntent &intent) {
+            if (progress)
+                progress->phase_.store(ImmersivePlanProgress::Phase::InspectingProposal, std::memory_order_relaxed);
             auto inspected = catalog_ ? catalog_->Inspect(intent) : validateTool(intent);
             if (!MatchesPlanScene(inspected, context_.Identity()))
                 return Agent::AgentPlanToolInspection{Agent::AgentTurnStatus::ContextDenied};
