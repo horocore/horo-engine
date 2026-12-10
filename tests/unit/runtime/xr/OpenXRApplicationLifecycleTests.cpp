@@ -634,6 +634,42 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(rejected.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
             CHECK_FALSE(fixture.play->UsesXrScene());
         }
+        SECTION("definitive native calibration loss withdraws the right owner before cleanup") {
+            const auto failure = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE, XR_SESSION_LOSS_PENDING);
+            const bool instanceLost = failure == XR_ERROR_INSTANCE_LOST;
+            const bool lost = failure == XR_ERROR_SESSION_LOST || instanceLost;
+            CAPTURE(failure);
+            REQUIRE(fixture.play->ReadSetup().rendererReady);
+            auto &native = fixture.script.native;
+            native.fail = "locate-space";
+            native.failureResult = failure;
+            const auto rejected = participant->Prepare(fixture.definition, fixture.scene->View());
+            native.fail = {};
+            REQUIRE(rejected.HasError());
+            const auto &expected =
+                failure == XR_ERROR_RUNTIME_FAILURE ? XR::XRErrors::OperationUnavailable : XR::XRErrors::RuntimeUnavailable;
+            CHECK(rejected.ErrorValue().domain.Value() == expected.domain.Value());
+            CHECK(rejected.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(rejected.ErrorValue().message ==
+                  "OpenXR observe calibration reference in World failed; native result=" + std::to_string(failure));
+            CHECK(std::ranges::count(native.calls, "locate-space") == 1);
+            CHECK_FALSE(fixture.play->UsesXrScene());
+            CHECK_FALSE(fixture.session->HasInputProjection());
+            CHECK(fixture.play->ReadInspection().session == (lost ? XR::XRSessionState::Lost : XR::XRSessionState::Ready));
+            CHECK(fixture.play->ReadSetup().rendererReady == !instanceLost);
+            REQUIRE(fixture.session->RetainedSession());
+            CHECK(native.liveSessions == 1);
+            CHECK(fixture.script.swapchain.destroys == 0);
+
+            REQUIRE(fixture.play->PollEvents().HasValue());
+            CHECK_FALSE(fixture.session->RetainedSession());
+            CHECK(native.liveSessions == 0);
+            CHECK(fixture.script.swapchain.destroys == 1);
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+            REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Idle).HasValue());
+            CHECK(fixture.play->RequestSetupTest().HasValue() == !instanceLost);
+        }
         SECTION("the retained origin must remain current through the publication gate") {
             auto prepared = participant->Prepare(fixture.definition, fixture.scene->View());
             REQUIRE(prepared.HasValue());

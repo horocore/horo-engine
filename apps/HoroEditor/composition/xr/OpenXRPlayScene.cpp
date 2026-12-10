@@ -702,8 +702,10 @@ namespace Horo::Application::Internal {
         if (geometry->mounted) {
             if (!tracking.worldFromBase)
                 return Result<void>::Failure(MakeError(XRErrors::PoseInvalid));
-            if (auto calibrated = CalibrateMounted(host, *tracking.worldFromBase); calibrated.HasError())
+            if (auto calibrated = CalibrateMounted(host, *tracking.worldFromBase); calibrated.HasError()) {
+                host.RevokeNativeOwnerAdmission(PoseLocationOwnerLoss(calibrated.ErrorValue()));
                 return calibrated;
+            }
         }
         if (auto valid = Validate(host); valid.HasError())
             return Result<void>::Failure(valid.ErrorValue());

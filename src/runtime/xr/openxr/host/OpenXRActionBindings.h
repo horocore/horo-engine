@@ -15,8 +15,8 @@ namespace Horo::XR::OpenXRInternal {
     /** @brief Exact cause identifying a focus refusal from the authorized native action sync. */
     extern const ErrorCodeDescriptor NativeActionSyncUnfocused;
 
-    /** @brief Reads definitive native owner loss carried by an exact presentation locate failure. */
-    [[nodiscard]] NativeOwnerLoss PresentationOwnerLoss(const Error &error) noexcept;
+    /** @brief Reads definitive native owner loss carried by an exact pose location failure. */
+    [[nodiscard]] NativeOwnerLoss PoseLocationOwnerLoss(const Error &error) noexcept;
 
     /** @brief Registered native profile path; native spellings never enter persistence or gameplay identity. */
     struct NativeInteractionProfilePath final {

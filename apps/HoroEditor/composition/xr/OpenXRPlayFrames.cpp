@@ -747,7 +747,7 @@ namespace Horo::Application::Internal {
         }
         const auto acquired = render_->PrepareProjectionInputs();
         if (acquired.HasError()) {
-            if (const auto loss = PresentationOwnerLoss(acquired.ErrorValue()); loss != NativeOwnerLoss::None) {
+            if (const auto loss = PoseLocationOwnerLoss(acquired.ErrorValue()); loss != NativeOwnerLoss::None) {
                 RevokeNativeOwnerAdmission(loss);
                 return acquired;
             }
