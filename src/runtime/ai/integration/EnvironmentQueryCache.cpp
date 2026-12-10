@@ -104,7 +104,7 @@ namespace Horo::AI {
     /** @copydoc QueryResultCache::Create */
     Result<QueryResultCache> QueryResultCache::Create(const Runtime::RuntimeSceneView &scene, const QueryResultCacheLimits limits) {
         using Output = Result<QueryResultCache>;
-        if (!limits.WithinHardLimits() || limits.maximumEntries > limits.maximumBytes / sizeof(Entry))
+        if (!limits.WithinHardLimits() || limits.maximumBytes < sizeof(Entry))
             return Output::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         if (!scene.IsCurrent())
             return Output::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
@@ -118,7 +118,10 @@ namespace Horo::AI {
     /** @copydoc QueryResultCache::QueryResultCache */
     QueryResultCache::QueryResultCache(const Runtime::RuntimeSceneView &scene, const QueryResultCacheLimits limits)
         : scene_(scene), limits_(limits) {
-        entries_.reserve(limits.maximumEntries);
+        // Leave payload space when the byte ceiling is tighter than the requested entry ceiling.
+        constexpr std::size_t minimumEntryBytes = sizeof(Entry) + sizeof(QueryExecutionResult) + 1;
+        const auto byteBound = std::max(std::size_t{1}, limits.maximumBytes / minimumEntryBytes);
+        entries_.reserve(std::min(limits.maximumEntries, byteBound));
         bytes_ = entries_.capacity() * sizeof(Entry);
     }
 
@@ -171,7 +174,8 @@ namespace Horo::AI {
             entries_.erase(replaced);
         }
         // Make room before allocating the copy. Eviction only releases the cache's own snapshot share.
-        while (entries_.size() == limits_.maximumEntries || charge > limits_.maximumBytes - bytes_) {
+        while (entries_.size() == limits_.maximumEntries || entries_.size() == entries_.capacity() ||
+               charge > limits_.maximumBytes - bytes_) {
             bytes_ -= entries_.front().charge;
             entries_.erase(entries_.begin());
         }

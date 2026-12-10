@@ -958,6 +958,8 @@ namespace Horo::Application::CharacterSceneProductTest {
             GameplayUnqualified,
             AuthoredPointDefaultBudget,
             AuthoredPointProjectBudget,
+            AuthoredPointAdaptiveNoCache,
+            AuthoredPointAdaptiveSmallCache,
             PendingOnShutdown,
             PendingOnCellWithdrawal,
             MountedVisibilityWithoutBody,
@@ -968,7 +970,8 @@ namespace Horo::Application::CharacterSceneProductTest {
                      Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
                      Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
                      Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::AuthoredPointDefaultBudget,
-                     Scenario::AuthoredPointProjectBudget, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal,
+                     Scenario::AuthoredPointProjectBudget, Scenario::AuthoredPointAdaptiveNoCache,
+                     Scenario::AuthoredPointAdaptiveSmallCache, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal,
                      Scenario::MountedVisibilityWithoutBody, Scenario::MountedVisibilityWithBody);
         const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
         const bool withdrawQuerier = scenario == Scenario::PendingOnCellWithdrawal;
@@ -979,11 +982,13 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
         const bool authoredProjectBudget = scenario == Scenario::AuthoredPointProjectBudget;
-        const bool detachedPoint = authoredProjectBudget || scenario == Scenario::AuthoredPointDefaultBudget;
+        const bool smallAdaptiveCache = scenario == Scenario::AuthoredPointAdaptiveSmallCache;
+        const bool adaptivePoint = smallAdaptiveCache || scenario == Scenario::AuthoredPointAdaptiveNoCache;
+        const bool detachedPoint = adaptivePoint || authoredProjectBudget || scenario == Scenario::AuthoredPointDefaultBudget;
         const bool gameplayTest =
             scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified || scenario == Scenario::GameplayMixed;
         const bool deterministic =
-            detachedPoint || scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
+            (detachedPoint && !adaptivePoint) || scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
         const bool authored = gameplayTest || scenario == Scenario::AuthoredMixed || mountedVisibility;
         const bool scoreCost = scenario != Scenario::Reachability;
         const bool usesDistance = (authored && !mountedVisibility) || scenario == Scenario::DistancePriority ||
@@ -1037,7 +1042,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(generator.HasValue());
         }
         const auto weight = scenario == Scenario::CostPriority ? 100u : 1u;
-        auto query = deterministic || mountedVisibility ? std::move(generator)
+        auto query = deterministic || adaptivePoint || mountedVisibility ? std::move(generator)
                      : surface && !surfaceNavigation
                          ? AddBuiltinPointDistanceTest(generator.Value(), MakeIdentity<QueryStageId>(2), {2'000, true})
                          : AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2),
@@ -1117,6 +1122,12 @@ namespace Horo::Application::CharacterSceneProductTest {
         constexpr std::size_t smallQueryBudget = 2048;
         if (authoredProjectBudget)
             fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"query":{"maximumWorkUnitsPerTick":2048}})");
+        if (adaptivePoint) {
+            fixture.project.WriteProjectMetadata(
+                smallAdaptiveCache
+                    ? R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":256,"maximumBytes":4096,"lifetimeTicks":16}}})"
+                    : R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048}})");
+        }
         const auto add = [&](const std::uint8_t serial, const std::string_view type, const std::string &path,
                              std::vector<std::uint8_t> bytes) {
             const auto id = Assets::AssetId::FromBytes({serial});
@@ -1241,19 +1252,26 @@ namespace Horo::Application::CharacterSceneProductTest {
                 input.mountedWorld = mountedWorld;
                 input.worldJobs = &project.jobs;
             }
-            if (authoredProjectBudget)
+            if (authoredProjectBudget || adaptivePoint)
                 CHECK(project.queryWorkUnitsLimit == smallQueryBudget);
+            AiTaskSchedulerSettings scheduler{.mode = deterministic ? AiSchedulingMode::Deterministic : AiSchedulingMode::BestEffort};
+            if (adaptivePoint) {
+                CHECK(project.decisionScheduler.mode == AiSchedulingMode::BestEffort);
+                scheduler = project.decisionScheduler;
+                REQUIRE(project.queryCacheLimits.has_value() == smallAdaptiveCache);
+                if (smallAdaptiveCache) {
+                    CHECK(project.queryCacheLimits->maximumEntries == 256);
+                    CHECK(project.queryCacheLimits->maximumBytes == 4096);
+                    CHECK(project.queryCacheLimits->lifetimeTicks == 16);
+                }
+            }
             input.cookedDecisions = std::make_shared<const Internal::HeadlessCookedDecisionInput>(
                 Internal::HeadlessCookedDecisionInput{.committed = *project.committed,
                                                       .bindings = {{controller, assets.front().record.id}},
-                                                      .execution =
-                                                          AiSceneCookedDecisionExecution{project.jobs,
-                                                                                         {.mode = deterministic
-                                                                                                      ? AiSchedulingMode::Deterministic
-                                                                                                      : AiSchedulingMode::BestEffort},
-                                                                                         {}},
+                                                      .execution = AiSceneCookedDecisionExecution{project.jobs, scheduler, {}},
                                                       .provider = Internal::HeadlessDecisionProvider::SelectedNativeGameplay,
-                                                      .queryWorkUnitsLimit = project.queryWorkUnitsLimit});
+                                                      .queryWorkUnitsLimit = project.queryWorkUnitsLimit,
+                                                      .queryCacheLimits = project.queryCacheLimits});
         });
         if (scenario == Scenario::GameplayUnqualified) {
             REQUIRE(started.HasError());
@@ -1334,7 +1352,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         const std::size_t publicationAttempts = detachedPoint ? 6 : 80;
         std::optional<BlackboardValue> winner;
         for (std::size_t attempt = 0; attempt < publicationAttempts && !winner; ++attempt) {
-            if (!deterministic)
+            if (!deterministic && !detachedPoint)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             product.RunFrame();
             const auto failure = Internal::InspectHeadlessDecisionFailure(product.PhysicsService());

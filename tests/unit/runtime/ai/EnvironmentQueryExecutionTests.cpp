@@ -1324,6 +1324,7 @@ namespace Horo::AI {
                 CHECK(retained->winners.size() == result->winners.size());
             }
             SECTION("byte budget and invalid results do not create entries") {
+                ExpectError(QueryResultCache::Create(scene->View(), {1, 1, 3}), AIErrors::EnvironmentQueryLimitExceeded);
                 auto limited = QueryResultCache::Create(scene->View(), {1, 256, 3});
                 REQUIRE(limited.HasValue());
                 auto small = std::move(limited).Value();
@@ -1332,6 +1333,18 @@ namespace Horo::AI {
                 partial.status = QueryExecutionStatus::PartialSuccess;
                 CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, partial, tick).Value());
                 CHECK_FALSE(small.Lookup(scene->View(), inputs, authority, key, tick));
+            }
+            SECTION("the byte ceiling can retain results below the entry ceiling") {
+                auto limited = QueryResultCache::Create(scene->View(), {256, 4096, 3});
+                REQUIRE(limited.HasValue());
+                auto small = std::move(limited).Value();
+                REQUIRE(small.Store(scene->View(), inputs, authority, key, *result, tick).Value());
+                const auto hit = small.Lookup(scene->View(), inputs, authority, key, tick + 1);
+                REQUIRE(hit);
+                REQUIRE_FALSE(hit->winners.empty());
+                REQUIRE_FALSE(result->winners.empty());
+                CHECK(hit->winners.front().item == result->winners.front().item);
+                CHECK_FALSE(small.Lookup(scene->View(), inputs, authority, key, tick + 3));
             }
             SECTION("point-only sharing removes the producing agent identity") {
                 key.sharedPointData = true;
