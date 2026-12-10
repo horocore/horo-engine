@@ -1382,6 +1382,8 @@
     "workspace.environment_query.create_failed": {"text": "The query could not be created with the current settings and registered sources."},
     "workspace.environment_query.generator": {"text": "Generator"},
     "workspace.environment_query.test": {"text": "Test"},
+    "workspace.environment_query.stage_run_earlier": {"text": "Earlier"},
+    "workspace.environment_query.stage_run_later": {"text": "Later"},
     "workspace.environment_query.unknown": {"text": "Unknown stage"},
     "workspace.blackboard.create_title": {"text": "New Blackboard Schema"},
     "workspace.blackboard.create_schema_name": {"text": "Schema file name"},

@@ -622,20 +622,6 @@ namespace Horo::Editor {
             return "workspace.environment_query.descriptors_unavailable";
         }
 
-        /** @brief Keeps unknown contributed stages visible and distinguishable from executable stage families. */
-        std::string_view StageLabel(AI::QueryStageKind kind) {
-            using enum AI::QueryStageKind;
-            switch (kind) {
-                case Generator:
-                    return "workspace.environment_query.generator";
-                case Test:
-                    return "workspace.environment_query.test";
-                case Unknown:
-                case Count:
-                    return "workspace.environment_query.unknown";
-            }
-            return "workspace.environment_query.unknown";
-        }
     }  // namespace
 
     /** @copydoc EditorWorkspaceController::IsEnvironmentQueryPreviewCurrent */
@@ -1104,11 +1090,6 @@ namespace Horo::Editor {
             return true;
         const bool liveSource = viewModel.PlayInspection().queryDocument == opened->identity.instance && !opened->dirty && !opened->conflict;
         label(text(DescriptorLabel(liveSource ? QueryDescriptorAvailability::Validated : opened->descriptors)), Theme::Muted());
-        for (const auto &stage : query.Stages()) {
-            const auto stageType = text(StageLabel(stage.kind));
-            label(std::format("{} / {} ({})", stageType, stage.displayName, stage.id.Value()), Theme::Text());
-        }
-
         if ((liveSource || opened->settings || opened->perception) &&
             (viewModel.playState == EditorPlayState::Playing || viewModel.playState == EditorPlayState::Paused)) {
             DrawLiveQueryPreview(viewModel, *opened, m_context.localization, m_context.theme.fonts);

@@ -235,6 +235,65 @@ namespace Horo::Editor {
         }
     }
 
+    TEST_CASE("EQS stage order offers a move only across an adjacent test in the displayed revision", "[unit][editor][ai][eqs]") {
+        using namespace AI;
+        QueryAuthoringFixture fixture;
+        const auto first = QueryStageId::Create(33).Value();
+        const auto last = QueryStageId::Create(25).Value();
+        const auto test = QueryTestId::Create(32).Value();
+        const QueryDescriptorOrigin origin{QueryDescriptorSourceKind::Native, QueryProviderId::Create(35).Value(), 1};
+        const std::array descriptors{QueryTestDescriptor{test, origin, BuiltinQueryPointItemType(), {1, 1}}};
+        const auto schema = CaptureBuiltinQuerySchema({}, descriptors);
+        REQUIRE(schema.HasValue());
+        const std::array stages{QueryAssetStage{.id = first,
+                                                .kind = QueryStageKind::Test,
+                                                .executionOrder = 2,
+                                                .test = test,
+                                                .descriptorVersion = {1, 1}},
+                                QueryAssetStage{.id = last,
+                                                .kind = QueryStageKind::Test,
+                                                .executionOrder = 3,
+                                                .test = test,
+                                                .descriptorVersion = {1, 1}}};
+        const auto query = MakeQuery(stages);
+        const BuiltinPointQuerySettings settings{.lattice = {1000, 3}, .maximumResults = 8};
+        EnvironmentQueryAuthoringFrame frame{.fence = {DocumentInstanceId::Create(22).Value(), 5},
+                                             .query = query,
+                                             .point = &settings,
+                                             .schema = &schema.Value(),
+                                             .recovery = fixture.recovery};
+        const auto activate = [&](QueryStageId stage, std::string_view key, std::uint64_t revision) {
+            auto *window = ImGui::FindWindowByName(Window);
+            REQUIRE(window);
+            const auto group = std::format("##EqsStageOrder/{}/{}", frame.fence.instance.Value(), revision);
+            const auto row = std::to_string(stage.Value());
+            const auto &label = fixture.labels.Get("editor", key);
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, ImHashStr(row.c_str(), 0, window->GetID(group.c_str()))));
+        };
+        const auto earlier = "workspace.environment_query.stage_run_earlier";
+        const auto later = "workspace.environment_query.stage_run_later";
+        REQUIRE_FALSE(fixture.Draw(frame).edit);
+        activate(first, earlier, frame.fence.revision);
+        CHECK_FALSE(fixture.Draw(frame).edit);
+        activate(last, later, frame.fence.revision);
+        CHECK_FALSE(fixture.Draw(frame).edit);
+        activate(first, later, frame.fence.revision);
+        ++frame.fence.revision;
+        CHECK_FALSE(fixture.Draw(frame).edit);
+        activate(first, later, frame.fence.revision);
+        const auto reordered = fixture.Draw(frame);
+        REQUIRE(reordered.edit);
+        CHECK(reordered.edit->fence == frame.fence);
+        CHECK(reordered.edit->action == EnvironmentQueryEditAction::Apply);
+        CHECK_FALSE(reordered.edit->settings);
+        CHECK_FALSE(reordered.edit->perception);
+        const auto *move = std::get_if<EnvironmentQueryStageMove>(&reordered.edit->stageChange);
+        REQUIRE(move);
+        CHECK(move->stage == first);
+        CHECK(move->adjacent == last);
+    }
+
     TEST_CASE("EQS recovery actions preserve the displayed record and retain conflict admission", "[unit][editor][ai][eqs]") {
         QueryAuthoringFixture fixture;
         const auto query = MakeQuery();

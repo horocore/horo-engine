@@ -1382,6 +1382,8 @@
     "workspace.environment_query.create_failed": {"text": "Sorgu, geçerli ayarlar ve kayıtlı kaynaklarla oluşturulamadı."},
     "workspace.environment_query.generator": {"text": "Üreteç"},
     "workspace.environment_query.test": {"text": "Test"},
+    "workspace.environment_query.stage_run_earlier": {"text": "Önce"},
+    "workspace.environment_query.stage_run_later": {"text": "Sonra"},
     "workspace.environment_query.unknown": {"text": "Bilinmeyen aşama"},
     "workspace.blackboard.create_title": {"text": "Yeni Blackboard Şeması"},
     "workspace.blackboard.create_schema_name": {"text": "Şema dosya adı"},

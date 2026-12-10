@@ -1,34 +1,36 @@
+#include "EditorPlayState.h"
 #include "Horo/AI/AIErrors.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
-
-#include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "EditorPlayState.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryAuthoringView.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "helpers/editor_ui/DecisionRenderFixture.h"
+#include "helpers/editor_ui/HeadlessImGuiFixture.h"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +39,7 @@
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <imgui_internal.h>
 #include <thread>
 
 namespace {
@@ -63,7 +66,7 @@ namespace {
         static constexpr std::string_view Path = "assets/cover.horo_eqs";
         static constexpr std::string_view Copy = "assets/cover (1).horo_eqs";
         const Assets::AssetId asset = Assets::AssetId::FromBytes({7});
-        Tests::OwnedTestDirectory directory{"editor-eqs"};
+        Horo::Tests::OwnedTestDirectory directory{"editor-eqs"};
         std::filesystem::path root = std::filesystem::canonical(directory.Path());
         Runtime::RuntimeSceneService runtime;
         NativeDurableFileSystem files;
@@ -1087,6 +1090,95 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     controller.ProcessCommand(oldRequest);
     REQUIRE(document.diagnostic);
     CHECK(document.query == draft);
+
+    SECTION("moving a test earlier through the native form preserves the registered stages") {
+        Horo::Editor::Tests::HeadlessEditorGuiFixture gui{{1000, 980}};
+        Horo::Editor::Tests::DecisionRenderLabels labels;
+        auto &io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+        Theme::ApplyCurrentTheme();
+        EnvironmentQueryAuthoringView form{labels, gui.Fonts()};
+        const auto draw = [&] {
+            gui.BeginFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({540, 920});
+            ImGui::Begin("Registered query stage order", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            const auto response = form.Draw({.fence = {instance, document.revision},
+                                             .query = *document.query,
+                                             .point = &*document.settings,
+                                             .schema = &registry.Value(),
+                                             .recovery = document.recovery});
+            ImGui::End();
+            gui.EndFrame();
+            return response.edit;
+        };
+        REQUIRE(draft->Stages().size() == 3);
+        const auto generator = draft->Stages()[0].id;
+        const auto firstTest = draft->Stages()[1].id;
+        const auto lastTest = draft->Stages()[2].id;
+        const auto activateEarlier = [&](QueryStageId stage, std::uint64_t revision) {
+            auto *window = ImGui::FindWindowByName("Registered query stage order");
+            REQUIRE(window);
+            const auto scope = std::format("##EqsStageOrder/{}/{}", instance.Value(), revision);
+            const auto row = std::to_string(stage.Value());
+            const auto &label = labels.Get("editor", "workspace.environment_query.stage_run_earlier");
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, ImHashStr(row.c_str(), 0, window->GetID(scope.c_str()))));
+        };
+        CHECK_FALSE(draw());
+        activateEarlier(generator, document.revision);
+        CHECK_FALSE(draw());
+        activateEarlier(firstTest, document.revision);
+        CHECK_FALSE(draw());
+        activateEarlier(lastTest, document.revision);
+        const auto request = draw();
+        REQUIRE(request);
+        CHECK(request->fence.instance == instance);
+        CHECK(request->fence.revision == document.revision);
+        const auto *move = std::get_if<EnvironmentQueryStageMove>(&request->stageChange);
+        REQUIRE(move);
+        CHECK(move->stage == lastTest);
+        CHECK(move->adjacent == firstTest);
+        const auto apply = [&](const EnvironmentQueryEditRequest &edit) {
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
+                                       .ai = WorkspaceAiAuthoringRequests{.environmentQueryEdit = edit}});
+        };
+        auto invalidMove = *request;
+        invalidMove.stageChange = EnvironmentQueryStageMove{generator, firstTest};
+        apply(invalidMove);
+        CHECK(document.diagnostic);
+        CHECK(document.revision == request->fence.revision);
+        CHECK(document.query == draft);
+        apply(*request);
+        REQUIRE_FALSE(document.diagnostic);
+        REQUIRE(document.query != draft);
+        const std::array expected{generator, lastTest, firstTest};
+        const auto checkMoved = [&](const EnvironmentQueryAsset &query) {
+            REQUIRE(std::ranges::equal(query.Stages(), expected, {}, &QueryAssetStage::id));
+            CHECK(query.Stages()[1].properties == draft->Stages()[2].properties);
+            CHECK(query.Stages()[2].properties == draft->Stages()[1].properties);
+            CHECK(query.ResultSchema() == draft->ResultSchema());
+        };
+        checkMoved(*document.query);
+        CHECK(disk().Value().identity == before.Value().identity);
+        const auto moved = document.query;
+        apply(*request);
+        CHECK(document.diagnostic);
+        CHECK(document.query == moved);
+        issue(Undo);
+        CHECK(document.query == draft);
+        issue(Redo);
+        CHECK(document.query == moved);
+        issue(Save);
+        REQUIRE_FALSE(document.diagnostic);
+        REQUIRE_FALSE(document.dirty);
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
+        REQUIRE(documents.empty());
+        Project::Open(controller, Project::Path);
+        REQUIRE(documents.size() == 1);
+        checkMoved(*documents.front().query);
+    }
 
     SECTION("undo, redo, Save All and reopen retain exact identities and edited values") {
         issue(Undo);

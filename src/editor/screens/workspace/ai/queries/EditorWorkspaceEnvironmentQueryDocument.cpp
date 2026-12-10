@@ -35,6 +35,32 @@ namespace Horo::Editor {
         using EnvironmentQueryWorkspaceSource::DescriptorAvailability;
         using EnvironmentQueryWorkspaceSource::RegisteredQueryDocument;
 
+        /** @brief Changes only the execution order of two adjacent tests in a detached point Query. */
+        Result<AI::EnvironmentQueryAsset> MovePointStages(const AI::EnvironmentQueryAsset &source, const AI::QuerySchemaRegistry &registry,
+                                                          const EnvironmentQueryStageMove &move) {
+            using Moved = Result<AI::EnvironmentQueryAsset>;
+            const auto invalid = [] {
+                return Moved::Failure(MakeError(AI::AIErrors::EnvironmentQuerySchemaInvalid));
+            };
+            const auto *item = registry.Find(source.ResultSchema().itemType);
+            if (!item || item->kind != AI::QueryItemKind::Point)
+                return invalid();
+            const auto stages = source.Stages();
+            AI::QueryAssetSource candidate{.id = source.Id(),
+                                           .displayName = source.DisplayName(),
+                                           .result = source.ResultSchema(),
+                                           .stages = std::vector<AI::QueryAssetStage>(stages.begin(), stages.end())};
+            std::ranges::sort(candidate.stages, {}, &AI::QueryAssetStage::executionOrder);
+            const auto stage = std::ranges::find(candidate.stages, move.stage, &AI::QueryAssetStage::id);
+            const auto adjacent = std::ranges::find(candidate.stages, move.adjacent, &AI::QueryAssetStage::id);
+            if (stage == candidate.stages.end() || adjacent == candidate.stages.end() || stage->kind != AI::QueryStageKind::Test ||
+                adjacent->kind != AI::QueryStageKind::Test || (stage + 1 != adjacent && adjacent + 1 != stage))
+                return invalid();
+            std::swap(stage->executionOrder, adjacent->executionOrder);
+            std::iter_swap(stage, adjacent);
+            return AI::EnvironmentQueryAsset::Capture(candidate);
+        }
+
         /** @brief Applies one typed structural edit to a detached, already validated query. */
         Result<AI::EnvironmentQueryAsset> ChangePointStages(const AI::EnvironmentQueryAsset &source,
                                                             const EnvironmentQueryStageChange &change,
@@ -72,22 +98,36 @@ namespace Horo::Editor {
             EditableEnvironmentQuerySettings settings;
         };
 
-        /** @brief Validates value edits and a possible structural change as a single detached transaction. */
+        /** @brief Applies the chosen source transaction without promoting unstaged form values in a stage move. */
+        Result<AI::EnvironmentQueryAsset> EditQueryDraftSource(const AI::EnvironmentQueryAsset &source,
+                                                               const AI::QuerySchemaRegistry &registry,
+                                                               const EnvironmentQueryEditRequest &request) {
+            using Edited = Result<AI::EnvironmentQueryAsset>;
+            const auto invalid = [] {
+                return Edited::Failure(MakeError(AI::AIErrors::EnvironmentQuerySchemaInvalid));
+            };
+            if (const auto *move = std::get_if<EnvironmentQueryStageMove>(&request.stageChange)) {
+                if (request.settings || request.perception)
+                    return invalid();
+                return MovePointStages(source, registry, *move);
+            }
+            const bool changesStages = !std::holds_alternative<std::monostate>(request.stageChange);
+            if (request.settings.has_value() == request.perception.has_value() || (request.perception && changesStages))
+                return invalid();
+            auto edited = request.perception ? AI::EditBuiltinPerceptionQuerySettings(source, registry, *request.perception)
+                                             : AI::EditBuiltinPointQuerySettings(source, registry, *request.settings);
+            if (edited.HasError() || !changesStages)
+                return edited;
+            return ChangePointStages(edited.Value(), request.stageChange, registry);
+        }
+
+        /** @brief Validates the detached candidate and captures its matching editor settings for history. */
         Result<QueryDraftEdit> PrepareQueryDraftEdit(const AI::EnvironmentQueryAsset &source, const AI::QuerySchemaRegistry &registry,
                                                      const EnvironmentQueryEditRequest &request) {
             using Prepared = Result<QueryDraftEdit>;
-            const bool changesStages = !std::holds_alternative<std::monostate>(request.stageChange);
-            if (request.settings.has_value() == request.perception.has_value() || (request.perception && changesStages))
-                return Prepared::Failure(MakeError(AI::AIErrors::EnvironmentQuerySchemaInvalid));
-            auto edited = request.perception ? AI::EditBuiltinPerceptionQuerySettings(source, registry, *request.perception)
-                                             : AI::EditBuiltinPointQuerySettings(source, registry, *request.settings);
+            auto edited = EditQueryDraftSource(source, registry, request);
             if (edited.HasError())
                 return Prepared::Failure(edited.ErrorValue());
-            if (changesStages) {
-                edited = ChangePointStages(edited.Value(), request.stageChange, registry);
-                if (edited.HasError())
-                    return Prepared::Failure(edited.ErrorValue());
-            }
             auto projected = EnvironmentQueryWorkspaceSource::ReadEditableSettings(edited.Value(), registry);
             if (projected.HasError())
                 return Prepared::Failure(projected.ErrorValue());

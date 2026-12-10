@@ -48,10 +48,16 @@ namespace Horo::Editor {
         std::optional<std::vector<AI::QueryPropertyValue>> properties; /**< Empty optional removes a stage. */
     };
 
-    /** @brief An optional structural edit that appends a typed test or removes one exact stage. */
-    using EnvironmentQueryStageChange =
-        std::variant<std::monostate, AI::QueryPointDistanceTest, EnvironmentQueryVisibilityStageAddition,
-                     EnvironmentQueryNavigationStageAddition, AI::QueryStageId, EnvironmentQueryGameplayStageEdit>;
+    /** @brief Swaps the authored order of two adjacent tests in the displayed revision. */
+    struct EnvironmentQueryStageMove final {
+        AI::QueryStageId stage;
+        AI::QueryStageId adjacent;
+    };
+
+    /** @brief An optional structural edit of one exact typed test or its order. */
+    using EnvironmentQueryStageChange = std::variant<std::monostate, AI::QueryPointDistanceTest, EnvironmentQueryVisibilityStageAddition,
+                                                     EnvironmentQueryNavigationStageAddition, AI::QueryStageId,
+                                                     EnvironmentQueryGameplayStageEdit, EnvironmentQueryStageMove>;
 
     /** @brief A typed transaction correlated to exactly one authoring revision. */
     struct EnvironmentQueryEditRequest final {

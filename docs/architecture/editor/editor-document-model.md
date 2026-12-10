@@ -1049,6 +1049,8 @@ Query merge combines independent display, result-contract and stage changes.
 The staged result must pass the Query descriptor registry and authoring
 validation. Keeping the local draft accepts the current registered source and
 metadata as the next save's base.
+Moving adjacent point Query tests updates their authored execution order in
+one history entry. Stage IDs and properties remain bound to the same tests.
 
 Query autosave captures the authored Query into the shared AI document recovery
 queue. Each checkpoint records the accepted source bytes and metadata digest.
