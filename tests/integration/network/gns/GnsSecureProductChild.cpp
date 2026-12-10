@@ -28,6 +28,7 @@ namespace Horo::Network::NativeQualification {
             bool liveAction{};
             bool lateJoinAction{};
             bool liveAi{};
+            bool reconnectAi{};
             unsigned side{};
         } input;
 
@@ -53,6 +54,7 @@ namespace Horo::Network::NativeQualification {
                 REQUIRE(host != nullptr);
                 const auto role = host->Role(world, scene);
                 REQUIRE(role.HasValue());
+                REQUIRE(role.Value().hostGeneration == hostGeneration);
                 REQUIRE(role.Value().worldSession.has_value());
                 const auto capability = world == NetworkModeWorldKind::AuthorityServer
                                             ? ReplicationWorldCapability::PublishAuthority
@@ -64,11 +66,15 @@ namespace Horo::Network::NativeQualification {
                 REQUIRE(lease.HasValue());
                 REQUIRE_FALSE(lease.Value().IsRevoked());
                 REQUIRE(lease.Value().Descriptor().session == *role.Value().worldSession);
-                if (calls == 0) {
+                if (calls == 0 || (input.reconnectAi && context.connection != qualifiedConnection)) {
                     REQUIRE(admission != nullptr);
                     REQUIRE(credentials != nullptr);
                     REQUIRE(credentials->grant.has_value());
                     VerifyNativeEvidence(context, *admission, *credentials->grant);
+                    qualifiedConnection = context.connection;
+                    ++qualifiedConnections;
+                    if (input.reconnectAi && world == NetworkModeWorldKind::Client)
+                        clientWorldLease = lease.Value();
                 }
                 ++calls;
                 if (reply.empty())
@@ -83,6 +89,10 @@ namespace Horo::Network::NativeQualification {
             Application::Internal::NetworkProductHost *host{};  // Synchronous handler borrow, revoked before host teardown.
             NetworkModeWorldKind world{NetworkModeWorldKind::Count};
             Runtime::SceneRuntimeId scene;
+            std::uint64_t hostGeneration{};
+            ConnectionHandle qualifiedConnection;
+            std::size_t qualifiedConnections{};
+            ReplicationWorldReadLease clientWorldLease;
             std::byte expected{};
             std::vector<std::byte> reply;
             std::size_t calls{};
@@ -201,7 +211,7 @@ namespace Horo::Network::NativeQualification {
             std::cout << "NATIVE_PHASE started\n" << std::flush;
         }
 
-        void CreateHost(ChildOwners &owners) {
+        void CreateHost(ChildOwners &owners, const std::uint64_t hostGeneration) {
             auto policy = Policy(owners);
             auto capture = Capture(owners, policy);
             auto selectedClock =
@@ -251,7 +261,7 @@ namespace Horo::Network::NativeQualification {
                                                                               facts.host,
                                                                               facts.requirements,
                                                                               facts.selection,
-                                                                              100 + input.side,
+                                                                              hostGeneration,
                                                                               world,
                                                                               {.localPlayer = input.side == 1},
                                                                               sessions,
@@ -269,6 +279,7 @@ namespace Horo::Network::NativeQualification {
             }
             REQUIRE(created.HasValue());
             owners.host = std::move(created).Value();
+            owners.handler->hostGeneration = hostGeneration;
             StartHost(owners, world[0]);
         }
 
@@ -427,6 +438,11 @@ namespace Horo::Network::NativeQualification {
             }
         }
 
+        /** @brief Coordinates the test's second client startup only after the actual server observes the first disconnect. */
+        std::filesystem::path FirstClientClosedMarker() {
+            return std::filesystem::path(input.directory) / "first-client-closed";
+        }
+
         void Pump(ChildOwners &owners) {
             auto &wire = *owners.observation;
             wire.holdSnapshots = input.side == 1 && input.lateJoinAction;
@@ -437,6 +453,10 @@ namespace Horo::Network::NativeQualification {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
             bool sent{};
             PresentationProgress presentation;
+            const auto authorityWorld = World(NetworkModeWorldKind::AuthorityServer, 1701);
+            const auto expectedCloses = input.reconnectAi ? 2U : 1U;
+            bool capturedAuthorityTask{};
+            std::optional<std::uint64_t> firstDisconnectTick;
             while (std::chrono::steady_clock::now() < deadline) {
                 auto frame = owners.host->RunFrame();
                 if (frame.HasError())
@@ -448,7 +468,23 @@ namespace Horo::Network::NativeQualification {
                     presentation.Observe(*owners.live, wire);
                 if (input.side == 1 && !sent && (!owners.live || presentation.appliedSnapshot))
                     sent = TrySendQualificationCommand(owners);
-                const bool serverMayStop = input.side == 0 && (!input.liveAi || wire.closedEvents != 0) &&
+                if (input.side == 0 && input.reconnectAi && owners.handler->qualifiedConnections == 1 && !capturedAuthorityTask) {
+                    REQUIRE(wire.closedEvents == 0);
+                    owners.live->ai->CapturePendingTask();
+                    capturedAuthorityTask = true;
+                }
+                if (input.side == 0 && input.reconnectAi && wire.closedEvents == 1 && !firstDisconnectTick) {
+                    REQUIRE(capturedAuthorityTask);
+                    REQUIRE(owners.handler->qualifiedConnections == 1);
+                    REQUIRE(wire.transport->Stats().activeConnections == 0);
+                    const auto health = owners.host->AiHealth(authorityWorld);
+                    REQUIRE(health);
+                    firstDisconnectTick = health->decisionTick;
+                    owners.live->ai->VerifyPendingTaskUnchanged();
+                    std::ofstream closed(FirstClientClosedMarker());
+                    REQUIRE(closed.good());
+                }
+                const bool serverMayStop = input.side == 0 && (!input.liveAi || wire.closedEvents >= expectedCloses) &&
                                            std::filesystem::exists(std::filesystem::path(input.directory) / "stop-server");
                 if ((input.side == 1 && owners.handler->calls > 0) || serverMayStop)
                     break;
@@ -462,15 +498,24 @@ namespace Horo::Network::NativeQualification {
                 std::cout << "NATIVE_SNAPSHOT " << (input.side == 0 ? "server" : "client") << '\n' << std::flush;
                 if (owners.live->ai) {
                     const bool authority = input.side == 0;
-                    if (authority)
-                        REQUIRE(wire.closedEvents == 1);
+                    if (authority) {
+                        REQUIRE(wire.closedEvents == expectedCloses);
+                        if (input.reconnectAi) {
+                            REQUIRE(firstDisconnectTick);
+                            REQUIRE(owners.handler->qualifiedConnections == 2);
+                            const auto health = owners.host->AiHealth(authorityWorld);
+                            REQUIRE(health);
+                            CHECK(health->decisionTick > *firstDisconnectTick);
+                            owners.live->ai->VerifyPendingTaskUnchanged();
+                        }
+                    }
                     REQUIRE(owners.live->scene);
                     owners.live->ai->Verify(*owners.host, *owners.live->scene,
                                             authority ? World(NetworkModeWorldKind::AuthorityServer, 1701)
                                                       : World(NetworkModeWorldKind::Client, 1702),
                                             authority);
-                    if (authority)
-                        owners.live->ai->CapturePendingAtShutdown();
+                    if (authority && !input.reconnectAi)
+                        owners.live->ai->CapturePendingTask();
                     std::cout << "NATIVE_AI " << (authority ? "authority" : "client") << '\n' << std::flush;
                 }
             }
@@ -478,30 +523,51 @@ namespace Horo::Network::NativeQualification {
             ShutdownAndVerifyReuse(owners);
             if (owners.live && owners.live->ai)
                 owners.live->ai->VerifyRetirement(input.side == 0);
+            if (input.side == 1 && input.reconnectAi) {
+                REQUIRE(owners.handler->qualifiedConnections == 1);
+                REQUIRE(owners.handler->clientWorldLease.IsValid());
+                CHECK(owners.handler->clientWorldLease.IsRevoked());
+            }
             REQUIRE(owners.fixtures.owners[input.side]->sessions->ConnectionAttemptTerminal() == nullptr);
             std::cout << "NATIVE_QUALIFIED " << (input.side == 0 ? "server" : "client") << '\n' << std::flush;
+        }
+
+        /** @brief Each client attempt starts the ordinary product, then retires its complete owner before returning. */
+        ReplicationWorldReadLease RunProduct(const std::uint64_t hostGeneration) {
+            ChildOwners owners;
+            if (input.liveScene || input.liveVelocity || input.liveAction || input.lateJoinAction || input.liveAi) {
+                REQUIRE_FALSE(input.rejectNativeRoot);
+                auto projection = LiveScene::Projection::Transform;
+                if (input.liveVelocity)
+                    projection = LiveScene::Projection::Velocity;
+                if (input.liveAction || input.lateJoinAction)
+                    projection = LiveScene::Projection::Action;
+                owners.live =
+                    std::make_unique<LiveScene::Product>(owners.fixtures, owners.credentials, input.side == 0, projection, input.liveAi);
+            }
+            CreateHost(owners, hostGeneration);
+            if (input.rejectNativeRoot)
+                PumpRejectedRoot(owners);
+            else
+                Pump(owners);
+            return owners.handler->clientWorldLease;
         }
     }  // namespace
 
     TEST_CASE("Real native product child authenticates its own peer and dispatches registered gameplay", "[gns][native-child]") {
         REQUIRE(input.side <= 1);
         REQUIRE_FALSE(input.directory.empty());
-        ChildOwners owners;
-        if (input.liveScene || input.liveVelocity || input.liveAction || input.lateJoinAction || input.liveAi) {
-            REQUIRE_FALSE(input.rejectNativeRoot);
-            auto projection = LiveScene::Projection::Transform;
-            if (input.liveVelocity)
-                projection = LiveScene::Projection::Velocity;
-            if (input.liveAction || input.lateJoinAction)
-                projection = LiveScene::Projection::Action;
-            owners.live =
-                std::make_unique<LiveScene::Product>(owners.fixtures, owners.credentials, input.side == 0, projection, input.liveAi);
-        }
-        CreateHost(owners);
-        if (input.rejectNativeRoot)
-            PumpRejectedRoot(owners);
-        else
-            Pump(owners);
+        REQUIRE((!input.reconnectAi || input.liveAi));
+        const auto first = RunProduct(100 + input.side);
+        if (input.side == 0 || !input.reconnectAi)
+            return;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!std::filesystem::exists(FirstClientClosedMarker()) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        REQUIRE(std::filesystem::exists(FirstClientClosedMarker()));
+        const auto second = RunProduct(102);
+        CHECK(first.IsRevoked());
+        CHECK(second.IsRevoked());
     }
 }  // namespace Horo::Network::NativeQualification
 
@@ -517,7 +583,8 @@ int main(int argc, char **argv) {
                Catch::Clara::Opt(Horo::Network::NativeQualification::input.liveVelocity)["--live-velocity"] |
                Catch::Clara::Opt(Horo::Network::NativeQualification::input.liveAction)["--live-action"] |
                Catch::Clara::Opt(Horo::Network::NativeQualification::input.lateJoinAction)["--late-join-action"] |
-               Catch::Clara::Opt(Horo::Network::NativeQualification::input.liveAi)["--live-ai"];
+               Catch::Clara::Opt(Horo::Network::NativeQualification::input.liveAi)["--live-ai"] |
+               Catch::Clara::Opt(Horo::Network::NativeQualification::input.reconnectAi)["--reconnect-ai"];
     session.cli(cli);
     return session.run(argc, argv);
 }
