@@ -405,6 +405,54 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.destroys == 1);
     }
 
+    TEST_CASE("Definitive OpenXR swapchain loss fences image work until explicit destruction", "[unit][xr][native][swapchain]") {
+        const std::string_view operation = GENERATE("acquire", "wait", "release");
+        const auto loss = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+        CAPTURE(operation, loss);
+        SwapchainFixture fixture;
+        fixture.Create();
+        fixture.images.complete = true;
+        const auto previous = fixture.Import();
+        REQUIRE(fixture.owner.PollRelease().Value());
+        REQUIRE(fixture.owner.BorrowReleased(previous.image).HasValue());
+
+        const auto checkLoss = [&](const auto &result) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(loss))));
+        };
+        fixture.script.failure = loss;
+        if (operation == "acquire") {
+            fixture.script.fail = operation;
+            checkLoss(fixture.owner.Acquire());
+        } else if (operation == "wait") {
+            REQUIRE(fixture.owner.Acquire().HasValue());
+            fixture.script.fail = operation;
+            checkLoss(fixture.owner.Wait(0));
+        } else {
+            const auto imported = fixture.Import();
+            fixture.images.complete = false;
+            REQUIRE_FALSE(fixture.owner.PollRelease().Value());
+            CHECK(fixture.owner.Current().HasError());
+            fixture.script.fail = operation;
+            fixture.images.complete = true;
+            checkLoss(fixture.owner.PollRelease());
+            CHECK(fixture.owner.BorrowReleased(imported.image).HasError());
+        }
+
+        CHECK(fixture.owner.BorrowReleased(previous.image).HasError());
+        const auto nativeCalls = fixture.script.calls.size();
+        fixture.script.fail = {};
+        CHECK(fixture.owner.Acquire().HasError());
+        CHECK(fixture.owner.Wait(0).HasError());
+        CHECK(fixture.owner.Import().HasError());
+        CHECK(fixture.script.calls.size() == nativeCalls);
+        CHECK(fixture.owner.Close().Value());
+        CHECK(fixture.script.calls.size() == nativeCalls + 1);
+        CHECK(fixture.script.calls.back() == "destroy");
+        CHECK(fixture.script.destroys == 1);
+        CHECK(fixture.images.retirements == (operation == "release" ? 2 : 1));
+    }
+
     TEST_CASE("OpenXR reacquired native index never reuses the old acquisition identity", "[unit][xr][native][swapchain]") {
         SwapchainFixture fixture;
         fixture.Create();

@@ -105,7 +105,7 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRSwapchain::RecordImageFailure */
     Error OpenXRSwapchain::RecordImageFailure(const NativeSwapchainMetricOutcome outcome, const char *operation, const XrResult result) {
         RecordOutcome(outcome);
-        lost_ = result == XR_ERROR_SESSION_LOST;
+        lost_ = result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST;
         imageProtocolFault_ = XR_SUCCEEDED(result);
         if (lost_ || imageProtocolFault_)
             releasedImage_ = {};
