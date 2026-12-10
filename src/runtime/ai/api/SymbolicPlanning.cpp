@@ -6,6 +6,7 @@
 #include "Horo/Foundation/JobHandle.h"
 
 #include <algorithm>
+#include <limits>
 #include <new>
 #include <tuple>
 
@@ -259,7 +260,8 @@ namespace Horo::AI {
     }
 
     struct SymbolicHierarchy::Decomposition final {
-        static_assert(MaximumDepth < SymbolicPlan::MaximumStates);
+        static_assert(MaximumDepth <= std::numeric_limits<std::uint8_t>::max());
+        static constexpr std::size_t MaximumMethodFrames = 64;
 
         /** @brief Structural bounds apply to one branch. Work exhaustion ends the whole search. */
         enum class Outcome : std::uint8_t {
@@ -272,7 +274,13 @@ namespace Horo::AI {
 
         struct Pending final {
             std::array<SymbolicSubtask, MaximumDepth> tasks{};
+            std::array<std::uint8_t, MaximumDepth> depths{};
             std::size_t count{};
+
+            void Push(const SymbolicSubtask &task, const std::uint8_t depth) noexcept {
+                tasks[count] = task;
+                depths[count++] = depth;
+            }
         };
 
         const SymbolicHierarchy &hierarchy;
@@ -296,54 +304,61 @@ namespace Horo::AI {
             return SymbolicPlanStatus::InvalidInput;
         }
 
-        Outcome Solve(Pending pending, const std::uint64_t state, const std::size_t depth) noexcept {
-            using enum Outcome;
-            if (PlanningCancelled(cancellation, operation))
-                return Cancelled;
-            if (pending.count == 0)
-                return Solved;
-            if (depth == MaximumDepth)
-                return BranchBound;
-            if (!budget.Consume(1))
-                return WorkExhausted;
-            const auto &next = pending.tasks[--pending.count];
-            if (const auto *action = std::get_if<SymbolicActionId>(&next))
-                return Primitive(*action, pending, state, depth + 1);
-            return Compound(std::get<SymbolicCompoundId>(next), pending, state, depth + 1);
-        }
-
-        Outcome Primitive(SymbolicActionId id, const Pending &pending, std::uint64_t state, const std::size_t depth) noexcept {
-            using enum Outcome;
-            const auto *action = hierarchy.FindAction(id);
-            if (!action || !action->preconditions.Matches(state))
-                return NoPlan;
-            state = (state & ~action->effects.known) | action->effects.values;
-            plan.steps_[plan.count_++] = action->identity;
-            plan.cost_ += action->cost;
-            const auto outcome = Solve(pending, state, depth);
-            if (outcome != Solved) {
-                --plan.count_;
-                plan.cost_ -= action->cost;
+        /** @brief Keeps only the operations of the successful continuation when a method backtracks. */
+        Outcome Solve(Pending &pending, const std::uint64_t state, const std::size_t methodFrames) noexcept {
+            const auto count = plan.count_;
+            const auto cost = plan.cost_;
+            const auto outcome = Visit(pending, state, methodFrames);
+            if (outcome != Outcome::Solved) {
+                plan.count_ = count;
+                plan.cost_ = cost;
             }
             return outcome;
         }
 
+        /** @brief Advances ordinary primitives without a host stack frame per planned step. */
+        Outcome Visit(Pending &pending, std::uint64_t state, const std::size_t methodFrames) noexcept {
+            using enum Outcome;
+            while (!PlanningCancelled(cancellation, operation)) {
+                if (pending.count == 0)
+                    return Solved;
+                const auto depth = pending.depths[pending.count - 1];
+                if (depth == MaximumDepth)
+                    return BranchBound;
+                if (!budget.Consume(1))
+                    return WorkExhausted;
+                const auto &next = pending.tasks[--pending.count];
+                const auto *id = std::get_if<SymbolicActionId>(&next);
+                if (!id)
+                    return Compound(std::get<SymbolicCompoundId>(next), pending, state, depth, methodFrames);
+                const auto *action = hierarchy.FindAction(*id);
+                if (!action || !action->preconditions.Matches(state))
+                    return NoPlan;
+                if (plan.count_ == plan.steps_.size())
+                    return BranchBound;
+                state = (state & ~action->effects.known) | action->effects.values;
+                plan.steps_[plan.count_++] = action->identity;
+                plan.cost_ += action->cost;
+            }
+            return Cancelled;
+        }
+
         /** @brief Expands one admitted method while preserving the caller's pending stack for backtracking. */
-        Outcome ExpandMethod(const Method &method, const Pending &pending, const std::uint64_t state, const std::size_t depth) noexcept {
-            if (method.childCount == 0)
-                return Solve(pending, state, depth);
-            if (method.childCount > pending.tasks.size() - pending.count)
+        Outcome ExpandMethod(const Method &method, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
+                             const std::size_t methodFrames) noexcept {
+            // The chosen method must retain a continuation so later failure can try another method with the same prior facts.
+            if (methodFrames == MaximumMethodFrames || method.childCount > pending.tasks.size() - pending.count)
                 return Outcome::BranchBound;
-            if (!budget.Consume(method.childCount))
+            if (method.childCount > 0 && !budget.Consume(method.childCount))
                 return Outcome::WorkExhausted;
             auto expanded = pending;
             for (auto index = method.childCount; index > 0; --index)
-                expanded.tasks[expanded.count++] = method.children[index - 1];
-            return Solve(expanded, state, depth);
+                expanded.Push(method.children[index - 1], static_cast<std::uint8_t>(depth + 1));
+            return Solve(expanded, state, methodFrames + 1);
         }
 
-        Outcome Compound(SymbolicCompoundId compound, const Pending &pending, const std::uint64_t state,
-                         const std::size_t depth) noexcept {
+        Outcome Compound(SymbolicCompoundId compound, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
+                         const std::size_t methodFrames) noexcept {
             using enum Outcome;
             const auto methods = std::span{hierarchy.methods_}.first(hierarchy.methodCount_);
             const auto first = std::ranges::lower_bound(methods, compound, {}, &Method::compound);
@@ -355,7 +370,7 @@ namespace Horo::AI {
                     return WorkExhausted;
                 if (!method->preconditions.Matches(state))
                     continue;
-                const auto outcome = ExpandMethod(*method, pending, state, depth);
+                const auto outcome = ExpandMethod(*method, pending, state, depth, methodFrames);
                 if (outcome == BranchBound)
                     incomplete = BranchBound;
                 else if (outcome != NoPlan)
@@ -382,7 +397,9 @@ namespace Horo::AI {
             return plan;
         AiWorkBudget budget{work};
         Decomposition search{*this, budget, cancellation, operation, plan};
-        const auto outcome = search.Solve({{root}, 1}, facts->values, 0);
+        Decomposition::Pending pending;
+        pending.Push(root, 0);
+        const auto outcome = search.Solve(pending, facts->values, 0);
         plan.status_ = PlanningCancelled(cancellation, operation) ? Cancelled : Decomposition::ResultStatus(outcome);
         if (plan.status_ != Solved) {
             plan.count_ = 0;

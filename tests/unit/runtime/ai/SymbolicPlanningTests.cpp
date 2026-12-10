@@ -352,6 +352,42 @@ namespace Horo::AI {
             CHECK(solved.Cost() == 10);
         }
 
+        TEST_CASE("HTN solves shallow sibling groups within the exact work allowance", "[ai][planning][htn]") {
+            DomainFixture input;
+            const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
+            const auto root = Id<SymbolicCompoundId>(1);
+            const auto group = Id<SymbolicCompoundId>(2);
+            const auto pick = Id<SymbolicActionId>(10);
+            const auto open = Id<SymbolicActionId>(20);
+            constexpr std::size_t groupCount = 4;
+            constexpr auto tasksPerGroup = SymbolicHierarchy::MaximumChildren;
+            std::array<SymbolicSubtask, groupCount> groups;
+            groups.fill(group);
+            std::array<SymbolicSubtask, tasksPerGroup> children;
+            for (std::size_t index = 0; index < children.size(); ++index)
+                children[index] = index % 2 == 0 ? pick : open;
+            const std::array methods{SymbolicMethodSource{Id<SymbolicMethodId>(1), root, {}, groups},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(2), group, {}, children}};
+            const auto hierarchy = SymbolicHierarchy::Capture(primitives, methods);
+            REQUIRE(hierarchy.HasValue());
+
+            // Each compound and method spends one unit apiece, and each scheduled child is charged on enqueue and execution.
+            constexpr auto work = 2 + groupCount + groupCount * (2 + 2 * tasksPerGroup);
+            const auto exhausted = hierarchy.Value().Search({}, root, work - 1);
+            CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(exhausted.Steps().empty());
+            CHECK(exhausted.Cost() == 0);
+
+            const auto solved = hierarchy.Value().Search({}, root, work);
+            CHECK(solved.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(solved.Steps().size() == groupCount * tasksPerGroup);
+            CHECK(solved.Cost() == groupCount * tasksPerGroup / 2 * 3);
+            for (std::size_t index = 0; index < solved.Steps().size(); ++index) {
+                CHECK(solved.Steps()[index].action == (index % 2 == 0 ? pick : open));
+                CHECK(solved.Steps()[index].task == (index % 2 == 0 ? input.pickTask : input.openTask));
+            }
+        }
+
         TEST_CASE("HTN validates references and caps recursive decomposition", "[ai][planning][htn]") {
             DomainFixture input;
             const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());

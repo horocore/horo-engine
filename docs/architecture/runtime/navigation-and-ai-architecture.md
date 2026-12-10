@@ -3028,8 +3028,10 @@ and backtracks on copied facts. An admitted empty method adds no primitive
 steps and continues the existing pending tasks. A registered primitive with
 empty effects still contributes its task and cost when an HTN method orders
 it explicitly. GOAP skips transitions that leave the symbolic state unchanged.
-The work allowance and hard bound on pending
-tasks and decomposition depth terminate recursive methods with a typed result.
+Decomposition depth follows the method ancestry of each pending task.
+Primitive siblings are processed iteratively into fixed plan storage. Pending
+tasks and active method continuations have separate hard bounds. Together with
+the work allowance, these limits terminate recursive methods with a typed result.
 
 The local learned-policy reference provider evaluates bounded signed 16-bit
 feature and weight tensors with signed 64-bit accumulators. Its cooker checks
