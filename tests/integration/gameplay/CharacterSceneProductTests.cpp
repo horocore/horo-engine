@@ -27,6 +27,7 @@
 #if HORO_TEST_NAVIGATION_NATIVE && HORO_TEST_PHYSICS_NATIVE
 #include "../network/NetworkModeHostTestSupport.h"
 #include "AnimationStateGraphTestFixtures.h"
+#include "ProjectSceneNavigationComposition.h"
 #include "animation/AnimationCookFixture.h"
 #endif
 
@@ -824,13 +825,15 @@ namespace Horo::Application::CharacterSceneProductTest {
             AuthoredMixed,
             GameplayMixed,
             GameplayDeterministic,
-            GameplayUnqualified
+            GameplayUnqualified,
+            PendingOnShutdown
         };
         const auto scenario =
             GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
                      Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
                      Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
-                     Scenario::GameplayDeterministic, Scenario::GameplayUnqualified);
+                     Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::PendingOnShutdown);
+        const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
         const bool surfaceVisibility = scenario == Scenario::SurfaceVisibility || scenario == Scenario::SurfaceMixed;
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
@@ -841,7 +844,7 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool usesDistance =
             authored || scenario == Scenario::DistancePriority || scenario == Scenario::CostPriority || scenario == Scenario::SurfaceMixed;
         const bool visibility = surfaceVisibility || (!surface && usesDistance && !deterministic) ||
-                                scenario == Scenario::VisibilityFirst || scenario == Scenario::NavigationFirst;
+                                scenario == Scenario::VisibilityFirst || scenario == Scenario::NavigationFirst || pendingOnShutdown;
         std::optional<Fixture> character;
         if (visibility)
             character.emplace();
@@ -997,9 +1000,24 @@ namespace Horo::Application::CharacterSceneProductTest {
             }
         }, materialDependency);
 
+        std::optional<JobSystem> pendingPaths;
+        if (pendingOnShutdown)
+            pendingPaths.emplace(JobSystemConfig{.workerCount = 0, .maxQueuedJobs = 1});
         NativeNavigationProductWorld product;
         const auto mode = visibility ? Physics::PhysicsRuntimeMode::Canonical : Physics::PhysicsRuntimeMode::Null;
         const auto started = product.Start(fixture, gameplay, {}, mode, [&](auto &input, auto &project) {
+            if (pendingPaths) {
+                const auto &selected = *input.navigation;
+                input.navigation = std::make_shared<const Internal::ProjectSceneNavigationSelection>(
+                    Internal::ProjectSceneNavigationSelection{.surface = selected.surface,
+                                                              .definition = selected.definition,
+                                                              .profile = selected.profile,
+                                                              .target = selected.target,
+                                                              .policy = selected.policy,
+                                                              .catalog = selected.catalog,
+                                                              .jobs = *pendingPaths,
+                                                              .surfaceGeneration = selected.surfaceGeneration});
+            }
             input.cookedDecisions = std::make_shared<const Internal::HeadlessCookedDecisionInput>(
                 Internal::HeadlessCookedDecisionInput{.committed = *project.committed,
                                                       .bindings = {{controller, assets.front().record.id}},
@@ -1019,6 +1037,34 @@ namespace Horo::Application::CharacterSceneProductTest {
         if (started.HasError())
             UNSCOPED_INFO(started.ErrorValue().code.Value() << ": " << started.ErrorValue().message);
         REQUIRE(started.HasValue());
+        if (pendingPaths) {
+            constexpr auto normal = static_cast<std::size_t>(JobPriority::Normal);
+            for (std::size_t frame = 0; frame < 4 && pendingPaths->AdmissionSnapshot().queued[normal] == 0; ++frame)
+                product.RunFrame();
+            const auto admitted = pendingPaths->SnapshotIfChanged(0);
+            REQUIRE(admitted);
+            REQUIRE(admitted->jobs.size() == 1);
+            const auto &request = admitted->jobs.front();
+            REQUIRE(request.state == JobState::Queued);
+
+            const auto scene = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(scene);
+            REQUIRE(scene->IsCurrent());
+            const auto before = Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, key);
+            REQUIRE(before.HasValue());
+            CHECK_FALSE(before.Value());
+            product.Stop();
+
+            const auto terminal = pendingPaths->Find(request.id);
+            REQUIRE(terminal);
+            CHECK(terminal->state == JobState::Cancelled);
+            CHECK_FALSE(scene->IsCurrent());
+            REQUIRE(product.composition);
+            const auto drained = product.composition->pollRetirement(1);
+            REQUIRE(drained.HasValue());
+            CHECK(drained.Value());
+            return;
+        }
         product.RunFrame();
         product.RunFrame();
         auto read = [&] {
