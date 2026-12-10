@@ -164,80 +164,98 @@ namespace Horo::Editor {
             return;
         const InspectionRows rows{context_};
         rows.Text(Text("inspect_session"), Text(InspectionKey(*report.session, SessionKeys)));
-        if (hasPlan) {
-            rows.Begin(Text("inspect_generations"));
-            rows.Numbers("{} / {} / {}", report.runtimeGeneration, report.systemGeneration, report.sessionGeneration);
-            const bool focused = status != Unfocused && report.focused;
-            const auto focus = status == EventsPending ? "inspect_not_available" : (focused ? "inspect_yes" : "inspect_no");
-            rows.Text(Text("inspect_focus"), Text(focus));
-            rows.Begin(Text("inspect_capability_revision"));
-            rows.Numbers("{}", report.capabilityRevision);
-            for (const auto &entry : report.capabilities) {
-                rows.Begin(Text(CapabilityKey(entry.kind)));
-                rows.Cell(Text(InspectionKey(entry.observed, CapabilityStateKeys)));
-                rows.Cell(Text(InspectionKey(entry.decision, DecisionKeys)));
-            }
-        }
+        if (hasPlan)
+            DrawInspectionPlan(report, status);
         if (status == Current) {
-            rows.Text(Text("inspect_tracking"), Text(InspectionKey(*report.tracking, TrackingKeys)));
-            constexpr std::array boundaryKeys{"inspect_stage_inside", "inspect_stage_near", "inspect_stage_outside"};
-            if (report.stageBoundary)
-                rows.Text(Text("inspect_stage_boundary"), Text(InspectionKey(*report.stageBoundary, boundaryKeys)));
-            rows.Begin(Text("inspect_tracking_revisions"));
-            rows.Numbers("{} / {} / {}", report.trackingRevision, report.originRevision, report.bindingRevision);
-            rows.Begin(Text("inspect_capture_ms"));
-            rows.Numbers("{}", report.sampleNanoseconds / 1'000'000);
-            rows.Begin(Text("inspect_devices"));
-            rows.Numbers("{}", report.deviceCount);
-            const auto validity = [&](const EditorXrInspectionValidity &evidence) {
-                rows.Cell(Text("inspect_position_validity"));
-                rows.Numbers("{} / {} / {}", evidence.position[2], evidence.position[1], evidence.position[0]);
-                rows.Cell(Text("inspect_orientation_validity"));
-                rows.Numbers("{} / {} / {}", evidence.orientation[2], evidence.orientation[1], evidence.orientation[0]);
-                rows.Cell(Text("inspect_confidence"));
-                rows.Numbers("{} / {} / {}", evidence.confidence[2], evidence.confidence[1], evidence.confidence[0]);
-            };
-            rows.Begin(Text("inspect_poses"));
-            validity(report.poses);
-            for (std::size_t index = 0; index < report.hands.size(); ++index) {
-                const auto &hand = report.hands[index];
-                rows.Begin(Text(HandKeys[index]));
-                if (!hand.state) {
-                    rows.Cell(Text("inspect_not_available"));
-                    continue;
-                }
-                rows.Cell(Text(InspectionKey(*hand.state, DeviceKeys)));
-                rows.Cell(Text("inspect_hand_generation"));
-                rows.Numbers("{}", hand.generation);
-                validity(hand.validity);
-            }
-            for (std::size_t index = 0; index < report.spaces.size(); ++index) {
-                if (report.spaces[index] == 0)
-                    continue;
-                rows.Begin(Text(SpaceKeys[index]));
-                rows.Cell(Text("inspect_space_references"));
-                rows.Numbers("{}", report.spaces[index]);
-            }
-            rows.Begin(Text("inspect_action_count"));
-            rows.Numbers("{} / {}", report.activeActionCount, report.actionCount);
-            const auto visibleActions =
-                report.omittedActionCount <= report.actionCount
-                    ? std::min(report.actions.size(), static_cast<std::size_t>(report.actionCount - report.omittedActionCount))
-                    : 0U;
-            for (std::size_t index = 0; index < visibleActions; ++index) {
-                const auto &action = report.actions[index];
-                rows.Begin(Text(InspectionKey(action.kind, ActionKeys)));
-                rows.Cell(Text(action.role ? InspectionKey(*action.role, DeviceRoleKeys) : "inspect_not_available"));
-                rows.Cell(Text("inspect_binding_source"));
-                rows.Numbers("{} / {} / {}", action.bindingIndex, action.deviceSlot, action.deviceGeneration);
-                rows.Cell(Text(action.active ? "inspect_active" : "inspect_session_inactive"));
-            }
-            if (report.omittedActionCount) {
-                rows.Begin(Text("inspect_omitted_actions"));
-                rows.Numbers("{}", report.omittedActionCount);
-            }
+            DrawInspectionTracking(report);
+            DrawInspectionActions(report);
         }
         ImGui::EndTable();
+    }
+
+    /** @copydoc XrSetupModal::DrawInspectionPlan */
+    void XrSetupModal::DrawInspectionPlan(const EditorXrInspectionSnapshot &report, const EditorXrInspectionStatus status) const {
+        const InspectionRows rows{context_};
+        rows.Begin(Text("inspect_generations"));
+        rows.Numbers("{} / {} / {}", report.runtimeGeneration, report.systemGeneration, report.sessionGeneration);
+        const bool focused = status != EditorXrInspectionStatus::Unfocused && report.focused;
+        const auto focus =
+            status == EditorXrInspectionStatus::EventsPending ? "inspect_not_available" : (focused ? "inspect_yes" : "inspect_no");
+        rows.Text(Text("inspect_focus"), Text(focus));
+        rows.Begin(Text("inspect_capability_revision"));
+        rows.Numbers("{}", report.capabilityRevision);
+        for (const auto &entry : report.capabilities) {
+            rows.Begin(Text(CapabilityKey(entry.kind)));
+            rows.Cell(Text(InspectionKey(entry.observed, CapabilityStateKeys)));
+            rows.Cell(Text(InspectionKey(entry.decision, DecisionKeys)));
+        }
+    }
+
+    /** @copydoc XrSetupModal::DrawInspectionTracking */
+    void XrSetupModal::DrawInspectionTracking(const EditorXrInspectionSnapshot &report) const {
+        const InspectionRows rows{context_};
+        rows.Text(Text("inspect_tracking"), Text(InspectionKey(*report.tracking, TrackingKeys)));
+        constexpr std::array boundaryKeys{"inspect_stage_inside", "inspect_stage_near", "inspect_stage_outside"};
+        if (report.stageBoundary)
+            rows.Text(Text("inspect_stage_boundary"), Text(InspectionKey(*report.stageBoundary, boundaryKeys)));
+        rows.Begin(Text("inspect_tracking_revisions"));
+        rows.Numbers("{} / {} / {}", report.trackingRevision, report.originRevision, report.bindingRevision);
+        rows.Begin(Text("inspect_capture_ms"));
+        rows.Numbers("{}", report.sampleNanoseconds / 1'000'000);
+        rows.Begin(Text("inspect_devices"));
+        rows.Numbers("{}", report.deviceCount);
+        const auto validity = [&](const EditorXrInspectionValidity &evidence) {
+            rows.Cell(Text("inspect_position_validity"));
+            rows.Numbers("{} / {} / {}", evidence.position[2], evidence.position[1], evidence.position[0]);
+            rows.Cell(Text("inspect_orientation_validity"));
+            rows.Numbers("{} / {} / {}", evidence.orientation[2], evidence.orientation[1], evidence.orientation[0]);
+            rows.Cell(Text("inspect_confidence"));
+            rows.Numbers("{} / {} / {}", evidence.confidence[2], evidence.confidence[1], evidence.confidence[0]);
+        };
+        rows.Begin(Text("inspect_poses"));
+        validity(report.poses);
+        for (std::size_t index = 0; index < report.hands.size(); ++index) {
+            const auto &hand = report.hands[index];
+            rows.Begin(Text(HandKeys[index]));
+            if (!hand.state) {
+                rows.Cell(Text("inspect_not_available"));
+                continue;
+            }
+            rows.Cell(Text(InspectionKey(*hand.state, DeviceKeys)));
+            rows.Cell(Text("inspect_hand_generation"));
+            rows.Numbers("{}", hand.generation);
+            validity(hand.validity);
+        }
+        for (std::size_t index = 0; index < report.spaces.size(); ++index) {
+            if (report.spaces[index] == 0)
+                continue;
+            rows.Begin(Text(SpaceKeys[index]));
+            rows.Cell(Text("inspect_space_references"));
+            rows.Numbers("{}", report.spaces[index]);
+        }
+    }
+
+    /** @copydoc XrSetupModal::DrawInspectionActions */
+    void XrSetupModal::DrawInspectionActions(const EditorXrInspectionSnapshot &report) const {
+        const InspectionRows rows{context_};
+        rows.Begin(Text("inspect_action_count"));
+        rows.Numbers("{} / {}", report.activeActionCount, report.actionCount);
+        const auto visibleActions =
+            report.omittedActionCount <= report.actionCount
+                ? std::min(report.actions.size(), static_cast<std::size_t>(report.actionCount - report.omittedActionCount))
+                : 0U;
+        for (std::size_t index = 0; index < visibleActions; ++index) {
+            const auto &action = report.actions[index];
+            rows.Begin(Text(InspectionKey(action.kind, ActionKeys)));
+            rows.Cell(Text(action.role ? InspectionKey(*action.role, DeviceRoleKeys) : "inspect_not_available"));
+            rows.Cell(Text("inspect_binding_source"));
+            rows.Numbers("{} / {} / {}", action.bindingIndex, action.deviceSlot, action.deviceGeneration);
+            rows.Cell(Text(action.active ? "inspect_active" : "inspect_session_inactive"));
+        }
+        if (report.omittedActionCount) {
+            rows.Begin(Text("inspect_omitted_actions"));
+            rows.Numbers("{}", report.omittedActionCount);
+        }
     }
 
     /** @copydoc XrSetupModal::DrawDisplayObservation */

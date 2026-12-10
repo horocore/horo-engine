@@ -24,6 +24,12 @@ namespace Horo::Editor {
         void DrawDisplayObservation(const EditorXrDisplayObservation &display, float width) const;
         /** @brief Draws the owned redacted inspection report. */
         void DrawInspection(const EditorXrInspectionSnapshot &report) const;
+        /** @brief Draws negotiated capabilities and session identity from the admitted plan. */
+        void DrawInspectionPlan(const EditorXrInspectionSnapshot &report, EditorXrInspectionStatus status) const;
+        /** @brief Draws the current tracking sample and its bounded space and device summaries. */
+        void DrawInspectionTracking(const EditorXrInspectionSnapshot &report) const;
+        /** @brief Draws the visible action bindings from the current tracking sample. */
+        void DrawInspectionActions(const EditorXrInspectionSnapshot &report) const;
         /** @brief Projects and submits one explicit preview request without invoking native output. */
         void DrawHapticPreview(IEditorXrHapticPreview &preview);
         /** @brief Shows consent controls and current redacted pointing evidence. */
