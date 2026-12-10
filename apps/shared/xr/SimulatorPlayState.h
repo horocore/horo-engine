@@ -67,8 +67,8 @@ namespace Horo::Application::Internal {
                                                 const Runtime::RuntimeSceneView &view) const noexcept;
         [[nodiscard]] bool HasConsumedView(const XR::XRSimulatorAdvance &advanced) const noexcept;
         [[nodiscard]] Result<void> Validate(const std::shared_ptr<SceneState> &state) const;
-        /** @brief Borrows only an exact current, focused simulator Aim pose until the next host mutation. */
-        [[nodiscard]] std::optional<ActiveAim> CurrentAim() const noexcept;
+        /** @brief Borrows only the selected controller's current, focused Aim pose until the next host mutation. */
+        [[nodiscard]] std::optional<ActiveAim> CurrentAim(XR::XRTrackedDeviceRole role) const noexcept;
         [[nodiscard]] Result<std::shared_ptr<SceneState>> PrepareScene(const Runtime::RuntimeSceneDefinition &definition,
                                                                        const Runtime::RuntimeSceneView &view);
         [[nodiscard]] Result<XR::XRSimulatorCutoff> Cutoff(const Runtime::FrameContext &context) const;

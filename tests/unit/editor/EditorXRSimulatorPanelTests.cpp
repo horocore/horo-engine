@@ -2,6 +2,7 @@
 #include "editor/xr/EditorXRSimulatorPanelView.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <imgui_internal.h>
 #include <memory>
@@ -117,6 +118,8 @@ TEST_CASE("XR simulator requests a Play step only after the current session acce
 }
 
 TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[editor][xr][simulator][render]") {
+    const bool right = GENERATE(false, true);
+    CAPTURE(right);
     SimulatorPanelFixture fixture;
     const XR::XRSessionId session{{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
     const auto port = std::make_shared<RecordingSimulator>();
@@ -134,7 +137,7 @@ TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[edit
     REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
     CHECK(port->commands.empty());
 
-    fixture.Activate("enable_left_aim");
+    fixture.Activate(right ? "enable_right_aim" : "enable_left_aim");
     CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
     REQUIRE(port->commands.size() == 1);
     const auto &command = port->commands.front();
@@ -143,8 +146,12 @@ TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[edit
     REQUIRE(command.controls.sourceCount == 4);
     CHECK(command.controls.sources[1].kind == XR::XRTrackedPoseKind::Grip);
     CHECK(command.controls.sources[1].pose.position == controls.sources[1].pose.position);
-    CHECK(command.controls.sources[2].role == XR::XRTrackedDeviceRole::LeftController);
-    CHECK(command.controls.sources[2].kind == XR::XRTrackedPoseKind::Aim);
-    CHECK(command.controls.sources[3].role == XR::XRTrackedDeviceRole::RightController);
+    const auto &aim = command.controls.sources[right ? 3U : 2U];
+    const auto &rightGrip = command.controls.sources[right ? 2U : 3U];
+    CHECK(aim.role == (right ? XR::XRTrackedDeviceRole::RightController : XR::XRTrackedDeviceRole::LeftController));
+    CHECK(aim.kind == XR::XRTrackedPoseKind::Aim);
+    CHECK(rightGrip.role == XR::XRTrackedDeviceRole::RightController);
+    CHECK(rightGrip.kind == XR::XRTrackedPoseKind::Grip);
+    CHECK(rightGrip.pose.position == controls.sources[2].pose.position);
     CHECK(command.controls.actionCount == controls.actionCount);
 }

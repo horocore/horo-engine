@@ -26,6 +26,7 @@
 #include "Horo/Mcp/McpErrors.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Security/CredentialStore.h"
+#include "Horo/XR/XRTrackingSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
 #include "editor/source_editor/SourceEditorSession.h"
@@ -741,24 +742,39 @@ namespace {
 
     TEST_CASE("Simulator Aim offers a distinct keyboard review with setup guidance", "[editor][agent][gui][play]") {
         using Pointing = EditorLocalAgentXrPointingPort;
+        using enum XR::XRTrackedDeviceRole;
+        const bool turkish = GENERATE(false, true);
+        const auto *locale = turkish ? "tr-TR" : "en-US";
         CancellationSource selectionLifetime;
-        bool available{};
-        bool current{true};
-        std::size_t inspections{}, reviews{};
-        const Pointing pointing{[&] {
-            return available;
-        }, [&](const CancellationToken lifetime) -> std::optional<std::uint64_t> {
-            CHECK(lifetime == selectionLifetime.Token());
-            ++inspections;
-            return 1;
-        }, [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
-            CHECK(id == 1);
-            if (!current)
+        bool leftAvailable{}, rightAvailable{};
+        std::size_t inspections{}, reviews{}, cancellations{};
+        std::optional<XR::XRTrackedDeviceRole> selected;
+        const auto available = [&](const XR::XRTrackedDeviceRole controller) {
+            return controller == LeftController ? leftAvailable : rightAvailable;
+        };
+        const Pointing pointing{.read = [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+            CHECK(id == inspections);
+            if (!selected || !available(*selected))
                 return std::nullopt;
-            return EditorLocalAgentXrPointingEvidence{.worldGeneration = 3, .structuralRevision = 5, .objects = {42}, .count = 1};
-        }, [](std::uint64_t) {
-        }, Pointing::Source::SimulatorAim};
-        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            return EditorLocalAgentXrPointingEvidence{.worldGeneration = 3,
+                                                      .structuralRevision = 5,
+                                                      .objects = {*selected == LeftController ? 42U : 43U},
+                                                      .count = 1};
+        },
+                                .cancel =
+                                    [&](std::uint64_t id) {
+            CHECK(id == inspections);
+            selected.reset();
+            ++cancellations;
+        },
+                                .simulatorAim = {.available = available,
+                                                 .start = [&](const XR::XRTrackedDeviceRole controller, const CancellationToken lifetime) {
+            CHECK(lifetime == selectionLifetime.Token());
+            CHECK(available(controller));
+            selected = controller;
+            return std::optional<std::uint64_t>{++inspections};
+        }}};
+        LocalAgentFixture fixture{locale, [&](PanelContext &context) {
             context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
                 CHECK(purpose == AgentSceneSelectionPurpose::ImmersivePlay);
                 return std::optional{AgentSceneSelectionSnapshot{.lifetime = selectionLifetime.Token()}};
@@ -779,23 +795,60 @@ namespace {
             };
         }, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, true, pointing};
 
-        const auto initial = fixture.DrawnText();
-        CHECK_FALSE(FindLoggedButton(initial, "Inspect simulated Aim").empty());
-        CHECK(initial.find("Enable left controller Aim in XR Simulator") != std::string::npos);
-        fixture.Activate("###xr_play_simulator_aim_review");
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        const auto initial = fixture.DrawnText(185);
+        const auto left = FindLoggedButton(initial, turkish ? "Sol nişanı incele" : "Inspect left Aim");
+        const auto right = FindLoggedButton(initial, turkish ? "Sağ nişanı incele" : "Inspect right Aim");
+        CHECK_FALSE(left.empty());
+        CHECK_FALSE(right.empty());
+        CHECK(left.find('\n') != std::string_view::npos);
+        CHECK(right.find('\n') != std::string_view::npos);
+        CHECK(fixture.DrawnText().find(turkish ? "XR Simülatörü’nde sol" : "Enable left controller Aim") != std::string::npos);
+        CHECK(fixture.DrawnText().find(turkish ? "XR Simülatörü’nde sağ" : "Enable right controller Aim") != std::string::npos);
+        const auto activate = [&](const char *id) {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            ImGui::FocusWindow(chat);
+            ImGui::ActivateItemByID(chat->GetID(id));
+            fixture.Draw(185);
+        };
+        constexpr auto leftAction = "###xr_play_simulator_left_aim_review";
+        constexpr auto rightAction = "###xr_play_simulator_right_aim_review";
+        activate(leftAction);
+        activate(rightAction);
         CHECK(inspections == 0);
 
-        available = true;
-        fixture.Activate("###xr_play_simulator_aim_review");
-        CHECK(inspections == 1);
-        const auto inspected = fixture.DrawnText();
-        CHECK(inspected.find("Available #42") != std::string::npos);
-        CHECK(inspected.find("press the controller's select control") == std::string::npos);
+        const auto leftCandidate = turkish ? "Kullanılabilir #42" : "Available #42";
+        const auto rightCandidate = turkish ? "Kullanılabilir #43" : "Available #43";
+        rightAvailable = true;
+        activate(leftAction);
+        CHECK(inspections == 0);
+        activate(rightAction);
+        REQUIRE(inspections == 1);
+        CHECK(selected == RightController);
+        const auto rightReview = fixture.DrawnText();
+        CHECK(rightReview.find(rightCandidate) != std::string::npos);
+        CHECK(rightReview.find(leftCandidate) == std::string::npos);
+        CHECK(rightReview.find(fixture.gui.localization.Get("editor", "workspace.xr_simulator.right_controller_aim")) != std::string::npos);
         CHECK(reviews == 1);
 
-        current = false;
-        CHECK(fixture.DrawnText().find("Available #42") == std::string::npos);
-        CHECK(reviews == 1);
+        leftAvailable = true;
+        activate(leftAction);
+        REQUIRE(inspections == 2);
+        CHECK(selected == LeftController);
+        CHECK(cancellations == 1);
+        const auto leftReview = fixture.DrawnText();
+        CHECK(leftReview.find(leftCandidate) != std::string::npos);
+        CHECK(leftReview.find(rightCandidate) == std::string::npos);
+        CHECK(leftReview.find(fixture.gui.localization.Get("editor", "workspace.xr_simulator.left_controller_aim")) != std::string::npos);
+        CHECK(reviews == 2);
+
+        leftAvailable = false;
+        const auto retired = fixture.DrawnText();
+        CHECK(retired.find(leftCandidate) == std::string::npos);
+        CHECK(retired.find(rightCandidate) == std::string::npos);
+        CHECK(inspections == 2);
+        CHECK(reviews == 2);
     }
 
     TEST_CASE("Play pointing review waits for a current non-voice controller capture", "[editor][agent][gui][play]") {

@@ -314,9 +314,12 @@ namespace {
         RequireCatalogKeys(service, keys);
         RequireCatalogKeys(service,
                            std::array{"workspace.local_agent.xr_play_pointing_clarify", "workspace.local_agent.xr_edit_plan_inspecting",
-                                      "workspace.local_agent.xr_play_simulator_aim_review",
-                                      "workspace.local_agent.xr_play_simulator_aim_setup", "workspace.xr_simulator.enable_left_aim",
-                                      "workspace.xr_simulator.left_controller_aim", "workspace.xr_simulator.right_controller_aim"});
+                                      "workspace.local_agent.xr_play_simulator_left_aim_review",
+                                      "workspace.local_agent.xr_play_simulator_right_aim_review",
+                                      "workspace.local_agent.xr_play_simulator_left_aim_setup",
+                                      "workspace.local_agent.xr_play_simulator_right_aim_setup", "workspace.xr_simulator.enable_left_aim",
+                                      "workspace.xr_simulator.enable_right_aim", "workspace.xr_simulator.left_controller_aim",
+                                      "workspace.xr_simulator.right_controller_aim"});
     }
 
     /** @brief Requires the localized controls and close decisions belonging to persistent document tabs. */

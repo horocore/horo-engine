@@ -20,6 +20,7 @@ namespace Horo::Application::Internal {
 
     /** @brief Exact committed simulator Aim and Scene evidence, without retaining a pose or ray. */
     struct SimulatorAimSample final {
+        XR::XRTrackedDeviceRole role;
         XR::XRDeviceId device;
         XR::XRInteractionCutoff cutoff;
         Runtime::SceneRuntimeId scene;
@@ -32,8 +33,8 @@ namespace Horo::Application::Internal {
 
         /** @brief Checks whether a later committed sample still belongs to the source of a displayed review. */
         [[nodiscard]] constexpr bool SharesSource(const SimulatorAimSample &other) const noexcept {
-            return device == other.device && cutoff.session == other.cutoff.session && cutoff.origin == other.cutoff.origin &&
-                   cutoff.bindingRevision == other.cutoff.bindingRevision && scene == other.scene &&
+            return role == other.role && device == other.device && cutoff.session == other.cutoff.session &&
+                   cutoff.origin == other.cutoff.origin && cutoff.bindingRevision == other.cutoff.bindingRevision && scene == other.scene &&
                    structuralRevision == other.structuralRevision && trackingRootRevision == other.trackingRootRevision &&
                    playerAssignment == other.playerAssignment;
         }
@@ -58,8 +59,11 @@ namespace Horo::Application::Internal {
         void ReleaseInputOwner() noexcept;
         [[nodiscard]] Editor::EditorPlayViewSource ViewSource() const noexcept override;
         [[nodiscard]] std::optional<Editor::EditorPlayXrPreview> Preview() const noexcept override;
-        /** @brief Reads an admitted left-controller Aim after the corresponding input commit. */
-        [[nodiscard]] std::optional<SimulatorAimSample> ReadSimulatorAim() const noexcept;
+        /** @brief Reads the explicitly selected controller's Aim after the corresponding input commit.
+         * @param role LeftController or RightController.
+         * @return The current receipt for that role, or no receipt when its Aim is unavailable.
+         */
+        [[nodiscard]] std::optional<SimulatorAimSample> ReadSimulatorAim(XR::XRTrackedDeviceRole role) const noexcept;
         /** @brief Reads complete Scene hits for the exact published Aim sample.
          * @param expected Receipt copied from the current input and Scene presentation.
          * @param output Caller-owned storage for complete authored object identities in hit order.

@@ -26,6 +26,7 @@
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/Runtime/Input.h"
 #include "Horo/Security/CredentialStore.h"
+#include "Horo/XR/XRTrackingSnapshot.h"
 #include "editor/language/ClangdProvider.h"
 #include "editor/language/HoroScriptSyntax.h"
 #include "editor/source_editor/SourceSyntax.h"
@@ -944,17 +945,21 @@ namespace Horo::Editor {
                     pointing_.cancel(*capture);
                 pointingSelection_.reset();
                 pointingReview_.reset();
+                pointingController_.reset();
                 pointingRequested_ = false;
                 pointingReviewRead_ = false;
             }
 
             /** @brief Captures owner-issued workspace authority at the explicit non-voice request. */
-            void StartPointingReview() {
+            void StartPointingReview(const std::optional<XR::XRTrackedDeviceRole> controller = std::nullopt) {
                 ResetPointingReview();
                 pointingRequested_ = true;
+                pointingController_ = controller;
                 pointingSelection_ = captureSceneSelection_(AgentSceneSelectionPurpose::ImmersivePlay);
-                if (pointingSelection_ && !pointingSelection_->lifetime.IsCancellationRequested())
-                    pointingCapture_ = pointing_.start(pointingSelection_->lifetime);
+                if (!pointingSelection_ || pointingSelection_->lifetime.IsCancellationRequested())
+                    return;
+                const auto lifetime = pointingSelection_->lifetime;
+                pointingCapture_ = controller ? pointing_.simulatorAim.start(*controller, lifetime) : pointing_.start(lifetime);
             }
 
             /** @brief Projects one complete controller press through the existing read-only Scene review. */
@@ -989,20 +994,43 @@ namespace Horo::Editor {
                 return agentSceneReferencesCurrent_(receipt) && pointingCapture_ == capture;
             }
 
+            /** @brief Shows each simulator controller's own availability and keyboard action. */
+            void DrawSimulatorAimActions(const EditorGuiContext &context) {
+                using enum XR::XRTrackedDeviceRole;
+
+                struct Action final {
+                    XR::XRTrackedDeviceRole controller;
+                    const char *label;
+                    const char *setup;
+                };
+
+                constexpr std::array actions{Action{LeftController, "xr_play_simulator_left_aim_review",
+                                                    "xr_play_simulator_left_aim_setup"},
+                                             Action{RightController, "xr_play_simulator_right_aim_review",
+                                                    "xr_play_simulator_right_aim_setup"}};
+                for (std::size_t index = 0; index < actions.size(); ++index) {
+                    const auto &[controller, label, setup] = actions[index];
+                    const auto available = pointing_.simulatorAim.available(controller);
+                    if (PlayReviewButton(context.localization, label, simulatorAimButtons_[index], available))
+                        StartPointingReview(controller);
+                    if (!available)
+                        Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(context.localization, setup), Theme::Muted(),
+                                        context.theme.fonts);
+                }
+            }
+
             /** @brief Presents bounded pointing diagnostics independently of speech or model availability. */
             void DrawPlayPointingReview(const EditorGuiContext &context) {
-                if (!pointing_.available || !pointing_.start || !pointing_.read || !pointing_.cancel || !captureSceneSelection_ ||
-                    !reviewAgentSceneReferences_ || !agentSceneReferencesCurrent_)
+                if (!pointing_.read || !pointing_.cancel || !captureSceneSelection_ || !reviewAgentSceneReferences_ ||
+                    !agentSceneReferencesCurrent_)
                     return;
                 const auto &locale = context.localization;
-                const bool simulator = pointing_.source == EditorLocalAgentXrPointingPort::Source::SimulatorAim;
-                const bool available = pointing_.available();
-                const auto *action = simulator ? "xr_play_simulator_aim_review" : "xr_play_pointing_review";
-                if ((available || simulator) && PlayReviewButton(locale, action, reviewPointingButton_, available))
+                if (pointing_.simulatorAim.available && pointing_.simulatorAim.start) {
+                    DrawSimulatorAimActions(context);
+                } else if (pointing_.available && pointing_.start && pointing_.available() &&
+                           PlayReviewButton(locale, "xr_play_pointing_review", reviewPointingButton_)) {
                     StartPointingReview();
-                if (simulator && !available)
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "xr_play_simulator_aim_setup"), Theme::Muted(),
-                                    context.theme.fonts);
+                }
                 if (!pointingRequested_)
                     return;
                 if (PlayReviewButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
@@ -1015,6 +1043,11 @@ namespace Horo::Editor {
                                         : std::nullopt;
                 const auto width = ImGui::GetContentRegionAvail().x;
                 const auto &fonts = context.theme.fonts;
+                if (pointingController_) {
+                    const auto *key =
+                        *pointingController_ == XR::XRTrackedDeviceRole::LeftController ? "left_controller_aim" : "right_controller_aim";
+                    Ui::WrappedText(width, locale.GetScoped("editor", "workspace.xr_simulator", key), Theme::Text(), fonts);
+                }
                 if (sample) {
                     if (const auto *target = std::get_if<EditorLocalAgentXrPointingPort::RequiresNarrowerTarget>(&*sample)) {
                         if (PointingClarificationCurrent(*capture, *target)) {
@@ -1043,6 +1076,7 @@ namespace Horo::Editor {
             std::optional<std::uint64_t> pointingCapture_;
             std::optional<AgentSceneSelectionSnapshot> pointingSelection_;
             std::optional<AgentSceneReferenceReview> pointingReview_;
+            std::optional<XR::XRTrackedDeviceRole> pointingController_;
             bool pointingRequested_{};
             bool pointingReviewRead_{};
 
@@ -1061,6 +1095,7 @@ namespace Horo::Editor {
 
             PlayReviewButtonPresentation reviewSelectionButton_;
             PlayReviewButtonPresentation reviewPointingButton_;
+            std::array<PlayReviewButtonPresentation, 2> simulatorAimButtons_;
             PlayReviewButtonPresentation dismissPointingButton_;
             PlayReviewButtonPresentation reviewContactsButton_;
 

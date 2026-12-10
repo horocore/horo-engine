@@ -96,8 +96,9 @@ namespace Horo::Editor {
     }
 
     /** @copydoc CanEnableXRSimulatorAim */
-    bool CanEnableXRSimulatorAim(const XR::XRSimulatorStep &controls) noexcept {
-        constexpr auto role = XR::XRTrackedDeviceRole::LeftController;
+    bool CanEnableXRSimulatorAim(const XR::XRSimulatorStep &controls, const XR::XRTrackedDeviceRole role) noexcept {
+        if (role != XR::XRTrackedDeviceRole::LeftController && role != XR::XRTrackedDeviceRole::RightController)
+            return false;
         constexpr auto kind = XR::XRTrackedPoseKind::Aim;
         return controls.sourceCount < controls.sources.size() &&
                std::ranges::none_of(std::span{controls.sources}.first(controls.sourceCount), [=](const XR::XRSimulatorSource &source) {
@@ -106,13 +107,13 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EnableXRSimulatorAim */
-    bool EnableXRSimulatorAim(XR::XRSimulatorStep &controls) noexcept {
-        if (!CanEnableXRSimulatorAim(controls))
+    bool EnableXRSimulatorAim(XR::XRSimulatorStep &controls, const XR::XRTrackedDeviceRole role) noexcept {
+        if (!CanEnableXRSimulatorAim(controls, role))
             return false;
-        auto *source = FindOrInsertSource(controls, XR::XRTrackedDeviceRole::LeftController, XR::XRTrackedPoseKind::Aim);
+        auto *source = FindOrInsertSource(controls, role, XR::XRTrackedPoseKind::Aim);
         if (!source)
             return false;
-        source->pose.position = {-0.2F, 1.2F, 2.7F};
+        source->pose.position = {role == XR::XRTrackedDeviceRole::LeftController ? -0.2F : 0.2F, 1.2F, 2.7F};
         return true;
     }
 

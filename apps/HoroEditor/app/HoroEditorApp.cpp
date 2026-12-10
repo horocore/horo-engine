@@ -4870,15 +4870,17 @@ namespace Horo::Editor {
 
                     const std::weak_ptr simulator{xrComposition.simulator};
                     const auto active = std::make_shared<AimReview>();
-                    pointing = {.available = [simulator] {
+                    pointing.simulatorAim.available = [simulator](const XR::XRTrackedDeviceRole role) {
                         const auto host = simulator.lock();
-                        return host && host->ReadSimulatorAim().has_value();
-                    }, .start = [simulator, active](const CancellationToken lifetime) -> std::optional<std::uint64_t> {
+                        return host && host->ReadSimulatorAim(role).has_value();
+                    };
+                    pointing.simulatorAim.start = [simulator, active](const XR::XRTrackedDeviceRole role,
+                                                                      const CancellationToken lifetime) -> std::optional<std::uint64_t> {
                         active->sample.reset();
                         const auto host = simulator.lock();
                         if (!host || lifetime.IsCancellationRequested() || active->id == (std::numeric_limits<std::uint64_t>::max)())
                             return std::nullopt;
-                        const auto sample = host->ReadSimulatorAim();
+                        const auto sample = host->ReadSimulatorAim(role);
                         if (!sample)
                             return std::nullopt;
                         std::array<Runtime::SceneObjectId, AgentSceneSelectionSnapshot::MaximumObjects> objects{};
@@ -4898,20 +4900,22 @@ namespace Horo::Editor {
                         active->sample = sample;
                         active->lifetime = lifetime;
                         return ++active->id;
-                    }, .read = [simulator, active](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+                    };
+                    pointing.read = [simulator, active](const std::uint64_t id) -> std::optional<Pointing::Capture> {
                         if (id != active->id || !active->sample)
                             return std::nullopt;
                         const auto host = simulator.lock();
-                        const auto current = host ? host->ReadSimulatorAim() : std::nullopt;
+                        const auto current = host ? host->ReadSimulatorAim(active->sample->role) : std::nullopt;
                         if (active->lifetime.IsCancellationRequested() || !current || !current->SharesSource(*active->sample)) {
                             active->sample.reset();
                             return std::nullopt;
                         }
                         return active->capture;
-                    }, .cancel = [active](const std::uint64_t id) {
+                    };
+                    pointing.cancel = [active](const std::uint64_t id) {
                         if (id == active->id)
                             active->sample.reset();
-                    }, .source = Pointing::Source::SimulatorAim};
+                    };
                 }
 #if defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 if (agentPointing)

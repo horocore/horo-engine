@@ -5,6 +5,7 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/XR/XRIdentity.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <variant>
@@ -14,6 +15,10 @@ namespace Horo {
     class DurableFileSystem;
     class IExternalProcessRunner;
 }  // namespace Horo
+
+namespace Horo::XR {
+    enum class XRTrackedDeviceRole : std::uint8_t;
+}
 
 namespace Horo::Editor {
     class EditorCloudModelProfileStore;
@@ -63,10 +68,10 @@ namespace Horo::Editor {
 
     /** @brief Owner-lane access to a complete pointing query and its revocable source generation. */
     struct EditorLocalAgentXrPointingPort final {
-        /** @brief Distinguishes an asynchronous controller press from an explicit inspection of simulator Aim. */
-        enum class Source : std::uint8_t {
-            ControllerPress,
-            SimulatorAim
+        /** @brief Synchronous inspection of only the simulator controller explicitly chosen by the user. */
+        struct SimulatorAimAccess final {
+            std::function<bool(XR::XRTrackedDeviceRole)> available;
+            std::function<std::optional<std::uint64_t>(XR::XRTrackedDeviceRole, CancellationToken)> start;
         };
 
         /** @brief The complete query has more distinct candidates than the review can show. */
@@ -90,7 +95,7 @@ namespace Horo::Editor {
         std::function<std::optional<std::uint64_t>(CancellationToken)> start;
         std::function<std::optional<Capture>(std::uint64_t)> read;
         std::function<void(std::uint64_t)> cancel;
-        Source source{Source::ControllerPress};
+        SimulatorAimAccess simulatorAim{};
     };
 
     /** @brief Exact active native XR Edit publication. A retired source cancels its lifetime. */

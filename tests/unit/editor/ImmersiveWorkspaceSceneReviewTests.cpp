@@ -118,6 +118,8 @@ namespace Horo::Editor {
             using Application::Internal::SimulatorPlayHost;
             using HoroEditorWorkspaceControllerFilesystemTests::SceneCommand;
             using enum XR::XRSessionEvent;
+            using enum XR::XRTrackedDeviceRole;
+            const auto controller = GENERATE(LeftController, RightController);
             const Horo::Tests::OwnedTestDirectory directory{"immersive-simulator-workspace"};
             const auto root = std::filesystem::canonical(directory.Path());
             const auto scene = root / "Assets/Scenes/main.horo";
@@ -188,11 +190,12 @@ namespace Horo::Editor {
             REQUIRE(initial.available);
             auto aim = initial.controls;
             aim.actionCount = 0;
-            aim.sources[3] = aim.sources[2];
-            aim.sources[2] = {XR::XRTrackedDeviceRole::LeftController,
-                              XR::XRTrackedPoseKind::Aim,
-                              XR::XRTrackedDeviceState::Tracked,
-                              {.position = {0, 0, 3}}};
+            if (controller == LeftController)
+                aim.sources[3] = aim.sources[2];
+            aim.sources[controller == LeftController ? 2U : 3U] = {controller,
+                                                                   XR::XRTrackedPoseKind::Aim,
+                                                                   XR::XRTrackedDeviceState::Tracked,
+                                                                   {.position = {0, 0, 3}}};
             aim.sourceCount = 4;
             const std::array
                 steps{aim, XR::XRSimulatorStep{.event = FocusLost, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
@@ -206,8 +209,9 @@ namespace Horo::Editor {
             frame();  // Commits the outgoing Input owners before Replay replaces the imported runtime.
             REQUIRE(model.Apply({model.Snapshot().state.session.session, XRSimulatorCommandKind::Replay, {}}).HasValue());
             frame();
-            const auto source = simulator.Value()->ReadSimulatorAim();
+            const auto source = simulator.Value()->ReadSimulatorAim(controller);
             REQUIRE(source);
+            CHECK(source->role == controller);
             CHECK(source->cutoff.session != initial.state.session.session);
             std::array<Runtime::SceneObjectId, 2> hits;
             const auto queried = simulator.Value()->QuerySimulatorAim(*source, hits);
@@ -219,7 +223,7 @@ namespace Horo::Editor {
             {
                 const Horo::Tests::AllocationProbe::ScopedMeasurement warm;
                 for (std::size_t sample = 0; sample < 32; ++sample) {
-                    const auto current = simulator.Value()->ReadSimulatorAim();
+                    const auto current = simulator.Value()->ReadSimulatorAim(controller);
                     const auto count = simulator.Value()->QuerySimulatorAim(*source, hits);
                     warmReadsStable &= current == source && count.HasValue() && count.Value() == hits.size();
                 }
@@ -246,11 +250,11 @@ namespace Horo::Editor {
             CHECK(workspace.AgentSceneReferencesCurrent(*review));
 
             frame();
-            CHECK_FALSE(simulator.Value()->ReadSimulatorAim());
+            CHECK_FALSE(simulator.Value()->ReadSimulatorAim(controller));
             CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
             frame();
             frame();
-            const auto focused = simulator.Value()->ReadSimulatorAim();
+            const auto focused = simulator.Value()->ReadSimulatorAim(controller);
             REQUIRE(focused);
             CHECK(focused->SharesSource(*source));
             CHECK(simulator.Value()->QuerySimulatorAim(*source, hits).HasError());
@@ -259,7 +263,7 @@ namespace Horo::Editor {
             workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
             CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*review));
             CHECK(selection->lifetime.IsCancellationRequested());
-            CHECK_FALSE(simulator.Value()->ReadSimulatorAim());
+            CHECK_FALSE(simulator.Value()->ReadSimulatorAim(controller));
             CHECK(workspace.ViewModel().documentRevision.value == selection->documentRevision);
             CHECK_FALSE(workspace.ViewModel().isDirty);
             CHECK_FALSE(workspace.ViewModel().canUndo);

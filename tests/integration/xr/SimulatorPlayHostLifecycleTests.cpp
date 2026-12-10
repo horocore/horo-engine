@@ -128,10 +128,11 @@ namespace {
     }
 
     TEST_CASE("Shared simulator inspects Scene geometry only from the current committed Aim", "[xr][simulator][lifecycle][pointing]") {
+        constexpr auto left = XRTrackedDeviceRole::LeftController;
         Fixture fixture{5.0F, std::nullopt, true};
         const auto initial = fixture.model->Snapshot();
         const auto session = initial.state.session.session;
-        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
 
         auto controls = initial.controls;
         controls.sources[3] = controls.sources[2];
@@ -141,10 +142,10 @@ namespace {
                                {.position = {0, 0, 3}}};
         controls.sourceCount = 4;
         Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
-        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
         fixture.Frame();
 
-        const auto aim = fixture.simulator->ReadSimulatorAim();
+        const auto aim = fixture.simulator->ReadSimulatorAim(left);
         REQUIRE(aim);
         CHECK(aim->cutoff.session == session);
         CHECK(aim->inputFrame == fixture.router.Snapshot().frame);
@@ -158,7 +159,7 @@ namespace {
         CHECK(count.Value() == 1);
 
         fixture.Frame();
-        const auto next = fixture.simulator->ReadSimulatorAim();
+        const auto next = fixture.simulator->ReadSimulatorAim(left);
         REQUIRE(next);
         CHECK(next->SharesSource(*aim));
         const auto previous = hits;
@@ -170,13 +171,79 @@ namespace {
         controls.sources[2].pose.orientationValid = false;
         Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
         fixture.Frame();
-        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
         CHECK(fixture.simulator->QuerySimulatorAim(*aim, hits).HasError());
 
         Require(fixture.model->Apply({session, XRSimulatorCommandKind::Reset, {}}));
         fixture.Frame();
         CHECK(fixture.model->Snapshot().state.session.session != session);
-        CHECK_FALSE(fixture.simulator->ReadSimulatorAim());
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
+    }
+
+    TEST_CASE("Shared simulator inspects Scene geometry from a right-only committed Aim", "[xr][simulator][lifecycle][pointing]") {
+        using enum XRTrackedDeviceRole;
+        Fixture fixture{5.0F, std::nullopt, true};
+        const auto initial = fixture.model->Snapshot();
+        const auto session = initial.state.session.session;
+        auto controls = initial.controls;
+        REQUIRE(controls.sourceCount == 3);
+        controls.sources[controls.sourceCount++] = {XRTrackedDeviceRole::RightController,
+                                                    XRTrackedPoseKind::Aim,
+                                                    XRTrackedDeviceState::Tracked,
+                                                    {.position = {0, 0, 3}}};
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(RightController));
+        fixture.Frame();
+
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(LeftController));
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(Head));
+        const auto aim = fixture.simulator->ReadSimulatorAim(RightController);
+        REQUIRE(aim);
+        CHECK(aim->role == RightController);
+        CHECK(aim->cutoff.session == session);
+        CHECK(aim->inputFrame == fixture.router.Snapshot().frame);
+        std::array<Runtime::SceneObjectId, 2> hits{};
+        const auto result = fixture.simulator->QuerySimulatorAim(*aim, hits);
+        Require(result);
+        REQUIRE(result.Value() == 1);
+        CHECK(hits.front().value == 2);
+
+        controls.sources[4] = controls.sources[3];
+        controls.sources[3] = controls.sources[2];
+        controls.sources[2] = {LeftController, XRTrackedPoseKind::Aim, XRTrackedDeviceState::Tracked, {.position = {2, 0, 3}}};
+        controls.sourceCount = 5;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+        const auto right = fixture.simulator->ReadSimulatorAim(RightController);
+        const auto left = fixture.simulator->ReadSimulatorAim(LeftController);
+        REQUIRE(right);
+        REQUIRE(left);
+        CHECK(right->SharesSource(*aim));
+        CHECK_FALSE(left->SharesSource(*right));
+        CHECK(left->device != right->device);
+        const auto leftHits = fixture.simulator->QuerySimulatorAim(*left, hits);
+        Require(leftHits);
+        CHECK(leftHits.Value() == 0);
+        const auto rightHits = fixture.simulator->QuerySimulatorAim(*right, hits);
+        Require(rightHits);
+        REQUIRE(rightHits.Value() == 1);
+        CHECK(hits.front().value == 2);
+
+        auto wrongRole = *right;
+        wrongRole.role = LeftController;
+        const auto previous = hits;
+        CHECK(fixture.simulator->QuerySimulatorAim(wrongRole, hits).HasError());
+        CHECK(hits == previous);
+
+        controls.sources[4].state = XRTrackedDeviceState::TrackingLost;
+        controls.sources[4].pose.positionValid = false;
+        controls.sources[4].pose.orientationValid = false;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+        CHECK(fixture.simulator->ReadSimulatorAim(LeftController));
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(RightController));
+        CHECK(fixture.simulator->QuerySimulatorAim(*right, hits).HasError());
+        CHECK(hits == previous);
     }
 
     TEST_CASE("Shared simulator rebinds assigned input after a live map change without replacing the session",

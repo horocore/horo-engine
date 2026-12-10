@@ -574,6 +574,11 @@ If the complete hit query exceeds the review's distinct object budget, the
 panel asks the user to aim again and publishes no candidate subset.
 The panel withdraws results when the XR source or workspace evidence retires.
 
+In the XR Simulator, keyboard controls inspect the explicitly chosen left or
+right controller Aim from the current committed input frame. The simulator
+offers each Aim independently of Grip or the other controller. The review names
+its source and is withdrawn if that source stops providing a current pose.
+
 ## Numeric-First Agent Perception
 
 The agent must stay as close to engine-authoritative data as possible. Visual
