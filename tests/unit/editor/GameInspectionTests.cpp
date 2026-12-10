@@ -65,6 +65,23 @@ namespace Horo::Editor::Tests {
             ImGui::FocusWindow(&window);
             ImGui::ActivateItemByID(ImHashStr(kGameTextScope.Text(localization, key).c_str(), 0, seed));
         }
+
+        /** @brief Reads the actual inspector text through a headless ImGui frame. */
+        std::string DrawInspectionText(HeadlessEditorGuiFixture &gui, const char *window, const ImVec2 size,
+                                       GameAgentInspection &inspection, const std::span<const EditorPlayAgentInspection> history,
+                                       const GameInspectionDrawContext &context) {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize(size);
+            ImGui::Begin(window, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            const auto result = inspection.Draw(history, nullptr, false, context);
+            const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            CHECK_FALSE(result.action);
+            return output;
+        }
     }  // namespace
 
     TEST_CASE("Game inspection reports the visible agent while fencing debugger actions", "[unit][editor][game][ai]") {
@@ -172,17 +189,7 @@ namespace Horo::Editor::Tests {
 
         GameAgentInspection inspection;
         const auto draw = [&] {
-            gui.BeginFrame();
-            ImGui::SetNextWindowSize({225, 710});
-            ImGui::Begin("Perception inspection test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-            ImGui::LogToBuffer();
-            const auto result = inspection.Draw(history, nullptr, false, context);
-            const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
-            ImGui::LogFinish();
-            ImGui::End();
-            gui.EndFrame();
-            CHECK_FALSE(result.action);
-            return output;
+            return DrawInspectionText(gui, "Perception inspection test", {225, 710}, inspection, history, context);
         };
         static_cast<void>(draw());
         auto *window = ImGui::FindWindowByName("Perception inspection test");
@@ -192,6 +199,66 @@ namespace Horo::Editor::Tests {
         const auto &age = kGameTextScope.Text(localization, "ai_inspection_age");
         CHECK(output.find(std::format("31 · {} · {} 1.25", sensed, age)) != std::string::npos);
         CHECK(output.find(std::format("32 · {} · {} 1.25", remembered, age)) != std::string::npos);
+    }
+
+    TEST_CASE("Game Blackboard comparison respects the current row's read status", "[unit][editor][game][ai]") {
+        using enum AI::AiInspectionValueStatus;
+        const auto status = GENERATE(Present, Unset, Redacted, Unavailable);
+        constexpr std::int64_t EarlierValue = 81963742;
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        const AI::AgentHandle agent{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
+        const AI::BlackboardInstanceBinding binding{agent, AI::BlackboardSchemaId::Create(3).Value(), 1, 1, 1};
+        const auto observation = [&](const std::uint64_t tick, const AI::AiInspectionValueStatus disposition,
+                                     std::optional<AI::BlackboardValue> value) {
+            auto snapshot = std::make_shared<AI::AiAgentInspectionSnapshot>();
+            snapshot->agent = agent;
+            snapshot->decisionTick = tick;
+            snapshot->blackboard = binding;
+            snapshot->blackboardRevision = tick;
+            snapshot->keys.push_back({AI::BlackboardKeyId::Create(1).Value(), AI::BlackboardValueKind::SignedInteger,
+                                      AI::BlackboardValueCardinality::Scalar, disposition, std::move(value)});
+            return EditorPlayAgentInspection{.agent = agent, .tick = tick, .snapshot = std::move(snapshot)};
+        };
+        const auto after =
+            status == Present ? std::optional<AI::BlackboardValue>{AI::BlackboardScalarValue{std::int64_t{42}}} : std::nullopt;
+        const std::array history{observation(1, Present, AI::BlackboardScalarValue{EarlierValue}), observation(5, status, after)};
+        GameAgentInspection inspection;
+        const auto draw = [&] {
+            return DrawInspectionText(gui, "Blackboard comparison test", {410, 500}, inspection, history, context);
+        };
+        static_cast<void>(draw());
+        auto *window = ImGui::FindWindowByName("Blackboard comparison test");
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        CHECK(draw().find(std::to_string(EarlierValue)) == std::string::npos);
+
+        auto *child = FindInspectionChild(window);
+        REQUIRE(child);
+        constexpr const char *Combo = "##AgentBaseline";
+        ImGui::FocusWindow(child);
+        ImGui::ActivateItemByID(ImHashStr(std::format("Combo###{}", Combo).c_str(), 0, child->GetID(Combo)));
+        static_cast<void>(draw());
+        auto &stack = ImGui::GetCurrentContext()->OpenPopupStack;
+        REQUIRE_FALSE(stack.empty());
+        auto *popup = stack.back().Window;
+        REQUIRE(popup);
+        ImGui::FocusWindow(popup);
+        ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, popup->GetID(1)));
+        const auto output = draw();
+        REQUIRE(stack.empty());
+
+        if (status == Present || status == Unset) {
+            const auto value = status == Present ? "42" : kGameTextScope.Text(localization, "ai_inspection_unset");
+            CHECK(output.find(std::format("{} → {}", EarlierValue, value)) != std::string::npos);
+        } else {
+            const auto &label =
+                kGameTextScope.Text(localization, status == Redacted ? "ai_inspection_redacted" : "ai_inspection_unavailable");
+            CHECK(output.find(label) != std::string::npos);
+            CHECK(output.find(std::to_string(EarlierValue)) == std::string::npos);
+        }
     }
 
     TEST_CASE("Game diagnostic navigation honors the current problem evidence and command slot", "[unit][editor][game][ai]") {

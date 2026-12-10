@@ -103,9 +103,10 @@ namespace Horo::Editor {
             return text("ai_inspection_redacted");
         }
 
-        /** @brief Keeps UI filtering and comparison confined to detached rows from the same publication. */
+        /** @brief Compares detached values only while the current row still allows reads. */
         void DrawBlackboard(const AI::AiAgentInspectionSnapshot &current, const AI::AiAgentInspectionSnapshot *baseline,
                             std::string_view filter, const GameInspectionDrawContext &context) {
+            using enum AI::AiInspectionValueStatus;
             const auto &localization = context.localization;
             for (const auto &row : current.keys) {
                 const auto key = std::to_string(row.key.Value());
@@ -113,7 +114,7 @@ namespace Horo::Editor {
                 if (!filter.empty() && key.find(filter) == std::string::npos && type.find(filter) == std::string::npos)
                     continue;
                 auto value = RowText(row, localization);
-                if (baseline) {
+                if (baseline && (row.status == Present || row.status == Unset)) {
                     const auto previous = std::ranges::find(baseline->keys, row.key, &AI::AiInspectionBlackboardRow::key);
                     if (previous != baseline->keys.end() && (previous->status != row.status || previous->value != row.value))
                         value = std::format("{} → {}", RowText(*previous, localization), value);
