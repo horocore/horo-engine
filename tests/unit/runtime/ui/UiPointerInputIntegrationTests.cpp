@@ -207,6 +207,92 @@ namespace Horo::Runtime::Ui::AnimationTests {
             CHECK(std::get<UiTextInputControlState>(tapped.Controls().front().state).editing);
         }
 
+        TEST_CASE("World presentation withdrawal neutralizes the real held control", "[runtime_ui][pointer][integration][world]") {
+            HostFixture runtime{{.renderMode = UiRenderMode::WorldSpace}};
+            auto &owner = *runtime.participant;
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            auto frame = Frame(owner);
+            auto receipt = Receipt(frame, 1);
+            const UiWorldCanvasProjection plane{{}, {2, 0, 0}, {0, 2, 0}};
+            receipt.worldProjection = plane;
+            REQUIRE(owner.ApplyPresentation(receipt).HasValue());
+
+            const auto &layout = frame.Layout().Descriptor();
+            const UiPointerCaptureContext context{{ReloadTests::Owner(), 11, 1},
+                                                  receipt.view,
+                                                  layout.instance,
+                                                  layout.canvas,
+                                                  layout.document,
+                                                  layout.sources.tree,
+                                                  layout.interaction};
+            const auto target = frame.Controls().front().source.element;
+            auto created = UiPointerInteraction::Create({context}, {});
+            REQUIRE(created.HasValue());
+            auto pointer = std::move(created).Value();
+            auto createdDispatcher = UiEventDispatcher::Create({layout.instance, layout.canvas, layout.document, 8});
+            REQUIRE(createdDispatcher.HasValue());
+            auto dispatcher = std::move(createdDispatcher).Value();
+            auto createdHits =
+                UiHitTestStore::Create({layout.instance, layout.canvas, layout.document, UiRenderMode::WorldSpace, {100, 100}, 8, 3});
+            REQUIRE(createdHits.HasValue());
+            auto hits = std::move(createdHits).Value();
+            std::vector<UiHitTestElement> projection;
+            for (const auto &record : frame.Layout().Records())
+                projection.push_back({record.element, {}, {}, {}, record.element == target ? 1 : 0, false, true, true});
+            const auto hit = hits.Publish(frame.Layout(), projection);
+            REQUIRE(hit.HasValue());
+            const UiResolvedScreenCanvas unusedScreen;
+            std::array<UiControlDefaultAction, MaximumUiInteractionSamples + 1> defaults;
+            std::uint32_t written{};
+            std::uint64_t sequence{1};
+            InputObserver observer;
+            UiPointerSample sample{.pointer = UiPointerId::Create(1).Value(),
+                                   .edge = UiPointerEdge::Press,
+                                   .modality = UiPointerModality::WorldRay,
+                                   .worldRay = Math::Ray{{0.2F, 0.2F, 1}, {0, 0, -1}, 0, 2}};
+            const auto pump = [&](const std::uint64_t time) {
+                return owner.PumpPointers({receipt.view, pointer, dispatcher, hit.Value(), unusedScreen, std::span{&sample, 1}, time,
+                                           sequence, defaults, written},
+                                          observer);
+            };
+            REQUIRE(pump(1).HasValue());
+            REQUIRE(observer.counts[static_cast<std::size_t>(UiGestureKind::Press)] == 1);
+            frame = {};
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            frame = Frame(owner);
+            REQUIRE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+            REQUIRE(frame.Layout().Descriptor().interaction == receipt.interactionRevision);
+
+            receipt.snapshotRevision = Revision<UiRenderSnapshotRevision>(2);
+            const auto outcome = GENERATE(UiPresentationOutcome::Skipped, UiPresentationOutcome::Failed);
+            receipt.outcome = outcome;
+            receipt.reason =
+                outcome == UiPresentationOutcome::Skipped ? UiPresentationReason::Suppressed : UiPresentationReason::ExecutionFailure;
+            receipt.worldProjection.reset();
+            REQUIRE(owner.ApplyPresentation(receipt).HasValue());
+            REQUIRE_FALSE(owner.InputEligible(receipt.view));
+            sample.edge = UiPointerEdge::Release;
+            CHECK(pump(2).HasError());
+            CHECK(owner.CancelPointers(pointer, sequence).HasValue());
+
+            receipt.snapshotRevision = Revision<UiRenderSnapshotRevision>(3);
+            receipt.outcome = UiPresentationOutcome::Presented;
+            receipt.reason = UiPresentationReason::None;
+            receipt.worldProjection = plane;
+            REQUIRE(owner.ApplyPresentation(receipt).HasValue());
+            REQUIRE(pump(3).HasValue());
+            CHECK(written == 0);
+            CHECK(observer.counts[static_cast<std::size_t>(UiGestureKind::Tap)] == 0);
+            frame = {};
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            frame = Frame(owner);
+            CHECK_FALSE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+            sample.edge = UiPointerEdge::Press;
+            const auto fresh = pump(4);
+            REQUIRE(fresh.HasValue());
+            CHECK(fresh.Value().activePointers == 1);
+        }
+
         TEST_CASE("Real pointer callback revocation cannot authorize an aggregate default",
                   "[runtime_ui][pointer][integration][lifetime]") {
             const auto mode = GENERATE(0, 1, 2, 3, 4);

@@ -26,6 +26,18 @@ namespace Horo::Runtime::Ui {
         private:
             bool &flag_;
         };
+
+        /** @brief Proves that an exact World view lost its plane after presenting this pointer's layout. */
+        bool WorldPresentationWithdrawn(const UiReloadGeneration &generation, const UiReloadCanvas &canvas,
+                                        const UiPointerCaptureContext &source) {
+            const auto tracker = std::ranges::find(canvas.presentations, source.view, &UiPresentedInteractionState::View);
+            if (tracker == canvas.presentations.end() || tracker->Canvas() != source.canvas || tracker->WorldProjection() ||
+                tracker->LastPresentedInteraction() != source.interaction)
+                return false;
+            const auto authored = generation.Instance().Canvases();
+            const auto descriptor = std::ranges::find(authored, canvas.id, &UiCanvasDescriptor::id);
+            return descriptor != authored.end() && descriptor->renderMode == UiRenderMode::WorldSpace;
+        }
     }  // namespace
 
     /** @brief Synchronous bridge to the actual aggregate controls; no mutable owner or callback escapes dispatch. */
@@ -258,12 +270,21 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiAnimationOwner::CancelPointers */
     Result<void> UiAnimationOwner::CancelPointers(UiPointerInteraction &interaction, std::uint64_t &nextSequence) {
+        if (storage_ && storage_->ownerThread != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(UiErrors::AnimationLifecycleUnavailable));
         const auto targets = interaction.TargetsInFlight();
-        const auto source = interaction.Owner();
-        interaction.CancelTransient();
-        if (!storage_ || storage_->lifecycle.stopped || !storage_->currentFrame.has_value())
+        if (!storage_ || storage_->lifecycle.stopped || !storage_->currentFrame.has_value()) {
+            interaction.CancelTransient();
             return Result<void>::Success();  // Aggregate shutdown/reload already closes/cancels actual controls.
+        }
+        const auto &source = interaction.Owner();
         const auto &frame = *storage_->frames[*storage_->currentFrame];
+        auto *generation = storage_->publisher.Current();
+        auto *canvas = generation ? generation->Canvas(storage_->definition.canvas) : nullptr;
+        const bool withdrawn =
+            canvas && storage_->publisher.IsCurrent(frame.generation) && WorldPresentationWithdrawn(*generation, *canvas, source);
+        if (!withdrawn)
+            interaction.CancelTransient();
         if (frame.controls.size() > MaximumUiInteractionTargets)
             return Result<void>::Failure(MakeError(UiErrors::EventDispatchCapacityExceeded));
         for (const auto target : targets) {
@@ -273,15 +294,30 @@ namespace Horo::Runtime::Ui {
                 return entry.source.element;
             });
             if (record == frame.controls.end() || record->source.owner.instance != source.instance ||
+                record->source.owner.canvas != source.canvas || record->source.owner.document != source.document ||
                 record->source.owner.treeRevision != source.tree || record->source.owner.interaction != source.interaction)
                 continue;
             if (nextSequence == 0 || nextSequence == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(UiErrors::EventDispatchCapacityExceeded));
-            if (const auto cancelled = HandleControl(source.view, {record->source, UiControlInputKind::Cancel,
-                                                                   UiControlActivationSource::Pointer, nextSequence++});
-                cancelled.HasError())
+            const UiControlInput input{record->source, UiControlInputKind::Cancel, UiControlActivationSource::Pointer, nextSequence++};
+            if (!withdrawn) {
+                if (const auto cancelled = HandleControl(source.view, input); cancelled.HasError())
+                    return Result<void>::Failure(cancelled.ErrorValue());
+                continue;
+            }
+            if (const auto admitted = AdmitCommand(*storage_); admitted.HasError())
+                return admitted;
+            const auto control = std::ranges::find(canvas->controls, record->element, &UiReloadControl::id);
+            if (control == canvas->controls.end() || control->control.Owner() != input.source.owner || control->control.Element() != target)
+                continue;
+            if (const auto cancelled = control->control.Handle(input); cancelled.HasError())
                 return Result<void>::Failure(cancelled.ErrorValue());
+            ++storage_->commandRevision;
+            ++storage_->pendingCommands;
         }
+        // The withdrawal receipt already cancelled the leases. Keep the affected targets until owner cleanup succeeds.
+        if (withdrawn)
+            interaction.CancelTransient();
         return Result<void>::Success();
     }
 
