@@ -255,10 +255,10 @@ namespace Horo::Tests::OpenXRApplication {
                 Supported
             };
 
-            explicit ApplicationFixture(ProjectionTiming timing)
+            explicit ApplicationFixture(ProjectionTiming timing, const bool fixedFoveation = false)
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
-                                     false, {}, nullptr, false, false, false, 2, false, timing) {}
+                                     false, {}, nullptr, false, false, fixedFoveation, 2, false, timing) {}
 
             explicit ApplicationFixture(ProjectionFixture mode)
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
@@ -6525,12 +6525,8 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK(fixture.script.native.liveSessions == 0);
     }
 
-    TEST_CASE("Signed Play scales projection rectangles only from completed GPU timestamps", "[xr][application][play][frame][timing]") {
-        using Timing = ApplicationFixture::ProjectionTiming;
-        const auto timing = GENERATE(Timing::Unsupported, Timing::Supported);
-        const bool supported = timing == Timing::Supported;
-        ApplicationFixture fixture{timing};
-        auto scene = PublishPlay(fixture);
+    /** @brief Drives the ordinary projection timing policy through native submission, cancellation and observed queue completion. */
+    static void CheckProjectionTiming(ApplicationFixture &fixture, const bool adaptive, const XrSwapchain imageOwner) {
         auto &script = fixture.script;
         auto &graphics = fixture.vulkan->native.commandState.state;
         graphics.queryResults = {100, 1, 9'500'100, 1};
@@ -6540,7 +6536,7 @@ namespace Horo::Tests::OpenXRApplication {
         constexpr int scaled = recommended * 95 / 100;
         std::uint32_t observations{};
         for (std::uint64_t number = 1; number <= firstScaledFrame; ++number) {
-            CAPTURE(number, supported);
+            CAPTURE(number, adaptive);
             script.clock.sample = script.frames.prediction - script.frames.period / 2;
             REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(number)));
             auto frame = RequireValue(fixture.frontend->BeginFrame({number, {8, 8}}));
@@ -6554,7 +6550,7 @@ namespace Horo::Tests::OpenXRApplication {
                 CHECK(graphics.queryReads == observations);
                 CHECK(script.frames.ends == number - 1);
                 graphics.Complete();
-                if (supported)
+                if (adaptive)
                     ++observations;
             }
             RequireValue(fixture.play->ProgressRenderTail());
@@ -6566,8 +6562,9 @@ namespace Horo::Tests::OpenXRApplication {
             } else {
                 REQUIRE(script.frames.layers == 1);
                 REQUIRE(script.frames.views == 2);
-                const auto expected = supported && number == firstScaledFrame ? scaled : recommended;
+                const auto expected = adaptive && number == firstScaledFrame ? scaled : recommended;
                 for (const auto &eye : std::span{script.frames.encoded}.first(2)) {
+                    CHECK(eye.subImage.swapchain == imageOwner);
                     CHECK(eye.subImage.imageRect.extent.width == expected);
                     CHECK(eye.subImage.imageRect.extent.height == expected);
                 }
@@ -6575,8 +6572,55 @@ namespace Horo::Tests::OpenXRApplication {
             script.frames.prediction += script.frames.period;
         }
         CHECK(graphics.waitCalls == 0);
+    }
+
+    TEST_CASE("Signed Play scales projection rectangles only from completed GPU timestamps", "[xr][application][play][frame][timing]") {
+        using Timing = ApplicationFixture::ProjectionTiming;
+        const auto timing = GENERATE(Timing::Unsupported, Timing::Supported);
+        ApplicationFixture fixture{timing};
+        auto scene = PublishPlay(fixture);
+        CheckProjectionTiming(fixture, timing == Timing::Supported, OpenXR::NativeHandle<XrSwapchain>(1));
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Signed Play uses adaptive resolution only when optional fixed foveation falls back",
+              "[xr][application][play][frame][timing][foveation]") {
+        using Timing = ApplicationFixture::ProjectionTiming;
+        const bool refused = GENERATE(false, true);
+        CAPTURE(refused);
+        ApplicationFixture fixture{Timing::Supported, true};
+        auto &swapchain = fixture.script.swapchain;
+        if (refused)
+            swapchain.fail = "foveation";
+        XR::OpenXRInternal::NativeFrameMetricHandles handles;
+#if HORO_ENABLE_TELEMETRY
+        OpenXR::FrameMetricRecorder metrics;
+        metrics.Start(256);
+        handles = metrics.handles;
+#endif
+        fixture.CreatePlay({}, handles);
+        auto scene = ActivatePlay(fixture, std::nullopt);
+        REQUIRE(swapchain.foveationModes == std::vector{XR_FOVEATION_MODE_FIXED_HTC});
+        CHECK(swapchain.fixedProjection[0].swapchain == OpenXR::NativeHandle<XrSwapchain>(1));
+        CHECK(swapchain.fixedProjection[1].swapchain == swapchain.fixedProjection[0].swapchain);
+        CHECK(swapchain.creates == (refused ? 2 : 1));
+        CHECK(swapchain.destroys == (refused ? 1 : 0));
+
+        CheckProjectionTiming(fixture, refused, OpenXR::NativeHandle<XrSwapchain>(refused ? 2 : 1));
+        CHECK(swapchain.foveationModes.size() == 1);
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(swapchain.destroys == swapchain.creates);
+#if HORO_ENABLE_TELEMETRY
+        metrics.Finish();
+        using enum XR::XRFeatureDecisionState;
+        CHECK(metrics.sink->Total(OptionalEnabled) == (refused ? 0 : 1));
+        CHECK(metrics.sink->Total(BaselineProjection) == (refused ? 1 : 0));
+        CHECK(metrics.sink->Total(NotRequested) == 0);
+        CHECK(metrics.sink->Total(OptionalDisabled) == 0);
+        CHECK(metrics.sink->Total(Required) == 0);
+#endif
     }
 
     TEST_CASE("Real installed Play admits only the exact native queue-accepted projection", "[xr][application][play][frame][submission]") {
