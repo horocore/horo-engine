@@ -1030,7 +1030,9 @@ replacement starts a new revision with an empty undo and redo history.
 
 **Merge Disk Changes into Draft** compares the accepted revision, the draft
 and the current disk files. It combines independent graph and layout edits and
-reconciles placements by node ID. Divergent graph edits or incompatible
+reconciles placements by node ID. Behavior Tree edits merge by stable node and
+edge identity when the Tree and Decision metadata match and the combined
+topology validates. Overlapping records, incompatible topology or conflicting
 placements leave the draft and both disk files available. A successful merge
 adopts the disk revision as the new save base and starts a new undo history.
 

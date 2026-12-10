@@ -1,31 +1,34 @@
 #include "DecisionExternalIntent.h"
 #include "DecisionSaveJournal.h"
 #include "EditorWorkspaceDecisionAuthoringState.h"
+#include "Horo/AI/AiAssetTypes.h"
+#include "Horo/AI/BehaviorTree.h"
+#include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Application/DecisionGraphSourceReader.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
-#include "Horo/AI/AiAssetTypes.h"
-#include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "editor/document/AuthoringSourceMerge.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 namespace Horo::Editor {
@@ -195,6 +198,55 @@ namespace Horo::Editor {
             return Merged::Success(std::move(merged));
         }
 
+        /** @brief Merges independent records without changing the Tree or Blackboard identity they belong to. */
+        Result<DecisionSource> MergeDecisionTrees(const DecisionSource &base, const DecisionSource &local, const DecisionSource &remote) {
+            using Merged = Result<DecisionSource>;
+            using Tree = std::shared_ptr<const AI::BehaviorTreeAsset>;
+            const auto *baseTree = std::get_if<Tree>(&base.body);
+            const auto *localTree = std::get_if<Tree>(&local.body);
+            const auto *remoteTree = std::get_if<Tree>(&remote.body);
+            if (!baseTree || !*baseTree || !localTree || !*localTree || !remoteTree || !*remoteTree)
+                return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
+
+            const auto sourceHeader = [](const DecisionSource &source) {
+                return std::tie(source.asset, source.schemaVersion, source.blackboard, source.blackboardVersion, source.executionTask,
+                                source.location.source, source.location.line, source.location.column);
+            };
+            const auto treeHeader = [](const AI::BehaviorTreeAssetDescriptor &tree) {
+                return std::tie(tree.version, tree.graph, tree.displayName, tree.root);
+            };
+            const auto &baseData = (*baseTree)->Data();
+            if (sourceHeader(local) != sourceHeader(base) || sourceHeader(remote) != sourceHeader(base) ||
+                treeHeader((*localTree)->Data()) != treeHeader(baseData) || treeHeader((*remoteTree)->Data()) != treeHeader(baseData))
+                return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
+
+            const auto nodes =
+                MergeAuthoringRecords((*baseTree)->Nodes(), (*localTree)->Nodes(), (*remoteTree)->Nodes(), &AI::BehaviorTreeNode::id);
+            const auto edges =
+                MergeAuthoringRecords((*baseTree)->Edges(), (*localTree)->Edges(), (*remoteTree)->Edges(), &AI::BehaviorTreeEdge::id);
+            if (!nodes || !edges)
+                return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
+
+            AI::BehaviorTreeAssetDescriptor candidate{.version = baseData.version,
+                                                      .graph = baseData.graph,
+                                                      .displayName = baseData.displayName,
+                                                      .root = baseData.root};
+            candidate.nodes.reserve(nodes->size());
+            candidate.edges.reserve(edges->size());
+            const auto record = [](const auto &entry) -> const auto & {
+                return *entry.second;
+            };
+            std::ranges::transform(*nodes, std::back_inserter(candidate.nodes), record);
+            std::ranges::transform(*edges, std::back_inserter(candidate.edges), record);
+            auto tree = AI::BehaviorTreeAsset::Capture(std::move(candidate));
+            if (tree.HasError())
+                return Merged::Failure(tree.ErrorValue());
+
+            auto merged = base;
+            merged.body = std::make_shared<const AI::BehaviorTreeAsset>(std::move(tree).Value());
+            return Merged::Success(std::move(merged));
+        }
+
         Result<DecisionGraphDocumentRoot> MergeDecisionRoots(const DecisionGraphDocumentRoot &local,
                                                              const DecisionGraphDocumentRoot &remote, Sha256Digest baseDigest,
                                                              const DecisionSource &baseGraph, const DecisionGraphLayout &baseLayout) {
@@ -211,7 +263,9 @@ namespace Horo::Editor {
                 const auto &semantic = local.digest == baseDigest ? remote : local;
                 return Merged::Success({semantic.graph, std::move(placement), semantic.digest});
             }
-            auto combined = MergeDecisionMachines(baseGraph, *local.graph, *remote.graph);
+            auto combined = std::holds_alternative<std::shared_ptr<const AI::BehaviorTreeAsset>>(baseGraph.body)
+                                ? MergeDecisionTrees(baseGraph, *local.graph, *remote.graph)
+                                : MergeDecisionMachines(baseGraph, *local.graph, *remote.graph);
             if (combined.HasError())
                 return Merged::Failure(combined.ErrorValue());
             const auto canonical = CanonicalDecision(combined.Value());
