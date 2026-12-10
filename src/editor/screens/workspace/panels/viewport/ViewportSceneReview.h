@@ -69,13 +69,13 @@ namespace Horo::Editor {
         std::string workspaceIdentity; /**< Identity of the workspace instance that issued this review. */
     };
 
-    /** @brief Remembers the review whose details last occupied the viewport's scrollable child. */
+    /** @brief Remembers the review that last occupied the viewport's scrollable child. */
     struct ViewportSceneReviewScrollState final {
         std::optional<std::uint64_t> reviewId;
         std::string workspaceIdentity;
     };
 
-    /** @brief Draws review evidence and offers a local decision in the current viewport window.
+    /** @brief Draws review evidence and local decisions in a bounded scrollable region of the viewport.
      * @param review Validated evidence borrowed for this draw only.
      * @param scrollState Presentation state owned by the viewport across draws.
      * @param fonts Borrowed fonts for the current frame.
