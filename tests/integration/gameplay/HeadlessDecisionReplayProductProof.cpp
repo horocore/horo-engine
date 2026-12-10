@@ -306,7 +306,7 @@ namespace Horo::Application::PrefabAtomicTest {
         }
 
         /** @brief Checks exact capture ordering, export redaction, and visible overflow. */
-        void ExpectTimelineExport(const std::filesystem::path &file) {
+        void ExpectTimelineExport(const std::filesystem::path &file, const nlohmann::json &portableFrames) {
             const auto timeline = ExportReplayTimeline(file, "512");
             CHECK(timeline.at("droppedEvents") == 0);
             const auto &events = timeline.at("events");
@@ -333,6 +333,16 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto bounded = ExportReplayTimeline(file, "1");
             CHECK(bounded.at("droppedEvents") == events.size() - 1);
             CHECK(bounded.at("events") == nlohmann::json::array({events.front()}));
+
+            for (const auto &frame : portableFrames) {
+                const auto summary = std::ranges::find_if(events, [&](const auto &event) {
+                    return event.at("tick") == frame.at("tick") && event.at("agentId") == frame.at("agentId") &&
+                           event.at("boundary") == "decision" && event.at("ordinal").is_null();
+                });
+                REQUIRE(summary != events.end());
+                INFO(frame.at("tick"));
+                CHECK(summary->at("operation").value("planDigest", nlohmann::json(nullptr)) == frame.at("decision").at("planDigest"));
+            }
         }
 
         /** @brief Reads the terminal comparison's privacy-filtered navigation address after the human-readable line. */
@@ -569,7 +579,7 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto originalNode = record.at("nodeId");
             record["nodeId"] = "999";
             writeCandidate();
-            ExpectTimelineExport(candidate);
+            ExpectTimelineExport(candidate, encoded);
             const auto node = ReadDivergenceLocation(file, candidate);
             CHECK(node.at("boundary") == "decision");
             CHECK(node.at("tick") == "3");

@@ -180,6 +180,7 @@ namespace Horo::Application::Internal {
                 case Decision: {
                     const auto &decision = frame.at("decision");
                     auto summary = SelectFields(decision, {"rootGraphId"}, {"outcome"});
+                    summary["planDigest"] = FormatSha256(ReadHeadlessReplayDigest(decision.at("planDigest")));
                     summary["blackboardRevision"] = std::to_string(ReadHeadlessReplayWord(decision.at("blackboard").at("revision")));
                     return summary;
                 }
