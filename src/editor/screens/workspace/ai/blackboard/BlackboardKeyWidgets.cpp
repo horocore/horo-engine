@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <variant>
 
@@ -88,8 +89,51 @@ namespace Horo::Editor {
             }
         }
 
+        /** @brief Shows an admitted coordinate without truncating its signed millimeter values. */
+        void DrawStoredCoordinateDefault(const BlackboardFieldControls &fields, const AI::BlackboardKeyDescriptor &current) {
+            const auto *coordinate = BlackboardDefaultCoordinate(current.defaultValue);
+            if (!coordinate) {
+                fields.Caption("default_none");
+                return;
+            }
+            const auto axes = coordinate->Millimeters();
+            std::array<char, 64> text{};
+            const auto output = std::format_to_n(text.data(), text.size(), "{}, {}, {}", axes[0], axes[1], axes[2]);
+            fields.Label({text.data(), static_cast<std::size_t>(output.out - text.data())});
+        }
+
+        /** @brief Applies all three exact axes together or retains the previous default. */
+        void DrawCoordinateDefault(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &current,
+                                   std::array<std::string, 3> &text, const bool draft) {
+            fields.Caption("default_coordinate");
+            if (!draft) {
+                DrawStoredCoordinateDefault(fields, current);
+                return;
+            }
+            constexpr std::array labels{"default_coordinate_x", "default_coordinate_y", "default_coordinate_z"};
+            constexpr std::array ids{"BlackboardCoordinateDefaultX", "BlackboardCoordinateDefaultY", "BlackboardCoordinateDefaultZ"};
+            constexpr std::size_t SignedMillimeterInputCapacity = 21;
+            bool submitted = false;
+            for (std::size_t index = 0; index < text.size(); ++index) {
+                fields.Caption(labels[index]);
+                submitted = fields.Input(ids[index], text[index], SignedMillimeterInputCapacity) || submitted;
+            }
+            const auto coordinate = ReadBlackboardCoordinateDefault(text);
+            if ((fields.Button("apply_default", coordinate.has_value()) || submitted) && coordinate)
+                current.defaultValue = AI::BlackboardScalarValue{*coordinate};
+            if (!coordinate && std::ranges::any_of(text, [](const auto &axis) {
+                return !axis.empty();
+            }))
+                Ui::ErrorText(fields.Text("default_coordinate_invalid").c_str(), fields.fonts);
+            if (fields.Button("clear_default", current.defaultValue.has_value())) {
+                current.defaultValue.reset();
+                text = {};
+            }
+        }
+
         /** @brief Selects the typed scalar default control. Other defaults stay inspectable and clearable. */
-        void DrawDefaultField(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &current, std::string &text, bool draft) {
+        void DrawDefaultField(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &current, std::string &text,
+                              std::array<std::string, 3> &coordinate, bool draft) {
             using enum AI::BlackboardValueKind;
             if (current.cardinality == AI::BlackboardValueCardinality::Scalar) {
                 if (current.kind == Boolean) {
@@ -98,6 +142,10 @@ namespace Horo::Editor {
                 }
                 if (current.kind == SignedInteger || current.kind == Scalar) {
                     DrawNumericDefault(fields, current, text, draft);
+                    return;
+                }
+                if (current.kind == WorldCoordinate) {
+                    DrawCoordinateDefault(fields, current, coordinate, draft);
                     return;
                 }
             }
@@ -171,7 +219,7 @@ namespace Horo::Editor {
 
     /** @copydoc DrawBlackboardKeyFields */
     void DrawBlackboardKeyFields(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &key, std::string &numericDefault,
-                                 bool editable) {
+                                 std::array<std::string, 3> &coordinateDefault, bool editable) {
         const bool typeChanged =
             DrawChoice(fields, "type", key.kind, std::to_array({"bool", "integer", "scalar", "entity", "asset", "coordinate"}), editable);
         const bool shapeChanged = DrawChoice(fields, "shape", key.cardinality, std::to_array({"single", "collection"}), editable);
@@ -183,9 +231,10 @@ namespace Horo::Editor {
         if (typeChanged || shapeChanged) {
             key.defaultValue.reset();
             numericDefault.clear();
+            coordinateDefault = {};
         } else {
             DrawCollectionCapacity(fields, key, editable);
-            DrawDefaultField(fields, key, numericDefault, editable);
+            DrawDefaultField(fields, key, numericDefault, coordinateDefault, editable);
         }
     }
 }  // namespace Horo::Editor

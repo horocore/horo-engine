@@ -4,6 +4,7 @@
 
 #include "Horo/AI/BlackboardSchema.h"
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -43,8 +44,9 @@ namespace Horo::Editor {
      * @param fields The current theme, localization, and keyboard ownership latch.
      * @param key Draft descriptor to update when editing is allowed.
      * @param numericDefault Uncommitted text, retained until a valid default is submitted.
+     * @param coordinateDefault Uncommitted millimeter fields for a scalar coordinate default.
      * @param editable Whether typed controls may change the draft.
      */
     void DrawBlackboardKeyFields(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &key, std::string &numericDefault,
-                                 bool editable);
+                                 std::array<std::string, 3> &coordinateDefault, bool editable);
 }  // namespace Horo::Editor

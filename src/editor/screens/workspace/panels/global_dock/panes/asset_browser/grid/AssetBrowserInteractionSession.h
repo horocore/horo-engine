@@ -23,6 +23,7 @@ namespace Horo::Editor {
     struct BlackboardCreationDraft final {
         BlackboardCreationRequest request;
         std::string numericDefault;
+        std::array<std::string, 3> coordinateDefault;
     };
 
     enum class EnvironmentQueryPointGenerator : std::uint8_t {

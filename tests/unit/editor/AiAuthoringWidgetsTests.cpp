@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <fstream>
 #include <imgui_internal.h>
@@ -303,6 +304,8 @@ namespace Horo::Editor {
 
     TEST_CASE("Blackboard creation keeps numeric input ownership and emits a typed request", "[unit][editor][blackboard][assets]") {
         using namespace AI;
+        const auto kind = GENERATE(BlackboardValueKind::SignedInteger, BlackboardValueKind::WorldCoordinate);
+        const bool coordinate = kind == BlackboardValueKind::WorldCoordinate;
         AuthoringWidgetsFixture fixture;
         AssetBrowserInteractionSession browser;
         browser.OpenCreateBlackboard("assets");
@@ -310,9 +313,10 @@ namespace Horo::Editor {
         auto &draft = state.createBlackboard;
         draft.request.name = "Guard";
         draft.request.keyName = "Counter";
-        draft.request.key.kind = BlackboardValueKind::SignedInteger;
+        draft.request.key.kind = kind;
         draft.request.key.presence = BlackboardKeyPresence::Required;
         draft.numericDefault = "9223372036854775807";
+        draft.coordinateDefault = {"-9223372036854775808", "9007199254740993", "9223372036854775807"};
 
         std::vector<AssetBrowserCommand> commands;
         const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
@@ -331,7 +335,7 @@ namespace Horo::Editor {
         auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
         REQUIRE(window);
         ImGui::FocusWindow(window);
-        ImGui::ActivateItemByID(window->GetID("BlackboardNumericDefault"));
+        ImGui::ActivateItemByID(window->GetID(coordinate ? "BlackboardCoordinateDefaultX" : "BlackboardNumericDefault"));
         draw();
         CHECK(textInputOwned);
         CHECK_FALSE(draft.request.key.defaultValue);
@@ -339,7 +343,11 @@ namespace Horo::Editor {
         auto &io = ImGui::GetIO();
         io.AddKeyEvent(ImGuiKey_Enter, true);
         draw();
-        const BlackboardValue expected = BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()};
+        const BlackboardValue expected =
+            coordinate ? BlackboardScalarValue{Math::WorldCoordinate64::FromMillimeters(std::numeric_limits<std::int64_t>::min(),
+                                                                                        9'007'199'254'740'993LL,
+                                                                                        std::numeric_limits<std::int64_t>::max())}
+                       : BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()};
         REQUIRE(draft.request.key.defaultValue == expected);
         io.AddKeyEvent(ImGuiKey_Enter, false);
         draw();

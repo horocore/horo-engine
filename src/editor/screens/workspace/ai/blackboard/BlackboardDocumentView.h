@@ -5,6 +5,7 @@
 #include "BlackboardDocumentIntent.h"
 #include "Horo/AI/DecisionIdentityValues.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,7 @@ namespace Horo::Editor {
         AI::BlackboardKeyId selected;
         std::string name;
         std::string numericDefault;
+        std::array<std::string, 3> coordinateDefault;
         AI::BlackboardKeyDescriptor proposed;
         std::optional<AI::BlackboardKeyId> replacement;
         std::size_t usagePage{};

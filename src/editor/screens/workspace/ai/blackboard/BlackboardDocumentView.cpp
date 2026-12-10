@@ -232,6 +232,7 @@ namespace Horo::Editor {
             draft.proposed = selectedRow.descriptor;
             draft.replacement.reset();
             draft.numericDefault = BlackboardNumericDefaultText(selectedRow.descriptor.defaultValue);
+            draft.coordinateDefault = BlackboardCoordinateDefaultText(selectedRow.descriptor.defaultValue);
             draft.usagePage = 0;
         };
         if (draft.fence.instance != frame.fence.instance || draft.fence.revision != frame.fence.revision) {
@@ -290,13 +291,13 @@ namespace Horo::Editor {
             if (frame.fields.Button("remove"))
                 frame.Edit(RemoveBlackboardKey{draft.selected});
             auto changed = row.descriptor;
-            DrawBlackboardKeyFields(frame.fields, changed, draft.numericDefault, true);
+            DrawBlackboardKeyFields(frame.fields, changed, draft.numericDefault, draft.coordinateDefault, true);
             if (changed != row.descriptor)
                 frame.Edit(EditBlackboardKey{std::move(changed)});
         } else {
             frame.fields.Caption("reference_required");
             const bool canReview = document.usageReviewAvailable && !document.reviewingUsages && !snapshot.dirty && !snapshot.conflict;
-            DrawBlackboardKeyFields(frame.fields, draft.proposed, draft.numericDefault, canReview);
+            DrawBlackboardKeyFields(frame.fields, draft.proposed, draft.numericDefault, draft.coordinateDefault, canReview);
             if (frame.fields.Button("review_change", canReview && draft.proposed != row.descriptor)) {
                 frame.Request({.operation = BlackboardDocumentOperation::ReviewUsages, .edit = EditBlackboardKey{draft.proposed}});
                 draft.usagePage = 0;
