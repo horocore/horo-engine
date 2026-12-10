@@ -180,9 +180,12 @@ namespace Horo::Editor {
         const auto revision = widget.ReviewPresentationRevision();
         ImGui::PushID(static_cast<int>(revision >> 32U));
         ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
+        bool navigationFocused{};
         if (status == SourceReviewStatus::Ready && widget.HasReviewLocations()) {
             const auto step = [&](const char *key, const bool forward) {
-                if (!Button(context, key) || !widget.NavigateReview(forward))
+                const bool activated = Button(context, key);
+                navigationFocused |= ImGui::IsItemFocused();
+                if (!activated || !widget.NavigateReview(forward))
                     return;
                 // Keep keyboard navigation on the review action so Enter cannot reach the source editor.
                 if (ImGui::GetCurrentContext()->NavActivateDownId != ImGui::GetItemID())
@@ -201,6 +204,10 @@ namespace Horo::Editor {
         ImGui::PopID();
         ImGui::PopID();
         ImGui::NewLine();
+        if (!navigationFocused)
+            widget.ClearReviewReadout();
+        else if (const auto excerpt = widget.ReviewReadout(); !excerpt.empty())
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, excerpt, Theme::Text(), context.theme.fonts);
     }
 
     /** @copydoc SourceEditorTools::Draw */

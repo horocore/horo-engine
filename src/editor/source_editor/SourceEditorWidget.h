@@ -158,6 +158,11 @@ namespace Horo::Editor {
         /** @brief Selects and reveals the previous or next review location, wrapping around the file. */
         [[nodiscard]] bool NavigateReview(bool forward);
 
+        /** @brief Borrows the last navigated location's bounded excerpt while the exact review remains current. */
+        [[nodiscard]] std::string_view ReviewReadout() const noexcept;
+        /** @brief Releases the navigated excerpt when the review toolbar no longer owns focus. */
+        void ClearReviewReadout() noexcept;
+
     private:
         struct Storage;
         std::unique_ptr<Storage> storage_;

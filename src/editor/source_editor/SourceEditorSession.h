@@ -74,6 +74,8 @@ namespace Horo::Editor {
         [[nodiscard]] bool NeedsFocus(DocumentInstanceId instance) const noexcept;
         /** @brief Records the source surface presented this frame. @param instance Exact live document. */
         void Presented(DocumentInstanceId instance) noexcept;
+        /** @brief Releases the focused review excerpt when another document owns the visible surface. */
+        void ClearInactiveReviewReadout(std::optional<DocumentInstanceId> active) noexcept;
         /** @brief Releases source focus when a different document kind is presented. */
         void ClearFocus() noexcept;
 

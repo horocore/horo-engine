@@ -134,11 +134,21 @@ namespace Horo::Editor {
 
     /** @copydoc SourceEditorSession::Presented */
     void SourceEditorSession::Presented(const DocumentInstanceId instance) noexcept {
+        ClearInactiveReviewReadout(instance);
         focused_ = instance;
+    }
+
+    /** @copydoc SourceEditorSession::ClearInactiveReviewReadout */
+    void SourceEditorSession::ClearInactiveReviewReadout(const std::optional<DocumentInstanceId> active) noexcept {
+        if (!focused_ || focused_ == active)
+            return;
+        if (const auto view = views_.find(focused_->Value()); view != views_.end())
+            view->second.widget.ClearReviewReadout();
     }
 
     /** @copydoc SourceEditorSession::ClearFocus */
     void SourceEditorSession::ClearFocus() noexcept {
+        ClearInactiveReviewReadout(std::nullopt);
         focused_.reset();
     }
 }  // namespace Horo::Editor
