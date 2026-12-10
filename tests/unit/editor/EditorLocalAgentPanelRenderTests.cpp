@@ -2478,16 +2478,33 @@ namespace {
     }
 
     TEST_CASE("A restored hunk review shows both texts and pages through the entire proposal", "[editor][agent][source]") {
+        enum class FinalPage {
+            ProposedTail,
+            CrossingScalarOnly,
+            OriginalTail
+        };
+        const auto finalPage = GENERATE(FinalPage::ProposedTail, FinalPage::CrossingScalarOnly, FinalPage::OriginalTail);
+        CAPTURE(finalPage);
+        std::string original = "old value";
+        std::string replacement = "new value " + std::string(1013, 'a');
+        const auto crossingScalar = finalPage == FinalPage::OriginalTail ? "€" : "ğ";
+        REQUIRE(replacement.size() == 1023);
+        replacement += crossingScalar;
+        if (finalPage == FinalPage::ProposedTail)
+            replacement += " final value";
+        if (finalPage == FinalPage::OriginalTail) {
+            original.resize(1024, 'b');
+            original += 'Z';
+            REQUIRE(original.size() < replacement.size());
+        }
         TestSupport::SourceProject project;
-        project.Put("old value", "review.cpp");
+        project.Put(original, "review.cpp");
         SourceFileOpenService owner{project.directory};
         const auto source = *owner.Open({.path = "review.cpp"}).Value().sourceSnapshot;
         const std::array sources{source};
-        const std::string replacement = "new value " + std::string(1013, 'a') + "ğ final value";
-        auto prepared = PrepareEditorLocalPatchReview(
-            R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[{"offset":0,"before":"old value","after":")" +
-                replacement + R"("}]}]})",
-            {{source}, "test", 1}, "layout-test", 1);
+        const auto proposal = R"({"version":1,"files":[{"kind":"edit","path":"review.cpp","hunks":[{"offset":0,"before":")" + original +
+                              R"(","after":")" + replacement + R"("}]}]})";
+        auto prepared = PrepareEditorLocalPatchReview(proposal, {{source}, "test", 1}, "layout-test", 1);
         REQUIRE(prepared.HasValue());
         const auto &review = prepared.Value();
         NativeDurableFileSystem files;
@@ -2506,9 +2523,26 @@ namespace {
         REQUIRE(first.find("Change 1/1") != std::string::npos);
         CHECK(first.find("old value") != std::string::npos);
         CHECK(first.find("new value") != std::string::npos);
+        CHECK(first.find(crossingScalar) != std::string::npos);
         CHECK(first.find("final value") == std::string::npos);
-        fixture.Activate("###source_patch_next_text_page");
-        CHECK(fixture.DrawnText().find("final value") != std::string::npos);
+        if (finalPage == FinalPage::CrossingScalarOnly) {
+            CHECK(first.find("Text page") == std::string::npos);
+            CHECK(FindLoggedButton(first, "Next text page").empty());
+        } else {
+            CHECK(first.find("Text page 1/2") != std::string::npos);
+            fixture.Activate("###source_patch_next_text_page");
+            const auto last = fixture.DrawnText();
+            CHECK(last.find("Text page 2/2") != std::string::npos);
+            CHECK(last.find(crossingScalar) == std::string::npos);
+            if (finalPage == FinalPage::OriginalTail) {
+                CHECK(last.find("Original text") != std::string::npos);
+                CHECK(last.find('Z') != std::string::npos);
+                CHECK(last.find("Proposed text") == std::string::npos);
+            } else {
+                CHECK(last.find("Proposed text") != std::string::npos);
+                CHECK(last.find("final value") != std::string::npos);
+            }
+        }
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
     }

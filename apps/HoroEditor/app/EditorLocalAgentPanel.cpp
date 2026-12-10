@@ -2592,7 +2592,10 @@ namespace Horo::Editor {
             void DrawPatchText(EditorLocalAgentPatchReview &review, const std::string_view before, const std::string_view after,
                                const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 const auto bytes = std::max(before.size(), after.size());
-                const auto pages = std::max(std::size_t{1}, (bytes + PatchTextPageBytes - 1) / PatchTextPageBytes);
+                auto pages = std::max(std::size_t{1}, (bytes + PatchTextPageBytes - 1) / PatchTextPageBytes);
+                // A scalar crossing the last boundary can leave the final page empty on both sides.
+                if (pages > 1 && PatchTextPage(before, pages - 1).empty() && PatchTextPage(after, pages - 1).empty())
+                    --pages;
                 auto &page = review.displayedTextPage;
                 if (pages > 1) {
                     if (Button(locale, "source_patch_previous_text_page", page > 0))
