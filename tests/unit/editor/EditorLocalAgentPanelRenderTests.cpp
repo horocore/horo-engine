@@ -2175,6 +2175,7 @@ namespace {
         fixture.Activate("###xr_edit_plan_offer");
         const auto consent = fixture.DrawnText();
         CHECK(consent.find("Local model service address") != std::string::npos);
+        CHECK(consent.find(modelEndpoint, consent.find("Local model service address")) != std::string::npos);
         CHECK(consent.find("Proposal tool sent") != std::string::npos);
         CHECK(consent.find("Scene opening 5 · revision 0") != std::string::npos);
         CHECK(consent.find("Selected object IDs") != std::string::npos);
@@ -2196,6 +2197,31 @@ namespace {
         CHECK(declined.find("Approve and request plan") == std::string::npos);
         CHECK(declined.find("Planning the Scene proposal") == std::string::npos);
         CHECK(stages == 0);
+
+        constexpr std::array invalidDestinations{
+            std::pair{"http://example-name:example-userinfo@localhost:11434/review", "example-userinfo"},
+            std::pair{"http://localhost:11434/review?example-query", "example-query"},
+            std::pair{"http://localhost:11434/review#example-fragment", "example-fragment"},
+        };
+        for (const auto &[address, undisclosed] : invalidDestinations) {
+            fixture.Enter("##Endpoint", address);
+            fixture.Activate("###xr_edit_plan_offer");
+            const auto review = fixture.DrawnText();
+            const auto cardStart = review.find("The editor sends the listed Scene context");
+            REQUIRE(cardStart != std::string::npos);
+            const auto cardEnd = review.find("Approve and request plan", cardStart);
+            REQUIRE(cardEnd != std::string::npos);
+            const auto card = std::string_view{review}.substr(cardStart, cardEnd - cardStart);
+            CHECK(card.find(undisclosed) == std::string_view::npos);
+            CHECK(card.find("editor-xr-edit-plan") != std::string_view::npos);
+            CHECK(card.find("Selected object ID 42") != std::string_view::npos);
+            CHECK(review.find("Planning the Scene proposal") == std::string::npos);
+            fixture.Activate("###xr_edit_plan_deny");
+            CHECK(fixture.DrawnText().find("Editor session AI operations 0/1") != std::string::npos);
+            CHECK(stageAttempts == 0);
+            CHECK_FALSE(pendingReview);
+        }
+        fixture.Enter("##Endpoint", modelEndpoint);
         fixture.Activate("###xr_edit_plan_offer");
         fixture.Activate("###xr_edit_plan_send");
         const auto pending = fixture.DrawnText();

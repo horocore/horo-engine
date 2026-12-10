@@ -1822,7 +1822,8 @@ namespace Horo::Editor {
                     Ui::WrappedText(width, value, Theme::Text(), fonts);
                 };
                 Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_consent"), Theme::Text(), fonts);
-                field("xr_edit_plan_destination", offer.endpoint);
+                if (IsReviewableOllamaEndpoint(offer.endpoint))
+                    field("xr_edit_plan_destination", offer.endpoint);
                 field("model", offer.request.model);
                 field("xr_edit_plan_allowed_tool", EditorSceneEditsTool);
                 const auto &scene = offer.scene;
