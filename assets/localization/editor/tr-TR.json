@@ -481,6 +481,7 @@
     "workspace.local_agent.source_patch_accept_file": {"text": "Dosyayı kabul et"},
     "workspace.local_agent.source_patch_reject_file": {"text": "Dosyayı reddet"},
     "workspace.local_agent.source_patch_accept_all": {"text": "Tüm değişiklikleri kabul et"},
+    "workspace.local_agent.source_patch_bulk_accept_conflict": {"text": "Bir dosya çakıştığı veya değiştiği sürece tüm değişiklikler kabul edilemez."},
     "workspace.local_agent.source_patch_undo": {"text": "İnceleme kararını geri al"},
     "workspace.local_agent.source_patch_apply": {"text": "Kabul edilen değişiklikleri uygula"},
     "workspace.local_agent.source_patch_applied": {"text": "Kabul edilen değişiklikler açık dosyalara uygulandı. Diske yazmak için kaydedin."},

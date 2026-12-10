@@ -164,6 +164,14 @@ namespace Horo::Editor {
             return index < keys.size() ? keys[index] : unavailable;
         }
 
+        /** @brief Projects a planned conflict or retired source lease from the existing review evidence. */
+        const char *PatchReviewConflict(const std::variant<Proposals::FilePreview, Proposals::PlanConflict> &entry) {
+            if (const auto *conflict = std::get_if<Proposals::PlanConflict>(&entry))
+                return PatchConflictLabel(conflict->reason);
+            const auto &source = std::get<Proposals::FilePreview>(entry).before;
+            return source.Revision() && !source.IsCurrent() ? "source_patch_stale" : nullptr;
+        }
+
         /** @brief Resolves a canonical review state through the editor catalog. */
         const char *PatchDecisionLabel(const Proposals::ReviewState state) {
             constexpr std::array labels{"patch_file_pending", "patch_file_accepted", "patch_file_rejected", "patch_file_mixed"};
@@ -2617,10 +2625,7 @@ namespace Horo::Editor {
                     std::format("+{} / -{} {} · {} {}", file.addedBytes, file.removedBytes, LocalizedText(locale, "patch_file_bytes"),
                                 file.hunks, LocalizedText(locale, "patch_file_ranges"));
                 Ui::WrappedText(width, counts, Theme::Muted(), fonts);
-                if (const auto *conflict = std::get_if<Proposals::PlanConflict>(&plan))
-                    return PatchConflictLabel(conflict->reason);
-                const auto &source = std::get<Proposals::FilePreview>(plan).before;
-                return source.Revision() && !source.IsCurrent() ? "source_patch_stale" : nullptr;
+                return PatchReviewConflict(plan);
             }
 
             /** @brief Records an explicit review choice against the current plan. */
@@ -2861,10 +2866,14 @@ namespace Horo::Editor {
             }
 
             /** @brief Shows atomic proposal actions independently of per-file decisions. */
-            void DrawPatchDecisions(EditorLocalAgentPatchReview &review, const ILocalizationService &locale) {
+            void DrawPatchDecisions(EditorLocalAgentPatchReview &review, const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 using enum Proposals::ReviewState;
                 const auto state = review.decisions.State().Value();
-                if (SourceReviewButton(locale, SourceReviewAction::AcceptAll, state != Accepted))
+                const bool bulkBlocked = state != Accepted && std::ranges::any_of(review.plan->entries, PatchReviewConflict);
+                if (bulkBlocked)
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_bulk_accept_conflict"),
+                                    Theme::ConsoleWarning(), fonts);
+                if (SourceReviewButton(locale, SourceReviewAction::AcceptAll, state != Accepted && !bulkBlocked))
                     DecidePatch(review, {}, Proposals::ReviewChoice::Accept);
                 if (SourceReviewButton(locale, SourceReviewAction::RejectAll, state != Rejected))
                     DecidePatch(review, {}, Proposals::ReviewChoice::Reject);
@@ -3159,7 +3168,7 @@ namespace Horo::Editor {
                 ImGui::BeginDisabled(patchCheckpoint_.Busy() || sourceApplyQueued_);
                 auto &review = *patchReview_;
                 DrawPatchCards(review, locale, fonts, command);
-                DrawPatchDecisions(review, locale);
+                DrawPatchDecisions(review, locale, fonts);
                 const bool writingAudit = sourceReviewTransaction_ && sourceReviewTransaction_().writingAudit;
                 const auto kind = EditorPatchApplyKind(review);
                 const auto accepted = review.decisions.AcceptedFileCount();

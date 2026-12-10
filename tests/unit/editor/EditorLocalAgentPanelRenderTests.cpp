@@ -3720,6 +3720,11 @@ namespace {
 
     TEST_CASE("Chat keeps all proposal files reachable without drawing every card on one page", "[editor][agent][source]") {
         using namespace Proposals;
+        bool staleBulkAcceptance{};
+        SECTION("Every page remains navigable and stale accepted files prevent applying") {}
+        SECTION("A stale file on a later page prevents bulk acceptance but leaves valid decisions available") {
+            staleBulkAcceptance = true;
+        }
         TestSupport::SourceProject project;
         SourceDocumentService documents{project.directory};
         EditorLocalAgentPatchSource offered{{}, "test", 1};
@@ -3762,6 +3767,54 @@ namespace {
         REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
 
         constexpr std::size_t PageSize = 8;
+        if (staleBulkAcceptance) {
+            REQUIRE(count > PageSize);
+            const auto hiddenSource = std::ranges::find_if(offered.sources, [&](const SourceDocumentSnapshot &source) {
+                return source.Identity().key.source == review.files.back().path;
+            });
+            REQUIRE(hiddenSource != offered.sources.end());
+            const auto &hidden = *hiddenSource;
+            REQUIRE(documents.Edit(hidden.Identity().instance, {hidden.Revision(), 0, hidden.Text().size(), "manual edit"}).HasValue());
+            const auto &locale = fixture.gui.localization;
+            const auto &reason = locale.Get("editor", "workspace.local_agent.source_patch_bulk_accept_conflict");
+            const auto &staleFailure = locale.Get("editor", "workspace.local_agent.source_patch_stale");
+            const auto firstPage = fixture.DrawnText();
+            CHECK(firstPage.find(review.files.front().path.Value()) != std::string::npos);
+            CHECK(firstPage.find(review.files.back().path.Value()) == std::string::npos);
+            CHECK(firstPage.find(reason) != std::string::npos);
+
+            fixture.Activate("###source_patch_accept_all");
+            const auto blocked = fixture.DrawnText();
+            CHECK(blocked.find(reason) != std::string::npos);
+            CHECK(blocked.find(staleFailure) == std::string::npos);
+            CHECK(blocked.find("Accepted") == std::string::npos);
+
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            ImGui::FocusWindow(chat);
+            ImGui::ActivateItemByID(ImHashStr("###source_patch_accept_file", 0, chat->GetID(0)));
+            fixture.Draw(420);
+            CHECK(fixture.DrawnText().find("Accepted") != std::string::npos);
+            fixture.Activate("###source_patch_reject");
+            const auto rejected = fixture.DrawnText();
+            CHECK(rejected.find("Accepted") == std::string::npos);
+            CHECK(rejected.find("Rejected") != std::string::npos);
+            CHECK(rejected.find(reason) != std::string::npos);
+            fixture.Activate("###source_patch_undo");
+            CHECK(fixture.DrawnText().find("Accepted") != std::string::npos);
+            CHECK(applyRequests == 0);
+            CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+            for (const auto &source : offered.sources) {
+                const auto identity = source.Identity();
+                const auto snapshot = documents.Snapshot(identity.instance);
+                REQUIRE(snapshot.HasValue());
+                CHECK(snapshot.Value().Text() == (identity == hidden.Identity() ? "manual edit" : "original"));
+                std::ifstream disk{project.directory / identity.key.source.Value(), std::ios::binary};
+                REQUIRE(disk.good());
+                CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "original");
+            }
+            return;
+        }
         for (std::size_t first = 0; first < count; first += PageSize) {
             const auto text = fixture.DrawnText(350);
             const auto last = std::min(first + PageSize, count);

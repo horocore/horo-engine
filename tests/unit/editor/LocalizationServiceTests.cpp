@@ -473,6 +473,7 @@ namespace {
             "workspace.local_agent.source_patch_accept_file",
             "workspace.local_agent.source_patch_reject_file",
             "workspace.local_agent.source_patch_accept_all",
+            "workspace.local_agent.source_patch_bulk_accept_conflict",
             "workspace.local_agent.source_patch_undo",
             "workspace.local_agent.source_patch_apply",
             "workspace.local_agent.source_patch_applied",
