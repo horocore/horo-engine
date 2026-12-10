@@ -4,6 +4,8 @@
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/NotificationService.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/RuntimeHost.h"
@@ -14,6 +16,7 @@
 #include "SimulatorPlayHost.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/gameplay/EditorPlaySceneHost.h"
 #include "editor/renderer/xr/EditorXrSceneSourcePort.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
@@ -25,9 +28,11 @@
 
 #include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <vector>
 
 namespace Horo::Editor {
     namespace {
@@ -402,6 +407,115 @@ namespace Horo::Editor {
             CHECK_FALSE(workspace.ViewModel().isDirty);
             CHECK_FALSE(workspace.ViewModel().canUndo);
             CHECK_FALSE(workspace.ViewModel().SceneReview());
+        }
+
+        TEST_CASE("Staged Scene review reports a competing authored revision", "[agent][immersive][scene-review]") {
+            using HoroEditorWorkspaceControllerFilesystemTests::SceneCommand;
+            using Action = EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action;
+            const auto *locale = GENERATE("en-US", "tr-TR");
+            LocalizationService localization{LocaleTag{locale}};
+            const auto catalog =
+                std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (std::string{locale} + ".json");
+            REQUIRE(localization.LoadCatalogFile(catalog));
+            REQUIRE(localization.Prepare(LocaleTag{locale}));
+            REQUIRE(localization.ActivatePrepared());
+
+            const Horo::Tests::OwnedTestDirectory directory{"immersive-staged-conflict"};
+            const auto root = std::filesystem::canonical(directory.Path());
+            const auto scene = root / "assets/scenes/main.horo";
+            HoroEditorWorkspaceControllerFilesystemTests::PrepareEmptyDefaultScene(root, scene);
+            const std::array<SceneSource::SceneObjectSnapshot, 2> authored{{
+                {.id = {1}, .name = "Proposal object", .primitiveMesh = Runtime::PrimitiveMeshDescriptor{}},
+                {.id = {2}, .name = "Other object"},
+            }};
+            REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << SceneSource::EncodeSceneSource({.objects = authored})));
+
+            Runtime::RuntimeSceneService scenes;
+            const CancellationSource lifetime;
+            REQUIRE(scenes.Startup(lifetime.Token()).HasValue());
+            EditorWorkspaceDependencies dependencies;
+            dependencies.localization = &localization;
+            dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
+            EditorWorkspaceController workspace{root, scenes, {}, dependencies};
+            REQUIRE_FALSE(workspace.InitializationError());
+            const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = lifetime.Token()};
+            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+            workspace.SynchronizeRuntimeScenePreview();
+
+            std::vector<NotificationEvent> conflicts;
+            const auto subscription = workspace.DataBus().Subscribe<NotificationEvent>([&](const NotificationEvent &event) {
+                if (event.deduplicationKey == "scene::agent_scene_review_revision_conflict")
+                    conflicts.push_back(event);
+            });
+            const auto fence = workspace.ViewModel().AssetDropFence();
+            const InspectionSceneRevision base{fence.replacementEpoch, fence.revision.value};
+            const Math::Transform proposed{.translation = {3, 0, 0}};
+            const std::array updates{SceneObjectTransformUpdate{authored.front().id, proposed}};
+            CancellationSource proposal;
+            const auto staged = workspace.PreviewAgentSceneEdits(base, updates, {}, proposal.Token());
+            REQUIRE(staged.HasValue());
+            const auto *review = workspace.ViewModel().SceneReview();
+            REQUIRE(review);
+            REQUIRE(review->hasSpatialPreview);
+            REQUIRE(workspace.ViewportScene().instances.size() == 2);
+            const auto identity = review->workspaceIdentity;
+            const auto decide = [&](const Action action) {
+                EditorWorkspaceViewCommandData command{.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview};
+                command.agentSceneReviewDecision = {staged.Value(), action, identity};
+                workspace.ProcessCommand(command);
+            };
+
+            SECTION("a committed edit withdraws the ghost and discloses both revisions once") {
+                workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateObjectName,
+                                          .objectPayload = authored.back().id,
+                                          .stringPayload = "Renamed independently"});
+                const auto current = workspace.ViewModel().AssetDropFence().revision.value;
+                REQUIRE(current > base.revision);
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewportScene().instances.size() == 1);
+                CHECK(workspace.ViewModel().objects.front().localTransform == authored.front().localTransform);
+                CHECK(workspace.ViewModel().objects.back().name == "Renamed independently");
+                CHECK(workspace.ApproveAgentSceneReview(staged.Value()).HasError());
+                workspace.SynchronizeRuntimeScenePreview();
+                REQUIRE(conflicts.size() == 1);
+                CHECK(conflicts.front().severity == NotificationSeverity::Warning);
+                const auto &pattern = localization.Get("editor", "workspace.viewport.agent_review.revision_conflict");
+                CHECK(conflicts.front().message == std::vformat(pattern, std::make_format_args(base.revision, current)));
+                workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+                CHECK(workspace.ViewModel().objects.back().name == authored.back().name);
+                CHECK_FALSE(workspace.ViewModel().canUndo);
+                CHECK(conflicts.size() == 1);
+            }
+            SECTION("applying the staged review does not report a conflict") {
+                decide(Action::ConfirmImpact);
+                decide(Action::Apply);
+                CHECK(workspace.ViewModel().objects.front().localTransform == proposed);
+                CHECK(workspace.ViewModel().AssetDropFence().revision.value > base.revision);
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(conflicts.empty());
+            }
+            SECTION("discarding the staged review does not report a conflict") {
+                decide(Action::Discard);
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(workspace.ViewModel().AssetDropFence().revision.value == base.revision);
+                CHECK(conflicts.empty());
+            }
+            SECTION("an invalid independent edit does not report a revision conflict") {
+                workspace.ProcessCommand(
+                    {.command = EditorWorkspaceViewCommand::UpdateObjectName, .objectPayload = authored.back().id, .stringPayload = ""});
+                CHECK(workspace.ViewModel().objects.back().name == authored.back().name);
+                CHECK(workspace.ViewModel().AssetDropFence().revision.value == base.revision);
+                CHECK(conflicts.empty());
+            }
+            SECTION("an already revoked review does not report a revision conflict") {
+                proposal.RequestCancellation();
+                workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateObjectName,
+                                          .objectPayload = authored.back().id,
+                                          .stringPayload = "Renamed once the review ended"});
+                CHECK(workspace.ViewModel().AssetDropFence().revision.value > base.revision);
+                CHECK_FALSE(workspace.ViewModel().SceneReview());
+                CHECK(conflicts.empty());
+            }
         }
 
         TEST_CASE("Immersive replay stages and approves exactly one real Scene change", "[agent][immersive][replay][scene-review]") {

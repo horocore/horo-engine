@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <limits>
 #include <new>
 #include <numeric>
@@ -499,14 +500,28 @@ namespace Horo::Editor {
             CancelLightComponentPreview();
             return;
         }
-        if (SceneState().agentReview)
+        std::optional<std::uint64_t> conflictBase;
+        if (const auto &review = SceneState().agentReview) {
+            const auto base = review->context.revision;
+            if (!review->context.cancellation.IsCancellationRequested() && review->owner.CheckCurrent().HasValue() &&
+                base == m_viewModel->documentRevision.value && base < committed.revision.value)
+                conflictBase = base;
             CancelObjectTransformPreview();
+        }
         m_viewport.ClearTransformPreview();
         m_viewport.ClearLightPreview();
         m_dataBus.Publish(SceneDocumentChangedEvent{committed.revision, committed.state, committed.kind, SceneState().document.IsDirty(),
                                                     committed.affectedObjects});
         m_selection.Reconcile();
         RefreshSceneProjections();
+        if (conflictBase) {
+            const auto pattern =
+                Localized("workspace.viewport.agent_review.revision_conflict",
+                          "The proposal was based on Scene revision {0}. The current revision is {1}. Review a new proposal to continue.");
+            m_notifications.Publish("scene", NotificationSeverity::Warning,
+                                    std::vformat(pattern, std::make_format_args(*conflictBase, committed.revision.value)), {},
+                                    "agent_scene_review_revision_conflict");
+        }
     }
 
     void EditorWorkspaceController::PreviewObjectTransform(const SceneObjectId object, const Math::Transform &transform) {

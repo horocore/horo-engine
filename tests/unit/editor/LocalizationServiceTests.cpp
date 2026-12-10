@@ -82,6 +82,7 @@ namespace {
         "workspace.viewport.agent_review.apply",
         "workspace.viewport.agent_review.discard",
         "workspace.viewport.agent_review.invalid",
+        "workspace.viewport.agent_review.revision_conflict",
         "workspace.global_dock.tab.performance",
         "workspace.global_dock.tab.physics",
         "workspace.global_dock.tab.audio",

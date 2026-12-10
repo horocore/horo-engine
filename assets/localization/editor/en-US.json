@@ -3760,6 +3760,7 @@
     "workspace.viewport.agent_review.apply": {"text": "Apply scene changes"},
     "workspace.viewport.agent_review.discard": {"text": "Discard"},
     "workspace.viewport.agent_review.invalid": {"text": "This scene proposal is no longer current."},
+    "workspace.viewport.agent_review.revision_conflict": {"text": "The proposal was based on Scene revision {0}. The current revision is {1}. Review a new proposal to continue."},
     "workspace.viewport.vertices": {"text": "Verts"},
     "workspace.viewport.triangles": {"text": "Tris"},
     "workspace.viewport.tool.select": {"text": "Select"},

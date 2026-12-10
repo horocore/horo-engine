@@ -503,6 +503,9 @@ ghosts exceed the viewport draw budget, the full proposal stays available for
 text review and no ghost subset is shown. Cancelling a draft consumes no
 document identity. The local impact confirmation and atomic undo rules also
 apply to creation.
+When a separate authored edit commits while a viewport review is pending, the
+workspace withdraws the preview and reports both Scene revisions in a localized
+notification.
 Revoking workspace commands also invalidates Scene proposal staging and approval
 already inside an authority callback, even after the viewport overlay has been removed.
 Planning uses the earlier of the admitted project deadline and the turn limit.
