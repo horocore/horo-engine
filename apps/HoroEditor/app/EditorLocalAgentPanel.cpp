@@ -927,7 +927,7 @@ namespace Horo::Editor {
                     return;
                 }
                 const auto &locale = context.localization;
-                if (PlayReviewButton(locale, "xr_play_selection_review", reviewSelectionButton_)) {
+                if (ReviewButton(locale, "xr_play_selection_review", reviewSelectionButton_)) {
                     auto receipt = readSelectedPlayReferences_();
                     playSelectionReview_ = receipt ? std::make_shared<const AgentSceneReferenceReview>(std::move(*receipt)) : nullptr;
                     playSelectionRequested_ = true;
@@ -1025,7 +1025,7 @@ namespace Horo::Editor {
                 for (std::size_t index = 0; index < actions.size(); ++index) {
                     const auto &[controller, label, setup] = actions[index];
                     const auto available = pointing_.simulatorAim.available(controller);
-                    if (PlayReviewButton(context.localization, label, simulatorAimButtons_[index], available))
+                    if (ReviewButton(context.localization, label, simulatorAimButtons_[index], available))
                         StartPointingReview(controller);
                     if (!available)
                         Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(context.localization, setup), Theme::Muted(),
@@ -1042,12 +1042,12 @@ namespace Horo::Editor {
                 if (pointing_.simulatorAim.available && pointing_.simulatorAim.start) {
                     DrawSimulatorAimActions(context);
                 } else if (pointing_.available && pointing_.start && pointing_.available() &&
-                           PlayReviewButton(locale, "xr_play_pointing_review", reviewPointingButton_)) {
+                           ReviewButton(locale, "xr_play_pointing_review", reviewPointingButton_)) {
                     StartPointingReview();
                 }
                 if (!pointingRequested_)
                     return;
-                if (PlayReviewButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
+                if (ReviewButton(locale, "xr_play_pointing_cancel", dismissPointingButton_)) {
                     ResetPointingReview();
                     return;
                 }
@@ -1098,8 +1098,8 @@ namespace Horo::Editor {
             bool pointingRequested_{};
             bool pointingReviewRead_{};
 
-            /** @brief Caches a Play review action label across steady-state frames. */
-            struct PlayReviewButtonPresentation final {
+            /** @brief Caches a review action label across steady-state frames. */
+            struct ReviewButtonPresentation final {
                 struct MeasureKey final {
                     const ImFont *font{};
                     float fontSize{}, width{}, paddingX{}, paddingY{}, minimumHeight{};
@@ -1111,11 +1111,16 @@ namespace Horo::Editor {
                 Ui::WrappedButtonLabel layout;
             };
 
-            PlayReviewButtonPresentation reviewSelectionButton_;
-            PlayReviewButtonPresentation reviewPointingButton_;
-            std::array<PlayReviewButtonPresentation, 2> simulatorAimButtons_;
-            PlayReviewButtonPresentation dismissPointingButton_;
-            PlayReviewButtonPresentation reviewContactsButton_;
+            ReviewButtonPresentation reviewSelectionButton_;
+            ReviewButtonPresentation reviewPointingButton_;
+            std::array<ReviewButtonPresentation, 2> simulatorAimButtons_;
+            ReviewButtonPresentation dismissPointingButton_;
+            ReviewButtonPresentation reviewContactsButton_;
+            ReviewButtonPresentation offerEditPlanButton_;
+            ReviewButtonPresentation approveEditPlanButton_;
+            ReviewButtonPresentation declineEditPlanButton_;
+            ReviewButtonPresentation cancelEditPlanButton_;
+            ReviewButtonPresentation openEditPlanPreviewButton_;
 
             /** @brief Clears the explicitly requested Physics snapshot. */
             void ResetContactReview() noexcept {
@@ -1147,7 +1152,7 @@ namespace Horo::Editor {
                     return;
                 }
                 const auto &locale = context.localization;
-                if (PlayReviewButton(locale, "xr_contacts_review", reviewContactsButton_)) {
+                if (ReviewButton(locale, "xr_contacts_review", reviewContactsButton_)) {
                     contactReview_ = readAgentSceneContacts_();
                     contactsRequested_ = true;
                 }
@@ -1268,16 +1273,16 @@ namespace Horo::Editor {
             }
 
             /** @brief Keeps the full localized action legible and preserves the stable navigation ID. */
-            [[nodiscard]] bool PlayReviewButton(const ILocalizationService &locale, const char *key,
-                                                PlayReviewButtonPresentation &presentation, const bool enabled = true) {
+            [[nodiscard]] bool ReviewButton(const ILocalizationService &locale, const char *key, ReviewButtonPresentation &presentation,
+                                            const bool enabled = true) {
                 const auto &visible = LocalizedText(locale, key);
                 const auto &tokens = Theme::GetActiveTokens();
                 const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
                 const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
                 {
                     const Theme::ScopedTextStyle textStyle{nullptr, metrics.fontSize, Theme::FontPx::Sans};
-                    const PlayReviewButtonPresentation::MeasureKey geometry{ImGui::GetFont(), ImGui::GetFontSize(), available,
-                                                                            metrics.paddingX, metrics.paddingY,     metrics.minimumHeight};
+                    const ReviewButtonPresentation::MeasureKey geometry{ImGui::GetFont(), ImGui::GetFontSize(), available,
+                                                                        metrics.paddingX, metrics.paddingY,     metrics.minimumHeight};
                     if (geometry != presentation.geometry || visible != presentation.source) {
                         presentation.layout = Ui::MeasureWrappedButtonLabel(visible, key, available, metrics);
                         presentation.source = visible;
@@ -1784,7 +1789,7 @@ namespace Horo::Editor {
                 field("prompt", offer.request.messages.front().text);
                 DrawModelRequestBudget(locale, offer.request);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                if (Button(locale, "xr_edit_plan_send", CanRunTurn() && !exhausted))
+                if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, CanRunTurn() && !exhausted))
                     SendEditPlan();
             }
 
@@ -1894,7 +1899,7 @@ namespace Horo::Editor {
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_model_summary"), Theme::Muted(), fonts);
                     Ui::WrappedText(width, draft->draft->text, Theme::Text(), fonts);
                 }
-                if (Button(locale, "xr_edit_plan_stage", true)) {
+                if (ReviewButton(locale, "xr_edit_plan_stage", openEditPlanPreviewButton_)) {
                     const auto turn = state.turn;
                     const auto context = state.context;
                     const auto timing = draft->timing;
@@ -1919,7 +1924,9 @@ namespace Horo::Editor {
             /** @brief Owns the composer only while one explicitly requested Edit review is active. */
             bool DrawEditPlanning(const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 if (editPlanOffer_ || editPlan_) {
-                    if (Button(locale, editPlanOffer_ ? "xr_edit_plan_deny" : "xr_edit_plan_dismiss", true)) {
+                    const bool dismissed = editPlanOffer_ ? ReviewButton(locale, "xr_edit_plan_deny", declineEditPlanButton_)
+                                                          : ReviewButton(locale, "xr_edit_plan_dismiss", cancelEditPlanButton_);
+                    if (dismissed) {
                         ResetEditPlan();
                         status_ = nullptr;
                         return true;
@@ -1939,7 +1946,8 @@ namespace Horo::Editor {
                                     Theme::Muted(), fonts);
                     return false;
                 }
-                if (Button(locale, "xr_edit_plan_offer", CanSendPrompt() && turn_ != (std::numeric_limits<std::uint64_t>::max)())) {
+                if (ReviewButton(locale, "xr_edit_plan_offer", offerEditPlanButton_,
+                                 CanSendPrompt() && turn_ != (std::numeric_limits<std::uint64_t>::max)())) {
                     OfferEditPlan(*source, session->SessionKey());
                     return true;
                 }

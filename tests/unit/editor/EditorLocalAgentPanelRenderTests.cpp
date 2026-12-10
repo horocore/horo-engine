@@ -1632,7 +1632,7 @@ namespace {
         }
     }
 
-    TEST_CASE("XR Edit discloses an empty-selection creation request in Turkish", "[.][chat-http]") {
+    TEST_CASE("XR Edit discloses an empty-selection creation request in a narrow Turkish Agent panel", "[.][chat-http]") {
         const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(modelEndpoint);
         CancellationSource xrLifetime, documentLifetime, endpointLifetime;
@@ -1687,12 +1687,55 @@ namespace {
         }, .planningSession = [&] {
             return session.Value().get();
         }}};
-        fixture.Draw(310);
+        constexpr float width = 185.0F;
+        fixture.Draw(420);
         fixture.Enter("##Endpoint", modelEndpoint);
         fixture.Enter("##Model", "editor-xr-edit-plan-create-only");
         fixture.Enter("##Prompt", "Create a Marker at the origin");
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        const auto checkWrapped = [&](const std::string &text, const char *key) {
+            INFO(key);
+            const auto &label = fixture.gui.localization.Get("editor", key);
+            const auto button = FindLoggedButton(text, label);
+            CHECK_FALSE(button.empty());
+            CHECK(button.find('\n') != std::string_view::npos);
+        };
+        const auto prepareNarrowLayout = [&] {
+            fixture.Draw(width);
+            fixture.Draw(width);
+            return fixture.DrawnText(width);
+        };
+        const auto activateFollowingAction = [&](const char *previous, const char *action) {
+            CAPTURE(previous, action);
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            REQUIRE(chat->ScrollbarY);
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetFocusID(chat->GetID(previous), chat);
+            ImGui::SetNavCursorVisible(true);
+            fixture.Draw(width);
+            const auto press = [&](const ImGuiKey key) {
+                ImGui::GetIO().AddKeyEvent(key, true);
+                fixture.Draw(width);
+                ImGui::GetIO().AddKeyEvent(key, false);
+                fixture.Draw(width);
+                fixture.Draw(width);
+            };
+            press(ImGuiKey_Tab);
+            const auto *context = ImGui::GetCurrentContext();
+            REQUIRE(context->NavWindow == chat);
+            REQUIRE(context->NavId == chat->GetID(action));
+            const auto focused = ImGui::WindowRectRelToAbs(chat, chat->NavRectRel[ImGuiNavLayer_Main]);
+            CHECK(focused.GetHeight() > 0.0F);
+            CHECK(focused.Min.y >= chat->InnerClipRect.Min.y - 1.0F);
+            CHECK(focused.Max.y <= chat->InnerClipRect.Max.y + 1.0F);
+            press(ImGuiKey_Enter);
+        };
+        checkWrapped(prepareNarrowLayout(), "workspace.local_agent.xr_edit_plan_offer");
         fixture.Activate("###xr_edit_plan_offer");
-        const auto consent = fixture.DrawnText(310);
+        const auto consent = prepareNarrowLayout();
+        checkWrapped(consent, "workspace.local_agent.xr_edit_plan_send");
         constexpr std::array<std::string_view, 7> disclosure{"Yerel model hizmeti adresi",
                                                              "editor-xr-edit-plan-create-only",
                                                              "Gönderilecek öneri aracı",
@@ -1709,17 +1752,19 @@ namespace {
         }
         CHECK(consent.find("Selected object ID") == std::string::npos);
         CHECK(stages == 0);
-        fixture.Activate("###xr_edit_plan_send");
+        activateFollowingAction("###xr_edit_plan_deny", "###xr_edit_plan_send");
         REQUIRE(Await([&] {
-            return fixture.DrawnText().find("Marker adlı nesneyi oluştur") != std::string::npos;
+            return fixture.DrawnText(width).find("Marker adlı nesneyi oluştur") != std::string::npos;
         }));
-        const auto impact = fixture.DrawnText(310);
+        const auto impact = prepareNarrowLayout();
+        checkWrapped(impact, "workspace.local_agent.xr_edit_plan_dismiss");
+        checkWrapped(impact, "workspace.local_agent.xr_edit_plan_stage");
         CHECK(impact.find("Önerilen yerel konum (m) (0, 0, 0)") != std::string::npos);
         CHECK(impact.find("Önerilen yerel dönüş (kuaterniyon XYZW) (0, 0, 0, 1)") != std::string::npos);
         CHECK(impact.find("Önerilen yerel ölçek (çarpanlar) (1, 1, 1)") != std::string::npos);
         CHECK(impact.find("Önerilen boş nesne") != std::string::npos);
         CHECK(stages == 0);
-        fixture.Activate("###xr_edit_plan_stage");
+        activateFollowingAction("###xr_edit_plan_dismiss", "###xr_edit_plan_stage");
         CHECK(stages == 1);
     }
 
