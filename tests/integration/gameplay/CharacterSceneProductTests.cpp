@@ -1340,13 +1340,16 @@ namespace Horo::Application::CharacterSceneProductTest {
             SaturatedWorker,
             QualifiedCrowd,
             QualifiedCrowdProviderFailure,
-            RelevanceCadence
+            RelevanceCadence,
+            RelevanceProviderFailure,
+            RelevanceProviderCapacity
         };
         const auto scenario =
             GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
                      Scenario::FollowTargetRetiredDuringSolve, Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity,
                      Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker,
-                     Scenario::QualifiedCrowd, Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence);
+                     Scenario::QualifiedCrowd, Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence,
+                     Scenario::RelevanceProviderFailure, Scenario::RelevanceProviderCapacity);
         const bool failingFollow = scenario == Scenario::FollowProviderFailure;
         const bool lateFollowFailure = scenario == Scenario::LateFollowProviderFailure;
         const bool retiringFollowTarget = scenario == Scenario::FollowTargetRetiredDuringSolve;
@@ -1354,6 +1357,8 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool crowdCapacity = scenario == Scenario::CrowdProviderCapacity;
         const bool failingCrowd = scenario == Scenario::CrowdProviderFailure || crowdCapacity;
         const bool failingQualifiedCrowd = scenario == Scenario::QualifiedCrowdProviderFailure;
+        const bool relevanceCapacity = scenario == Scenario::RelevanceProviderCapacity;
+        const bool failingRelevance = scenario == Scenario::RelevanceProviderFailure || relevanceCapacity;
         const bool dedicated = scenario == Scenario::Dedicated || failingQualifiedCrowd;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
@@ -1398,16 +1403,24 @@ namespace Horo::Application::CharacterSceneProductTest {
         policy->crowdDiagnostics = workerPressure;
         NavigationCrowdRelevance relevance;
         std::optional<CrowdAgentHandle> observedAgent;
-        if (scenario == Scenario::RelevanceCadence) {
+        bool failRelevance = false;
+        std::size_t relevanceFailures{};
+        if (scenario == Scenario::RelevanceCadence || failingRelevance) {
             policy->relevance.emplace(NavigationCrowdRelevanceProfile{.fullDistanceMillimeters = 1000,
                                                                       .reducedDistanceMillimeters = 2000,
                                                                       .suspensionDistanceMillimeters = 4000,
                                                                       .reducedIntervalTicks = 3,
                                                                       .demotionDelayTicks = 1},
-                                      [&observedAgent, &relevance](const CrowdAgentHandle agent, const std::uint64_t) {
+                                      [&](const CrowdAgentHandle agent, const std::uint64_t) {
                 if (observedAgent)
                     CHECK(agent == *observedAgent);
                 observedAgent = agent;
+                if (std::exchange(failRelevance, false)) {
+                    ++relevanceFailures;
+                    if (relevanceCapacity)
+                        throw std::bad_alloc{};
+                    throw std::runtime_error("Crowd relevance provider failed");
+                }
                 return relevance;
             });
         }
@@ -1566,6 +1579,34 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(entity.HasValue());
             CHECK(entity.Value().localTransform->translation.x == initial.x);
             CHECK(entity.Value().localTransform->translation.z == initial.z);
+            return;
+        }
+        if (failingRelevance) {
+            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(staged);
+            REQUIRE(observedAgent);
+            REQUIRE(std::hypot(velocity.x, velocity.z) > 0);
+            REQUIRE(decision.probe.cleanups == 0);
+            const auto beforeFault = product.tick;
+            const auto capturesBeforeFault = captures;
+            failRelevance = true;
+            for (int frame = 0; frame < 3; ++frame)
+                product.RunFrame();
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            CHECK(current->Get(*actor).HasValue());
+            CHECK(product.tick == beforeFault + 3);
+            CHECK(relevanceFailures == 1);
+            CHECK(captures == capturesBeforeFault);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            const auto &expected = relevanceCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::ProviderFailed;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
             return;
         }
         if (scenario == Scenario::RelevanceCadence) {

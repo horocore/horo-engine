@@ -105,21 +105,36 @@ namespace Horo::Application::Internal {
                     .captureTick = capture.CaptureTick()};
         }
 
+        /** @brief Maps provider faults without allocating diagnostic text on the failure path. */
+        Error DescribeMotionProviderFailure(const ErrorCodeDescriptor &error) noexcept {
+            return {.code = error.code, .domain = error.domain, .severity = error.defaultSeverity};
+        }
+
         /** @brief Contains a target provider fault before the owning actor processes the observation. */
         Result<std::optional<Nav::NavigationMovementTarget>> ObserveFollowTarget(const HeadlessNavigationMotionPolicy &policy,
                                                                                  const Runtime::RuntimeSceneView &scene,
                                                                                  const Nav::NavigationAgentOwner target,
                                                                                  const std::uint64_t tick) {
             using Target = Result<std::optional<Nav::NavigationMovementTarget>>;
-            const auto failure = [](const ErrorCodeDescriptor &error) {
-                return Target::Failure({.code = error.code, .domain = error.domain, .severity = error.defaultSeverity});
-            };
             try {
                 return policy.follow(scene, target, tick);
             } catch (const std::bad_alloc &) {
-                return failure(Nav::NavigationErrors::CapacityExceeded);
+                return Target::Failure(DescribeMotionProviderFailure(Nav::NavigationErrors::CapacityExceeded));
             } catch (...) {
-                return failure(Nav::NavigationErrors::ProviderFailed);
+                return Target::Failure(DescribeMotionProviderFailure(Nav::NavigationErrors::ProviderFailed));
+            }
+        }
+
+        /** @brief Reads relevance for one exact actor without unwinding the owning world. */
+        Result<Nav::NavigationCrowdRelevance> ObserveCrowdRelevance(const HeadlessNavigationMotionPolicy::RelevancePolicy &policy,
+                                                                    const Nav::CrowdAgentHandle agent, const std::uint64_t tick) {
+            using Relevance = Result<Nav::NavigationCrowdRelevance>;
+            try {
+                return Relevance::Success(policy.observe(agent, tick));
+            } catch (const std::bad_alloc &) {
+                return Relevance::Failure(DescribeMotionProviderFailure(Nav::NavigationErrors::CapacityExceeded));
+            } catch (...) {
+                return Relevance::Failure(DescribeMotionProviderFailure(Nav::NavigationErrors::ProviderFailed));
             }
         }
     }  // namespace
@@ -605,8 +620,16 @@ namespace Horo::Application::Internal {
         for (auto &actor : actors_) {
             if (actor.cadenceTick == motionTick_)
                 continue;
-            const auto relevance = policy.relevance->observe(actor.owner->Agent(), motionTick_);
-            const auto admitted = actor.cadence.Advance(policy.relevance->profile, relevance, motionTick_);
+            auto relevance = ObserveCrowdRelevance(*policy.relevance, actor.owner->Agent(), motionTick_);
+            if (relevance.HasError()) {
+                actor.cadenceTick = motionTick_;
+                actor.crowdWork = Nav::NavigationCrowdWork::Suspended;
+                actor.crowdWaitingSince = 0;
+                if (auto *motion = actor.owner->Motion())
+                    motion->Reject(std::move(relevance).ErrorValue());
+                continue;
+            }
+            const auto admitted = actor.cadence.Advance(policy.relevance->profile, relevance.Value(), motionTick_);
             if (admitted.HasError())
                 return Result<void>::Failure(admitted.ErrorValue());
             actor.cadenceTick = motionTick_;
