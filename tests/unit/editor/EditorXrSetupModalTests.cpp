@@ -1,6 +1,7 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
+#include "Horo/XR/XRInteraction.h"
 #include "Horo/XR/XRSessionLifecycle.h"
 #include "Horo/XR/XRTrackingSnapshot.h"
 #include "editor/modals/xr_setup/XrSetupModal.h"
@@ -117,6 +118,8 @@ namespace {
 
     TEST_CASE("XR Setup shows configured locomotion comfort while the runtime is unavailable", "[editor][xr][setup][comfort]") {
         SetupFixture fixture;
+        REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(fixture.gui.localization.ActivatePrepared());
         CHECK(fixture.Draw().find(fixture.Label("comfort_reduced_motion")) == std::string::npos);
 
         fixture.setup.report.comfort = EditorXrComfortObservation{.locomotion = EditorXrLocomotionMode::ArmSwing,
@@ -126,18 +129,64 @@ namespace {
                                                                   .artificialSpeedCapMetersPerSecond = 2.5F,
                                                                   .snapTurnAngleDegrees = 30.0F};
         const auto configured = fixture.Draw();
-        for (const auto *key : {"runtime_missing", "comfort_reduced_motion", "comfort_enabled", "comfort_arm_swing",
-                                "comfort_teleport_selected", "comfort_snap_turn", "comfort_speed_cap", "comfort_vignette"})
-            CHECK(configured.find(fixture.Label(key)) != std::string::npos);
-        CHECK(configured.find("2.5") != std::string::npos);
-        CHECK(configured.find("30") != std::string::npos);
-        CHECK(configured.find("40%") != std::string::npos);
+        INFO(configured);
+        for (const std::string_view text : {"No selected XR runtime", "Reduced motion", "Enabled", "Arm swing",
+                                            "Artificial movement speed cap", "2.50 m/s", "30.0°", "Maximum vignette opacity", "40%"})
+            CHECK(configured.find(text) != std::string::npos);
+        const auto teleport = configured.find("Reduced-motion teleport");
+        REQUIRE(teleport != std::string::npos);
+        const auto afterTeleport = configured.find("Snap-turn angle", teleport);
+        REQUIRE(afterTeleport != std::string::npos);
+        CHECK(configured.substr(teleport, afterTeleport - teleport).find("Selected") != std::string::npos);
 
         fixture.setup.report.comfort = EditorXrComfortObservation{};
         const auto unavailable = fixture.Draw();
         for (const auto *key : {"comfort_disabled", "comfort_movement_none", "comfort_teleport_unavailable", "comfort_use_authored"})
             CHECK(unavailable.find(fixture.Label(key)) != std::string::npos);
         CHECK(unavailable.find(fixture.Label("comfort_teleport_selected")) == std::string::npos);
+    }
+
+    TEST_CASE("XR Setup shows Stage boundary advice only for current focused tracking", "[editor][xr][setup][comfort]") {
+        using enum EditorXrInspectionStatus;
+        SetupFixture fixture;
+        REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(fixture.gui.localization.ActivatePrepared());
+        auto &inspection = fixture.setup.inspection;
+        inspection.session = XR::XRSessionState::Focused;
+        inspection.status = Current;
+        inspection.tracking = XR::XRTrackingState::Active;
+        inspection.runtimeGeneration = 1;
+        inspection.systemGeneration = 1;
+        inspection.sessionGeneration = 1;
+        inspection.capabilityRevision = 1;
+        inspection.trackingRevision = 1;
+        inspection.originRevision = 1;
+        inspection.sampleNanoseconds = 1'000'000;
+        inspection.focused = true;
+        inspection.stageBoundary = XR::XRStageBoundaryProximity::Near;
+
+        const auto current = fixture.Draw();
+        INFO(current);
+        CHECK(current.find("Stage boundary") != std::string::npos);
+        CHECK(current.find("Near the play-area edge") != std::string::npos);
+
+        SECTION("visible session loses focus while the copied sample is still marked current") {
+            inspection.session = XR::XRSessionState::Visible;
+            inspection.focused = false;
+        }
+        SECTION("the exact tracking revision is withdrawn") {
+            inspection.trackingRevision = 0;
+        }
+        SECTION("native events are pending") {
+            inspection.status = EventsPending;
+        }
+        SECTION("the session observation becomes stale") {
+            inspection.status = Stale;
+        }
+        const auto withdrawn = fixture.Draw();
+        INFO(withdrawn);
+        CHECK(withdrawn.find("Stage boundary") == std::string::npos);
+        CHECK(withdrawn.find("Near the play-area edge") == std::string::npos);
     }
 
     TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
