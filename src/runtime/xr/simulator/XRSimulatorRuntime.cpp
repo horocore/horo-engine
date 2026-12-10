@@ -292,10 +292,11 @@ namespace Horo::XR {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
-        const auto session = impl_->host.Snapshot().session;
-        if (impl_->host.Snapshot().admitsFrames) {
+        const auto session = impl_->host.Snapshot();
+        const auto next = NextXRSessionState(session.state, XRSessionEvent::Stopping);
+        if (next && *next != session.state) {
             const auto stopping =
-                impl_->host.Step(session, {.event = XRSessionEvent::Stopping, .executeFrame = false, .shouldRender = false});
+                impl_->host.Step(session.session, {.event = XRSessionEvent::Stopping, .executeFrame = false, .shouldRender = false});
             if (stopping.HasError())
                 return Result<void>::Failure(stopping.ErrorValue());
             if (stopping.Value().consumed)

@@ -67,6 +67,50 @@ namespace {
         REQUIRE(runtime->Step(fresh).Value().consumed);
     }
 
+    TEST_CASE("Simulator stops a prepared Ready session and records the canonical transition once", "[xr][simulator][lifecycle]") {
+        auto runtime = Runtime();
+        const std::array steps{Event(XRSessionEvent::Started)};
+        const auto scenario = XRSimulatorScenario::Create({.initialState = XRSimulatorInitialState::Ready, .steps = steps});
+        REQUIRE(scenario.HasValue());
+        REQUIRE(runtime->LoadScenario(scenario.Value()).HasValue());
+        const auto prepared = runtime->Snapshot().session;
+        REQUIRE(prepared.state == XRSessionState::Ready);
+        REQUIRE(prepared.session.IsValid());
+        REQUIRE_FALSE(prepared.admitsFrames);
+        REQUIRE(runtime->ArmCapture().HasValue());
+
+        REQUIRE(runtime->Stop().HasValue());
+        const auto stopped = runtime->Snapshot();
+        CHECK(stopped.playback == XRSimulatorPlayback::Stopped);
+        CHECK(stopped.session.state == XRSessionState::Stopping);
+        CHECK(stopped.session.session == prepared.session);
+        CHECK(stopped.capture.state == XRSimulatorCaptureState::Partial);
+        CHECK(runtime->Tracking() == nullptr);
+        REQUIRE(runtime->Stop().HasValue());
+        CHECK(runtime->Snapshot().capture.steps == 1);
+
+        const auto recorded = runtime->RecordedScenario();
+        CHECK(recorded.HasValue());
+        if (recorded.HasValue()) {
+            CHECK(recorded.Value().InitialState() == XRSimulatorInitialState::Ready);
+            CHECK_FALSE(recorded.Value().Complete());
+            REQUIRE(recorded.Value().Steps().size() == 1);
+            CHECK(recorded.Value().Steps().front().event == XRSessionEvent::Stopping);
+            CHECK_FALSE(recorded.Value().Steps().front().executeFrame);
+            auto replay = Runtime();
+            REQUIRE(replay->LoadScenario(recorded.Value()).HasValue());
+            REQUIRE(replay->Replay().HasValue());
+            const auto outcome = replay->Tick(Cutoff(1));
+            REQUIRE(outcome.HasValue());
+            CHECK(outcome.Value().consumed);
+            CHECK(outcome.Value().frame.session.state == XRSessionState::Stopping);
+        }
+
+        REQUIRE(runtime->Reset().HasValue());
+        CHECK(runtime->Snapshot().session.state == XRSessionState::Ready);
+        CHECK(runtime->Snapshot().session.session != prepared.session);
+    }
+
     TEST_CASE("Simulator focus tracking loss and terminal events revoke prior publication", "[xr][simulator][runtime]") {
         auto runtime = Runtime();
         REQUIRE(runtime->Step(Cutoff(1)).HasValue());
