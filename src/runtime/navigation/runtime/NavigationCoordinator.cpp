@@ -258,6 +258,8 @@ namespace Horo::Navigation {
         entry->taken = true;
         entry->candidate.reset();
         entry->terminal.reset();
+        if (entry->executing)
+            state->MarkAbandonedBatch(entry->job);
         State::Retire(state->slots[handle.slot.index]);
         return true;
     }

@@ -25,6 +25,7 @@
 #include "navigation/ProjectSceneNavigationFixture.h"
 
 #if HORO_TEST_NAVIGATION_NATIVE && HORO_TEST_PHYSICS_NATIVE
+#include "../../unit/world_cook/WorldCookPublicationTestSupport.h"
 #include "../network/NetworkModeHostTestSupport.h"
 #include "AnimationStateGraphTestFixtures.h"
 #include "ProjectSceneNavigationComposition.h"
@@ -38,6 +39,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <new>
@@ -679,6 +681,132 @@ namespace Horo::Application::CharacterSceneProductTest {
             const Fault fault_;
         };
 
+        /** @brief Holds the sole Navigation worker while a real path request is queued. */
+        class HeldNavigationWorker final {
+        public:
+            HeldNavigationWorker() {
+                auto entered = std::make_shared<std::promise<void>>();
+                auto started = entered->get_future();
+                auto gate = jobs.SubmitResult({}, [entered, release = release_.get_future().share()](const CancellationToken &) {
+                    entered->set_value();
+                    return release.wait_for(std::chrono::seconds{15}) == std::future_status::ready ? Result<void>::Success()
+                                                                                                   : JobCancelled();
+                });
+                REQUIRE(gate.HasValue());
+                REQUIRE(started.wait_for(std::chrono::seconds{5}) == std::future_status::ready);
+            }
+
+            void Release() {
+                release_.set_value();
+            }
+
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 1}};
+
+        private:
+            std::promise<void> release_;
+        };
+
+        /** @brief Qualifies queued Navigation work across two incarnations of the same cooked cell agent. */
+        void CheckStreamedQueryRetirement(NativeNavigationProductWorld &product, HeldNavigationWorker &paths,
+                                          const Internal::CommittedWorldInitialCell &demand, const Runtime::SceneObjectId querierObject,
+                                          const AI::AgentId agent, const AI::BlackboardKeyId output,
+                                          const Math::WorldCoordinate64 destination) {
+            using namespace AI;
+            const auto until = [&](const std::string_view reason, const auto &condition) {
+                INFO(reason);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+                for (std::size_t frame = 0; frame < 80 && std::chrono::steady_clock::now() < deadline; ++frame) {
+                    if (condition())
+                        return;
+                    product.RunFrame();
+                    std::this_thread::yield();
+                }
+                REQUIRE(condition());
+            };
+            const auto queued = [&](const JobId excluded = 0) -> JobId {
+                const auto snapshot = paths.jobs.SnapshotIfChanged(0);
+                if (!snapshot)
+                    return 0;
+                const auto found = std::ranges::find_if(snapshot->jobs, [&](const JobSnapshot &job) {
+                    return job.state == JobState::Queued && job.id != excluded;
+                });
+                return found == snapshot->jobs.end() ? 0 : found->id;
+            };
+            const auto activeScene = [&] {
+                auto scene = Internal::InspectHeadlessScene(product.SceneService());
+                REQUIRE(scene);
+                return *scene;
+            };
+            const auto rootScene = activeScene();
+            const auto root = rootScene.Find({1});
+            REQUIRE(root);
+            const auto read = [&] {
+                return Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, output);
+            };
+            until("first cell queues one real Navigation request", [&] {
+                return queued() != 0;
+            });
+            const auto oldRequest = queued();
+            const auto querier = activeScene().Find(querierObject);
+            REQUIRE(querier);
+            const auto firstOutput = read();
+            REQUIRE(firstOutput.HasValue());
+            CHECK_FALSE(firstOutput.Value());
+
+            REQUIRE(Internal::WithdrawHeadlessWorldCell(product.SceneService(), demand.occurrence).HasValue());
+            until("the old querier loses its publication at the structural cutoff", [&] {
+                return !activeScene().Find(querierObject);
+            });
+            const auto detachedOutput = read();
+            REQUIRE(detachedOutput.HasError());
+            CHECK(detachedOutput.ErrorValue().code.Value() == AIErrors::HandleInvalid.code.Value());
+            CHECK(activeScene().SameIncarnation(rootScene));
+            CHECK(activeScene().Find({1}) == root);
+
+            product.RunFrame();
+            const auto terminal = paths.jobs.Find(oldRequest);
+            REQUIRE(terminal);
+            REQUIRE(terminal->state == JobState::Cancelled);
+            REQUIRE(Internal::RequestHeadlessWorldCell(product.SceneService(), demand).HasValue());
+            until("the remounted querier queues its own Navigation request", [&] {
+                return queued(oldRequest) != 0;
+            });
+            const auto newRequest = queued(oldRequest);
+            REQUIRE(newRequest != 0);
+            const auto replacement = activeScene().Find(querierObject);
+            REQUIRE(replacement);
+            CHECK(replacement != querier);
+            const auto replacementOutput = read();
+            REQUIRE(replacementOutput.HasValue());
+            CHECK_FALSE(replacementOutput.Value());
+            paths.Release();
+            until("the replacement Navigation job reaches its terminal fence", [&] {
+                const auto completed = paths.jobs.Find(newRequest);
+                return completed && completed->terminalResult;
+            });
+            const auto completed = paths.jobs.Find(newRequest);
+            REQUIRE(completed);
+            REQUIRE(completed->state == JobState::Succeeded);
+
+            std::optional<BlackboardValue> winner;
+            until("only the replacement publishes its reachable point", [&] {
+                const auto failure = Internal::InspectHeadlessDecisionFailure(product.PhysicsService());
+                REQUIRE(failure.HasValue());
+                if (failure.Value())
+                    UNSCOPED_INFO(failure.Value()->error.code.Value() << " - " << failure.Value()->error.message);
+                REQUIRE_FALSE(failure.Value());
+                auto value = read();
+                REQUIRE(value.HasValue());
+                winner = std::move(value).Value();
+                return winner.has_value();
+            });
+            CHECK(*winner == BlackboardValue{BlackboardScalarValue{destination}});
+            const auto retired = paths.jobs.Find(oldRequest);
+            REQUIRE(retired);
+            CHECK(retired->state == JobState::Cancelled);
+            CHECK(activeScene().Find({1}) == root);
+        }
+
         /** @brief Keeps exact qualification evidence while exercising a fault during the fixed owner solve. */
         class ThrowingQualifiedCrowdProvider final : public Navigation::INavigationQualifiedCrowdBackend {
         public:
@@ -828,14 +956,16 @@ namespace Horo::Application::CharacterSceneProductTest {
             GameplayMixed,
             GameplayDeterministic,
             GameplayUnqualified,
-            PendingOnShutdown
+            PendingOnShutdown,
+            PendingOnCellWithdrawal
         };
-        const auto scenario =
-            GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
-                     Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
-                     Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
-                     Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::PendingOnShutdown);
+        const auto scenario = GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
+                                       Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface,
+                                       Scenario::SurfaceVisibility, Scenario::SurfaceNavigation, Scenario::SurfaceMixed,
+                                       Scenario::AuthoredMixed, Scenario::GameplayMixed, Scenario::GameplayDeterministic,
+                                       Scenario::GameplayUnqualified, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal);
         const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
+        const bool withdrawQuerier = scenario == Scenario::PendingOnCellWithdrawal;
         const bool surfaceVisibility = scenario == Scenario::SurfaceVisibility || scenario == Scenario::SurfaceMixed;
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
@@ -877,6 +1007,12 @@ namespace Horo::Application::CharacterSceneProductTest {
             };
             generator = CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
                                                         MakeIdentity<QueryResultSchemaId>(1), "Authored tactical positions", points, 1);
+        }
+        const auto destination = Math::WorldCoordinate64::FromMillimeters(1500, 0, 1500);
+        if (withdrawQuerier) {
+            const std::array points{destination};
+            generator = CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
+                                                        MakeIdentity<QueryResultSchemaId>(1), "Streamed querier destination", points, 1);
         }
         REQUIRE(generator.HasValue());
         if (scenario == Scenario::VisibilityFirst) {
@@ -983,13 +1119,17 @@ namespace Horo::Application::CharacterSceneProductTest {
             assets.push_back(AddCharacterCollisionContent(fixture, *character));
             materialDependency.emplace(character->materialId, Type("core.physics_material"));
         }
+        const AiAgentComponent authoredAgent{.agent = agent};
+        const AiControllerComponent authoredController{.controller = controller,
+                                                       .decisionAsset = graph.asset,
+                                                       .blackboardSchema = blackboardSchema->Identity()};
         fixture.Publish(NavigationProductFixture::Input::Valid, NavigationProductFixture::Client::None, assets, [&](auto &source) {
             auto &actor = source.objects.front();
             actor.localTransform.translation = {1, 0, 1};
-            actor.components.aiAgent = AiAgentComponent{.agent = agent};
-            actor.components.aiController = AiControllerComponent{.controller = controller,
-                                                                  .decisionAsset = graph.asset,
-                                                                  .blackboardSchema = blackboardSchema->Identity()};
+            if (!withdrawQuerier) {
+                actor.components.aiAgent = authoredAgent;
+                actor.components.aiController = authoredController;
+            }
             if (character) {
                 auto blocker = character->source.objects[1];
                 blocker.id = {4};
@@ -1002,13 +1142,45 @@ namespace Horo::Application::CharacterSceneProductTest {
             }
         }, materialDependency);
 
+        std::optional<WorldCook::PublicationTestSupport::Fixture> cellCook;
+        std::shared_ptr<const Internal::CommittedWorldSelection> mountedWorld;
+        Internal::CommittedWorldInitialCell demand;
+        Runtime::SceneObjectId querierObject;
+        std::optional<HeldNavigationWorker> heldPaths;
+        if (withdrawQuerier) {
+            cellCook.emplace(false, false);
+            auto &entity = cellCook->entities.back();
+            entity.components.aiAgent = authoredAgent;
+            entity.components.aiController = authoredController;
+            entity.localTransform.translation = {1, 0, 1};
+            querierObject = entity.object;
+            const auto published = cellCook->Publish();
+            REQUIRE(published.HasValue());
+            REQUIRE(published.Value().publication);
+            const auto release = cellCook->Release();
+            const auto &identity = cellCook->inputs.back().expected;
+            demand = {identity.cell, {900}, identity.scene, identity.revision};
+            mountedWorld = std::make_shared<const Internal::CommittedWorldSelection>(
+                Internal::CommittedWorldSelection{.targetRoot = release.targetRoot,
+                                                  .target = release.target,
+                                                  .manifest = published.Value().publication->manifestDigest,
+                                                  .index = release.indexArtifact,
+                                                  .dependencies = release.dependencyArtifact,
+                                                  .origin = Math::WorldCoordinate64::FromMillimeters(0, 0, 0),
+                                                  .liveCell = Internal::CommittedWorldLiveSelection{{.maximumFrameNanoseconds = 20'000'000,
+                                                                                                     .maximumUnitNanoseconds = 1'000'000,
+                                                                                                     .maximumCellEntities = 1},
+                                                                                                    demand}});
+            heldPaths.emplace();
+        }
         std::optional<JobSystem> pendingPaths;
         if (pendingOnShutdown)
             pendingPaths.emplace(JobSystemConfig{.workerCount = 0, .maxQueuedJobs = 1});
         NativeNavigationProductWorld product;
         const auto mode = visibility ? Physics::PhysicsRuntimeMode::Canonical : Physics::PhysicsRuntimeMode::Null;
         const auto started = product.Start(fixture, gameplay, {}, mode, [&](auto &input, auto &project) {
-            if (pendingPaths) {
+            auto *pathJobs = pendingPaths ? &*pendingPaths : heldPaths ? &heldPaths->jobs : nullptr;
+            if (pathJobs) {
                 const auto &selected = *input.navigation;
                 input.navigation = std::make_shared<const Internal::ProjectSceneNavigationSelection>(
                     Internal::ProjectSceneNavigationSelection{.surface = selected.surface,
@@ -1017,8 +1189,12 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                               .target = selected.target,
                                                               .policy = selected.policy,
                                                               .catalog = selected.catalog,
-                                                              .jobs = *pendingPaths,
+                                                              .jobs = *pathJobs,
                                                               .surfaceGeneration = selected.surfaceGeneration});
+            }
+            if (mountedWorld) {
+                input.mountedWorld = mountedWorld;
+                input.worldJobs = &project.jobs;
             }
             input.cookedDecisions = std::make_shared<const Internal::HeadlessCookedDecisionInput>(
                 Internal::HeadlessCookedDecisionInput{.committed = *project.committed,
@@ -1065,6 +1241,10 @@ namespace Horo::Application::CharacterSceneProductTest {
             const auto drained = product.composition->pollRetirement(1);
             REQUIRE(drained.HasValue());
             CHECK(drained.Value());
+            return;
+        }
+        if (heldPaths) {
+            CheckStreamedQueryRetirement(product, *heldPaths, demand, querierObject, agent, key, destination);
             return;
         }
         product.RunFrame();

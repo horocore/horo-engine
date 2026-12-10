@@ -41,6 +41,7 @@ namespace Horo::Navigation {
             std::vector<std::optional<NavigationPathCompletion>> fallback;
             std::optional<JobHandle> job;
             std::size_t produced{}; /**< Worker-produced prefix; owner reads/resets only after the terminal job fence. */
+            bool abandoned{};       /**< Owner marks the batch once every exact request has relinquished its result. */
         };
 
         struct Quota final {
@@ -61,6 +62,8 @@ namespace Horo::Navigation {
         [[nodiscard]] std::uint32_t Used(NavigationDynamicOwnerId caller, const Batch &staged) const noexcept;
         /** @brief Acquire all currently published candidates without mutating running partition buffers. */
         void CollectCompletions();
+        /** @brief Marks an entirely abandoned batch for cancellation at owner collection. */
+        void MarkAbandonedBatch(JobId job) noexcept;
         /** @brief Drain completion transport and reclaim only terminal partitions. */
         void Collect();
         /** @brief Prepare one compatible fair partition without reserving scheduler authority. */

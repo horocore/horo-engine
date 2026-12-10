@@ -341,6 +341,19 @@ namespace Horo::Navigation {
         }
     }
 
+    /** @copydoc NavigationCoordinator::State::MarkAbandonedBatch */
+    void NavigationCoordinator::State::MarkAbandonedBatch(const JobId job) noexcept {
+        const auto batch = std::ranges::find_if(batches, [job](const Batch &candidate) {
+            return candidate.job && candidate.job->Id() == job;
+        });
+        if (batch == batches.end())
+            return;
+        batch->abandoned = std::ranges::all_of(batch->work, [this](const Work &work) {
+            const auto *entry = Find(work.query.handle);
+            return !entry || entry->taken;
+        });
+    }
+
     /** @copydoc NavigationCoordinator::State::CollectBatchWork */
     void NavigationCoordinator::State::CollectBatchWork(Batch &batch, const JobSnapshot &snapshot) {
         using enum JobState;
@@ -373,6 +386,10 @@ namespace Horo::Navigation {
         for (auto &batch : batches) {
             if (!batch.job)
                 continue;
+            if (batch.abandoned) {
+                static_cast<void>(batch.job->RequestCancel());
+                batch.abandoned = false;
+            }
             const auto snapshot = batch.job->Snapshot();
             if (!snapshot || !snapshot->terminalResult)
                 continue;
