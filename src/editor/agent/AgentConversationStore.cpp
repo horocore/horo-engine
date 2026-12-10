@@ -621,12 +621,15 @@ namespace Horo::Agent {
     }
 
     /** @copydoc AgentConversationStore::SetArchived */
-    Result<void> AgentConversationStore::SetArchived(const AgentConversationId conversation, const bool archived) {
+    Result<void> AgentConversationStore::SetArchived(const AgentConversationId conversation, const bool archived,
+                                                     const std::uint64_t nowUnixSeconds) {
         if (!state_ || !state_->Writable())
             return Result<void>::Failure(MakeError(AgentHistoryErrors::Unavailable));
         return state_->Edit(conversation, [&](AgentConversation &record) {
             if (IsStreaming(record))
                 return Result<void>::Failure(MakeError(AgentHistoryErrors::Stale));
+            if (record.archived && !archived)
+                record.updatedUnixSeconds = std::max(record.updatedUnixSeconds, nowUnixSeconds);
             record.archived = archived;
             return Result<void>::Success();
         });
@@ -648,15 +651,17 @@ namespace Horo::Agent {
     Result<void> AgentConversationStore::ArchiveBefore(const std::uint64_t idleBeforeUnixSeconds) {
         if (!state_ || !state_->Writable())
             return Result<void>::Failure(MakeError(AgentHistoryErrors::Unavailable));
+        const auto eligible = [idleBeforeUnixSeconds](const AgentConversation &conversation) {
+            return !conversation.archived && conversation.updatedUnixSeconds < idleBeforeUnixSeconds && !IsStreaming(conversation);
+        };
+        if (std::ranges::none_of(state_->history->conversations, eligible))
+            return Result<void>::Success();
         auto next = *state_->history;
-        bool changed{};
         for (auto &conversation : next.conversations) {
-            if (!conversation.archived && conversation.updatedUnixSeconds < idleBeforeUnixSeconds && !IsStreaming(conversation)) {
+            if (eligible(conversation))
                 conversation.archived = true;
-                changed = true;
-            }
         }
-        return changed ? state_->Commit(std::move(next)) : Result<void>::Success();
+        return state_->Commit(std::move(next));
     }
 
     /** @copydoc AgentConversationStore::Export */

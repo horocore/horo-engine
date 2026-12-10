@@ -30,6 +30,7 @@
     "settings.configuration.project_unavailable": {"text": "Project configuration could not be opened. Review the project diagnostic and reopen the project."},
     "settings.configuration.theme_package": {"text": "Theme package"},
     "settings.configuration.theme_override": {"text": "Startup theme override"},
+    "settings.configuration.agent_history_archive_days": {"text": "Archive idle Agent conversations after this many days (0 disables)"},
     "settings.configuration.allowed_range": {"text": "Allowed range"},
     "settings.configuration.text_bytes": {"text": "Text length in bytes"},
     "settings.configuration.source.invocation": {"text": "Source · Invocation"},

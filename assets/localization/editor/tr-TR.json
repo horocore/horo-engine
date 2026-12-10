@@ -30,6 +30,7 @@
     "settings.configuration.project_unavailable": {"text": "Proje yapılandırması açılamadı. Proje tanısını inceleyip projeyi yeniden açın."},
     "settings.configuration.theme_package": {"text": "Tema paketi"},
     "settings.configuration.theme_override": {"text": "Başlangıç tema geçersiz kılması"},
+    "settings.configuration.agent_history_archive_days": {"text": "Boşta kalan Agent sohbetlerini arşivleme süresi (gün, 0 kapatır)"},
     "settings.configuration.allowed_range": {"text": "İzin verilen aralık"},
     "settings.configuration.text_bytes": {"text": "Bayt cinsinden metin uzunluğu"},
     "settings.configuration.source.invocation": {"text": "Kaynak · Çağrı"},

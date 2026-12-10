@@ -4932,8 +4932,11 @@ namespace Horo::Editor {
                     };
                 }
 #endif
-                localAgent = MakeEditorLocalAgentPanel(p.background.jobs, durableFiles, std::move(profiles), &externalProcesses, listening,
-                                                       p.options.aiProviders, std::move(pointing), std::move(editPlanning));
+                const auto archiveIdleDays = static_cast<std::uint32_t>(
+                    std::get<std::int64_t>(p.configuration.Snapshot().Get(SettingKey{"editor.agent.history.archive_days"})));
+                localAgent =
+                    MakeEditorLocalAgentPanel(p.background.jobs, durableFiles, std::move(profiles), &externalProcesses, listening,
+                                              p.options.aiProviders, std::move(pointing), std::move(editPlanning), archiveIdleDays);
             }
             localAgent.RegisterWith(workspacePanelRegistry);
             EditorExtensionSources extensionSources{p.background.jobs};

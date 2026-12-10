@@ -12,8 +12,12 @@ namespace Horo::Editor {
     /** @brief Owner-lane view and exact approvals for one local panel's project history. */
     class EditorLocalAgentHistory final : private LocalizedGui {
     public:
-        /** @brief Builds an idle view, borrowing the application's I/O worker and filesystem. */
-        EditorLocalAgentHistory(const JobSystem &jobs, DurableFileSystem &files);
+        /** @brief Builds an idle view, borrowing the application's I/O worker and filesystem.
+         * @param jobs Existing application I/O owner.
+         * @param files Borrowed project filesystem authority.
+         * @param archiveIdleDays User idle age for archiving on project open, or zero to disable the sweep.
+         */
+        EditorLocalAgentHistory(const JobSystem &jobs, DurableFileSystem &files, std::uint32_t archiveIdleDays = 0);
 
         /** @brief Defers the captured route binding until the editor's post-activation pump. */
         void Attach(Agent::AgentHistoryProject project);
@@ -112,6 +116,7 @@ namespace Horo::Editor {
         void Select(const Agent::AgentConversation &conversation);
 
         Agent::AgentHistorySession history_;
+        const std::uint32_t archiveIdleDays_;
         std::optional<Agent::AgentHistoryProject> attached_;
         std::optional<Agent::AgentHistoryExchangeReview> review_;
         std::optional<ReferenceReview> referenceReview_;

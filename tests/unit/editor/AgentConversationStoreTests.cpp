@@ -3,6 +3,7 @@
 #include "AgentHistorySession.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -468,6 +469,116 @@ namespace Horo::Agent {
         PollUntil(session, [&] {
             return second.Open().Availability() == Availability::Ready;
         });
+    }
+
+    TEST_CASE("Opening local history archives idle conversations and restores their activity", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        constexpr std::uint64_t Now = 2'000'000'000;
+        constexpr auto Duration = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::days{30}).count();
+        constexpr auto Threshold = Now - static_cast<std::uint64_t>(Duration);
+        constexpr auto RestoredAt = Now + 60;
+        Project project;
+        AgentConversationId restore;
+        AgentConversationId idle;
+        AgentConversationId threshold;
+        AgentConversationId fresh;
+        {
+            auto store = project.Open();
+            const auto create = [&](const std::string_view title, const std::uint64_t updated) {
+                const auto saved = store.RecordCompleted({.title = title, .userText = "Approved saved prompt", .now = updated},
+                                                         {"Approved saved answer", {}});
+                REQUIRE(saved.HasValue());
+                return saved.Value().conversation;
+            };
+            restore = create("Old conversation to restore", Threshold - 1);
+            idle = create("Another idle conversation", Threshold - 2);
+            threshold = create("Conversation at the exact threshold", Threshold);
+            fresh = create("Fresh conversation", Now);
+        }
+
+        const auto openAt = [&](AgentHistorySession &session, const std::uint64_t now) {
+            const AgentHistoryProject selected{project.root, "history-project"};
+            session.SelectProject(selected, {.nowUnixSeconds = now, .idleDays = 30});
+            PollUntil(session, [&] {
+                return session.View().phase == Phase::Settled;
+            });
+            REQUIRE(session.View().availability == Availability::Ready);
+            REQUIRE(session.View().conversations.size() == 4);
+        };
+        const auto requireConversation = [](const std::span<const AgentConversation> conversations,
+                                            const AgentConversationId id) -> const AgentConversation & {
+            const auto found = std::ranges::find(conversations, id, &AgentConversation::id);
+            REQUIRE(found != conversations.end());
+            REQUIRE(found->messages.size() == 2);
+            CHECK(found->messages.front().text == "Approved saved prompt");
+            CHECK(found->messages.back().text == "Approved saved answer");
+            return *found;
+        };
+
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2, .ioWorkerCount = 1}};
+        {
+            AgentHistorySession session{jobs, project.files, HistoryFilter};
+            openAt(session, Now);
+            const auto view = session.View().conversations;
+            CHECK(requireConversation(view, restore).archived);
+            CHECK(requireConversation(view, idle).archived);
+            CHECK_FALSE(requireConversation(view, threshold).archived);
+            CHECK_FALSE(requireConversation(view, fresh).archived);
+            const auto restored = session.SetArchived(session.View().project, restore, false, RestoredAt);
+            REQUIRE(restored.HasValue());
+            CHECK_FALSE(TakeMutation(session, restored.Value()).error);
+            const auto &active = requireConversation(session.View().conversations, restore);
+            CHECK_FALSE(active.archived);
+            CHECK(active.updatedUnixSeconds == RestoredAt);
+            session.Shutdown();
+        }
+        {
+            const auto persisted = project.Open();
+            REQUIRE(persisted.Availability() == Availability::Ready);
+            CHECK(requireConversation(persisted.Conversations(), idle).archived);
+            CHECK_FALSE(requireConversation(persisted.Conversations(), restore).archived);
+        }
+        {
+            AgentHistorySession reopened{jobs, project.files, HistoryFilter};
+            openAt(reopened, RestoredAt + 60);
+            const auto view = reopened.View().conversations;
+            CHECK_FALSE(requireConversation(view, restore).archived);
+            CHECK(requireConversation(view, idle).archived);
+            CHECK(requireConversation(view, threshold).archived);
+            CHECK_FALSE(requireConversation(view, fresh).archived);
+        }
+    }
+
+    TEST_CASE("Local history archive honors a configured idle age or disabled policy", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        constexpr std::uint64_t Now = 2'000'000'000;
+        constexpr auto FarOlder = static_cast<std::uint64_t>(std::chrono::seconds{std::chrono::days{75}}.count());
+        constexpr auto RecentlyOlder = static_cast<std::uint64_t>(std::chrono::seconds{std::chrono::days{45}}.count());
+        Project project;
+        {
+            auto store = project.Open();
+            REQUIRE(store.Create("Far older", Now - FarOlder).HasValue());
+            REQUIRE(store.Create("Recently older", Now - RecentlyOlder).HasValue());
+        }
+        const auto initial = project.Image();
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2, .ioWorkerCount = 1}};
+        const auto open = [&](const AgentHistoryArchivePolicy archive, const bool archiveOldest) {
+            AgentHistorySession session{jobs, project.files, HistoryFilter};
+            session.SelectProject(AgentHistoryProject{project.root, "history-project"}, archive);
+            PollUntil(session, [&] {
+                return session.View().phase == Phase::Settled;
+            });
+            const auto conversations = session.View().conversations;
+            REQUIRE(conversations.size() == 2);
+            CHECK(conversations.front().title == "Far older");
+            CHECK(conversations.front().archived == archiveOldest);
+            CHECK_FALSE(conversations.back().archived);
+        };
+        open({.nowUnixSeconds = Now, .idleDays = 0}, false);
+        CHECK(project.Image() == initial);
+        open({.nowUnixSeconds = 1, .idleDays = 60}, false);
+        CHECK(project.Image() == initial);
+        open({.nowUnixSeconds = Now, .idleDays = 60}, true);
     }
 
     TEST_CASE("Editor history startup remains available when history cannot open", "[unit][agent][conversation_history]") {

@@ -17,6 +17,12 @@ namespace Horo::Agent {
         bool operator==(const AgentHistoryProject &) const = default;
     };
 
+    /** @brief Host-captured age policy and wall time for one project open. */
+    struct AgentHistoryArchivePolicy final {
+        std::uint64_t nowUnixSeconds{};
+        std::uint32_t idleDays{}; /**< Zero disables automatic archiving. */
+    };
+
     enum class AgentHistorySessionPhase : std::uint8_t {
         NoProject,
         Opening,
@@ -85,10 +91,11 @@ namespace Horo::Agent {
 
         /** @brief Select the committed project or clear history when the project closes.
          * @param project Exact committed project metadata or empty on close.
+         * @param archive Optional idle archive policy captured by the same editor owner.
          * @details Immediately invalidates the old display snapshot. Superseded opens can never publish.
          * This operation is called only after the actual project transaction has committed.
          */
-        void SelectProject(std::optional<AgentHistoryProject> project);
+        void SelectProject(std::optional<AgentHistoryProject> project, AgentHistoryArchivePolicy archive = {});
 
         /** @brief Advance background history lifecycle once on the editor lane without waiting. */
         void Poll();
@@ -135,10 +142,11 @@ namespace Horo::Agent {
          * @param project Current settled project incarnation.
          * @param conversation Exact conversation in that project.
          * @param archived True to archive, false to restore.
+         * @param nowUnixSeconds Host wall time to count as activity on restore, or zero to keep the last activity.
          * @return Exact accepted operation ID or typed denial.
          */
         [[nodiscard]] Result<AgentHistoryOperationId> SetArchived(AgentHistoryProjectRevision project, AgentConversationId conversation,
-                                                                  bool archived);
+                                                                  bool archived, std::uint64_t nowUnixSeconds = 0);
 
         /** @brief Queue deletion after the editor has received explicit user confirmation.
          * @param project Current settled project incarnation.

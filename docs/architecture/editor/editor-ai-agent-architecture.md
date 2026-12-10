@@ -1687,8 +1687,11 @@ reads the sanitized JSON projection. The user can copy that exact preview from
 the panel.
 
 Search in the chat panel matches saved conversation titles and approved display
-text. A message match opens its page in the current project. Old conversations
-are auto-archived after 30 days (configurable).
+text. A message match opens its page in the current project. On project open the
+history worker archives conversations idle for more than 30 days by default.
+The user's archive age in Settings takes effect after restarting the editor.
+Zero disables automatic archiving. Restoring a conversation starts a new idle
+period and retains its saved messages.
 
 ### Context Injection
 

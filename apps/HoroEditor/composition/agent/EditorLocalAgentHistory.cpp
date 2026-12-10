@@ -74,8 +74,8 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc EditorLocalAgentHistory::EditorLocalAgentHistory */
-    EditorLocalAgentHistory::EditorLocalAgentHistory(const JobSystem &jobs, DurableFileSystem &files)
-        : LocalizedGui("workspace.local_agent"), history_(jobs, files, RedactHistoryDisplayText) {}
+    EditorLocalAgentHistory::EditorLocalAgentHistory(const JobSystem &jobs, DurableFileSystem &files, const std::uint32_t archiveIdleDays)
+        : LocalizedGui("workspace.local_agent"), history_(jobs, files, RedactHistoryDisplayText), archiveIdleDays_(archiveIdleDays) {}
 
     /** @copydoc EditorLocalAgentHistory::Attach */
     void EditorLocalAgentHistory::Attach(AgentHistoryProject project) {
@@ -105,7 +105,7 @@ namespace Horo::Editor {
     /** @copydoc EditorLocalAgentHistory::Poll */
     bool EditorLocalAgentHistory::Poll() {
         if (attached_) {
-            history_.SelectProject(std::move(attached_));
+            history_.SelectProject(std::move(attached_), {.nowUnixSeconds = WallSeconds(), .idleDays = archiveIdleDays_});
             attached_.reset();
         }
         history_.Poll();
@@ -525,7 +525,8 @@ namespace Horo::Editor {
         if (Button(locale, "history_rename", enabled && !title_.empty() && title_ != conversation.title))
             static_cast<void>(Queue(history_.Rename(view.project, conversation.id, title_), Action::Change));
         if (Button(locale, conversation.archived ? "history_restore" : "history_archive", enabled && !pending_))
-            static_cast<void>(Queue(history_.SetArchived(view.project, conversation.id, !conversation.archived), Action::Change));
+            static_cast<void>(
+                Queue(history_.SetArchived(view.project, conversation.id, !conversation.archived, WallSeconds()), Action::Change));
         if (Button(locale, "history_export", enabled && !pending_))
             static_cast<void>(Queue(history_.Export(view.project, conversation.id), Action::Export));
         if (Button(locale, "history_delete", enabled && !pending_)) {

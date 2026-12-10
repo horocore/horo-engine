@@ -338,11 +338,12 @@ namespace Horo::Editor {
             LocalAgentPanel(const JobSystem &jobs, DurableFileSystem &files, std::shared_ptr<BackgroundTurn> background,
                             std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles, IExternalProcessRunner *processes,
                             [[maybe_unused]] EditorImmersiveListening *listening, const EditorModelProviderOptions options,
-                            EditorLocalAgentXrPointingPort pointing, EditorImmersiveEditPlanningPort editPlanning)
+                            EditorLocalAgentXrPointingPort pointing, EditorImmersiveEditPlanningPort editPlanning,
+                            const std::uint32_t historyArchiveIdleDays)
                 : EditorLocalAgentPanel("workspace.local_agent"),
                   cloudProfiles_(options.policy == EditorModelProviderPolicy::AllowCloud ? std::move(cloudProfiles) : nullptr),
                   background_(std::move(background)), providerPolicy_(options.policy), providerBudget_(options.limits),
-                  history_(jobs, files), files_(files), processes_(processes), pointing_(std::move(pointing)),
+                  history_(jobs, files, historyArchiveIdleDays), files_(files), processes_(processes), pointing_(std::move(pointing)),
                   editPlanning_(std::move(editPlanning)) {
 #if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
                 listening_ = listening;
@@ -3482,10 +3483,11 @@ namespace Horo::Editor {
                                                         std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles,
                                                         IExternalProcessRunner *processes, EditorImmersiveListening *listening,
                                                         const EditorModelProviderOptions options, EditorLocalAgentXrPointingPort pointing,
-                                                        EditorImmersiveEditPlanningPort editPlanning) {
+                                                        EditorImmersiveEditPlanningPort editPlanning,
+                                                        const std::uint32_t historyArchiveIdleDays) {
         auto background = std::make_shared<BackgroundTurn>();
         auto panel = std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options,
-                                                       std::move(pointing), std::move(editPlanning));
+                                                       std::move(pointing), std::move(editPlanning), historyArchiveIdleDays);
         return {panel, [background = std::move(background), owner = std::weak_ptr{panel}] {
             if (const auto current = owner.lock()) {
                 current->Poll();
