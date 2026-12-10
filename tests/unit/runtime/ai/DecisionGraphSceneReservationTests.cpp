@@ -1,4 +1,5 @@
 #include "AiSceneTestSupport.h"
+#include "AITaskSchedulerTestSupport.h"
 #include "AllocationProbe.h"
 #include "DecisionGraphCompilerTestSupport.h"
 #include "Horo/AI/AIReplayEvidence.h"
@@ -1603,6 +1604,11 @@ namespace Horo::AI {
         TEST_CASE("Cooked Scene query tasks wake on both publication boundaries and inherit agent retirement",
                   "[unit][ai][scene][decision_reservation][scheduler][eqs]") {
             const bool eventOnly = GENERATE(false, true);
+            bool replaceBeforeOutput = false;
+            SECTION("current result reaches BlackboardSync") {}
+            SECTION("a structural replacement cancels an already-ready output") {
+                replaceBeforeOutput = true;
+            }
             Fixture fixture;
             auto preparedDecision = PreparePointDecision(fixture);
             const auto &plan = preparedDecision.decision;
@@ -1638,6 +1644,7 @@ namespace Horo::AI {
             AiSceneCookedDecisionExecution execution{jobs, {}, {}, owner};
             if (eventOnly) {
                 execution.scheduler.mode = AiSchedulingMode::BestEffort;
+                execution.scheduler.evaluationsPerTick = 1;
                 execution.agent.intervalTicks = 0;
                 execution.timing = AiCookedDecisionTiming::BestEffortReactive;
             }
@@ -1658,6 +1665,55 @@ namespace Horo::AI {
             std::size_t resultPublications{};
             std::size_t resumedSlices{};
             for (std::uint64_t tick = 1; tick < 16 && !published; ++tick) {
+                if (replaceBeforeOutput && resultPublications == 1) {
+                    Runtime::SceneCommandBuffer commands;
+                    REQUIRE(commands.Create({}).IsValid());
+                    REQUIRE(live.Value()->Commit(std::move(commands)).HasValue());
+                    const auto current = live.Value()->View();
+                    REQUIRE(current.SameIncarnation(view));
+                    REQUIRE_FALSE(view.IsCurrent());
+                    REQUIRE(current.Get(scene.owner).HasValue());
+
+                    std::optional<DecisionQueryPublication> observed;
+                    TestSupport::ExpectError(runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, current, tick, &observed),
+                                             AIErrors::EnvironmentQueryContextStale);
+                    CHECK_FALSE(observed);
+                    CHECK(owner->task->ActiveAgent() == agent);
+
+                    if (eventOnly) {
+                        const AgentHandle urgent{agent.incarnation, {1, 1}};
+                        auto blocker = std::make_shared<SchedulerTestSupport::Probe>();
+                        REQUIRE(scheduler.Value()
+                                    ->Register(urgent, MakeIdentity<AgentId>(99), {.priority = AiTaskPriority::Urgent}, plan, blocker)
+                                    .HasValue());
+                        const auto saturated = scheduler.Value()->EvaluateAtDecision(tick);
+                        REQUIRE(saturated.HasValue());
+                        CHECK(saturated.Value().deferred == 1);
+                        CHECK(blocker->evaluations == 1);
+                        REQUIRE(scheduler.Value()->CommitAtIntentDispatch(tick).HasValue());
+                        REQUIRE(scheduler.Value()->Unregister(urgent).HasValue());
+                        ++tick;
+                        CHECK_FALSE(runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, current, tick, &observed).Value());
+                    }
+                    const auto cancelled = scheduler.Value()->EvaluateAtDecision(tick);
+                    REQUIRE(cancelled.HasValue());
+                    CHECK(cancelled.Value().evaluated == 1);
+                    CHECK(cancelled.Value().failed == 0);
+                    REQUIRE(scheduler.Value()->CommitAtIntentDispatch(tick).HasValue());
+                    CHECK_FALSE(owner->task->ActiveAgent().IsValid());
+                    const auto snapshot = runtime.CaptureDecisionSnapshotAtSafePoint(agent);
+                    REQUIRE(snapshot.HasValue());
+                    CHECK_FALSE(snapshot.Value().Read(key).Value());
+                    CHECK_FALSE(observed);
+                    CHECK(owner->admissions == 1);
+                    if (eventOnly) {
+                        const auto idle = scheduler.Value()->EvaluateAtDecision(tick + 1);
+                        REQUIRE(idle.HasValue());
+                        CHECK(idle.Value().evaluated == 0);
+                        REQUIRE(scheduler.Value()->CommitAtIntentDispatch(tick + 1).HasValue());
+                    }
+                    return;
+                }
                 if (tick != 1) {
                     std::optional<DecisionQueryPublication> rejectedPublication;
                     const auto rejected = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, foreignView, tick, &rejectedPublication);

@@ -118,6 +118,14 @@ namespace Horo::AI {
     private:
         friend class AiSceneRuntime;
 
+        /** @brief Tracks the single owner-side delivery attempt and its terminal outcome. */
+        enum class OutputState : std::uint8_t {
+            Idle,
+            Ready,
+            Committed,
+            Stale
+        };
+
         /** @brief Retains only typed admission evidence and the explicit host port. */
         DecisionQueryTask(DecisionQueryTaskDescriptor descriptor, BlackboardSchemaId schema, std::uint32_t schemaVersion,
                           BlackboardValueKind kind, IDecisionQueryTaskHost &host) noexcept;
@@ -142,6 +150,8 @@ namespace Horo::AI {
 
         /** @brief Transfers a rejected write into the next decision evaluation without failing BlackboardSync. */
         [[nodiscard]] Result<bool> RejectOutput(Error error);
+        /** @brief Reports stale output and wakes the exact live task so it can observe cancellation. */
+        [[nodiscard]] Result<bool> RejectStaleOutput();
         /** @brief Retries a transition wake while the exact continuation is contended. */
         void FlushWake() noexcept;
         void Discard() noexcept;
@@ -157,8 +167,7 @@ namespace Horo::AI {
         std::optional<Error> outputFailure_;
         std::uint64_t deadline_{};
         std::uint64_t resolvedTick_{};
-        bool ready_{};
-        bool outputCommitted_{};
+        OutputState outputState_{OutputState::Idle};
         bool wakePending_{};
         bool providerCall_{};
         bool discardRequested_{};
