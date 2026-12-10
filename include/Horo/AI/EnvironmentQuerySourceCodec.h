@@ -43,6 +43,14 @@ namespace Horo::AI {
         [[nodiscard]] static Result<std::vector<std::uint8_t>> Encode(const EnvironmentQueryAsset &asset,
                                                                       const QuerySchemaRegistry &registry);
 
+        /** @brief Reads the query identity from a structurally valid, canonical cooked recipe.
+         * @param bytes Complete versioned cooked payload within @ref MaximumBytes.
+         * @return Stable query identity or a typed format, version or limit error.
+         * @details This checks the envelope and recipe without resolving descriptors or verifying the
+         * provider admission fingerprint. Use Decode before using the payload as an executable plan.
+         */
+        [[nodiscard]] static Result<QueryId> ReadIdentity(std::span<const std::uint8_t> bytes);
+
         /** @brief Reconstructs an executable plan and verifies the admitted descriptor fingerprint.
          * @param bytes Stored payload. @param registry Exact host descriptor snapshot for admission.
          * @return Admitted plan or a typed corrupt, unsupported, or incompatible error.

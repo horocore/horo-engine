@@ -3746,7 +3746,11 @@ captured compiler environment. The shared
 initial and structural Scene owners retain the executable closure with its root
 bindings and recheck provider currentness at publication. A missing selected
 artifact rejects startup. An invalid authenticated payload preserves the codec
-error. An additional deterministic execution policy turns bounded
+error. A selected Decision closure binds only the cooked queries it references.
+When the closure needs a query, the host checks the verified generation's query
+recipes for structural validity and unique semantic identities before binding
+the selected providers. A valid unreferenced recipe requires no live provider.
+An additional deterministic execution policy turns bounded
 decision closures with an authored execution task into Scene-owned scheduled
 decisions. Initial activation and prefab creation reserve the exact agent's
 blackboard, task slots, evaluator and slice allowance within the aggregate

@@ -34,27 +34,27 @@ namespace Horo::Application::Internal {
         using Selections = std::map<AI::ControllerTypeId, ControllerSelection>;
         using Descriptors = std::map<AI::ControllerTypeId, AI::AiControllerDescriptor>;
 
-        /** @brief Resolves query plans from the same verified generation as the selected Decision artifacts. */
-        Result<CookedSceneQueryPlanCatalog> LoadQueryPlans(const CookedDecisionSceneAdmissionInput &input,
-                                                           const CancellationToken &cancellation) {
-            using Loaded = Result<CookedSceneQueryPlanCatalog>;
-            if (!input.querySchema)
-                return Loaded::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
-            CookedSceneQueryPlanCatalog queries;
-            for (const auto &artifact : input.committed.Artifacts()) {
+        using QueryInventory = std::map<AI::QueryId, const Assets::AssetCookArtifact *>;
+
+        /** @brief Retains the verified identity inventory separately from the executable closure. */
+        struct QueryAdmission final {
+            std::optional<QueryInventory> inventory;
+            CookedSceneQueryPlanCatalog plans;
+        };
+
+        /** @brief Validates recipe identities without binding providers for unselected artifacts. */
+        Result<QueryInventory> ReadQueryInventory(const CommittedSceneAssets &committed, const CancellationToken &cancellation) {
+            using Loaded = Result<QueryInventory>;
+            QueryInventory queries;
+            for (const auto &artifact : committed.Artifacts()) {
                 if (cancellation.IsCancellationRequested())
                     return Loaded::Failure(JobCancelled().ErrorValue());
                 if (artifact.type.Value() != AI::EnvironmentQuerySourceAssetType)
                     continue;
-                auto plan = AI::EnvironmentQueryCookedCodec::Decode(artifact.payload, *input.querySchema);
-                if (plan.HasError())
-                    return Loaded::Failure(plan.ErrorValue());
-                const auto id = plan.Value().Id();
-                const auto digest = ComputeSha256(std::as_bytes(std::span{artifact.payload}));
-                if (!queries
-                         .emplace(id,
-                                  CookedSceneQueryPlan{std::make_shared<const AI::EnvironmentQueryPlan>(std::move(plan).Value()), digest})
-                         .second)
+                const auto id = AI::EnvironmentQueryCookedCodec::ReadIdentity(artifact.payload);
+                if (id.HasError())
+                    return Loaded::Failure(id.ErrorValue());
+                if (!queries.emplace(id.Value(), &artifact).second)
                     return Loaded::Failure(MakeError(AI::AIErrors::EnvironmentQueryIdentityConflict));
             }
             return Loaded::Success(std::move(queries));
@@ -62,17 +62,30 @@ namespace Horo::Application::Internal {
 
         /** @brief Validates exact query output identity before publishing a controller, loading queries only when referenced. */
         Result<void> ValidateQueryOutput(const AI::BehaviorTreeQueryOutput &output, const CookedDecisionSceneAdmissionInput &input,
-                                         const CancellationToken &cancellation, std::optional<CookedSceneQueryPlanCatalog> &queries,
+                                         const CancellationToken &cancellation, QueryAdmission &queries,
                                          std::span<const AI::DecisionPlanBlackboardBinding> bindings) {
-            if (!queries) {
-                auto loaded = LoadQueryPlans(input, cancellation);
+            if (!input.querySchema)
+                return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
+            if (!queries.inventory) {
+                auto loaded = ReadQueryInventory(input.committed, cancellation);
                 if (loaded.HasError())
                     return Result<void>::Failure(loaded.ErrorValue());
-                queries.emplace(std::move(loaded).Value());
+                queries.inventory.emplace(std::move(loaded).Value());
             }
-            const auto query = queries->find(output.query);
-            if (query == queries->end())
-                return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
+            auto query = queries.plans.find(output.query);
+            if (query == queries.plans.end()) {
+                if (cancellation.IsCancellationRequested())
+                    return JobCancelled();
+                const auto source = queries.inventory->find(output.query);
+                if (source == queries.inventory->end())
+                    return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
+                const auto &artifact = *source->second;
+                auto plan = AI::EnvironmentQueryCookedCodec::Decode(artifact.payload, *input.querySchema);
+                if (plan.HasError())
+                    return Result<void>::Failure(plan.ErrorValue());
+                auto admitted = std::make_shared<const AI::EnvironmentQueryPlan>(std::move(plan).Value());
+                query = queries.plans.emplace(output.query, CookedSceneQueryPlan{std::move(admitted), artifact.payloadDigest}).first;
+            }
             const auto &result = query->second.plan->ResultSchema();
             const auto kind = input.querySchema->Find(result.itemType)->kind;
             if (result.id != output.result || result.version != output.resultVersion || result.itemType != output.item)
@@ -89,7 +102,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Checks query dependencies throughout the selected compiled graph closure. */
         Result<void> ValidatePlanQueries(const AI::CookedDecisionPlan &plan, const CookedDecisionSceneAdmissionInput &input,
-                                         const CancellationToken &cancellation, std::optional<CookedSceneQueryPlanCatalog> &queries) {
+                                         const CancellationToken &cancellation, QueryAdmission &queries) {
             for (const auto &graph : plan.Graphs()) {
                 for (const auto &node : graph.providerProperties) {
                     for (const auto &property : node.properties) {
@@ -389,7 +402,7 @@ namespace Horo::Application::Internal {
             if (environment.HasError())
                 return Result<Catalog>::Failure(environment.ErrorValue());
             std::map<Assets::AssetId, Plan> plans;
-            std::optional<CookedSceneQueryPlanCatalog> queries;
+            QueryAdmission queries;
             CookedSceneLocalPolicyCatalog models;
             auto remaining = input.limits.compilation.maximumCoreBytes;
             for (const auto &[identity, binding] : selections) {
@@ -435,7 +448,7 @@ namespace Horo::Application::Internal {
             for (auto &[identity, descriptor] : descriptors)
                 admitted.push_back(std::move(descriptor));
             if (queryPlans)
-                *queryPlans = queries ? std::move(*queries) : CookedSceneQueryPlanCatalog{};
+                *queryPlans = std::move(queries.plans);
             if (localPolicies)
                 *localPolicies = std::move(models);
             return Result<Catalog>::Success(std::move(admitted));

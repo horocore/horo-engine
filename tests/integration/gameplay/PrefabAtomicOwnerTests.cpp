@@ -1497,6 +1497,14 @@ namespace Horo::Application::PrefabAtomicTest {
             std::optional<AI::PerceptionSenseContract> nativeSense;
             bool prefabOnly = false;
             bool prefabQuery = false;
+            enum class QueryCompanion {
+                None,
+                Unused,
+                Selected,
+                DuplicateIdentity,
+                InvalidRecipe
+            };
+            auto queryCompanion = QueryCompanion::None;
             bool perceptionQuery = false;
             bool physicsQuery = false;
             bool limitedQueryWork = false;
@@ -1606,6 +1614,21 @@ namespace Horo::Application::PrefabAtomicTest {
                 SECTION("default query budget publishes replacement results") {}
                 SECTION("one work unit per tick defers replacement results") {
                     limitedQueryWork = true;
+                }
+                SECTION("an unreferenced contributed query needs no live provider") {
+                    queryCompanion = QueryCompanion::Unused;
+                }
+                SECTION("a selected contributed query still requires its live descriptor") {
+                    queryCompanion = QueryCompanion::Selected;
+                    expected = &AI::AIErrors::EnvironmentQueryDescriptorUnavailable;
+                }
+                SECTION("distinct committed assets cannot duplicate a semantic QueryId") {
+                    queryCompanion = QueryCompanion::DuplicateIdentity;
+                    expected = &AI::AIErrors::EnvironmentQueryIdentityConflict;
+                }
+                SECTION("an invalid cooked query recipe cannot enter the identity inventory") {
+                    queryCompanion = QueryCompanion::InvalidRecipe;
+                    expected = &AI::AIErrors::EnvironmentQuerySchemaInvalid;
                 }
             }
             SECTION("native prefab-only scheduler refusal rolls back the entire spawn without dispatch") {
@@ -1749,6 +1772,7 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto queryKey = Decisions::MakeIdentity<AI::BlackboardKeyId>(QueryKeyValue);
             std::shared_ptr<const AI::QuerySchemaRegistry> queryRegistry;
             std::vector<std::uint8_t> queryBytes;
+            std::vector<std::uint8_t> companionBytes;
             if (replayReferenceGeneration) {
                 const std::array keys{
                     AI::BlackboardKeyDescriptor{.key = Decisions::MakeIdentity<AI::BlackboardKeyId>(1),
@@ -1784,6 +1808,49 @@ namespace Horo::Application::PrefabAtomicTest {
                 auto encoded = AI::EnvironmentQueryCookedCodec::Encode(query.Value(), registry.Value());
                 REQUIRE(encoded.HasValue());
                 queryBytes = std::move(encoded).Value();
+                auto selectedQuery = query.Value().Id();
+                if (queryCompanion == QueryCompanion::DuplicateIdentity)
+                    companionBytes = queryBytes;
+                if (queryCompanion == QueryCompanion::InvalidRecipe) {
+                    companionBytes = queryBytes;
+                    companionBytes.pop_back();
+                }
+                if (queryCompanion == QueryCompanion::Selected || queryCompanion == QueryCompanion::Unused) {
+                    const auto &result = query.Value().ResultSchema();
+                    const auto property = Decisions::MakeIdentity<AI::QueryPropertyId>(601);
+                    const AI::QueryTestDescriptor descriptor{.id = Decisions::MakeIdentity<AI::QueryTestId>(602),
+                                                             .origin = {AI::QueryDescriptorSourceKind::Native,
+                                                                        Decisions::MakeIdentity<AI::QueryProviderId>(603), 2},
+                                                             .inputItemType = result.itemType,
+                                                             .inputItemVersion = result.itemVersion,
+                                                             .properties = {{property, AI::QueryPropertyKind::Unsigned64, true}}};
+                    const auto extended = AI::CaptureBuiltinQuerySchema({}, std::span{&descriptor, 1});
+                    REQUIRE(extended.HasValue());
+                    AI::QueryAssetSource source{.id = Decisions::MakeIdentity<AI::QueryId>(604),
+                                                .displayName = "Optional contributed position test",
+                                                .result = result,
+                                                .stages = {query.Value().Stages().begin(), query.Value().Stages().end()}};
+                    source.stages.push_back({.id = Decisions::MakeIdentity<AI::QueryStageId>(605),
+                                             .kind = AI::QueryStageKind::Test,
+                                             .executionOrder = 1,
+                                             .test = descriptor.id,
+                                             .descriptorVersion = {2, 2},
+                                             .properties = {{property, std::uint64_t{470}}}});
+                    const auto authored = AI::EnvironmentQueryAsset::Capture(source);
+                    REQUIRE(authored.HasValue());
+                    auto cooked = AI::EnvironmentQueryCookedCodec::Encode(authored.Value(), extended.Value());
+                    REQUIRE(cooked.HasValue());
+                    REQUIRE(AI::EnvironmentQueryCookedCodec::Decode(cooked.Value(), extended.Value()).HasValue());
+                    const auto identity = AI::EnvironmentQueryCookedCodec::ReadIdentity(cooked.Value());
+                    REQUIRE(identity.HasValue());
+                    CHECK(identity.Value() == source.id);
+                    const auto absent = AI::EnvironmentQueryCookedCodec::Decode(cooked.Value(), registry.Value());
+                    REQUIRE(absent.HasError());
+                    CHECK(absent.ErrorValue().code.Value() == AI::AIErrors::EnvironmentQueryDescriptorUnavailable.code.Value());
+                    companionBytes = std::move(cooked).Value();
+                    if (queryCompanion == QueryCompanion::Selected)
+                        selectedQuery = source.id;
+                }
                 queryRegistry = std::make_shared<const AI::QuerySchemaRegistry>(std::move(registry).Value());
 
                 const std::array keys{
@@ -1797,7 +1864,7 @@ namespace Horo::Application::PrefabAtomicTest {
                 task.requirements = {
                     {.key = queryKey, .kind = kind, .access = AI::BlackboardKeyAccess::ReadWrite, .source = Decisions::Location()}};
                 const auto &result = query.Value().ResultSchema();
-                const AI::BehaviorTreeQueryOutput output{query.Value().Id(), result.id, result.version, result.itemType, queryKey, 10};
+                const AI::BehaviorTreeQueryOutput output{selectedQuery, result.id, result.version, result.itemType, queryKey, 10};
                 task.properties.emplace_back(Decisions::MakeIdentity<AI::BehaviorTreePropertyId>(10), "output",
                                              AI::BehaviorTreePropertyKind::QueryOutput, output);
                 const auto executionTask = graphSource.executionTask;
@@ -1868,6 +1935,17 @@ namespace Horo::Application::PrefabAtomicTest {
                 manifest.push_back({queryAsset, queryType, queryAsset.ToString() + ".cooked", queryDigest});
                 records.push_back({queryAsset, queryType, ProjectPath::Parse("assets/position.horo_eqs").Value(),
                                    ProjectPath::Parse("assets/position.horo_eqs.horo").Value()});
+            }
+            if (!companionBytes.empty()) {
+                const auto queryAsset = Assets::AssetId::FromBytes({106});
+                const auto queryType = Output::Type(AI::EnvironmentQuerySourceAssetType);
+                const auto queryDigest = Put(raw, queryAsset, queryType, target, std::move(companionBytes));
+                auto queryEnvelope = raw.Load(queryAsset, {});
+                REQUIRE(queryEnvelope.HasValue());
+                artifacts.push_back(std::move(queryEnvelope).Value());
+                manifest.push_back({queryAsset, queryType, queryAsset.ToString() + ".cooked", queryDigest});
+                records.push_back({queryAsset, queryType, ProjectPath::Parse("assets/optional.horo_eqs").Value(),
+                                   ProjectPath::Parse("assets/optional.horo_eqs.horo").Value()});
             }
             auto controller = CookedController(ai, plan);
             controller.agent.controller->decisionAsset = declaredRoot;
@@ -2196,6 +2274,11 @@ namespace Horo::Application::PrefabAtomicTest {
             if (expected) {
                 REQUIRE(prepared.HasError());
                 CHECK(prepared.ErrorValue().code.Value() == expected->code.Value());
+                if (queryCompanion != QueryCompanion::None) {
+                    CHECK(prepared.ErrorValue().domain.Value() == expected->domain.Value());
+                    REQUIRE(nativeProbe);
+                    CHECK((nativeProbe->decision == std::array<std::uint32_t, 3>{}));
+                }
             } else {
                 REQUIRE(prepared.HasValue());
                 const auto physics = composed.Value().factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Physics)](
