@@ -717,7 +717,11 @@ namespace Horo::Application::Internal {
             return Output::Failure(admittedCanvas.ErrorValue());
         if (state.phase == XRFramePhase::Idle) {
             const auto started = render_->StartPrediction();
-            if (started.HasError() || !started.Value())
+            if (started.HasError()) {
+                RevokeFrameOwnerAdmission();
+                return started;
+            }
+            if (!started.Value())
                 return started;
         }
         if (const auto pacing = render_->CheckDeadline(); pacing.HasError() || !pacing.Value())
@@ -1167,6 +1171,18 @@ namespace Horo::Application::Internal {
         return render_->rendered ? Result<void>::Success() : AbortRenderFrame();
     }
 
+    /** @copydoc OpenXRPlayHost::RevokeFrameOwnerAdmission */
+    void OpenXRPlayHost::RevokeFrameOwnerAdmission() noexcept {
+        const auto loss = render_->compositor.RetainedOwnerLoss();
+        if (loss == NativeFrameOwnerLoss::None)
+            return;
+        if (loss == NativeFrameOwnerLoss::Instance) {
+            instanceLost_ = true;
+            composition_.session.RevokePackagedPreflight();
+        }
+        RevokeEventAdmission();
+    }
+
     /** @copydoc OpenXRPlayHost::ProgressRenderTail */
     Result<void> OpenXRPlayHost::ProgressRenderTail() {
         if (auto lane = Lane(); lane.HasError())
@@ -1237,8 +1253,10 @@ namespace Horo::Application::Internal {
         }
         const bool hasProjection = render_->rendered && render_->plan && render_->acquisition;
         const auto ended = hasProjection ? render_->EndRenderedProjection(state.frame) : render_->compositor.EndEmpty(state.frame);
-        if (ended.HasError())
+        if (ended.HasError()) {
+            RevokeFrameOwnerAdmission();
             return ended;
+        }
         const bool projected = hasProjection && render_->rendered;
         if (projected) {
             render_->resolution.AcceptProjection(state.frame);

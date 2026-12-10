@@ -5575,6 +5575,85 @@ namespace Horo::Tests::OpenXRApplication {
 #endif
     }
 
+    namespace {
+        enum class FrameFailurePoint : std::uint8_t {
+            Wait,
+            Begin,
+            End
+        };
+
+        /** @brief Drives the ordinary frame entry through the exact native failure under test. */
+        Result<void> FailNativeFrame(ApplicationFixture &fixture, const FrameFailurePoint point, const XrResult failure) {
+            auto &frames = fixture.script.frames;
+            if (point == FrameFailurePoint::Wait)
+                frames.waitResult = failure;
+            if (point == FrameFailurePoint::Begin)
+                frames.beginResult = failure;
+            const auto prepared = fixture.play->PrepareRenderFrame(1);
+            if (prepared.HasError())
+                return Result<void>::Failure(prepared.ErrorValue());
+            REQUIRE(point == FrameFailurePoint::End);
+            REQUIRE(prepared.Value());
+            auto frame = RequireValue(fixture.frontend->BeginFrame({1, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+            RequireValue(fixture.play->ProgressRenderTail());
+            CHECK(frames.ends == 0);
+            fixture.vulkan->native.commandState.state.Complete();
+            frames.endResult = failure;
+            return fixture.play->ProgressRenderTail();
+        }
+    }  // namespace
+
+    TEST_CASE("Native frame loss withdraws installed Play admission before the next event", "[xr][application][play][frame][recovery]") {
+        const auto point = GENERATE(FrameFailurePoint::Wait, FrameFailurePoint::Begin, FrameFailurePoint::End);
+        const auto failure = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE);
+        const bool loss = failure != XR_ERROR_RUNTIME_FAILURE;
+        CAPTURE(point, failure);
+        using enum XR::XRProjectFeaturePolicy;
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, PointerBindingDocument()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        auto sampler = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = sampler.get();
+        RequireValue(fixture.scheduler->AddParticipant(std::move(sampler)));
+        RequireValue(fixture.scheduler->Startup());
+        fixture.script.clock.sample = 1;
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        REQUIRE(fixture.play->ReadWorldUiPointer(player));
+        REQUIRE(fixture.play->ReadSetup().rendererReady);
+
+        const auto failed = FailNativeFrame(fixture, point, failure);
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        const auto inspection = fixture.play->ReadInspection();
+        using Editor::EditorXrInspectionStatus;
+        CHECK(inspection.status == (loss ? EditorXrInspectionStatus::Stale : EditorXrInspectionStatus::Current));
+        CHECK(fixture.play->ReadWorldUiPointer(player).has_value() == !loss);
+        if (loss) {
+            CHECK(inspection.trackingRevision == 0);
+            CHECK_FALSE(inspection.focused);
+        }
+        CHECK(fixture.play->ReadSetup().rendererReady == (failure != XR_ERROR_INSTANCE_LOST));
+        CHECK(fixture.script.frames.ends == (point == FrameFailurePoint::End ? 1 : 0));
+        CHECK(fixture.script.swapchain.releases == (point == FrameFailurePoint::End ? 1 : 0));
+        CHECK(fixture.script.events.exits == 0);
+
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(fixture.script.frames.ends == (point == FrameFailurePoint::End ? 1 : 0));
+        if (loss) {
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+        }
+        CHECK(fixture.script.native.liveSessions == 0);
+    }
+
     TEST_CASE("Real installed Play recovers a terminal native begin fault through repeated bounded Close",
               "[xr][application][play][frame][recovery]") {
         ApplicationFixture fixture{true};

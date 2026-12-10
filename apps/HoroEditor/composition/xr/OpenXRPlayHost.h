@@ -908,11 +908,14 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<void> FinishFrameResources(const XR::XRSessionId &candidate, const XR::XRCapabilitySnapshot &capabilities);
         /** @brief Observes only actual completed native/renderer cleanup of the exact retained candidate. */
         [[nodiscard]] Result<bool> RetirementComplete(const XR::XRSessionId &session) const override;
-        /** @brief Revokes both canonical frame admission and Input after unusable native event evidence.
+        /** @brief Revokes both canonical frame admission and Input after unusable native session evidence.
          * @pre Serialized owner operation; no native destruction or completion is inferred.
          * @post Native/frame/image debt remains owned for the explicit retirement path.
          */
         void RevokeEventAdmission() noexcept;
+        /** @brief Retires the current frame owner on definitive native session or instance loss.
+         * @pre The caller is inside an owner-lane operation with an attached frame owner. */
+        void RevokeFrameOwnerAdmission() noexcept;
         /** @brief Retires the selected session only for a confirmed input profile transition.
          * @param error Exact failure from native sampling or explicit profile observation.
          * @return Whether the existing Play retirement path accepted the profile change.

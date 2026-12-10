@@ -1280,6 +1280,26 @@ namespace Horo::Tests::OpenXR {
             f.Empty(frame);
         }
 
+        TEST_CASE("Known native XR wait loss closes admission without creating frame debt", "[unit][xr][compositor][lifecycle]") {
+            const auto loss = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+            CompositorFixture f;
+            f.Bind();
+            f.script.waitResult = loss;
+            const auto failed = f.compositor.Wait();
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().message.find(std::to_string(loss)) != std::string::npos);
+            CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
+            CHECK(f.compositor.RetainedFault() != nullptr);
+            f.script.waitResult = XR_SUCCESS;
+            const auto repeated = f.compositor.Wait();
+            CHECK(repeated.HasError());
+            CHECK(f.script.waits == 1);
+            if (repeated.HasValue() && repeated.Value().frame.IsValid()) {
+                REQUIRE(f.compositor.Begin(repeated.Value().frame).HasValue());
+                f.Empty(repeated.Value().frame);
+            }
+        }
+
         TEST_CASE("Native XR unusable Horo prediction preserves exact native cleanup time", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();

@@ -23,6 +23,13 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] virtual Result<XrSpace> Borrow(const XRCoordinateSpace &space) const = 0;
     };
 
+    /** @brief Definitive owner loss returned by the native frame dispatch. */
+    enum class NativeFrameOwnerLoss : std::uint8_t {
+        None,
+        Session,
+        Instance
+    };
+
     /** @brief Explicit linear compositor color interpretation; texture transfer encoding remains in the target format. */
     enum class NativeCompositorColorSpace : std::uint8_t {
         RuntimeDefault,
@@ -205,6 +212,9 @@ namespace Horo::XR::OpenXRInternal {
          * @pre Serialized host control; the caller retains this compositor through the synchronous observation.
          */
         [[nodiscard]] const Error *RetainedFault() const noexcept;
+        /** @brief Reports known terminal ownership loss from the retained native frame call.
+         * @return Exact lost owner on the creating lane, or None without a definitive loss status. */
+        [[nodiscard]] NativeFrameOwnerLoss RetainedOwnerLoss() const noexcept;
         /** @brief Closes new waits while retaining native frame and image release obligations.
          * @return Success or a typed wrong-thread failure without mutation. */
         [[nodiscard]] Result<void> BeginShutdown();
@@ -277,6 +287,7 @@ namespace Horo::XR::OpenXRInternal {
         PFN_xrEndFrame end_{};
         bool begun_{};
         bool closing_{};
+        NativeFrameOwnerLoss ownerLoss_{NativeFrameOwnerLoss::None};
         std::optional<Error> fault_;
         std::optional<std::chrono::steady_clock::time_point> previousProjectionEnd_;
     };

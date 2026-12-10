@@ -16,6 +16,13 @@ namespace Horo::XR::OpenXRInternal {
                              std::format("OpenXR {} failed; native result={}", operation, static_cast<std::int32_t>(result)));
         }
 
+        /** @brief Identifies a definitive owner loss independently of pending-loss successes and ordinary errors. */
+        [[nodiscard]] NativeFrameOwnerLoss ClassifyOwnerLoss(const XrResult result) noexcept {
+            if (result == XR_ERROR_INSTANCE_LOST)
+                return NativeFrameOwnerLoss::Instance;
+            return result == XR_ERROR_SESSION_LOST ? NativeFrameOwnerLoss::Session : NativeFrameOwnerLoss::None;
+        }
+
         /** @brief Resolves an official prototype without publishing a partially resolved adapter. */
         template <typename T, typename ResolveFunction>
         [[nodiscard]] Result<T> Resolve(const ResolveFunction &getProc, XrInstance instance, const char *name) {
@@ -171,7 +178,11 @@ namespace Horo::XR::OpenXRInternal {
             RecordProjectionInterval(false);
             if (XR_FAILED(result)) {
                 static_cast<void>(frames_->CancelWait());
-                return Outcome::Failure(NativeError("wait frame", result));
+                auto error = NativeError("wait frame", result);
+                ownerLoss_ = ClassifyOwnerLoss(result);
+                if (ownerLoss_ != NativeFrameOwnerLoss::None)
+                    fault_ = error;
+                return Outcome::Failure(std::move(error));
             }
             // An undocumented non-error result leaves native ownership unknown until quiescence.
             nativeFrame_ = reservation.frame;
@@ -228,6 +239,7 @@ namespace Horo::XR::OpenXRInternal {
             RecordProjectionInterval(false);
         if (result != XR_SUCCESS && result != XR_FRAME_DISCARDED) {
             RecordOutcome(NativeFrameMetricOutcome::BeginFailed);
+            ownerLoss_ = ClassifyOwnerLoss(result);
             fault_ = NativeError("begin frame", result);
             return Result<void>::Failure(*fault_);
         }
@@ -717,6 +729,7 @@ namespace Horo::XR::OpenXRInternal {
         const bool lossPending = result == XR_SESSION_LOSS_PENDING;
         if (result != XR_SUCCESS && !lossPending) {
             RecordOutcome(NativeFrameMetricOutcome::EndFailed);
+            ownerLoss_ = ClassifyOwnerLoss(result);
             fault_ = passthrough && (result == XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB || result == XR_ERROR_PERMISSION_INSUFFICIENT)
                          ? MakeError(XRErrors::PermissionDenied, "end frame")
                          : NativeError("end frame", result);
@@ -754,6 +767,11 @@ namespace Horo::XR::OpenXRInternal {
         return thread_ == std::this_thread::get_id() && fault_ ? &*fault_ : nullptr;
     }
 
+    /** @copydoc OpenXRFrameCompositor::RetainedOwnerLoss */
+    NativeFrameOwnerLoss OpenXRFrameCompositor::RetainedOwnerLoss() const noexcept {
+        return thread_ == std::this_thread::get_id() ? ownerLoss_ : NativeFrameOwnerLoss::None;
+    }
+
     /** @copydoc OpenXRFrameCompositor::BeginShutdown */
     Result<void> OpenXRFrameCompositor::BeginShutdown() {
         if (thread_ != std::this_thread::get_id())
@@ -777,6 +795,7 @@ namespace Horo::XR::OpenXRInternal {
         end_ = nullptr;
         begun_ = false;
         fault_.reset();
+        ownerLoss_ = NativeFrameOwnerLoss::None;
         period_ = 0;
         nativeDisplayTime_ = 0;
         return Result<void>::Success();
