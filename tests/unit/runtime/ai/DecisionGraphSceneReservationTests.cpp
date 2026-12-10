@@ -6,6 +6,8 @@
 #include "Horo/AI/DecisionQueryTask.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "PerceptionSenseTestSupport.h"
 
@@ -1758,6 +1760,130 @@ namespace Horo::AI {
             CHECK_FALSE(owner->task->ActiveAgent().IsValid());
             runtime.BeginShutdown();
             CHECK(owner->observed->IsCancellationRequested());
+        }
+
+        /** @brief Rejects the detached resource transaction after its AI identity phase prepared. */
+        class RejectReplayResourceReplacement final : public Runtime::SceneStructuralParticipant {
+        public:
+            Runtime::SceneStructuralOwner Owner() const noexcept override {
+                return Runtime::SceneStructuralOwner::Gameplay;
+            }
+
+            Result<std::unique_ptr<Runtime::SceneStructuralCandidate>> Prepare(const Runtime::RuntimeSceneView &,
+                                                                               std::span<const Runtime::RuntimeEntityView>,
+                                                                               std::span<const Runtime::EntityRef>) override {
+                return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(MakeError(AIErrors::SceneActivationInvalid));
+            }
+        };
+
+        TEST_CASE("Cooked decision replay cannot adopt a resource transaction published after evaluation",
+                  "[unit][ai][scene][decision_reservation][replay]") {
+            enum class Boundary {
+                Observed,
+                Armed,
+                Inspection,
+                Rejected
+            };
+            const auto boundary = GENERATE(Boundary::Observed, Boundary::Armed, Boundary::Inspection, Boundary::Rejected);
+            Fixture fixture;
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto authored = SceneFixture(fixture, *plan);
+            authored.descriptor.cookedPlan = plan;
+            const std::array descriptors{authored.descriptor};
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = authored.agent.agent, .aiController = authored.agent.controller}});
+            builder.Add({.object = {2}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            Assets::AssetRegistry registry;
+            REQUIRE(registry.Publish(std::vector<Assets::AssetRecord>{}).status == Assets::AssetRegistryBuildStatus::Complete);
+            Assets::MemoryAssetProvider bytes;
+            Assets::AssetLoadService loads{jobs, bytes};
+            Runtime::RuntimeSceneService scenes{registry, loads, {}, authored.binding.scene};
+            REQUIRE(scenes.AddActivationParticipant(std::make_unique<AiSceneActivationParticipant>(runtime, descriptors)).HasValue());
+            REQUIRE(scenes.AddStructuralParticipant(runtime.MakeStructuralParticipant(descriptors)).HasValue());
+            if (boundary == Boundary::Rejected)
+                REQUIRE(scenes.AddStructuralParticipant(std::make_unique<RejectReplayResourceReplacement>()).HasValue());
+            REQUIRE(scenes.Startup({}).HasValue());
+            REQUIRE(scenes.QueuePreparation(definition.Value()).HasValue());
+            const CancellationToken cancellation;
+            const auto cutoff = [&](const std::uint64_t frame) {
+                REQUIRE(scenes
+                            .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
+                                     {.frameNumber = frame, .cancellation = cancellation})
+                            .HasValue());
+            };
+            cutoff(1);
+            const auto original = scenes.ActiveScene();
+            REQUIRE(original);
+            const auto unrelated = original->Find({2});
+            REQUIRE(unrelated);
+            const auto agent = runtime.CapabilityAtSafePoint().ResolveAgent(authored.agent.agent.agent).Value();
+            const auto scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+
+            constexpr std::uint64_t tick = 1;
+            constexpr std::size_t canonicalBudget = 4096;
+            if (boundary == Boundary::Inspection)
+                REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, tick).HasValue());
+            else
+                REQUIRE(runtime.ArmDecisionReplayAtSafePoint(agent, tick).HasValue());
+            const auto evaluate = [&](const std::uint64_t fixedTick) {
+                REQUIRE(scheduler->EvaluateAtDecision(fixedTick).Value().evaluated == 1);
+                REQUIRE(scheduler->CommitAtIntentDispatch(fixedTick).HasValue());
+            };
+            if (boundary != Boundary::Armed)
+                evaluate(tick);
+
+            const auto revision = original->StructuralRevision();
+            const Runtime::SceneStructuralAdmission admission{original->RuntimeId(), registry.Snapshot().Revision()};
+            Runtime::SceneCommandBuffer replacement;
+            replacement.Destroy(*unrelated);
+            REQUIRE(replacement.CreateGroup({{.info = {.authoredObject = Runtime::SceneObjectId{2}}}}, {}, admission).HasValue());
+            const auto tracked = scenes.QueueTrackedStructuralCommands(std::move(replacement));
+            REQUIRE(tracked.HasValue());
+            cutoff(2);
+            const auto current = scenes.ActiveScene();
+            REQUIRE(current);
+            REQUIRE(current->SameIncarnation(*original));
+            REQUIRE(tracked.Value()->Complete());
+            if (boundary == Boundary::Rejected) {
+                REQUIRE(tracked.Value()->Failure());
+                CHECK(tracked.Value()->Failure()->code.Value() == AIErrors::SceneActivationInvalid.code.Value());
+                CHECK(current->StructuralRevision() == revision);
+                CHECK(current->Find({2}) == unrelated);
+            } else {
+                REQUIRE(tracked.Value()->ResultValue());
+                CHECK(current->StructuralRevision() > revision);
+                REQUIRE(current->Find({2}));
+                CHECK(current->Find({2}) != unrelated);
+            }
+            CHECK(runtime.CapabilityAtSafePoint().ResolveAgent(authored.agent.agent.agent).Value() == agent);
+
+            if (boundary == Boundary::Armed)
+                evaluate(tick);
+            if (boundary == Boundary::Observed) {
+                TestSupport::ExpectError(runtime.CaptureDecisionReplayAtSafePoint(*current, tick, canonicalBudget),
+                                         AIErrors::CanonicalRestoreStale);
+                REQUIRE(runtime.TakeDecisionTraceAtSafePoint(*current, agent, tick).HasValue());
+                REQUIRE(runtime.ArmDecisionReplayAtSafePoint(agent, tick + 1).HasValue());
+                evaluate(tick + 1);
+                const auto next = runtime.CaptureDecisionReplayAtSafePoint(*current, tick + 1, canonicalBudget);
+                REQUIRE(next.HasValue());
+                CHECK(next.Value().sceneStructureRevision == current->StructuralRevision());
+            } else if (boundary == Boundary::Inspection) {
+                const auto trace = runtime.TakeDecisionTraceAtSafePoint(*current, agent, tick);
+                REQUIRE(trace.HasValue());
+                CHECK(trace.Value()->Header().tick == tick);
+            } else {
+                const auto replay = runtime.CaptureDecisionReplayAtSafePoint(*current, tick, canonicalBudget);
+                REQUIRE(replay.HasValue());
+                CHECK(replay.Value().sceneStructureRevision == current->StructuralRevision());
+            }
         }
 
         /** @brief Hashes explicitly selected fixture values without serializing host memory layout. */

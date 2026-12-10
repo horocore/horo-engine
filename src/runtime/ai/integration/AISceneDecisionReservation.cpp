@@ -410,6 +410,8 @@ namespace Horo::AI {
         if (found.HasError())
             return Capture::Failure(found.ErrorValue());
         auto &pending = *found.Value();
+        if (pending.resourcePublicationChanged)
+            return Capture::Failure(MakeError(AIErrors::CanonicalRestoreStale));
         if (!pending.replay || pending.trace->DroppedRecords() != 0)
             return Capture::Failure(MakeError(AIErrors::CanonicalStateInvalid));
         const auto &observed = *pending.observed;
