@@ -305,7 +305,8 @@ namespace Horo::Editor {
         if (cancellation.IsCancellationRequested())
             return Output::Failure(RejectReview(SceneTransactionFailure::Cancelled));
         const auto current = InspectSceneRevision();
-        if (m_agentSceneReviewSerial != initialReviewSerial || current.HasError() || current.Value() != revision || !CanReviewAgentSceneEdits())
+        if (m_agentSceneReviewSerial != initialReviewSerial || current.HasError() || current.Value() != revision ||
+            m_activePrefabDocument || !CanReviewAgentSceneEdits())
             return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
         // Reserve the last value for revoking the last admitted review.
         if (SceneState().agentReview || HasManualScenePreview(m_viewport.Current()) ||

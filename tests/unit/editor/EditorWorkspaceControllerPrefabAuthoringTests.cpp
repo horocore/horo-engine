@@ -550,6 +550,62 @@ namespace Horo::Editor {
         CHECK(disk() == originalDisk);
     }
 
+    TEST_CASE("An isolated Prefab viewport cannot stage a new authored Scene review", "[editor][prefab][native][scene-review]") {
+        Workspace workspace;
+        CancellationSource runtimeLifetime;
+        REQUIRE(workspace.runtime.Startup(runtimeLifetime.Token()).HasValue());
+        auto &owner = *workspace.controller;
+        const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = runtimeLifetime.Token()};
+        REQUIRE(workspace.runtime.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        owner.SynchronizeRuntimeScenePreview();
+        const auto &model = owner.ViewModel();
+        const auto fence = model.AssetDropFence();
+        const InspectionSceneRevision scene{fence.replacementEpoch, fence.revision.value};
+        const auto endpoint = owner.BindSceneInspection("prefab-viewport-review", 1).lock();
+        REQUIRE(endpoint);
+        const auto objectCount = model.objects.size();
+        const auto geometryCount = owner.ViewportScene().instances.size();
+        const auto canUndo = model.canUndo;
+        const std::array creations{AgentSceneObjectCreation{"Scene marker", std::string{"primitive.mesh.sphere"}, {}}};
+        const auto stage = [&] {
+            return endpoint->proposeEdits(scene, {}, {}, {}, {}, creations, [] {
+                return true;
+            });
+        };
+
+        workspace.OpenPrefab();
+        REQUIRE(model.prefabDocuments.size() == 1);
+        const auto prefab = model.prefabDocuments.front().identity.instance;
+        REQUIRE(model.ActiveDocument() == prefab);
+        REQUIRE(model.prefabDocuments.front().stageActive);
+        const auto read = endpoint->readScene({.expected = scene});
+        REQUIRE(read.HasValue());
+        CHECK(read.Value().scene == scene);
+        CHECK(stage().HasError());
+        CHECK_FALSE(model.SceneReview());
+        CHECK(owner.ViewportScene().instances.size() == geometryCount);
+        CHECK(model.documentRevision == fence.revision);
+        CHECK(model.objects.size() == objectCount);
+        CHECK(model.canUndo == canUndo);
+        CHECK_FALSE(model.isDirty);
+
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = prefab});
+        REQUIRE_FALSE(model.ActiveDocument());
+        const auto staged = stage();
+        REQUIRE(staged.HasValue());
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+        CHECK(model.SceneReview()->hasSpatialPreview);
+        CHECK(owner.ViewportScene().instances.size() == geometryCount + 1);
+        CHECK(owner.CancelAgentSceneReview(staged.Value()));
+        CHECK_FALSE(model.SceneReview());
+        CHECK(owner.ViewportScene().instances.size() == geometryCount);
+        CHECK(model.documentRevision == fence.revision);
+        CHECK(model.objects.size() == objectCount);
+        CHECK(model.canUndo == canUndo);
+        CHECK_FALSE(model.isDirty);
+    }
+
     TEST_CASE("The staged Scene creation review exposes its effective local pose and mesh", "[editor][native][gui][scene-review]") {
         bool turkish = false;
         SECTION("English") {}
