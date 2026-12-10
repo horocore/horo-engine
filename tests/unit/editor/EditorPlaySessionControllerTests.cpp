@@ -5,6 +5,7 @@
 #include "EditorProjectSceneHost.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/BuiltinQuerySchema.h"
+#include "Horo/AI/EnvironmentQueryAuthoring.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -2521,6 +2522,213 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     play.Stop();
     CHECK_FALSE(play.ResolveQueryInspectionSource(query.Value()));
     CHECK_FALSE(play.InspectQuery(inspection).snapshot);
+    lifecycle.Shutdown();
+}
+
+TEST_CASE("Shipped guard project sources cook and observe native Perception and Navigation in Editor Play",
+          "[editor][play][ai][product][eqs]") {
+    using namespace Horo::AI;
+    using namespace Horo::Application::Internal;
+    using Fixture = Horo::Application::CharacterSceneProductTest::NavigationProductFixture;
+    using Horo::AI::DecisionGraphTestSupport::MakeIdentity;
+
+    Fixture fixture;
+    const auto root = fixture.project.project.dir.path;
+    const auto sample = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/gameplay-ai/Assets";
+    const auto stageAsset = [&](const std::string_view filename) {
+        const auto relative = std::string{"assets/"} + std::string{filename};
+        std::ifstream source{sample / filename, std::ios::binary};
+        REQUIRE(source.is_open());
+        const std::string bytes{std::istreambuf_iterator<char>{source}, {}};
+        REQUIRE_FALSE(bytes.empty());
+        std::ifstream metadata{sample / (std::string{filename} + ".horo"), std::ios::binary};
+        REQUIRE(metadata.is_open());
+        const std::string sidecar{std::istreambuf_iterator<char>{metadata}, {}};
+        const auto record = Assets::DecodeAssetIdentitySidecar(relative, sidecar);
+        REQUIRE(record.HasValue());
+        fixture.project.WriteText(relative, bytes);
+        fixture.project.WriteText(relative + ".horo", sidecar);
+        return Fixture::AddedAsset{record.Value(), {bytes.begin(), bytes.end()}};
+    };
+    std::array assets{stageAsset("ChoosePatrolPoint.horo_bt"), stageAsset("GuardPatrol.horo_bb"), stageAsset("PatrolPoints.horo_eqs")};
+    DecisionGraphAssetId graph;
+    REQUIRE(DecisionPlanCodec::DecodeSource(assets[0].payload, graph).HasValue());
+    const auto board = BlackboardSchemaSourceCodec::Decode(assets[1].payload);
+    REQUIRE(board.HasValue());
+    const auto schema = board.Value().schema.Identity();
+    const auto outputKey = MakeIdentity<BlackboardKeyId>(2);
+    const auto querySource = EnvironmentQuerySourceCodec::Decode(assets[2].payload);
+    REQUIRE(querySource.HasValue());
+    auto querySchema = CaptureBuiltinQuerySchema();
+    REQUIRE(querySchema.HasValue());
+    auto settings = ReadBuiltinPointQuerySettings(querySource.Value(), querySchema.Value());
+    REQUIRE(settings.HasValue());
+    auto values = std::move(settings).Value();
+    REQUIRE(values.distanceTests.size() == 1);
+    values.distanceTests.front().test.radiusMillimeters = 2500;
+    const auto edited = EditBuiltinPointQuerySettings(querySource.Value(), querySchema.Value(), values);
+    REQUIRE(edited.HasValue());
+    const auto navigationStage = MakeIdentity<QueryStageId>(83020);
+    const auto query = AddBuiltinPointNavigationTest(edited.Value(), navigationStage, std::nullopt);
+    REQUIRE(query.HasValue());
+    REQUIRE(query.Value().Id() == querySource.Value().Id());
+    REQUIRE(query.Value().ResultSchema() == querySource.Value().ResultSchema());
+    const auto queryBytes = EnvironmentQuerySourceCodec::Encode(query.Value());
+    REQUIRE(queryBytes.HasValue());
+    assets[2].payload = queryBytes.Value();
+    fixture.project.WriteText(assets[2].record.sourcePath.String(),
+                              {reinterpret_cast<const char *>(assets[2].payload.data()), assets[2].payload.size()});
+
+    const Gameplay::GameModuleLoadExpectation expected{"game.example.guard", Gameplay::CurrentGameplayBuildFingerprint(),
+                                                       Horo::Tests::ReadDescriptorRevision(HORO_TEST_GUARD_MODULE_REVISION_PATH)};
+    auto image = Gameplay::GameModuleHost{}.Load(HORO_TEST_GUARD_MODULE_PATH, expected);
+    REQUIRE(image.HasValue());
+    REQUIRE_FALSE(image.Value().diagnostic);
+    const auto providers = image.Value().owner->AcquireDecisionNodes();
+    REQUIRE(providers.HasValue());
+    const auto senses = image.Value().owner->AcquirePerceptionSenses();
+    REQUIRE(senses.HasValue());
+    REQUIRE(senses.Value()->Contracts().size() == 1);
+    const auto &sense = senses.Value()->Contracts().front();
+    CookEditorPlayDecisionAssets(fixture, assets, providers.Value(),
+                                 std::make_shared<const QuerySchemaRegistry>(std::move(querySchema).Value()));
+    const auto cooked = Assets::DecodeCookedArtifact(assets[2].cookedEnvelope);
+    REQUIRE(cooked.HasValue());
+    const auto builder = Navigation::CreateRecastDetourNavigationMeshBuilder();
+    REQUIRE(builder.HasValue());
+    const auto controller = MakeIdentity<ControllerTypeId>(83100);
+    fixture.Publish(Fixture::Input::Valid, Fixture::Client::None, assets, [&](auto &scene) {
+        auto &guard = scene.objects.back();
+        guard.localTransform.translation = {2, 0, 2};
+        guard.components.aiAgent = AiAgentComponent{.agent = MakeIdentity<AgentId>(83101)};
+        guard.components.aiController = AiControllerComponent{.controller = controller,
+                                                              .decisionAsset = graph,
+                                                              .blackboardSchema = schema,
+                                                              .requiredCapabilities = AiCapabilitySet::Of(AiCapability::Perception)};
+        auto peer = guard;
+        peer.id = {6};
+        peer.name = "Nearby guard";
+        peer.localTransform.translation.z = 3;
+        peer.components.aiAgent->agent = MakeIdentity<AgentId>(83102);
+        scene.objects.push_back(std::move(peer));
+    }, std::nullopt, builder.Value().get());
+    fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"development":{"replayCapture":true}})");
+    constexpr auto perceptionPath = "guard-perception.json";
+    const auto work = (sense.workUnits + PerceptionSenseGeneration::ValidationWorkUnits + 1) * 3;
+    const auto senseId = std::to_string(sense.sense.identity.Value());
+    fixture.project.WriteText(perceptionPath, std::string{R"({"schema":2,"sceneAsset":")"} + fixture.project.sceneId.ToString() +
+                                                  R"(","sceneRevision":1,"worldOriginMillimeters":[0,0,0],"controllers":[{"controller":)" +
+                                                  std::to_string(controller.Value()) + R"(,"listeners":[83012],"sources":[)" + senseId +
+                                                  R"(],"layers":1,"mask":1}],"native":{"listeners":[{"id":83012,"sense":)" + senseId +
+                                                  R"(}],"radiusMillimeters":4000,"visibleLayers":1,"workUnitsPerTick":)" +
+                                                  std::to_string(work) + "}}");
+
+    constexpr auto fixedStep = Duration::FromNanoseconds(16'666'667);
+    const auto projectFactory =
+        MakeEditorProjectSceneFactory(fixture.project.jobs,
+                                      {.physicsMode = Physics::PhysicsRuntimeMode::Null,
+                                       .cooked = SceneCookSelection{fixture.project.cooked.path, fixture.project.request.assets.target},
+                                       .playNavigationScene = fixture.project.sceneId,
+                                       .decisions = EditorPlayDecisionSelection{root,
+                                                                                fixture.project.sceneId,
+                                                                                {{controller, assets[0].record.id}},
+                                                                                {{schema, outputKey}},
+                                                                                perceptionPath,
+                                                                                fixedStep}});
+    const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
+        return projectFactory(root, id, definition);
+    };
+    Gameplay::BehaviorRegistry behaviors;
+    Gameplay::ComponentRegistry components;
+    REQUIRE(behaviors.Freeze().HasValue());
+    REQUIRE(components.Freeze().HasValue());
+    Editor::EditorPlaySessionController play;
+    DeterministicClock clock;
+    auto scheduler = Runtime::FrameScheduler::Create(clock, {.fixedStep = fixedStep});
+    REQUIRE(scheduler.HasValue());
+    REQUIRE(play.BindRuntimeDispatch(scheduler.Value()->DispatchSource()).HasValue());
+    const Editor::SceneDocumentSnapshot document{{1}, {1}, fixture.source.objects};
+    const auto started = play.Start(document, behaviors, components, factory, {}, Editor::EditorPlayViewSource::AuthoredCamera, nullptr, {},
+                                    nullptr, {.decision = [&] {
+        return Result<std::shared_ptr<const DecisionNodeGeneration>>::Success(providers.Value());
+    }, .perception = [&] {
+        return Result<std::shared_ptr<const PerceptionSenseGeneration>>::Success(senses.Value());
+    }});
+    if (started.HasError())
+        UNSCOPED_INFO(started.ErrorValue().message);
+    REQUIRE(started.HasValue());
+    const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (play.State() == Editor::EditorPlaySessionState::Starting && std::chrono::steady_clock::now() < readyDeadline) {
+        play.PresentationUpdate({0});
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    if (play.LastError())
+        UNSCOPED_INFO(play.LastError()->message);
+    const auto scene = play.SceneView();
+    REQUIRE(scene);
+    const auto owner = scene->Find({3});
+    const auto peer = scene->Find({6});
+    REQUIRE(owner);
+    REQUIRE(peer);
+    const PerceptionSourceRef peerSource{peer->runtime.value, peer->entity.index, peer->entity.generation};
+    const auto digest = play.ResolveQueryInspectionSource(query.Value());
+    REQUIRE(digest == cooked.Value().payloadDigest);
+    const Editor::EditorPlayQueryInspectionSelection selection{*owner, query.Value().Id(), *digest};
+    REQUIRE(play.InspectQuery(selection).admitted);
+
+    Runtime::RuntimeLifecycle lifecycle;
+    auto fixed = std::make_unique<PlayFixedParticipant>(play);
+    const auto *state = fixed.get();
+    REQUIRE(lifecycle.AddParticipant(std::move(fixed)).HasValue());
+    const CancellationSource cancellation;
+    REQUIRE(lifecycle.Startup(cancellation.Token()).HasValue());
+    REQUIRE(scheduler.Value()->RunFrame(lifecycle, cancellation.Token(), false).HasValue());
+    std::optional<Math::WorldCoordinate64> committedPoint;
+    std::shared_ptr<const QueryDebugSnapshot> terminal;
+    bool sensedPeer = false;
+    for (std::size_t frame = 0; frame < 64 && !(committedPoint && terminal && sensedPeer); ++frame) {
+        clock.Advance(fixedStep);
+        REQUIRE(scheduler.Value()->RunFrame(lifecycle, cancellation.Token(), false).HasValue());
+        REQUIRE_FALSE(state->localFailure);
+        if (const auto problem = play.ReadDecisionProblem())
+            UNSCOPED_INFO(problem->error.message);
+        REQUIRE_FALSE(play.ReadDecisionProblem());
+        const auto live = play.InspectQuery(selection);
+        REQUIRE(live.admitted);
+        if (!terminal && live.snapshot && live.snapshot->terminalStatus == QueryExecutionStatus::Completed)
+            terminal = live.snapshot;
+        play.RefreshAgentInspection(*owner);
+        REQUIRE_FALSE(play.AgentInspectionHistory().empty());
+        const auto &inspection = play.AgentInspectionHistory().back();
+        REQUIRE(inspection.owner == *owner);
+        REQUIRE(inspection.snapshot);
+        const auto &snapshot = *inspection.snapshot;
+        REQUIRE_FALSE(snapshot.perceptionFailure);
+        sensedPeer = sensedPeer || std::ranges::any_of(snapshot.stimuli, [&](const auto &stimulus) {
+            return stimulus.sensed && stimulus.key.sense == sense.sense.identity && stimulus.key.stimulus == sense.stimulus.identity &&
+                   stimulus.key.source == peerSource;
+        });
+        const auto key = std::ranges::find(snapshot.keys, outputKey, &AiInspectionBlackboardRow::key);
+        REQUIRE(key != snapshot.keys.end());
+        if (key->value)
+            committedPoint = std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*key->value));
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    REQUIRE(sensedPeer);
+    REQUIRE(committedPoint);
+    REQUIRE(terminal);
+    CHECK_FALSE(terminal->stale);
+    REQUIRE(terminal->query == query.Value().Id());
+    REQUIRE(terminal->winners.size() == 1);
+    const auto winner = terminal->winners.front().itemIndex;
+    const auto candidate = std::ranges::find(terminal->candidates, winner, &QueryDebugCandidate::index);
+    REQUIRE(candidate != terminal->candidates.end());
+    CHECK(candidate->point == committedPoint);
+    CHECK(std::ranges::any_of(terminal->stages, [=](const auto &stage) {
+        return stage.candidateIndex == winner && stage.score.stage == navigationStage && stage.score.status == QueryScoreStatus::Eligible;
+    }));
+    play.Stop();
+    CHECK_FALSE(play.SceneView());
     lifecycle.Shutdown();
 }
 #endif

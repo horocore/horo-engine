@@ -2835,6 +2835,19 @@ target_link_libraries(HoroEditorPlaySessionControllerTests PRIVATE HoroEngine::P
         HoroEngine::NavigationApi HoroEngine::DecisionCookHost HoroEngine::Platform)
 if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
     target_link_libraries(HoroEditorPlaySessionControllerTests PRIVATE HoroEngine::NavigationRecastDetour)
+    set(_horo_guard_source "${PROJECT_SOURCE_DIR}/examples/gameplay-ai/source/gameplay")
+    horo_add_gameplay_module(HoroTestGuardGameModule
+        MODULE_ID game.example.guard
+        NO_MANIFEST
+        SOURCES "${_horo_guard_source}/GuardModule.cpp"
+                "${_horo_guard_source}/GuardPatrolNode.cpp"
+                "${_horo_guard_source}/GuardProximitySense.cpp"
+                "${_horo_guard_source}/GuardTargetBeacon.cpp")
+    get_property(_horo_guard_revision TARGET HoroTestGuardGameModule PROPERTY HORO_GAMEPLAY_DESCRIPTOR_REVISION_FILE)
+    target_compile_definitions(HoroEditorPlaySessionControllerTests PRIVATE
+        HORO_TEST_GUARD_MODULE_PATH="$<TARGET_FILE:HoroTestGuardGameModule>"
+        HORO_TEST_GUARD_MODULE_REVISION_PATH="${_horo_guard_revision}")
+    add_dependencies(HoroEditorPlaySessionControllerTests HoroTestGuardGameModule)
 endif()
 if(HORO_BUILD_PHYSICS_NATIVE)
     target_include_directories(HoroEditorPlaySessionControllerTests PRIVATE
