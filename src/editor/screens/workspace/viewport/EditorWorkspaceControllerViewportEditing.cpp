@@ -81,10 +81,10 @@ namespace Horo::Editor {
             return !viewport.transformPreviews.empty() || viewport.lightPreview.has_value();
         }
 
-        /** @brief Projects the placement and optional catalog mesh of a new root. */
+        /** @brief Projects the effective local pose and optional catalog mesh of a new root. */
         void ProjectAgentSceneCreation(const SceneObjectSnapshot &object, AgentSceneReviewProjection &projection) {
             auto &row = projection.view.creations.emplace_back(
-                EditorWorkspaceViewModel::AgentSceneReviewView::Creation{object.id.value, object.name, object.localTransform.translation, {}});
+                EditorWorkspaceViewModel::AgentSceneReviewView::Creation{object.id.value, object.name, object.localTransform, {}});
             if (object.primitiveMesh) {
                 if (const auto *descriptor = Runtime::PrimitiveCatalog::Find(object.primitiveMesh->type))
                     row.primitive = descriptor->id.value;

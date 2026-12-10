@@ -5,6 +5,7 @@
 #include "Horo/Runtime/RuntimeHost.h"
 #include "PrefabWorkspaceTestSupport.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -547,6 +548,119 @@ namespace Horo::Editor {
         CHECK(model.objects.front().name == before.name);
         CHECK_FALSE(model.isDirty);
         CHECK(disk() == originalDisk);
+    }
+
+    TEST_CASE("The staged Scene creation review exposes its effective local pose and mesh", "[editor][native][gui][scene-review]") {
+        bool turkish = false;
+        SECTION("English") {}
+        SECTION("Turkish") {
+            turkish = true;
+        }
+        Workspace workspace;
+        CancellationSource runtimeLifetime;
+        REQUIRE(workspace.runtime.Startup(runtimeLifetime.Token()).HasValue());
+        auto &owner = *workspace.controller;
+        const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = runtimeLifetime.Token()};
+        REQUIRE(workspace.runtime.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        owner.SynchronizeRuntimeScenePreview();
+        const auto &model = owner.ViewModel();
+        REQUIRE_FALSE(model.objects.empty());
+        const auto count = model.objects.size();
+        const auto before = model.objects.front();
+        const auto canUndo = model.canUndo;
+        const auto initialGeometry = owner.ViewportScene().instances.size();
+        const auto sourceFence = model.AssetDropFence();
+        const InspectionSceneRevision scene{sourceFence.replacementEpoch, sourceFence.revision.value};
+        const auto scenePath = workspace.project.directory.path / "assets/scenes/main.horo";
+        const auto disk = [&] {
+            std::ifstream input{scenePath, std::ios::binary};
+            REQUIRE(input.good());
+            return std::string(std::istreambuf_iterator<char>{input}, {});
+        };
+        const auto originalDisk = disk();
+        const auto endpoint = owner.BindSceneInspection("viewport-created-pose", 1).lock();
+        REQUIRE(endpoint);
+
+        const Math::Transform pose{.translation = {4, -5, 6}, .rotation = {0.8F, 0, 0, 0.6F}, .scale = {1.5F, 0.5F, 2}};
+        const std::array creations{AgentSceneObjectCreation{"Canvas marker", std::string{"primitive.mesh.sphere"}, pose},
+                                   AgentSceneObjectCreation{"Empty marker", std::nullopt, {}}};
+        const auto authorize = [] {
+            return true;
+        };
+        auto obsolete = scene;
+        ++obsolete.revision;
+        CHECK(endpoint->proposeEdits(obsolete, {}, {}, {}, {}, creations, authorize).HasError());
+        CHECK_FALSE(model.SceneReview());
+        const auto staged = endpoint->proposeEdits(scene, {}, {}, {}, {}, creations, authorize);
+        REQUIRE(staged.HasValue());
+        REQUIRE(model.SceneReview());
+        REQUIRE(model.SceneReview()->creations.size() == creations.size());
+        CHECK(model.SceneReview()->id == staged.Value());
+        CHECK(model.SceneReview()->hasSpatialPreview);
+        REQUIRE(owner.ViewportScene().instances.size() == initialGeometry + 1);
+        CHECK(Math::TransformPoint(owner.ViewportScene().instances.back().localToWorld, {}) == pose.translation);
+
+        Tests::EditorGuiContextFixture gui{{1280, 1100}};
+        ImGui::GetIO().IniFilename = nullptr;
+        gui.settings.settings = DefaultEditorSettings();
+        Theme::ApplyCurrentTheme();
+        const auto *locale = turkish ? "tr-TR" : "en-US";
+        const auto catalog =
+            std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (std::string{locale} + ".json");
+        REQUIRE(gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        WorkspacePanelRegistry panels;
+        panels.RegisterPanel(std::make_shared<ViewportPanel>());
+        auto input = gui.input.PushContext(Input::InputContextId{"scene-created-pose"}, Input::InputContextKind::EditorWorkspace);
+        EditorWorkspaceView view{gui.context, panels, 0, gui.input, input};
+        const auto draw = [&] {
+            gui.imgui.BeginFrame();
+            EditorWorkspaceViewCommandData command;
+            ImGui::LogToBuffer();
+            view.Draw(model, command, {.width = 1280, .height = 1100});
+            std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            gui.imgui.EndFrame();
+            CHECK(command.command == EditorWorkspaceViewCommand::None);
+            CHECK_FALSE(command.agentSceneReviewDecision);
+            std::erase_if(log, [](const char byte) {
+                return byte == ' ' || byte == '\n' || byte == '\r';
+            });
+            return log;
+        };
+        const auto authoredUnchanged = [&] {
+            CHECK(model.documentRevision == sourceFence.revision);
+            REQUIRE(model.objects.size() == count);
+            CHECK(model.objects.front().name == before.name);
+            CHECK(model.objects.front().localTransform == before.localTransform);
+            CHECK(model.canUndo == canUndo);
+            CHECK_FALSE(model.isDirty);
+            CHECK(disk() == originalDisk);
+        };
+        static_cast<void>(draw());
+        const auto shown = draw();
+        const auto *rotation = turkish ? "YereldönüşXYZW(0.8,0,0,0.6)" : "LocalrotationXYZW(0.8,0,0,0.6)";
+        const auto *scale = turkish ? "Yerelölçek(1.5,0.5,2)" : "Localscale(1.5,0.5,2)";
+        CHECK(shown.find("Canvasmarker") != std::string::npos);
+        CHECK(shown.find("Emptymarker") != std::string::npos);
+        CHECK(shown.find("(4,-5,6)") != std::string::npos);
+        CHECK(shown.find(turkish ? ",boşnesne)" : ",emptyobject)") != std::string::npos);
+        CHECK(shown.find(turkish ? ",Küre)" : ",Sphere)") != std::string::npos);
+        CHECK(shown.find("primitive.mesh.sphere") == std::string::npos);
+        CHECK(shown.find(rotation) != std::string::npos);
+        CHECK(shown.find(scale) != std::string::npos);
+        authoredUnchanged();
+
+        REQUIRE(owner.CancelAgentSceneReview(staged.Value()));
+        CHECK_FALSE(model.SceneReview());
+        CHECK(owner.ViewportScene().instances.size() == initialGeometry);
+        const auto cancelled = draw();
+        CHECK(cancelled.find("Canvasmarker") == std::string::npos);
+        CHECK(cancelled.find("Emptymarker") == std::string::npos);
+        CHECK(cancelled.find(rotation) == std::string::npos);
+        CHECK(cancelled.find(scale) == std::string::npos);
+        authoredUnchanged();
     }
 
 }  // namespace Horo::Editor

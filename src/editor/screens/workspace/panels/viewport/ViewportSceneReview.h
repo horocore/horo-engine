@@ -33,12 +33,12 @@ namespace Horo::Editor {
             std::string name;
         };
 
-        /** @brief Identity, name and placement of a proposed root object. */
+        /** @brief Identity, name and effective local pose of a proposed root object. */
         struct Creation final {
             std::uint64_t object{};
             std::string name;
-            Math::Vec3 position;
-            std::optional<std::string> primitive;
+            Math::Transform localTransform;
+            std::optional<std::string> primitive; /**< Admitted catalog ID used to localize the mesh label. */
         };
 
         /** @brief Effective enabled-state change for an existing light on an authored object. */

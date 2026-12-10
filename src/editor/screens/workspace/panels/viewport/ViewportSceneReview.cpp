@@ -72,11 +72,14 @@ namespace Horo::Editor {
                 const auto row = std::vformat(removalPattern, std::make_format_args(removal.name, removal.object));
                 ImGui::TextWrapped("%s", row.c_str());
             }
-            const auto creationPattern = localization.Get("editor", "workspace.viewport.agent_review.create");
+            const auto &creationPattern = localization.Get("editor", "workspace.viewport.agent_review.create");
             for (const auto &creation : review.creations) {
-                const auto position = ReviewValue(creation.position);
-                const auto kind = creation.primitive.value_or(localization.Get("editor", "workspace.viewport.agent_review.empty_object"));
-                const auto row = std::vformat(creationPattern, std::make_format_args(creation.name, creation.object, kind, position));
+                const auto &kind = creation.primitive ? localization.Get("editor", *creation.primitive)
+                                                      : localization.Get("editor", "workspace.viewport.agent_review.empty_object");
+                const auto &[position, rotation, scale] = creation.localTransform;
+                const auto row = std::vformat(creationPattern, std::make_format_args(creation.name, creation.object, kind, position.x,
+                                                                                     position.y, position.z, rotation.x, rotation.y,
+                                                                                     rotation.z, rotation.w, scale.x, scale.y, scale.z));
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, row, Theme::Text(), fonts);
             }
             for (const auto &light : review.lights) {
