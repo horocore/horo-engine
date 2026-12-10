@@ -1402,7 +1402,9 @@ namespace {
             CHECK((scene == InspectionSceneRevision{5, 0}));
             REQUIRE(transforms.size() == 1);
             CHECK(transforms.front().object == 42);
-            CHECK((transforms.front().translation == std::array{1.0F, 0.0F, 0.0F}));
+            CHECK((transforms.front().translation == std::array{1.25F, -2.5F, 3.75F}));
+            CHECK((transforms.front().rotation == std::array{0.0F, 0.6F, 0.0F, 0.8F}));
+            CHECK((transforms.front().scale == std::array{0.5F, 2.0F, 1.5F}));
             REQUIRE(renames.size() == 1);
             CHECK(renames.front().object == 42);
             CHECK(renames.front().name == "Reviewed");
@@ -1413,6 +1415,10 @@ namespace {
             CHECK(removals.front().object == 43);
             REQUIRE(creations.size() == 1);
             CHECK(creations.front().name == "Marker");
+            CHECK(creations.front().primitive == "primitive.mesh.sphere");
+            CHECK(creations.front().transform.translation == Math::Vec3{4, -5, 6});
+            CHECK(creations.front().transform.rotation == Math::Quaternion{0.8F, 0, 0, 0.6F});
+            CHECK(creations.front().transform.scale == Math::Vec3{1.5F, 0.5F, 2.0F});
             CHECK(authorized());
             canApply = std::move(authorized);
             ++stages;
@@ -1508,6 +1514,17 @@ namespace {
         CHECK(impact.find("Disable light on object #44") != std::string::npos);
         CHECK(impact.find("Remove object #43") != std::string::npos);
         CHECK(impact.find("Create object Marker") != std::string::npos);
+        constexpr std::array operands{"Proposed local position (m) (1.25, -2.5, 3.75)",
+                                      "Proposed local rotation (quaternion XYZW) (0, 0.6, 0, 0.8)",
+                                      "Proposed local scale (factors) (0.5, 2, 1.5)",
+                                      "Proposed local position (m) (4, -5, 6)",
+                                      "Proposed local rotation (quaternion XYZW) (0.8, 0, 0, 0.6)",
+                                      "Proposed local scale (factors) (1.5, 0.5, 2)",
+                                      "Proposed mesh Sphere"};
+        for (const auto *row : operands) {
+            CAPTURE(row);
+            CHECK(impact.find(row) != std::string::npos);
+        }
         CHECK(impact.find("can change world-space placement") != std::string::npos);
         CHECK((impact.find("can change a Scene camera's world transform") != std::string::npos) == currentCameraEvidence);
         CHECK(impact.find("Model summary") != std::string::npos);
@@ -1524,6 +1541,8 @@ namespace {
             CHECK(open.find("Open viewport review") == std::string::npos);
             CHECK(open.find("Viewport review opened") != std::string::npos);
             CHECK(open.find("Viewport preview preparation") != std::string::npos);
+            for (const auto *row : operands)
+                CHECK(open.find(row) == std::string::npos);
             SECTION("retiring the native source revokes approval") {
                 xrLifetime.RequestCancellation();
                 pendingReview.reset();
@@ -1607,6 +1626,8 @@ namespace {
             CHECK(withdrawn.find("Remove object #43") == std::string::npos);
             CHECK(withdrawn.find("can change a Scene camera's world transform") == std::string::npos);
             CHECK(withdrawn.find("Model inference") == std::string::npos);
+            for (const auto *row : operands)
+                CHECK(withdrawn.find(row) == std::string::npos);
             CHECK(stages == 0);
         }
     }
@@ -1692,6 +1713,11 @@ namespace {
         REQUIRE(Await([&] {
             return fixture.DrawnText().find("Marker adlı nesneyi oluştur") != std::string::npos;
         }));
+        const auto impact = fixture.DrawnText(310);
+        CHECK(impact.find("Önerilen yerel konum (m) (0, 0, 0)") != std::string::npos);
+        CHECK(impact.find("Önerilen yerel dönüş (kuaterniyon XYZW) (0, 0, 0, 1)") != std::string::npos);
+        CHECK(impact.find("Önerilen yerel ölçek (çarpanlar) (1, 1, 1)") != std::string::npos);
+        CHECK(impact.find("Önerilen boş nesne") != std::string::npos);
         CHECK(stages == 0);
         fixture.Activate("###xr_edit_plan_stage");
         CHECK(stages == 1);

@@ -417,6 +417,11 @@ namespace Horo::Editor {
                 REQUIRE(impact.HasValue());
                 CHECK(impact.Value().changesPlacementOrRemovesObjects);
                 CHECK(impact.Value().changesCamera);
+                REQUIRE(impact.Value().entries.size() == 1);
+                const auto &entry = impact.Value().entries.front();
+                CHECK(entry.object == 1);
+                CHECK(entry.proposedLocalPose == Math::Transform{.translation = {3, 0, 0}});
+                CHECK_FALSE(entry.primitive);
             }
             SECTION("removing the camera still warns") {
                 const auto impact = inspect({{"removals", {3}}}, revision);
@@ -433,6 +438,24 @@ namespace Horo::Editor {
                 REQUIRE(impact.HasValue());
                 CHECK_FALSE(impact.Value().changesPlacementOrRemovesObjects);
                 CHECK_FALSE(impact.Value().changesCamera);
+            }
+            SECTION("creation evidence keeps the exact proposed local placement and mesh") {
+                const auto creation = nlohmann::json{{"name", "Marker"},
+                                                     {"primitive", "primitive.mesh.sphere"},
+                                                     {"translation", {4, -5, 6}},
+                                                     {"rotationXYZW", {0.8F, 0, 0, 0.6F}},
+                                                     {"scale", {1.5F, 0.5F, 2}}};
+                const auto impact = inspect({{"creations", nlohmann::json::array({creation})}}, revision);
+                REQUIRE(impact.HasValue());
+                REQUIRE(impact.Value().entries.size() == 1);
+                const auto &entry = impact.Value().entries.front();
+                CHECK(entry.name == "Marker");
+                CHECK(entry.object == 0);
+                CHECK(entry.primitive == "primitive.mesh.sphere");
+                REQUIRE(entry.proposedLocalPose);
+                CHECK(entry.proposedLocalPose->translation == Math::Vec3{4, -5, 6});
+                CHECK(entry.proposedLocalPose->rotation == Math::Quaternion{0.8F, 0, 0, 0.6F});
+                CHECK(entry.proposedLocalPose->scale == Math::Vec3{1.5F, 0.5F, 2});
             }
             SECTION("a different revision cannot supply camera impact evidence") {
                 const auto stale =

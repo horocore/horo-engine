@@ -289,16 +289,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         plan = {"function": {"name": "scene.propose_edits",
                              "arguments": {"scene": {"epoch": 5, "revision": 0},
-                                           "transforms": [{"object": 42, "translation": [1, 0, 0],
-                                                           "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}],
+                                           "transforms": [{"object": 42, "translation": [1.25, -2.5, 3.75],
+                                                           "rotationXYZW": [0, 0.6, 0, 0.8], "scale": [0.5, 2, 1.5]}],
                                            "renames": [{"object": 42, "name": "Reviewed"}],
                                            "lights": [{"object": 44, "enabled": False}],
                                            "removals": [43],
                                            "creations": [{"name": "Marker", "translation": [0, 0, 0],
                                                           "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}]}}}
+        arguments = plan["function"]["arguments"]
         if create_only:
-            arguments = plan["function"]["arguments"]
             plan["function"]["arguments"] = {key: arguments[key] for key in ("scene", "creations")}
+        else:
+            arguments["creations"][0].update(translation=[4, -5, 6], rotationXYZW=[0.8, 0, 0, 0.6],
+                                              scale=[1.5, 0.5, 2], primitive="primitive.mesh.sphere")
         summary = "Create a Marker for review." if create_only else "Rename the object in a Scene preview."
         frames = [{"message": {"content": summary, "tool_calls": [plan]}},
                   {"done": True, "eval_count": 24}]

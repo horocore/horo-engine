@@ -110,6 +110,7 @@ namespace Horo::Editor {
             std::optional<AgentPlanTiming> stagedTiming;
             std::optional<std::chrono::milliseconds> previewPreparation;
             bool staged{};
+            std::string operandLine;
         };
 
         /** @brief Inert diagnostics for a withdrawn plan superseded within its original Scene opening. */
@@ -1807,6 +1808,32 @@ namespace Horo::Editor {
                 return {};
             }
 
+            /** @brief Formats a localized operand into storage reused for this plan's detail rows. */
+            template <class... Values>
+            void DrawEditPlanOperand(const ILocalizationService &locale, const Theme::Fonts &fonts, std::string &line, const char *key,
+                                     const Values &...values) const {
+                line.clear();
+                std::vformat_to(std::back_inserter(line), LocalizedText(locale, key), std::make_format_args(values...));
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, line, Theme::Text(), fonts);
+            }
+
+            /** @brief Shows requested local operands before the workspace prepares the effective viewport review. */
+            void DrawEditPlanOperands(const ILocalizationService &locale, const Theme::Fonts &fonts, std::string &line,
+                                      const EditorScenePlanImpact::Entry &entry) const {
+                if (!entry.proposedLocalPose)
+                    return;
+                const auto &[position, rotation, scale] = *entry.proposedLocalPose;
+                DrawEditPlanOperand(locale, fonts, line, "xr_edit_plan_local_position", position.x, position.y, position.z);
+                DrawEditPlanOperand(locale, fonts, line, "xr_edit_plan_local_rotation", rotation.x, rotation.y, rotation.z, rotation.w);
+                DrawEditPlanOperand(locale, fonts, line, "xr_edit_plan_local_scale", scale.x, scale.y, scale.z);
+                if (entry.primitive) {
+                    DrawEditPlanOperand(locale, fonts, line, "xr_edit_plan_create_mesh", locale.Get("editor", *entry.primitive));
+                } else if (entry.kind == EditorScenePlanImpact::Kind::Create) {
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "xr_edit_plan_create_empty"), Theme::Text(),
+                                    fonts);
+                }
+            }
+
             /** @brief Uses the captured worker phase times without estimating provider billing or processing. */
             void DrawEditPlanTiming(const ILocalizationService &locale, const Theme::Fonts &fonts,
                                     const std::optional<AgentPlanTiming> &timing) const {
@@ -1859,8 +1886,10 @@ namespace Horo::Editor {
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_spatial_warning"), Theme::ConsoleWarning(), fonts);
                 if (state.impact->changesCamera)
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_camera_warning"), Theme::ConsoleWarning(), fonts);
-                for (const auto &entry : state.impact->entries)
+                for (const auto &entry : state.impact->entries) {
                     Ui::WrappedText(width, EditPlanImpactRow(locale, entry), Theme::Text(), fonts);
+                    DrawEditPlanOperands(locale, fonts, state.operandLine, entry);
+                }
                 if (!draft->draft->text.empty()) {
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_model_summary"), Theme::Muted(), fonts);
                     Ui::WrappedText(width, draft->draft->text, Theme::Text(), fonts);

@@ -532,7 +532,10 @@ Declining the request discards this consent before provider admission. Approving
 charges the shared provider operation budget and opens cancellable elapsed-time
 feedback. The panel reports model inference and proposal-tool inspection
 separately. Opening viewport review measures its own preparation time.
-The panel lists the typed proposed operations and warns about spatial impact.
+The panel lists the typed proposed operations, including the requested local
+positions, rotations, scales and creation meshes, before opening viewport review.
+The impact warning describes possible world changes. The viewport review shows
+the effective changes prepared by the workspace.
 The workspace checks the same Scene revision for camera removals and for
 transforms on cameras or their ancestors. The impact summary is withdrawn with
 the proposal's scope.

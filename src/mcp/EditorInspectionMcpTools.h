@@ -3,6 +3,8 @@
 #include "EditorInspectionCommandEndpoint.h"
 #include "Horo/Mcp/McpToolRegistry.h"
 
+#include <optional>
+
 namespace Horo::Editor {
     inline constexpr std::string_view EditorSceneInspectionGrant = "editor.scene.inspect";
     inline constexpr std::string_view EditorSceneProposalGrant = "editor.scene.propose";
@@ -20,11 +22,13 @@ namespace Horo::Editor {
             Create
         };
 
-        /** @brief Existing object identity or proposed name when the operation supplies one. */
+        /** @brief Existing object identity or proposed name, with the requested local placement when supplied. */
         struct Entry final {
             Kind kind;
             std::uint64_t object{};
             std::string name;
+            std::optional<Math::Transform> proposedLocalPose{};
+            std::optional<std::string> primitive{}; /**< Catalog identity of an explicitly proposed creation mesh. */
         };
 
         std::vector<Entry> entries;

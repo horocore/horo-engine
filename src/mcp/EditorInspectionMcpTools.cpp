@@ -727,15 +727,21 @@ namespace Horo::Editor {
             return response.HasValue() && response.Value();
         }
 
-        /** @brief Copies only operations and identities present in the shared typed staging payload. */
+        /** @brief Copies the proposed values from the shared typed staging payload. */
         EditorScenePlanImpact ProjectSceneImpact(const DecodedSceneProposal &edits) {
             using enum EditorScenePlanImpact::Kind;
             EditorScenePlanImpact impact;
             impact.entries.reserve(edits.transforms.size() + edits.renames.size() + edits.lights.size() + edits.removals.size() +
                                    edits.creations.size());
             impact.changesPlacementOrRemovesObjects = !edits.transforms.empty() || !edits.removals.empty() || !edits.creations.empty();
-            for (const auto &row : edits.transforms)
-                impact.entries.push_back({Transform, row.object});
+            for (const auto &row : edits.transforms) {
+                const auto &[x, y, z] = row.translation;
+                const auto &[qx, qy, qz, qw] = row.rotation;
+                const auto &[sx, sy, sz] = row.scale;
+                impact.entries.push_back({.kind = Transform,
+                                          .object = row.object,
+                                          .proposedLocalPose = Math::Transform{{x, y, z}, {qx, qy, qz, qw}, {sx, sy, sz}}});
+            }
             for (const auto &row : edits.renames)
                 impact.entries.push_back({Rename, row.object, row.name});
             for (const auto &row : edits.lights)
@@ -743,7 +749,8 @@ namespace Horo::Editor {
             for (const auto &row : edits.removals)
                 impact.entries.push_back({Remove, row.object});
             for (const auto &row : edits.creations)
-                impact.entries.push_back({.kind = Create, .name = row.name});
+                impact.entries.push_back(
+                    {.kind = Create, .name = row.name, .proposedLocalPose = row.transform, .primitive = row.primitive});
             return impact;
         }
 
