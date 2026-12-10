@@ -56,17 +56,36 @@ namespace Horo::Editor::Tests {
             ImGui::ActivateItemByID(window.GetID(kGameTextScope.Text(localization, key).c_str()));
         }
 
-        /** @brief Queues a keyboard activation scoped to an exact displayed debugger owner. */
-        void ActivateDebugger(ImGuiWindow &window, const LocalizationService &localization, const AI::AgentHandle agent,
-                              const std::string_view key, ImGuiID scope = 0) {
+        /** @brief Resolves the widget scope shared by controls for this exact displayed agent. */
+        ImGuiID AgentControlScope(const ImGuiWindow &window, const AI::AgentHandle agent, ImGuiID scope = 0) {
             const auto incarnation = agent.incarnation.Value();
             const std::array parts{static_cast<int>(incarnation >> 32U), static_cast<int>(incarnation & 0xffffffffU),
                                    static_cast<int>(agent.slot.index), static_cast<int>(agent.slot.generation)};
             auto seed = scope == 0 ? window.IDStack.back() : scope;
             for (const auto part : parts)
                 seed = ImHashData(&part, sizeof part, seed);
+            return seed;
+        }
+
+        /** @brief Queues a keyboard activation scoped to an exact displayed debugger owner. */
+        void ActivateDebugger(ImGuiWindow &window, const LocalizationService &localization, const AI::AgentHandle agent,
+                              const std::string_view key, ImGuiID scope = 0) {
             ImGui::FocusWindow(&window);
-            ImGui::ActivateItemByID(ImHashStr(kGameTextScope.Text(localization, key).c_str(), 0, seed));
+            ImGui::ActivateItemByID(ImHashStr(kGameTextScope.Text(localization, key).c_str(), 0, AgentControlScope(window, agent, scope)));
+        }
+
+        /** @brief Opens the shared baseline picker for one displayed agent. */
+        void ActivateComparisonPicker(ImGuiWindow &window, AI::AgentHandle agent) {
+            constexpr const char *Combo = "##AgentBaseline";
+            const auto fieldScope = ImHashStr(Combo, 0, AgentControlScope(window, agent));
+            ImGui::FocusWindow(&window);
+            ImGui::ActivateItemByID(ImHashStr(std::format("Combo###{}", Combo).c_str(), 0, fieldScope));
+        }
+
+        /** @brief Chooses the visible baseline by its retained fixed tick. */
+        void ActivateComparisonTick(ImGuiWindow &popup, std::uint64_t tick) {
+            ImGui::FocusWindow(&popup);
+            ImGui::ActivateItemByID(ImHashStr("##combo_option", 0, popup.GetID(std::to_string(tick).c_str())));
         }
 
         /** @brief Produces committed redacted records through the cooked Decision owner. */
@@ -417,16 +436,13 @@ namespace Horo::Editor::Tests {
 
         auto *child = FindInspectionChild(window);
         REQUIRE(child);
-        constexpr const char *Combo = "##AgentBaseline";
-        ImGui::FocusWindow(child);
-        ImGui::ActivateItemByID(ImHashStr(std::format("Combo###{}", Combo).c_str(), 0, child->GetID(Combo)));
+        ActivateComparisonPicker(*child, agent);
         static_cast<void>(draw());
         auto &stack = ImGui::GetCurrentContext()->OpenPopupStack;
         REQUIRE_FALSE(stack.empty());
         auto *popup = stack.back().Window;
         REQUIRE(popup);
-        ImGui::FocusWindow(popup);
-        ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, popup->GetID(1)));
+        ActivateComparisonTick(*popup, history.front().tick);
         const auto output = draw();
         REQUIRE(stack.empty());
 
@@ -438,6 +454,87 @@ namespace Horo::Editor::Tests {
                 kGameTextScope.Text(localization, status == Redacted ? "ai_inspection_redacted" : "ai_inspection_unavailable");
             CHECK(output.find(label) != std::string::npos);
             CHECK(output.find(std::to_string(EarlierValue)) == std::string::npos);
+        }
+    }
+
+    TEST_CASE("Game Blackboard comparison keeps the exact tick as live history rolls", "[unit][editor][game][ai]") {
+        constexpr std::int64_t FirstValue = 81'963'742;
+        constexpr std::int64_t SecondValue = 81'963'759;
+        constexpr std::int64_t ThirdValue = 81'963'763;
+        const bool narrow = GENERATE(false, true);
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, narrow ? "tr-TR" : "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        const AI::AgentHandle agent{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
+        const AI::BlackboardInstanceBinding binding{agent, AI::BlackboardSchemaId::Create(3).Value(), 1, 1, 1};
+        const auto observation = [&](std::uint64_t tick, std::int64_t value) {
+            auto snapshot = std::make_shared<AI::AiAgentInspectionSnapshot>();
+            snapshot->agent = agent;
+            snapshot->decisionTick = tick;
+            snapshot->blackboard = binding;
+            snapshot->blackboardRevision = tick;
+            snapshot->keys.push_back({AI::BlackboardKeyId::Create(1).Value(), AI::BlackboardValueKind::SignedInteger,
+                                      AI::BlackboardValueCardinality::Scalar, AI::AiInspectionValueStatus::Present,
+                                      AI::BlackboardScalarValue{value}});
+            return EditorPlayAgentInspection{.agent = agent, .tick = tick, .snapshot = std::move(snapshot)};
+        };
+        constexpr std::size_t Retained = 8;
+        const std::array published{observation(1, FirstValue), observation(5, SecondValue), observation(9, ThirdValue),
+                                   observation(13, 42),        observation(17, 42),         observation(21, 42),
+                                   observation(25, 42),        observation(29, 42),         observation(33, 42)};
+        auto history = std::span<const EditorPlayAgentInspection>{published}.first(Retained);
+        GameAgentInspection inspection;
+        constexpr const char *Window = "Rolling Blackboard comparison test";
+        const auto draw = [&] {
+            return DrawInspectionText(gui, Window, {narrow ? 225.0F : 410.0F, 500.0F}, inspection, history, context);
+        };
+        static_cast<void>(draw());
+        auto *window = ImGui::FindWindowByName(Window);
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        CHECK(draw().find(" → ") == std::string::npos);
+
+        auto *child = FindInspectionChild(window);
+        REQUIRE(child);
+        ActivateComparisonPicker(*child, agent);
+        static_cast<void>(draw());
+        const auto &stack = ImGui::GetCurrentContext()->OpenPopupStack;
+        REQUIRE_FALSE(stack.empty());
+        auto *popup = stack.back().Window;
+        REQUIRE(popup);
+
+        SECTION("unchanged history selects the displayed tick") {
+            ActivateComparisonTick(*popup, published[0].tick);
+            CHECK(draw().find(std::format("{} → 42", FirstValue)) != std::string::npos);
+        }
+        SECTION("an evicted tick is never replaced by the current first ordinal") {
+            ActivateComparisonTick(*popup, published[0].tick);
+            history = std::span<const EditorPlayAgentInspection>{published}.last(Retained);
+            const auto output = draw();
+            CHECK(output.find(std::format("{} → 42", SecondValue)) == std::string::npos);
+            CHECK(output.find(" → ") == std::string::npos);
+        }
+        SECTION("a still-retained tick remains selectable after moving to another ordinal") {
+            ActivateComparisonTick(*popup, published[1].tick);
+            history = std::span<const EditorPlayAgentInspection>{published}.last(Retained);
+            const auto output = draw();
+            CHECK(output.find(std::format("{} → 42", SecondValue)) != std::string::npos);
+            CHECK(output.find(std::format("{} → 42", ThirdValue)) == std::string::npos);
+        }
+        SECTION("a replacement agent at the same tick cannot receive the old selection") {
+            ActivateComparisonTick(*popup, published[0].tick);
+            const AI::AgentHandle replacement{agent.incarnation, {agent.slot.index, agent.slot.generation + 1}};
+            auto next = published;
+            for (auto &entry : next) {
+                auto snapshot = std::make_shared<AI::AiAgentInspectionSnapshot>(*entry.snapshot);
+                snapshot->agent = replacement;
+                snapshot->blackboard.agent = replacement;
+                entry.agent = replacement;
+                entry.snapshot = std::move(snapshot);
+            }
+            history = std::span<const EditorPlayAgentInspection>{next}.first(Retained);
+            CHECK(draw().find(" → ") == std::string::npos);
         }
     }
 

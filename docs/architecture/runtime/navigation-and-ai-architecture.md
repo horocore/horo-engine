@@ -4172,7 +4172,9 @@ Pausing does not add duplicate samples, and a changed or stale selection clears
 the previous history. In the Game panel, AI agent inspector shows the selected
 agent's task, failures, stimulus ages, and typed Blackboard rows. Rows can be
 filtered by key identity or type. Comparing with a retained tick highlights
-changed disclosed values from the same Blackboard generation. The Play host
+changed disclosed values from the same Blackboard generation. A comparison
+selection addresses the exact agent generation and retained tick as new
+snapshots arrive. An evicted tick cannot select another snapshot. The Play host
 uses the default redacted Blackboard view. Pass
 `--play-ai-inspect-key <schema-id> <key-id>` for each explicitly approved
 key in the selected cooked Play Scene. The selection is carried across editor

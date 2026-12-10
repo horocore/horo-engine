@@ -27,6 +27,28 @@ namespace Horo::Editor {
             std::optional<EditorPlayDecisionDebugCommand> action;
         };
 
+        /** @brief Keeps interactive controls scoped to one exact runtime agent generation. */
+        class ScopedAgentIdentity final {
+        public:
+            explicit ScopedAgentIdentity(AI::AgentHandle agent) {
+                const auto incarnation = agent.incarnation.Value();
+                ImGui::PushID(static_cast<int>(incarnation >> 32U));
+                ImGui::PushID(static_cast<int>(incarnation & 0xffffffffU));
+                ImGui::PushID(static_cast<int>(agent.slot.index));
+                ImGui::PushID(static_cast<int>(agent.slot.generation));
+            }
+
+            ~ScopedAgentIdentity() {
+                ImGui::PopID();
+                ImGui::PopID();
+                ImGui::PopID();
+                ImGui::PopID();
+            }
+
+            ScopedAgentIdentity(const ScopedAgentIdentity &) = delete;
+            ScopedAgentIdentity &operator=(const ScopedAgentIdentity &) = delete;
+        };
+
         /** @brief Selects a localized label for the typed runtime phase. */
         std::string_view DecisionProblemPhaseText(const EditorPlayDecisionPhase phase) {
             switch (phase) {
@@ -153,19 +175,11 @@ namespace Horo::Editor {
                          DecisionDebugRequest &command, const GameInspectionDrawContext &context,
                          const std::optional<EditorPlayDecisionBreakpoint> breakpoint = std::nullopt) {
             const auto &label = kGameTextScope.Text(context.localization, key);
-            const auto incarnation = state.agent.incarnation.Value();
-            ImGui::PushID(static_cast<int>(incarnation >> 32U));
-            ImGui::PushID(static_cast<int>(incarnation & 0xffffffffU));
-            ImGui::PushID(static_cast<int>(state.agent.slot.index));
-            ImGui::PushID(static_cast<int>(state.agent.slot.generation));
+            const ScopedAgentIdentity identity{state.agent};
             const bool activated = Ui::Button({.label = label.c_str(),
                                                .variant = Ui::ButtonVariant::Secondary,
                                                .font = context.fonts.sans,
                                                .componentSize = Ui::ComponentSize::Small});
-            ImGui::PopID();
-            ImGui::PopID();
-            ImGui::PopID();
-            ImGui::PopID();
             if (activated && command.canRequestAction && !command.action)
                 command.action = EditorPlayDecisionDebugCommand{state.agent, action, breakpoint};
         }
@@ -359,7 +373,8 @@ namespace Horo::Editor {
 
         /** @brief Chooses an earlier retained snapshot and updates the comparison tick. */
         const EditorPlayAgentInspection *ChooseComparison(const std::span<const EditorPlayAgentInspection> candidates,
-                                                          std::uint64_t &comparisonTick, const GameInspectionDrawContext &context) {
+                                                          AI::AgentHandle agent, std::uint64_t &comparisonTick,
+                                                          const GameInspectionDrawContext &context) {
             if (candidates.empty()) {
                 comparisonTick = 0;
                 return nullptr;
@@ -371,14 +386,19 @@ namespace Horo::Editor {
             int selected = baseline == candidates.end() ? 0 : static_cast<int>(baseline - candidates.begin()) + 1;
             std::vector<std::string> labels;
             labels.reserve(candidates.size() + 1);
-            labels.push_back(text("ai_inspection_compare"));
+            labels.push_back(text("ai_inspection_no_comparison"));
             for (const auto &entry : candidates)
                 labels.push_back(std::format("{} {}", text("ai_problem_tick"), entry.tick));
             const auto revisionLabel = [&](const int index) {
                 return labels[static_cast<std::size_t>(index)].c_str();
             };
-            static_cast<void>(Ui::ComboControl("##AgentBaseline", &selected, static_cast<int>(labels.size()),
-                                               Ui::ComboItemSource{.label = revisionLabel}, context.fonts));
+            const auto revisionIdentity = [&](int index) {
+                return index == 0 ? std::string{"none"} : std::to_string(candidates[static_cast<std::size_t>(index - 1)].tick);
+            };
+            const ScopedAgentIdentity identity{agent};
+            static_cast<void>(Ui::DrawComboPropRow(text("ai_inspection_compare").c_str(), "##AgentBaseline", selected,
+                                                   static_cast<int>(labels.size()), Ui::ComboItemSource{.label = revisionLabel},
+                                                   context.fonts, revisionIdentity));
             const auto *entry = selected != 0 ? &candidates[static_cast<std::size_t>(selected - 1)] : nullptr;
             comparisonTick = entry ? entry->tick : 0;
             return entry;
@@ -480,7 +500,7 @@ namespace Horo::Editor {
             DecisionDebugRequest command{.canRequestAction = canRequestAction};
             if (debug)
                 DrawDecisionDebug(*debug, command, context);
-            const auto *comparison = ChooseComparison(history.first(history.size() - 1), comparisonTick_, context);
+            const auto *comparison = ChooseComparison(history.first(history.size() - 1), history.back().agent, comparisonTick_, context);
             static_cast<void>(
                 Ui::InputTextControl("##AgentKeyFilter", inspectionFilter_, 65, fonts, {.hint = text("ai_inspection_filter").c_str()}));
             Ui::WrappedText(ImGui::GetContentRegionAvail().x,

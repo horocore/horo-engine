@@ -940,6 +940,7 @@ namespace {
                                           "workspace.game.ai_problem_node",
                                           "workspace.game.ai_inspection_title",
                                           "workspace.game.ai_inspection_compare",
+                                          "workspace.game.ai_inspection_no_comparison",
                                           "workspace.game.ai_inspection_filter",
                                           "workspace.game.ai_inspection_redacted",
                                           "workspace.game.ai_inspection_age",
