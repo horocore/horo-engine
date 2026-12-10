@@ -384,15 +384,23 @@ namespace {
         REQUIRE(runtime->ArmCapture().HasValue());
         REQUIRE(runtime->Step(Cutoff(1)).HasValue());
         REQUIRE(runtime->StopCapture().HasValue());
-        REQUIRE(runtime->SetControls(Event(XRSessionEvent::Ready)).HasValue());
-        REQUIRE_FALSE(runtime->Step(Cutoff(2)).Value().consumed);
+        const auto recording = runtime->RecordedScenario();
+        REQUIRE(recording.HasValue());
+        const auto exported = EncodeXRSimulatorScenario(recording.Value());
+        REQUIRE(exported.HasValue());
+        REQUIRE(runtime->SetControls(Event(XRSessionEvent::SessionLost)).HasValue());
+        REQUIRE(runtime->Step(Cutoff(2)).Value().consumed);
         REQUIRE(runtime->Snapshot().playback == XRSimulatorPlayback::Failed);
-        REQUIRE(runtime->Snapshot().session.state == XRSessionState::Focused);
+        REQUIRE(runtime->Snapshot().session.state == XRSessionState::Lost);
 
         const auto rejected = runtime->ArmCapture();
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == XRSimulatorErrors::CaptureUnavailable.code.Value());
-        REQUIRE(runtime->RecordedScenario().HasValue());
-        CHECK(runtime->RecordedScenario().Value().Complete());
+        const auto retained = runtime->RecordedScenario();
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value().Complete());
+        const auto preserved = EncodeXRSimulatorScenario(retained.Value());
+        REQUIRE(preserved.HasValue());
+        CHECK(preserved.Value() == exported.Value());
     }
 }  // namespace

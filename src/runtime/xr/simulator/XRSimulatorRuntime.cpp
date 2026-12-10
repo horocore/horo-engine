@@ -1,3 +1,4 @@
+#include "Horo/XR/XRSessionErrors.h"
 #include "XRSimulatorState.h"
 
 #include <algorithm>
@@ -229,6 +230,13 @@ namespace Horo::XR {
             return shape;
         if (auto binding = impl_->ValidateControlBindings(controls, impl_->activeBindings); binding.HasError())
             return binding;
+        const auto queued = controls.executeFrame ? impl_->pendingEvent : controls.event;
+        const auto framed = controls.executeFrame ? controls.event : impl_->controls.event;
+        const auto state = impl_->host.Snapshot().state;
+        const auto afterQueued = queued ? NextXRSessionState(state, *queued) : std::optional{state};
+        // A terminal loss prevents the staged frame from running at all.
+        if (!afterQueued || (*afterQueued != XRSessionState::Lost && framed && !NextXRSessionState(*afterQueued, *framed)))
+            return Result<void>::Failure(MakeError(XRSessionErrors::TransitionInvalid));
         if (!controls.executeFrame)
             impl_->pendingEvent = controls.event;
         else

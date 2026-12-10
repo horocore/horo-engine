@@ -1,6 +1,7 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/XR/XRErrors.h"
+#include "Horo/XR/XRSessionErrors.h"
 #include "SimulatorProjectWorkflow.h"
 #include "support/OwnedTestDirectory.h"
 #include "support/xr/XRSimulatorSampleProject.h"
@@ -82,6 +83,21 @@ namespace {
 
     XRSimulatorStep LifecycleEvent(const XRSessionEvent event) {
         return {.event = event, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0};
+    }
+
+    Result<void> StageControls(SimulatorProjectWorkflow &workflow, const XRSimulatorStep &controls) {
+        return workflow.Model().Apply({workflow.Model().Snapshot().state.session.session, XRSimulatorCommandKind::Controls, controls});
+    }
+
+    void ArmRunningCapture(SimulatorProjectWorkflow &workflow) {
+        Frame(workflow);
+        Apply(workflow, XRSimulatorCommandKind::ArmCapture);
+        Frame(workflow);
+        REQUIRE(StageControls(workflow, LifecycleEvent(XRSessionEvent::VisibilityLost)).HasValue());
+        Frame(workflow);
+        const auto state = workflow.Model().Snapshot().state;
+        REQUIRE(state.session.state == XRSessionState::Running);
+        REQUIRE(state.capture.state == XRSimulatorCaptureState::Capturing);
     }
 
     XRSimulatorScenario FaultScenario(const XRSimulatorStep &ordinary, const XRSimulatorBindingFingerprint &bindings) {
@@ -501,6 +517,97 @@ namespace {
         REQUIRE(workflow->Step().HasValue());
         Frame(*workflow);
         CHECK(X(*workflow) == Catch::Approx(initial + 2.0F));
+    }
+
+    TEST_CASE("Simulator project refuses illegal live transitions before consuming or recording them",
+              "[xr][simulator][workflow][events]") {
+        const bool pendingVisible = GENERATE(false, true);
+        CAPTURE(pendingVisible);
+        Project project;
+        auto workflow = Open(project.root);
+        ArmRunningCapture(*workflow);
+        const auto before = workflow->Model().Snapshot();
+        const auto visible = LifecycleEvent(XRSessionEvent::BecameVisible);
+        auto invalid = LifecycleEvent(XRSessionEvent::BecameFocused);
+        if (pendingVisible) {
+            REQUIRE(StageControls(*workflow, visible).HasValue());
+            invalid = before.controls;
+            invalid.event = XRSessionEvent::Started;
+        }
+        const auto refused = StageControls(*workflow, invalid);
+        REQUIRE(refused.HasError());
+        CHECK(refused.ErrorValue().code.Value() == XRSessionErrors::TransitionInvalid.code.Value());
+        const auto unchanged = workflow->Model().Snapshot().state;
+        CHECK(unchanged.session.session == before.state.session.session);
+        CHECK(unchanged.session.state == XRSessionState::Running);
+        CHECK(unchanged.playback == XRSimulatorPlayback::Running);
+        CHECK(unchanged.cursor == before.state.cursor);
+        CHECK(unchanged.capture.state == XRSimulatorCaptureState::Capturing);
+        CHECK(unchanged.capture.steps == before.state.capture.steps);
+
+        if (!pendingVisible)
+            REQUIRE(StageControls(*workflow, visible).HasValue());
+        Frame(*workflow);
+        CHECK(workflow->Model().Snapshot().state.session.state == XRSessionState::Visible);
+        REQUIRE(StageControls(*workflow, LifecycleEvent(XRSessionEvent::BecameFocused)).HasValue());
+        Frame(*workflow);
+        Frame(*workflow);
+        const auto progressed = workflow->Model().Snapshot().state;
+        CHECK(progressed.session.session == before.state.session.session);
+        CHECK(progressed.session.state == XRSessionState::Focused);
+        CHECK(progressed.cursor == before.state.cursor + 3);
+        CHECK(progressed.capture.state == XRSimulatorCaptureState::Capturing);
+        CHECK(progressed.capture.steps == before.state.capture.steps + 3);
+        REQUIRE(workflow->Preview().has_value());
+    }
+
+    TEST_CASE("Simulator project keeps a staged frame when a new event would make it illegal", "[xr][simulator][workflow][events]") {
+        Project project;
+        auto workflow = Open(project.root);
+        ArmRunningCapture(*workflow);
+        const auto before = workflow->Model().Snapshot();
+        auto frame = before.controls;
+        frame.event = XRSessionEvent::Started;
+        REQUIRE(StageControls(*workflow, frame).HasValue());
+        const auto refused = StageControls(*workflow, LifecycleEvent(XRSessionEvent::BecameVisible));
+        REQUIRE(refused.HasError());
+        CHECK(refused.ErrorValue().code.Value() == XRSessionErrors::TransitionInvalid.code.Value());
+        Frame(*workflow);
+        const auto consumed = workflow->Model().Snapshot().state;
+        CHECK(consumed.session.state == XRSessionState::Running);
+        CHECK(consumed.cursor == before.state.cursor + 1);
+        Apply(*workflow, XRSimulatorCommandKind::StopCapture);
+        const auto exported = workflow->Model().Export(consumed.session.session);
+        REQUIRE(exported.HasValue());
+        const auto recorded = ParseXRSimulatorScenario(exported.Value());
+        REQUIRE(recorded.HasValue());
+        REQUIRE(recorded.Value().Steps().size() == before.state.capture.steps + 1);
+        CHECK(recorded.Value().Steps().back().event == XRSessionEvent::Started);
+        CHECK(recorded.Value().Steps().back().executeFrame);
+    }
+
+    TEST_CASE("Simulator project still consumes and records explicit terminal loss before a staged frame",
+              "[xr][simulator][workflow][events]") {
+        Project project;
+        auto workflow = Open(project.root);
+        ArmRunningCapture(*workflow);
+        const auto before = workflow->Model().Snapshot();
+        auto frame = before.controls;
+        frame.event = XRSessionEvent::BecameVisible;
+        REQUIRE(StageControls(*workflow, frame).HasValue());
+        REQUIRE(StageControls(*workflow, LifecycleEvent(XRSessionEvent::SessionLost)).HasValue());
+        Frame(*workflow);
+        const auto terminal = workflow->Model().Snapshot().state;
+        CHECK(terminal.playback == XRSimulatorPlayback::Failed);
+        CHECK(terminal.session.state == XRSessionState::Lost);
+        CHECK(terminal.cursor == before.state.cursor + 1);
+        CHECK(terminal.capture.state == XRSimulatorCaptureState::Partial);
+        const auto exported = workflow->Model().Export(terminal.session.session);
+        REQUIRE(exported.HasValue());
+        const auto recorded = ParseXRSimulatorScenario(exported.Value());
+        REQUIRE(recorded.HasValue());
+        REQUIRE(recorded.Value().Steps().size() == before.state.capture.steps + 1);
+        CHECK(recorded.Value().Steps().back().event == XRSessionEvent::SessionLost);
     }
 
     TEST_CASE("Simulator project rejects live edits while replay owns the stream", "[xr][simulator][workflow]") {
