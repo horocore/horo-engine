@@ -19,6 +19,11 @@ namespace Horo::XR::OpenXRInternal {
             return MakeError(code, std::format("OpenXR {} failed; native result={}", operation, static_cast<std::int32_t>(result)));
         }
 
+        /** @brief Recognizes the native outcomes that invalidate the current foveation target. */
+        bool FoveationSessionLost(const XrResult result) noexcept {
+            return result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST;
+        }
+
         /** @brief Maps declared Horo uses without introducing additional native uses. */
         [[nodiscard]] XrSwapchainUsageFlags NativeUsage(const Render::RenderTextureDescriptor &texture,
                                                         const NativeSwapchainRole role) noexcept {
@@ -494,8 +499,7 @@ namespace Horo::XR::OpenXRInternal {
             const auto closed = Close();
             if (closed.HasError())
                 return Staged::Failure(closed.ErrorValue());
-            if (!closed.Value() || applied == XR_SESSION_LOSS_PENDING || applied == XR_ERROR_SESSION_LOST ||
-                applied == XR_ERROR_INSTANCE_LOST)
+            if (!closed.Value() || FoveationSessionLost(applied))
                 return Staged::Failure(NativeFailure("apply fixed foveation", applied));
             return Staged::Success(false);
         }
@@ -569,6 +573,11 @@ namespace Horo::XR::OpenXRInternal {
         // A failed native update may have changed runtime state. Keep rollback debt until fixed is positively restored.
         gazeProfileApplied_ = gazeProfileApplied_ || centers.has_value();
         const auto applied = applyFoveation_(owner.Value().session, &info);
+        if (FoveationSessionLost(applied)) {
+            // The loss result can precede its event. Fence the available target until explicit teardown.
+            lost_ = true;
+            releasedImage_ = {};
+        }
         if (applied != XR_SUCCESS)
             return Outcome::Failure(NativeFailure("update gaze foveation", applied));
         if (auto current = CheckCurrent(); current.HasError())

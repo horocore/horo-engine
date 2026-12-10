@@ -190,11 +190,34 @@ namespace Horo::Tests::OpenXR {
             CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
             REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
             CHECK(script.foveationModes.size() == 3);
-            script.rejectGazeProfile = true;
-            CHECK(swapchain.SetProjectionFoveation(centers).HasError());
-            REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
-            CHECK(script.foveationModes.size() == 5);
-            CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+            SECTION("ordinary custom refusal retains fixed fallback") {
+                script.rejectGazeProfile = GENERATE(false, true);
+                if (!script.rejectGazeProfile)
+                    script.fail = "foveation";
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                script.fail = {};
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+                CHECK(script.foveationModes.size() == 5);
+                CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+            }
+            SECTION("native loss during either profile update fences new calls") {
+                const auto loss = GENERATE(XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+                const auto restoring = GENERATE(false, true);
+                if (restoring)
+                    REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+                script.fail = "foveation";
+                script.failure = loss;
+                const auto failed = restoring ? swapchain.SetProjectionFoveation(std::nullopt) : swapchain.SetProjectionFoveation(centers);
+                REQUIRE(failed.HasError());
+                CHECK(failed.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(loss))));
+                script.fail = {};
+                const auto calls = script.calls.size();
+                CHECK(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                CHECK(swapchain.Acquire().HasError());
+                CHECK(script.calls.size() == calls);
+                CHECK(script.destroys == 0);
+            }
         } else {
             CHECK(script.creates == script.destroys);
             CHECK(swapchain.AdoptFixedProjection(target).HasError());
