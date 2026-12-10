@@ -16,6 +16,7 @@ horo_add_isolated_sources(
     editor/renderer/ViewportProjectionTargets.cmake
     editor/renderer/ViewportSurfaceTargets.cmake
     editor/widgets/DesignSystemTargets.cmake
+    editor/widgets/controls/LabelWrapTargets.cmake
     editor/screens/workspace/assets/DropPolicyTargets.cmake
     editor/screens/workspace/panels/viewport/gizmo/MathTargets.cmake
     editor/screens/workspace/panels/viewport/PresentationTargets.cmake
@@ -25,7 +26,7 @@ set(_horo_viewport_presentation_dependencies
     HoroEditorAssetDropPolicyInternal HoroAssetIdentity HoroSceneIdentity HoroEditorDocumentRevisionInternal
     HoroEditorTransformGizmoMathInternal HoroEditorViewportCameraInternal HoroFoundationCore HoroSceneCameraContract
     HoroEditorViewportSurfaceInternal HoroRenderSurface HoroRenderResourceIdentity HoroRenderLightTypes
-    HoroEditorDesignSystem HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorLocalization
+    HoroEditorDesignSystem HoroEditorLabelWrapInternal HoroEditorUiLayout HoroEditorTheme HoroEditorIcons HoroEditorLocalization
     HoroInputPresentation HoroEditorControlMetadataInternal HoroEditorGuiLiveApi HoroUiAccessibilityTypes
     HoroFoundation HoroFoundationJsonInternal HoroThirdPartyImGui nlohmann_json)
 horo_verify_isolated_links(HoroEditorViewportPresentationInternal ${_horo_viewport_presentation_dependencies})

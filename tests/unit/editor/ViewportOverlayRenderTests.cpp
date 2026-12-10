@@ -6,6 +6,7 @@
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -144,7 +145,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
     const auto activate = [&](const std::string_view key) {
         auto *window = ImGui::FindWindowByName("Scene review test");
         REQUIRE(window);
-        const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+        const auto label = std::string{"###"}.append(key);
         const auto workspaceId = window->GetID(review.workspaceIdentity.c_str());
         const int high = static_cast<int>(review.id >> 32U);
         const int low = static_cast<int>(review.id & 0xffffffffU);
@@ -198,6 +199,18 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         CHECK(decision->action == Action::ConfirmImpact);
     }
 
+    SECTION("A queued impact confirmation cannot apply an already confirmed review") {
+        review.requiresSpatialWarning = true;
+        CHECK_FALSE(draw());
+        activate("confirm_spatial_impact");
+        review.impactConfirmed = true;
+        CHECK_FALSE(draw());
+        activate("apply");
+        const auto decision = draw();
+        REQUIRE(decision);
+        CHECK(decision->action == Action::Apply);
+    }
+
     SECTION("A queued keyboard activation cannot apply a replacement proposal") {
         CHECK_FALSE(draw());
         activate("apply");
@@ -214,6 +227,67 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         CHECK(fresh->id == review.id);
         CHECK(fresh->action == Action::Apply);
     }
+}
+
+TEST_CASE("Viewport scene review keeps localized approval labels legible at narrow widths", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const auto *locale = GENERATE("en-US", "tr-TR");
+    const bool removal = GENERATE(false, true);
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{locale}};
+    LoadViewportCatalog(localization, locale);
+    AgentSceneReviewView review{.id = 41, .objectCount = 1, .requiresSpatialWarning = true, .workspaceIdentity = "workspace"};
+    if (removal)
+        review.removals.push_back({12, "Review target"});
+
+    const auto withoutLayoutWhitespace = [](std::string text) {
+        std::erase_if(text, [](const char value) {
+            return value == ' ' || value == '\n' || value == '\r';
+        });
+        return text;
+    };
+    const auto draw = [&](const float width, const bool narrow) {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({width, 500});
+        ImGui::Begin("Scaled scene approval", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        const auto available = ImGui::GetContentRegionAvail().x;
+        const std::array keys{review.impactConfirmed ? "apply" : (removal ? "confirm_removal_impact" : "confirm_spatial_impact"),
+                              "discard"};
+        ImGui::LogToBuffer();
+        CHECK_FALSE(DrawViewportSceneReview(review, gui.Fonts(), localization));
+        const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+        ImGui::LogFinish();
+        for (const auto *key : keys) {
+            CAPTURE(locale, key, width);
+            const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+            const auto letters = withoutLayoutWhitespace(label);
+            const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), DesignSystem::ComponentSize::Medium);
+            const Theme::ScopedTextStyle font{nullptr, metrics.fontSize, Theme::FontPx::Sans};
+            if (narrow)
+                CHECK(ImGui::CalcTextSize(label.c_str()).x + 2.0F * metrics.paddingX > available);
+            std::size_t matches = 0;
+            for (auto begin = output.find('['); begin != std::string::npos; begin = output.find('[', begin + 1)) {
+                const auto end = output.find(']', begin + 1);
+                REQUIRE(end != std::string::npos);
+                const auto button = std::string_view{output}.substr(begin + 1, end - begin - 1);
+                if (withoutLayoutWhitespace(std::string{button}) == letters) {
+                    ++matches;
+                    CHECK((button.find('\n') != std::string_view::npos) == narrow);
+                }
+            }
+            CHECK(matches == 1);
+        }
+        CHECK(ImGui::GetWindowWidth() == width);
+        ImGui::End();
+        gui.EndFrame();
+    };
+    Theme::ApplyUiScale(100, 1.0F, 2.0F);
+    draw(134.0F, true);
+    review.impactConfirmed = true;
+    draw(134.0F, true);
+    Theme::ApplyUiScale(100, 1.0F, 1.0F);
+    draw(650.0F, false);
 }
 
 TEST_CASE("Viewport status keeps the object badge when a localized action cannot fit", "[unit][editor][viewport]") {

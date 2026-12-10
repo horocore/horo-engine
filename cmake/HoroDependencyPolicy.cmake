@@ -696,7 +696,8 @@ horo_allow_target_dependencies(TARGET HoroEditorViewportSurfaceInternal
     DEPENDENCIES HoroFoundationCore HoroRenderSurface HoroRenderLightTypes)
 horo_allow_target_dependencies(TARGET HoroEditorViewportPresentationInternal
     DEPENDENCIES HoroEditorTransformGizmoMathInternal HoroEditorViewportCameraInternal HoroFoundationCore
-        HoroEditorViewportSurfaceInternal HoroEditorDesignSystem HoroEditorTheme HoroEditorLocalization HoroEditorAssetDropPolicyInternal)
+        HoroEditorViewportSurfaceInternal HoroEditorDesignSystem HoroEditorTheme HoroEditorLocalization HoroEditorAssetDropPolicyInternal
+        HoroEditorLabelWrapInternal)
 horo_allow_target_dependencies(TARGET HoroEditorNavigationOverlayInternal
     DEPENDENCIES HoroEditorNavigationViewport HoroEditorViewportCameraInternal HoroEditorViewportProjectionInternal
         HoroEditorViewportPresentationInternal HoroEditorGuiLiveApi HoroEditorDesignSystem HoroEditorLocalization

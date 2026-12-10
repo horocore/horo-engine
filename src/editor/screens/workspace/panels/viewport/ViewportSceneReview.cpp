@@ -1,5 +1,6 @@
 #include "ViewportSceneReview.h"
 
+#include "EditorUiLabelWrap.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
@@ -9,6 +10,22 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Keeps a localized review action legible and its keyboard identity stable across wrapping. */
+        bool DrawReviewAction(const ILocalizationService &localization, const char *key, const Theme::Fonts &fonts) {
+            const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+            const auto &tokens = Theme::GetActiveTokens();
+            const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Medium);
+            const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+            const auto layout = [&] {
+                const Theme::ScopedTextStyle text{fonts.sans, metrics.fontSize, Theme::FontPx::Sans};
+                return Ui::MeasureWrappedButtonLabel(label, key, available, metrics, available);
+            }();
+            return Ui::Button({.label = layout.label.c_str(),
+                               .size = {0, layout.height / tokens.sizes.uiScale},
+                               .font = fonts.sans,
+                               .style = {.width = Ui::StyleWidth::FillAvailable}});
+        }
+
         /** @brief Formats an authored vector for the text alternative to a spatial preview. */
         std::string ReviewValue(const Math::Vec3 &value) {
             return std::format("({}, {}, {})", value.x, value.y, value.z);
@@ -97,16 +114,13 @@ namespace Horo::Editor {
         }
         DrawSceneReviewDetails(review, fonts, localization);
         const bool confirmImpact = (review.requiresSpatialWarning || removesObjects) && !review.impactConfirmed;
-        const auto confirmationKey = removesObjects ? "workspace.viewport.agent_review.confirm_removal_impact"
-                                                    : "workspace.viewport.agent_review.confirm_spatial_impact";
-        const auto apply = localization.Get("editor", confirmImpact ? confirmationKey : "workspace.viewport.agent_review.apply");
-        const auto discard = localization.Get("editor", "workspace.viewport.agent_review.discard");
+        const auto confirmationKey = removesObjects ? "confirm_removal_impact" : "confirm_spatial_impact";
         // Pending navigation input belongs to the review and workspace that presented the button.
         ImGui::PushID(review.workspaceIdentity.c_str());
         ImGui::PushID(static_cast<int>(review.id >> 32U));
         ImGui::PushID(static_cast<int>(review.id & 0xffffffffU));
-        const bool approved = Ui::Button({.label = apply.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
-        const bool rejected = Ui::Button({.label = discard.c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
+        const bool approved = DrawReviewAction(localization, confirmImpact ? confirmationKey : "apply", fonts);
+        const bool rejected = DrawReviewAction(localization, "discard", fonts);
         ImGui::PopID();
         ImGui::PopID();
         ImGui::PopID();
