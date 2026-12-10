@@ -22,23 +22,16 @@ namespace Horo::Application::Internal {
         }
     }  // namespace
 
-    /** @copydoc SimulatorPlayHost::Impl::CurrentAim */
-    std::optional<SimulatorPlayHost::Impl::ActiveAim> SimulatorPlayHost::Impl::CurrentAim(const XRTrackedDeviceRole role) const noexcept {
-        if (role != XRTrackedDeviceRole::LeftController && role != XRTrackedDeviceRole::RightController)
+    /** @copydoc SimulatorPlayHost::Impl::FindTrackedAim */
+    std::optional<SimulatorPlayHost::Impl::TrackedAim> SimulatorPlayHost::Impl::FindTrackedAim(const XRTrackingSnapshot &tracking,
+                                                                                               const XRTrackedDeviceRole role) noexcept {
+        if (tracking.Focus() != XRTrackingFocusState::Focused || tracking.State() != XRTrackingState::Active)
             return std::nullopt;
-        if (!Readable() || !input || !input->RoutingEligible() || !committedInputFrame ||
-            committedInputFrame != composition.router.Snapshot().frame || !activeInput || !activeInput->projection ||
-            !activeInput->coordinator->Current())
-            return std::nullopt;
-        const auto *tracking = runtime->Tracking();
-        if (!tracking || tracking->Session() != activeInput->session || tracking->Focus() != XRTrackingFocusState::Focused ||
-            tracking->State() != XRTrackingState::Active || tracking->BindingRevision() != activeInput->coordinator->Revision())
-            return std::nullopt;
-        const auto devices = tracking->Devices();
+        const auto devices = tracking.Devices();
         const auto controller = std::ranges::find(devices, role, &XRTrackedDeviceRecord::role);
         if (controller == devices.end() || controller->state != XRTrackedDeviceState::Tracked)
             return std::nullopt;
-        const auto poses = tracking->Poses();
+        const auto poses = tracking.Poses();
         const auto aim = std::ranges::find_if(poses, [&](const XRTrackedPoseRecord &pose) {
             return pose.device == controller->id && pose.kind == XRTrackedPoseKind::Aim;
         });
@@ -46,16 +39,33 @@ namespace Horo::Application::Internal {
             return std::nullopt;
         const auto &pose = aim->sample;
         const auto &parts = pose.Components();
-        if (pose.Purpose() != XRPosePurpose::SimulationInput || pose.Session() != tracking->Session() ||
-            pose.Time().runtimeSample != tracking->SampledAt() || pose.Source().kind != XRSpaceKind::Action ||
-            pose.Target().kind != XRSpaceKind::Local || pose.Target().worldOriginRevision != tracking->WorldOriginRevision() ||
+        if (pose.Purpose() != XRPosePurpose::SimulationInput || pose.Session() != tracking.Session() ||
+            pose.Time().runtimeSample != tracking.SampledAt() || pose.Source().kind != XRSpaceKind::Action ||
+            pose.Target().kind != XRSpaceKind::Local || pose.Target().worldOriginRevision != tracking.WorldOriginRevision() ||
             parts.confidence != XRTrackingConfidence::High || parts.positionMeters.validity != XRPoseComponentValidity::Tracked ||
             parts.orientation.validity != XRPoseComponentValidity::Tracked)
             return std::nullopt;
-        return ActiveAim{{role, controller->id, DescribeXRInteractionCutoff(*tracking), scene->identity, scene->structuralRevision,
+        return TrackedAim{controller->id, &pose};
+    }
+
+    /** @copydoc SimulatorPlayHost::Impl::CurrentAim */
+    std::optional<SimulatorPlayHost::Impl::ActiveAim> SimulatorPlayHost::Impl::CurrentAim(const XRTrackedDeviceRole role) const noexcept {
+        const auto foundRole = std::ranges::find(AimRoles, role);
+        if (foundRole == AimRoles.end() || !Readable() || !input || !input->RoutingEligible() || !committedInputFrame ||
+            committedInputFrame != composition.router.Snapshot().frame || !activeInput || !activeInput->projection ||
+            !activeInput->coordinator->Current())
+            return std::nullopt;
+        const auto *tracking = runtime->Tracking();
+        if (!tracking || tracking->Session() != activeInput->session || tracking->BindingRevision() != activeInput->coordinator->Revision())
+            return std::nullopt;
+        const auto aim = FindTrackedAim(*tracking, role);
+        if (!aim)
+            return std::nullopt;
+        const auto roleIndex = static_cast<std::size_t>(foundRole - AimRoles.begin());
+        return ActiveAim{{role, aim->device, DescribeXRInteractionCutoff(*tracking), scene->identity, scene->structuralRevision,
                           scene->trackingRootRevision, committedInputFrame, activeInput->lastUnfocusedInputFrame,
-                          input->ReadPlayerAssignmentRevision()},
-                         &pose};
+                          activeInput->lastUnavailableAimInputFrames[roleIndex], input->ReadPlayerAssignmentRevision()},
+                         aim->pose};
     }
 
     /** @copydoc SimulatorPlayHost::ReadSimulatorAim */

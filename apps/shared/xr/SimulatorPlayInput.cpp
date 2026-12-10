@@ -154,8 +154,16 @@ namespace Horo::Application::Internal {
         }
         if (sampled.HasValue() && raw.frame == context.frameNumber) {
             const auto *published = impl_->runtime->Tracking();
-            if (published && published->Sequence() != sequence)
+            if (published && published->Sequence() != sequence) {
                 impl_->committedInputFrame = raw.frame;
+                auto *active = impl_->activeInput.get();
+                if (active && active->session == published->Session()) {
+                    // Record tracking gaps even when the Agent dock is not reading.
+                    for (std::size_t roleIndex = 0; roleIndex < Impl::AimRoles.size(); ++roleIndex)
+                        if (!Impl::FindTrackedAim(*published, Impl::AimRoles[roleIndex]))
+                            active->lastUnavailableAimInputFrames[roleIndex] = raw.frame;
+                }
+            }
         }
         // Failed simulation publishes no synthetic candidate; the same commit preserves physical input.
         return sampled;

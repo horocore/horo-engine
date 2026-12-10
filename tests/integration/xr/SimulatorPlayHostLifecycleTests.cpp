@@ -235,15 +235,42 @@ namespace {
         CHECK(fixture.simulator->QuerySimulatorAim(wrongRole, hits).HasError());
         CHECK(hits == previous);
 
+        REQUIRE(controls.sources[3].role == RightController);
+        REQUIRE(controls.sources[3].kind == XRTrackedPoseKind::Grip);
+        REQUIRE(controls.sources[3].state == XRTrackedDeviceState::Tracked);
+        const auto trackedRightAim = controls.sources[4];
         controls.sources[4].state = XRTrackedDeviceState::TrackingLost;
         controls.sources[4].pose.positionValid = false;
         controls.sources[4].pose.orientationValid = false;
         Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
         fixture.Frame();
+        CHECK(fixture.model->Snapshot().state.session.admitsActions);
         CHECK(fixture.simulator->ReadSimulatorAim(LeftController));
         CHECK_FALSE(fixture.simulator->ReadSimulatorAim(RightController));
         CHECK(fixture.simulator->QuerySimulatorAim(*right, hits).HasError());
         CHECK(hits == previous);
+
+        controls.sources[4] = trackedRightAim;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+        const auto recovered = fixture.simulator->ReadSimulatorAim(RightController);
+        const auto uninterrupted = fixture.simulator->ReadSimulatorAim(LeftController);
+        REQUIRE(recovered);
+        REQUIRE(uninterrupted);
+        CHECK(recovered->device == right->device);
+        CHECK(recovered->cutoff.session == right->cutoff.session);
+        CHECK(recovered->scene == right->scene);
+        CHECK_FALSE(recovered->SharesSource(*right));
+        CHECK(uninterrupted->SharesSource(*left));
+        CHECK(fixture.simulator->QuerySimulatorAim(*right, hits).HasError());
+        CHECK(hits == previous);
+        const auto freshLeft = fixture.simulator->QuerySimulatorAim(*uninterrupted, hits);
+        Require(freshLeft);
+        CHECK(freshLeft.Value() == 0);
+        const auto freshRight = fixture.simulator->QuerySimulatorAim(*recovered, hits);
+        Require(freshRight);
+        CHECK(freshRight.Value() == 1);
+        CHECK(hits.front().value == 2);
     }
 
     TEST_CASE("Shared simulator rebinds assigned input after a live map change without replacing the session",

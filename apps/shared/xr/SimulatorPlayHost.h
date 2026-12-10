@@ -28,6 +28,7 @@ namespace Horo::Application::Internal {
         std::uint64_t trackingRootRevision{};
         Input::FrameNumber inputFrame{};
         Input::FrameNumber lastUnfocusedInputFrame{}; /**< Consumed action-ineligible frame in this simulator session. */
+        Input::FrameNumber lastUnavailableAimInputFrame{}; /**< Most recent committed tracking frame without this role's valid Aim. */
         std::optional<std::uint64_t> playerAssignment;
 
         constexpr bool operator==(const SimulatorAimSample &) const noexcept = default;
@@ -37,7 +38,8 @@ namespace Horo::Application::Internal {
             return role == other.role && device == other.device && cutoff.session == other.cutoff.session &&
                    cutoff.origin == other.cutoff.origin && cutoff.bindingRevision == other.cutoff.bindingRevision && scene == other.scene &&
                    structuralRevision == other.structuralRevision && trackingRootRevision == other.trackingRootRevision &&
-                   lastUnfocusedInputFrame == other.lastUnfocusedInputFrame && playerAssignment == other.playerAssignment;
+                   lastUnfocusedInputFrame == other.lastUnfocusedInputFrame &&
+                   lastUnavailableAimInputFrame == other.lastUnavailableAimInputFrame && playerAssignment == other.playerAssignment;
         }
     };
 
