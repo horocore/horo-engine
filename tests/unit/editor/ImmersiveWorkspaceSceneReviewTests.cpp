@@ -4,6 +4,7 @@
 #include "AgentTurnMcp.h"
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
+#include "EditorMcpCommandTestSupport.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
@@ -11,6 +12,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/RuntimeHost.h"
+#include "Horo/Runtime/Scene/LightComponent.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/SceneSource.h"
 #include "ImmersiveSpeechTestSupport.h"
@@ -815,6 +817,100 @@ namespace Horo::Editor {
                 CHECK_FALSE(workspace.ViewModel().SceneReview());
                 CHECK(conflicts.empty());
             }
+        }
+
+        TEST_CASE("The viewport light brush stages only its exact approved authored Scene targets", "[agent][scene-review][magic-tool]") {
+            using namespace McpCommandTests;
+            constexpr auto Project = "project-one";
+            constexpr auto Tool = "viewport.propose_light_state";
+            const Horo::Tests::OwnedTestDirectory directory{"workspace-light-brush"};
+            const auto root = std::filesystem::canonical(directory.Path());
+            const auto scene = root / "assets/scenes/main.horo";
+            HoroEditorWorkspaceControllerFilesystemTests::PrepareEmptyDefaultScene(root, scene);
+            const Runtime::LightComponent light{.kind = Runtime::LightKind::Point};
+            const std::array<SceneSource::SceneObjectSnapshot, 3> objects{{
+                {.id = {7}, .name = "Inside light", .localTransform = {.translation = {0.25F, 0, 0}}, .components = {.light = light}},
+                {.id = {8}, .name = "Outside light", .localTransform = {.translation = {3, 0, 0}}, .components = {.light = light}},
+                {.id = {9}, .name = "Inside prop", .localTransform = {.translation = {-0.25F, 0, 0}}},
+            }};
+            const auto originalDisk = SceneSource::EncodeSceneSource({.objects = objects});
+            REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << originalDisk));
+
+            Runtime::RuntimeSceneService scenes;
+            const CancellationSource lifetime;
+            REQUIRE(scenes.Startup(lifetime.Token()).HasValue());
+            EditorWorkspaceDependencies dependencies;
+            dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
+            EditorWorkspaceController workspace{root, scenes, {}, dependencies};
+            REQUIRE_FALSE(workspace.InitializationError());
+            const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = lifetime.Token()};
+            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+            workspace.SynchronizeRuntimeScenePreview();
+            const auto &view = workspace.ViewModel();
+            const auto fence = view.AssetDropFence();
+            const auto endpoint = workspace.BindSceneInspection(Project, 3);
+            EditorCommandMcpAdmission admission{
+                .client = "light-brush-test",
+                .project = Project,
+                .trustRevision = 3,
+                .grants = {std::string{EditorSceneInspectionGrant}, std::string{EditorSceneProposalGrant}},
+            };
+            const auto opened = EditorCommandMcpSession::Create({.inspection = endpoint}, std::move(admission), Mcp::Test::Authorization());
+            REQUIRE(opened.HasValue());
+            auto &session = *opened.Value();
+            const auto brushRequest = [&](std::string name, Json targets) {
+                return Command(std::move(name), Tool,
+                               {{"scene", {{"epoch", fence.replacementEpoch}, {"revision", fence.revision.value}}},
+                                {"objects", std::move(targets)},
+                                {"enabled", false},
+                                {"brush", {{"pointsMeters", {{0, -1, 0}, {0, 1, 0}}}, {"radiusMeters", 1}}}});
+            };
+            const auto authoredUnchanged = [&] {
+                CHECK(view.documentRevision == fence.revision);
+                CHECK_FALSE(view.isDirty);
+                CHECK_FALSE(view.canUndo);
+                for (const auto id : {objects[0].id, objects[1].id}) {
+                    const auto object = std::ranges::find(view.objects, id, &SceneObject::id);
+                    REQUIRE(object != view.objects.end());
+                    REQUIRE(object->components.light);
+                    CHECK(object->components.light->enabled);
+                }
+            };
+
+            const auto unapproved = brushRequest("unapproved-brush", {7});
+            CHECK(session.Client()->Call(unapproved).HasError());
+            CHECK_FALSE(view.SceneReview());
+            const std::array invalidTargets{std::pair{8, "mcp.tool_input_invalid"}, std::pair{9, "scene_transaction.invalid"}};
+            for (const auto &[target, reason] : invalidTargets) {
+                const auto mixed = brushRequest("mixed-brush-" + std::to_string(target), {7, target});
+                Approve(session, mixed);
+                const auto rejected = Execute(session, mixed);
+                CHECK(rejected.at("status") == "failed");
+                CHECK(rejected.at("error").at("code") == reason);
+                CHECK_FALSE(view.SceneReview());
+                authoredUnchanged();
+            }
+
+            const auto single = brushRequest("inside-light", {7});
+            Approve(session, single);
+            const auto staged = Execute(session, single);
+            REQUIRE(staged.at("status") == "succeeded");
+            REQUIRE(view.SceneReview());
+            const auto &review = *view.SceneReview();
+            CHECK(staged.at("result").at("reviewId") == std::to_string(review.id));
+            REQUIRE(review.lights.size() == 1);
+            CHECK(review.lights.front().object == objects[0].id.value);
+            CHECK(review.lights.front().name == objects[0].name);
+            CHECK_FALSE(review.lights.front().enabled);
+            authoredUnchanged();
+
+            REQUIRE(session.Close().HasValue());
+            workspace.SynchronizeRuntimeScenePreview();
+            CHECK_FALSE(view.SceneReview());
+            authoredUnchanged();
+            std::ifstream disk{scene, std::ios::binary};
+            REQUIRE(disk.good());
+            CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == originalDisk);
         }
 
         TEST_CASE("Immersive replay stages and approves exactly one real Scene change", "[agent][immersive][replay][scene-review]") {
