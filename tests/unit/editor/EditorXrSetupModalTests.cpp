@@ -115,6 +115,31 @@ namespace {
         CHECK_FALSE(fixture.host.HasOpenModal());
     }
 
+    TEST_CASE("XR Setup shows configured locomotion comfort while the runtime is unavailable", "[editor][xr][setup][comfort]") {
+        SetupFixture fixture;
+        CHECK(fixture.Draw().find(fixture.Label("comfort_reduced_motion")) == std::string::npos);
+
+        fixture.setup.report.comfort = EditorXrComfortObservation{.locomotion = EditorXrLocomotionMode::ArmSwing,
+                                                                  .teleportAlternative = EditorXrTeleportAlternative::Selected,
+                                                                  .reducedMotion = true,
+                                                                  .maximumVignetteOpacity = 0.4F,
+                                                                  .artificialSpeedCapMetersPerSecond = 2.5F,
+                                                                  .snapTurnAngleDegrees = 30.0F};
+        const auto configured = fixture.Draw();
+        for (const auto *key : {"runtime_missing", "comfort_reduced_motion", "comfort_enabled", "comfort_arm_swing",
+                                "comfort_teleport_selected", "comfort_snap_turn", "comfort_speed_cap", "comfort_vignette"})
+            CHECK(configured.find(fixture.Label(key)) != std::string::npos);
+        CHECK(configured.find("2.5") != std::string::npos);
+        CHECK(configured.find("30") != std::string::npos);
+        CHECK(configured.find("40%") != std::string::npos);
+
+        fixture.setup.report.comfort = EditorXrComfortObservation{};
+        const auto unavailable = fixture.Draw();
+        for (const auto *key : {"comfort_disabled", "comfort_movement_none", "comfort_teleport_unavailable", "comfort_use_authored"})
+            CHECK(unavailable.find(fixture.Label(key)) != std::string::npos);
+        CHECK(unavailable.find(fixture.Label("comfort_teleport_selected")) == std::string::npos);
+    }
+
     TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
         SetupFixture fixture;
         auto &inspection = fixture.setup.inspection;

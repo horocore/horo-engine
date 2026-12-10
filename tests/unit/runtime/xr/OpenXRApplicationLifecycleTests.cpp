@@ -4147,16 +4147,19 @@ namespace Horo::Tests::OpenXRApplication {
         enum class TeleportRoute {
             Primary,
             ReducedMotionOptIn,
-            ReducedMotionOptOut
+            ReducedMotionOptOut,
+            ReducedMotionWithoutAlternative
         };
-        const auto route = GENERATE(TeleportRoute::Primary, TeleportRoute::ReducedMotionOptIn, TeleportRoute::ReducedMotionOptOut);
+        const auto route = GENERATE(TeleportRoute::Primary, TeleportRoute::ReducedMotionOptIn, TeleportRoute::ReducedMotionOptOut,
+                                    TeleportRoute::ReducedMotionWithoutAlternative);
         const bool alternative = route != TeleportRoute::Primary;
-        const bool shouldTeleport = route != TeleportRoute::ReducedMotionOptOut;
+        const bool shouldTeleport = route == TeleportRoute::Primary || route == TeleportRoute::ReducedMotionOptIn;
         CAPTURE(alternative, shouldTeleport);
         auto document = OpenXRProduct::Json::parse(OpenXRProduct::InstalledProductFixture::BindingDocument());
         auto &locomotion = document["locomotion"];
         locomotion = {{"actor", 17}, {"speedMetersPerSecond", 2.5}};
-        locomotion[alternative ? "reducedMotionTeleport" : "teleport"] = {{"action", "select"}, {"maximumDistanceMeters", 6.0}};
+        if (route != TeleportRoute::ReducedMotionWithoutAlternative)
+            locomotion[alternative ? "reducedMotionTeleport" : "teleport"] = {{"action", "select"}, {"maximumDistanceMeters", 6.0}};
         const auto addPose = [&](const XR::XRTrackedDeviceRole role, const XR::XRTrackedPoseKind kind, const char *path,
                                  const char *label) {
             document["poses"].push_back({{"profile", 1},
@@ -4174,13 +4177,35 @@ namespace Horo::Tests::OpenXRApplication {
         }
         ConfigurationResolutionRequest settings;
         settings.invocation.emplace(SettingKey{"xr.locomotion.reduced_motion"}, ConfigurationInputValue{alternative, std::nullopt});
+        const bool requestAlternative =
+            route == TeleportRoute::ReducedMotionOptIn || route == TeleportRoute::ReducedMotionWithoutAlternative;
         settings.invocation.emplace(SettingKey{"xr.locomotion.teleport_when_reduced"},
-                                    ConfigurationInputValue{route == TeleportRoute::ReducedMotionOptIn, std::nullopt});
+                                    ConfigurationInputValue{requestAlternative, std::nullopt});
+        settings.invocation.emplace(SettingKey{"xr.locomotion.maximum_vignette_percent"},
+                                    ConfigurationInputValue{std::int64_t{40}, std::nullopt});
+        settings.invocation.emplace(SettingKey{"xr.locomotion.artificial_speed_cap_centimeters_per_second"},
+                                    ConfigurationInputValue{std::int64_t{250}, std::nullopt});
         ApplicationFixture fixture{document.dump(), std::move(settings), alternative ? 9 : 6};
         fixture.script.actions.tracking.enabled = true;
         fixture.script.actions.tracking.suggestedPoseBindings = static_cast<unsigned>(document["poses"].size());
         fixture.script.actions.sample.boolean = XR_FALSE;
-        auto scene = PublishPlay(fixture, Input::PlayerId{7});
+        fixture.CreatePlay();
+        using Editor::EditorXrTeleportAlternative;
+        const auto comfort = fixture.play->ReadSetup().comfort;
+        CHECK(comfort.has_value());
+        if (comfort) {
+            CHECK(comfort->reducedMotion == alternative);
+            CHECK(comfort->locomotion ==
+                  (alternative ? Editor::EditorXrLocomotionMode::ArmSwing : Editor::EditorXrLocomotionMode::Teleport));
+            CHECK(comfort->maximumVignetteOpacity == 0.4F);
+            CHECK(comfort->artificialSpeedCapMetersPerSecond == 2.5F);
+            CHECK_FALSE(comfort->snapTurnAngleDegrees);
+            const auto expected = route == TeleportRoute::ReducedMotionOptIn    ? EditorXrTeleportAlternative::Selected
+                                  : route == TeleportRoute::ReducedMotionOptOut ? EditorXrTeleportAlternative::Available
+                                                                                : EditorXrTeleportAlternative::Unavailable;
+            CHECK(comfort->teleportAlternative == expected);
+        }
+        auto scene = ActivatePlay(fixture, Input::PlayerId{7});
         auto character = SpawnedActiveWorldWithController();
         const auto runtime = fixture.scene->View().RuntimeId();
         const auto before = RequireValue(character.world->ControllerTransform(character.controller));

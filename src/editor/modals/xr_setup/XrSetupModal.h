@@ -20,6 +20,8 @@ namespace Horo::Editor {
         void OnClose(ModalCloseReason) override;
 
     private:
+        /** @brief Draws immutable project comfort preferences and authored alternatives. */
+        void DrawComfortObservation(const EditorXrComfortObservation &comfort) const;
         /** @brief Shows measured rates and ordered view dimensions from the last admitted Setup test. */
         void DrawDisplayObservation(const EditorXrDisplayObservation &display, float width) const;
         /** @brief Draws the owned redacted inspection report. */

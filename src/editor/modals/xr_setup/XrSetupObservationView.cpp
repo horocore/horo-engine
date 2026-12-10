@@ -148,6 +148,32 @@ namespace Horo::Editor {
         };
     }  // namespace
 
+    /** @copydoc XrSetupModal::DrawComfortObservation */
+    void XrSetupModal::DrawComfortObservation(const EditorXrComfortObservation &comfort) const {
+        if (!ImGui::BeginTable("##XrComfort", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg))
+            return;
+        constexpr std::array movementKeys{"comfort_movement_none", "comfort_stick", "comfort_arm_swing", "comfort_room_scale",
+                                          "comfort_teleport"};
+        constexpr std::array alternativeKeys{"comfort_teleport_unavailable", "comfort_teleport_available", "comfort_teleport_selected"};
+        const InspectionRows rows{context_};
+        rows.Text(Text("comfort_reduced_motion"), Text(comfort.reducedMotion ? "comfort_enabled" : "comfort_disabled"));
+        rows.Text(Text("comfort_movement"), Text(InspectionKey(comfort.locomotion, movementKeys)));
+        rows.Text(Text("comfort_teleport_alternative"), Text(InspectionKey(comfort.teleportAlternative, alternativeKeys)));
+        rows.Begin(Text("comfort_snap_turn"));
+        if (const auto angle = comfort.snapTurnAngleDegrees)
+            rows.Numbers("{:.1f}°", *angle);
+        else
+            rows.Cell(Text("inspect_not_available"));
+        rows.Begin(Text("comfort_speed_cap"));
+        if (const auto cap = comfort.artificialSpeedCapMetersPerSecond)
+            rows.Numbers("{:.2f} m/s", *cap);
+        else
+            rows.Cell(Text("comfort_use_authored"));
+        rows.Begin(Text("comfort_vignette"));
+        rows.Numbers("{:.0f}%", comfort.maximumVignetteOpacity * 100.0F);
+        ImGui::EndTable();
+    }
+
     /** @copydoc XrSetupModal::DrawInspection */
     void XrSetupModal::DrawInspection(const EditorXrInspectionSnapshot &report) const {
         using enum EditorXrInspectionStatus;

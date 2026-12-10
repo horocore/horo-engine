@@ -328,6 +328,8 @@ namespace Horo::Editor {
             const auto *guidance = testRequestIssue_ == Capacity ? "request_capacity" : IssueKey(testRequestIssue_);
             Ui::WrappedText(width, Text(guidance), Theme::Muted(), fonts);
         }
+        if (report.comfort)
+            DrawComfortObservation(*report.comfort);
         DrawInspection(setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{});
         if (auto *preview = setup_ ? setup_->HapticPreview() : nullptr)
             DrawHapticPreview(*preview);
