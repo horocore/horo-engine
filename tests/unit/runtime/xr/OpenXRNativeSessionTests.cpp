@@ -78,6 +78,8 @@ namespace Horo::Tests::OpenXR {
                                           XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
                 if (Script::active->fail == "malformed-anchor-location")
                     location->locationFlags &= ~XR_SPACE_LOCATION_POSITION_VALID_BIT;
+                if (Script::active->fail == "withdraw-anchor-fence")
+                    Script::active->stale = true;
                 location->pose = {{0, 0, 0, 1}, {1, 2, 3}};
                 return Script::Record("locate-anchor");
             }
@@ -215,6 +217,7 @@ namespace Horo::Tests::OpenXR {
         bool requested = true;
         std::string_view destroyFailure;
         bool malformedLocation{};
+        bool withdrawNativeFence{};
         SECTION("advertisement alone grants no native access") {
             requested = false;
         }
@@ -227,6 +230,9 @@ namespace Horo::Tests::OpenXR {
         }
         SECTION("contradictory tracked flags withdraw an earlier pose") {
             malformedLocation = true;
+        }
+        SECTION("native composition withdrawal redacts an otherwise focused anchor grant") {
+            withdrawNativeFence = true;
         }
         if (requested)
             request.extensions = extensions;
@@ -261,6 +267,28 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(located.HasValue());
         REQUIRE(located.Value().Observation().pose);
         const auto interruptedAt = XRRuntimeTime::Create(21).Value();
+        if (withdrawNativeFence) {
+            fixture.script.fail = "withdraw-anchor-fence";
+            const auto sampled = fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), interruptedAt);
+            CHECK(sampled.HasError());
+            if (sampled.HasError())
+                CHECK(ErrorChainContains(sampled.ErrorValue(), XRErrors::CapabilityStale.domain, XRErrors::CapabilityStale.code));
+            CHECK(lifecycle->Snapshot().admitsActions);
+            CHECK(publication->Read(scope, anchor.Value(), interruptedAt).HasError());
+            CHECK(std::ranges::count(fixture.script.calls, "destroy-anchor-space") == 0);
+            fixture.script.fail = {};
+            fixture.script.stale = false;
+            const auto locations = std::ranges::count(fixture.script.calls, "locate-anchor");
+            const auto later = XRRuntimeTime::Create(22).Value();
+            CHECK(fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), later).HasError());
+            CHECK(std::ranges::count(fixture.script.calls, "locate-anchor") == locations);
+            CHECK(publication->Read(scope, anchor.Value(), later).HasError());
+            REQUIRE(fixture.owner.StopSpatialAnchors(scope, XRAnchorWithdrawal::ProviderStopped).HasValue());
+            CHECK(std::ranges::count(fixture.script.calls, "destroy-anchor-space") == 1);
+            CHECK(fixture.script.liveSessions == 1);
+            REQUIRE(fixture.owner.Close().HasValue());
+            return;
+        }
         if (malformedLocation) {
             fixture.script.fail = "malformed-anchor-location";
             RequireFailureIdentity(fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), interruptedAt),

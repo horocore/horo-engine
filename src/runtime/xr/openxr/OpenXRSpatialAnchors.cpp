@@ -274,6 +274,10 @@ namespace Horo::XR::OpenXRInternal {
             }
             return Result<void>::Failure(AnchorFailure("xrLocateSpace(anchor)", status));
         }
+        if (const auto currentOwner = Validate(scope.space.id.session); currentOwner.HasError()) {
+            anchors_.Withdraw(XRAnchorWithdrawal::ProviderStopped);
+            return currentOwner;
+        }
         const bool wellFormed = ValidLocationEvidence(located);
         const auto observation = wellFormed ? Observation(located, now) : XRAnchorObservation{now, XRAnchorLocalization::Lost, {}};
         const bool validPose = !observation.pose || ValidPose(*observation.pose);
