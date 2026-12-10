@@ -180,6 +180,65 @@ namespace {
         CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
     }
 
+    TEST_CASE("Shared simulator retires both Aim reviews after a focused Wait gap", "[xr][simulator][lifecycle][pointing][aim-gap]") {
+        using enum XRTrackedDeviceRole;
+        Fixture fixture{5.0F, std::nullopt, true};
+        const auto initial = fixture.model->Snapshot();
+        const auto session = initial.state.session.session;
+        auto controls = initial.controls;
+        REQUIRE(controls.sourceCount == 3);
+        controls.sources[3] = controls.sources[2];
+        controls.sources[2] = {LeftController, XRTrackedPoseKind::Aim, XRTrackedDeviceState::Tracked, {.position = {0, 0, 3}}};
+        controls.sources[4] = {RightController, XRTrackedPoseKind::Aim, XRTrackedDeviceState::Tracked, {.position = {0, 0, 3}}};
+        controls.sourceCount = 5;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+
+        const std::array reviewed{fixture.simulator->ReadSimulatorAim(LeftController),
+                                  fixture.simulator->ReadSimulatorAim(RightController)};
+        for (const auto &prior : reviewed) {
+            REQUIRE(prior);
+            std::array<Runtime::SceneObjectId, 1> hits{};
+            const auto result = fixture.simulator->QuerySimulatorAim(*prior, hits);
+            Require(result);
+            REQUIRE(result.Value() == 1);
+            CHECK(hits.front().value == 2);
+        }
+
+        const auto cursorBeforePause = fixture.model->Snapshot().state.cursor;
+        Require(fixture.simulator->SetPlayState(EditorPlayState::Paused));
+        fixture.Frame();
+        CHECK(fixture.model->Snapshot().state.cursor == cursorBeforePause);
+        CHECK_FALSE(fixture.simulator->ReadSimulatorAim(LeftController));
+        Require(fixture.simulator->SetPlayState(EditorPlayState::Playing));
+        fixture.Frame();
+        for (const auto &prior : reviewed) {
+            const auto resumed = fixture.simulator->ReadSimulatorAim(prior->role);
+            REQUIRE(resumed);
+            CHECK(resumed->SharesSource(*prior));
+        }
+
+        auto missed = controls;
+        missed.shouldRender = false;
+        missed.failure = XRFakeFailure::Wait;
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, missed}));
+        fixture.Frame();
+        const auto gapFrame = fixture.router.Snapshot().frame;
+        CHECK(fixture.model->Snapshot().state.session.admitsActions);
+        CHECK(fixture.model->Snapshot().state.cursor == cursorBeforePause + 2);
+
+        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+        for (const auto &prior : reviewed) {
+            const auto recovered = fixture.simulator->ReadSimulatorAim(prior->role);
+            REQUIRE(recovered);
+            CHECK(recovered->device == prior->device);
+            CHECK(recovered->inputFrame > gapFrame);
+            CHECK(recovered->lastUnavailableAimInputFrame == gapFrame);
+            CHECK_FALSE(recovered->SharesSource(*prior));
+        }
+    }
+
     TEST_CASE("Shared simulator inspects Scene geometry from a right-only committed Aim", "[xr][simulator][lifecycle][pointing]") {
         using enum XRTrackedDeviceRole;
         Fixture fixture{5.0F, std::nullopt, true};

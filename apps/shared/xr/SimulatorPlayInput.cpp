@@ -147,6 +147,7 @@ namespace Horo::Application::Internal {
         auto frame = std::move(opened).Value();
         const auto *prior = impl_->runtime->Tracking();
         const auto sequence = prior ? prior->Sequence() : 0U;
+        const auto priorSession = prior ? prior->Session() : XRSessionId{};
         const auto sampled = impl_->Append(context, frame);
         if (auto committed = frame.Commit(); committed.HasError()) {
             impl_->Revoke();
@@ -154,9 +155,12 @@ namespace Horo::Application::Internal {
         }
         if (sampled.HasValue() && raw.frame == context.frameNumber) {
             const auto *published = impl_->runtime->Tracking();
-            if (published && published->Sequence() != sequence) {
+            auto *active = impl_->activeInput.get();
+            if (!published && active && priorSession.IsValid() && active->session == priorSession) {
+                // A tick withdrew the whole tracking sample, including both Aim roles.
+                active->lastUnavailableAimInputFrames.fill(raw.frame);
+            } else if (published && published->Sequence() != sequence) {
                 impl_->committedInputFrame = raw.frame;
-                auto *active = impl_->activeInput.get();
                 if (active && active->session == published->Session()) {
                     // Record tracking gaps even when the Agent dock is not reading.
                     for (std::size_t roleIndex = 0; roleIndex < Impl::AimRoles.size(); ++roleIndex)
