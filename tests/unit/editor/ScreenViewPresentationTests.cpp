@@ -15,6 +15,7 @@
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
 #include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "EditorPlayState.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
@@ -493,6 +494,84 @@ TEST_CASE("Decision graph conflict actions require the displayed external review
         CHECK(draw().command == EditorWorkspaceViewCommand::None);
         CHECK(activate(directReload).command == EditorWorkspaceViewCommand::ReloadExternalDecisionGraph);
     }
+}
+
+TEST_CASE("State Machine Connect uses only the displayed graph and endpoints", "[editor][gui][workspace][decision]") {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    using namespace AI::DecisionGraphTestSupport;
+    Horo::Editor::Tests::EditorGuiContextFixture fixture{{1280, 1100}};
+    REQUIRE(fixture.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
+    REQUIRE(fixture.localization.Prepare(LocaleTag{"en-US"}));
+    REQUIRE(fixture.localization.ActivatePrepared());
+    WorkspacePanelRegistry panels;
+    auto input = fixture.input.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
+    EditorWorkspaceView view{fixture.context, panels, 0, fixture.input, input};
+    EditorWorkspaceViewModel model;
+    DocumentIdentityRegistry identities;
+    WorkspacePanelHost host{model.PanelPresentation(), identities};
+    const auto open = [&](const char *path, const std::uint64_t id) {
+        const auto source = SourceDocumentId::Parse(path);
+        REQUIRE(source.HasValue());
+        const auto opened = host.OpenDocument({DocumentKind::DecisionGraph, source.Value()});
+        REQUIRE(opened.HasValue());
+        auto graph = TerminalMachine(id, AI::DecisionStateTerminal::None);
+        auto &machine = std::get<AI::StateMachineAssetDescriptor>(graph.body);
+        machine.initial = Node(id);
+        machine.states.front().id = machine.initial;
+        machine.states.push_back({.id = Node(id + 1)});
+        machine.transitions.push_back({.id = Node(id + 2), .source = machine.initial, .target = Node(id + 1)});
+        model.Ai().decisionGraphDocuments.push_back({.identity = opened.Value().identity,
+                                                     .asset = Assets::AssetId::FromBytes({static_cast<std::uint8_t>(id)}),
+                                                     .graph = std::make_shared<const AI::DecisionGraphSource>(std::move(graph)),
+                                                     .revision = 7,
+                                                     .editable = true,
+                                                     .layout = std::make_shared<const DecisionGraphLayout>()});
+        return opened.Value().identity.instance;
+    };
+    const auto first = open("assets/first.horo_sm", 11);
+    const auto second = open("assets/second.horo_sm", 22);
+    Detail::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
+    const auto draw = [&] {
+        EditorWorkspaceViewCommandData command;
+        fixture.imgui.BeginFrame();
+        view.Draw(model, command, GuiContentRegion{0, 0, 1280, 1100});
+        fixture.imgui.EndFrame();
+        return command;
+    };
+    const auto activateConnect = [&] {
+        const auto frame = capture.Frame();
+        const auto &label = fixture.localization.Get("editor", "workspace.decision_graph.edit_connect");
+        const auto item = std::ranges::find_if(frame.controls, [&](const auto &entry) {
+            return frame.Text(entry.name) == label;
+        });
+        REQUIRE(item != frame.controls.end());
+        ImGui::ActivateItemByID(item->item);
+    };
+
+    REQUIRE(host.FocusDocument(first).HasValue());
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    activateConnect();
+    REQUIRE(host.FocusDocument(second).HasValue());
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    activateConnect();
+    ++model.Ai().decisionGraphDocuments.back().revision;
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    activateConnect();
+    model.PlayInspection().decisionGraphFocus = PlayDecisionGraphFocus{{second, 8}, Node(23), 1};
+    CHECK(draw().command == EditorWorkspaceViewCommand::None);
+    activateConnect();
+    const auto fresh = draw();
+    REQUIRE(fresh.command == EditorWorkspaceViewCommand::EditDecisionStateMachine);
+    REQUIRE(fresh.ai.Values());
+    REQUIRE(fresh.ai.Values()->stateMachineEdit);
+    const auto &request = *fresh.ai.Values()->stateMachineEdit;
+    CHECK(request.operation == StateMachineEditOperation::Connect);
+    CHECK(request.instance == second);
+    CHECK(request.revision == 8);
+    CHECK(request.node == Node(23));
+    CHECK(request.target == Node(22));
 }
 
 TEST_CASE("Workspace menus and project transport occupy separate rows with aligned menu labels", "[editor][gui][workspace][toolbar]") {

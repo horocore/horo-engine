@@ -581,7 +581,13 @@ namespace Horo::Editor {
                 emit(RemoveState, state->id);
         }
         select("workspace.decision_graph.edit_target", machine.states, selection.target);
-        if (button("workspace.decision_graph.edit_connect", canConnect && selection.target.IsValid()))
+        // A pending activation belongs to the exact graph and endpoints shown before the frame.
+        const std::array<std::uint64_t, 4> connection{instance.Value(), opened->revision, selection.state.Value(),
+                                                      selection.target.Value()};
+        ImGui::PushOverrideID(ImHashData(connection.data(), sizeof(connection), ImGui::GetID("##StateMachineConnect")));
+        const bool connect = button("workspace.decision_graph.edit_connect", canConnect && selection.target.IsValid());
+        ImGui::PopID();
+        if (connect)
             emit(Connect, selection.state, selection.target);
 
         select("workspace.decision_graph.edit_transition", machine.transitions, selection.transition);
