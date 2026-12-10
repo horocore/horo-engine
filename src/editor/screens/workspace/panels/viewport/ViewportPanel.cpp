@@ -283,7 +283,8 @@ namespace Horo::Editor {
     void ViewportPanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
         const ViewportSurfaceScope surface{size};
-        const auto [surfaceLayout, decision] = surface.BeginContent(viewModel.SceneReview(), context.theme.fonts, context.localization);
+        const auto [surfaceLayout, decision] =
+            surface.BeginContent(viewModel.SceneReview(), reviewScroll_, context.theme.fonts, context.localization);
         if (decision) {
             command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
             command.agentSceneReviewDecision = *decision;

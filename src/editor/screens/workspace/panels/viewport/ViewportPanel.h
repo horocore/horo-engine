@@ -3,6 +3,7 @@
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Extensions/EditorViewportHost.h"
 #include "ViewportAssetDropInteraction.h"
+#include "ViewportSceneReview.h"
 #include "editor/screens/workspace/panels/viewport/interaction/ViewportInteractionController.h"
 #include "sources/WorldSourceViewportTool.h"
 
@@ -85,6 +86,7 @@ namespace Horo::Editor {
         Extensions::EditorViewportPick activeContribution_;
         bool lightMarkerFailureReported_{false};
         ViewportAssetDropInteraction assetDrop_;
+        ViewportSceneReviewScrollState reviewScroll_;
         std::optional<bool> gridOverride_;
         std::function<void(EditorWorkspaceViewCommandData &)> offerAgentViewportReview_;
     };

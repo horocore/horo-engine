@@ -85,6 +85,7 @@ TEST_CASE("Scene review reserves space before the viewport draws its borrowed im
     const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
     const Horo::Tests::ViewportRenderLocalization localization;
     const AgentSceneReviewView review{.id = 45, .objectCount = 1};
+    ViewportSceneReviewScrollState scrollState;
     constexpr ImVec2 size{400, 280};
     constexpr ViewportSurfaceImage texture{.textureId = 0x11223, .u0 = 0.25F, .v0 = 0.75F, .u1 = 0.75F, .v1 = 0.25F};
     const auto drawFrame = [&](const AgentSceneReviewView *visibleReview, const ViewportSurfaceImage &image, const bool ready) {
@@ -95,7 +96,7 @@ TEST_CASE("Scene review reserves space before the viewport draws its borrowed im
         ViewportSurfaceFrame frame;
         {
             const ViewportSurfaceScope surface{size};
-            frame = surface.BeginContent(visibleReview, gui.Fonts(), localization);
+            frame = surface.BeginContent(visibleReview, scrollState, gui.Fonts(), localization);
             CHECK_FALSE(frame.reviewDecision);
             auto &draw = *ImGui::GetWindowDrawList();
             const int initial = draw.VtxBuffer.Size;
@@ -140,6 +141,7 @@ TEST_CASE("Scene viewport protects controls and preserves owned pointer capture"
     const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
     const Horo::Tests::ViewportRenderLocalization localization;
     constexpr ImVec2 size{400, 280};
+    ViewportSceneReviewScrollState scrollState;
     ImVec2 origin{};
     float toolbarBottom{};
     float footerTop{};
@@ -150,7 +152,7 @@ TEST_CASE("Scene viewport protects controls and preserves owned pointer capture"
         ViewportSurfaceInput result;
         {
             const ViewportSurfaceScope surface{size};
-            const auto frame = surface.BeginContent(nullptr, gui.Fonts(), localization);
+            const auto frame = surface.BeginContent(nullptr, scrollState, gui.Fonts(), localization);
             origin = frame.layout.origin;
             toolbarBottom = ResolveViewportToolbar(origin, size).bottom;
             footerTop = ResolveViewportStatusRow(origin, size, state.objectCount, localization).objectsPosition.y;

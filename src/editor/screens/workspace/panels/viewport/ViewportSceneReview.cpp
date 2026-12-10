@@ -50,14 +50,19 @@ namespace Horo::Editor {
         }
 
         /** @brief Keeps review details scrollable so a full review leaves room for the live viewport. */
-        void DrawSceneReviewDetails(const AgentSceneReviewView &review, const Theme::Fonts &fonts,
-                                    const ILocalizationService &localization) {
+        void DrawSceneReviewDetails(const AgentSceneReviewView &review, ViewportSceneReviewScrollState &scrollState,
+                                    const Theme::Fonts &fonts, const ILocalizationService &localization) {
             const auto detailCount =
                 review.renames.size() + review.lights.size() + review.transforms.size() + review.removals.size() + review.creations.size();
             const float lines = static_cast<float>(std::min<std::size_t>(detailCount, 3));
             const float height = std::min(lines * ImGui::GetTextLineHeightWithSpacing(), ImGui::GetContentRegionAvail().y * 0.25F);
             if (height <= 0.0F)
                 return;
+            if (scrollState.reviewId != review.id || scrollState.workspaceIdentity != review.workspaceIdentity) {
+                scrollState.workspaceIdentity = review.workspaceIdentity;
+                scrollState.reviewId = review.id;
+                ImGui::SetNextWindowScroll({-1.0F, 0.0F});
+            }
             if (ImGui::BeginChild("##SceneReviewDetails", {0, height})) {
                 const auto pattern = localization.Get("editor", "workspace.viewport.agent_review.rename");
                 for (const auto &transform : review.transforms) {
@@ -97,7 +102,8 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc DrawViewportSceneReview */
-    std::optional<AgentSceneReviewDecision> DrawViewportSceneReview(const AgentSceneReviewView &review, const Theme::Fonts &fonts,
+    std::optional<AgentSceneReviewDecision> DrawViewportSceneReview(const AgentSceneReviewView &review,
+                                                                    ViewportSceneReviewScrollState &scrollState, const Theme::Fonts &fonts,
                                                                     const ILocalizationService &localization) {
         const auto summary =
             std::vformat(localization.Get("editor", "workspace.viewport.agent_review.summary"), std::make_format_args(review.objectCount));
@@ -112,7 +118,7 @@ namespace Horo::Editor {
                                                       : "workspace.viewport.agent_review.preview_unavailable";
             ImGui::TextWrapped("%s", localization.Get("editor", key).c_str());
         }
-        DrawSceneReviewDetails(review, fonts, localization);
+        DrawSceneReviewDetails(review, scrollState, fonts, localization);
         const bool confirmImpact = (review.requiresSpatialWarning || removesObjects) && !review.impactConfirmed;
         const auto confirmationKey = removesObjects ? "confirm_removal_impact" : "confirm_spatial_impact";
         // Pending navigation input belongs to the review and workspace that presented the button.

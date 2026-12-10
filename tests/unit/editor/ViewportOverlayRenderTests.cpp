@@ -10,6 +10,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <imgui_internal.h>
 #include <string>
@@ -132,12 +133,13 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
     LocalizationService localization{LocaleTag{locale}};
     LoadViewportCatalog(localization, locale);
     AgentSceneReviewView review{.id = 42, .objectCount = 1, .workspaceIdentity = "workspace-one"};
+    ViewportSceneReviewScrollState scrollState;
     const auto draw = [&] {
         gui.BeginFrame();
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({228, 400});
         ImGui::Begin("Scene review test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-        const auto decision = DrawViewportSceneReview(review, gui.Fonts(), localization);
+        const auto decision = DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization);
         ImGui::End();
         gui.EndFrame();
         return decision;
@@ -229,6 +231,60 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
     }
 }
 
+TEST_CASE("Viewport review details reset scroll only when their review owner changes", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const bool changeWorkspace = GENERATE(false, true);
+    CAPTURE(changeWorkspace);
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{"tr-TR"}};
+    LoadViewportCatalog(localization, "tr-TR");
+    AgentSceneReviewView review{.id = 0x1'0000'002A, .objectCount = 8, .workspaceIdentity = "workspace-one"};
+    ViewportSceneReviewScrollState scrollState;
+    for (std::uint64_t object = 1; object <= review.objectCount; ++object)
+        review.renames.push_back({object, "Uzun özgün sahne nesnesi adı", "Uzun önerilen sahne nesnesi adı"});
+
+    const auto draw = [&] {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({185, 360});
+        ImGui::Begin("Scene review scrolling test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        CHECK_FALSE(DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization));
+        ImGui::End();
+        gui.EndFrame();
+    };
+    const auto detailsWindow = []() -> ImGuiWindow * {
+        auto *parent = ImGui::FindWindowByName("Scene review scrolling test");
+        REQUIRE(parent);
+        for (auto *window : ImGui::GetCurrentContext()->Windows) {
+            if (window->Active && window->ParentWindow == parent &&
+                std::string_view{window->Name}.find("##SceneReviewDetails") != std::string_view::npos)
+                return window;
+        }
+        return nullptr;
+    };
+
+    draw();
+    draw();
+    auto *details = detailsWindow();
+    REQUIRE(details);
+    REQUIRE(details->ScrollMax.y > 0);
+    CHECK(details->Scroll.y == 0);
+    ImGui::SetScrollY(details, details->ScrollMax.y);
+    draw();
+    const auto scroll = details->Scroll.y;
+    REQUIRE(scroll > 0);
+    draw();
+    CHECK(details->Scroll.y == scroll);
+
+    if (changeWorkspace)
+        review.workspaceIdentity = "workspace-two";
+    else
+        review.id += 0x1'0000'0000;
+    draw();
+    REQUIRE(detailsWindow() == details);
+    CHECK(details->Scroll.y == 0);
+}
+
 TEST_CASE("Viewport scene review keeps localized approval labels legible at narrow widths", "[unit][editor][viewport]") {
     using namespace Horo::Editor;
     const auto *locale = GENERATE("en-US", "tr-TR");
@@ -237,6 +293,7 @@ TEST_CASE("Viewport scene review keeps localized approval labels legible at narr
     LocalizationService localization{LocaleTag{locale}};
     LoadViewportCatalog(localization, locale);
     AgentSceneReviewView review{.id = 41, .objectCount = 1, .requiresSpatialWarning = true, .workspaceIdentity = "workspace"};
+    ViewportSceneReviewScrollState scrollState;
     if (removal)
         review.removals.push_back({12, "Review target"});
 
@@ -255,7 +312,7 @@ TEST_CASE("Viewport scene review keeps localized approval labels legible at narr
         const std::array keys{review.impactConfirmed ? "apply" : (removal ? "confirm_removal_impact" : "confirm_spatial_impact"),
                               "discard"};
         ImGui::LogToBuffer();
-        CHECK_FALSE(DrawViewportSceneReview(review, gui.Fonts(), localization));
+        CHECK_FALSE(DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization));
         const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
         ImGui::LogFinish();
         for (const auto *key : keys) {
