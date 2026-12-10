@@ -282,9 +282,10 @@ namespace Horo::Editor {
     /** @copydoc ViewportPanel::DrawPanel */
     void ViewportPanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &viewModel,
                                   EditorWorkspaceViewCommandData &command, const EditorGuiContext &context) {
+        const bool prefabActive = FindActivePrefabDocument(viewModel).document != nullptr;
+        const auto *review = prefabActive ? nullptr : viewModel.SceneReview();
         const ViewportSurfaceScope surface{size};
-        const auto [surfaceLayout, decision] =
-            surface.BeginContent(viewModel.SceneReview(), reviewScroll_, context.theme.fonts, context.localization);
+        const auto [surfaceLayout, decision] = surface.BeginContent(review, reviewScroll_, context.theme.fonts, context.localization);
         if (decision) {
             command.command = EditorWorkspaceViewCommand::ResolveAgentSceneReview;
             command.agentSceneReviewDecision = *decision;
@@ -294,7 +295,6 @@ namespace Horo::Editor {
 
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
-        const bool prefabActive = FindActivePrefabDocument(viewModel).document != nullptr;
         const bool hasRenderedViewport = DrawBoundViewportSurface(
             drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_,
             gridOverride_.value_or(context.settings.settings.gridOverlay),

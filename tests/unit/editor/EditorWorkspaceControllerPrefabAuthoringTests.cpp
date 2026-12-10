@@ -1,18 +1,30 @@
-#include "Horo/Editor/GuiScreen.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/GuiScreen.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/RuntimeHost.h"
 #include "PrefabWorkspaceTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
+#include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor_ui/HeadlessEditorGuiFixture.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
+#include <imgui_internal.h>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -431,6 +443,110 @@ namespace Horo::Editor {
         CHECK(model.prefabDocuments.front().source == original.source);
         CHECK(model.prefabDocuments.front().fence.revision == original.fence.revision);
         CHECK_FALSE(workspace.controller->HasDirtyPrefabDocuments());
+    }
+
+    TEST_CASE("The staged Scene review is visible only in its authored viewport across Prefab focus",
+              "[editor][prefab][native][gui][scene-review]") {
+        Workspace workspace;
+        CancellationSource runtimeLifetime;
+        REQUIRE(workspace.runtime.Startup(runtimeLifetime.Token()).HasValue());
+        auto &owner = *workspace.controller;
+        const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = runtimeLifetime.Token()};
+        REQUIRE(workspace.runtime.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        owner.SynchronizeRuntimeScenePreview();
+        const auto &model = owner.ViewModel();
+        REQUIRE_FALSE(model.objects.empty());
+        const auto before = model.objects.front();
+        const auto sourceFence = model.AssetDropFence();
+        const InspectionSceneRevision scene{sourceFence.replacementEpoch, sourceFence.revision.value};
+        const auto scenePath = workspace.project.directory.path / "assets/scenes/main.horo";
+        const auto disk = [&] {
+            std::ifstream input{scenePath, std::ios::binary};
+            REQUIRE(input.good());
+            return std::string(std::istreambuf_iterator<char>{input}, {});
+        };
+        const auto originalDisk = disk();
+        const std::string proposedName = "Proposed source title";
+        const std::array renames{AgentSceneObjectRename{before.id.value, proposedName}};
+        const auto staged = owner.PreviewAgentSceneEdits(scene, {}, renames, runtimeLifetime.Token());
+        REQUIRE(staged.HasValue());
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+
+        Tests::EditorGuiContextFixture gui{{1280, 1100}};
+        ImGui::GetIO().IniFilename = nullptr;
+        gui.settings.settings = DefaultEditorSettings();
+        Theme::ApplyCurrentTheme();
+        const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json";
+        REQUIRE(gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        WorkspacePanelRegistry panels;
+        panels.RegisterPanel(std::make_shared<ViewportPanel>());
+        auto input = gui.input.PushContext(Input::InputContextId{"prefab-scene-review"}, Input::InputContextKind::EditorWorkspace);
+        EditorWorkspaceView view{gui.context, panels, 0, gui.input, input};
+        const auto draw = [&] {
+            gui.imgui.BeginFrame();
+            EditorWorkspaceViewCommandData command;
+            ImGui::LogToBuffer();
+            view.Draw(model, command, {.width = 1280, .height = 1100});
+            const std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            gui.imgui.EndFrame();
+            CHECK(command.command == EditorWorkspaceViewCommand::None);
+            CHECK_FALSE(command.agentSceneReviewDecision);
+            return log;
+        };
+        const auto &apply = gui.localization.Get("editor", "workspace.viewport.agent_review.apply");
+        const auto &discard = gui.localization.Get("editor", "workspace.viewport.agent_review.discard");
+        const auto withoutLayoutWhitespace = [](std::string value) {
+            std::erase_if(value, [](const char byte) {
+                return byte == ' ' || byte == '\n' || byte == '\r';
+            });
+            return value;
+        };
+        const auto hasAction = [&](const std::string_view log, const std::string &label) {
+            const auto letters = withoutLayoutWhitespace(label);
+            for (auto begin = log.find('['); begin != std::string_view::npos; begin = log.find('[', begin + 1)) {
+                const auto end = log.find(']', begin + 1);
+                REQUIRE(end != std::string_view::npos);
+                if (withoutLayoutWhitespace(std::string{log.substr(begin + 1, end - begin - 1)}) == letters)
+                    return true;
+            }
+            return false;
+        };
+        const auto reviewVisible = [&](const std::string &log) {
+            CAPTURE(log);
+            CHECK(log.find(proposedName) != std::string::npos);
+            CHECK(hasAction(log, apply));
+            CHECK(hasAction(log, discard));
+        };
+        static_cast<void>(draw());
+        reviewVisible(draw());
+
+        workspace.OpenPrefab();
+        REQUIRE(model.prefabDocuments.size() == 1);
+        REQUIRE(model.ActiveDocument() == model.prefabDocuments.front().identity.instance);
+        REQUIRE(model.prefabDocuments.front().stageActive);
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+        static_cast<void>(draw());
+        const auto prefab = draw();
+        CHECK(prefab.find(proposedName) == std::string::npos);
+        CHECK_FALSE(hasAction(prefab, apply));
+        CHECK_FALSE(hasAction(prefab, discard));
+
+        const auto prefabDocument = model.prefabDocuments.front().identity.instance;
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = prefabDocument});
+        REQUIRE_FALSE(model.ActiveDocument());
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+        static_cast<void>(draw());
+        reviewVisible(draw());
+        CHECK(model.documentRevision == sourceFence.revision);
+        CHECK(model.objects.front().name == before.name);
+        CHECK_FALSE(model.isDirty);
+        CHECK(disk() == originalDisk);
     }
 
 }  // namespace Horo::Editor
