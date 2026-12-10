@@ -204,6 +204,65 @@ namespace {
         CHECK(X(*workflow) == Catch::Approx(initial + 1.0F));
     }
 
+    TEST_CASE("Simulator project retires a pending paused step only on a successful transition", "[xr][simulator][workflow]") {
+        Project project;
+        auto workflow = Open(project.root);
+        Move(*workflow, 0.5F);
+        Frame(*workflow);
+        REQUIRE(workflow->Pause().HasValue());
+        const auto initial = X(*workflow);
+        const auto before = workflow->Model().Snapshot().state;
+        REQUIRE(workflow->Step().HasValue());
+
+        SECTION("resuming before Input performs the next frame as a running tick") {
+            REQUIRE(workflow->Resume().HasValue());
+            Frame(*workflow);
+            const auto running = workflow->Model().Snapshot().state;
+            CHECK(running.session.session == before.session.session);
+            CHECK(running.playback == XRSimulatorPlayback::Running);
+            CHECK(running.cursor == before.cursor + 1);
+            CHECK(X(*workflow) == Catch::Approx(initial + 0.5F));
+        }
+
+        SECTION("a successful import does not step the replacement without explicit replay") {
+            const auto asset = workflow->Artifacts()->ReadScenario("Scenarios/focus-and-session-loss.json");
+            REQUIRE(asset.HasValue());
+            REQUIRE(workflow->Model().Import(before.session.session, asset.Value()).HasValue());
+            const auto imported = workflow->Model().Snapshot().state;
+            REQUIRE(imported.session.session != before.session.session);
+            REQUIRE(imported.playback == XRSimulatorPlayback::Paused);
+            Frame(*workflow);
+            const auto held = workflow->Model().Snapshot().state;
+            CHECK(held.session.session == imported.session.session);
+            CHECK(held.cursor == 0);
+            CHECK(held.relativeNanoseconds == 0);
+            CHECK_FALSE(workflow->Preview());
+            CHECK(X(*workflow) == Catch::Approx(initial));
+
+            Apply(*workflow, XRSimulatorCommandKind::Replay);
+            REQUIRE(workflow->Resume().HasValue());
+            Frame(*workflow);
+            CHECK(workflow->Model().Snapshot().state.cursor == 1);
+            CHECK(X(*workflow) == Catch::Approx(initial + 0.25F));
+        }
+
+        SECTION("an import addressed to a stale session preserves the authorized step") {
+            const auto asset = workflow->Artifacts()->ReadScenario("Scenarios/focus-and-session-loss.json");
+            REQUIRE(asset.HasValue());
+            auto stale = before.session.session;
+            ++stale.slot.generation;
+            const auto denied = workflow->Model().Import(stale, asset.Value());
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+            Frame(*workflow);
+            const auto stepped = workflow->Model().Snapshot().state;
+            CHECK(stepped.session.session == before.session.session);
+            CHECK(stepped.playback == XRSimulatorPlayback::Paused);
+            CHECK(stepped.cursor == before.cursor + 1);
+            CHECK(X(*workflow) == Catch::Approx(initial + 0.5F));
+        }
+    }
+
     TEST_CASE("Simulator actual recorded Input replays on a fresh project owner and rejects malformed replacement",
               "[xr][simulator][workflow]") {
         Project project;

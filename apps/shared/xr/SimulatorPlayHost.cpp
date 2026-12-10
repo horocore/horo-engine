@@ -30,6 +30,7 @@ namespace Horo::Application::Internal {
     void SimulatorPlayHost::Impl::Adopt() noexcept {
         if (candidateInput)
             activeInput = std::move(candidateInput);
+        pendingStep = false;
         committedInputFrame = 0;
         preview.reset();
     }
@@ -121,6 +122,8 @@ namespace Horo::Application::Internal {
                 const auto transition = state == Playing ? impl_->runtime->Run() : impl_->runtime->Pause();
                 if (transition.HasError())
                     return transition;
+                if (state == Playing)
+                    impl_->pendingStep = false;
             } else if (state != Starting) {
                 impl_->Revoke();
             }
@@ -170,7 +173,6 @@ namespace Horo::Application::Internal {
     }
 
     Result<void> SimulatorPlayHost::Impl::ResumeAdmission() {
-        pendingStep = false;
         return play == Editor::EditorPlayState::Playing ? runtime->Run() : runtime->Pause();
     }
 
