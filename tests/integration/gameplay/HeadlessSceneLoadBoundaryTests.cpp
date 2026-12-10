@@ -47,9 +47,9 @@ namespace {
         REQUIRE(authored.HasValue());
         auto settings = AiTaskSchedulerSettings{.maximumAgents = 4, .evaluationsPerTick = 4, .mode = AiSchedulingMode::BestEffort,
                                                .simulationProfile = AiDecisionSimulationProfile{1000, 2000, 3000, 2, 1}};
-        auto provider = HeadlessReducedPopulation::Create(
-            {std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(authored).Value()), 1},
-            root.Value(), *settings.simulationProfile, origin.Value());
+        auto provider =
+            HeadlessReducedPopulation::Create({std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(authored).Value()), 1},
+                                              root.Value(), Anchor, *settings.simulationProfile, origin.Value());
         REQUIRE(provider.HasValue());
         auto reduced = std::move(provider).Value();
         JobSystem jobs{{1, 4}};
