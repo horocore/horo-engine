@@ -332,6 +332,8 @@ def validate_summary(status: str, checks: dict) -> None:
         require(bool(check_statuses & {"Passed", "PassedWithLimitations"}),
                 "A record passed with limitations requires a passing observation")
         require(check_statuses != {"Passed"}, "Record the limitation in the affected check")
+    elif status == "Blocked":
+        require(bool(check_statuses & {"Blocked", "NotRun"}), "A Blocked record requires an incomplete check")
     elif status == "NotRun":
         require(check_statuses == {"NotRun"}, "A NotRun record cannot contain completed checks")
 

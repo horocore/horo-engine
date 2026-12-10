@@ -300,6 +300,19 @@ def test_blocked_smoke_record_cannot_hide_a_failed_optional_check(smoke):
     assert xr.validate_record(smoke)["status"] == "Failed"
 
 
+@pytest.mark.parametrize("optional_status", ["Passed", "PassedWithLimitations"])
+def test_blocked_smoke_record_requires_an_incomplete_check(smoke, optional_status):
+    smoke["status"] = "Blocked"
+    optional = smoke["checks"]["optionalMR"]
+    optional.update(status=optional_status, evidenceSha256=DIGEST,
+                    issue=None if optional_status == "Passed" else "limited-mr-observation")
+    with pytest.raises(ValueError, match="A Blocked record requires an incomplete check"):
+        xr.validate_record(smoke)
+
+    smoke["status"] = optional_status
+    assert xr.validate_record(smoke)["status"] == optional_status
+
+
 def test_failed_smoke_record_requires_a_failed_observation(smoke):
     smoke["status"] = "Failed"
     with pytest.raises(ValueError, match="A Failed record requires a failed check"):
