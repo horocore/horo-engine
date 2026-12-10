@@ -7,6 +7,7 @@
 #include "OpenXRPlayFrameState.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -751,6 +752,28 @@ namespace Horo::Application::Internal {
         placement.worldPlacement.emplace(current.position - rotation.Rotate(initial.position), rotation);
     }
 
+    /** @copydoc OpenXRPlayHost::AuthoredCharacterDriver::ObserveAdmission */
+    void OpenXRPlayHost::AuthoredCharacterDriver::ObserveAdmission(const std::optional<XRLocomotionAdmission> admission) noexcept {
+        using enum XRLocomotionAdmission;
+        if (!admission)
+            return;
+        if (*admission == Queued) {
+            backpressure.reset();
+            return;
+        }
+        if (backpressure == admission)
+            return;
+        backpressure = admission;
+        try {
+            const std::array fields{Telemetry::Field{.key = "xr.locomotion.admission", .value = static_cast<std::uint64_t>(*admission)}};
+            const auto *message = *admission == Full ? "XR locomotion skipped because the Character command queue is full."
+                                                     : "XR locomotion skipped because the Character command queue is busy.";
+            Log::Logger::Write("editor.xr", Log::Level::Warn, message, fields);
+        } catch (...) {
+            // Diagnostic delivery must not prevent the Character tick from draining its queue.
+        }
+    }
+
     Result<void> OpenXRPlayHost::SubmitAuthoredSample(const XRLocomotionSample &sample, const OpenXRPlayLocomotionEvidence &evidence,
                                                       const Runtime::FixedStepContext &step, std::uint64_t characterTick,
                                                       const OpenXRPlayTeleportStep *teleport, Math::Quaternion heading) {
@@ -770,7 +793,10 @@ namespace Horo::Application::Internal {
         if (frame.HasError())
             return Result<void>::Failure(frame.ErrorValue());
         const auto admitted = SubmitValidatedLocomotion(evidence, driver.adapter, frame.Value(), step, characterTick);
-        return admitted.HasError() ? Result<void>::Failure(admitted.ErrorValue()) : Result<void>::Success();
+        if (admitted.HasError())
+            return Result<void>::Failure(admitted.ErrorValue());
+        driver.ObserveAdmission(admitted.Value().command);
+        return Result<void>::Success();
     }
 
     Result<std::optional<XRLocomotionTeleport>> OpenXRPlayHost::AuthoredTeleportPorts::Resolve(const XRLocomotionSample &) const {

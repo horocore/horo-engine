@@ -1,4 +1,6 @@
 #include "EditorVulkanXrViewportAccess.h"
+#include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/Logging/StructuredLogStore.h"
 #include "Horo/Runtime/Render/NullBackendModule.h"
 #include "Horo/Runtime/Render/RenderOriginScene.h"
 #include "Horo/Runtime/RuntimeHost.h"
@@ -33,10 +35,12 @@
 #include <bit>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iterator>
+#include <semaphore>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -1445,6 +1449,195 @@ namespace Horo::Tests::OpenXRApplication {
                                    const Runtime::FixedStepContext &step) {
             play.CommitAuthoredCharacter(scene, RequireValue(world.ControllerTransform(controller)), step);
         }
+
+        /** @brief Parks one dispatcher flush outside the nonblocking ingestion queue's mutex. */
+        class LocomotionDispatchGate final : public Telemetry::ISink {
+        public:
+            void Export(const Telemetry::Record &, const Telemetry::InstrumentDescriptor *) override {}
+
+            void Flush() override {
+                if (!std::exchange(firstFlush_, false))
+                    return;
+                entered.release();
+                resume.acquire();
+            }
+
+            std::binary_semaphore entered{0};
+            std::binary_semaphore resume{0};
+
+        private:
+            bool firstFlush_{true};
+        };
+
+        /** @brief Reads structured XR warnings through the same bounded log store as the editor console. */
+        class LocomotionLogCapture final {
+        public:
+            void Start() {
+                REQUIRE_FALSE(Telemetry::Runtime::IsEnabled());
+                REQUIRE(Log::Logger::Init({.logDirectory = directory_.Path(),
+                                           .baseName = "xr-locomotion-qualification",
+                                           .sinkFlushInterval = std::chrono::milliseconds{1},
+                                           .subsystemPrefixes = {"editor.xr"},
+                                           .additionalSinks = {gate_},
+                                           .writeSessionMarkers = false,
+                                           .echoToStderr = false}));
+                started_ = true;
+                Log::Logger::SetLevel(Log::Level::Warn);
+                Log::Logger::SetStructuredLogStore(store_);
+                REQUIRE(gate_->entered.try_acquire_for(std::chrono::seconds{5}));
+                initial_ = Log::Logger::Statistics();
+            }
+
+            ~LocomotionLogCapture() {
+                if (started_) {
+                    Release();
+                    Log::Logger::Shutdown();
+                    Log::Logger::SetLevel(previousLevel_);
+                }
+            }
+
+            [[nodiscard]] std::uint64_t AcceptedWarnings() const {
+                const auto statistics = Log::Logger::Statistics();
+                const auto telemetry = Telemetry::Runtime::GetStatistics();
+                CAPTURE(telemetry.contentionDrops, telemetry.queueFullDrops, telemetry.filteredRecords);
+                REQUIRE(statistics.droppedRecords == initial_.droppedRecords);
+                return statistics.acceptedRecords - initial_.acceptedRecords;
+            }
+
+            void Publish() {
+                Release();
+                REQUIRE(Log::Logger::Flush());
+            }
+
+            [[nodiscard]] std::size_t Rejections(const XR::XRLocomotionAdmission status) const {
+                const auto snapshot = store_->SnapshotIfChanged(0);
+                if (!snapshot)
+                    return 0;
+                REQUIRE(snapshot->droppedRecordCount == 0);
+                return static_cast<std::size_t>(std::ranges::count_if(snapshot->records, [status](const auto &record) {
+                    if (record->category != "editor.xr" || record->level != Log::Level::Warn)
+                        return false;
+                    return std::ranges::any_of(record->fields, [status](const auto &field) {
+                        const auto *value = std::get_if<std::uint64_t>(&field.value);
+                        return field.key == "xr.locomotion.admission" && value && *value == static_cast<std::uint64_t>(status);
+                    });
+                }));
+            }
+
+        private:
+            void Release() noexcept {
+                if (!std::exchange(released_, true))
+                    gate_->resume.release();
+            }
+
+            Packages::TemporaryDirectory directory_{"horo-xr-locomotion-logs"};
+            const std::shared_ptr<LocomotionDispatchGate> gate_ = std::make_shared<LocomotionDispatchGate>();
+            const std::shared_ptr<Log::StructuredLogStore> store_ = std::make_shared<Log::StructuredLogStore>(32);
+            const Log::Level previousLevel_ = Log::Logger::GetLevel();
+            Log::LoggerStatistics initial_;
+            bool started_{};
+            bool released_{};
+        };
+
+        /** @brief Builds the ordinary authored stick route using the fixture's existing controller Aim source. */
+        std::string StickLocomotionBindingDocument() {
+            auto document = OpenXRProduct::Json::parse(PointerBindingDocument());
+            document.erase("worldUiPointer");
+            document["locomotion"] = {{"actor", 17}, {"speedMetersPerSecond", 2.5}, {"moveAction", "select"}, {"deadZone", 0.1}};
+            const auto axis = static_cast<unsigned>(Input::ActionValueType::Axis2D);
+            document["actions"][0]["type"] = axis;
+            document["controls"][0]["type"] = axis;
+            document["controls"][0]["path"] = "/user/hand/left/input/thumbstick";
+            return document.dump();
+        }
+
+        /** @brief Prepares independent controller command streams sharing the same single-slot Character queue. */
+        struct SharedCharacterQueue final {
+            std::unique_ptr<Character::CharacterWorld> world;
+            Character::CharacterControllerHandle controller;
+            Character::CharacterControllerHandle competitor;
+        };
+
+        /** @brief Spawns both controllers through the normal owner in a world with one command slot. */
+        SharedCharacterQueue SingleCommandCharacterWorld() {
+            using namespace Character::TestDetail;
+            Character::CharacterWorldSettingsDescriptor limits;
+            limits.capacities.maximumControllers = 2;
+            limits.capacities.maximumQueuedCommands = 1;
+            limits.work.maximumCommandsPerTick = 1;
+            auto world = RequireValue(
+                Character::CharacterWorld::Prepare(WorldDescriptor(), RequireValue(Character::CharacterWorldSettings::Capture(limits))));
+            const auto descriptor = ControllerDescriptor(world->Descriptor());
+            const auto controller = RequireValue(world->CreateController(descriptor));
+            const auto competitor = RequireValue(world->CreateController(descriptor));
+            RequireValue(world->Activate());
+            OverlapProbe probe;
+            RequireValue(world->SpawnController(controller, probe.Context(world->Descriptor())));
+            RequireValue(world->SpawnController(competitor, probe.Context(world->Descriptor())));
+            return {std::move(world), controller, competitor};
+        }
+
+        /** @brief Drives the installed authored route and a single-slot Character queue through actual fixed dispatches. */
+        struct LocomotionPressureFixture final {
+            static constexpr auto Unrequested = XR::XRProjectFeaturePolicy::Unrequested;
+
+            ApplicationFixture application{true, 6, Unrequested, Unrequested, Unrequested, false, StickLocomotionBindingDocument()};
+            SharedCharacterQueue character = SingleCommandCharacterWorld();
+            Character::TestDetail::CommandTrace movement;
+            bool saturated{};
+            AppInputSample *observed{};
+
+            /** @brief Configures the normal controller source before activating the authored route. */
+            LocomotionPressureFixture() {
+                application.script.actions.tracking.enabled = true;
+                application.script.actions.sample.expectedType = XR_ACTION_TYPE_VECTOR2F_INPUT;
+                application.script.actions.sample.vector = {};
+            }
+
+            /** @brief Starts the scheduler and establishes a neutral baseline before testing held movement. */
+            void Start() {
+                auto input = std::make_unique<AppInputSample>(*application.play);
+                observed = input.get();
+                const auto runtime = application.scene->View().RuntimeId();
+                observed->onFixed = [this, runtime](const Runtime::FixedStepContext &step) {
+                    TickCharacter(runtime, step);
+                };
+                observed->onCommit = [this, runtime](const Runtime::FixedStepContext &step) noexcept {
+                    PublishTestLocomotion(*application.play, runtime, character.controller, *character.world, step);
+                };
+                RequireValue(application.scheduler->AddParticipant(std::move(input)));
+                RequireValue(application.scheduler->Startup());
+                Sample();
+                Sample();
+                application.script.actions.sample.vector = {0.0F, 1.0F};
+            }
+
+            /** @brief Advances the scheduler with a fresh fake-native Input sample. */
+            void Sample() {
+                application.script.clock.sample += 1'000'000;
+                application.schedulerClock.Advance(Duration::FromMilliseconds(10));
+                RequireValue(application.scheduler->RunFrame());
+                REQUIRE(observed->result);
+                RequireValue(*observed->result);
+            }
+
+        private:
+            /** @brief Submits the XR route before allowing the Character owner to drain the queue. */
+            void TickCharacter(Runtime::SceneRuntimeId runtime, const Runtime::FixedStepContext &step) {
+                using namespace Character::TestDetail;
+                CAPTURE(step.simulationTick, saturated);
+                movement = {};
+                if (saturated) {
+                    auto competing = Movement(character.competitor, step.simulationTick, step.simulationTick);
+                    competing.desiredVelocityMetersPerSecond = Math::Vec3{};
+                    const auto queued = RequireValue(character.world->QueueMovementCommand(competing));
+                    REQUIRE(queued.status == Character::CharacterCommandAdmissionStatus::Deferred);
+                }
+                RequireValue(StageTestLocomotion(*application.play, runtime, character.controller, *character.world, step));
+                RequireValue(character.world->AdvanceFixedTick(FixedTick(step.simulationTick, movement.Observer())));
+                CHECK(character.world->TickStatistics().pendingCommands == 0);
+            }
+        };
 
         /** @brief Delivers the scripted runtime events for the most recently created Play session. */
         void FocusPlay(auto &fixture) {
@@ -4412,6 +4605,46 @@ namespace Horo::Tests::OpenXRApplication {
         fixture.scheduler->Shutdown();
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Installed XR Play reports Character queue pressure and recovers after the queue drains",
+              "[xr][application][play][locomotion][backpressure]") {
+        using enum XR::XRLocomotionAdmission;
+        LocomotionPressureFixture fixture;
+        auto scene = PublishPlay(fixture.application, 7);
+        fixture.Start();
+        LocomotionLogCapture log;
+        log.Start();
+        fixture.saturated = true;
+        fixture.Sample();
+        REQUIRE(fixture.movement.movementCount == 1);
+        CHECK(fixture.movement.movements.front().controller == fixture.character.competitor);
+        CHECK(fixture.movement.movements.front().desiredVelocityMetersPerSecond == Math::Vec3{});
+        CHECK(log.AcceptedWarnings() == 1);
+
+        fixture.Sample();
+        CHECK(fixture.character.world->TickStatistics().commandOverflowCount == 2);
+        CHECK(log.AcceptedWarnings() == 1);
+
+        fixture.saturated = false;
+        fixture.Sample();
+        REQUIRE(fixture.movement.movementCount == 1);
+        CHECK(fixture.movement.movements.front().controller == fixture.character.controller);
+        REQUIRE(fixture.movement.movements.front().desiredVelocityMetersPerSecond);
+        CHECK(fixture.movement.movements.front().desiredVelocityMetersPerSecond->z < 0.0F);
+        CHECK(log.AcceptedWarnings() == 1);
+
+        fixture.saturated = true;
+        fixture.Sample();
+        CHECK(fixture.character.world->TickStatistics().commandOverflowCount == 3);
+        CHECK(log.AcceptedWarnings() == 2);
+        log.Publish();
+        CHECK(log.Rejections(Full) == 2);
+        CHECK(log.Rejections(Busy) == 0);
+
+        fixture.application.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.application.ClosePlay()));
     }
 
     TEST_CASE("Installed XR Play gates authored teleport at the Character commit", "[xr][application][play][locomotion][teleport]") {

@@ -699,6 +699,10 @@ namespace Horo::Application::Internal {
         };
 
         struct AuthoredCharacterDriver final {
+            /** @brief Reports a new rejection reason and clears it after an accepted Character command.
+             * @param admission Character outcome, or no command to leave the last rejection unchanged. */
+            void ObserveAdmission(std::optional<XR::XRLocomotionAdmission> admission) noexcept;
+
             Runtime::SceneRuntimeId scene;
             XR::XRSessionId session;
             Input::PlayerId player;
@@ -708,6 +712,7 @@ namespace Horo::Application::Internal {
             XR::XRLocomotionPolicy policy;
             XR::XRCharacterLocomotionAdapter adapter;
             std::shared_ptr<AuthoredTeleportPorts> teleport;
+            std::optional<XR::XRLocomotionAdmission> backpressure{};
         };
 
         [[nodiscard]] Result<void> BindAuthoredCharacter(const OpenXRPlayLocomotionEvidence &evidence,
