@@ -6057,8 +6057,12 @@ namespace Horo::Editor {
 
     /** @brief Maps stable owner errors onto the bounded Desktop probe wire vocabulary. */
     [[nodiscard]] static Application::Internal::OpenXRProbeWire::FailureReason DesktopProbeFailure(const Error &error) noexcept {
+        using Application::Internal::IsOpenXRPackagedEvidenceStale;
         using Application::Internal::OpenXRProbeWire::FailureReason;
         using namespace XR::XRErrors;
+
+        if (IsOpenXRPackagedEvidenceStale(error))
+            return FailureReason::Stale;
 
         struct Mapping {
             const ErrorCodeDescriptor *error;
@@ -6072,9 +6076,6 @@ namespace Horo::Editor {
                                     Mapping{&OperationInvalid, FailureReason::Invalid},
                                     Mapping{&LoaderPreflightInvalid, FailureReason::Invalid},
                                     Mapping{&CapacityExceeded, FailureReason::Capacity},
-                                    Mapping{&LoaderPreflightStale, FailureReason::Stale},
-                                    Mapping{&IdentityStale, FailureReason::Stale},
-                                    Mapping{&CapabilityStale, FailureReason::Stale},
                                     Mapping{&OperationIncompatible, FailureReason::Renderer},
                                     Mapping{&XR::XRSessionErrors::SetupCleanupPending, FailureReason::Retirement}};
         const auto found = std::ranges::find_if(routes, [&](const Mapping &route) {

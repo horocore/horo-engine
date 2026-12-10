@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/Assertions.h"
 #include "Horo/Runtime/Render/RenderCapabilities.h"
+#include "Horo/Security/SecurityErrors.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRInputClock.h"
 
@@ -13,6 +14,15 @@
 namespace Horo::Application::Internal {
     using namespace XR;
     using namespace XR::OpenXRInternal;
+
+    /** @copydoc IsOpenXRPackagedEvidenceStale */
+    bool IsOpenXRPackagedEvidenceStale(const Error &error) noexcept {
+        const auto matches = [&error](const ErrorCodeDescriptor &reason) {
+            return error.domain.Value() == reason.domain.Value() && error.code.Value() == reason.code.Value();
+        };
+        return matches(XRErrors::IdentityStale) || matches(XRErrors::CapabilityStale) || matches(XRErrors::LoaderPreflightStale) ||
+               matches(SecurityErrors::CredentialExpired);
+    }
 
     /** @copydoc OpenXRApplicationSession::OpenXRApplicationSession */
     OpenXRApplicationSession::OpenXRApplicationSession(OpenXRApplicationAuthorities authorities, XRProjectSettings settings,

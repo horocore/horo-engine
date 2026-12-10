@@ -1,5 +1,4 @@
 #include "Horo/Runtime/Render/RenderFrontend.h"
-#include "Horo/Security/SecurityErrors.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRPlayHost.h"
 
@@ -97,10 +96,7 @@ namespace Horo::Application::Internal {
                 return Cleanup;
             if (code == XRErrors::PermissionDenied.code.Value())
                 return Permission;
-            const auto &expired = SecurityErrors::CredentialExpired;
-            if (code == XRErrors::IdentityStale.code.Value() || code == XRErrors::CapabilityStale.code.Value() ||
-                code == XRErrors::LoaderPreflightStale.code.Value() ||
-                (error.domain.Value() == expired.domain.Value() && code == expired.code.Value()))
+            if (IsOpenXRPackagedEvidenceStale(error))
                 return Stale;
             if (code == XRErrors::OperationIncompatible.code.Value())
                 return Renderer;

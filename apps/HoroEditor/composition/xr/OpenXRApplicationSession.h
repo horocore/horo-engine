@@ -169,6 +169,12 @@ namespace Horo::Application::Internal {
         Sha256Digest installDigest;       /**< Exact operator-supplied installed component digest. */
     };
 
+    /** @brief Classifies stale packaged XR evidence for both Setup and the desktop probe.
+     * @param error Typed failure from the installed application owner.
+     * @return True when the current identity or its retained authorization has expired or been replaced.
+     */
+    [[nodiscard]] bool IsOpenXRPackagedEvidenceStale(const Error &error) noexcept;
+
     /** @brief Sealed runtime preflight offered as input to device qualification.
      * @details Holds no native handles or owning loader references. Results say nothing about physical-device test success.
      */

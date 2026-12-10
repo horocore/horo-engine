@@ -954,6 +954,7 @@ namespace Horo::Tests::OpenXRApplication {
             const auto stale = fixture.play->ReadDeviceQualificationPreflight();
             REQUIRE(stale.HasError());
             CHECK(stale.ErrorValue().code.Value() == XR::XRErrors::CapabilityStale.code.Value());
+            CHECK(Host::IsOpenXRPackagedEvidenceStale(stale.ErrorValue()));
             fixture.play->RequestSetupRefresh();
             CHECK(fixture.play->ReadSetup().test == Queued);
             CHECK_FALSE(fixture.play->ReadSetup().display);
@@ -1034,7 +1035,7 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(admissionChecks == 1);
             fixture.onCheckAdmission = {};
         }
-        SECTION("expiring installed-host authorization presents the retained qualification as stale") {
+        SECTION("expiring installed-host authorization presents stale evidence in Setup and the desktop probe") {
             fixture.admission = false;
             fixture.admissionFailure = &SecurityErrors::CredentialExpired;
             const auto expired = fixture.play->ReadDeviceQualificationPreflight();
@@ -1042,6 +1043,13 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(expired.ErrorValue().domain.Value() == SecurityErrors::CredentialExpired.domain.Value());
             CHECK(expired.ErrorValue().code.Value() == SecurityErrors::CredentialExpired.code.Value());
             const auto created = std::ranges::count(fixture.script.native.calls, "session");
+            const Host::OpenXRDesktopProbeTarget target{row.platform.operatingSystem, "Actual scripted runtime", "Observed native system",
+                                                        row.installDigest};
+            const auto probed = fixture.session->ProbeDesktopTarget(*fixture.bindings, target, fixture.frontend->Capabilities().support);
+            REQUIRE(probed.HasError());
+            CHECK(probed.ErrorValue().domain.Value() == expired.ErrorValue().domain.Value());
+            CHECK(probed.ErrorValue().code.Value() == expired.ErrorValue().code.Value());
+            CHECK(Host::IsOpenXRPackagedEvidenceStale(probed.ErrorValue()));
             fixture.play->RequestSetupRefresh();
             CHECK(fixture.play->ReadSetup().test == Queued);
             CHECK_FALSE(fixture.play->ReadSetup().display);
@@ -1247,6 +1255,7 @@ namespace Horo::Tests::OpenXRApplication {
         if (error) {
             REQUIRE(probed.HasError());
             CHECK(probed.ErrorValue().code.Value() == error->code.Value());
+            CHECK(Host::IsOpenXRPackagedEvidenceStale(probed.ErrorValue()) == (error == &XR::XRErrors::LoaderPreflightStale));
             CHECK(std::ranges::count(fixture.script.native.calls, "session") == created);
         } else {
             REQUIRE(probed.HasValue());
