@@ -9,6 +9,8 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <utility>
 
 namespace {
@@ -16,6 +18,17 @@ namespace {
     using namespace Horo::Editor;
     using namespace Horo::Editor::Proposals;
     using WidgetFixture = Horo::Editor::Tests::SourceEditorWidgetFixture;
+
+    SourceReviewOverlay CaptureOverlay(const SourceDocumentSnapshot &source, const ProjectPolicy &policy, const ChangeSet &proposal) {
+        const auto path = source.Identity().key.source;
+        const std::array observations{SourcePathObservation{path, source}};
+        const auto plan = PlanWorkspaceEdits(proposal, policy, observations);
+        REQUIRE(plan.HasValue());
+        const auto overlay = SourceReviewOverlay::Capture(proposal, plan.Value(), 0);
+        REQUIRE(overlay.HasValue());
+        CHECK(overlay.Value().Proposal() == proposal.Digest());
+        return overlay.Value();
+    }
 
     SourceReviewOverlay Overlay(const SourceDocumentSnapshot &source, std::vector<TextHunk> hunks) {
         const auto path = source.Identity().key.source;
@@ -25,13 +38,20 @@ namespace {
                                                           {"provider", "model", "request"},
                                                           {EditFile{FileBase::Capture(source).Value(), std::move(hunks)}}});
         REQUIRE(proposal.HasValue());
-        const std::array observations{SourcePathObservation{path, source}};
-        const auto plan = PlanWorkspaceEdits(proposal.Value(), policy, observations);
-        REQUIRE(plan.HasValue());
-        const auto overlay = SourceReviewOverlay::Capture(proposal.Value(), plan.Value(), 0);
-        REQUIRE(overlay.HasValue());
-        CHECK(overlay.Value().Proposal() == proposal.Value().Digest());
-        return overlay.Value();
+        return CaptureOverlay(source, policy, proposal.Value());
+    }
+
+    /** @brief Uses the unified parser and a read-only workspace plan for one native reviewed file. */
+    SourceReviewOverlay UnifiedOverlay(const SourceDocumentSnapshot &source, const std::string_view patch) {
+        const auto path = source.Identity().key.source;
+        const auto policy = ProjectPolicy::Capture("workspace", 1, {{path, false}}).Value();
+        const std::array sources{source};
+        const auto proposal = DecodeUnifiedPatch(patch, policy, {"review", 1, {"provider", "model", "request"}}, sources);
+        REQUIRE(proposal.HasValue());
+        REQUIRE(proposal.Value().Files().size() == 1);
+        const auto &edit = std::get<EditFile>(proposal.Value().Files().front());
+        REQUIRE(edit.hunks.size() == 1);
+        return CaptureOverlay(source, policy, proposal.Value());
     }
 
     bool DrawsColor(const ImVec4 color) {
@@ -47,6 +67,98 @@ namespace {
         return false;
     }
 }  // namespace
+
+TEST_CASE("Inline unified review leaves context between changes unmarked and independently reachable", "[editor][source][review]") {
+    WidgetFixture fixture;
+    constexpr std::string_view original = "first = 1;\nuntouched = 9;\nsecond = 2;\n";
+    const auto source = fixture.Open("code.cpp", original);
+    const auto instance = source.Identity().instance;
+    constexpr std::string_view patch = "--- a/code.cpp\n+++ b/code.cpp\n@@ -1,3 +1,3 @@\n"
+                                       "-first = 1;\n+first = 3;\n untouched = 9;\n-second = 2;\n+second = 4;\n";
+    const auto overlay = UnifiedOverlay(source, patch);
+
+    constexpr auto firstOffset = original.find('1');
+    constexpr auto secondOffset = original.find('2');
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].begin == firstOffset);
+    CHECK(changes[0].end == firstOffset + 1);
+    CHECK(changes[0].description == "- 1\n+ 3");
+    CHECK(changes[1].begin == secondOffset);
+    CHECK(changes[1].end == secondOffset + 1);
+    CHECK(changes[1].description == "- 2\n+ 4");
+
+    fixture.first.Publish(source);
+    REQUIRE(fixture.first.PresentReview(overlay));
+    REQUIRE(fixture.first.NavigateReview(true));
+    CHECK(fixture.first.Selection().caret == firstOffset);
+    REQUIRE(fixture.first.NavigateReview(true));
+    CHECK(fixture.first.Selection().caret == secondOffset);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(DrawsColor(Theme::GetActiveTokens().colors.actionPrimary));
+    CHECK(fixture.documents.Documents().Snapshot(instance).Value().SharesStateWith(source));
+    CHECK(fixture.documents.Documents().History(instance).Value().undoEntries == 0);
+    std::ifstream disk(fixture.directory.Path() / "code.cpp", std::ios::binary);
+    REQUIRE(disk.good());
+    CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == original));
+}
+
+TEST_CASE("Inline unified review aligns inserted and removed lines across exact mixed-ending context", "[editor][source][review]") {
+    WidgetFixture fixture;
+    constexpr std::string_view original = "start;\r\nkept = 9;\nremove = 2;\r\nend;\n";
+    const auto source = fixture.Open("code.cpp", original);
+    constexpr std::string_view patch = "--- a/code.cpp\n+++ b/code.cpp\n@@ -1,4 +1,4 @@\n"
+                                       " start;\r\n+added = 4;\r\n kept = 9;\n-remove = 2;\r\n end;\n";
+    const auto overlay = UnifiedOverlay(source, patch);
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 2);
+    constexpr auto insertion = original.find("kept");
+    constexpr auto removal = original.find("remove");
+    CHECK(changes[0].kind == SourceReviewKind::Added);
+    CHECK(changes[0].begin == insertion);
+    CHECK(changes[0].end == insertion);
+    CHECK(changes[0].description == "+ added = 4;…");
+    CHECK(changes[1].kind == SourceReviewKind::Removed);
+    CHECK(changes[1].begin == removal);
+    CHECK(changes[1].end == original.find("end;"));
+    CHECK(changes[1].description == "- remove = 2;…");
+    fixture.first.Publish(source);
+    REQUIRE(fixture.first.PresentReview(overlay));
+    REQUIRE(fixture.first.NavigateReview(true));
+    CHECK(fixture.first.Selection().caret == insertion);
+    REQUIRE(fixture.first.NavigateReview(true));
+    CHECK(fixture.first.Selection().caret == removal);
+    CHECK_FALSE(fixture.Frame(fixture.first));
+    CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+}
+
+TEST_CASE("Inline review keeps a coarse range when exact line alignment cannot be established", "[editor][source][review]") {
+    WidgetFixture fixture;
+    std::string original, replacement;
+    SECTION("Repeated lines are ambiguous anchors") {
+        original = "old first\nsame\nsame\nold last\n";
+        replacement = "new first\nsame\nsame\nnew last\n";
+    }
+    SECTION("Reordered common lines cannot simultaneously be unchanged anchors") {
+        original = "old first\nalpha\nbeta\nold last\n";
+        replacement = "new first\nbeta\nalpha\nnew last\n";
+    }
+    SECTION("A hunk beyond the alignment budget falls back without dropping a change") {
+        std::string context;
+        for (std::size_t line = 0; line < Limits{}.maximumHunksPerFile; ++line)
+            context += "context " + std::to_string(line) + '\n';
+        original = "old first\n" + context + "old last\n";
+        replacement = "new first\n" + context + "new last\n";
+    }
+    const auto source = fixture.Open("code.cpp", original);
+    const auto overlay = Overlay(source, {{0, original, replacement}});
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes.front().begin == 0);
+    CHECK(changes.front().end > original.rfind("old last"));
+    CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+}
 
 TEST_CASE("Source review shows and navigates only changed bytes in the editing surface", "[editor][source][review]") {
     WidgetFixture fixture;

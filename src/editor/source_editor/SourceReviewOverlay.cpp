@@ -4,6 +4,8 @@
 #include "SourceWidgetText.h"
 
 #include <algorithm>
+#include <array>
+#include <functional>
 
 namespace Horo::Editor {
     namespace {
@@ -44,12 +46,114 @@ namespace Horo::Editor {
             return {begin, std::max(end, begin), kind, Description(before, after)};
         }
 
-        /** @brief Projects only changed bytes; unified hunk context remains ordinary source text. */
-        SourceReviewChange HunkChange(const SourceDocumentSnapshot &source, const Proposals::TextHunk &hunk) {
-            const auto [prefix, suffix] = SourceWidgetText::Compare(hunk.before, hunk.after);
-            return Change(source, static_cast<std::size_t>(hunk.offset) + prefix,
-                          std::string_view{hunk.before}.substr(prefix, hunk.before.size() - prefix - suffix),
-                          std::string_view{hunk.after}.substr(prefix, hunk.after.size() - prefix - suffix));
+        /** @brief Trims unchanged bytes while keeping the remaining review range on source boundaries. */
+        SourceReviewChange ChangedBytes(const SourceDocumentSnapshot &source, const std::size_t offset, const std::string_view before,
+                                        const std::string_view after) {
+            const auto [prefix, suffix] = SourceWidgetText::Compare(before, after);
+            return Change(source, offset + prefix, before.substr(prefix, before.size() - prefix - suffix),
+                          after.substr(prefix, after.size() - prefix - suffix));
+        }
+
+        constexpr auto MaximumReviewRanges = Proposals::Limits{}.maximumHunksPerFile;
+
+        struct SourceLine final {
+            std::string_view text;
+            std::size_t offset{};
+            std::size_t hash{};
+        };
+
+        /** @brief Reads bounded, unnormalized source lines and groups candidates by hash for exact matching. */
+        std::span<const SourceLine> ReadLines(std::string_view text, const std::span<SourceLine> storage) {
+            std::size_t offset{}, count{};
+            while (!text.empty()) {
+                if (count == storage.size())
+                    return {};
+                const auto ending = text.find_first_of("\r\n");
+                const bool crlf = ending < text.size() - 1 && text[ending] == '\r' && text[ending + 1] == '\n';
+                const auto bytes = ending == std::string_view::npos ? text.size() : ending + (crlf ? 2 : 1);
+                const auto line = text.substr(0, bytes);
+                storage[count++] = {line, offset, std::hash<std::string_view>{}(line)};
+                text.remove_prefix(bytes);
+                offset += bytes;
+            }
+            const auto lines = storage.first(count);
+            std::ranges::sort(lines, {}, &SourceLine::hash);
+            return lines;
+        }
+
+        struct CommonLine final {
+            std::size_t beforeOffset{};
+            std::size_t afterOffset{};
+            std::size_t bytes{};
+        };
+
+        /** @brief Accepts only unique, byte-identical anchors whose original order survives the edit. */
+        std::span<const CommonLine> FindCommonLines(const std::span<const SourceLine> before, const std::span<const SourceLine> after,
+                                                    const std::span<CommonLine> storage) {
+            std::size_t count{};
+            for (std::size_t index = 0; index < before.size(); ++index) {
+                const auto &line = before[index];
+                if ((index != 0 && before[index - 1].hash == line.hash) ||
+                    (index + 1 < before.size() && before[index + 1].hash == line.hash))
+                    continue;
+                const auto other = std::ranges::equal_range(after, line.hash, {}, &SourceLine::hash);
+                if (other.size() == 1 && other.begin()->text == line.text)
+                    storage[count++] = {line.offset, other.begin()->offset, line.text.size()};
+            }
+            const auto common = storage.first(count);
+            std::ranges::sort(common, {}, &CommonLine::beforeOffset);
+            return std::ranges::is_sorted(common, {}, &CommonLine::afterOffset) ? common : std::span<const CommonLine>{};
+        }
+
+        struct ChangedSpan final {
+            std::size_t offset{};
+            std::string_view before;
+            std::string_view after;
+        };
+
+        /** @brief Finds changed spans between exact common lines or returns empty to keep a coarse review range. */
+        std::span<const ChangedSpan> SplitAtCommonLines(const std::string_view before, const std::string_view after,
+                                                        const std::span<ChangedSpan> storage) {
+            std::array<SourceLine, MaximumReviewRanges> beforeLines, afterLines;
+            std::array<CommonLine, MaximumReviewRanges> anchors;
+            const auto common = FindCommonLines(ReadLines(before, beforeLines), ReadLines(after, afterLines), anchors);
+            if (common.empty())
+                return {};
+            std::size_t beforeOffset{}, afterOffset{}, count{};
+            const auto add = [&](const std::size_t beforeEnd, const std::size_t afterEnd) {
+                const auto original = before.substr(beforeOffset, beforeEnd - beforeOffset);
+                const auto replacement = after.substr(afterOffset, afterEnd - afterOffset);
+                if (original == replacement)
+                    return true;
+                if (count == storage.size())
+                    return false;
+                storage[count++] = {beforeOffset, original, replacement};
+                return true;
+            };
+            for (const auto &line : common) {
+                if (!add(line.beforeOffset, line.afterOffset))
+                    return {};
+                beforeOffset = line.beforeOffset + line.bytes;
+                afterOffset = line.afterOffset + line.bytes;
+            }
+            return add(before.size(), after.size()) ? storage.first(count) : std::span<const ChangedSpan>{};
+        }
+
+        /** @brief Projects a single canonical hunk into bounded visual changes without changing the review decision unit. */
+        void AppendHunkReview(const SourceDocumentSnapshot &source, const Proposals::TextHunk &hunk, const std::size_t budget,
+                              std::vector<SourceReviewChange> &changes) {
+            if (budget > 1 && hunk.before.find_first_of("\r\n") != std::string_view::npos &&
+                hunk.after.find_first_of("\r\n") != std::string_view::npos) {
+                std::array<ChangedSpan, MaximumReviewRanges> storage;
+                const auto spans = SplitAtCommonLines(hunk.before, hunk.after, std::span{storage}.first(budget));
+                if (!spans.empty()) {
+                    for (const auto &span : spans)
+                        changes.push_back(
+                            ChangedBytes(source, static_cast<std::size_t>(hunk.offset) + span.offset, span.before, span.after));
+                    return;
+                }
+            }
+            changes.push_back(ChangedBytes(source, static_cast<std::size_t>(hunk.offset), hunk.before, hunk.after));
         }
 
         /** @brief Resolves file-backed edit coordinates and their original path. */
@@ -94,8 +198,11 @@ namespace Horo::Editor {
             overlay.changes_.push_back(std::move(removed));
         } else {
             overlay.changes_.reserve(hunks.size());
-            for (const auto &hunk : hunks)
-                overlay.changes_.push_back(HunkChange(overlay.source_, hunk));
+            for (std::size_t index = 0; index < hunks.size(); ++index) {
+                const auto remainingHunks = hunks.size() - index - 1;
+                const auto budget = MaximumReviewRanges - overlay.changes_.size() - remainingHunks;
+                AppendHunkReview(overlay.source_, hunks[index], budget, overlay.changes_);
+            }
         }
         return ResultType::Success(std::move(overlay));
     }
