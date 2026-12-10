@@ -392,6 +392,7 @@
     "workspace.local_agent.context_file_add": {"text": "Select file"},
     "workspace.local_agent.context_file_remove": {"text": "Remove from selection"},
     "workspace.local_agent.context_files_preview": {"text": "Review selected files"},
+    "workspace.local_agent.context_files_back": {"text": "Back to file selection"},
     "workspace.local_agent.context_file_previous": {"text": "Previous files"},
     "workspace.local_agent.context_file_next": {"text": "Next files"},
     "workspace.local_agent.context_range_offer": {"text": "Review selected source range"},

@@ -3960,6 +3960,119 @@ namespace {
         CHECK(owner.Snapshot(retained.Identity().instance).Value().SharesStateWith(retained));
     }
 
+    TEST_CASE("Open file consent can return to the exact selected tabs and amend the review", "[editor][agent][gui][source]") {
+        TestSupport::SourceProject project;
+        constexpr auto firstPath = "first-choice.cpp";
+        constexpr auto lastPath = "last-choice.cpp";
+        constexpr auto firstText = "first reviewed source payload";
+        constexpr auto lastText = "last reviewed source payload";
+        constexpr auto replacementText = "revised last source payload";
+        project.Put(firstText, firstPath);
+        project.Put(lastText, lastPath);
+        SourceDocumentService owner{project.directory};
+        const auto first = owner.Open(project.Identity(firstPath, 1), project.directory / firstPath).Value();
+        const auto last = owner.Open(project.Identity(lastPath, 6), project.directory / lastPath).Value();
+        std::vector open{first};
+        for (std::uint64_t index = 2; index < 6; ++index) {
+            const auto path = std::format("unselected-{}.cpp", index);
+            project.Put("unselected source payload", path.c_str());
+            open.push_back(owner.Open(project.Identity(path.c_str(), index), project.directory / path).Value());
+        }
+        open.push_back(last);
+
+        LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
+            context.openSourceSnapshots = [&]() -> std::span<const SourceDocumentSnapshot> {
+                return open;
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Compare the explicitly selected sources");
+        fixture.Activate("###context_file_offer");
+        const auto firstPage = fixture.DrawnText();
+        REQUIRE(firstPage.find(firstPath) != std::string::npos);
+        REQUIRE(firstPage.find(lastPath) == std::string::npos);
+        fixture.SelectOpenFile(first);
+        fixture.Activate("###context_file_next");
+        const auto lastPage = fixture.DrawnText();
+        REQUIRE(lastPage.find(lastPath) != std::string::npos);
+        REQUIRE(lastPage.find(firstPath) == std::string::npos);
+        fixture.SelectOpenFile(last);
+        fixture.Activate("###context_files_preview");
+        const auto originalReview = fixture.DrawnText();
+        REQUIRE(originalReview.find("Review the exact context") != std::string::npos);
+        REQUIRE(originalReview.find(firstText) != std::string::npos);
+        REQUIRE(originalReview.find(lastText) != std::string::npos);
+        REQUIRE(originalReview.find("unselected source payload") == std::string::npos);
+
+        REQUIRE_FALSE(FindLoggedButton(originalReview, "Back to file selection").empty());
+        SECTION("a stale consent preview cannot return its selection") {
+            REQUIRE(owner.Close(last.Identity().instance).HasValue());
+            open.pop_back();
+            fixture.Activate("###context_files_back");
+            const auto expired = fixture.DrawnText();
+            CHECK(expired.find("The selected context changed or expired.") != std::string::npos);
+            CHECK(FindLoggedButton(expired, "Back to file selection").empty());
+            CHECK(FindLoggedButton(expired, "Review selected files").empty());
+            fixture.Activate("###context_file_offer");
+            const auto reopened = fixture.DrawnText();
+            CHECK(reopened.find(firstPath) != std::string::npos);
+            CHECK(FindLoggedButton(reopened, "Remove from selection").empty());
+        }
+        SECTION("a current consent can amend its selection") {
+            fixture.Activate("###context_files_back");
+            const auto returned = fixture.DrawnText();
+            REQUIRE(returned.find("Review the exact context") == std::string::npos);
+            REQUIRE(returned.find(lastPath) != std::string::npos);
+            REQUIRE(returned.find(firstPath) == std::string::npos);
+            REQUIRE_FALSE(FindLoggedButton(returned, "Remove from selection").empty());
+
+            bool retired = false;
+            bool selectedReplacement = false;
+            SECTION("explicit removal amends only that choice") {
+                auto *chat = fixture.ChatWindow();
+                REQUIRE(chat);
+                const auto row = std::format("1/{:x}/{:x}", last.Identity().instance.Value(), last.Revision());
+                ImGui::FocusWindow(chat);
+                ImGui::ActivateItemByID(ImHashStr("###context_file_remove", 0, chat->GetID(row.c_str())));
+                fixture.Draw(420);
+                REQUIRE_FALSE(FindLoggedButton(fixture.DrawnText(), "Select file").empty());
+            }
+            SECTION("a closed tab cannot be reviewed again") {
+                REQUIRE(owner.Close(last.Identity().instance).HasValue());
+                open.pop_back();
+                retired = true;
+            }
+            SECTION("a changed tab requires an explicit new choice") {
+                const auto revised = owner.Edit(last.Identity().instance, {last.Revision(), 0, last.Text().size(), replacementText});
+                REQUIRE(revised.HasValue());
+                open.back() = revised.Value();
+                retired = true;
+                const auto changed = fixture.DrawnText();
+                REQUIRE_FALSE(FindLoggedButton(changed, "Select file").empty());
+                REQUIRE(FindLoggedButton(changed, "Remove from selection").empty());
+                SECTION("the revised bytes remain omitted by default") {}
+                SECTION("the newly selected revision can be reviewed") {
+                    fixture.SelectOpenFile(open.back());
+                    selectedReplacement = true;
+                }
+            }
+
+            const auto picker = fixture.DrawnText();
+            CHECK((picker.find("A selected source changed or closed.") != std::string::npos) == retired);
+            fixture.Activate("###context_files_preview");
+            const auto amendedReview = fixture.DrawnText();
+            CHECK(amendedReview.find("Review the exact context") != std::string::npos);
+            CHECK(amendedReview.find(firstText) != std::string::npos);
+            CHECK(amendedReview.find(lastText) == std::string::npos);
+            CHECK(amendedReview.find("unselected source payload") == std::string::npos);
+            CHECK((amendedReview.find(replacementText) != std::string::npos) == selectedReplacement);
+        }
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Snapshot(first.Identity().instance).Value().SharesStateWith(first));
+    }
+
     TEST_CASE("Queued keyboard selection belongs to the displayed open source revision", "[editor][agent][gui][source]") {
         const auto selectFresh = GENERATE(false, true);
         CAPTURE(selectFresh);

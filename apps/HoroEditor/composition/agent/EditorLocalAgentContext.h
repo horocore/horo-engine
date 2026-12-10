@@ -132,9 +132,20 @@ namespace Horo::Editor {
         /** @brief Checks that the exact selected edition is still present among the open Source tabs. */
         [[nodiscard]] bool MatchesOpenSource(std::span<const SourceDocumentSnapshot> open) const noexcept;
 
+        /** @brief Reports whether this preview came from an explicit open-file selection. */
+        [[nodiscard]] bool HasOpenFileSelection() const noexcept {
+            return !openFiles_.empty();
+        }
+
+        /** @brief Returns the original exact editor snapshots to the open-file picker.
+         * @pre The caller has verified the current selection on the editor lane and is discarding the preview without approval.
+         * @return The owned open-file snapshots. Discard this preview after the transfer.
+         */
+        [[nodiscard]] std::vector<SourceDocumentSnapshot> TakeOpenFileSelection() && noexcept;
+
         /** @brief Reports whether the preview requires an already-open Source tab to stay present. */
         [[nodiscard]] bool RequiresOpenSource() const noexcept {
-            return source_.Revision() != 0 || !openFiles_.empty();
+            return source_.Revision() != 0 || HasOpenFileSelection();
         }
 
         /** @brief Returns exact whole, unredacted files offered to the model. */

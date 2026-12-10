@@ -1152,6 +1152,7 @@ namespace Horo::Editor {
             ReviewButtonPresentation declineEditPlanButton_;
             ReviewButtonPresentation cancelEditPlanButton_;
             ReviewButtonPresentation openEditPlanPreviewButton_;
+            ReviewButtonPresentation backToOpenFilesButton_;
             std::array<ReviewButtonPresentation, static_cast<std::size_t>(SourceReviewAction::Count)> sourceReviewButtons_;
 
             /** @brief Clears the explicitly requested Physics snapshot. */
@@ -2286,7 +2287,6 @@ namespace Horo::Editor {
                     return;
                 }
                 contextPreview_.emplace(std::move(prepared).Value());
-                reviewingOpenSource_ = true;
                 status_ = nullptr;
             }
 
@@ -2343,7 +2343,6 @@ namespace Horo::Editor {
                     return;
                 }
                 contextPreview_.emplace(std::move(prepared).Value());
-                reviewingOpenSource_ = false;
                 status_ = nullptr;
             }
 
@@ -2448,7 +2447,7 @@ namespace Horo::Editor {
             bool ContextReviewCurrent() const {
                 if (!contextPreview_->RequiresOpenSource())
                     return contextPreview_->IsCurrent();
-                if (reviewingOpenSource_)
+                if (contextPreview_->HasOpenFileSelection())
                     return contextPreview_->MatchesOpenSource(openSources_());
                 SourceDocumentSnapshot active;
                 return activeSource_(active) && contextPreview_->Matches(active);
@@ -2477,6 +2476,12 @@ namespace Horo::Editor {
                         Send(prompt_, {}, false, std::move(approved));
                     else
                         status_ = "context_stale";
+                    return;
+                }
+                if (contextPreview_->HasOpenFileSelection() && ReviewButton(locale, "context_files_back", backToOpenFilesButton_)) {
+                    selectedOpenFiles_ = std::move(*contextPreview_).TakeOpenFileSelection();
+                    contextPreview_.reset();
+                    sourcePicker_ = SourcePickerMode::OpenTabs;
                     return;
                 }
                 if (Button(locale, "context_cancel", true))
@@ -3512,7 +3517,6 @@ namespace Horo::Editor {
             bool awaitingCheckpoint_{};
             BuildContextChoice buildContextChoice_{BuildContextChoice::ActiveOutput};
             SourcePickerMode sourcePicker_{SourcePickerMode::None};
-            bool reviewingOpenSource_{};
             bool retiredSourceChoices_{};
             std::size_t sourcePage_{};
             std::vector<SourceDocumentSnapshot> selectedOpenFiles_;

@@ -453,6 +453,11 @@ namespace Horo::Editor {
         return admitted;
     }
 
+    /** @copydoc EditorLocalAgentContext::TakeOpenFileSelection */
+    std::vector<SourceDocumentSnapshot> EditorLocalAgentContext::TakeOpenFileSelection() && noexcept {
+        return std::exchange(openFiles_, {});
+    }
+
     /** @copydoc EditorLocalAgentContext::MatchesOpenSource */
     bool EditorLocalAgentContext::MatchesOpenSource(const std::span<const SourceDocumentSnapshot> open) const noexcept {
         if (!openFiles_.empty()) {

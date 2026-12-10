@@ -392,6 +392,7 @@
     "workspace.local_agent.context_file_add": {"text": "Dosyayı seç"},
     "workspace.local_agent.context_file_remove": {"text": "Seçimden çıkar"},
     "workspace.local_agent.context_files_preview": {"text": "Seçili dosyaları incele"},
+    "workspace.local_agent.context_files_back": {"text": "Dosya seçimine dön"},
     "workspace.local_agent.context_file_previous": {"text": "Önceki dosyalar"},
     "workspace.local_agent.context_file_next": {"text": "Sonraki dosyalar"},
     "workspace.local_agent.context_range_offer": {"text": "Seçili kaynak aralığını incele"},

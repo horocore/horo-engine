@@ -1386,6 +1386,7 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "context_file_add",
                                "context_file_remove",
                                "context_files_preview",
+                               "context_files_back",
                                "context_file_previous",
                                "context_file_next",
                                "context_range_offer",
