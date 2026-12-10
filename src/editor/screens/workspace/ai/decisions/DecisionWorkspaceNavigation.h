@@ -17,11 +17,18 @@ namespace Horo::AI {
 }
 
 namespace Horo::Editor {
-    /** @brief Exact immutable report row selected in the current Decision document. */
-    struct DecisionDiagnosticKeyRequest final {
+    /** @brief Available authored navigation targets within one verified compiler finding. */
+    enum class DecisionDiagnosticDestination : std::uint8_t {
+        BlackboardKey,
+        SubtreeNode
+    };
+
+    /** @brief Exact immutable report row and destination selected in the current Decision document. */
+    struct DecisionDiagnosticFindingRequest final {
         DecisionGraphDocumentFence fence;
         std::weak_ptr<const AI::DecisionAssetValidationReport> report;
         std::size_t finding{};
+        DecisionDiagnosticDestination destination{DecisionDiagnosticDestination::BlackboardKey};
     };
 
     /** @brief Exact typed entity navigation issued for the on-screen Decision problem. */

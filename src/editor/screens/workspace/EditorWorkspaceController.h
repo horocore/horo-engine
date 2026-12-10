@@ -65,6 +65,7 @@ namespace Horo::Extensions {
 }
 
 namespace Horo::AI {
+    struct DecisionDiagnosticTarget;
     class DecisionBlackboardProviderMetadata;
     struct DecisionGraphSource;
     class DecisionNodeGeneration;
@@ -222,7 +223,7 @@ namespace Horo::Editor {
     struct ContentBrowserAssetTransferRequest;
     enum class ContentBrowserClipboardMode : std::uint8_t;
     struct CreateGameplayBehaviorRequest;
-    struct DecisionDiagnosticKeyRequest;
+    struct DecisionDiagnosticFindingRequest;
     enum class DecisionExternalAction : std::uint8_t;
     struct DecisionExternalRequest;
     struct DecisionGraphDocumentFence;
@@ -1913,8 +1914,11 @@ namespace Horo::Editor {
         void ReloadExternalDecisionGraph(DecisionGraphDocumentFence fence);
         /** @brief Resolves a focused dirty Decision draft against the reviewed registered disk version. */
         void ResolveExternalDecisionGraph(DecisionGraphDocumentFence fence, DecisionExternalAction action);
-        /** @brief Resolves a current finding to a registered Blackboard document and selects its exact key. */
-        void OpenDecisionDiagnosticKey(const DecisionDiagnosticKeyRequest &request);
+        /** @brief Opens the current registered source containing the verified graph node. @return Its clean document or null. */
+        [[nodiscard]] DecisionGraphWorkspaceDocument *OpenRegisteredDecisionSourceNode(const AI::DecisionDiagnosticTarget &target);
+        /** @brief Resolves a current finding to its registered Blackboard key or subtree node. */
+        void OpenDecisionDiagnosticFinding(const DecisionDiagnosticFindingRequest &request);
+        std::uint64_t m_decisionDiagnosticFocusSequence{};
         /** @brief Saves all dirty intrinsic decision documents through the registered source owner. */
         Result<void> SaveDecisionGraphDocuments();
         /** @brief Records an admitted AI source by its registered identity. */

@@ -211,7 +211,7 @@ namespace Horo::Editor {
         EditDecisionUtilityGraph,
         EditDecisionLayout,
         ResolveDecisionExternalChange,
-        OpenDecisionDiagnosticKey,
+        OpenDecisionDiagnosticFinding,
         ReloadExternalDecisionGraph,
         MergeExternalDecisionGraph,
         KeepLocalDecisionGraph,
@@ -319,7 +319,7 @@ namespace Horo::Editor {
         std::optional<SourceOpenRequest> sourceOpenRequest = std::nullopt;
         std::optional<Assets::AssetId> recentAiAsset = std::nullopt;
         std::optional<EnvironmentQueryPreviewRequest> environmentQueryPreview;
-        std::optional<DecisionDiagnosticKeyRequest> decisionDiagnosticKey;
+        std::optional<DecisionDiagnosticFindingRequest> decisionDiagnosticFinding;
         std::optional<DecisionGraphDocumentFence> decisionGraphFence;
         std::shared_ptr<const DocumentRecoveryRecord> decisionGraphRecovery;
         std::optional<DiagnosticSourceRequest> diagnosticSource = std::nullopt;

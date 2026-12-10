@@ -128,8 +128,8 @@ namespace Horo::Editor {
             if (report && target.asset.IsValid() && target.blackboard.IsValid() && target.blackboard == document.graph->blackboard &&
                 target.key.IsValid() &&
                 Ui::Button({.label = text("workspace.decision_graph.open_diagnostic_key").c_str(), .font = context.theme.fonts.sans})) {
-                command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticKey;
-                command.decisionDiagnosticKey = DecisionDiagnosticKeyRequest{fence, report, ordinal};
+                command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticFinding;
+                command.decisionDiagnosticFinding = DecisionDiagnosticFindingRequest{fence, report, ordinal};
             }
             if (local && target.node.IsValid()) {
                 if (!HasProblemNode(*document.graph, target.node))
@@ -137,6 +137,12 @@ namespace Horo::Editor {
                 else if (Ui::Button(
                              {.label = text("workspace.decision_graph.locate_problem_node").c_str(), .font = context.theme.fonts.sans}))
                     return target.node;
+            }
+            if (report && !local && target.asset.IsValid() && target.node.IsValid() &&
+                Ui::Button({.label = text("workspace.decision_graph.open_diagnostic_node").c_str(), .font = context.theme.fonts.sans})) {
+                command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticFinding;
+                command.decisionDiagnosticFinding =
+                    DecisionDiagnosticFindingRequest{fence, report, ordinal, DecisionDiagnosticDestination::SubtreeNode};
             }
             return {};
         }
@@ -405,6 +411,11 @@ namespace Horo::Editor {
             m_decisionGraphCanvas.RequestFocus(focus->fence, focus->node);
             m_playDecisionGraphFocusSeen = focus->request;
         }
+        if (const auto &focus = opened->diagnosticFocus;
+            focus && focus->request != m_decisionDiagnosticFocusSeen && focus->revision == opened->revision) {
+            m_decisionGraphCanvas.RequestFocus({opened->identity.instance, opened->revision}, focus->node);
+            m_decisionDiagnosticFocusSeen = focus->request;
+        }
         if (opened->validation) {
             const auto node = DrawDecisionProblems(*opened, opened->validation->Diagnostics(), m_context, outCommand);
             if (node.IsValid())
@@ -413,6 +424,7 @@ namespace Horo::Editor {
         const auto &feedback = viewModel.contentBrowserOperationError;
         if (feedback == "workspace.decision_graph.diagnostic_key_missing" ||
             feedback == "workspace.decision_graph.diagnostic_key_unavailable" ||
+            feedback == "workspace.decision_graph.diagnostic_node_unavailable" ||
             (opened->conflict && feedback == "workspace.decision_graph.invalid"))
             label(text(feedback), Theme::Warn());
         if (opened->conflict && !opened->interruptedSave && (!opened->dirty || !opened->editable) &&

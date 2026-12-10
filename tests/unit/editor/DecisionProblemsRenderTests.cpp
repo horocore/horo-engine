@@ -164,7 +164,7 @@ namespace Horo::Editor {
         activate();
         const auto [node, command] = draw();
         if (openKey) {
-            CHECK_FALSE(command.decisionDiagnosticKey);
+            CHECK_FALSE(command.decisionDiagnosticFinding);
         } else {
             CHECK(node == findings.front().target.node);
         }
@@ -204,27 +204,47 @@ namespace Horo::Editor {
         const auto draw = [&] {
             return DrawProblemsFrame(document, document.validation->Diagnostics(), context);
         };
-        const auto activate = [&] {
+        const auto activate = [&](const char *key) {
             auto *card = FindProblemsCard();
             REQUIRE(card);
             ActivateProblemAction(*card, document, document.validation->Diagnostics()[static_cast<std::size_t>(row)], row,
-                                  fixture.labels.Get("editor", "workspace.decision_graph.open_diagnostic_key"));
+                                  fixture.labels.Get("editor", key));
         };
         CHECK(draw().second.command == EditorWorkspaceViewCommand::None);
-        activate();
+        activate("workspace.decision_graph.open_diagnostic_key");
         const auto shown = document.validation;
         document.validation = std::make_shared<const DecisionAssetValidationReport>(*shown);
         const auto [staleNode, staleCommand] = draw();
         CHECK_FALSE(staleNode.IsValid());
         CHECK(staleCommand.command == EditorWorkspaceViewCommand::None);
 
-        activate();
+        activate("workspace.decision_graph.open_diagnostic_key");
         const auto [node, command] = draw();
         CHECK_FALSE(node.IsValid());
-        REQUIRE(command.decisionDiagnosticKey);
-        CHECK(command.decisionDiagnosticKey->report.lock() == document.validation);
-        CHECK(command.decisionDiagnosticKey->finding == static_cast<std::size_t>(row));
-        CHECK(command.decisionDiagnosticKey->fence.instance == document.identity.instance);
-        CHECK(command.decisionDiagnosticKey->fence.revision == document.revision);
+        REQUIRE(command.decisionDiagnosticFinding);
+        CHECK(command.decisionDiagnosticFinding->report.lock() == document.validation);
+        CHECK(command.decisionDiagnosticFinding->finding == static_cast<std::size_t>(row));
+        CHECK(command.decisionDiagnosticFinding->fence.instance == document.identity.instance);
+        CHECK(command.decisionDiagnosticFinding->fence.revision == document.revision);
+        CHECK(command.decisionDiagnosticFinding->destination == DecisionDiagnosticDestination::BlackboardKey);
+
+        constexpr auto openNode = "workspace.decision_graph.open_diagnostic_node";
+        activate(openNode);
+        const auto replaced = document.validation;
+        document.validation = std::make_shared<const DecisionAssetValidationReport>(*replaced);
+        const auto [replacedNode, replacedCommand] = draw();
+        CHECK_FALSE(replacedNode.IsValid());
+        CHECK(replacedCommand.command == EditorWorkspaceViewCommand::None);
+        activate(openNode);
+        const auto [childNode, childCommand] = draw();
+        CHECK_FALSE(childNode.IsValid());
+        CHECK(childCommand.command == EditorWorkspaceViewCommand::OpenDecisionDiagnosticFinding);
+        REQUIRE(childCommand.decisionDiagnosticFinding);
+        const auto &request = *childCommand.decisionDiagnosticFinding;
+        CHECK(request.report.lock() == document.validation);
+        CHECK(request.finding == static_cast<std::size_t>(row));
+        CHECK(request.fence.instance == document.identity.instance);
+        CHECK(request.fence.revision == document.revision);
+        CHECK(request.destination == DecisionDiagnosticDestination::SubtreeNode);
     }
 }  // namespace Horo::Editor

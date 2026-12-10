@@ -139,9 +139,9 @@ namespace Horo::Editor {
                 if (requests && requests->decisionExternal)
                     ProcessDecisionExternalChange(*requests->decisionExternal);
                 return true;
-            case Command::OpenDecisionDiagnosticKey:
-                if (cmd.decisionDiagnosticKey)
-                    OpenDecisionDiagnosticKey(*cmd.decisionDiagnosticKey);
+            case Command::OpenDecisionDiagnosticFinding:
+                if (cmd.decisionDiagnosticFinding)
+                    OpenDecisionDiagnosticFinding(*cmd.decisionDiagnosticFinding);
                 return true;
             case Command::EditDecisionStateMachine:
                 if (requests && requests->stateMachineEdit)

@@ -205,6 +205,8 @@ TEST_CASE("Decision graph workspace and initial state machine labels resolve in 
     using namespace Horo::Editor;
     constexpr GuiLocalizationScope text{"workspace.decision_graph"};
     constexpr std::array keys{"behavior_tree",
+                              "open_diagnostic_node",
+                              "diagnostic_node_unavailable",
                               "state_machine",
                               "utility",
                               "read_only",

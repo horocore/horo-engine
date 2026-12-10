@@ -305,20 +305,19 @@ namespace Horo::Editor {
             return Captured::Success({std::move(schema), asset, digest, std::move(inputs).Value(), std::move(rows)});
         }
 
-        /** @brief Resolves the exact current compiler finding's key within the document's shared schema. */
-        std::optional<AI::BlackboardKeyId> ResolveDecisionDiagnosticKey(const DecisionGraphWorkspaceDocument &document,
-                                                                        const DecisionDiagnosticKeyRequest &request) {
+        /** @brief Copies the target from an exact current compiler finding. */
+        std::optional<AI::DecisionDiagnosticTarget> ResolveDecisionDiagnosticTarget(const DecisionGraphWorkspaceDocument &document,
+                                                                                    const DecisionDiagnosticFindingRequest &request) {
             const auto report = request.report.lock();
-            if (document.revision != request.fence.revision || !report || report != document.validation)
+            if (!document.graph || document.revision != request.fence.revision || !report || report != document.validation)
                 return {};
             const auto findings = report->Diagnostics();
             if (request.finding >= findings.size())
                 return {};
             const auto &target = findings[request.finding].target;
-            if (!target.asset.IsValid() || !target.blackboard.IsValid() || target.blackboard != document.graph->blackboard ||
-                !target.key.IsValid())
+            if (!target.asset.IsValid())
                 return {};
-            return target.key;
+            return target;
         }
 
         /** @brief Finds the output declaration owned by the exact installed task contract. */
@@ -2248,27 +2247,28 @@ namespace Horo::Editor {
     }
 
     namespace {
-        struct PlayDecisionSource final {
+        struct RegisteredDecisionSource final {
             Assets::AssetId asset;
             Sha256Digest digest;
         };
 
-        std::optional<PlayDecisionSource> FindPlayDecisionSource(const std::filesystem::path &root,
-                                                                 const Assets::AssetRegistrySnapshot &registry,
-                                                                 const PlayDecisionGraphNavigationRequest &request) {
-            std::optional<PlayDecisionSource> matched;
+        /** @brief Resolves a semantic graph/node identity to a unique, verified saved source. */
+        std::optional<RegisteredDecisionSource> FindRegisteredDecisionSource(const std::filesystem::path &root,
+                                                                             const Assets::AssetRegistrySnapshot &registry,
+                                                                             const AI::DecisionDiagnosticTarget &target) {
+            std::optional<RegisteredDecisionSource> matched;
             for (const auto type : DecisionTypes) {
                 const auto captured = AuthoredAiSources::Capture(root, registry, type, AI::DecisionCodecLimits{}.maximumBytes);
                 if (captured.HasError())
                     return std::nullopt;
                 for (const auto &source : captured.Value().Sources()) {
                     const auto graph = Application::DecodeRegisteredDecisionGraphSource(source);
-                    if (graph.HasError() || graph.Value().asset != request.graph)
+                    if (graph.HasError() || graph.Value().asset != target.asset)
                         continue;
                     if (matched)
                         return std::nullopt;
                     const auto canvas = ProjectDecisionCanvas(graph.Value(), {}, false);
-                    if (std::ranges::find(canvas.nodes, request.node, &GraphNodeView::id) == canvas.nodes.end())
+                    if (std::ranges::find(canvas.nodes, target.node, &GraphNodeView::id) == canvas.nodes.end())
                         return std::nullopt;
                     matched.emplace(source.record.id, source.sourceDigest);
                 }
@@ -2298,26 +2298,38 @@ namespace Horo::Editor {
             return false;
         auto &focus = m_viewModel->PlayInspection().decisionGraphFocus;
         focus.reset();
+        if (m_playDecisionGraphFocusSequence == std::numeric_limits<std::uint64_t>::max())
+            return false;
+        const auto *selected = OpenRegisteredDecisionSourceNode({request.graph, request.node});
+        if (!selected)
+            return false;
+        focus = {{selected->identity.instance, selected->revision}, request.node, ++m_playDecisionGraphFocusSequence};
+        return true;
+    }
+
+    /** @copydoc EditorWorkspaceController::OpenRegisteredDecisionSourceNode */
+    DecisionGraphWorkspaceDocument *EditorWorkspaceController::OpenRegisteredDecisionSourceNode(
+        const AI::DecisionDiagnosticTarget &target) {
         if (m_mutableAssetRegistry)
             RefreshAssets(m_mutableAssetRegistry->Snapshot());
-        const auto matched = FindPlayDecisionSource(ProjectRoot(), m_assetRegistry, request);
-        if (!matched || m_playDecisionGraphFocusSequence == std::numeric_limits<std::uint64_t>::max())
-            return false;
+        const auto matched = FindRegisteredDecisionSource(ProjectRoot(), m_assetRegistry, target);
+        if (!matched)
+            return nullptr;
         const auto *record = m_assetRegistry.Find(matched->asset);
         if (!record)
-            return false;
+            return nullptr;
         auto &host = *m_workspacePanelHost;
         const auto previous = host.ActiveDocument();
-        const auto &graphs = m_viewModel->Ai().decisionGraphDocuments;
+        auto &graphs = m_viewModel->Ai().decisionGraphDocuments;
         const auto findDocument = [&] {
             return std::ranges::find(graphs, matched->asset, &DecisionGraphWorkspaceDocument::asset);
         };
         const auto current = [&](const DecisionGraphWorkspaceDocument &document) {
-            return document.source == matched->digest && document.graph && document.graph->asset == request.graph && !document.dirty &&
+            return document.source == matched->digest && document.graph && document.graph->asset == target.asset && !document.dirty &&
                    !document.conflict;
         };
         if (const auto found = findDocument(); found != graphs.end() && !current(*found))
-            return false;
+            return nullptr;
         OpenSourceFile({.path = Foundation::Paths::Resolve(ProjectRoot(), record->sourcePath),
                         .origin = SourceOpenOrigin::DiagnosticNavigation,
                         .mode = SourceOpenMode::EmbeddedOnly});
@@ -2326,37 +2338,54 @@ namespace Horo::Editor {
             host.ActiveDocument() != found->identity.instance || !current(*found)) {
             if (previous)
                 static_cast<void>(host.FocusDocument(*previous));
-            return false;
+            return nullptr;
         }
-        focus = {{found->identity.instance, found->revision}, request.node, ++m_playDecisionGraphFocusSequence};
-        return true;
+        return &*found;
     }
 
-    /** @copydoc EditorWorkspaceController::OpenDecisionDiagnosticKey */
-    void EditorWorkspaceController::OpenDecisionDiagnosticKey(const DecisionDiagnosticKeyRequest &request) {
+    /** @copydoc EditorWorkspaceController::OpenDecisionDiagnosticFinding */
+    void EditorWorkspaceController::OpenDecisionDiagnosticFinding(const DecisionDiagnosticFindingRequest &request) {
         auto &host = *m_workspacePanelHost;
         if (host.ActiveDocument() != request.fence.instance)
             return;
         constexpr auto unavailable = "workspace.decision_graph.diagnostic_key_unavailable";
         auto &feedback = m_viewModel->contentBrowserOperationError;
-        feedback = unavailable;
-        if (m_mutableAssetRegistry)
-            RefreshAssets(m_mutableAssetRegistry->Snapshot());
+        const bool keyDestination = request.destination == DecisionDiagnosticDestination::BlackboardKey;
+        if (keyDestination) {
+            feedback = unavailable;
+            if (m_mutableAssetRegistry)
+                RefreshAssets(m_mutableAssetRegistry->Snapshot());
+        }
         const auto &graphs = m_viewModel->Ai().decisionGraphDocuments;
         const auto graph = std::ranges::find_if(graphs, [&](const auto &document) {
             return document.identity.instance == request.fence.instance;
         });
         if (graph == graphs.end())
             return;
-        const auto key = ResolveDecisionDiagnosticKey(*graph, request);
-        if (!key)
+        const auto target = ResolveDecisionDiagnosticTarget(*graph, request);
+        if (!target)
             return;
+        if (request.destination == DecisionDiagnosticDestination::SubtreeNode) {
+            if (!target->node.IsValid() || target->asset == graph->graph->asset ||
+                m_decisionDiagnosticFocusSequence == std::numeric_limits<std::uint64_t>::max())
+                return;
+            auto *selected = OpenRegisteredDecisionSourceNode(*target);
+            if (selected)
+                selected->diagnosticFocus =
+                    DecisionGraphWorkspaceDocument::DiagnosticFocus{selected->revision, target->node, ++m_decisionDiagnosticFocusSequence};
+            else
+                feedback = "workspace.decision_graph.diagnostic_node_unavailable";
+            return;
+        }
+        if (!keyDestination || target->blackboard != graph->graph->blackboard || !target->blackboard.IsValid() || !target->key.IsValid())
+            return;
+        const auto key = target->key;
 
         const auto schema = CaptureDecisionDraftSchema(ProjectRoot(), m_assetRegistry, *graph->graph);
         if (schema.HasError())
             return;
         const auto &captured = schema.Value();
-        if (!std::ranges::binary_search(captured.schema->Keys(), *key, {}, &AI::BlackboardKeyDescriptor::key)) {
+        if (!std::ranges::binary_search(captured.schema->Keys(), key, {}, &AI::BlackboardKeyDescriptor::key)) {
             feedback = "workspace.decision_graph.diagnostic_key_missing";
             return;
         }
@@ -2369,7 +2398,7 @@ namespace Horo::Editor {
         const auto canSelect = [&](const BlackboardWorkspaceDocument &document) {
             return document.snapshot.sourceDigest == captured.digest && !document.snapshot.conflict &&
                    document.diagnosticKeyRequest < std::numeric_limits<std::uint64_t>::max() &&
-                   std::ranges::binary_search(document.snapshot.schema->Keys(), *key, {}, &AI::BlackboardKeyDescriptor::key);
+                   std::ranges::binary_search(document.snapshot.schema->Keys(), key, {}, &AI::BlackboardKeyDescriptor::key);
         };
         const auto *source = captured.inputs.Find(captured.asset);
         if (!source || captured.inputs.VerifyUnchanged().HasError())
@@ -2386,7 +2415,7 @@ namespace Horo::Editor {
             feedback = unavailable;
             return;
         }
-        selected->diagnosticKey = *key;
+        selected->diagnosticKey = key;
         ++selected->diagnosticKeyRequest;
     }
 
