@@ -287,6 +287,7 @@ namespace Horo::Editor {
     struct StateMachineCreationRequest;
     struct StateMachineEditRequest;
     struct TaskDecisionCreationRequest;
+    struct InitialTreeQueryReviewRequest;
     class UiCanvasDocument;
     struct UiCanvasDocumentStateId;
     struct UiCanvasWorkspaceAction;
@@ -1939,6 +1940,8 @@ namespace Horo::Editor {
         void RefreshDecisionTaskChoices();
         /** @brief Checks the authored filename and target folder for a native Task-based Decision source. */
         void CreateContentBrowserTaskDecision(const TaskDecisionCreationRequest &request);
+        /** @brief Projects saved query and Blackboard compatibility for a pending first Tree Task. */
+        void ReviewInitialTreeQuery(const InitialTreeQueryReviewRequest &request);
         /** @brief Publishes an initial Behavior Tree or Utility source with a real selected native Task. */
         void PublishInitialTaskDecision(const std::filesystem::path &destination, const TaskDecisionCreationRequest &request,
                                         Assets::AssetId newId);

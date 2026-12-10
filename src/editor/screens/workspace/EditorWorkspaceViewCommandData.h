@@ -197,6 +197,7 @@ namespace Horo::Editor {
         CreateBlackboardSchema,
         CreateStateMachine,
         CreateTaskDecision,
+        ReviewInitialTreeQuery,
         CreateLuaBehavior,
         CreateNativeBehavior,
         ReimportContentBrowserAsset,

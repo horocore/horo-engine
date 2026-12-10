@@ -345,6 +345,108 @@ namespace Horo::Editor {
         CHECK(draft.score->schemaSource == Sha256Digest{});
     }
 
+    TEST_CASE("New Behavior Tree can select the only registered query Task before its output is bound",
+              "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        const auto schema = Assets::AssetId::FromBytes({7});
+        const auto query = Assets::AssetId::FromBytes({8});
+        const auto task = DecisionNodeTypeId::Create(102).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const auto key = BlackboardKeyId::Create(4).Value();
+        const std::array schemas{DecisionSchemaChoice{schema, "assets/guard.horo_bb"}};
+        const std::array queries{DecisionSchemaChoice{query, "assets/cover.horo_eqs"}};
+        const std::array choices{DecisionTaskChoice{task, provider, 7, "Query output", true}};
+        AssetBrowserDialogsView view{.decisionSchemas = schemas, .taskChoices = choices, .taskCatalogRevision = 3, .queries = queries};
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateTaskDecision("assets", DecisionPlanKind::BehaviorTree, view.taskCatalogRevision);
+        auto &state = browser.State();
+        auto &draft = state.createTaskDecision;
+        draft.name = "Guard";
+        draft.schema = schema;
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, view, emit, textInputOwned);
+        };
+        draw();
+        CHECK_FALSE(draft.task.IsValid());
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateTaskDecision");
+        REQUIRE(window);
+        const auto revision = std::to_string(view.taskCatalogRevision);
+        const auto scope = ImHashStr("##DecisionTaskChoice", 0, window->GetID(revision.c_str()));
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(ImHashStr("Combo#####DecisionTaskChoice", 0, scope));
+        draw();
+        const auto &popups = GImGui->OpenPopupStack;
+        REQUIRE(popups.size() == 2);
+        auto *picker = popups.back().Window;
+        REQUIRE(picker);
+        ImGui::FocusWindow(picker);
+        ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, picker->GetID(1)));
+        draw();
+        REQUIRE(draft.task == task);
+        CHECK(draft.provider == provider);
+        CHECK(draft.version == 7);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        const auto &confirm = fixture.labels.Get("editor", "workspace.decision_graph.create_task_graph");
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(confirm.c_str()));
+        draw();
+        CHECK(commands.empty());
+
+        const auto selectFirst = [&](const char *id) {
+            const auto scope = window->GetID(id);
+            const auto combo = std::string{"Combo###"} + id;
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(combo.c_str(), 0, scope));
+            draw();
+            REQUIRE(GImGui->OpenPopupStack.size() == 2);
+            auto *choicesWindow = GImGui->OpenPopupStack.back().Window;
+            REQUIRE(choicesWindow);
+            ImGui::FocusWindow(choicesWindow);
+            ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, choicesWindow->GetID(1)));
+            draw();
+        };
+        selectFirst("##NewTreeQuerySource");
+        REQUIRE(draft.queryOutput);
+        CHECK(draft.queryOutput->query == query);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        const auto &reviewLabel = fixture.labels.Get("editor", "workspace.decision_graph.review_query");
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(reviewLabel.c_str()));
+        draw();
+        REQUIRE(commands.size() == 1);
+        const auto *requested = std::get_if<InitialTreeQueryReviewRequest>(&commands.front());
+        REQUIRE(requested);
+        CHECK(*requested == InitialTreeQueryReviewRequest{schema, query, {task, provider, 7, 3}});
+        const InitialTreeQueryReview reviewed{*requested, {}, {{key, "Cover position"}}};
+        view.initialTreeQueryReview = &reviewed;
+        draw();
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+        selectFirst("##NewTreeQueryKey");
+        CHECK(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(confirm.c_str()));
+        draw();
+        REQUIRE(commands.size() == 2);
+        const auto *created = std::get_if<TaskDecisionCreationRequest>(&commands.back());
+        REQUIRE(created);
+        REQUIRE(created->queryOutput);
+        CHECK(created->queryOutput->key == key);
+        CHECK(created->queryOutput->query == query);
+        CHECK(created->queryOutput->timeoutTicks == 60);
+        CHECK(created->queryOutput->reviewedSources.has_value());
+    }
+
     TEST_CASE("Blackboard creation keeps numeric input ownership and emits a typed request", "[unit][editor][blackboard][assets]") {
         using namespace AI;
         const auto kind = GENERATE(BlackboardValueKind::SignedInteger, BlackboardValueKind::WorldCoordinate);

@@ -75,8 +75,6 @@ namespace Horo::Editor {
         const char *TaskPlacementDiagnostic(const DecisionTaskPaletteCatalog &catalog, const DecisionTaskChoice &choice) noexcept {
             if (!catalog.allowQueryOutput && choice.queryOutput)
                 return "workspace.decision_graph.palette_query_requires_tree";
-            if (catalog.initialFamily && choice.queryOutput)
-                return "workspace.decision_graph.palette_query_requires_wiring";
             if (catalog.initialFamily == AI::DecisionPlanKind::BehaviorTree && choice.version > std::numeric_limits<std::uint16_t>::max())
                 return "workspace.decision_canvas.provider_version_mismatch";
             return nullptr;

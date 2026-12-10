@@ -20,6 +20,7 @@ namespace Horo::Editor {
         std::optional<BlackboardCreationRequest> newBlackboard;
         std::optional<StateMachineCreationRequest> newStateMachine;
         std::optional<TaskDecisionCreationRequest> newTaskDecision;
+        std::optional<InitialTreeQueryReviewRequest> initialTreeQueryReview;
         std::optional<EnvironmentQueryEditRequest> environmentQueryEdit;
         std::optional<StateMachineEditRequest> stateMachineEdit;
         std::optional<BehaviorTreeEditRequest> behaviorTreeEdit;

@@ -1136,6 +1136,13 @@ Compilation is revision-correlated derived work and does not clear dirty state.
 Live PIE blackboards, nodes, tasks and query results never enter document history;
 importing reviewed runtime data requires a separate typed editor command.
 
+The Files creation dialog can start a Behavior Tree with a query Task. An
+explicit review captures its saved query and Blackboard and lists the writable
+keys compatible with the registered Task and query result. Creation rechecks
+those sources and the selected Task generation through the shared authored
+asset publisher. The dialog draws the detached review without reading project
+files or running query providers.
+
 The `BlackboardSchemaDocument` authoring model pairs ordered source rows with the
 immutable schema validated by `BlackboardSchema::Capture`. Display edits retain
 the same runtime projection and stable key IDs. A command creates an exact

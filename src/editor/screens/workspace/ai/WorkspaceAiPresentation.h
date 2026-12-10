@@ -15,6 +15,7 @@ namespace Horo::Editor {
     struct DecisionSchemaChoice;
     struct DecisionTaskChoice;
     struct EnvironmentQueryWorkspaceDocument;
+    struct InitialTreeQueryReview;
 
     /** @brief AI authoring projection owned by the workspace and read synchronously by its surfaces. */
     struct WorkspaceAiPresentation final {
@@ -35,6 +36,7 @@ namespace Horo::Editor {
         std::vector<DecisionTaskChoice> decisionTaskChoices;
         std::vector<DecisionTaskChoice> decisionTaskPaletteChoices; /**< Observed contracts, including unavailable authoring roles. */
         std::vector<DecisionTaskChoice> behaviorTreeTaskChoices;
+        std::shared_ptr<const InitialTreeQueryReview> initialTreeQueryReview;
         std::shared_ptr<const AI::DecisionBlackboardProviderMetadata> decisionProviderMetadata; /**< Detached current Project catalog. */
         bool decisionPackageActivationTrustRequired{}; /**< Current package activation failure from the Project package owner. */
         std::vector<DecisionGraphWorkspaceDocument> decisionGraphDocuments;

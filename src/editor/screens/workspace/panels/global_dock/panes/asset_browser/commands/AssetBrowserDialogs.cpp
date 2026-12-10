@@ -388,20 +388,26 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        /** @brief Selects an exact eligible saved Blackboard AssetId without doing filesystem work while drawing. */
+        /** @brief Selects an exact catalogued saved asset without doing filesystem work while drawing. */
+        bool ChooseDecisionSource(std::span<const DecisionSchemaChoice> sources, Assets::AssetId &asset, const EditorGuiContext &context,
+                                  const char *identity, std::string_view emptyLabel) {
+            const auto &fonts = context.theme.fonts;
+            const auto &empty = context.localization.Get("editor", emptyLabel);
+            const auto current = std::ranges::find(sources, asset, &DecisionSchemaChoice::asset);
+            int index = current == sources.end() ? 0 : static_cast<int>(current - sources.begin()) + 1;
+            const Ui::ComboItemSource choices{.label = [&](int item) {
+                return item == 0 ? empty.c_str() : sources[static_cast<std::size_t>(item - 1)].path.c_str();
+            }};
+            static_cast<void>(Ui::ComboControl(identity, &index, static_cast<int>(sources.size()) + 1, choices, fonts));
+            asset = index == 0 ? Assets::AssetId{} : sources[static_cast<std::size_t>(index - 1)].asset;
+            return index > 0;
+        }
+
+        /** @brief Selects the registered saved Blackboard for a new Decision graph. */
         bool ChooseDecisionSchema(std::span<const DecisionSchemaChoice> schemas, Assets::AssetId &asset, const EditorGuiContext &context,
                                   const char *identity) {
-            const auto &fonts = context.theme.fonts;
-            const auto &empty = context.localization.Get("editor", "workspace.decision_graph.create_select_schema");
-            Ui::FieldLabel(context.localization.Get("editor", "workspace.decision_graph.create_schema").c_str(), fonts);
-            const auto current = std::ranges::find(schemas, asset, &DecisionSchemaChoice::asset);
-            int index = current == schemas.end() ? 0 : static_cast<int>(current - schemas.begin()) + 1;
-            const Ui::ComboItemSource choices{.label = [&](int item) {
-                return item == 0 ? empty.c_str() : schemas[static_cast<std::size_t>(item - 1)].path.c_str();
-            }};
-            if (Ui::ComboControl(identity, &index, static_cast<int>(schemas.size()) + 1, choices, fonts))
-                asset = index == 0 ? Assets::AssetId{} : schemas[static_cast<std::size_t>(index - 1)].asset;
-            return index > 0;
+            Ui::FieldLabel(context.localization.Get("editor", "workspace.decision_graph.create_schema").c_str(), context.theme.fonts);
+            return ChooseDecisionSource(schemas, asset, context, identity, "workspace.decision_graph.create_select_schema");
         }
 
         /** @brief Picks a clean opened schema for the selected registered asset. Save-time validation still owns publication. */
@@ -433,9 +439,74 @@ namespace Horo::Editor {
                 .initialFamily = draft.family,
             };
             const auto *selected = DrawDecisionTaskPalette(catalog, state.initialTaskPalette, context, textInputOwned);
+            const bool queryTask = selected && selected->queryOutput;
+            if (!queryTask) {
+                draft.queryOutput.reset();
+            } else if (draft.task != selected->type || draft.provider != selected->provider || draft.version != selected->version ||
+                       !draft.queryOutput) {
+                draft.queryOutput.emplace();
+            }
             draft.task = selected ? selected->type : AI::DecisionNodeTypeId{};
             draft.provider = selected ? selected->provider : AI::DecisionProviderId{};
             draft.version = selected ? selected->version : 0;
+        }
+
+        /** @brief Draws the exact reviewed key set and keeps partially authored bindings unconfirmed. */
+        void ChooseInitialTreeQuery(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view,
+                                    const AssetBrowserCommandSink &emit, const EditorGuiContext &context, bool &textInputOwned) {
+            auto &draft = state.createTaskDecision;
+            if (!draft.queryOutput)
+                return;
+            auto &output = *draft.queryOutput;
+            const auto &fonts = context.theme.fonts;
+            const auto text = [&](std::string_view key) -> const std::string & {
+                return context.localization.Get("editor", key);
+            };
+            const auto priorQuery = output.query;
+            const bool hasQuery =
+                ChooseDecisionSource(view.queries, output.query, context, "##NewTreeQuerySource", "workspace.decision_graph.select_query");
+            const InitialTreeQueryReviewRequest selection{draft.schema,
+                                                          output.query,
+                                                          {draft.task, draft.provider, draft.version, draft.catalogRevision}};
+            if (Ui::Button({.label = text("workspace.decision_graph.review_query").c_str(),
+                            .enabled = draft.schema.IsValid() && hasQuery && draft.catalogRevision == view.taskCatalogRevision,
+                            .font = fonts.sans}))
+                emit(selection);
+
+            const auto *review = view.initialTreeQueryReview;
+            if (!hasQuery || !review || review->request != selection) {
+                output.reviewedSources.reset();
+                output.key = {};
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("workspace.decision_graph.palette_query_requires_wiring"),
+                                Theme::Muted(), fonts);
+                return;
+            }
+            if (priorQuery != output.query || !output.reviewedSources || output.reviewedSources->schema != review->sources.schema ||
+                output.reviewedSources->query != review->sources.query)
+                output.key = {};
+            output.reviewedSources = review->sources;
+            if (review->keys.empty()) {
+                output.key = {};
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("workspace.decision_graph.no_query_keys"), Theme::Muted(), fonts);
+                return;
+            }
+            Ui::FieldLabel(text("workspace.decision_graph.query_output_key").c_str(), fonts);
+            const auto key = std::ranges::find(review->keys, output.key, &std::pair<AI::BlackboardKeyId, std::string>::first);
+            int index = key == review->keys.end() ? 0 : static_cast<int>(key - review->keys.begin()) + 1;
+            const Ui::ComboItemSource choices{.label = [&](int item) {
+                return item == 0 ? text("workspace.decision_graph.select_query_key").c_str()
+                                 : review->keys[static_cast<std::size_t>(item - 1)].second.c_str();
+            }};
+            static_cast<void>(Ui::ComboControl("##NewTreeQueryKey", &index, static_cast<int>(review->keys.size()) + 1, choices, fonts));
+            output.key = index == 0 ? AI::BlackboardKeyId{} : review->keys[static_cast<std::size_t>(index - 1)].first;
+            Ui::FieldLabel(text("workspace.decision_graph.query_timeout").c_str(), fonts);
+            auto &value = state.initialQueryTimeout;
+            static_cast<void>(Ui::InputTextControl("##NewTreeQueryTimeout", value, 11, fonts));
+            textInputOwned = textInputOwned || ImGui::IsItemActive();
+            std::uint32_t timeout{};
+            const auto *end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, timeout);
+            output.timeoutTicks = parsed.ec == std::errc{} && parsed.ptr == end ? timeout : 0;
         }
 
         /** @brief Offers only single scalar keys and resets a selection that is absent from the current schema. */
@@ -531,6 +602,7 @@ namespace Horo::Editor {
                     ChooseDecisionSchema(view.decisionSchemas, draft.schema, context, "##NewTaskDecisionSchema");
                 const auto *schema = FindCreationSchema(view.blackboards, draft.schema);
                 ChooseDecisionTask(state, view, schema, context, textInputOwned);
+                ChooseInitialTreeQuery(state, view, emit, context, textInputOwned);
                 ChooseUtilityScore(state, schema, context);
                 const bool current = draft.catalogRevision == view.taskCatalogRevision;
                 if (!current)

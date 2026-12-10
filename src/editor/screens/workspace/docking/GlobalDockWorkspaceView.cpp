@@ -14,7 +14,9 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/commands/AssetBrowserDialogs.h"
 
+#include <algorithm>
 #include <functional>
+#include <limits>
 #include <utility>
 #include <variant>
 
@@ -26,6 +28,10 @@ namespace Horo::Editor {
             const bool isAssetRoot = browser.directory.rootKind == ContentBrowserRootKind::Assets;
             const bool canCreateBlackboard = isAssetRoot && model.Ai().blackboardCreationAvailable;
             const bool canCreateStateMachine = canCreateBlackboard && !model.Ai().decisionSchemaChoices.empty();
+            const bool canCreateQueryTree = canCreateStateMachine && !model.Ai().behaviorTreeQueryChoices.empty() &&
+                                            std::ranges::any_of(model.Ai().behaviorTreeTaskChoices, [](const auto &choice) {
+                return choice.queryOutput && choice.version <= std::numeric_limits<std::uint16_t>::max();
+            });
             return {.directory = browser.directory,
                     .clipboard = browser.clipboard,
                     .dropFence = model.AssetDropFence(),
@@ -38,7 +44,8 @@ namespace Horo::Editor {
                     .canCreateQuery = isAssetRoot && model.Ai().environmentQueryCreationAvailable,
                     .canCreateBlackboard = canCreateBlackboard,
                     .canCreateStateMachine = canCreateStateMachine,
-                    .canCreateTask = canCreateStateMachine && !model.Ai().decisionTaskChoices.empty()};
+                    .canCreateTask = canCreateStateMachine && !model.Ai().decisionTaskChoices.empty(),
+                    .canCreateQueryTree = canCreateQueryTree};
         }
     }  // namespace
 
@@ -52,7 +59,9 @@ namespace Horo::Editor {
                                               .blackboards = model.Ai().blackboardDocuments,
                                               .providers = model.Ai().decisionProviderMetadata.get(),
                                               .taskCatalogRevision = model.availableBehaviorsRevision,
-                                              .packageTrustRequired = model.Ai().decisionPackageActivationTrustRequired};
+                                              .packageTrustRequired = model.Ai().decisionPackageActivationTrustRequired,
+                                              .queries = model.Ai().behaviorTreeQueryChoices,
+                                              .initialTreeQueryReview = model.Ai().initialTreeQueryReview.get()};
         const auto enqueue = [&command = context.command](AssetBrowserCommand request) {
             ApplyAssetBrowserCommand(std::move(request), command);
         };

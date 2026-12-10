@@ -143,7 +143,9 @@ namespace Horo::Editor {
         /** @brief User-selected saved Blackboard data retained only for this transaction. */
         struct SavedDecisionSchema final {
             AI::BlackboardSchema schema;
+            std::vector<AI::BlackboardSchemaAuthoringRow> rows;
             Sha256Digest digest;
+            Assets::AssetCookInputSnapshot input;
         };
 
         /** @brief Admits the registered pair and checks whether the schema can materialize an initial Blackboard. */
@@ -153,7 +155,7 @@ namespace Horo::Editor {
             const auto *record = registry.Find(asset);
             if (!record || record->type.Value() != AI::BlackboardSchemaAssetType)
                 return Saved::Failure(MakeError(Application::DecisionCookErrors::Stale));
-            const auto captured = CaptureGraphInput(root, registry, asset, AI::BlackboardSchemaSourceCodec::MaximumBytes);
+            auto captured = CaptureGraphInput(root, registry, asset, AI::BlackboardSchemaSourceCodec::MaximumBytes);
             if (captured.HasError())
                 return Saved::Failure(captured.ErrorValue());
             const auto &file = captured.Value().Sources().front();
@@ -164,14 +166,17 @@ namespace Horo::Editor {
                 return key.presence == AI::BlackboardKeyPresence::Required && !key.defaultValue;
             }))
                 return Saved::Failure(MakeError(AI::AIErrors::BlackboardInstanceInvalid));
-            return Saved::Success({std::move(schema).Value().schema, file.sourceDigest});
+            const auto digest = file.sourceDigest;
+            auto authored = std::move(schema).Value();
+            return Saved::Success({std::move(authored.schema), std::move(authored.rows), digest, std::move(captured).Value()});
         }
 
         /** @brief Compiles and stages only semantic source bytes under the existing authored publisher. */
         Result<void> WriteInitialDecision(Application::ProjectAssetImportCommitter &writer, const std::filesystem::path &root,
                                           const ProjectPath &path, Assets::AssetId newId, Assets::AssetId schemaAsset,
                                           AI::DecisionPlanKind family, const AI::DecisionGraphSource &source, SavedDecisionSchema schema,
-                                          const std::shared_ptr<const AI::DecisionNodeGeneration> &providers) {
+                                          const std::shared_ptr<const AI::DecisionNodeGeneration> &providers,
+                                          const Assets::AssetCookInputSnapshot *query = nullptr) {
             const auto compiled =
                 AI::DecisionGraphCompiler::Compile(source.asset, std::span{&source, 1},
                                                    {.nodes = providers,
@@ -193,7 +198,10 @@ namespace Horo::Editor {
             return writer.CommitAuthored(batch, {}, [&] {
                 if (!providers->CanUse())
                     return Result<void>::Failure(MakeError(Application::DecisionCookErrors::Stale));
-                return AdmitDecisionNamespace(root, schemaAsset, schema.digest, source);
+                const auto admitted = AdmitDecisionNamespace(root, schemaAsset, schema.digest, source);
+                if (admitted.HasError() || !query)
+                    return admitted;
+                return query->VerifyUnchanged();
             });
         }
 
@@ -384,13 +392,14 @@ namespace Horo::Editor {
         }
 
         /** @brief Preserves saved key order and labels while applying the admitted task write contract. */
-        void ProjectQueryKeys(BehaviorTreeQueryReview &review, const CapturedDecisionSchema &schema, AI::BlackboardValueKind kind,
+        void ProjectQueryKeys(std::vector<std::pair<AI::BlackboardKeyId, std::string>> &choices, const AI::BlackboardSchema &schema,
+                              std::span<const AI::BlackboardSchemaAuthoringRow> rows, AI::BlackboardValueKind kind,
                               std::span<const AI::DecisionBlackboardRequirement> requirements, const AI::DecisionNodeContract &contract) {
-            const auto keys = schema.schema->Keys();
-            for (const auto &row : schema.rows) {
+            const auto keys = schema.Keys();
+            for (const auto &row : rows) {
                 const auto key = std::ranges::lower_bound(keys, row.key, {}, &AI::BlackboardKeyDescriptor::key);
                 if (key != keys.end() && key->key == row.key && CanWriteQueryOutput(*key, kind, requirements, contract))
-                    review.keys.emplace_back(row.key, row.displayName.value_or(std::to_string(row.key.Value())));
+                    choices.emplace_back(row.key, row.displayName.value_or(std::to_string(row.key.Value())));
             }
         }
 
@@ -430,7 +439,7 @@ namespace Horo::Editor {
                                            .item = saved.result.itemType,
                                            .task = request.task};
             const auto requirements = request.task ? std::span<const AI::DecisionBlackboardRequirement>{} : std::span{node->requirements};
-            ProjectQueryKeys(review, schema.Value(), saved.kind, requirements, *contract);
+            ProjectQueryKeys(review.keys, *schema.Value().schema, schema.Value().rows, saved.kind, requirements, *contract);
             if (auto verified = saved.input.VerifyUnchanged(); verified.HasError())
                 return Review::Failure(verified.ErrorValue());
             if (auto verified = schema.Value().inputs.VerifyUnchanged(); verified.HasError())
@@ -961,10 +970,16 @@ namespace Horo::Editor {
 
         /** @brief Builds a real Root and provider Task with explicit topology and compatible descriptor version. */
         Result<AI::BehaviorTreeAsset> InitialTaskTree(AI::DecisionGraphAssetId graph, AI::TaskId task,
-                                                      const AI::DecisionNodeContract &provider, const SourceLocation &location) {
+                                                      const AI::DecisionNodeContract &provider, const SourceLocation &location,
+                                                      const std::optional<AI::BehaviorTreeQueryOutput> &queryOutput) {
             const auto version = provider.descriptor.origin.version;
-            if (version > std::numeric_limits<std::uint16_t>::max())
+            const auto *property = QueryOutputProperty(provider);
+            if (version > std::numeric_limits<std::uint16_t>::max() || (property != nullptr) != queryOutput.has_value() ||
+                (queryOutput && !queryOutput->IsValid()))
                 return Result<AI::BehaviorTreeAsset>::Failure(MakeError(AI::AIErrors::DecisionAssetDescriptorIncompatible));
+            std::vector<AI::BehaviorTreeProperty> properties;
+            if (property)
+                properties.emplace_back(property->id, property->displayName, property->kind, *queryOutput);
             const auto root = AI::BehaviorTreeNodeId::Create(1).Value();
             const auto leaf = AI::BehaviorTreeNodeId::Create(2).Value();
             const auto output = AI::BehaviorTreePinId::Create(1).Value();
@@ -981,6 +996,7 @@ namespace Horo::Editor {
                                                 .type = AI::BehaviorTreeNodeTypeId::Create(provider.descriptor.type.Value()).Value(),
                                                 .typeVersion = {static_cast<std::uint16_t>(version), 0},
                                                 .pins = {{input, AI::BehaviorTreePinDirection::Input}},
+                                                .properties = std::move(properties),
                                                 .control = {.kind = AI::DecisionControlKind::Task},
                                                 .task = task,
                                                 .source = location};
@@ -1275,6 +1291,7 @@ namespace Horo::Editor {
         choices.clear();
         treeChoices.clear();
         palette.clear();
+        m_viewModel->Ai().initialTreeQueryReview.reset();
         m_viewModel->Ai().decisionProviderMetadata = m_gameplayRegistry ? m_gameplayRegistry->DecisionUsageMetadata() : nullptr;
         if (!m_gameplayRegistry)
             return;
@@ -1303,6 +1320,39 @@ namespace Horo::Editor {
         }
     }
 
+    /** @copydoc EditorWorkspaceController::ReviewInitialTreeQuery */
+    void EditorWorkspaceController::ReviewInitialTreeQuery(const InitialTreeQueryReviewRequest &request) {
+        auto &review = m_viewModel->Ai().initialTreeQueryReview;
+        review.reset();
+        if (!m_mutations || !m_mutableAssetRegistry || !m_gameplayRegistry ||
+            request.task.catalogRevision != m_viewModel->availableBehaviorsRevision)
+            return;
+        try {
+            const auto providers = m_gameplayRegistry->AcquireDecisionAuthoringGeneration();
+            const auto queryRegistry = CaptureEnvironmentQueryAuthoringSchema();
+            if (providers.HasError() || !queryRegistry)
+                return;
+            const auto *task = FindStarterTask(*providers.Value(), request.task);
+            if (!task || !QueryOutputProperty(*task) || request.task.version > std::numeric_limits<std::uint16_t>::max())
+                return;
+            const auto root = ProjectRoot();
+            const auto lease = m_mutations->TryAcquire({root, ProjectMutationOwner::Asset, "initial-tree-query-review"});
+            if (lease.HasError())
+                return;
+            const auto registry = m_mutableAssetRegistry->Snapshot();
+            const auto schema = ReadSavedDecisionSchema(root, registry, request.schema);
+            const auto query = CaptureSavedQueryOutput(root, registry, *queryRegistry, request.query);
+            if (schema.HasError() || query.HasError() || schema.Value().input.VerifyUnchanged().HasError() ||
+                query.Value().input.VerifyUnchanged().HasError())
+                return;
+            InitialTreeQueryReview result{request, {query.Value().input.Sources().front().sourceDigest, schema.Value().digest}};
+            ProjectQueryKeys(result.keys, schema.Value().schema, schema.Value().rows, query.Value().kind, {}, *task);
+            review = std::make_shared<const InitialTreeQueryReview>(std::move(result));
+        } catch (...) {
+            // A failed authoring review leaves the selection unconfirmed.
+        }
+    }
+
     /** @copydoc EditorWorkspaceController::PublishInitialTaskDecision */
     void EditorWorkspaceController::PublishInitialTaskDecision(const std::filesystem::path &destination,
                                                                const TaskDecisionCreationRequest &request, Assets::AssetId newId) {
@@ -1314,12 +1364,14 @@ namespace Horo::Editor {
             const auto generation = m_gameplayRegistry->AcquireDecisionAuthoringGeneration();
             if (generation.HasError())
                 return;
-            const auto *provider =
-                FindStarterTask(*generation.Value(), {request.task, request.provider, request.version, request.catalogRevision});
-            if (!provider || QueryOutputProperty(*provider))
+            const DecisionTaskSelection selection{request.task, request.provider, request.version, request.catalogRevision};
+            const auto *provider = FindStarterTask(*generation.Value(), selection);
+            if (!provider || (QueryOutputProperty(*provider) != nullptr) != request.queryOutput.has_value() ||
+                (request.queryOutput && request.family != AI::DecisionPlanKind::BehaviorTree))
                 return;
             const auto root = ProjectRoot();
-            auto saved = ReadSavedDecisionSchema(root, m_mutableAssetRegistry->Snapshot(), request.schema);
+            const auto registry = m_mutableAssetRegistry->Snapshot();
+            auto saved = ReadSavedDecisionSchema(root, registry, request.schema);
             const auto path = ProjectPath::Parse(WorkspacePortablePathText(destination.lexically_relative(root)));
             const auto graph = AuthoredAiSources::Issue<AI::DecisionGraphAssetId>();
             const auto task = AuthoredAiSources::Issue<AI::TaskId>();
@@ -1331,9 +1383,33 @@ namespace Horo::Editor {
                                               .blackboard = schema.Identity(),
                                               .blackboardVersion = {schema.Version(), schema.Version()},
                                               .location = location};
+            std::optional<Assets::AssetCookInputSnapshot> queryInput;
             if (request.family == AI::DecisionPlanKind::BehaviorTree) {
+                std::optional<AI::BehaviorTreeQueryOutput> queryOutput;
+                if (const auto &binding = request.queryOutput) {
+                    const auto &review = m_viewModel->Ai().initialTreeQueryReview;
+                    if (!binding->reviewedSources || !review ||
+                        review->request != InitialTreeQueryReviewRequest{request.schema, binding->query, selection} ||
+                        review->sources.query != binding->reviewedSources->query ||
+                        review->sources.schema != binding->reviewedSources->schema || review->sources.schema != saved.Value().digest)
+                        return;
+                    const auto queryRegistry = CaptureEnvironmentQueryAuthoringSchema();
+                    if (!queryRegistry)
+                        return;
+                    auto query = CaptureSavedQueryOutput(root, registry, *queryRegistry, binding->query);
+                    if (query.HasError() || review->sources.query != query.Value().input.Sources().front().sourceDigest)
+                        return;
+                    const auto keys = schema.Keys();
+                    const auto key = std::ranges::lower_bound(keys, binding->key, {}, &AI::BlackboardKeyDescriptor::key);
+                    if (key == keys.end() || key->key != binding->key || !CanWriteQueryOutput(*key, query.Value().kind, {}, *provider))
+                        return;
+                    const auto &result = query.Value().result;
+                    queryOutput = AI::BehaviorTreeQueryOutput{query.Value().query, result.id,    result.version,
+                                                              result.itemType,     binding->key, binding->timeoutTicks};
+                    queryInput.emplace(std::move(query.Value().input));
+                }
                 const auto runner = AuthoredAiSources::Issue<AI::TaskId>();
-                auto tree = InitialTaskTree(graph.Value(), task.Value(), *provider, location);
+                auto tree = InitialTaskTree(graph.Value(), task.Value(), *provider, location, queryOutput);
                 if (request.score || runner.HasError() || tree.HasError() || runner.Value() == task.Value())
                     return;
                 candidate.executionTask = runner.Value();
@@ -1350,7 +1426,7 @@ namespace Horo::Editor {
             }
             Application::ProjectAssetImportCommitter writer{*m_mutations, *m_durableFiles, m_mutableAssetRegistry};
             const auto written = WriteInitialDecision(writer, root, path.Value(), newId, request.schema, request.family, candidate,
-                                                      std::move(saved).Value(), generation.Value());
+                                                      std::move(saved).Value(), generation.Value(), queryInput ? &*queryInput : nullptr);
             if (FinishAuthoredAiPublication(writer.LastReceipt(), written, Failed))
                 OpenSourceFile({.path = destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
         } catch (...) {

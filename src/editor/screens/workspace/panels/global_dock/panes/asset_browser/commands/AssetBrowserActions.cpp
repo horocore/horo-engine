@@ -115,7 +115,7 @@ namespace Horo::Editor {
                                         {CreateBlackboardKey, view.canCreateBlackboard},
                                         {CreateQueryKey, view.canCreateQuery},
                                         {CreateMachineKey, view.canCreateStateMachine},
-                                        {CreateTreeKey, view.canCreateTask},
+                                        {CreateTreeKey, view.canCreateTask || view.canCreateQueryTree},
                                         {CreateUtilityKey, view.canCreateTask},
                                         {"action.create_lua_behavior"},
                                         {"action.create_native_behavior"},
@@ -142,8 +142,9 @@ namespace Horo::Editor {
             };
             const auto &directory = view.directory.absoluteCurrentPath;
             const auto createTask = [&](const std::string_view key, const AI::DecisionPlanKind kind) {
-                if (view.canCreateTask && Ui::ContextMenuItem(AssetBrowserText.Text(context.localization, key).c_str(), nullptr,
-                                                              context.theme.fonts, Ui::ContextMenuItemTone::Normal, "action.create"))
+                const bool available = view.canCreateTask || (view.canCreateQueryTree && kind == AI::DecisionPlanKind::BehaviorTree);
+                if (available && Ui::ContextMenuItem(AssetBrowserText.Text(context.localization, key).c_str(), nullptr, context.theme.fonts,
+                                                     Ui::ContextMenuItemTone::Normal, "action.create"))
                     session.OpenCreateTaskDecision(directory, kind, view.taskCatalogRevision);
             };
             if (create("action.create_folder", "###content_browser_action_create_folder"))

@@ -68,6 +68,7 @@ namespace Horo::Editor {
         bool openCreateStateMachine{};
         TaskDecisionCreationRequest createTaskDecision;
         DecisionTaskPaletteDraft initialTaskPalette;
+        std::string initialQueryTimeout;
         float utilityMinimum{};
         float utilityMaximum{1};
         bool openCreateTaskDecision{};

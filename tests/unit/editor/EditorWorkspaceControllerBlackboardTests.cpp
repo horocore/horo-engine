@@ -2459,8 +2459,9 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
         std::ofstream output(project.root / path, std::ios::binary | std::ios::trunc);
         output.write(reinterpret_cast<const char *>(bytes.Value().data()), static_cast<std::streamsize>(bytes.Value().size()));
         REQUIRE(static_cast<bool>(output));
+        return query.Value().ResultSchema();
     };
-    write("Cover");
+    const auto resultContract = write("Cover");
     project.WriteSidecar(path, asset, EnvironmentQuerySourceAssetType);
     project.RebuildRegistry();
     const auto schema = CaptureBuiltinQuerySchema();
@@ -2472,6 +2473,67 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
                                           .querySchema = &schema.Value()});
     const auto &model = controller.ViewModel();
     REQUIRE(model.Ai().decisionTaskChoices.size() == 1);
+    const auto choice = std::ranges::find(model.Ai().behaviorTreeTaskChoices, true, &DecisionTaskChoice::queryOutput);
+    REQUIRE(choice != model.Ai().behaviorTreeTaskChoices.end());
+    const DecisionTaskSelection selected{choice->type, choice->provider, choice->version, model.availableBehaviorsRevision};
+    const auto reviewStarter = [&] {
+        controller.ProcessCommand(ToWorkspaceCommand(InitialTreeQueryReviewRequest{project.asset, asset, selected}));
+        const auto review = model.Ai().initialTreeQueryReview;
+        REQUIRE(review);
+        REQUIRE(review->keys.size() == 1);
+        CHECK(review->request == InitialTreeQueryReviewRequest{project.asset, asset, selected});
+        CHECK(review->keys.front().first == project.key);
+        CHECK(review->keys.front().second == "Cover position");
+        return review->sources;
+    };
+    auto reviewedSources = reviewStarter();
+    constexpr auto initialPath = "assets/Initial query tree.horo_bt";
+    const auto createInitial = [&](BlackboardKeyId key) {
+        controller.ProcessCommand(ToWorkspaceCommand(
+            TaskDecisionCreationRequest{WorkspacePathText(project.root / "assets"), "Initial query tree", project.asset,
+                                        DecisionPlanKind::BehaviorTree, selected.type, selected.provider, selected.version,
+                                        selected.catalogRevision, std::nullopt, InitialTreeQueryOutput{asset, key, 17, reviewedSources}}));
+    };
+    const auto checkDenied = [&] {
+        CHECK(model.contentBrowserOperationError == "workspace.decision_graph.create_failed");
+        CHECK(model.Ai().decisionGraphDocuments.empty());
+        CHECK_FALSE(project.registry.Snapshot().FindByPath(initialPath));
+        CHECK_FALSE(std::filesystem::exists(project.root / initialPath));
+        CHECK_FALSE(std::filesystem::exists(project.root / "assets/Initial query tree.horo_bt.horo"));
+    };
+    createInitial(ungranted);
+    checkDenied();
+    write("Changed after starter review");
+    createInitial(project.key);
+    checkDenied();
+    reviewedSources = reviewStarter();
+    createInitial(project.key);
+    REQUIRE(model.contentBrowserOperationError.empty());
+    REQUIRE(project.registry.Snapshot().FindByPath(initialPath));
+    CHECK(std::filesystem::is_regular_file(project.root / "assets/Initial query tree.horo_bt.horo"));
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument,
+                               .documentInstance = model.Ai().decisionGraphDocuments.front().identity.instance});
+    REQUIRE(model.Ai().decisionGraphDocuments.empty());
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
+                               .sourceOpenRequest = SourceOpenRequest{.path = initialPath, .origin = SourceOpenOrigin::AssetActivation}});
+    REQUIRE(model.Ai().decisionGraphDocuments.size() == 1);
+    const auto &initial = model.Ai().decisionGraphDocuments.front();
+    const auto &initialTree = *std::get<std::shared_ptr<const BehaviorTreeAsset>>(initial.graph->body);
+    CHECK(initial.graph->blackboard == project.schema);
+    REQUIRE(initialTree.Nodes().size() == 2);
+    REQUIRE(initialTree.Edges().size() == 1);
+    const auto *initialTask = initialTree.FindNode(initialTree.Edges().front().targetNode);
+    REQUIRE(initialTask);
+    CHECK(initialTask->type.Value() == selected.type.Value());
+    CHECK(initialTask->typeVersion.major == selected.version);
+    REQUIRE(initialTask->properties.size() == 1);
+    CHECK(std::get<BehaviorTreeQueryOutput>(initialTask->properties.front().value) ==
+          BehaviorTreeQueryOutput{queryId, resultId, resultContract.version, resultContract.itemType, project.key, 17});
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = initial.identity.instance});
+    REQUIRE(model.Ai().decisionGraphDocuments.empty());
+
     const auto starter = model.Ai().decisionTaskChoices.front();
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CreateTaskDecision,
@@ -2498,9 +2560,6 @@ TEST_CASE("Decision query output review fences writable keys and saved source be
     const auto group = std::ranges::find(tree().Nodes(), BehaviorTreeNodeKind::Composite, &BehaviorTreeNode::kind);
     REQUIRE(group != tree().Nodes().end());
     const auto parent = DecisionNodeId::Create(group->id.Value()).Value();
-    const auto choice = std::ranges::find(model.Ai().behaviorTreeTaskChoices, true, &DecisionTaskChoice::queryOutput);
-    REQUIRE(choice != model.Ai().behaviorTreeTaskChoices.end());
-    const DecisionTaskSelection selected{choice->type, choice->provider, choice->version, model.availableBehaviorsRevision};
     const auto review = [&](DecisionNodeId node, std::optional<DecisionTaskSelection> task = {}) {
         edit({.operation = ReviewQueryOutput, .node = node, .task = task, .queryOutput = BehaviorTreeQueryOutputEdit{asset}});
         REQUIRE_FALSE(document.diagnostic);
