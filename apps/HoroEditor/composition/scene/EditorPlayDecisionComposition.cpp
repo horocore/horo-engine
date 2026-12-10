@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <new>
+#include <utility>
 
 namespace Horo::Application::Internal::EditorProjectSceneDetail {
     namespace {
@@ -218,10 +219,12 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
 
     /** @copydoc ProjectPlaySceneHost::CommitDecisionDebugTick */
     void ProjectPlaySceneHost::CommitDecisionDebugTick() noexcept {
+        const auto steppedAgent = std::exchange(pendingDecisionStep_, std::nullopt);
         if (!decisionDebug_)
             return;
         auto &state = *decisionDebug_;
-        state.stepPending = false;
+        if (steppedAgent == state.agent)
+            state.stepPending = false;
         if (!state.breakpoint || !committedDecisionTrace_ || committedDecisionTrace_->Header().tick != committedDecisionTick_)
             return;
         if (committedDecisionTrace_->Header().planDigest != state.breakpoint->planDigest) {
@@ -470,6 +473,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         }
         if (armed)
             CaptureSelectedDecisionTrace(*armed, tick);
+        if (decisionDebug_ && decisionDebug_->stepPending && scheduler.WasAgentEvaluatedAtCompletedTick(decisionDebug_->agent, tick))
+            pendingDecisionStep_ = decisionDebug_->agent;
         return Result<void>::Success();
     }
 

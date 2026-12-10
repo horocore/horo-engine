@@ -1034,6 +1034,15 @@ namespace Horo::AI {
         return committed_ && !inPhase_ && !closed_ ? &report_ : nullptr;
     }
 
+    /** @copydoc AiTaskScheduler::WasAgentEvaluatedAtCompletedTick */
+    bool AiTaskScheduler::WasAgentEvaluatedAtCompletedTick(const AgentHandle agent, const std::uint64_t tick) noexcept {
+        const auto *report = CompletedReportAtSafePoint();
+        if (!report || report->tick != tick)
+            return false;
+        const auto *entry = Find(agent);
+        return entry && entry->evaluatedTick == tick && !entry->cancellation.IsCancellationRequested();
+    }
+
     /** @copydoc AiTaskScheduler::SubmitWorker */
     Result<void> AiTaskScheduler::SubmitWorker(AiTaskContinuation continuation, AiWorkerSliceLease work) {
         if (closed_ || !evaluating_ || evaluating_->cancellation.IsCancellationRequested() ||

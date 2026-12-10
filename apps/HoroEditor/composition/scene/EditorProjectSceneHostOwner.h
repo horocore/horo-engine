@@ -702,6 +702,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 animation_->AbortFixedUpdate(context);
             decisionTickPending_ = false;
             pendingDecisionTrace_.reset();
+            pendingDecisionStep_.reset();
             if (decisionQueries_)
                 static_cast<void>(decisionQueries_->TakeInspection());
         }
@@ -713,6 +714,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 return;
             saves_.ShutdownSave();
             sceneClosed_ = true;
+            pendingDecisionStep_.reset();
             CloseNpcDialogue();
             saves_.ClosePhysicsSaveSource();
             QuiesceGameplay();
@@ -875,6 +877,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         std::vector<EditorPlayInspectionKey> inspectionKeys_;
         std::optional<Editor::EditorPlayAiPolicy> activeAiPolicy_;
         std::optional<Editor::EditorPlayDecisionDebugState> decisionDebug_;
+        std::optional<AI::AgentHandle> pendingDecisionStep_; /**< Charged debug slice awaiting fixed Scene commit. */
         bool decisionDebugGranted_{};
         bool queryInspectionGranted_{};
         std::optional<SceneQueryInspectionSelection> liveQueryInspection_;

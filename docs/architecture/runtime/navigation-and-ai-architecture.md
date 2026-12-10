@@ -4216,8 +4216,10 @@ Evicted rows, retired Scenes and unavailable targets produce explanatory
 feedback.
 `--play-ai-debug` grants the visible Game inspector control over its exact
 selected agent generation. Pause skips that agent's next decision slice
-without consuming the scheduler budget. Step permits a single ordinary slice,
-and resume clears the hold. One breakpoint targets a node in an exact cooked
+without consuming the scheduler budget. Step permits a single ordinary slice
+and stays pending across quiet or deferred ticks. Scene commit consumes it only
+after the scheduler charges an evaluation slice to the selected generation.
+Resume clears the hold. One breakpoint targets a node in an exact cooked
 occurrence and plan. A matching committed visit holds the agent from the next
 fixed tick. Closing the inspector or changing the selected generation releases
 the hold and discards the breakpoint. Gameplay, Perception, and other agents

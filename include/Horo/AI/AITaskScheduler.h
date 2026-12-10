@@ -371,6 +371,12 @@ namespace Horo::AI {
          * @return Report through the next scheduler mutation, or null before dispatch completes or after shutdown.
          */
         [[nodiscard]] const AiSchedulingReport *CompletedReportAtSafePoint() const noexcept;
+        /** @brief Observes whether the current registration was charged an evaluation slice in the completed tick.
+         * @param agent Exact live registration generation. @param tick Expected completed scheduler tick.
+         * @return True when that registration entered evaluation, including an exhausted slice.
+         * @pre Called on the scheduler owner lane.
+         */
+        [[nodiscard]] bool WasAgentEvaluatedAtCompletedTick(AgentHandle agent, std::uint64_t tick) noexcept;
         /** @brief Admits detached computation from the currently executing owner slice only.
          * @param continuation Exact current task/agent identity. @param work Immutable budgeted work/image lease.
          * @details Declared worker units are charged from the current owner slice before Foundation admission.

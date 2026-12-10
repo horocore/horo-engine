@@ -999,6 +999,9 @@ namespace {
         struct State final {
             std::atomic_bool admitted{true};
             AI::AiTaskContinuation continuation;
+            AI::AiTaskContinuation firstContinuation;
+            AI::AgentHandle firstStartedAgent;
+            AI::AgentHandle resumedAgent;
             std::uint64_t startTick{}, resumeTick{}, checkTick{};
             unsigned factories{};
             FailedCallback failure{FailedCallback::Condition};
@@ -1013,6 +1016,10 @@ namespace {
                                       const AI::AiTaskOperationContext &) noexcept override {
             state_.startTick = context.tick;
             state_.continuation = context.continuation;
+            if (!state_.firstStartedAgent.IsValid()) {
+                state_.firstStartedAgent = context.blackboard.Binding().agent;
+                state_.firstContinuation = context.continuation;
+            }
             if (state_.failure == FailedCallback::Start) {
                 if (state_.distinguishStartFailures) {
                     const auto agent = context.blackboard.Binding().agent;
@@ -1031,6 +1038,7 @@ namespace {
         Result<AI::AiTaskState> Resume(const AI::BehaviorTreeEvaluationContext &context,
                                        const AI::AiTaskOperationContext &) noexcept override {
             state_.resumeTick = context.tick;
+            state_.resumedAgent = context.blackboard.Binding().agent;
             if (state_.failure == FailedCallback::Resume)
                 return Result<AI::AiTaskState>::Failure(MakeError(AI::AIErrors::TaskFailureInvalid));
             return Result<AI::AiTaskState>::Success(AI::AiTaskState::Running);
@@ -1205,6 +1213,7 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     std::optional<bool> admitCustomAffiliation;
     std::optional<AI::AiSchedulingMode> watchedScheduler;
     bool inferWatchedScheduler = false;
+    bool deferStepUntilWake = false;
     SECTION("Prepared native sensing reaches the selected agent's committed inspection memory") {
         livePerception = true;
         SECTION("Fixed scheduling retains the existing inspection contract") {}
@@ -1216,6 +1225,10 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         }
         SECTION("Authored best-effort scheduling wakes only when a watched decision has work") {
             watchedScheduler = AI::AiSchedulingMode::BestEffort;
+        }
+        SECTION("Agent Step waits for a real scheduled wake and advances that agent once") {
+            watchedScheduler = AI::AiSchedulingMode::BestEffort;
+            deferStepUntilWake = true;
         }
         SECTION("Authored scheduler limits can omit the mode when Perception watches select it") {
             watchedScheduler = AI::AiSchedulingMode::BestEffort;
@@ -1314,7 +1327,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         metadata.insert(insertion + backend.size(), std::string{R"(,"ai":{"schemaVersion":1,"scheduler":{)"} + writtenMode +
                                                         R"("evaluationsPerTick":)" + std::to_string(evaluations) +
                                                         R"(},"query":{"maximumWorkUnitsPerTick":2048},)"
-                                                        R"("development":{"liveMutation":false}})");
+                                                        R"("development":{"liveMutation":)" +
+                                                        (deferStepUntilWake ? "true}}" : "false}}"));
         project.WriteText(".horo/project.json", metadata);
     }
     SECTION("An explicit schema-scoped inspector key reveals only its admitted value") {
@@ -1413,7 +1427,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
                                                                                               std::move(disclosure),
                                                                                               livePerception ? perceptionPath : "",
                                                                                               Duration::FromMilliseconds(10),
-                                                                                              decisionDebug || projectDisallowsDebug},
+                                                                                              decisionDebug || projectDisallowsDebug ||
+                                                                                                  deferStepUntilWake},
                                                      .perceptionEvents = std::move(hearingProducer)});
     const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
         return projectFactory(project.project.dir.path, id, definition);
@@ -1465,7 +1480,7 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     REQUIRE(scenePolicy);
     using DebugAccess = Editor::EditorPlayDecisionDebugAccess;
     auto expectedDebug = DebugAccess::ReadOnly;
-    if (decisionDebug)
+    if (decisionDebug || deferStepUntilWake)
         expectedDebug = DebugAccess::ControlsGranted;
     if (projectDisallowsDebug)
         expectedDebug = DebugAccess::DeniedByProject;
@@ -1564,6 +1579,43 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     const auto selectedAgent = inspection.agent;
     CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, Pause}));
     play.SetDecisionDebugView(selectedAgent);
+    if (deferStepUntilWake) {
+        REQUIRE(providerState->firstStartedAgent == selectedAgent);
+        REQUIRE(play.ReadDecisionDebugState());
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, Pause}));
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, Step}));
+
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->checkTick == 1);
+        CHECK(providerState->resumeTick == 0);
+        const auto deferred = play.ReadDecisionDebugState();
+        REQUIRE(deferred);
+        REQUIRE(deferred->paused);
+        REQUIRE(deferred->stepPending);
+
+        REQUIRE(providerState->firstContinuation.NotifyEvent() == AI::AiTaskPublicationDisposition::Accepted);
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->resumeTick == 3);
+        CHECK(providerState->resumedAgent == selectedAgent);
+        const auto completed = play.ReadDecisionDebugState();
+        REQUIRE(completed);
+        CHECK(completed->paused);
+        CHECK_FALSE(completed->stepPending);
+
+        REQUIRE(providerState->firstContinuation.NotifyEvent() == AI::AiTaskPublicationDisposition::Accepted);
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->resumeTick == 3);
+        play.SetDecisionDebugView(std::nullopt);
+        CHECK_FALSE(play.ReadDecisionDebugState());
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->resumeTick == 5);
+        CHECK(providerState->resumedAgent == selectedAgent);
+        play.Stop();
+        CHECK_FALSE(play.ReadDecisionDebugState());
+        CHECK_FALSE(providerState->firstContinuation.IsCurrent());
+        lifecycle.Shutdown();
+        return;
+    }
     if (decisionDebug) {
         REQUIRE(play.ReadDecisionDebugState());
         auto stale = selectedAgent;
