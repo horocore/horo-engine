@@ -287,6 +287,17 @@ namespace Horo::XR {
         CHECK(scaledRay.direction.z < -0.7F);
         CHECK(std::abs(Math::LengthSquared(scaledRay.direction) - 1.0F) < 1.0e-5F);
         CHECK(scaledRay.maximumDistance == ray.maximumDistance);
+        for (const float magnitude : {1.0F, 1.0e-7F, std::numeric_limits<float>::min(), std::numeric_limits<float>::denorm_min()}) {
+            CAPTURE(magnitude);
+            scaled.shape = XRInteractionRayProbe{{magnitude, 0.0F, -magnitude}, 4.0F};
+            const auto equivalent = BuildXRInteractionCandidates(sample.Value(), cutoff, std::span{&scaled, 1});
+            REQUIRE(equivalent.HasValue());
+            const auto &equivalentRay = std::get<Math::Ray>(equivalent.Value().Candidates().front().shape);
+            CHECK(equivalentRay.origin == scaledRay.origin);
+            CHECK(Math::NearlyEqual(equivalentRay.direction, scaledRay.direction));
+            CHECK(equivalentRay.minimumDistance == scaledRay.minimumDistance);
+            CHECK(equivalentRay.maximumDistance == scaledRay.maximumDistance);
+        }
         const auto point = std::get<Math::Vec3>(candidates[1].shape);
         CHECK((point == Math::Vec3{1, 2, 3}));
         const auto sphere = std::get<Math::BoundingSphere>(candidates[2].shape);
@@ -310,6 +321,8 @@ namespace Horo::XR {
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, wrongKind}), XRErrors::OperationUnsupported));
         auto malformed = direct;
         malformed.shape = XRInteractionRayProbe{{0, 0, 0}, 4};
+        CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, malformed}), XRErrors::OperationInvalid));
+        malformed.shape = XRInteractionRayProbe{{std::numeric_limits<float>::quiet_NaN(), 0, -1}, 4};
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, malformed}), XRErrors::OperationInvalid));
         malformed.shape = XRInteractionProximityProbe{std::numeric_limits<float>::infinity()};
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, malformed}), XRErrors::OperationInvalid));

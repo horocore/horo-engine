@@ -81,14 +81,16 @@ namespace Horo::XR {
                 return Reject<XRInteractionShape>(XRErrors::OperationUnavailable);
             const auto point = *components.positionMeters.value;
             if (const auto *ray = std::get_if<XRInteractionRayProbe>(&probe.shape)) {
-                if (!std::isfinite(ray->maximumDistanceMeters) || ray->maximumDistanceMeters <= 0)
+                const auto local = ray->localDirection;
+                if (!Math::IsFinite(local) || !std::isfinite(ray->maximumDistanceMeters) || ray->maximumDistanceMeters <= 0)
                     return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
-                const auto local = Math::TryNormalize(ray->localDirection);
-                if (local.HasError())
+                const float scale = std::max({std::abs(local.x), std::abs(local.y), std::abs(local.z)});
+                if (scale == 0.0F)
                     return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
                 if (!components.orientation.value)
                     return Reject<XRInteractionShape>(XRErrors::OperationUnavailable);
-                const auto direction = components.orientation.value->Rotate(local.Value());
+                // Unit magnitude on the dominant axis keeps normalization stable for every finite direction scale.
+                const auto direction = components.orientation.value->Rotate(Math::Normalize(local / scale));
                 return Result<XRInteractionShape>::Success(Math::Ray{point, direction, 0.0F, ray->maximumDistanceMeters});
             }
             if (const auto *proximity = std::get_if<XRInteractionProximityProbe>(&probe.shape)) {
