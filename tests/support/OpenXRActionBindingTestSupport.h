@@ -76,6 +76,8 @@ namespace Horo::Tests::OpenXRAction {
             XrVector3f locatedPosition{1.0F, 2.0F, 3.0F};
             std::optional<XrVector3f> headPosition;
             XrSpace viewSpace{XR_NULL_HANDLE};
+            XrSpace stageSpace{XR_NULL_HANDLE};
+            XrResult stageLocationResult{XR_SUCCESS};
             std::optional<std::array<XrVector3f, 2>> pairedGripPositions;
             std::array<XrSpace, 2> gripSpaces{};
             XrSpaceLocationFlags flags{XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
@@ -354,6 +356,8 @@ namespace Horo::Tests::OpenXRAction {
                 *space = NativeHandle<XrSpace>(300 + ++active->tracking.spaces);
                 if (info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW)
                     active->tracking.viewSpace = *space;
+                if (info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE && active->tracking.stageSpace == XR_NULL_HANDLE)
+                    active->tracking.stageSpace = *space;
             }
             return result;
         }
@@ -427,7 +431,8 @@ namespace Horo::Tests::OpenXRAction {
             velocity->angularVelocity = {0.0F, 5.0F, 0.0F};
             if (active->sample.reentrantOwner)
                 active->sample.closeRejected = active->sample.reentrantOwner->Close().HasError();
-            return Script::Record("locate-space");
+            const auto result = Script::Record("locate-space");
+            return base == active->tracking.stageSpace && result == XR_SUCCESS ? active->tracking.stageLocationResult : result;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL GetProc(XrInstance instance, const char *name, PFN_xrVoidFunction *function) {

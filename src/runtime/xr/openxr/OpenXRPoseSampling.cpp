@@ -21,8 +21,10 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRActionBindings::Tracking::PoseFailure */
     Error OpenXRActionBindings::Tracking::PoseFailure(const char *phase, const XrResult result) {
-        return MakeError(XRErrors::OperationUnavailable,
-                         std::format("OpenXR {} failed; native result={}", phase, static_cast<std::int32_t>(result)));
+        const auto &descriptor = result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST
+                                     ? XRErrors::RuntimeUnavailable
+                                     : XRErrors::OperationUnavailable;
+        return MakeError(descriptor, std::format("OpenXR {} failed; native result={}", phase, static_cast<std::int32_t>(result)));
     }
 
     /** @copydoc OpenXRActionBindings::Tracking::Components */
@@ -233,25 +235,30 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRActionBindings::Tracking::ObserveStageBoundary */
-    std::optional<XRStageBoundaryProximity> OpenXRActionBindings::Tracking::ObserveStageBoundary(const TrackingContext &context,
-                                                                                                 const XRTimeEvidence &time) const {
+    Result<std::optional<XRStageBoundaryProximity>> OpenXRActionBindings::Tracking::ObserveStageBoundary(const TrackingContext &context,
+                                                                                                         const XRTimeEvidence &time) const {
+        using Outcome = Result<std::optional<XRStageBoundaryProximity>>;
         if (!request->stageBoundaryWarningMeters || !stageBounds)
-            return std::nullopt;
+            return Outcome::Success(std::nullopt);
         const bool baseIsStage = request->base == XRSpaceKind::Stage;
         const auto stage = baseIsStage ? LocationTarget{base, baseIdentity} : LocationTarget{alternate, alternateIdentity};
         if (!stage.identity.id.IsValid() || stage.space == XR_NULL_HANDLE)
-            return std::nullopt;
+            return Outcome::Success(std::nullopt);
         const auto location = Locate(context, view, viewIdentity, stage, time);
-        if (location.HasError())
-            return std::nullopt;
+        if (location.HasError()) {
+            const auto &failure = location.ErrorValue();
+            if (ErrorChainContains(failure, XRErrors::RuntimeUnavailable.domain, XRErrors::RuntimeUnavailable.code))
+                return Outcome::Failure(failure);
+            return Outcome::Success(std::nullopt);
+        }
         const auto sample = XRPoseSample::Create(location.Value(), context.Session(), request->origin);
         if (sample.HasError())
-            return std::nullopt;
+            return Outcome::Success(std::nullopt);
         const XRReferenceSpaceSnapshot references{context.Session(), viewIdentity, baseIsStage ? alternateIdentity : baseIdentity,
                                                   stage.identity, stageBounds};
         const auto proximity =
             ClassifyXRStageBoundary(sample.Value(), references, time.runtimeSample, *request->stageBoundaryWarningMeters);
-        return proximity.HasValue() ? std::optional{proximity.Value()} : std::nullopt;
+        return Outcome::Success(proximity.HasValue() ? std::optional{proximity.Value()} : std::nullopt);
     }
 
     /** @copydoc OpenXRActionBindings::Tracking::AppendHeadObservation */
@@ -313,8 +320,12 @@ namespace Horo::XR::OpenXRInternal {
         if (AdmitsTrackingSource(currentDevices, devices.has_value(), XRTrackedDeviceRole::Head, XRTrackedDeviceCapability::HeadPose)) {
             if (auto observed = tracking_.AppendHeadObservation(TrackingContext{*this}, target, time, samples); observed.HasError())
                 return Outcome::Failure(observed.ErrorValue());
-            if (reference == PoseReference::CalibratedWorld)
-                samples.stageBoundary_ = tracking_.ObserveStageBoundary(TrackingContext{*this}, time);
+            if (reference == PoseReference::CalibratedWorld) {
+                const auto advisory = tracking_.ObserveStageBoundary(TrackingContext{*this}, time);
+                if (advisory.HasError())
+                    return Outcome::Failure(advisory.ErrorValue());
+                samples.stageBoundary_ = advisory.Value();
+            }
         }
         for (const auto &action : tracking_.actions) {
             if (const auto capability =

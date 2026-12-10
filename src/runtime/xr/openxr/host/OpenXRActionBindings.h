@@ -634,9 +634,11 @@ namespace Horo::XR::OpenXRInternal {
             /** @brief Queries one action's activity then locates independently valid components, or publishes exact loss. */
             [[nodiscard]] Result<NativePoseObservation> LocateAction(const TrackingContext &context, const PoseAction &action,
                                                                      const LocationTarget &target, const XRTimeEvidence &time) const;
-            /** @brief Samples a redacted Stage advisory alongside the admitted World cutoff. */
-            [[nodiscard]] std::optional<XRStageBoundaryProximity> ObserveStageBoundary(const TrackingContext &context,
-                                                                                       const XRTimeEvidence &time) const;
+            /** @brief Samples a redacted Stage advisory alongside the admitted World cutoff.
+             * @return Optional boundary proximity or the original typed runtime loss fencing the whole cutoff.
+             */
+            [[nodiscard]] Result<std::optional<XRStageBoundaryProximity>> ObserveStageBoundary(const TrackingContext &context,
+                                                                                               const XRTimeEvidence &time) const;
             /** @brief Appends actual head evidence to the same fixed packet under the existing sampling operation.
              * @param context Borrowed current action owner. @param target Exact chosen native reference and identity.
              * @param time Validated simulation cutoff. @param samples Candidate packet, never a committed snapshot.

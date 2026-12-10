@@ -2,6 +2,7 @@
 #include "support/OpenXRApplicationNativeScriptTestSupport.h"
 #include "support/OpenXREventScriptTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <limits>
 
@@ -877,6 +878,38 @@ namespace Horo::Tests::OpenXRAction {
         const auto boundary = packet.Value().StageBoundary();
         CHECK(boundary.has_value() == (available && tracked));
         CHECK(std::ranges::count(fixture.actions.session.script.calls, "locate-space") == (available ? 3 : 2));
+    }
+
+    TEST_CASE("OpenXR Stage advisory cannot hide native loss during a World pose packet", "[xr][native][spaces][comfort]") {
+        TrackingFixture fixture;
+        auto &tracking = fixture.actions.script.tracking;
+        REQUIRE(fixture.Prepare(Math::Transform{}, true, std::nullopt, 0.30F).HasValue());
+        fixture.Activate(5);
+        fixture.Sync();
+        REQUIRE(tracking.stageSpace != XR_NULL_HANDLE);
+        auto &calls = fixture.actions.session.script.calls;
+        const auto session = fixture.actions.session.Request().candidate;
+        SECTION("ordinary advisory refusal does not discard World poses") {
+            tracking.stageLocationResult = XR_ERROR_RUNTIME_FAILURE;
+            const auto packet = fixture.actions.owner.ObserveWorldPoses(session, fixture.Time(), fixture.origin);
+            REQUIRE(packet.HasValue());
+            CHECK_FALSE(packet.Value().StageBoundary());
+            REQUIRE(packet.Value().Poses().size() == 2);
+            CHECK(packet.Value().Poses().front().pose.target.kind == XRSpaceKind::World);
+            CHECK(std::ranges::count(calls, "locate-space") == 3);
+        }
+        SECTION("loss from the Stage call withholds the entire pose packet") {
+            const auto loss = GENERATE(XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+            tracking.stageLocationResult = loss;
+            const auto packet = fixture.actions.owner.ObserveWorldPoses(session, fixture.Time(), fixture.origin);
+            CHECK(std::ranges::count(calls, "locate-space") == 2);
+            CHECK(packet.HasError());
+            if (packet.HasError()) {
+                const auto &error = packet.ErrorValue();
+                CHECK(ErrorChainContains(error, XRErrors::RuntimeUnavailable.domain, XRErrors::RuntimeUnavailable.code));
+                CHECK(error.message.ends_with(std::to_string(static_cast<std::int32_t>(loss))));
+            }
+        }
     }
 
     TEST_CASE("OpenXR calibrated World rejects scale before creating native children", "[xr][native][poses]") {
