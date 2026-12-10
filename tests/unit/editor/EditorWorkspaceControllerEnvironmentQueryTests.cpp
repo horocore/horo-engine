@@ -324,6 +324,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     bool usesTarget = false;
     bool usesProvider = false;
     bool framePoint = false;
+    bool frameWinner = false;
     bool editBeforeFrame = false;
     SECTION("registered provider choices are named and used only with the host grants") {
         auto selection = location;
@@ -471,6 +472,20 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
             editBeforeFrame = true;
         }
     }
+    SECTION("a winning point outside the even sample retains its score and can be framed") {
+        frameWinner = true;
+        const auto center = BuiltinQueryContextId(BuiltinQueryContext::QuerierLocation);
+        const auto stage = QueryStageId::Create(12).Value();
+        const auto scored =
+            AddBuiltinPointDistanceTest(query.Value(), stage, {.radiusMillimeters = 1000, .preferNearer = true, .center = center});
+        REQUIRE(scored.HasValue());
+        project.WriteAsset(scored.Value());
+        Project::Open(controller, Project::Path);
+        auto edited = pinned;
+        edited.source = document.source;
+        submit(edited);
+        REQUIRE(document.preview.status == Running);
+    }
     SECTION("a legitimate Scene edit revokes an outstanding preview") {
         submit(pinned);
         REQUIRE(document.preview.status == Running);
@@ -503,6 +518,46 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     }
     REQUIRE(document.preview.snapshot);
     const auto &preview = *document.preview.snapshot;
+    if (frameWinner) {
+        constexpr std::size_t width = MaximumQueryLatticeOuterSteps * 2 + 1;
+        constexpr std::size_t centerIndex = width * width / 2;
+        CHECK(preview.generated == width * width);
+        CHECK(preview.evaluated == preview.generated);
+        REQUIRE(preview.candidates.size() == QueryDebugCaptureSettings::MaximumSamples);
+        CHECK(preview.candidates.front().index == 0);
+        CHECK(preview.candidates.back().index == preview.generated - 1);
+        CHECK(std::ranges::is_sorted(preview.candidates, {}, &QueryDebugCandidate::index));
+        CHECK(std::ranges::is_sorted(preview.stages, {}, &QueryDebugStage::candidateIndex));
+        REQUIRE_FALSE(preview.winners.empty());
+        REQUIRE(preview.winners.front().itemIndex == centerIndex);
+        CHECK(preview.winners.front().status == QueryScoreStatus::Eligible);
+        CHECK(preview.winners.front().scoreKey == QueryScoringPlan::ScoreKeyScale);
+        const auto candidate = std::ranges::find(preview.candidates, centerIndex, &QueryDebugCandidate::index);
+        REQUIRE(candidate != preview.candidates.end());
+        REQUIRE(candidate->point);
+        CHECK(*candidate->point == Math::WorldCoordinate64::FromMillimeters(2000, 3000, -4000));
+        REQUIRE(candidate->score);
+        CHECK(candidate->score->itemIndex == preview.winners.front().itemIndex);
+        CHECK(candidate->score->scoreKey == preview.winners.front().scoreKey);
+        CHECK(candidate->score->status == preview.winners.front().status);
+        const auto stages = std::ranges::equal_range(preview.stages, candidate->index, {}, &QueryDebugStage::candidateIndex);
+        REQUIRE(stages.size() == 1);
+        CHECK(stages.front().score.stage == QueryStageId::Create(12).Value());
+        CHECK(stages.front().score.status == QueryScoreStatus::Eligible);
+        CHECK(stages.front().score.contribution == 1.0);
+        auto navigation = pinned;
+        navigation.source = document.source;
+        navigation.action = EnvironmentQueryPreviewAction::FocusCandidate;
+        navigation.previewEvidence = document.preview.snapshot;
+        navigation.candidate = candidate->index;
+        const Math::Vec3 expectedTarget{2, 3, -4};
+        CHECK(model.viewportCamera.target != expectedTarget);
+        submit(navigation);
+        CHECK(model.viewportCamera.target == expectedTarget);
+        CHECK(model.documentRevision == pinned.scene);
+        CHECK_FALSE(controller.HasDirtySourceDocuments());
+        return;
+    }
     if (framePoint) {
         REQUIRE_FALSE(preview.candidates.empty());
         const auto &sample = preview.candidates.front();
