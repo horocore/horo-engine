@@ -2148,26 +2148,33 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorWorkspaceController::NavigatePlayDecisionGraphProblem */
     void EditorWorkspaceController::NavigatePlayDecisionGraphProblem(const PlayDecisionGraphNavigationRequest &request) {
         auto &inspection = m_viewModel->PlayInspection();
         const auto &problem = inspection.decisionProblem;
+        if (!problem || problem->scene != request.scene || request.tick != problem->tick || request.agent != problem->agent ||
+            request.graph != problem->graph || request.node != problem->node || !request.graph.IsValid() || !request.node.IsValid())
+            return;
+        inspection.decisionGraphUnavailable = !FocusPlayDecisionGraphSource(request);
+    }
+
+    /** @copydoc EditorWorkspaceController::FocusPlayDecisionGraphSource */
+    bool EditorWorkspaceController::FocusPlayDecisionGraphSource(const PlayDecisionGraphNavigationRequest &request) {
         const auto scene = m_playSession->SceneView();
         const auto state = m_playSession->State();
-        if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !problem || !scene ||
-            !scene->IsCurrent() || scene->RuntimeId() != request.scene || problem->scene != request.scene ||
-            request.tick != problem->tick || request.agent != problem->agent || request.graph != problem->graph ||
-            request.node != problem->node || !request.graph.IsValid() || !request.node.IsValid())
-            return;
-        inspection.decisionGraphFocus.reset();
-        inspection.decisionGraphUnavailable = true;
+        if ((state != EditorPlaySessionState::Playing && state != EditorPlaySessionState::Paused) || !scene || !scene->IsCurrent() ||
+            scene->RuntimeId() != request.scene)
+            return false;
+        auto &focus = m_viewModel->PlayInspection().decisionGraphFocus;
+        focus.reset();
         if (m_mutableAssetRegistry)
             RefreshAssets(m_mutableAssetRegistry->Snapshot());
         const auto matched = FindPlayDecisionSource(ProjectRoot(), m_assetRegistry, request);
         if (!matched || m_playDecisionGraphFocusSequence == std::numeric_limits<std::uint64_t>::max())
-            return;
+            return false;
         const auto *record = m_assetRegistry.Find(matched->asset);
         if (!record)
-            return;
+            return false;
         auto &host = *m_workspacePanelHost;
         const auto previous = host.ActiveDocument();
         const auto &graphs = m_viewModel->Ai().decisionGraphDocuments;
@@ -2179,7 +2186,7 @@ namespace Horo::Editor {
                    !document.conflict;
         };
         if (const auto found = findDocument(); found != graphs.end() && !current(*found))
-            return;
+            return false;
         OpenSourceFile({.path = Foundation::Paths::Resolve(ProjectRoot(), record->sourcePath),
                         .origin = SourceOpenOrigin::DiagnosticNavigation,
                         .mode = SourceOpenMode::EmbeddedOnly});
@@ -2188,10 +2195,10 @@ namespace Horo::Editor {
             host.ActiveDocument() != found->identity.instance || !current(*found)) {
             if (previous)
                 static_cast<void>(host.FocusDocument(*previous));
-            return;
+            return false;
         }
-        inspection.decisionGraphFocus = {{found->identity.instance, found->revision}, request.node, ++m_playDecisionGraphFocusSequence};
-        inspection.decisionGraphUnavailable = false;
+        focus = {{found->identity.instance, found->revision}, request.node, ++m_playDecisionGraphFocusSequence};
+        return true;
     }
 
     /** @copydoc EditorWorkspaceController::OpenDecisionDiagnosticKey */

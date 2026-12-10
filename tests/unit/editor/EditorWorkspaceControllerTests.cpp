@@ -150,13 +150,13 @@ namespace {
             if (!scene)
                 return std::nullopt;
             return EditorPlayDecisionProblem{scene->RuntimeId(),
-                                             2,
+                                             problemTick,
                                              agent_,
                                              EditorPlayDecisionPhase::Evaluate,
                                              MakeError(Gameplay::GameplayErrors::PhysicsUnavailable),
                                              scene->Find(Runtime::SceneObjectId{object_.value}),
                                              graph_,
-                                             node_};
+                                             problemNode.value_or(node_)};
         }
 
         std::optional<EditorPlayContactSnapshot> ReadAgentSceneContacts(const Runtime::EntityRef object) override {
@@ -177,6 +177,8 @@ namespace {
 
         Runtime::SceneObjectId contactPeer{1};
         bool staleContactPeer{};
+        std::uint64_t problemTick{2};
+        std::optional<AI::DecisionNodeId> problemNode;
 
     private:
         Runtime::RuntimeSceneService scenes_;
@@ -1961,8 +1963,11 @@ namespace {
             REQUIRE(stream.good());
         }
         using namespace AI::DecisionGraphTestSupport;
-        const auto graph = TerminalMachine(701);
-        const auto node = std::get<AI::StateMachineAssetDescriptor>(graph.body).states.front().id;
+        auto graph = TerminalMachine(701);
+        auto &machine = std::get<AI::StateMachineAssetDescriptor>(graph.body);
+        const auto node = machine.states.front().id;
+        const auto nextNode = Node(2);
+        machine.states.push_back({.id = nextNode, .terminal = AI::DecisionStateTerminal::Failed, .source = Location()});
         const auto graphAsset = Assets::AssetId::FromBytes({0x61});
         const auto graphBytes = AI::DecisionPlanCodec::EncodeSource(std::span{&graph, 1}, graph.asset);
         REQUIRE(graphBytes.HasValue());
@@ -2062,13 +2067,32 @@ namespace {
         CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->node == node);
         CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionGraphUnavailable);
         CHECK(navigationWarnings.empty());
+        REQUIRE(activeHost);
+        activeHost->problemTick = first.tick + 1;
+        activeHost->problemNode = nextNode;
+        workspace.UpdatePlayPresentation(0.0F);
+        const auto updated = diagnostics.SnapshotIfChanged(emitted->revision);
+        REQUIRE(updated);
+        REQUIRE(updated->records.size() == 2);
+        CHECK(updated->records.front().sequence == outputNavigation.playDecisionDiagnosticSequence);
+        REQUIRE(workspace.ViewModel().PlayInspection().decisionProblem);
+        CHECK(workspace.ViewModel().PlayInspection().decisionProblem->node == nextNode);
+        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic,
+                                  .playDecisionDiagnosticSequence = updated->records.back().sequence});
+        REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+        CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->node == nextNode);
+        workspace.ProcessCommand(outputNavigation);
+        REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+        REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus->node == node);
+        CHECK(navigationWarnings.empty());
+
         const auto previousSelection = workspace.ViewModel().primarySelection;
         EditorWorkspaceViewCommandData navigate{.command = EditorWorkspaceViewCommand::NavigatePlayDecisionProblem,
                                                 .playDecisionNavigation =
-                                                    PlayDecisionNavigationRequest{first.tick + 1, first.agent, *first.entity}};
+                                                    PlayDecisionNavigationRequest{first.tick, first.agent, *first.entity}};
         workspace.ProcessCommand(navigate);
         CHECK(workspace.ViewModel().primarySelection == previousSelection);
-        navigate.playDecisionNavigation->tick = first.tick;
+        navigate.playDecisionNavigation->tick = activeHost->problemTick;
         workspace.ProcessCommand(navigate);
         CHECK(workspace.ViewModel().primarySelection == original);
         CHECK(workspace.ViewModel().hierarchyRevealObject == original);
@@ -2106,6 +2130,29 @@ namespace {
         CHECK(navigationWarnings.front().message == localization.Get("editor", "workspace.global_dock.build_output.source.invalid"));
         workspace.ProcessCommand(graphNavigation);
         CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+
+        const auto secondSceneRows = diagnostics.SnapshotIfChanged(updated->revision);
+        REQUIRE(secondSceneRows);
+        REQUIRE(secondSceneRows->records.size() == 3);
+        const auto secondSceneSequence = secondSceneRows->records.back().sequence;
+        workspace.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic, .playDecisionDiagnosticSequence = secondSceneSequence});
+        REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+        const auto focusRequest = workspace.ViewModel().PlayInspection().decisionGraphFocus->request;
+        std::uint64_t unrelatedSequence{};
+        for (std::size_t row = 0; row < secondSceneRows->capacity; ++row)
+            unrelatedSequence = diagnostics.AppendWithSequence({.stage = "test.build", .message = "Build progress"});
+        const auto oldest = diagnostics.OldestRetainedSequence();
+        REQUIRE(oldest);
+        CHECK(*oldest > secondSceneSequence);
+        for (const auto rejected : {secondSceneSequence, unrelatedSequence, unrelatedSequence + 1}) {
+            workspace.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::NavigatePlayDecisionDiagnostic, .playDecisionDiagnosticSequence = rejected});
+            REQUIRE(workspace.ViewModel().PlayInspection().decisionGraphFocus);
+            CHECK(workspace.ViewModel().PlayInspection().decisionGraphFocus->request == focusRequest);
+        }
+        CHECK(navigationWarnings.size() == 4);
+
         writeGraph("duplicate", Assets::AssetId::FromBytes({0x62}));
         rebuild();
         graphNavigation.playDecisionGraphNavigation->scene = second.scene;
@@ -2116,6 +2163,7 @@ namespace {
                                   .objectSelection = ObjectSelectionRequest{.objects = {SceneObjectId{1}}, .primary = SceneObjectId{1}}});
         const auto beforeStaleNavigation = workspace.ViewModel().primarySelection;
         REQUIRE(beforeStaleNavigation != original);
+        navigate.playDecisionNavigation->tick = first.tick;
         workspace.ProcessCommand(navigate);
         CHECK(workspace.ViewModel().primarySelection == beforeStaleNavigation);
         workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));

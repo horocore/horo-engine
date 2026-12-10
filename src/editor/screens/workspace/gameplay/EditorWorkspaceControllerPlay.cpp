@@ -15,6 +15,7 @@
 #include "editor/document/RuntimeSceneConversion.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/ai/decisions/EditorWorkspaceDecisionAuthoringState.h"
 #include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
@@ -438,11 +439,12 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RefreshPlayDecisionProblem() {
         auto &inspection = m_viewModel->PlayInspection();
         auto &problem = inspection.decisionProblem;
+        auto &targets = m_decisionAuthoring->playDiagnosticTargets;
         const auto scene = m_playSession->SceneView();
         const bool playing = m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused;
         if (!playing || !scene || !scene->IsCurrent()) {
             problem.reset();
-            m_playDecisionDiagnosticSequence = 0;
+            targets.clear();
             inspection.decisionGraphFocus.reset();
             inspection.decisionGraphUnavailable = false;
             inspection.decisionObjectAvailable = false;
@@ -450,7 +452,7 @@ namespace Horo::Editor {
         }
         if (problem && problem->scene != scene->RuntimeId()) {
             problem.reset();
-            m_playDecisionDiagnosticSequence = 0;
+            targets.clear();
         }
         if (auto captured = m_playSession->ReadDecisionProblem(); captured && captured->scene == scene->RuntimeId() && captured->tick > 0 &&
                                                                  captured->agent.IsValid() &&
@@ -460,14 +462,30 @@ namespace Horo::Editor {
             inspection.decisionGraphUnavailable = false;
             if (m_diagnosticOutput) {
                 const auto &error = problem->error;
-                m_playDecisionDiagnosticSequence = m_diagnosticOutput->AppendWithSequence(
+                const auto sequence = m_diagnosticOutput->AppendWithSequence(
                     {.severity = DiagnosticSeverityForError(error.severity).value_or(DiagnosticSeverity::Note),
                      .stage = std::string{PlayDecisionDiagnosticStage},
                      .code = DiagnosticCode{error.code.Value()},
                      .message = error.message});
+                if (const auto oldest = PrunePlayDecisionDiagnosticTargets();
+                    oldest && sequence >= *oldest && problem->graph.IsValid() && problem->node.IsValid())
+                    targets.push_back({sequence, {problem->scene, problem->tick, problem->agent, problem->graph, problem->node}});
             }
         }
         inspection.decisionObjectAvailable = problem && ResolvePlayDecisionProblemObject(*problem).has_value();
+    }
+
+    /** @copydoc EditorWorkspaceController::PrunePlayDecisionDiagnosticTargets */
+    std::optional<std::uint64_t> EditorWorkspaceController::PrunePlayDecisionDiagnosticTargets() {
+        auto &targets = m_decisionAuthoring->playDiagnosticTargets;
+        const auto oldest = m_diagnosticOutput ? m_diagnosticOutput->OldestRetainedSequence() : std::nullopt;
+        if (!oldest) {
+            targets.clear();
+            return std::nullopt;
+        }
+        const auto first = std::ranges::lower_bound(targets, *oldest, {}, &DecisionAuthoringState::PlayDiagnosticTarget::sequence);
+        targets.erase(targets.begin(), first);
+        return oldest;
     }
 
     /** @copydoc EditorWorkspaceController::NavigatePlayDecisionDiagnostic */
@@ -479,15 +497,15 @@ namespace Horo::Editor {
                 NotificationService{DataBus()}.Publish(PlayDecisionDiagnosticStage, NotificationSeverity::Warning,
                                                        m_localization->Get("editor", message), {}, message);
         };
-        const auto &problem = m_viewModel->PlayInspection().decisionProblem;
-        if (!problem || sequence == 0 || sequence != m_playDecisionDiagnosticSequence || !problem->graph.IsValid() ||
-            !problem->node.IsValid()) {
+        static_cast<void>(PrunePlayDecisionDiagnosticTargets());
+        const auto &targets = m_decisionAuthoring->playDiagnosticTargets;
+        const auto selected = std::ranges::lower_bound(targets, sequence, {}, &DecisionAuthoringState::PlayDiagnosticTarget::sequence);
+        if (selected == targets.end() || selected->sequence != sequence) {
             unavailable();
             return;
         }
-        const auto previousFocus = m_playDecisionGraphFocusSequence;
-        NavigatePlayDecisionGraphProblem({problem->scene, problem->tick, problem->agent, problem->graph, problem->node});
-        if (m_playDecisionGraphFocusSequence == previousFocus)
+        const auto request = selected->request;
+        if (!FocusPlayDecisionGraphSource(request))
             unavailable();
     }
 
