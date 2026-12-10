@@ -114,16 +114,16 @@ namespace Horo::Application::Internal {
         using enum Horo::Editor::EditorPlayState;
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
+        if (impl_->runtime) {
+            if (state == Playing || state == Paused) {
+                const auto transition = state == Playing ? impl_->runtime->Run() : impl_->runtime->Pause();
+                if (transition.HasError())
+                    return transition;
+            } else if (state != Starting) {
+                impl_->Revoke();
+            }
+        }
         impl_->play = state;
-        if (!impl_->runtime)
-            return Result<void>::Success();
-        if (state == Playing)
-            return impl_->runtime->Run();
-        if (state == Paused)
-            return impl_->runtime->Pause();
-        if (state == Starting)
-            return Result<void>::Success();
-        impl_->Revoke();
         return Result<void>::Success();
     }
 

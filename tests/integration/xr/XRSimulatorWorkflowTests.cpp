@@ -346,6 +346,42 @@ namespace {
         REQUIRE(workflow->Model().Snapshot().state.session.session != view.state.session.session);
     }
 
+    TEST_CASE("Simulator project preserves the prior Play state when a failed session refuses a transition",
+              "[xr][simulator][workflow]") {
+        Project project;
+        auto workflow = Open(project.root);
+        bool paused = false;
+        SECTION("failed Pause must leave the project running") {}
+        SECTION("failed Resume must leave the project paused") {
+            paused = true;
+            REQUIRE(workflow->Pause().HasValue());
+            Frame(*workflow);
+        }
+
+        const auto session = workflow->Model().Snapshot().state.session.session;
+        const auto loss = LifecycleEvent(XRSessionEvent::SessionLost);
+        REQUIRE(workflow->Model().Apply({session, XRSimulatorCommandKind::Controls, loss}).HasValue());
+        if (paused)
+            REQUIRE(workflow->Step().HasValue());
+        Frame(*workflow);
+        REQUIRE(workflow->Model().Snapshot().state.playback == XRSimulatorPlayback::Failed);
+        const auto rejected = paused ? workflow->Resume() : workflow->Pause();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+
+        Apply(*workflow, XRSimulatorCommandKind::Reset);
+        CHECK(workflow->Model().Snapshot().state.playback == (paused ? XRSimulatorPlayback::Paused : XRSimulatorPlayback::Running));
+        const auto initial = X(*workflow);
+        Move(*workflow, 0.5F);
+        if (paused) {
+            Frame(*workflow);
+            CHECK(X(*workflow) == Catch::Approx(initial));
+            REQUIRE(workflow->Resume().HasValue());
+        }
+        Frame(*workflow);
+        CHECK(X(*workflow) > initial);
+    }
+
     TEST_CASE("Simulator weak model and project artifact capability revoke on actual parent retirement", "[xr][simulator][workflow]") {
         Project project;
         auto workflow = Open(project.root);

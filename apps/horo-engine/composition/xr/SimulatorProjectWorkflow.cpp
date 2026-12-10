@@ -262,15 +262,19 @@ namespace Horo::Application::Internal {
         auto lease = control.AcquirePause(Runtime::RuntimeSimulationPauseReason::Debugger, policy.Value());
         if (lease.HasError())
             return Result<void>::Failure(lease.ErrorValue());
+        if (const auto paused = impl_->simulator->SetPlayState(Editor::EditorPlayState::Paused); paused.HasError())
+            return paused;
         impl_->pause.emplace(std::move(lease).Value());
-        return impl_->simulator->SetPlayState(Editor::EditorPlayState::Paused);
+        return Result<void>::Success();
     }
 
     /** @copydoc SimulatorProjectWorkflow::Resume */
     Result<void> SimulatorProjectWorkflow::Resume() {
+        if (const auto resumed = impl_->simulator->SetPlayState(Editor::EditorPlayState::Playing); resumed.HasError())
+            return resumed;
         impl_->pause.reset();
         impl_->step.reset();
-        return impl_->simulator->SetPlayState(Editor::EditorPlayState::Playing);
+        return Result<void>::Success();
     }
 
     /** @copydoc SimulatorProjectWorkflow::Step */
