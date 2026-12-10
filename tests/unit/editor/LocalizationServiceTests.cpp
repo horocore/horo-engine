@@ -964,6 +964,7 @@ namespace {
                                           "workspace.game.ai_inspection_utility_consideration",
                                           "workspace.game.ai_inspection_utility_total",
                                           "workspace.game.ai_inspection_trace_overflow",
+                                          "workspace.game.ai_inspection_occurrence",
                                           "workspace.game.ai_debug_pause",
                                           "workspace.game.ai_debug_step",
                                           "workspace.game.ai_debug_step_pending",

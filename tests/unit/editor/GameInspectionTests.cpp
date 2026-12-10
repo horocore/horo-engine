@@ -268,6 +268,81 @@ namespace Horo::Editor::Tests {
         CHECK(otherText.find(status) == std::string::npos);
     }
 
+    TEST_CASE("Game distinguishes repeated cooked Decision occurrences in a passive trace", "[unit][editor][game][ai]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        const bool narrow = GENERATE(false, true);
+        Fixture runtime;
+        const std::array sources{ParallelCalls(1, 2, DecisionPlanKind::StateMachine), CallingMachine(2, 3, DecisionPlanKind::BehaviorTree),
+                                 TaskTree(3)};
+        const auto plan = runtime.Compile(sources, 1);
+        auto instance = runtime.Instance(plan);
+        const auto trace = TraceAt(runtime, *instance, 1);
+        REQUIRE(trace->Header().planDigest == plan->Digest());
+        REQUIRE(trace->Header().blackboard == runtime.binding);
+        REQUIRE(trace->Header().outcome == AiTaskState::Running);
+        REQUIRE(trace->DroppedRecords() == 0);
+        REQUIRE(runtime.probe.starts == 2);
+
+        std::array<DecisionTraceOccurrence, 2> occurrences;
+        std::size_t count{};
+        for (const auto &record : trace->Records()) {
+            if (record.kind != DecisionStepRecordKind::BehaviorNode || record.occurrence.graph != Graph(3) || record.node != Node(2) ||
+                record.state != AiTaskState::Running)
+                continue;
+            REQUIRE(count < occurrences.size());
+            occurrences[count++] = record.occurrence;
+        }
+        REQUIRE(count == occurrences.size());
+        CHECK(occurrences[0].caller.IsValid());
+        CHECK(occurrences[1].caller.IsValid());
+        CHECK(occurrences[0].occurrence != occurrences[1].occurrence);
+        CHECK(occurrences[0].parent != occurrences[1].parent);
+
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, narrow ? "tr-TR" : "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        GameAgentInspection inspection;
+        auto observation = Snapshot(runtime.binding.agent, trace->Header().tick);
+        auto snapshot = std::make_shared<AiAgentInspectionSnapshot>(*observation.snapshot);
+        snapshot->blackboard = trace->Header().blackboard;
+        snapshot->blackboardRevision = trace->Header().blackboardRevision;
+        observation.snapshot = std::move(snapshot);
+        observation.decisionTrace = trace;
+        const std::array history{std::move(observation)};
+
+        constexpr const char *Window = "Read-only repeated Decision trace";
+        const auto draw = [&] {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({narrow ? 225.0F : 440.0F, 760.0F});
+            ImGui::Begin(Window, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            const auto view = inspection.Draw(history, nullptr, true, context);
+            std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            return std::pair{view, std::move(text)};
+        };
+        CHECK_FALSE(draw().first.visibleAgent);
+        auto *window = ImGui::FindWindowByName(Window);
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        const auto [visible, text] = draw();
+        CHECK(visible.visibleAgent == runtime.binding.agent);
+        CHECK_FALSE(visible.action);
+
+        const auto &graph = kGameTextScope.Text(localization, "ai_problem_graph");
+        const auto &nodeName = kGameTextScope.Text(localization, "ai_problem_node");
+        const auto node = std::format("{} {} · {} {}", graph, Graph(3).Value(), nodeName, Node(2).Value());
+        const auto *label = narrow ? "Çağrı örneği" : "Occurrence";
+        CHECK(text.find(node) != std::string::npos);
+        for (const auto &occurrence : occurrences)
+            CHECK(text.find(std::format("{} · {} {} · ", node, label, occurrence.occurrence)) != std::string::npos);
+        CHECK(text.find(std::format("{} {} · {} {} · {}", graph, Graph(1).Value(), nodeName, Node(1).Value(), label)) == std::string::npos);
+    }
+
     TEST_CASE("Game inspector cannot arm a replacement breakpoint from an old trace row", "[unit][editor][game][ai]") {
         using namespace AI;
         using namespace AI::DecisionGraphTestSupport;

@@ -3270,6 +3270,7 @@
     "workspace.game.ai_inspection_utility_consideration": {"text": "Consideration"},
     "workspace.game.ai_inspection_utility_total": {"text": "Utility score"},
     "workspace.game.ai_inspection_trace_overflow": {"text": "Omitted trace records"},
+    "workspace.game.ai_inspection_occurrence": {"text": "Occurrence"},
     "workspace.game.ai_debug_pause": {"text": "Pause agent"},
     "workspace.game.ai_debug_step": {"text": "Step agent"},
     "workspace.game.ai_debug_step_pending": {"text": "Step pending until the agent can run."},

@@ -4223,6 +4223,8 @@ and stays pending across quiet or deferred ticks. Scene commit consumes it only
 after the scheduler charges an evaluation slice to the selected generation.
 The Game inspector shows the pending request and disables duplicate Step input
 while Resume remains available.
+When a trace shows the same authored node in multiple nested calls, its rows
+show the cooked occurrence so the calls can be distinguished.
 Resume clears the hold. One breakpoint targets a node in an exact cooked
 occurrence and plan. A matching committed visit holds the agent from the next
 fixed tick. Closing the inspector or changing the selected generation releases
