@@ -319,10 +319,10 @@ def check_render_timing_file(path: Path, record: dict, limits: dict) -> None:
 def validate_summary(status: str, checks: dict) -> None:
     """Reject aggregate outcomes that contradict the individual observations."""
     check_statuses = {check["status"] for check in checks.values()}
+    require("Failed" not in check_statuses or status == "Failed", "A failed check requires a Failed record")
     if status == "Passed":
         require(check_statuses == {"Passed"}, "A fully passed record requires every check to pass")
     elif status == "PassedWithLimitations":
-        require("Failed" not in check_statuses, "A failed check requires a Failed record")
         require(bool(check_statuses & {"Passed", "PassedWithLimitations"}),
                 "A record passed with limitations requires a passing observation")
         require(check_statuses != {"Passed"}, "Record the limitation in the affected check")

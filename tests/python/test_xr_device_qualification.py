@@ -287,6 +287,16 @@ def test_a_limited_record_requires_a_passing_observation(smoke):
         xr.validate_record(smoke)
 
 
+def test_blocked_smoke_record_cannot_hide_a_failed_optional_check(smoke):
+    smoke["status"] = "Blocked"
+    smoke["checks"]["haptics"].update(status="Failed", issue="pulse-cancellation-failed")
+    with pytest.raises(ValueError, match="A failed check requires a Failed record"):
+        xr.validate_record(smoke)
+
+    smoke["status"] = "Failed"
+    assert xr.validate_record(smoke)["status"] == "Failed"
+
+
 def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke):
     smoke["tuple"]["admittedExtensions"].insert(0, "XR_ANDROID_light_estimation")
     record_path = tmp_path / "device.json"
