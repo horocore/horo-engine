@@ -96,7 +96,7 @@ namespace Horo::Editor::Tests {
         CHECK(DrawImages(gui, panel, model, viewport.identity) == 0);
     }
 
-    TEST_CASE("Selected XR Game mirror paints current semantic captions inside its image", "[unit][editor][gui][xr][captions]") {
+    TEST_CASE("Admitted Game views paint current semantic captions inside their images", "[unit][editor][gui][xr][captions]") {
         using namespace Runtime::Ui;
         EditorGuiContextFixture gui;
         LogicalViewport viewport;
@@ -133,9 +133,11 @@ namespace Horo::Editor::Tests {
         gui.context.playCaptions = &preview;
 
         const auto identity = viewport.identity;
+        std::size_t captionVertices{};
         const auto draw = [&]() -> std::optional<ImRect> {
             static_cast<void>(DrawImages(gui, panel, model, identity));
             const auto *output = ImGui::GetDrawData();
+            captionVertices = 0;
             std::optional<ImRect> label;
             for (const auto *list : output->CmdLists) {
                 std::optional<ImRect> image;
@@ -147,6 +149,7 @@ namespace Horo::Editor::Tests {
                                 image.emplace(vertex.pos, vertex.pos);
                             image->Add(vertex.pos);
                         } else if (vertex.col == captionInk) {
+                            ++captionVertices;
                             REQUIRE(image);
                             CHECK(image->Contains(vertex.pos));
                             if (!label)
@@ -168,6 +171,7 @@ namespace Horo::Editor::Tests {
         const auto normal = draw();
         REQUIRE(normal);
         CHECK(enlarged->GetHeight() > normal->GetHeight());
+        const auto expectedVertices = captionVertices;
 
         settings.user.at(enabled).value = false;
         REQUIRE(configuration.ResolveAndCommit(settings).HasValue());
@@ -178,9 +182,25 @@ namespace Horo::Editor::Tests {
         CHECK_FALSE(draw());
         viewport.identity = identity;
         model.playViewSource = EditorPlayViewSource::AuthoredCamera;
-        viewport.ready = true;
         CHECK_FALSE(draw());
+        viewport.ready = true;
+        CHECK(draw());
+        CHECK(captionVertices == expectedVertices);
+
+        model.playViewSource = EditorPlayViewSource::Simulator;
+        CHECK_FALSE(draw());
+        model.simulatorPreviewAvailable = true;
+        CHECK(draw());
+        CHECK(captionVertices == expectedVertices);
+        model.playState = EditorPlayState::Paused;
+        CHECK(draw());
+        CHECK(captionVertices == expectedVertices);
+        model.simulatorPreviewAvailable = false;
+        CHECK_FALSE(draw());
+        model.playState = EditorPlayState::Stopping;
         model.playViewSource = EditorPlayViewSource::SelectedXr;
+        CHECK_FALSE(draw());
+        model.playState = EditorPlayState::Playing;
         timeline.BeginFrame(30);
         CHECK_FALSE(draw());
         panel.OnDetach();

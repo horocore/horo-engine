@@ -77,7 +77,7 @@ namespace Horo::Editor {
                     const ImVec2 end{origin.x + size.x, origin.y + size.y};
                     draw.AddImage(static_cast<ImTextureID>(image.textureId), origin, end, ImVec2(image.u0, image.v0),
                                   ImVec2(image.u1, image.v1));
-                    if (route == GameViewportImageRoute::SelectedXr && frame.captions.preview && frame.captions.draw) {
+                    if (frame.captions.preview && frame.captions.draw) {
                         draw.PushClipRect(origin, end, true);
                         frame.captions.draw(draw, origin, size, context.fonts, *frame.captions.preview);
                         draw.PopClipRect();
