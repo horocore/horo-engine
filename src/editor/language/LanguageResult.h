@@ -74,6 +74,7 @@ namespace Horo::Editor::Language {
         LanguageSeverity severity{};
         std::string message;
         LanguageDiagnosticCode code{LanguageDiagnosticCode::ProviderMessage};
+        std::optional<std::size_t> sourceLine{}; /**< One-based logical line reported directly by the diagnostic producer, when known. */
     };
 
     /** @brief Complete projected diagnostics for one source revision. */

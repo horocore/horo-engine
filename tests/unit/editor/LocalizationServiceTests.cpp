@@ -436,6 +436,7 @@ namespace {
             "workspace.local_agent.source_patch_cpp_findings",
             "workspace.local_agent.source_patch_cpp_unavailable",
             "workspace.local_agent.source_patch_diagnostics_truncated",
+            "workspace.local_agent.source_patch_diagnostic_line",
             "workspace.local_agent.source_patch_before_text",
             "workspace.local_agent.source_patch_after_text",
             "workspace.local_agent.source_patch_previous_text_page",

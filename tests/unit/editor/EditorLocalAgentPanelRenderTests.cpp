@@ -3091,16 +3091,25 @@ namespace {
 
     TEST_CASE("Chat checks detached proposed HoroScript and marks results stale after the source changes", "[editor][agent][source]") {
         TestSupport::SourceProject project;
-        project.Put("return 1", "check.lua");
+        constexpr std::string_view original = "\xEF\xBB\xBF-- caf\xC3\xA9\r\n-- another comment\n\rreturn 1";
+        constexpr auto offset = original.find("return 1");
+        project.Put(original, "check.lua");
+        const auto readDisk = [&] {
+            std::ifstream input{project.directory / "check.lua", std::ios::binary};
+            REQUIRE(input.good());
+            return std::string(std::istreambuf_iterator<char>{input}, {});
+        };
+        const auto beforeCheck = readDisk();
+        REQUIRE(beforeCheck == original);
         SourceFileOpenService owner{project.directory};
         const auto base = *owner.Open({.path = "check.lua"}).Value().sourceSnapshot;
+        REQUIRE(base.Text() == original);
         const std::array sources{base};
         const bool invalid = GENERATE(false, true);
         const auto *replacement = invalid ? "local =" : "error('must not execute')";
         const auto *expected = invalid ? "The proposed script has a syntax error." : "Proposed script syntax passed.";
-        const std::string patch =
-            std::string{R"({"version":1,"files":[{"kind":"edit","path":"check.lua","hunks":[{"offset":0,"before":"return 1","after":")"} +
-            replacement + R"("}]}]})";
+        const auto patch = std::string{R"({"version":1,"files":[{"kind":"edit","path":"check.lua","hunks":[{"offset":)"} +
+                           std::to_string(offset) + R"(,"before":"return 1","after":")" + replacement + R"("}]}]})";
         auto prepared = PrepareEditorLocalPatchReview(patch, {{base}, "test", 1}, "layout-test", 1);
         REQUIRE(prepared.HasValue());
         auto review = std::move(prepared).Value();
@@ -3130,13 +3139,16 @@ namespace {
             checked = true;
         }
         SECTION("with no requested check") {}
+        const auto findings = fixture.DrawnText();
+        CHECK((findings.find("Proposed line 3") != std::string::npos) == (invalid && checked));
+        CHECK(findings.find("horo-source") == std::string::npos);
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
         CHECK(owner.Documents().Snapshot(base.Identity().instance).Value().SharesStateWith(base));
-        std::ifstream disk{project.directory / "check.lua"};
-        CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "return 1");
-        REQUIRE(owner.Documents().Edit(base.Identity().instance, {base.Revision(), 7, 1, "2"}).HasValue());
+        CHECK(readDisk() == beforeCheck);
+        REQUIRE(owner.Documents().Edit(base.Identity().instance, {base.Revision(), offset + 7, 1, "2"}).HasValue());
         const auto stale = fixture.DrawnText();
         CHECK(stale.find(expected) == std::string::npos);
+        CHECK(stale.find("Proposed line 3") == std::string::npos);
         CHECK(stale.find("Check proposed script syntax") == std::string::npos);
         CHECK(stale.find("The source changed after this request.") != std::string::npos);
         CHECK((stale.find("Validation is stale. Review the current sources before trying again.") != std::string::npos) == checked);

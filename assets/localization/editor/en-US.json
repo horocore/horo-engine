@@ -441,6 +441,7 @@
     "workspace.local_agent.source_patch_cpp_findings": {"text": "Proposed C++ diagnostics"},
     "workspace.local_agent.source_patch_cpp_unavailable": {"text": "C++ preview unavailable. Check the Clangd configuration and compilation database."},
     "workspace.local_agent.source_patch_diagnostics_truncated": {"text": "Additional diagnostics omitted."},
+    "workspace.local_agent.source_patch_diagnostic_line": {"text": "Proposed line {0}"},
     "workspace.local_agent.source_patch_before_text": {"text": "Original text"},
     "workspace.local_agent.source_patch_after_text": {"text": "Proposed text"},
     "workspace.local_agent.source_patch_previous_text_page": {"text": "Previous text page"},

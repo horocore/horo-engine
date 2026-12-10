@@ -441,6 +441,7 @@
     "workspace.local_agent.source_patch_cpp_findings": {"text": "Önerilen C++ dosyasının tanıları"},
     "workspace.local_agent.source_patch_cpp_unavailable": {"text": "C++ önizlemesi kullanılamıyor. Clangd yapılandırmasını ve derleme veritabanını denetleyin."},
     "workspace.local_agent.source_patch_diagnostics_truncated": {"text": "Diğer tanılar gösterilmiyor."},
+    "workspace.local_agent.source_patch_diagnostic_line": {"text": "Öneride satır {0}"},
     "workspace.local_agent.source_patch_before_text": {"text": "Özgün metin"},
     "workspace.local_agent.source_patch_after_text": {"text": "Önerilen metin"},
     "workspace.local_agent.source_patch_previous_text_page": {"text": "Önceki metin sayfası"},

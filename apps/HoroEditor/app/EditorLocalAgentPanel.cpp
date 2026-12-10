@@ -2745,7 +2745,7 @@ namespace Horo::Editor {
 
             /** @brief Presents bounded findings without forwarding provider output to the model or history. */
             void DrawPatchFindings(const Result<Language::LanguageDiagnostics> &result, const bool script,
-                                   const ILocalizationService &locale, const Theme::Fonts &fonts) const {
+                                   const ILocalizationService &locale, const Theme::Fonts &fonts) {
                 const auto width = ImGui::GetContentRegionAvail().x;
                 if (result.HasError()) {
                     const auto &error = result.ErrorValue();
@@ -2762,8 +2762,15 @@ namespace Horo::Editor {
                 const auto *label = items.empty() ? clean : findings;
                 Ui::WrappedText(width, LocalizedText(locale, label), items.empty() ? Theme::Muted() : Theme::ConsoleWarning(), fonts);
                 constexpr std::size_t MaximumPresentedDiagnostics = 8;
-                for (const auto &item : std::span{items}.first(std::min(items.size(), MaximumPresentedDiagnostics)))
+                for (const auto &item : std::span{items}.first(std::min(items.size(), MaximumPresentedDiagnostics))) {
+                    if (item.sourceLine) {
+                        patchDiagnosticLine_.clear();
+                        std::vformat_to(std::back_inserter(patchDiagnosticLine_), LocalizedText(locale, "source_patch_diagnostic_line"),
+                                        std::make_format_args(*item.sourceLine));
+                        Ui::WrappedText(width, patchDiagnosticLine_, Theme::Muted(), fonts);
+                    }
                     Ui::WrappedText(width, item.message, Theme::Muted(), fonts);
+                }
                 if (items.size() > MaximumPresentedDiagnostics)
                     Ui::WrappedText(width, LocalizedText(locale, "source_patch_diagnostics_truncated"), Theme::Muted(), fonts);
             }
@@ -3452,6 +3459,7 @@ namespace Horo::Editor {
             std::optional<EditorLocalAgentPatchReview> patchReview_;
             std::uint64_t patchApplyRevision_{}; /**< Changes with each presented review or accepted decision change. */
             std::vector<PatchDiagnostics> patchDiagnostics_;
+            std::string patchDiagnosticLine_;
             std::string patchDestination_;
             std::vector<SourceDocumentId> patchDestinations_;
             std::shared_ptr<const Platform::IProjectReadFiles> projectFiles_;
