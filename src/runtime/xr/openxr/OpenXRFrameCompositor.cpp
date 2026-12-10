@@ -16,13 +16,6 @@ namespace Horo::XR::OpenXRInternal {
                              std::format("OpenXR {} failed; native result={}", operation, static_cast<std::int32_t>(result)));
         }
 
-        /** @brief Identifies a definitive owner loss independently of pending-loss successes and ordinary errors. */
-        [[nodiscard]] NativeFrameOwnerLoss ClassifyOwnerLoss(const XrResult result) noexcept {
-            if (result == XR_ERROR_INSTANCE_LOST)
-                return NativeFrameOwnerLoss::Instance;
-            return result == XR_ERROR_SESSION_LOST ? NativeFrameOwnerLoss::Session : NativeFrameOwnerLoss::None;
-        }
-
         /** @brief Resolves an official prototype without publishing a partially resolved adapter. */
         template <typename T, typename ResolveFunction>
         [[nodiscard]] Result<T> Resolve(const ResolveFunction &getProc, XrInstance instance, const char *name) {
@@ -180,7 +173,7 @@ namespace Horo::XR::OpenXRInternal {
                 static_cast<void>(frames_->CancelWait());
                 auto error = NativeError("wait frame", result);
                 ownerLoss_ = ClassifyOwnerLoss(result);
-                if (ownerLoss_ != NativeFrameOwnerLoss::None)
+                if (ownerLoss_ != NativeOwnerLoss::None)
                     fault_ = error;
                 return Outcome::Failure(std::move(error));
             }
@@ -768,8 +761,8 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRFrameCompositor::RetainedOwnerLoss */
-    NativeFrameOwnerLoss OpenXRFrameCompositor::RetainedOwnerLoss() const noexcept {
-        return thread_ == std::this_thread::get_id() ? ownerLoss_ : NativeFrameOwnerLoss::None;
+    NativeOwnerLoss OpenXRFrameCompositor::RetainedOwnerLoss() const noexcept {
+        return thread_ == std::this_thread::get_id() ? ownerLoss_ : NativeOwnerLoss::None;
     }
 
     /** @copydoc OpenXRFrameCompositor::BeginShutdown */
@@ -795,7 +788,7 @@ namespace Horo::XR::OpenXRInternal {
         end_ = nullptr;
         begun_ = false;
         fault_.reset();
-        ownerLoss_ = NativeFrameOwnerLoss::None;
+        ownerLoss_ = NativeOwnerLoss::None;
         period_ = 0;
         nativeDisplayTime_ = 0;
         return Result<void>::Success();
@@ -934,6 +927,8 @@ namespace Horo::XR::OpenXRInternal {
                 continue;
             const auto released = Release(*owners_[index], registered[index]);
             if (released.HasError()) {
+                if (owners_[index]->RetainedOwnerLoss() != NativeOwnerLoss::None)
+                    return released;
                 if (!failure)
                     failure = released.ErrorValue();
                 continue;

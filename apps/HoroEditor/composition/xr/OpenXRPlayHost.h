@@ -722,7 +722,7 @@ namespace Horo::Application::Internal {
             const OpenXRPlayLocomotionEvidence &evidence, XR::XRCharacterLocomotionAdapter &adapter, const XR::XRLocomotionFrame &frame,
             const Runtime::FixedStepContext &step, std::optional<std::uint64_t> characterTick = std::nullopt);
         /** @brief Acquires the optional reprojection pair after the ordinary projection is bound. */
-        [[nodiscard]] std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages> AcquireAuxiliaryProjection(
+        [[nodiscard]] Result<std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages>> AcquireAuxiliaryProjection(
             const XR::XRFrameId &frame, const XR::XRViewRenderPlan &plan);
 
         /** @brief Holds one selected geometry authority and never switches basis after preparation. */
@@ -916,6 +916,10 @@ namespace Horo::Application::Internal {
         /** @brief Retires the current frame owner on definitive native session or instance loss.
          * @pre The caller is inside an owner-lane operation with an attached frame owner. */
         void RevokeFrameOwnerAdmission() noexcept;
+        /** @brief Immediately revokes the canonical session after definitive loss of an active image owner. */
+        [[nodiscard]] bool RevokeImageOwnerAdmission() noexcept;
+        /** @brief Withdraws session admission and revokes package preflight on instance loss. */
+        void RevokeNativeOwnerAdmission(XR::OpenXRInternal::NativeOwnerLoss loss) noexcept;
         /** @brief Retires the selected session only for a confirmed input profile transition.
          * @param error Exact failure from native sampling or explicit profile observation.
          * @return Whether the existing Play retirement path accepted the profile change.

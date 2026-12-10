@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -5650,6 +5651,185 @@ namespace Horo::Tests::OpenXRApplication {
         if (loss) {
             CHECK(fixture.script.events.exits == 0);
             CHECK(fixture.script.events.ends == 0);
+        }
+        CHECK(fixture.script.native.liveSessions == 0);
+    }
+
+    namespace {
+        /** @brief Drives the installed color owner to the native image call under test. */
+        Result<void> FailColorImage(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
+            auto &swapchain = fixture.script.swapchain;
+            if (operation != "release") {
+                swapchain.fail = operation;
+                swapchain.failure = failure;
+                const auto prepared = fixture.play->PrepareRenderFrame(1);
+                swapchain.fail = {};
+                return prepared.HasError() ? Result<void>::Failure(prepared.ErrorValue()) : Result<void>::Success();
+            }
+            REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(1)));
+            auto frame = RequireValue(fixture.frontend->BeginFrame({1, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+            RequireValue(fixture.play->ProgressRenderTail());
+            fixture.vulkan->native.commandState.state.Complete();
+            swapchain.fail = operation;
+            swapchain.failure = failure;
+            auto retired = fixture.play->ProgressRenderTail();
+            swapchain.fail = {};
+            return retired;
+        }
+    }  // namespace
+
+    namespace {
+        /** @brief Stages signed paired allocations through the actual coordinated reprojection route. */
+        void PrepareCoordinatedLossFixture(ApplicationFixture &fixture) {
+            using namespace Render;
+
+            struct ScriptedColdKernel final : IResidentStereoCoverageReducer {};
+
+            static constexpr std::array<std::int64_t, 3> formats{VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                                                 VK_FORMAT_D32_SFLOAT};
+            fixture.script.census.formats = formats.size();
+            fixture.script.census.formatPublication = formats;
+            const auto motion = ApplicationVulkanFixture::CookMotion();
+            fixture.viewport->StageXrMotionProgram(
+                RequireValue(Editor::LoadEditorVulkanMultiviewMotionCook(motion.compiled.payload,
+                                                                         RequireValue(EncodeReflectedShaderArtifact(motion.reflected)))));
+            const auto coverage = ApplicationVulkanFixture::CookCoverage();
+            fixture.viewport->StageXrCoverageProgram(RequireValue(
+                Editor::LoadEditorVulkanMultiviewCoverageCook(coverage.compiled.payload,
+                                                              RequireValue(EncodeReflectedShaderArtifact(coverage.reflected)))));
+            fixture.viewport->StageXrCoverageReductionProgram({{1}});
+            fixture.vulkan->port.prepareColdReduction = [](const auto &) -> Result<std::shared_ptr<IResidentStereoCoverageReducer>> {
+                return Result<std::shared_ptr<IResidentStereoCoverageReducer>>::Success(std::make_shared<ScriptedColdKernel>());
+            };
+            fixture.script.clock.sample = 1;
+        }
+
+        /** @brief Publishes accepted recording without forcing the fake queue to finish. */
+        void SubmitAuxiliaryLossFrame(ApplicationFixture &fixture, const std::uint64_t number) {
+            auto frame = RequireValue(fixture.frontend->BeginFrame({number, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+        }
+
+        /** @brief Drives coordinated acquire/wait or omitted release on the first auxiliary owner. */
+        Result<void> FailCoordinatedImage(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
+            auto &swapchain = fixture.script.swapchain;
+            if (operation == "release") {
+                swapchain.timeoutSwapchain = OpenXR::NativeHandle<XrSwapchain>(2);
+                REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(2)));
+                SubmitAuxiliaryLossFrame(fixture, 2);
+            }
+            swapchain.failureSwapchain = OpenXR::NativeHandle<XrSwapchain>(1);
+            swapchain.fail = operation;
+            swapchain.failure = failure;
+            auto call = [&]() -> Result<void> {
+                if (operation == "release")
+                    return fixture.play->ProgressRenderTail();
+                const auto prepared = fixture.play->PrepareRenderFrame(2);
+                return prepared.HasError() ? Result<void>::Failure(prepared.ErrorValue()) : Result<void>::Success();
+            }();
+            swapchain.fail = {};
+            swapchain.timeoutSwapchain = XR_NULL_HANDLE;
+            return call;
+        }
+    }  // namespace
+
+    TEST_CASE("Definitive first auxiliary image loss stops coordinated Play and its sibling native image calls",
+              "[xr][application][play][reprojection][recovery]") {
+        const auto operation = GENERATE(std::string_view{"acquire"}, std::string_view{"wait"}, std::string_view{"release"});
+        using enum XR::XRProjectFeaturePolicy;
+        ApplicationFixture fixture{true, 5, Unrequested, Unrequested, Unrequested, true};
+        PrepareCoordinatedLossFixture(fixture);
+        auto scene = PublishPlay(fixture);
+        REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(1)));
+        SubmitAuxiliaryLossFrame(fixture, 1);
+        fixture.vulkan->native.commandState.state.Complete();
+        RequireValue(fixture.play->ProgressRenderTail());
+        REQUIRE(fixture.script.frames.ends == 1);
+        fixture.script.frames.prediction += 1'000'000;
+
+        const auto failure = XR_ERROR_INSTANCE_LOST;
+        const auto failed = FailCoordinatedImage(fixture, operation, failure);
+        CAPTURE(operation);
+        CHECK(failed.HasError());
+        if (failed.HasError())
+            CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        auto &swapchain = fixture.script.swapchain;
+        using ImageCall = std::pair<std::string_view, XrSwapchain>;
+        const ImageCall expected{operation, OpenXR::NativeHandle<XrSwapchain>(1)};
+        const auto faultCall = std::ranges::find(swapchain.imageCalls, expected);
+        REQUIRE(faultCall != swapchain.imageCalls.end());
+        CHECK(std::next(faultCall) == swapchain.imageCalls.end());
+        CHECK_FALSE(fixture.play->ReadSetup().rendererReady);
+        const auto inspection = fixture.play->ReadInspection().status;
+        CHECK(inspection == Editor::EditorXrInspectionStatus::Stale);
+        CHECK(fixture.script.frames.ends == 1);
+        CHECK(swapchain.destroys == 0);
+
+        if (inspection != Editor::EditorXrInspectionStatus::Stale) {
+            fixture.script.events.Push(XR_SESSION_STATE_LOSS_PENDING);
+            RequireValue(fixture.play->PollEvents());
+        }
+        if (operation == "release" && failed.HasError() && inspection == Editor::EditorXrInspectionStatus::Stale) {
+            CHECK_FALSE(RequireValue(fixture.play->Close()));
+            CHECK(swapchain.destroys < 3);
+            CHECK(fixture.script.native.liveSessions == 1);
+        }
+        fixture.vulkan->native.commandState.state.Complete();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(swapchain.destroys == 3);
+        CHECK(fixture.script.frames.ends == 1);
+    }
+
+    TEST_CASE("Native color image loss withdraws installed Play before the next event", "[xr][application][play][frame][recovery]") {
+        const auto operation = GENERATE(std::string_view{"acquire"}, std::string_view{"wait"}, std::string_view{"release"});
+        const auto failure = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE);
+        const bool loss = failure != XR_ERROR_RUNTIME_FAILURE;
+        CAPTURE(operation, failure);
+        using enum XR::XRProjectFeaturePolicy;
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, PointerBindingDocument()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        auto sampler = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = sampler.get();
+        RequireValue(fixture.scheduler->AddParticipant(std::move(sampler)));
+        RequireValue(fixture.scheduler->Startup());
+        fixture.script.clock.sample = 1;
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        REQUIRE(fixture.play->ReadWorldUiPointer(player));
+
+        const auto failed = FailColorImage(fixture, operation, failure);
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        using Editor::EditorXrInspectionStatus;
+        const auto inspection = fixture.play->ReadInspection();
+        CHECK(inspection.status == (loss ? EditorXrInspectionStatus::Stale : EditorXrInspectionStatus::Current));
+        CHECK(fixture.play->ReadWorldUiPointer(player).has_value() == !loss);
+        CHECK(fixture.play->ReadSetup().rendererReady == (failure != XR_ERROR_INSTANCE_LOST));
+        CHECK(fixture.script.frames.ends == 0);
+        const auto imageCalls = fixture.script.swapchain.imageCalls.size();
+        if (loss && inspection.status != EditorXrInspectionStatus::Stale) {
+            fixture.script.events.Push(XR_SESSION_STATE_LOSS_PENDING);
+            RequireValue(fixture.play->PollEvents());
+        }
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        if (loss) {
+            CHECK_FALSE(inspection.focused);
+            CHECK(inspection.trackingRevision == 0);
+            CHECK(fixture.script.swapchain.imageCalls.size() == imageCalls);
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+            CHECK(fixture.script.frames.ends == 0);
         }
         CHECK(fixture.script.native.liveSessions == 0);
     }

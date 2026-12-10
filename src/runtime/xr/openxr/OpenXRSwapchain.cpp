@@ -105,7 +105,8 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRSwapchain::RecordImageFailure */
     Error OpenXRSwapchain::RecordImageFailure(const NativeSwapchainMetricOutcome outcome, const char *operation, const XrResult result) {
         RecordOutcome(outcome);
-        lost_ = result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST;
+        ownerLoss_ = ClassifyOwnerLoss(result);
+        lost_ = ownerLoss_ != NativeOwnerLoss::None;
         imageProtocolFault_ = XR_SUCCEEDED(result);
         if (lost_ || imageProtocolFault_)
             releasedImage_ = {};
@@ -301,6 +302,7 @@ namespace Horo::XR::OpenXRInternal {
             return dispatch;
         closing_ = false;
         lost_ = false;
+        ownerLoss_ = NativeOwnerLoss::None;
         malformedAcquisition_ = false;
         try {
             auto prepared = PrepareReprojection(session, owner.Value(), allocation);
@@ -432,6 +434,7 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(resolved.ErrorValue());
         closing_ = false;
         lost_ = false;
+        ownerLoss_ = NativeOwnerLoss::None;
         malformedAcquisition_ = false;
         try {
             const auto prepared = PrepareColorProjection(session, owner.Value(), texture);
@@ -498,6 +501,7 @@ namespace Horo::XR::OpenXRInternal {
             return Staged::Success(false);
         closing_ = false;
         lost_ = false;
+        ownerLoss_ = NativeOwnerLoss::None;
         if (auto allocated = CreateAllocation(native.session, texture, NativeSwapchainRole::Color, format); allocated.HasError())
             return Staged::Failure(allocated.ErrorValue());
         if (const auto current = validateOwner(); current.HasError())
@@ -843,6 +847,11 @@ namespace Horo::XR::OpenXRInternal {
         if (!image.IsValid() || image != releasedImage_ || phase_ != NativeSwapchainPhase::Available)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         return Outcome::Success({native_, request_});
+    }
+
+    /** @copydoc OpenXRSwapchain::RetainedOwnerLoss */
+    NativeOwnerLoss OpenXRSwapchain::RetainedOwnerLoss() const noexcept {
+        return thread_ == std::this_thread::get_id() ? ownerLoss_ : NativeOwnerLoss::None;
     }
 
     /** @copydoc OpenXRSwapchain::Phase */

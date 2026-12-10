@@ -421,14 +421,24 @@ namespace Horo::Application::Internal {
     }
 
     /** @copydoc OpenXRPlayHost::WriterPair::PollOmitted */
-    void OpenXRPlayHost::WriterPair::PollOmitted(Render::RenderFrontend &frontend) {
+    Result<void> OpenXRPlayHost::WriterPair::PollOmitted(Render::RenderFrontend &frontend) {
         if (!coordinated || nativePair)
-            return;
+            return Result<void>::Success();
         for (auto *target : {&motion, &depth})
             if (FrameState::ReleaseEyeViews(frontend, target->views).HasError())
-                return;
-        // An unreferenced image remains the coordinator's debt. It cannot be reused until it retires, and Close retries it.
-        static_cast<void>(coordinated->PollRetirement());
+                return Result<void>::Success();
+        // An unreferenced image remains the coordinator's debt. Definitive loss closes ordinary projection too.
+        const auto retired = coordinated->PollRetirement();
+        if (retired.HasError() && RetainedOwnerLoss() != NativeOwnerLoss::None)
+            return Result<void>::Failure(retired.ErrorValue());
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRPlayHost::WriterPair::RetainedOwnerLoss */
+    NativeOwnerLoss OpenXRPlayHost::WriterPair::RetainedOwnerLoss() const noexcept {
+        const auto motionLoss = motion.owner.RetainedOwnerLoss();
+        const auto depthLoss = depth.owner.RetainedOwnerLoss();
+        return motionLoss == NativeOwnerLoss::Instance || depthLoss == NativeOwnerLoss::None ? motionLoss : depthLoss;
     }
 
     /** @copydoc OpenXRPlayHost::WriterPair::Retire */
@@ -447,7 +457,8 @@ namespace Horo::Application::Internal {
                 return Result<bool>::Failure(omitted.ErrorValue());
             nativePair.reset();
             frame = {};
-            PollOmitted(frontend);
+            if (const auto retired = PollOmitted(frontend); retired.HasError())
+                return Result<bool>::Failure(retired.ErrorValue());
             return Result<bool>::Success(true);
         }
         for (auto *target : {&motion, &depth}) {
@@ -735,11 +746,11 @@ namespace Horo::Application::Internal {
         }
         const auto acquired = render_->PrepareProjectionInputs();
         if (acquired.HasError())
-            return render_->Fail(acquired.ErrorValue());
+            return RevokeImageOwnerAdmission() ? Output::Failure(acquired.ErrorValue()) : render_->Fail(acquired.ErrorValue());
         if (!acquired.Value())
             return Output::Success(false);
         if (auto bound = BindRenderFrame(frameNumber, admittedCanvas.Value(), comfortOpacity); bound.HasError())
-            return render_->Fail(bound.ErrorValue());
+            return RevokeImageOwnerAdmission() ? Output::Failure(bound.ErrorValue()) : render_->Fail(bound.ErrorValue());
         composition_.metrics.RecordCpuDeadline(NativeFrameDeadline::WithinBudget);
         return Output::Success(true);
     }
@@ -766,17 +777,20 @@ namespace Horo::Application::Internal {
     }
 
     /** @copydoc OpenXRPlayHost::AcquireAuxiliaryProjection */
-    std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages> OpenXRPlayHost::AcquireAuxiliaryProjection(
+    Result<std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages>> OpenXRPlayHost::AcquireAuxiliaryProjection(
         const XRFrameId &frame, const XRViewRenderPlan &plan) {
+        using Outcome = Result<std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages>>;
         if (!render_->writer || !scene_->projection->writer || !Editor::EditorVulkanXrViewportAccess::PreviousDepth(composition_.viewport))
-            return std::nullopt;
+            return Outcome::Success(std::nullopt);
         auto &writer = *render_->writer;
         if (writer.coordinated && (render_->passthrough || !frames_.ObserveReprojectionHistory(frame, plan)))
-            return std::nullopt;
+            return Outcome::Success(std::nullopt);
         auto pair = writer.coordinated ? writer.AcquireCoordinated(composition_.frontend, frame, render_->acquisition->image)
                                        : writer.Acquire(composition_.frontend, frame, *scene_->projection->writer);
         // Incomplete optional images retain their own cleanup. The baseline binding stays usable.
-        return pair.HasValue() ? std::move(pair).Value() : std::nullopt;
+        if (pair.HasError() && writer.RetainedOwnerLoss() == NativeOwnerLoss::None)
+            return Outcome::Success(std::nullopt);
+        return pair;
     }
 
     namespace {
@@ -1028,10 +1042,14 @@ namespace Horo::Application::Internal {
                 return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
             render_->pendingCanvasOcclusionOwner = {scene_, reference.Value().Target()};
         }
-        if (const auto pair = ordinaryOnly ? std::nullopt : AcquireAuxiliaryProjection(frame.frame, plan.Value());
-            pair && bind(&*pair).HasError())
-            if (auto baseline = bind(nullptr); baseline.HasError())
-                return baseline;
+        if (!ordinaryOnly) {
+            const auto pair = AcquireAuxiliaryProjection(frame.frame, plan.Value());
+            if (pair.HasError())
+                return Result<void>::Failure(pair.ErrorValue());
+            if (pair.Value() && bind(&*pair.Value()).HasError())
+                if (auto baseline = bind(nullptr); baseline.HasError())
+                    return baseline;
+        }
         if (prepareMotion)
             render_->motionFrame = motion.frame;
         render_->plan.emplace(std::move(plan).Value());
@@ -1173,10 +1191,23 @@ namespace Horo::Application::Internal {
 
     /** @copydoc OpenXRPlayHost::RevokeFrameOwnerAdmission */
     void OpenXRPlayHost::RevokeFrameOwnerAdmission() noexcept {
-        const auto loss = render_->compositor.RetainedOwnerLoss();
-        if (loss == NativeFrameOwnerLoss::None)
+        RevokeNativeOwnerAdmission(render_->compositor.RetainedOwnerLoss());
+    }
+
+    /** @copydoc OpenXRPlayHost::RevokeImageOwnerAdmission */
+    bool OpenXRPlayHost::RevokeImageOwnerAdmission() noexcept {
+        auto loss = render_->color.RetainedOwnerLoss();
+        if (loss == NativeOwnerLoss::None && render_->writer)
+            loss = render_->writer->RetainedOwnerLoss();
+        RevokeNativeOwnerAdmission(loss);
+        return loss != NativeOwnerLoss::None;
+    }
+
+    /** @copydoc OpenXRPlayHost::RevokeNativeOwnerAdmission */
+    void OpenXRPlayHost::RevokeNativeOwnerAdmission(const NativeOwnerLoss loss) noexcept {
+        if (loss == NativeOwnerLoss::None)
             return;
-        if (loss == NativeFrameOwnerLoss::Instance) {
+        if (loss == NativeOwnerLoss::Instance && !instanceLost_) {
             instanceLost_ = true;
             composition_.session.RevokePackagedPreflight();
         }
@@ -1197,8 +1228,12 @@ namespace Horo::Application::Internal {
             return retired;
         if (auto retired = composition_.session.ProgressPlaneRetirement(); retired.HasError())
             return retired;
-        if (render_ && render_->writer && !eventsPending_ && sessions_->Snapshot().state != XRSessionState::Lost)
-            render_->writer->PollOmitted(composition_.frontend);
+        if (render_ && render_->writer && !eventsPending_ && sessions_->Snapshot().state != XRSessionState::Lost) {
+            if (const auto retired = render_->writer->PollOmitted(composition_.frontend); retired.HasError()) {
+                static_cast<void>(RevokeImageOwnerAdmission());
+                return retired;
+            }
+        }
         if (eventsPending_ || !render_)
             return Result<void>::Success();
         if (sessions_->Snapshot().state == XRSessionState::Lost)
@@ -1237,8 +1272,10 @@ namespace Horo::Application::Internal {
             render_->ObserveCoverage(state.frame);
         }
         const auto retired = render_->RetireImageReferences();
-        if (retired.HasError())
+        if (retired.HasError()) {
+            static_cast<void>(RevokeImageOwnerAdmission());
             return Result<void>::Failure(retired.ErrorValue());
+        }
         if (!retired.Value())
             return Result<void>::Success();
         if (render_->acquisitionRecorded && render_->acquisition && state.phase != XRFramePhase::ImagesReleased &&

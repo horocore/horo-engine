@@ -8,6 +8,7 @@
 #include "Horo/XR/XRReprojection.h"
 #include "OpenXRFrameTelemetry.h"
 #include "OpenXRNativeSession.h"
+#include "OpenXROwnerLoss.h"
 
 #include <array>
 #include <bit>
@@ -267,6 +268,7 @@ namespace Horo::XR::OpenXRInternal {
                 lastTarget_ = request.target;
                 closing_ = false;
                 lost_ = false;
+                ownerLoss_ = NativeOwnerLoss::None;
                 malformedAcquisition_ = false;
                 try {
                     auto prepared = Prepare(session.Value());
@@ -367,6 +369,9 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<NativeReleasedSwapchainImage> BorrowReleased(const XRSwapchainImageId &image) const;
         /** @brief Returns lifecycle evidence without native calls. @return Current retained ownership phase. */
         [[nodiscard]] NativeSwapchainPhase Phase() const noexcept;
+
+        /** @brief Returns the definitive native loss retained by this exact allocation on its control thread. */
+        [[nodiscard]] NativeOwnerLoss RetainedOwnerLoss() const noexcept;
 
     private:
         friend class OpenXRFrameCompositor;
@@ -489,6 +494,7 @@ namespace Horo::XR::OpenXRInternal {
         bool closing_{};
         bool malformedAcquisition_{};
         bool lost_{};
+        NativeOwnerLoss ownerLoss_{NativeOwnerLoss::None};
         bool imageProtocolFault_{}; /**< A native image call returned an undocumented non-error result. */
         bool retireRequested_{};
     };

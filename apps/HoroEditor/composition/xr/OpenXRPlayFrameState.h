@@ -56,7 +56,9 @@ namespace Horo::Application::Internal {
         Result<std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages>> AcquireCoordinated(
             Render::RenderFrontend &frontend, const XR::XRFrameId &candidate, const XR::XRSwapchainImageId &projection);
         /** @brief Progresses omitted native debts without delaying an ordinary projection. */
-        void PollOmitted(Render::RenderFrontend &frontend);
+        Result<void> PollOmitted(Render::RenderFrontend &frontend);
+        /** @brief Returns the definitive loss from either of the exact paired allocations. */
+        [[nodiscard]] XR::OpenXRInternal::NativeOwnerLoss RetainedOwnerLoss() const noexcept;
         /** @brief Retires all touched auxiliary images before the ordinary projection may finish. */
         Result<bool> Retire(Render::RenderFrontend &frontend);
         /** @brief Closes every native child; only a supplied lost session allows destructive lost retirement. */

@@ -7,6 +7,8 @@
 #include <bit>
 #include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #if defined(XR_USE_GRAPHICS_API_VULKAN)
 #include <vulkan/vulkan.h>
@@ -21,6 +23,8 @@ namespace Horo::Tests::OpenXR {
         static inline SwapchainScript *active{};
         std::vector<std::string_view> calls;
         std::string_view fail;
+        XrSwapchain failureSwapchain{XR_NULL_HANDLE};
+        std::vector<std::pair<std::string_view, XrSwapchain>> imageCalls;
         std::optional<std::int64_t> rejectCreateFormat;
         XrResult failure{XR_ERROR_RUNTIME_FAILURE};
         std::uint32_t formatCount{1};
@@ -49,9 +53,12 @@ namespace Horo::Tests::OpenXR {
             active = nullptr;
         }
 
-        static XrResult Record(std::string_view operation) {
+        static XrResult Record(std::string_view operation, XrSwapchain imageOwner = XR_NULL_HANDLE) {
             active->calls.push_back(operation);
-            const auto result = active->fail == operation ? active->failure : XR_SUCCESS;
+            if (imageOwner != XR_NULL_HANDLE)
+                active->imageCalls.emplace_back(operation, imageOwner);
+            const bool matches = active->failureSwapchain == XR_NULL_HANDLE || active->failureSwapchain == imageOwner;
+            const auto result = active->fail == operation && matches ? active->failure : XR_SUCCESS;
             if (active->afterCall)
                 active->afterCall(operation);
             return result;
@@ -101,20 +108,20 @@ namespace Horo::Tests::OpenXR {
             return Record(capacity == 0 ? "enumerate" : "read-images");
         }
 
-        static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain, const XrSwapchainImageAcquireInfo *, std::uint32_t *index) {
+        static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain swapchain, const XrSwapchainImageAcquireInfo *, std::uint32_t *index) {
             *index = active->imageIndex;
-            return Record("acquire");
+            return Record("acquire", swapchain);
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSwapchain swapchain, const XrSwapchainImageWaitInfo *info) {
             CHECK(info->timeout >= 0);
             CHECK(info->timeout <= 100'000'000);
-            const auto result = Record("wait");
+            const auto result = Record("wait", swapchain);
             return XR_SUCCEEDED(result) && (active->timeout || active->timeoutSwapchain == swapchain) ? XR_TIMEOUT_EXPIRED : result;
         }
 
-        static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain, const XrSwapchainImageReleaseInfo *) {
-            const auto result = Record("release");
+        static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain swapchain, const XrSwapchainImageReleaseInfo *) {
+            const auto result = Record("release", swapchain);
             if (XR_SUCCEEDED(result)) {
                 ++active->releases;
                 if (active->onRelease)
