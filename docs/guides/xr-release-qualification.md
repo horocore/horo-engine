@@ -211,11 +211,16 @@ observed geometry cannot satisfy a placement query after withdrawal. For light
 estimation, verify the renderer returns to its neutral environment input.
 Record only the result and the capability state for each transition.
 
-The packaged PCVR route requires Windows or Linux with Vulkan and a
-successful Desktop OpenXR preflight receipt. Use Windows or Linux for
-`hostPlatform` and keep the operating system version in `hostVersion`.
-Keep other PCVR combinations in planning rows until the package supports
-their host and renderer. Store the exact product stdout from
+A packaged PCVR release claim requires Vulkan and a successful Desktop OpenXR
+preflight receipt. The matrix accepts Windows and Linux in `hostPlatform` and
+records the operating system version in `hostVersion`. The current Windows
+package stops before native activation until its OS ABI load policy is admitted.
+Record that preflight as blocked and keep the Windows tuple out of release
+support claims while the prerequisite is missing. Keep other PCVR combinations
+in planning rows until the package supports their host and renderer.
+[Windows installed loader policy](xr-loader-preflight-migration.md#windows-installed-loader-input)
+
+Store the exact product stdout from
 `horo-engine --probe-xr-package ... --connection tethered` or
 `--connection wireless-streaming` and set the matrix row's
 `desktopPreflightSha256` to its SHA-256 when the package receipt

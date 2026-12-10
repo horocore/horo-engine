@@ -233,8 +233,11 @@ Display, timing and MR captures satisfy their dedicated checks only. A separate
 redacted observation may support several checks when it records each outcome.
 For PCVR, `--desktop-preflight` validates the exact stdout receipt from
 `horo-engine --probe-xr-package ... --connection tethered` or
-`--connection wireless-streaming`, matching the tuple. Save the version 2
-receipt bytes directly. When the probe receipt and product package receipt
+`--connection wireless-streaming`, matching the tuple. Save the successful
+stdout exactly as emitted. Version 3 includes runtime display measurements.
+The checker also accepts version 2 receipts, which carry setup evidence without
+display measurements. Physical display measurements still require the device
+run. When the probe receipt and product package receipt
 are separate files, keep the product receipt's digest as
 `packageReceiptSha256`. Pass the independently recorded probe digest and
 installed OpenXR component digest for the separate receipt.
