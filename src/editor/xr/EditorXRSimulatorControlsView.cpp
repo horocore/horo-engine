@@ -127,7 +127,7 @@ namespace Horo::Editor {
     bool DrawXRSimulatorHands(XR::XRSimulatorStep &controls, int &selectedJoint, const bool enableHands, const GuiLocalizationScope &scope,
                               const ILocalizationService &localization) {
         if (enableHands)
-            return EnableHands(controls);
+            return controls.jointCount == 0 && EnableHands(controls);
         if (controls.jointCount == 0)
             return false;
         const auto maximumJoint = static_cast<int>(controls.jointCount) - 1;

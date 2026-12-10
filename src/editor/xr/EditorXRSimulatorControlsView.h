@@ -45,10 +45,10 @@ namespace Horo::Editor {
     [[nodiscard]] bool DrawXRSimulatorMovement(XR::XRSimulatorStep &controls, const GuiLocalizationScope &scope,
                                                const ILocalizationService &localization);
 
-    /** @brief Enables the synthetic hands on explicit intent or draws and edits the selected joint.
+    /** @brief Seeds synthetic hands when no joint is authored or draws and edits the selected joint.
      * @param controls Synthetic draft copied from the active model snapshot.
      * @param selectedJoint Borrowed nonnegative UI selection, clamped to the available joints.
-     * @param enableHands True when the panel's Enable Hands button was pressed this draw.
+     * @param enableHands True when the panel's hand authoring button was pressed this draw.
      * @param scope Borrowed localization scope for these controls.
      * @param localization Borrowed localization service for this draw.
      * @return True when the hand control draft should be applied.

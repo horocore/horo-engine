@@ -155,3 +155,38 @@ TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[edit
     CHECK(rightGrip.pose.position == controls.sources[2].pose.position);
     CHECK(command.controls.actionCount == controls.actionCount);
 }
+
+TEST_CASE("XR simulator offers hand seeding again after tracking loss", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    const XR::XRSessionId session{{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = session;
+    auto &controls = port->snapshot.controls;
+    controls.sourceCount = 2;
+    controls.sources[1] = {XR::XRTrackedDeviceRole::LeftHand, XR::XRTrackedPoseKind::Palm, XR::XRTrackedDeviceState::Tracked, {}};
+    controls.jointCount = 1;
+    controls.joints[0] = {XR::XRHandedness::Left, XR::XRHandJoint::IndexTip, {}, 0.012F};
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    fixture.Activate("enable_hands");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    CHECK(port->commands.empty());
+
+    fixture.Activate("tracking_lost");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 1);
+    CHECK(port->commands.back().expectedSession == session);
+    REQUIRE(port->commands.back().controls.jointCount == 0);
+    controls = port->commands.back().controls;
+
+    fixture.Activate("enable_hands");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 2);
+    const auto &seed = port->commands.back();
+    CHECK(seed.kind == XRSimulatorCommandKind::Controls);
+    CHECK(seed.expectedSession == session);
+    CHECK(seed.controls.jointCount == XR::XRHandTrackingHardLimits::MaximumJoints);
+}

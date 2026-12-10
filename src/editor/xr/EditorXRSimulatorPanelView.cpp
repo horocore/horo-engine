@@ -86,8 +86,8 @@ namespace Horo::Editor {
 
     /** @copydoc XRSimulatorPanelView::DrawHands */
     void XRSimulatorPanelView::DrawHands(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
-        const bool enableHands = Button(context, "enable_hands");
         auto controls = snapshot.controls;
+        const bool enableHands = controls.jointCount == 0 && Button(context, "enable_hands");
         if (DrawXRSimulatorHands(controls, selectedJoint_, enableHands, textScope_, context.localization))
             ResultMessage(model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Controls, controls}));
     }

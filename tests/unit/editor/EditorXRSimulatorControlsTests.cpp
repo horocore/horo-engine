@@ -56,3 +56,39 @@ TEST_CASE("XR simulator controls keep passive poses and enable bounded tracked h
     CHECK(draft.jointCount == XR::XRHandTrackingHardLimits::MaximumJoints);
     CHECK(joint == static_cast<int>(draft.jointCount) - 1);
 }
+
+TEST_CASE("XR simulator seeds hands only when no authored joints remain", "[editor][xr][simulator][hands]") {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    using namespace Horo::XR;
+
+    LocalizationService localization{LocaleTag{"en-US"}};
+    constexpr GuiLocalizationScope scope{"workspace.xr.simulator"};
+    XRSimulatorStep draft;
+    draft.viewCount = 1;
+    draft.sourceCount = 2;
+    draft.sources[1] = {XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, XRTrackedDeviceState::Tracked, {.position = {-1, 2, 3}}};
+    draft.jointCount = 1;
+    draft.joints[0] = {XRHandedness::Left, XRHandJoint::IndexTip, {.position = {-1, 3, 3}}, 0.012F};
+    REQUIRE(ValidateXRSimulatorStep(draft).HasValue());
+    int selectedJoint = 0;
+
+    CHECK_FALSE(DrawXRSimulatorHands(draft, selectedJoint, true, scope, localization));
+    REQUIRE(draft.sourceCount == 2);
+    CHECK(draft.sources[1].pose.position == Math::Vec3{-1, 2, 3});
+    REQUIRE(draft.jointCount == 1);
+    CHECK(draft.joints[0].joint == XRHandJoint::IndexTip);
+    CHECK(draft.joints[0].pose.position == Math::Vec3{-1, 3, 3});
+    CHECK(draft.joints[0].radiusMeters == 0.012F);
+
+    auto &leftHand = draft.sources[1];
+    leftHand.state = XRTrackedDeviceState::TrackingLost;
+    leftHand.pose.positionValid = false;
+    leftHand.pose.orientationValid = false;
+    draft.jointCount = 0;
+    REQUIRE(DrawXRSimulatorHands(draft, selectedJoint, true, scope, localization));
+    CHECK(leftHand.state == XRTrackedDeviceState::Tracked);
+    CHECK(draft.jointCount == XRHandTrackingHardLimits::MaximumJoints);
+    CHECK(ValidateXRSimulatorStep(draft).HasValue());
+    CHECK_FALSE(DrawXRSimulatorHands(draft, selectedJoint, true, scope, localization));
+}
