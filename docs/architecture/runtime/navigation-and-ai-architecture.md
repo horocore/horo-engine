@@ -427,10 +427,11 @@ than create a second held-path currentness authority.
 coordinator, agent registry and held-path policy. A host creates one controller for
 an exact registered agent generation and supplies its unique caller incarnation.
 Every accepted request explicitly supersedes the previous operation and returns
-that terminal status. Invalid replacement policy or retirement pressure leaves
-the previous operation unchanged. Operation identities combine the exact agent
-handle and a non-recycled sequence; old cancellations and motion acknowledgements
-cannot target a replacement operation.
+that terminal status. A replacement cancelled before admission, an invalid
+replacement policy, or retirement pressure leaves the previous operation
+unchanged. Operation identities combine the exact agent handle and a non-recycled
+sequence. Cancellations and motion acknowledgements from an older operation
+cannot target its replacement.
 
 The controller admits complete-path queries through `NavigationCoordinator`,
 consumes results only after host `NavIntentCommit`, and never invokes a provider

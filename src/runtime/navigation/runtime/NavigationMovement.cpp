@@ -117,6 +117,8 @@ namespace Horo::Navigation {
         if (const auto admitted = AdmitNavigationQuery(lease.Value().Backend().Capabilities(), request.capabilityRevision, request.query);
             admitted.HasError())
             return Return::Failure(admitted.ErrorValue());
+        if (request.cancellation.IsCancellationRequested())
+            return Return::Failure(MakeError(NavigationErrors::QueryCancelled));
         DrainRetired();
         if (retiredCount_ + (query_ ? 1U : 0U) >= retired_.size())
             return Return::Failure(MakeError(NavigationErrors::AdmissionRejected));
