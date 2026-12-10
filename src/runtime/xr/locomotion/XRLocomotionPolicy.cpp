@@ -1,6 +1,7 @@
 #include "Horo/XR/XRLocomotionPolicy.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRLocomotionCutoff.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,12 +119,6 @@ namespace Horo::XR {
         /** @brief Tests whether two observations describe the same calibrated spatial and action binding. */
         bool SameReference(const XRInteractionCutoff &left, const XRInteractionCutoff &right) noexcept {
             return left.session == right.session && left.origin == right.origin && left.bindingRevision == right.bindingRevision;
-        }
-
-        /** @brief Allows repeated fixed ticks at one immutable cutoff or forward tracking publication. */
-        bool CurrentOrNewer(const XRInteractionCutoff &current, const XRInteractionCutoff &previous) noexcept {
-            return current == previous || (current.tracking > previous.tracking && current.sampledAt >= previous.sampledAt &&
-                                           current.origin >= previous.origin);
         }
 
         /** @brief Preserves the authored speed bound after rounding a float direction. */
@@ -330,7 +325,8 @@ namespace Horo::XR {
             sample.scope.assignmentRevision != assignmentRevision_)
             return RejectPolicy<void>(XRErrors::IdentityStale);
         const auto &cutoff = sample.scope.tracking;
-        if (cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking) || !CurrentOrNewer(cutoff, lastCutoff_))
+        if (cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking) ||
+            !LocomotionInternal::CurrentOrNewer(cutoff, lastCutoff_))
             return RejectPolicy<void>(XRErrors::TrackingSnapshotStale);
         return Result<void>::Success();
     }

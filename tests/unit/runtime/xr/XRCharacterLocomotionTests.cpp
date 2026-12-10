@@ -104,12 +104,13 @@ namespace {
         }
 
         XRTrackingSnapshot Tracking(XRTrackingFocusState focus = XRTrackingFocusState::Focused,
-                                    XRTrackingState state = XRTrackingState::Active) const {
+                                    XRTrackingState state = XRTrackingState::Active, std::uint32_t trackingRevision = 3,
+                                    std::int64_t sampledAt = 123) const {
             using Tests::IdentityValue;
             XRTrackingSnapshotDescriptor descriptor{.session = session,
-                                                    .revision = IdentityValue<XRTrackingSnapshotRevision>(3),
-                                                    .sequence = 1,
-                                                    .sampledAt = IdentityValue<XRRuntimeTime>(123),
+                                                    .revision = IdentityValue<XRTrackingSnapshotRevision>(trackingRevision),
+                                                    .sequence = trackingRevision,
+                                                    .sampledAt = IdentityValue<XRRuntimeTime>(sampledAt),
                                                     .worldOriginRevision = origin,
                                                     .focus = focus,
                                                     .visibility = XRTrackingVisibilityState::Visible,
@@ -285,6 +286,38 @@ namespace {
         CommandTrace trace;
         REQUIRE(host.World().AdvanceFixedTick(FixedTick(1, trace.Observer())).HasValue());
         REQUIRE(trace.movementCount == 0);
+    }
+
+    TEST_CASE("XR Character rejects focused replay after observing a newer focus loss", "[xr][character][locomotion]") {
+        Fixture host;
+        const auto tracking = [&host](XRTrackingFocusState focus, std::uint32_t revision, std::int64_t time) {
+            return std::make_unique<XRTrackingSnapshot>(host.Tracking(focus, XRTrackingState::Active, revision, time));
+        };
+        const auto old = tracking(XRTrackingFocusState::Focused, 3, 123);
+        const auto lost = tracking(XRTrackingFocusState::Unfocused, 4, 124);
+        const auto recovered = tracking(XRTrackingFocusState::Focused, 5, 125);
+        auto adapter = host.Adapter();
+        const XRLocomotionMotion motion{.velocityMetersPerSecond = Math::Vec3{0, 0, -2}};
+        host.Tick([&](const Runtime::FixedStepContext &step) {
+            REQUIRE(adapter.Submit(host.Intent(*old, step, motion), *old, Fixture::revision, step).Value() ==
+                    XRLocomotionAdmission::Queued);
+        });
+        host.Tick([&](const Runtime::FixedStepContext &step) {
+            RequireError(adapter.Submit(host.Intent(*lost, step, motion), *lost, Fixture::revision, step), XRErrors::OperationUnavailable);
+            RequireError(adapter.Submit(host.Intent(*old, step, motion), *old, Fixture::revision, step), XRErrors::TrackingSnapshotStale);
+            const auto retry = host.Intent(*recovered, step, motion);
+            REQUIRE(adapter.Submit(retry, *recovered, Fixture::revision, step).Value() == XRLocomotionAdmission::Queued);
+            RequireError(adapter.Submit(retry, *recovered, Fixture::revision, step), XRErrors::IdentityStale);
+        });
+        host.Tick([&](const Runtime::FixedStepContext &step) {
+            REQUIRE(adapter.Submit(host.Intent(*recovered, step, motion), *recovered, Fixture::revision, step).Value() ==
+                    XRLocomotionAdmission::Queued);
+        });
+        for (std::uint64_t tick = 1; tick <= 3; ++tick) {
+            CommandTrace trace;
+            REQUIRE(host.World().AdvanceFixedTick(FixedTick(tick, trace.Observer())).HasValue());
+            CHECK(trace.movementCount == 1);
+        }
     }
 
     TEST_CASE("XR placement and recenter defer to their owners and support capacity retry and shutdown", "[xr][character][locomotion]") {

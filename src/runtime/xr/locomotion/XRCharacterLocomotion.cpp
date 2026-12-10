@@ -1,6 +1,7 @@
 #include "Horo/XR/XRCharacterLocomotion.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRLocomotionCutoff.h"
 
 #include <cmath>
 #include <new>
@@ -93,12 +94,14 @@ namespace Horo::XR {
             capability.Revoke();
         }
 
-        /** @brief Checks current assignment, focus and tracking provenance without reading an input device. */
-        Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) const {
+        /** @brief Observes ordered tracking independently from command admission and validates the exact owner. */
+        Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
             if (assignment != binding.assignmentRevision || scope.assignmentRevision != assignment || scope.player != binding.player)
                 return Reject<void>(XRErrors::IdentityStale);
-            if (scope.tracking.session != binding.session || scope.tracking != DescribeXRInteractionCutoff(tracking))
+            if (scope.tracking.session != binding.session || scope.tracking != DescribeXRInteractionCutoff(tracking) ||
+                !LocomotionInternal::CurrentOrNewer(scope.tracking, latestCutoff))
                 return Reject<void>(XRErrors::TrackingSnapshotStale);
+            latestCutoff = scope.tracking;
             if (tracking.Focus() != XRTrackingFocusState::Focused || tracking.Visibility() != XRTrackingVisibilityState::Visible ||
                 tracking.State() != XRTrackingState::Active)
                 return Reject<void>(XRErrors::OperationUnavailable);
@@ -173,6 +176,7 @@ namespace Horo::XR {
         const XRCharacterLocomotionBinding binding;
         Character::CharacterCapability capability;
         CancellationSource lifetime;
+        XRInteractionCutoff latestCutoff;
         std::uint64_t lastTick{};
         std::uint64_t lastSequence{};
         bool busy{};
