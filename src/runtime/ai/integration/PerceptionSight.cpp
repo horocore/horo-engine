@@ -199,11 +199,24 @@ namespace Horo::AI {
              .affiliation = frame.affiliation});
         if (candidates.HasError())
             return Result<PerceptionSightResult>::Failure(candidates.ErrorValue());
+        const auto identity = physics.Identity();
+        // An inert Physics capability permits geometric and budget diagnostics, but cannot confirm sight.
+        const auto coincident = [&](const PerceptionSpatialCandidate &candidate) {
+            const auto ray = MakeRay(candidate, frame, policy, listenerPosition.Value());
+            return ray && ray->maximumDistanceMeters == 0;
+        };
+        if (identity.world.IsValid() ||
+            std::ranges::any_of(std::span{candidates.Value().candidates}.first(candidates.Value().count), coincident)) {
+            auto valid = physics.ValidateQueryPublication(frame.physicsSceneGeneration, frame.physicsCompletedTick,
+                                                          frame.physicsPublicationRevision);
+            if (valid.HasError())
+                return Result<PerceptionSightResult>::Failure(std::move(valid).ErrorValue());
+        }
         const auto policyAuthorization = spatial.ReadPolicyAuthorization();
         const bool retainHistory = policyAuthorization && policyAuthorization == policyAuthorization_ && policyAuthorization->IsCurrent();
         const auto previous = retainHistory ? history_ : decltype(history_){};
         policyAuthorization_ = policyAuthorization;
-        InitializeWindow(candidates.Value(), spatial.Revision(), physics.Identity(), frame, policy, budget.simulationTick);
+        InitializeWindow(candidates.Value(), spatial.Revision(), identity, frame, policy, budget.simulationTick);
         result_.listener = frame.listener;
         result_.spatialAuthorization = spatial.ReadAuthorization();
         for (std::size_t index = 0; index < result_.count; ++index) {

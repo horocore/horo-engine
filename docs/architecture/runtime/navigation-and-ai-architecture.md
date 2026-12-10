@@ -1642,6 +1642,8 @@ storage once per admitted sensing window; idle, history and successful polling
 paths allocate no sight storage. Typed failure construction may allocate diagnostics.
 
 Physics processes batches on its owner lane before the next tick/publication.
+Sight validates the live Physics publication before confirming coincident
+source visibility, even when the confirmation needs no ray.
 `Poll` validates current Scene/listener/source incarnations, candidate revision,
 Physics world/capability identity, scene generation, completed tick and publication
 before committing visibility. Every completion entry validates hit counts, filter

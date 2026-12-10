@@ -276,6 +276,64 @@ namespace Horo::AI {
             CHECK_FALSE(stale.Value().observations[0].source.IsValid());
         }
 
+        TEST_CASE("Sight validates exact Physics authority before confirming a coincident source", "[unit][ai][sight][canonical][fault]") {
+            SightScene scene;
+            scene.Publish({});
+            SightWorld physics;
+            PerceptionSight sight;
+            const auto view = scene.scene->View();
+            const auto current = physics.CurrentFrame(scene.listener);
+            auto attempted = current;
+            auto capability = physics.capability;
+            const ErrorCodeDescriptor *expected{};
+            SECTION("current completed publication") {}
+            SECTION("wrong completed tick with the same publication revision") {
+                ++attempted.physicsCompletedTick;
+                expected = &Physics::PhysicsErrors::QuerySnapshotStale;
+            }
+            SECTION("wrong publication revision with the same completed tick") {
+                ++attempted.physicsPublicationRevision;
+                expected = &Physics::PhysicsErrors::QuerySnapshotStale;
+            }
+            SECTION("no Physics capability") {
+                capability = {};
+                expected = &Physics::PhysicsErrors::CapabilityStale;
+            }
+            SECTION("retired capability with the same Physics world and publication") {
+                REQUIRE(physics.world->RevokeQueryEventCapability(capability).HasValue());
+                physics.capability = RequireFixtureValue(physics.world->IssueQueryEventCapability(), "replace retired sight access");
+                REQUIRE(physics.capability.Identity().world == capability.Identity().world);
+                REQUIRE(physics.capability.Identity().capabilityGeneration != capability.Identity().capabilityGeneration);
+                expected = &Physics::PhysicsErrors::CapabilityRevoked;
+            }
+            PerceptionSightBudget budget{.simulationTick = physics.tick, .remainingRaycasts = 1};
+            if (expected) {
+                const auto proof = capability.ValidateQueryPublication(attempted.physicsSceneGeneration, attempted.physicsCompletedTick,
+                                                                       attempted.physicsPublicationRevision);
+                REQUIRE(proof.HasError());
+                REQUIRE(proof.ErrorValue().code.Value() == expected->code.Value());
+                const auto rejected = sight.Begin(view, *scene.spatial, capability, attempted, {}, budget);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == expected->code.Value());
+                CHECK(rejected.ErrorValue().domain.Value() == expected->domain.Value());
+                CHECK(budget.remainingRaycasts == 1);
+            }
+            const auto visible = sight.Begin(view, *scene.spatial, physics.capability, current, {}, budget);
+            REQUIRE(visible.HasValue());
+            REQUIRE_FALSE(visible.Value().pending);
+            REQUIRE(visible.Value().count == 1);
+            CHECK(visible.Value().observations[0].source == scene.target);
+            CHECK(visible.Value().observations[0].evidence == PerceptionSightEvidence::Clear);
+            CHECK(visible.Value().observations[0].visible);
+            CHECK(budget.remainingRaycasts == 1);
+            const AgentHandle agent{AiRuntimeIncarnation::Create(9).Value(), {1, 1}};
+            auto memory = RequireFixtureValue(AIPerceptionMemory::Create(77, agent), "create coincident sight memory");
+            REQUIRE(
+                StagePerceptionSightAtSensePoll(view, *scene.spatial, visible.Value(), PerceptionListenerTypeId::Create(1).Value(), memory)
+                    .HasValue());
+            CHECK(memory.StoredCount() == 1);
+        }
+
         TEST_CASE("Sight hidden sources consume no rays and policy replacement removes pending payloads",
                   "[unit][ai][sight][canonical][filter]") {
             SightScene scene;
