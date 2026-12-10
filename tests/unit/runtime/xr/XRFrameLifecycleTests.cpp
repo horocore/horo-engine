@@ -3,6 +3,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <thread>
 
@@ -80,10 +81,10 @@ namespace Horo::XR {
         }
 
         XRFrameId Wait(XRFrameLifecycle &frames, const XRSessionId &session, const bool shouldRender = true,
-                       const std::int64_t time = 10'000) {
+                       const std::int64_t time = 10'000, const Duration period = {}) {
             const auto reserved = frames.ReserveWait(session);
             REQUIRE(reserved.status == XRFrameStatus::Ok);
-            const auto waited = frames.RecordWait(Prediction(time), shouldRender);
+            const auto waited = frames.RecordWaitWithNativePeriod(Prediction(time), shouldRender, period);
             REQUIRE(waited.status == XRFrameStatus::Ok);
             REQUIRE(waited.frame.IsValid());
             REQUIRE(waited.frame == reserved.frame);
@@ -147,6 +148,64 @@ namespace Horo::XR {
 
         constexpr std::array SynthesisRequest{
             XRFeatureRequest{XRCapability::SpaceWarp, XRFeatureRequirementKind::Optional, XRFeatureFallback::BaselineProjection}};
+
+        /** @brief Pins the exact tracked base-to-World relation for this frame's native prediction. */
+        void RecordProjectionReference(XRFrameLifecycle &frames, const XRFrameId &frame, const XRViewRenderPlan &plan) {
+            auto reference = plan.Views().front().pose;
+            reference.source = reference.target;
+            reference.target = {{frame.session, {.index = 4, .generation = 1}}, XRSpaceKind::World, reference.source.worldOriginRevision};
+            const auto sample = XRPoseSample::Create(reference, frame.session, reference.source.worldOriginRevision);
+            REQUIRE(sample.HasValue());
+            REQUIRE(frames.RecordReprojectionReference(frame, sample.Value()) == XRFrameStatus::Ok);
+        }
+
+        TEST_CASE("XR observed reprojection history requires this frame's ordinary acquired projection image", "[unit][xr][reprojection]") {
+            const bool auxiliary = GENERATE(false, true);
+            CAPTURE(auxiliary);
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities(1, 0, true);
+            const auto session = Activate(sessions, capabilities, SynthesisRequest);
+            XRFrameLifecycle frames{sessions};
+            constexpr XRReprojectionPolicy policy{.viewExtents = {{{64, 48}, {40, 64}}},
+                                                  .viewCount = 2,
+                                                  .motion = XRReprojectionMotionConvention::CurrentNdcMinusPreviousNdcXYZ,
+                                                  .cadence = XRReprojectionCadenceMode::ObservedNativePeriods};
+            REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, {2, 3, 1}, policy) == XRFrameStatus::Ok);
+            const auto period = Duration::FromNanoseconds(1'000);
+            const auto first = Wait(frames, session, true, 10'000, period);
+            const auto firstColor = Image(session, 1);
+            BeginProjection(frames, first, firstColor);
+            const auto prior = Projection(frames, first, firstColor);
+            RecordProjectionReference(frames, first, prior);
+            REQUIRE(frames.Submit(first, std::span{&firstColor, 1}) == XRFrameStatus::Ok);
+            REQUIRE(frames.Release(first, firstColor) == XRFrameStatus::Ok);
+            REQUIRE(frames.EndProjection(first, prior) == XRFrameStatus::Ok);
+
+            const auto second = Wait(frames, session, true, 10'500, period);
+            const auto secondColor = Image(session, auxiliary ? 2U : 1U, 2);
+            BeginProjection(frames, second, secondColor);
+            const auto current = Projection(frames, second, secondColor);
+            RecordProjectionReference(frames, second, current);
+            CHECK(frames.ObserveReprojectionHistory(second, current).has_value() == !auxiliary);
+            const auto mismatched = auxiliary ? Image(session, 1, 2) : firstColor;
+            constexpr auto usage = Render::RenderTextureUsage::Sampled | Render::RenderTextureUsage::RenderAttachment;
+            if (auxiliary) {
+                const XRReprojectionImage motion{mismatched,
+                                                 XRReprojectionImageKind::Motion,
+                                                 {.extent = {128, 128}, .format = policy.motionFormat, .layerCount = 2, .usage = usage}};
+                REQUIRE(frames.AcquireReprojectionImage(second, motion) == XRFrameStatus::Ok);
+            }
+            const auto wrongPlan = Projection(frames, second, mismatched);
+            CHECK_FALSE(frames.ObserveReprojectionHistory(second, wrongPlan));
+            const std::array images{secondColor, mismatched};
+            const auto acquired = std::span{images}.first(auxiliary ? 2 : 1);
+            REQUIRE(frames.Submit(second, acquired) == XRFrameStatus::Ok);
+            for (const auto &image : acquired)
+                REQUIRE(frames.Release(second, image) == XRFrameStatus::Ok);
+            CHECK(frames.ValidateProjectionEnd(second, wrongPlan) != XRFrameStatus::Ok);
+            CHECK(frames.EndProjection(second, current) == XRFrameStatus::Ok);
+        }
 
         TEST_CASE("XR synthesis leaves ordinary projection admissible when its requested provider is unsupported",
                   "[unit][xr][reprojection]") {

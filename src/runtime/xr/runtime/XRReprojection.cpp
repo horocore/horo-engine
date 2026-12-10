@@ -307,6 +307,12 @@ namespace Horo::XR {
         const auto interval = prediction.Nanoseconds() - previous.plan.PredictedDisplayTime().Nanoseconds();
         if (interval <= 0 || interval > std::min(currentPeriod_, previous.period).ToNanoseconds())
             return std::nullopt;
+        // History compares layout across acquisitions. The current plan must own its ordinary images separately.
+        if (std::ranges::any_of(plan.Targets(), [this](const auto &target) {
+            const auto index = FindImage(target.image);
+            return index == XRFrameHardLimits::MaximumImages || reprojectionImages_[index].has_value();
+        }))
+            return std::nullopt;
         return XRObservedReprojectionHistory{lastEnded_.sequence,
                                              previous.plan.PredictedDisplayTime(),
                                              {currentReference_->Source(), {}, Math::Quaternion::Identity()}};
