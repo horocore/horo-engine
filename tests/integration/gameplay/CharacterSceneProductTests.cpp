@@ -960,6 +960,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             AuthoredPointProjectBudget,
             AuthoredPointAdaptiveNoCache,
             AuthoredPointAdaptiveSmallCache,
+            AuthoredPointAdaptiveImpossibleCache,
             PendingOnShutdown,
             PendingOnCellWithdrawal,
             MountedVisibilityWithoutBody,
@@ -971,8 +972,8 @@ namespace Horo::Application::CharacterSceneProductTest {
                      Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
                      Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::AuthoredPointDefaultBudget,
                      Scenario::AuthoredPointProjectBudget, Scenario::AuthoredPointAdaptiveNoCache,
-                     Scenario::AuthoredPointAdaptiveSmallCache, Scenario::PendingOnShutdown, Scenario::PendingOnCellWithdrawal,
-                     Scenario::MountedVisibilityWithoutBody, Scenario::MountedVisibilityWithBody);
+                     Scenario::AuthoredPointAdaptiveSmallCache, Scenario::AuthoredPointAdaptiveImpossibleCache, Scenario::PendingOnShutdown,
+                     Scenario::PendingOnCellWithdrawal, Scenario::MountedVisibilityWithoutBody, Scenario::MountedVisibilityWithBody);
         const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
         const bool withdrawQuerier = scenario == Scenario::PendingOnCellWithdrawal;
         const bool selfCollider = scenario == Scenario::MountedVisibilityWithBody;
@@ -983,7 +984,8 @@ namespace Horo::Application::CharacterSceneProductTest {
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
         const bool authoredProjectBudget = scenario == Scenario::AuthoredPointProjectBudget;
         const bool smallAdaptiveCache = scenario == Scenario::AuthoredPointAdaptiveSmallCache;
-        const bool adaptivePoint = smallAdaptiveCache || scenario == Scenario::AuthoredPointAdaptiveNoCache;
+        const bool impossibleCache = scenario == Scenario::AuthoredPointAdaptiveImpossibleCache;
+        const bool adaptivePoint = smallAdaptiveCache || impossibleCache || scenario == Scenario::AuthoredPointAdaptiveNoCache;
         const bool detachedPoint = adaptivePoint || authoredProjectBudget || scenario == Scenario::AuthoredPointDefaultBudget;
         const bool gameplayTest =
             scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified || scenario == Scenario::GameplayMixed;
@@ -1122,7 +1124,10 @@ namespace Horo::Application::CharacterSceneProductTest {
         constexpr std::size_t smallQueryBudget = 2048;
         if (authoredProjectBudget)
             fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"query":{"maximumWorkUnitsPerTick":2048}})");
-        if (adaptivePoint) {
+        if (impossibleCache) {
+            fixture.project.WriteProjectMetadata(
+                R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":16}}})");
+        } else if (adaptivePoint) {
             fixture.project.WriteProjectMetadata(
                 smallAdaptiveCache
                     ? R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":256,"maximumBytes":4096,"lifetimeTicks":16}}})"
@@ -1258,10 +1263,10 @@ namespace Horo::Application::CharacterSceneProductTest {
             if (adaptivePoint) {
                 CHECK(project.decisionScheduler.mode == AiSchedulingMode::BestEffort);
                 scheduler = project.decisionScheduler;
-                REQUIRE(project.queryCacheLimits.has_value() == smallAdaptiveCache);
-                if (smallAdaptiveCache) {
-                    CHECK(project.queryCacheLimits->maximumEntries == 256);
-                    CHECK(project.queryCacheLimits->maximumBytes == 4096);
+                REQUIRE(project.queryCacheLimits.has_value() == (smallAdaptiveCache || impossibleCache));
+                if (project.queryCacheLimits) {
+                    CHECK(project.queryCacheLimits->maximumEntries == (impossibleCache ? 1 : 256));
+                    CHECK(project.queryCacheLimits->maximumBytes == (impossibleCache ? 1 : 4096));
                     CHECK(project.queryCacheLimits->lifetimeTicks == 16);
                 }
             }
@@ -1273,6 +1278,12 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                       .queryWorkUnitsLimit = project.queryWorkUnitsLimit,
                                                       .queryCacheLimits = project.queryCacheLimits});
         });
+        if (impossibleCache) {
+            REQUIRE(started.HasError());
+            CHECK(started.ErrorValue().code.Value() == AIErrors::EnvironmentQueryLimitExceeded.code.Value());
+            CHECK(product.tick == 0);
+            return;
+        }
         if (scenario == Scenario::GameplayUnqualified) {
             REQUIRE(started.HasError());
             CHECK(started.ErrorValue().code.Value() == AIErrors::EnvironmentQueryStageUnsupported.code.Value());

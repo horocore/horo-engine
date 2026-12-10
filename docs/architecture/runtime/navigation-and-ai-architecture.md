@@ -2368,6 +2368,8 @@ not permission to dereference a stale handle or apply a now-invalid tactical act
 The entry and byte limits are independent ceilings. The Scene cache reserves
 fewer entry slots when the byte budget needs room for result payloads, and
 evicts retained data before either limit is exceeded.
+Editor Play and headless reject an authored adaptive cache whose byte ceiling
+cannot hold one entry's metadata before publishing the query-owning Scene.
 Queries carrying an output authorization lease execute against the live provider and
 bypass cache lookup and storage. The terminal result records that restriction even
 after revocation, so cache admission still rejects it when supplied with fresh inputs.

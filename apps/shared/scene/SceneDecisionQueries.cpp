@@ -152,6 +152,11 @@ namespace Horo::Application::Internal {
             settings.evaluationsPerTick > AI::AiTaskSchedulerSettings::HardAgents || workUnitsLimit == 0 ||
             workUnitsLimit > AI::AiTaskSchedulerSettings::HardWorkUnits)
             return Created::Failure(MakeError(AI::AIErrors::SchedulerPolicyInvalid));
+        const bool bestEffort = settings.mode == AI::AiSchedulingMode::BestEffort;
+        if (bestEffort && cacheLimits) {
+            if (auto admitted = AI::QueryResultCache::ValidateLimits(*cacheLimits); admitted.HasError())
+                return Created::Failure(std::move(admitted).ErrorValue());
+        }
         auto contexts = AI::QueryContextProviderRegistry::Capture({}, *registry);
         if (contexts.HasError())
             return Created::Failure(contexts.ErrorValue());
@@ -172,8 +177,8 @@ namespace Horo::Application::Internal {
             owner->contexts_.emplace(std::move(contexts).Value());
             owner->maximumActive_ = settings.evaluationsPerTick;
             owner->workUnitsLimit_ = workUnitsLimit;
-            owner->bestEffort_ = settings.mode == AI::AiSchedulingMode::BestEffort;
-            if (owner->bestEffort_)
+            owner->bestEffort_ = bestEffort;
+            if (bestEffort)
                 owner->cacheLimits_ = cacheLimits;
             owner->budgets_.resize(AI::MaximumAiSceneAgents);
             return Created::Success(std::move(owner));

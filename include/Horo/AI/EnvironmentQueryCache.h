@@ -35,6 +35,11 @@ namespace Horo::AI {
      */
     class QueryResultCache final {
     public:
+        /** @brief Validates the configured cache ceilings independently of a live Scene.
+         * @param limits The requested entry, byte, and lifetime ceilings.
+         * @return Success when the limits can hold at least one entry's metadata, or a typed limit failure.
+         */
+        [[nodiscard]] static Result<void> ValidateLimits(QueryResultCacheLimits limits);
         /** @brief Creates the empty Scene cache with validated positive limits. @return Cache or typed limit failure. */
         [[nodiscard]] static Result<QueryResultCache> Create(const Runtime::RuntimeSceneView &scene, QueryResultCacheLimits limits);
         QueryResultCache(const QueryResultCache &) = delete;

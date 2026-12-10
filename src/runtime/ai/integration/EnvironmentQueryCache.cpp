@@ -101,11 +101,18 @@ namespace Horo::AI {
         }
     }  // namespace
 
+    /** @copydoc QueryResultCache::ValidateLimits */
+    Result<void> QueryResultCache::ValidateLimits(const QueryResultCacheLimits limits) {
+        if (!limits.WithinHardLimits() || limits.maximumBytes < sizeof(Entry))
+            return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+        return Result<void>::Success();
+    }
+
     /** @copydoc QueryResultCache::Create */
     Result<QueryResultCache> QueryResultCache::Create(const Runtime::RuntimeSceneView &scene, const QueryResultCacheLimits limits) {
         using Output = Result<QueryResultCache>;
-        if (!limits.WithinHardLimits() || limits.maximumBytes < sizeof(Entry))
-            return Output::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+        if (auto admitted = ValidateLimits(limits); admitted.HasError())
+            return Output::Failure(std::move(admitted).ErrorValue());
         if (!scene.IsCurrent())
             return Output::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         try {

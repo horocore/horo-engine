@@ -1,5 +1,6 @@
 #include "Horo/AI/AISceneActivation.h"
 #include "Horo/AI/DecisionGraphInstance.h"
+#include "Horo/AI/EnvironmentQueryCache.h"
 
 #include <type_traits>
 
@@ -11,6 +12,7 @@ namespace Horo::AI::PublicContract {
                                  Result<AiDecisionTaskReservation>>);
     static_assert(std::is_same_v<decltype(std::declval<const AiSceneRuntime &>().CaptureDecisionSnapshotAtSafePoint(AgentHandle{})),
                                  Result<BlackboardSnapshot>>);
+    static_assert(std::is_same_v<decltype(QueryResultCache::ValidateLimits(QueryResultCacheLimits{})), Result<void>>);
     using SceneGraphFactory = Result<std::unique_ptr<DecisionGraphInstance>> (*)(std::shared_ptr<const CookedDecisionPlan>,
                                                                                  std::shared_ptr<const DecisionNodeGeneration>,
                                                                                  AiDecisionTaskReservation, AiTaskOperationContext);
