@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace Horo::Editor {
     inline constexpr char LocalAgentWorkspacePanelId[] = "horo.local_agent";
@@ -117,6 +118,7 @@ namespace Horo::Editor {
             std::uint64_t object{};
             AgentSceneReferenceState state{AgentSceneReferenceState::OutOfScope};
             std::optional<Math::Vec3> worldPosition;
+            std::string displayName{}; /**< Owned local label for a current, visible authored Play member, when available. */
         };
 
         std::uint64_t documentRevision{};

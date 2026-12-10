@@ -586,6 +586,9 @@ In the XR Simulator, keyboard controls inspect the explicitly chosen left or
 right controller Aim from the current committed input frame. The simulator
 offers each Aim independently of Grip or the other controller. The review names
 its source and is withdrawn if that source stops providing a current pose.
+Reference rows identify visible authored Play members by their authored names,
+stable IDs and eligibility. The names belong to the same revision-scoped local
+review as the identities.
 
 ## Numeric-First Agent Perception
 

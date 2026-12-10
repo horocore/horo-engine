@@ -125,6 +125,7 @@ namespace Horo::Editor {
             using enum XR::XRSessionEvent;
             using enum XR::XRTrackedDeviceRole;
             const auto controller = GENERATE(LeftController, RightController);
+            const bool renameTarget = GENERATE(false, true);
             const Horo::Tests::OwnedTestDirectory directory{"immersive-simulator-workspace"};
             const auto root = std::filesystem::canonical(directory.Path());
             const auto scene = root / "Assets/Scenes/main.horo";
@@ -133,10 +134,10 @@ namespace Horo::Editor {
             const auto sample = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/xr-simulator/.horo/project.json";
             REQUIRE(std::filesystem::copy_file(sample, root / ".horo/project.json"));
             constexpr auto MaximumSelection = AgentSceneSelectionSnapshot::MaximumObjects;
-            std::array<SceneSource::SceneObjectSnapshot, MaximumSelection + 1> objects{{
+            std::array<SceneSource::SceneObjectSnapshot, MaximumSelection + 2> objects{{
                 {.id = {1}, .name = "Tracking root", .localTransform = {.translation = {5, 0, 0}}},
                 {.id = {2},
-                 .name = "Near box",
+                 .name = "Near box ##literal {x} %s",
                  .localTransform = {.translation = {5, 0, 0}},
                  .primitiveMesh = Runtime::PrimitiveMeshDescriptor{}},
                 {.id = {3},
@@ -149,6 +150,7 @@ namespace Horo::Editor {
                 objects[index].id = {index + 1};
                 objects[index].name = "Selection subject " + std::to_string(index + 1);
             }
+            objects.back().editorState.visible = false;
             const auto saved = SceneSource::EncodeSceneSource({.objects = objects});
             REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << saved));
 
@@ -257,7 +259,46 @@ namespace Horo::Editor {
             CHECK(review->RequiresClarification());
             CHECK(review->Candidates()[0].state == AgentSceneReferenceState::Available);
             CHECK(review->Candidates()[1].state == AgentSceneReferenceState::Locked);
+            CHECK(review->Candidates()[0].displayName == objects[1].name);
+            CHECK(review->Candidates()[1].displayName == objects[2].name);
             CHECK(workspace.AgentSceneReferencesCurrent(*review));
+
+            const std::array omitted{objects.back().id.value, std::uint64_t{99999}};
+            const auto unavailable = workspace.ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
+                                                                           .documentRevision = selection->documentRevision,
+                                                                           .worldGeneration = source->scene.value,
+                                                                           .objects = omitted,
+                                                                           .source = AgentSceneReferenceSource::Pointing,
+                                                                           .structuralRevision = source->structuralRevision,
+                                                                           .lifetime = selection->lifetime});
+            REQUIRE(unavailable);
+            REQUIRE(unavailable->Candidates().size() == omitted.size());
+            CHECK(unavailable->Candidates()[0].state == AgentSceneReferenceState::Hidden);
+            CHECK(unavailable->Candidates()[0].displayName.empty());
+            CHECK(unavailable->Candidates()[1].state == AgentSceneReferenceState::Deleted);
+            CHECK(unavailable->Candidates()[1].displayName.empty());
+            const auto outOfScope = workspace.ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
+                                                                          .documentRevision = selection->documentRevision,
+                                                                          .worldGeneration = source->scene.value,
+                                                                          .objects = std::span{identities}.first(1),
+                                                                          .lifetime = selection->lifetime});
+            REQUIRE(outOfScope);
+            REQUIRE(outOfScope->Candidates().size() == 1);
+            CHECK(outOfScope->Candidates().front().state == AgentSceneReferenceState::OutOfScope);
+            CHECK(outOfScope->Candidates().front().displayName.empty());
+
+            if (renameTarget) {
+                workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateObjectName,
+                                          .objectPayload = objects[1].id,
+                                          .stringPayload = "Renamed target"});
+                REQUIRE(workspace.ViewModel().documentRevision.value > selection->documentRevision);
+                CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*review));
+                CHECK(selection->lifetime.IsCancellationRequested());
+                CHECK(review->Candidates()[0].displayName == objects[1].name);
+                workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+                runtime.Value()->Shutdown();
+                return;
+            }
 
             frame();
             CHECK_FALSE(simulator.Value()->ReadSimulatorAim(controller));
@@ -282,7 +323,7 @@ namespace Horo::Editor {
             CHECK(full->Candidates().size() == MaximumSelection);
             CHECK(workspace.AgentSceneReferencesCurrent(*full));
 
-            select.objectSelection->objects.push_back(objects.back().id);
+            select.objectSelection->objects.push_back(objects[MaximumSelection].id);
             workspace.ProcessCommand(select);
             const auto oversized = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
             REQUIRE(oversized);
@@ -306,7 +347,7 @@ namespace Horo::Editor {
             CHECK(narrowed->outcome == AgentSceneReferenceReview::Outcome::Candidates);
             CHECK(narrowed->Candidates().size() == MaximumSelection);
 
-            select.objectSelection->objects.push_back(objects.back().id);
+            select.objectSelection->objects.push_back(objects[MaximumSelection].id);
             workspace.ProcessCommand(select);
             const auto finalClarification = workspace.ReadSelectedPlayReferences();
             REQUIRE(finalClarification);

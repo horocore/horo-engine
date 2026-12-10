@@ -901,6 +901,9 @@ namespace Horo::Editor {
                 else if (review.RequiresClarification())
                     Ui::WrappedText(width, LocalizedText(locale, "xr_reference_ambiguous"), Theme::Text(), fonts);
                 for (const auto &candidate : review.Candidates()) {
+                    if (!candidate.displayName.empty() &&
+                        (candidate.state == AgentSceneReferenceState::Available || candidate.state == AgentSceneReferenceState::Locked))
+                        Ui::WrappedText(width, candidate.displayName, Theme::Text(), fonts);
                     Ui::WrappedText(width,
                                     LocalizedText(locale, ReferenceStateKey(candidate.state)) + " #" + std::to_string(candidate.object),
                                     Theme::Text(), fonts);
@@ -924,25 +927,29 @@ namespace Horo::Editor {
                 }
                 const auto &locale = context.localization;
                 if (PlayReviewButton(locale, "xr_play_selection_review", reviewSelectionButton_)) {
-                    playSelectionReview_ = readSelectedPlayReferences_();
+                    auto receipt = readSelectedPlayReferences_();
+                    playSelectionReview_ = receipt ? std::make_shared<const AgentSceneReferenceReview>(std::move(*receipt)) : nullptr;
                     playSelectionRequested_ = true;
                 }
                 if (!playSelectionRequested_)
                     return;
-                if (!playSelectionReview_ || playSelectionReview_->count > playSelectionReview_->candidates.size() ||
-                    !agentSceneReferencesCurrent_(*playSelectionReview_)) {
+                const auto review = playSelectionReview_;
+                if (!review || review->count > review->candidates.size() || !agentSceneReferencesCurrent_(*review)) {
+                    if (playSelectionReview_ != review)
+                        return;
                     playSelectionReview_.reset();
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "xr_reference_stale"), Theme::Muted(),
                                     context.theme.fonts);
                     return;
                 }
-                DrawReferenceCandidates(context, *playSelectionReview_, "xr_play_selection_empty");
+                if (playSelectionReview_ == review)
+                    DrawReferenceCandidates(context, *review, "xr_play_selection_empty");
             }
 
             std::function<std::optional<AgentSceneReferenceReview>()> readSelectedPlayReferences_;
             std::function<bool()> canReviewSelectedPlayReferences_;
             std::function<bool(const AgentSceneReferenceReview &)> agentSceneReferencesCurrent_;
-            std::optional<AgentSceneReferenceReview> playSelectionReview_;
+            std::shared_ptr<const AgentSceneReferenceReview> playSelectionReview_;
             bool playSelectionRequested_{};
 
             /** @brief Cancels the exact local pointing request before the workspace or presentation is released. */
@@ -982,8 +989,8 @@ namespace Horo::Editor {
                                                            .structuralRevision = evidence.structuralRevision,
                                                            .mounted = evidence.mounted,
                                                            .lifetime = selection.lifetime});
-                if (pointingCapture_ == capture && pointing_.read(capture))
-                    pointingReview_ = std::move(result);
+                if (result && pointingCapture_ == capture && pointing_.read(capture) && pointingCapture_ == capture)
+                    pointingReview_ = std::make_shared<const AgentSceneReferenceReview>(std::move(*result));
             }
 
             /** @brief Revalidates a clarification against the same workspace facts as a candidate review. */
@@ -1047,6 +1054,8 @@ namespace Horo::Editor {
                 const auto sample = capture && pointingSelection_ && !pointingSelection_->lifetime.IsCancellationRequested()
                                         ? pointing_.read(*capture)
                                         : std::nullopt;
+                if (pointingCapture_ != capture)
+                    return;
                 const auto width = ImGui::GetContentRegionAvail().x;
                 const auto &fonts = context.theme.fonts;
                 if (pointingController_) {
@@ -1074,6 +1083,8 @@ namespace Horo::Editor {
                         return;
                     }
                 }
+                if (pointingCapture_ != capture)
+                    return;
                 pointingReview_.reset();
                 Ui::WrappedText(width, LocalizedText(locale, "xr_play_pointing_unavailable"), Theme::Muted(), fonts);
             }
@@ -1081,7 +1092,7 @@ namespace Horo::Editor {
             std::function<std::optional<AgentSceneReferenceReview>(const AgentSceneReferenceRequest &)> reviewAgentSceneReferences_;
             std::optional<std::uint64_t> pointingCapture_;
             std::optional<AgentSceneSelectionSnapshot> pointingSelection_;
-            std::optional<AgentSceneReferenceReview> pointingReview_;
+            std::shared_ptr<const AgentSceneReferenceReview> pointingReview_;
             std::optional<XR::XRTrackedDeviceRole> pointingController_;
             bool pointingRequested_{};
             bool pointingReviewRead_{};

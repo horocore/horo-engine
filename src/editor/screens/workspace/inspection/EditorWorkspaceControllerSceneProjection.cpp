@@ -1,25 +1,26 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
-#include "editor/renderer/EditorViewportProjection.h"
 #include "../commands/EditorInspectionMath.h"
 #include "EditorInspectionPhysics.h"
+#include "EditorPlayState.h"
 #include "Horo/Editor/PhysicsInspector.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/project_model/EditorTransformTool.h"
 #include "editor/project_model/EditorViewportModel.h"
+#include "editor/renderer/EditorViewportProjection.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "editor/project_model/EditorTransformTool.h"
-#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +28,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace Horo::Editor {
@@ -695,27 +697,37 @@ namespace Horo::Editor {
             return false;
         }
 
+        /** @brief Owner-lane classification with an optional authored label borrowed for immediate copying. */
+        struct ClassifiedAgentReference final {
+            AgentSceneReferenceState state;
+            std::string_view displayName{};
+        };
+
         /** @brief Checks candidate eligibility against authored state and committed Play membership. */
-        AgentSceneReferenceState ClassifyAgentReference(const std::span<const SceneObjectSnapshot> objects, const bool admitted,
+        ClassifiedAgentReference ClassifyAgentReference(const std::span<const SceneObjectSnapshot> objects, const bool admitted,
                                                         const Runtime::RuntimeSceneView &play, const SceneObjectId object) {
             using enum AgentSceneReferenceState;
-            if (std::ranges::find(objects, object, &SceneObjectSnapshot::id) == objects.end())
-                return Deleted;
+            const auto authored = std::ranges::find(objects, object, &SceneObjectSnapshot::id);
+            if (authored == objects.end())
+                return {Deleted};
             if (!admitted)
-                return OutOfScope;
+                return {OutOfScope};
             const auto editorState = ResolveSceneObjectEditorState(objects, object);
             if (!editorState)
-                return OutOfScope;
+                return {OutOfScope};
             if (!editorState->effectivelyVisible)
-                return Hidden;
+                return {Hidden};
+            const bool inPlay = play.Find({object.value}).has_value();
+            const auto name = inPlay && IsValidSceneObjectName(authored->name) ? std::string_view{authored->name} : std::string_view{};
             if (editorState->effectivelyLocked)
-                return Locked;
-            return play.Find({object.value}) ? Available : OutOfScope;
+                return {Locked, name};
+            return {inPlay ? Available : OutOfScope, name};
         }
 
         /** @brief Mounted references come from committed runtime content under an exact structural revision. */
-        AgentSceneReferenceState ClassifyMountedReference(const Runtime::RuntimeSceneView &play, const SceneObjectId object) {
-            return play.Find({object.value}) ? AgentSceneReferenceState::Available : AgentSceneReferenceState::OutOfScope;
+        ClassifiedAgentReference ClassifyMountedReference(const Runtime::RuntimeSceneView &play, const SceneObjectId object) {
+            using enum AgentSceneReferenceState;
+            return {play.Find({object.value}) ? Available : OutOfScope};
         }
 
         /** @brief Projects press-time coordinates only for objects still eligible in this Play scene. */
@@ -729,11 +741,11 @@ namespace Horo::Editor {
                 if (!Math::IsFinite(location.worldPosition))
                     return std::nullopt;
                 const SceneObjectId object{location.object};
-                const auto state =
+                const auto reference =
                     review.mounted ? ClassifyMountedReference(play, object) : ClassifyAgentReference(objects, true, play, object);
                 auto &candidate = review.candidates[review.count++];
-                candidate = {location.object, state};
-                if (state == AgentSceneReferenceState::Available)
+                candidate = {.object = location.object, .state = reference.state, .displayName = std::string{reference.displayName}};
+                if (reference.state == AgentSceneReferenceState::Available)
                     candidate.worldPosition = location.worldPosition;
             }
             return review;
@@ -751,9 +763,11 @@ namespace Horo::Editor {
                 const SceneObjectId id{object};
                 const bool admitted =
                     request.source == AgentSceneReferenceSource::Pointing || std::ranges::find(selection, id) != selection.end();
-                const auto state =
+                const auto reference =
                     review.mounted ? ClassifyMountedReference(play, id) : ClassifyAgentReference(objects, admitted, play, id);
-                review.candidates[review.count++] = {object, state};
+                review.candidates[review.count++] = {.object = object,
+                                                     .state = reference.state,
+                                                     .displayName = std::string{reference.displayName}};
             }
             return review;
         }
@@ -791,7 +805,7 @@ namespace Horo::Editor {
                 if (peer.HasError() || !peer.Value().authoredObject)
                     return std::nullopt;
                 const auto object = peer.Value().authoredObject->value;
-                if (ClassifyAgentReference(objects, true, play, {object}) != AgentSceneReferenceState::Available)
+                if (ClassifyAgentReference(objects, true, play, {object}).state != AgentSceneReferenceState::Available)
                     return std::nullopt;
                 review.contacts[review.count++] = {object, *kind};
             }
@@ -886,7 +900,7 @@ namespace Horo::Editor {
         const auto &selection = m_selection.Current();
         const auto primary = selection.primary;
         const auto objects = SceneState().document.Objects();
-        if (ClassifyAgentReference(objects, true, *play, *primary) != AgentSceneReferenceState::Available)
+        if (ClassifyAgentReference(objects, true, *play, *primary).state != AgentSceneReferenceState::Available)
             return std::nullopt;
         const auto entity = play->Find({primary->value});
         if (!entity)

@@ -785,6 +785,62 @@ namespace {
         CHECK(reads == 1);
     }
 
+    TEST_CASE("Play reference review identifies ambiguous candidates by authored name", "[editor][agent][gui][play]") {
+        const bool turkish = GENERATE(false, true);
+        const bool detachDuringValidation = GENERATE(false, true);
+        bool current = true;
+        bool detach{};
+        LocalAgentFixture *attachment{};
+        LocalAgentFixture fixture{turkish ? "tr-TR" : "en-US", [&](PanelContext &context) {
+            context.readSelectedPlayReferences = [] {
+                AgentSceneReferenceReview review{.documentRevision = 9};
+                review.candidates[0] = {.object = 42,
+                                        .state = AgentSceneReferenceState::Available,
+                                        .displayName = "Near box ##literal {x} %s"};
+                review.candidates[1] = {.object = 43, .state = AgentSceneReferenceState::Locked, .displayName = "Locked box"};
+                review.candidates[2] = {.object = 44, .state = AgentSceneReferenceState::OutOfScope, .displayName = "Withheld label"};
+                review.count = 3;
+                return std::optional{review};
+            };
+            context.agentSceneReferencesCurrent = [&](const auto &review) {
+                if (detach) {
+                    attachment->panels.DetachAll();
+                    CHECK(review.Candidates().front().displayName == "Near box ##literal {x} %s");
+                    return true;
+                }
+                return current;
+            };
+            context.canReviewSelectedPlayReferences = [] {
+                return true;
+            };
+        }};
+        attachment = &fixture;
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        fixture.Draw(185);
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        ImGui::FocusWindow(chat);
+        ImGui::ActivateItemByID(chat->GetID("###xr_play_selection_review"));
+        const auto text = fixture.DrawnText(185);
+        const auto &locale = fixture.gui.localization;
+        const auto &ambiguity = locale.Get("editor", "workspace.local_agent.xr_reference_ambiguous");
+        const auto &available = locale.Get("editor", "workspace.local_agent.xr_reference_available");
+        const auto &locked = locale.Get("editor", "workspace.local_agent.xr_reference_locked");
+        const auto &outOfScope = locale.Get("editor", "workspace.local_agent.xr_reference_out_of_scope");
+        CHECK(text.find(ambiguity) != std::string::npos);
+        CHECK(text.find(available + " #42") != std::string::npos);
+        CHECK(text.find(locked + " #43") != std::string::npos);
+        CHECK(text.find(outOfScope + " #44") != std::string::npos);
+        CHECK(text.find("Near box ##literal {x} %s") != std::string::npos);
+        CHECK(text.find("Locked box") != std::string::npos);
+        CHECK(text.find("Withheld label") == std::string::npos);
+        current = false;
+        detach = detachDuringValidation;
+        const auto stale = fixture.DrawnText(185);
+        CHECK(stale.find("Near box ##literal {x} %s") == std::string::npos);
+        CHECK(stale.find("Locked box") == std::string::npos);
+    }
+
     TEST_CASE("Simulator Aim offers a distinct keyboard review with setup guidance", "[editor][agent][gui][play]") {
         using Pointing = EditorLocalAgentXrPointingPort;
         using enum XR::XRTrackedDeviceRole;
