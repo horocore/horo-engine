@@ -35,6 +35,10 @@ were active during the run.
 
 ### Try the authored World Canvas example
 
+Open the [World Canvas example](../../examples/xr-world-canvas/README.md)
+to cook and inspect the shipped project assets. For automated checks, run the
+two fixtures below.
+
 The [authored canvas fixture](../../tests/integration/renderer/EditorVulkanPresentationSmoke.cpp)
 creates a world-space canvas with a single green panel. It registers the cooked
 UI document and attaches the canvas to a Scene object through `UiCanvasComponent`.

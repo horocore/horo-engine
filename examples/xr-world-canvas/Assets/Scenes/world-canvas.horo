@@ -1,0 +1,112 @@
+{
+  "objects": [
+    {
+      "components": {},
+      "editor": {
+        "locked": false,
+        "visible": true
+      },
+      "id": 1,
+      "meshAsset": null,
+      "name": "XR Tracking Origin",
+      "parent": null,
+      "primitiveMesh": null,
+      "transform": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "components": {
+        "uiCanvas": {
+          "asset": "c4cbbf5c-50e6-4a54-a848-f001bbc47a01",
+          "canvas": "c4cbbf5c50e64a54a848f001bbc47a12",
+          "document": "c4cbbf5c50e64a54a848f001bbc47a11",
+          "minimumRevision": 1
+        }
+      },
+      "editor": {
+        "locked": false,
+        "visible": true
+      },
+      "id": 2,
+      "meshAsset": null,
+      "name": "World Canvas",
+      "parent": null,
+      "primitiveMesh": null,
+      "transform": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          0.5,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.5,
+          -2.0
+        ]
+      }
+    },
+    {
+      "components": {
+        "camera": {
+          "enabled": true,
+          "farPlane": 50.0,
+          "nearPlane": 0.05000000074505806,
+          "orthographicHeight": 10.0,
+          "projection": "perspective",
+          "verticalFieldOfViewRadians": 1.0471975803375244
+        }
+      },
+      "editor": {
+        "locked": false,
+        "visible": true
+      },
+      "id": 3,
+      "meshAsset": null,
+      "name": "Desktop Preview Camera",
+      "parent": null,
+      "primitiveMesh": null,
+      "transform": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          1.5,
+          0.0
+        ]
+      }
+    }
+  ],
+  "prefabInstances": [],
+  "schemaVersion": 5
+}

@@ -78,3 +78,9 @@ With testing enabled, `HoroXRSimulatorSampleContract` runs the executable on a
 temporary project copy. It checks live controls, a replay at the 256-step
 scenario limit, and the shipped focus/session-loss scenario against both the
 cube position and the exported capture.
+
+## World Canvas example
+
+The [World Canvas project](../xr-world-canvas/README.md) contains a separate
+Scene and Runtime UI document that you can cook with the stock CLI and open
+with the Vulkan Editor.

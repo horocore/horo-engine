@@ -1,0 +1,38 @@
+{
+  "horoVersion": "0.4.0",
+  "persistentContract": "sha256:143b963f8dd55d01d7d294d924997c214d65c05daeb125d60f70c22e5e811f1f",
+  "projectId": "proj_3fd702c76624bc1",
+  "name": "XRWorldCanvas",
+  "projectVersion": "0.1.0",
+  "createdAt": "2026-12-10T00:00:00Z",
+  "settings": {
+    "renderBackend": "vulkan",
+    "physicsEnabled": false,
+    "targetFrameRate": 60,
+    "defaultScene": "Assets/Scenes/world-canvas.horo",
+    "assetCompression": "lz4",
+    "textureCompression": "bc7",
+    "buildProfile": "desktop-debug",
+    "requiredToolchain": {
+      "targetPlatform": "host",
+      "compilerFamily": "default",
+      "minimumCxxStandard": 20
+    },
+    "platformServices": {
+      "schemaVersion": 1,
+      "provider": {
+        "mode": "null",
+        "key": ""
+      },
+      "services": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "platformServicesIdSalt": "psid1:71717171717171717171717171717171"
+}
