@@ -277,6 +277,13 @@ namespace Horo::Application::Internal {
     Result<void> SimulatorProjectWorkflow::Step() {
         if (!impl_->pause)
             return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
+        if (impl_->step) {
+            const auto previous = impl_->step->ResultValue();
+            if (previous.HasError())
+                return Result<void>::Failure(previous.ErrorValue());
+            if (previous.Value().state == Runtime::RuntimeSingleStepState::Pending)
+                return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
+        }
         auto &control = impl_->host->SimulationControl();
         const auto policy = control.ReadPolicy();
         if (policy.HasError())

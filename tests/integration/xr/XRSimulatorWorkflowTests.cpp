@@ -1,5 +1,6 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/XR/XRErrors.h"
 #include "SimulatorProjectWorkflow.h"
 #include "support/OwnedTestDirectory.h"
 #include "support/xr/XRSimulatorSampleProject.h"
@@ -177,6 +178,30 @@ namespace {
         REQUIRE(workflow->Model().Snapshot().state.session.session != prior.state.session.session);
         REQUIRE(workflow->SceneIdentity() == scene);
         REQUIRE(workflow->Model().Apply({prior.state.session.session, XRSimulatorCommandKind::Controls, prior.controls}).HasError());
+    }
+
+    TEST_CASE("Simulator project admits one fixed step per pending simulator sample", "[xr][simulator][workflow]") {
+        Project project;
+        auto workflow = Open(project.root);
+        Move(*workflow, 0.5F);
+        Frame(*workflow);
+        const auto initial = X(*workflow);
+        REQUIRE(workflow->Pause().HasValue());
+        Frame(*workflow);
+
+        REQUIRE(workflow->Step().HasValue());
+        const auto duplicate = workflow->Step();
+        CHECK(duplicate.HasError());
+        if (duplicate.HasError())
+            CHECK(duplicate.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+        Frame(*workflow);
+        CHECK(X(*workflow) == Catch::Approx(initial + 0.5F));
+
+        REQUIRE(workflow->Step().HasValue());
+        Frame(*workflow);
+        CHECK(X(*workflow) == Catch::Approx(initial + 1.0F));
+        Frame(*workflow);
+        CHECK(X(*workflow) == Catch::Approx(initial + 1.0F));
     }
 
     TEST_CASE("Simulator actual recorded Input replays on a fresh project owner and rejects malformed replacement",
