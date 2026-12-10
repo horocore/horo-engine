@@ -270,6 +270,87 @@ namespace Horo::Editor {
             runtime.Value()->Shutdown();
         }
 
+        TEST_CASE("XR Edit impact recognizes a camera affected by an ancestor transform", "[agent][immersive][scene-review]") {
+            const Horo::Tests::OwnedTestDirectory directory{"immersive-camera-ancestry"};
+            const auto root = std::filesystem::canonical(directory.Path());
+            const auto scene = root / "assets/scenes/main.horo";
+            HoroEditorWorkspaceControllerFilesystemTests::PrepareEmptyDefaultScene(root, scene);
+            const std::array<SceneSource::SceneObjectSnapshot, 4> objects{{
+                {.id = {1}, .name = "Camera rig", .localTransform = {.translation = {1, 0, 0}}},
+                {.id = {2}, .parent = SceneSource::SceneObjectId{1}, .name = "Camera mount"},
+                {.id = {3},
+                 .parent = SceneSource::SceneObjectId{2},
+                 .name = "Camera",
+                 .localTransform = {.translation = {1, 0, 0}},
+                 .components = {.camera = Runtime::CameraComponent{}}},
+                {.id = {4}, .name = "Independent prop"},
+            }};
+            REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << SceneSource::EncodeSceneSource({.objects = objects})));
+            Runtime::RuntimeSceneService scenes;
+            const CancellationSource lifetime;
+            REQUIRE(scenes.Startup(lifetime.Token()).HasValue());
+            EditorWorkspaceDependencies dependencies;
+            dependencies.world.documentSessionOwner = Assets::AssetId::FromBytes({1});
+            EditorWorkspaceController workspace{root, scenes, {}, dependencies};
+            REQUIRE_FALSE(workspace.InitializationError());
+            const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = lifetime.Token()};
+            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+            workspace.SynchronizeRuntimeScenePreview();
+            const auto fence = workspace.ViewModel().AssetDropFence();
+            const InspectionSceneRevision revision{fence.replacementEpoch, fence.revision.value};
+            const auto endpoint = workspace.BindSceneInspection("ancestor-camera", 1).lock();
+            REQUIRE(endpoint);
+            const ObjectInspectionRequest camera{.objects = {3}, .expected = revision};
+            const auto before = endpoint->readTransforms(camera);
+            REQUIRE(before.HasValue());
+            REQUIRE(before.Value().records.size() == 1);
+            CHECK(before.Value().records.front().worldPivot == std::array{2.0F, 0.0F, 0.0F});
+
+            const auto transform = [](const std::uint64_t object) {
+                return nlohmann::json{{"object", object}, {"translation", {3, 0, 0}}, {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
+            };
+            const auto inspect = [&](nlohmann::json edits, const InspectionSceneRevision expected) {
+                edits["scene"] = {{"epoch", expected.epoch}, {"revision", expected.revision}};
+                return InspectEditorScenePlanImpact(*endpoint, EditorSceneEditsTool, edits);
+            };
+            SECTION("moving the rig warns about a camera below its intermediate mount") {
+                const auto impact = inspect({{"transforms", nlohmann::json::array({transform(1)})}}, revision);
+                REQUIRE(impact.HasValue());
+                CHECK(impact.Value().changesPlacementOrRemovesObjects);
+                CHECK(impact.Value().changesCamera);
+            }
+            SECTION("removing the camera still warns") {
+                const auto impact = inspect({{"removals", {3}}}, revision);
+                REQUIRE(impact.HasValue());
+                CHECK(impact.Value().changesCamera);
+            }
+            SECTION("moving an unrelated object does not warn about cameras") {
+                const auto impact = inspect({{"transforms", nlohmann::json::array({transform(4)})}}, revision);
+                REQUIRE(impact.HasValue());
+                CHECK_FALSE(impact.Value().changesCamera);
+            }
+            SECTION("renaming the rig does not change placement") {
+                const auto impact = inspect({{"renames", {{{"object", 1}, {"name", "Renamed rig"}}}}}, revision);
+                REQUIRE(impact.HasValue());
+                CHECK_FALSE(impact.Value().changesPlacementOrRemovesObjects);
+                CHECK_FALSE(impact.Value().changesCamera);
+            }
+            SECTION("a different revision cannot supply camera impact evidence") {
+                const auto stale =
+                    inspect({{"transforms", nlohmann::json::array({transform(1)})}}, {revision.epoch, revision.revision + 1});
+                CHECK_FALSE((stale.HasValue() && stale.Value().changesCamera));
+            }
+
+            const auto after = endpoint->readTransforms(camera);
+            REQUIRE(after.HasValue());
+            REQUIRE(after.Value().records.size() == 1);
+            CHECK(after.Value().records.front().worldPivot == before.Value().records.front().worldPivot);
+            CHECK(workspace.ViewModel().AssetDropFence().revision == fence.revision);
+            CHECK_FALSE(workspace.ViewModel().isDirty);
+            CHECK_FALSE(workspace.ViewModel().canUndo);
+            CHECK_FALSE(workspace.ViewModel().SceneReview());
+        }
+
         TEST_CASE("Immersive replay stages and approves exactly one real Scene change", "[agent][immersive][replay][scene-review]") {
             enum class TrackingLoss {
                 None,

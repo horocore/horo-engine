@@ -1226,15 +1226,19 @@ namespace {
         bool targetRevisionCurrent = true;
         AgentSceneCountSnapshot currentScene{5, 0, 3};
         std::size_t stages{};
-        std::size_t componentReads{};
+        std::size_t cameraImpactReads{};
         std::function<bool()> canApply;
         std::optional<std::uint64_t> pendingReview;
-        const auto readComponents = [&](const ObjectInspectionRequest &request) {
-            ++componentReads;
-            CHECK((request.expected == InspectionSceneRevision{5, 0}));
-            CHECK((request.objects == std::vector<std::uint64_t>{42, 43}));
-            return Result<ComponentInspectionPage>::Success(
-                {.scene = {5, currentCameraEvidence ? 0U : 1U}, .records = {{42, {1}}, {43, {}}}});
+        const auto readCameraImpact = [&](const InspectionSceneRevision revision, const std::span<const AgentViewportTransform> transforms,
+                                          const std::span<const AgentSceneObjectRemoval> removals) {
+            ++cameraImpactReads;
+            CHECK((revision == InspectionSceneRevision{5, 0}));
+            REQUIRE(transforms.size() == 1);
+            CHECK(transforms.front().object == 42);
+            REQUIRE(removals.size() == 1);
+            CHECK(removals.front().object == 43);
+            return currentCameraEvidence ? Result<bool>::Success(true)
+                                         : Result<bool>::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
         };
         const auto proposeEdits = [&](const InspectionSceneRevision scene, const std::span<const AgentViewportTransform> transforms,
                                       const std::span<const AgentSceneObjectRename> renames,
@@ -1273,9 +1277,9 @@ namespace {
             std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{.project = "layout-test",
                                                                                                     .authorizationRevision = 1,
                                                                                                     .owner = std::this_thread::get_id(),
-                                                                                                    .readComponents = readComponents,
                                                                                                     .proposeEdits = proposeEdits,
                                                                                                     .inspectEditTargets = inspectTargets,
+                                                                                                    .inspectCameraImpact = readCameraImpact,
                                                                                                     .isSceneReviewPending = isReviewPending,
                                                                                                     .lifetime = endpointLifetime.Token()});
         auto policy = std::make_shared<Mcp::McpAuthorization>(std::make_shared<Mcp::Test::Entropy>());
@@ -1351,10 +1355,10 @@ namespace {
         CHECK(impact.find("Remove object #43") != std::string::npos);
         CHECK(impact.find("Create object Marker") != std::string::npos);
         CHECK(impact.find("can change world-space placement") != std::string::npos);
-        CHECK((impact.find("changes the transform of a Scene camera") != std::string::npos) == currentCameraEvidence);
+        CHECK((impact.find("can change a Scene camera's world transform") != std::string::npos) == currentCameraEvidence);
         CHECK(impact.find("Model summary") != std::string::npos);
         CHECK(impact.find("Rename the object in a Scene preview.") != std::string::npos);
-        CHECK(componentReads == 1);
+        CHECK(cameraImpactReads == 1);
         CHECK(stages == 0);
 
         SECTION("staging tracks the exact owner review while retaining separate approval") {
@@ -1447,7 +1451,7 @@ namespace {
             const auto withdrawn = fixture.DrawnText();
             CHECK(withdrawn.find("Open viewport review") == std::string::npos);
             CHECK(withdrawn.find("Remove object #43") == std::string::npos);
-            CHECK(withdrawn.find("changes the transform of a Scene camera") == std::string::npos);
+            CHECK(withdrawn.find("can change a Scene camera's world transform") == std::string::npos);
             CHECK(withdrawn.find("Model inference") == std::string::npos);
             CHECK(stages == 0);
         }

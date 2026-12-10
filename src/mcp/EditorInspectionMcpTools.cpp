@@ -719,28 +719,12 @@ namespace Horo::Editor {
             return Result<Mcp::McpToolDraftScope>::Success(std::move(scope));
         }
 
-        /** @brief Confirms direct camera impact from a complete, exact-revision authored component query. */
+        /** @brief Reads camera impact without exposing hierarchy or component values to the proposal. */
         bool ChangesAuthoredCamera(const EditorInspectionCommandEndpoint &endpoint, const DecodedSceneProposal &edits) {
-            if (!endpoint.readComponents || (edits.transforms.empty() && edits.removals.empty()))
+            if (!endpoint.inspectCameraImpact || (edits.transforms.empty() && edits.removals.empty()))
                 return false;
-            ObjectInspectionRequest request{.expected = edits.revision};
-            request.objects.reserve(edits.transforms.size() + edits.removals.size());
-            for (const auto &row : edits.transforms)
-                request.objects.push_back(row.object);
-            for (const auto &row : edits.removals)
-                request.objects.push_back(row.object);
-            const auto response = endpoint.readComponents(request);
-            if (response.HasError())
-                return false;
-            const auto &page = response.Value();
-            if (page.scene != edits.revision || page.nextOffset ||
-                !std::ranges::equal(page.records, request.objects, {}, &InspectedComponents::object))
-                return false;
-            constexpr std::size_t CameraComponent = 0;
-            static_assert(InspectedComponents::Names[CameraComponent] == "camera");
-            return std::ranges::any_of(page.records, [](const auto &row) {
-                return row.counts[CameraComponent] != 0;
-            });
+            const auto response = endpoint.inspectCameraImpact(edits.revision, edits.transforms, edits.removals);
+            return response.HasValue() && response.Value();
         }
 
         /** @brief Copies only operations and identities present in the shared typed staging payload. */

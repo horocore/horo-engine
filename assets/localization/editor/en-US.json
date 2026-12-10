@@ -257,7 +257,7 @@
     "workspace.local_agent.xr_edit_plan_remove": {"text": "Remove object #{0}"},
     "workspace.local_agent.xr_edit_plan_create": {"text": "Create object {0}"},
     "workspace.local_agent.xr_edit_plan_spatial_warning": {"text": "Warning: This proposal can change world-space placement or remove Scene content. Review the spatial impact in the viewport."},
-    "workspace.local_agent.xr_edit_plan_camera_warning": {"text": "Warning: This proposal changes the transform of a Scene camera or removes it. Check the effect on the view."},
+    "workspace.local_agent.xr_edit_plan_camera_warning": {"text": "Warning: This proposal can change a Scene camera's world transform or remove the camera. Check the effect on the view."},
     "workspace.local_agent.xr_edit_plan_model_summary": {"text": "Model summary"},
     "workspace.local_agent.xr_edit_plan_stage": {"text": "Open viewport review"},
     "workspace.local_agent.xr_edit_plan_staged": {"text": "Viewport review opened. Review the exact changes there before applying."},

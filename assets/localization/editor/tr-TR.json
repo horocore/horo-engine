@@ -256,7 +256,7 @@
     "workspace.local_agent.xr_edit_plan_remove": {"text": "#{0} numaralı nesneyi kaldır"},
     "workspace.local_agent.xr_edit_plan_create": {"text": "{0} adlı nesneyi oluştur"},
     "workspace.local_agent.xr_edit_plan_spatial_warning": {"text": "Uyarı: Bu öneri dünya uzayındaki yerleşimi değiştirebilir veya Sahne içeriğini kaldırabilir. Mekânsal etkiyi görünüm alanında incele."},
-    "workspace.local_agent.xr_edit_plan_camera_warning": {"text": "Uyarı: Bu öneri bir Sahne kamerasının dönüşümünü değiştirir veya kamerayı kaldırır. Görünüme etkisini kontrol et."},
+    "workspace.local_agent.xr_edit_plan_camera_warning": {"text": "Uyarı: Bu öneri bir Sahne kamerasının dünya uzayındaki dönüşümünü değiştirebilir veya kamerayı kaldırabilir. Görünüme etkisini kontrol et."},
     "workspace.local_agent.xr_edit_plan_model_summary": {"text": "Model özeti"},
     "workspace.local_agent.xr_edit_plan_stage": {"text": "Görünüm alanı incelemesini aç"},
     "workspace.local_agent.xr_edit_plan_staged": {"text": "Görünüm alanı incelemesi açıldı. Uygulamadan önce değişiklikleri orada incele."},

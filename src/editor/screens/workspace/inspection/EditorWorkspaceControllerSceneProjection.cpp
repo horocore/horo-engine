@@ -917,6 +917,44 @@ namespace Horo::Editor {
     }
 
     namespace {
+        /** @brief Follows the exact ancestry used to resolve one committed Scene camera pose. */
+        Result<bool> CameraPlacementMayChange(const Runtime::RuntimeSceneView &scene, Runtime::RuntimeEntityView entity,
+                                              const std::span<const AgentViewportTransform> transforms) {
+            constexpr std::size_t MaximumCameraAncestors = 64;  // Matches SceneCamera's bounded pose resolution.
+            for (std::size_t depth = 0; depth < MaximumCameraAncestors; ++depth) {
+                if (entity.authoredObject &&
+                    std::ranges::find(transforms, entity.authoredObject->value, &AgentViewportTransform::object) != transforms.end())
+                    return Result<bool>::Success(true);
+                if (!entity.parent)
+                    break;
+                const auto parent = scene.Get(*entity.parent);
+                if (parent.HasError())
+                    return Result<bool>::Failure(parent.ErrorValue());
+                entity = parent.Value();
+            }
+            return Result<bool>::Success(false);
+        }
+
+        /** @brief Checks committed cameras once, distinguishing direct removals from inherited transforms. */
+        Result<bool> ReadCameraImpact(const Runtime::RuntimeSceneView &scene, const std::span<const AgentViewportTransform> transforms,
+                                      const std::span<const AgentSceneObjectRemoval> removals) {
+            const auto slots = scene.SlotCount();
+            for (std::size_t slot = 0; slot < slots; ++slot) {
+                const auto entity = scene.EntityAt(slot);
+                if (!entity || !entity->components || !entity->components->camera)
+                    continue;
+                if (entity->authoredObject &&
+                    std::ranges::find(removals, entity->authoredObject->value, &AgentSceneObjectRemoval::object) != removals.end())
+                    return Result<bool>::Success(true);
+                if (!transforms.empty()) {
+                    const auto moved = CameraPlacementMayChange(scene, *entity, transforms);
+                    if (moved.HasError() || moved.Value())
+                        return moved;
+                }
+            }
+            return Result<bool>::Success(false);
+        }
+
         /** @brief Checks the owner lane and captured lifetime before invoking a borrowed workspace callback. */
         template <typename Call>
         auto BindInspectionCall(const std::thread::id owner, const CancellationToken &lifetime, Call call) {
@@ -964,6 +1002,22 @@ namespace Horo::Editor {
             }
             return PreviewAgentSceneEdits(scene, updates, renames, lifetime, std::move(authorized), lights, removals, creations);
         };
+        const auto inspectCameraImpact = [this](const InspectionSceneRevision scene,
+                                                const std::span<const AgentViewportTransform> transforms,
+                                                const std::span<const AgentSceneObjectRemoval> removals) {
+            std::array<std::uint64_t, ObjectInspectionRequest::MaximumObjects> targets{};
+            if (transforms.size() > targets.size() || removals.size() > targets.size() - transforms.size())
+                return Result<bool>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Invalid)));
+            std::ranges::transform(transforms, targets.begin(), &AgentViewportTransform::object);
+            std::ranges::transform(removals, targets.begin() + transforms.size(), &AgentSceneObjectRemoval::object);
+            const auto admitted = InspectAgentSceneEditTargets(scene, std::span{targets}.first(transforms.size() + removals.size()));
+            if (admitted.HasError())
+                return Result<bool>::Failure(admitted.ErrorValue());
+            const auto active = ReadAuthoredRuntimeScene();
+            if (!active || !active->IsCurrent() || active->DefinitionRevision().value != SceneState().document.State().value)
+                return Result<bool>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Stale)));
+            return ReadCameraImpact(*active, transforms, removals);
+        };
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
             .project = std::move(project),
             .authorizationRevision = authorizationRevision,
@@ -984,6 +1038,7 @@ namespace Horo::Editor {
                                                      [this](InspectionSceneRevision scene, std::span<const std::uint64_t> objects) {
             return InspectAgentSceneEditTargets(scene, objects);
         }),
+            .inspectCameraImpact = BindInspectionCall(owner, lifetime, inspectCameraImpact),
             .isSceneReviewPending = BindInspectionCall(owner, lifetime,
                                                        [this](const std::uint64_t review) {
             const auto &active = SceneState().agentReview;

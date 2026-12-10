@@ -347,6 +347,10 @@ namespace Horo::Editor {
             proposeEdits;
         /** @brief Read-only target admission on this exact workspace owner lane. */
         std::function<Result<void>(InspectionSceneRevision, std::span<const std::uint64_t>)> inspectEditTargets;
+        /** @brief Reads potential camera impact of exact authored transforms and removals on the workspace owner lane. */
+        std::function<Result<bool>(InspectionSceneRevision, std::span<const AgentViewportTransform>,
+                                   std::span<const AgentSceneObjectRemoval>)>
+            inspectCameraImpact;
         /** @brief Reads whether the exact viewport review is still pending on this workspace owner lane. */
         std::function<Result<bool>(std::uint64_t)> isSceneReviewPending;
         std::function<void()> retire; /**< Workspace-owned revocation of all callbacks and pending proposals from this binding. */

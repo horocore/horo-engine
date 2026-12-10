@@ -529,9 +529,10 @@ Declining the request discards this consent before provider admission. Approving
 charges the shared provider operation budget and opens cancellable elapsed-time
 feedback. The panel reports model inference and proposal-tool inspection
 separately. Opening viewport review measures its own preparation time.
-The panel lists the typed proposed operations, warns about spatial
-impact, and distinguishes direct camera changes confirmed by the workspace on
-the same revision. The impact summary is withdrawn with the proposal's scope.
+The panel lists the typed proposed operations and warns about spatial impact.
+The workspace checks the same Scene revision for camera removals and for
+transforms on cameras or their ancestors. The impact summary is withdrawn with
+the proposal's scope.
 Open viewport review stages the current result using the same project and
 session authority. The viewport review owns effective impact, Apply and undo.
 The Agent panel tracks the exact staged ID on its workspace owner. Discarding
