@@ -510,6 +510,77 @@ namespace Horo::Editor {
         CHECK(textInputOwned);
     }
 
+    TEST_CASE("New Blackboard confirms a required typed collection default within capacity", "[unit][editor][blackboard][assets]") {
+        using namespace AI;
+        const bool populate = GENERATE(false, true);
+        AuthoringWidgetsFixture fixture;
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateBlackboard("assets");
+        auto &state = browser.State();
+        auto &draft = state.createBlackboard;
+        draft.request.name = "Guard checks";
+        draft.request.keyName = "Check results";
+        draft.request.key.kind = BlackboardValueKind::Boolean;
+        draft.request.key.cardinality = BlackboardValueCardinality::Collection;
+        draft.request.key.maximumCollectionElements = 2;
+        draft.request.key.presence = BlackboardKeyPresence::Required;
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, {}, emit, textInputOwned);
+        };
+        draw();
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
+        REQUIRE(window);
+        const auto press = [&](std::string_view key) {
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(window->GetID(fixture.labels.Get("editor", key).c_str()));
+            draw();
+        };
+        CHECK_FALSE(draft.request.key.defaultValue);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft));
+        press("workspace.blackboard.create_confirm");
+        CHECK(commands.empty());
+        press("workspace.blackboard.use_empty_collection_default");
+        const auto collection = [&]() -> const BlackboardCollectionValue & {
+            REQUIRE(draft.request.key.defaultValue);
+            const auto *typed = std::get_if<BlackboardCollectionValue>(&*draft.request.key.defaultValue);
+            REQUIRE(typed);
+            return *typed;
+        };
+        CHECK(collection().elementKind == BlackboardValueKind::Boolean);
+        REQUIRE(collection().count == 0);
+        CHECK(AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft));
+        if (populate) {
+            press("workspace.blackboard.add_default_element");
+            REQUIRE(collection().count == 1);
+            const auto &element = fixture.labels.Get("editor", "workspace.blackboard.collection_default_item");
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(element.c_str(), 0, window->GetID(0)));
+            draw();
+            REQUIRE(collection().elements.front() == BlackboardScalarValue{true});
+            press("workspace.blackboard.add_default_element");
+            REQUIRE(collection().count == 2);
+            press("workspace.blackboard.add_default_element");
+            CHECK(collection().count == 2);
+            CHECK(collection().elements[0] == BlackboardScalarValue{true});
+            CHECK(collection().elements[1] == BlackboardScalarValue{false});
+        }
+        const auto expected = collection();
+        press("workspace.blackboard.create_confirm");
+        REQUIRE(commands.size() == 1);
+        const auto *created = std::get_if<BlackboardCreationRequest>(&commands.front());
+        REQUIRE(created);
+        CHECK(created->key.presence == BlackboardKeyPresence::Required);
+        CHECK(created->key.cardinality == BlackboardValueCardinality::Collection);
+        CHECK(created->key.maximumCollectionElements == 2);
+        CHECK(created->key.defaultValue == BlackboardValue{expected});
+    }
+
     TEST_CASE("Package Decision contributions follow shared theme tokens without calling provider code",
               "[unit][editor][decision][palette][theme]") {
         using namespace AI;

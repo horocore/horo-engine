@@ -535,6 +535,51 @@ TEST_CASE("Blackboard New atomically creates and opens a schema with an authored
         CHECK(relocated.source->schema == identity);
         CHECK(relocated.source->rows.front().descriptor.key == firstKey);
     }
+    SECTION("required collection defaults persist exact type and order after registered reopen") {
+        const bool populated = GENERATE(false, true);
+        auto &key = draft.request.key;
+        key.kind = populated ? AI::BlackboardValueKind::Boolean : AI::BlackboardValueKind::SignedInteger;
+        key.cardinality = AI::BlackboardValueCardinality::Collection;
+        key.maximumCollectionElements = 2;
+        key.defaultValue.reset();
+        REQUIRE_FALSE(AssetBrowserInteractionSession::ConfirmCreateBlackboard(draft));
+
+        AI::BlackboardCollectionValue value{.elementKind = key.kind};
+        if (populated) {
+            value.elements[0] = true;
+            value.elements[1] = false;
+            value.count = 2;
+        }
+        key.defaultValue = value;
+        const auto collectionCommand = AssetBrowserInteractionSession::ConfirmCreateBlackboard(draft);
+        REQUIRE(collectionCommand);
+        controller.ProcessCommand(ToWorkspaceCommand(*collectionCommand));
+        REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
+
+        const auto registry = project.registry.Snapshot();
+        const auto *record = registry.FindByPath(path);
+        REQUIRE(record);
+        CHECK(record->type.Value() == AI::BlackboardSchemaAssetType);
+        REQUIRE(std::filesystem::is_regular_file(project.root / path));
+        REQUIRE(std::filesystem::is_regular_file(project.root / (std::string{path} + ".horo")));
+        const auto &opened = project.Snapshot(controller);
+        CHECK_FALSE(controller.HasDirtySourceDocuments());
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = opened.document.instance});
+        REQUIRE(controller.ViewModel().Ai().blackboardDocuments.empty());
+
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
+                                   .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
+        const auto &reopened = project.Snapshot(controller);
+        REQUIRE(reopened.source->rows.size() == 1);
+        CHECK(reopened.source->asset == record->id);
+        const auto &saved = reopened.source->rows.front().descriptor;
+        CHECK(saved.kind == key.kind);
+        CHECK(saved.cardinality == AI::BlackboardValueCardinality::Collection);
+        CHECK(saved.maximumCollectionElements == 2);
+        CHECK(saved.presence == AI::BlackboardKeyPresence::Required);
+        CHECK(saved.defaultValue == AI::BlackboardValue{value});
+    }
     SECTION("synthetic requests cannot bypass key and destination validation") {
         command->key.defaultValue = AI::BlackboardScalarValue{true};
         controller.ProcessCommand(ToWorkspaceCommand(*command));

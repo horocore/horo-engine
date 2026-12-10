@@ -131,10 +131,53 @@ namespace Horo::Editor {
             }
         }
 
-        /** @brief Selects the typed scalar default control. Other defaults stay inspectable and clearable. */
+        /** @brief Edits the active Boolean prefix and appends only within the authored and inline capacities. */
+        void DrawBooleanCollectionItems(const BlackboardFieldControls &fields, AI::BlackboardCollectionValue &collection,
+                                        std::size_t capacity, bool draft) {
+            const auto &label = fields.Text("collection_default_item");
+            for (std::size_t index = 0; index < std::min(collection.count, collection.elements.size()); ++index) {
+                auto *value = std::get_if<bool>(&collection.elements[index]);
+                if (!value)
+                    continue;
+                if (draft) {
+                    ImGui::PushID(static_cast<int>(index));
+                    static_cast<void>(Ui::CheckboxControl(label.c_str(), value, fields.fonts));
+                    ImGui::PopID();
+                } else {
+                    fields.Caption(*value ? "value_true" : "value_false");
+                }
+            }
+            const auto canAppend = collection.count < std::min(capacity, collection.elements.size());
+            if (draft && fields.Button("add_default_element", canAppend)) {
+                collection.elements[collection.count] = false;
+                ++collection.count;
+            }
+        }
+
+        /** @brief Authors an explicit empty collection and preserves values without a typed element control. */
+        void DrawCollectionDefault(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &current, bool draft) {
+            if (!current.defaultValue) {
+                fields.Caption("default_none");
+                if (draft && fields.Button("use_empty_collection_default", true))
+                    current.defaultValue = AI::BlackboardCollectionValue{.elementKind = current.kind};
+                return;
+            }
+            auto *collection = std::get_if<AI::BlackboardCollectionValue>(&*current.defaultValue);
+            fields.Caption(collection && collection->count == 0 ? "empty_collection_default" : "default_set");
+            if (collection && current.kind == AI::BlackboardValueKind::Boolean && collection->elementKind == current.kind)
+                DrawBooleanCollectionItems(fields, *collection, current.maximumCollectionElements, draft);
+            if (draft && fields.Button("clear_default", true))
+                current.defaultValue.reset();
+        }
+
+        /** @brief Selects the typed default control and preserves other admitted values. */
         void DrawDefaultField(const BlackboardFieldControls &fields, AI::BlackboardKeyDescriptor &current, std::string &text,
                               std::array<std::string, 3> &coordinate, bool draft) {
             using enum AI::BlackboardValueKind;
+            if (current.cardinality == AI::BlackboardValueCardinality::Collection) {
+                DrawCollectionDefault(fields, current, draft);
+                return;
+            }
             if (current.cardinality == AI::BlackboardValueCardinality::Scalar) {
                 if (current.kind == Boolean) {
                     DrawBooleanDefault(fields, current, draft);
