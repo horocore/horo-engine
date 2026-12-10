@@ -73,6 +73,21 @@ namespace Horo::Application::Internal {
         CookedDecisionDeclarationSource additionalDeclarations{}; /**< Read once only when a selected controller has no declaration. */
     };
 
+    /** @brief Decodes a published plan for one active controller without invoking runtime providers.
+     * @param baseline Assets retained at initial Scene admission.
+     * @param candidate Assets read from one verified committed manifest.
+     * @param scene Exact active Scene asset.
+     * @param artifact Configured cooked graph asset for this controller.
+     * @param controller Current runtime descriptor and its exact schema bindings.
+     * @param providers Provider generation retained at initial admission.
+     * @param limits Original decision codec limits.
+     * @param cancellation Parent lifetime of the replacement operation.
+     * @return Detached plan or a typed rejection. */
+    [[nodiscard]] Result<std::shared_ptr<const AI::CookedDecisionPlan>> AdmitCookedSceneControllerReload(
+        const CommittedSceneAssets &baseline, const CommittedSceneAssets &candidate, Assets::AssetId scene, Assets::AssetId artifact,
+        const AI::AiControllerDescriptor &controller, std::shared_ptr<const AI::DecisionNodeGeneration> providers,
+        AI::DecisionCodecLimits limits, const CancellationToken &cancellation);
+
     /** @brief Builds an immutable descriptor catalog from authenticated plans without activating any provider.
      * @param catalog Existing Controller declarations. @param scene Exact authored Controller topology.
      * @param input Verified asset generation and explicit selections. @param prefabLimits Actual project Prefab limits.

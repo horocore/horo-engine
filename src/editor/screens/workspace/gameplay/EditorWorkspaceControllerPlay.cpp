@@ -364,6 +364,9 @@ namespace Horo::Editor {
         const auto history = m_playSession->AgentInspectionHistory();
         inspection.agents.assign(history.begin(), history.end());
         inspection.decisionDebug = m_playSession->ReadDecisionDebugState();
+        inspection.decisionReload = m_playSession->ReadDecisionReloadRequest();
+        inspection.decisionReloadOutcome =
+            inspection.decisionReload ? m_playSession->ReadDecisionReloadOutcome(*inspection.decisionReload) : std::nullopt;
     }
 
     /** @copydoc EditorWorkspaceController::SetPlayDecisionInspectorVisibility */
@@ -379,6 +382,20 @@ namespace Horo::Editor {
                 if (cmd.playDecisionDebugCommand && m_playSession->ApplyDecisionDebugCommand(*cmd.playDecisionDebugCommand))
                     m_viewModel->PlayInspection().decisionDebug = m_playSession->ReadDecisionDebugState();
                 return true;
+            case EditorWorkspaceViewCommand::ReloadPlayDecision: {
+                auto &inspection = m_viewModel->PlayInspection();
+                if (!cmd.playDecisionReload || inspection.decisionReload != *cmd.playDecisionReload)
+                    return true;
+                const auto scene = m_playSession->SceneView();
+                const auto selected = m_selection.Current().primary;
+                if (!scene || !selected || scene->Find(Runtime::SceneObjectId{selected->value}) != cmd.playDecisionReload->owner)
+                    return true;
+                static_cast<void>(m_playSession->QueueDecisionReload(*cmd.playDecisionReload));
+                inspection.decisionReload = m_playSession->ReadDecisionReloadRequest();
+                inspection.decisionReloadOutcome =
+                    inspection.decisionReload ? m_playSession->ReadDecisionReloadOutcome(*inspection.decisionReload) : std::nullopt;
+                return true;
+            }
             case EditorWorkspaceViewCommand::NavigatePlayDecisionProblem:
                 if (cmd.playDecisionNavigation)
                     NavigatePlayDecisionProblem(*cmd.playDecisionNavigation);

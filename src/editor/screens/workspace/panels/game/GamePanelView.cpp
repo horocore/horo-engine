@@ -42,10 +42,13 @@ namespace Horo::Editor {
 
             const auto inspection =
                 agentInspection.Draw(frame.agentHistory, frame.debug,
-                                     frame.canRequestDecisionAction && std::holds_alternative<std::monostate>(result.action), context);
+                                     frame.canRequestDecisionAction && std::holds_alternative<std::monostate>(result.action), context,
+                                     frame.decisionReload);
             result.visibleAgent = inspection.visibleAgent;
             if (inspection.action)
                 result.action = *inspection.action;
+            else if (inspection.reload)
+                result.action = *inspection.reload;
             return result;
         }
 

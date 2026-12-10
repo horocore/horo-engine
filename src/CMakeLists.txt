@@ -2383,7 +2383,7 @@ add_library(HoroEditorPlaySceneHostInternal STATIC editor/gameplay/EditorPlaySce
 target_compile_features(HoroEditorPlaySceneHostInternal PUBLIC cxx_std_20)
 target_include_directories(HoroEditorPlaySceneHostInternal INTERFACE "$<BUILD_INTERFACE:${_horo_editor_play_host_headers}>")
 target_link_libraries(HoroEditorPlaySceneHostInternal
-    PUBLIC HoroEngine::AISceneModel HoroEngine::GameplaySceneContracts HoroEditorPlaySceneCompositionInternal
+    PUBLIC HoroEngine::AISceneModel HoroEngine::AssetIdentity HoroEngine::GameplaySceneContracts HoroEditorPlaySceneCompositionInternal
     PRIVATE HoroEditorPlaySaveBindingInternal HoroEngine::RuntimeSceneService HoroEngine::SaveSceneContracts)
 
 # Explicit non-installed workspace-to-application Play composition, with no renderer/native API types.

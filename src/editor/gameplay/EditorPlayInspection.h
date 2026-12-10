@@ -6,6 +6,9 @@
 #include "Horo/AI/AIIdentity.h"
 #include "Horo/AI/AITaskSchedulerSettings.h"
 #include "Horo/AI/QueryResultCacheLimits.h"
+#include "Horo/Assets/AssetId.h"
+#include "Horo/Foundation/ErrorCode.h"
+#include "Horo/Foundation/Sha256.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 
 #include <cstddef>
@@ -59,6 +62,36 @@ namespace Horo::Editor {
         EditorPlayDecisionDebugAccess debugAccess{EditorPlayDecisionDebugAccess::ReadOnly};
         EditorPlayQueryInspectionAccess queryInspectionAccess{EditorPlayQueryInspectionAccess::NoLiveSource};
         std::optional<EditorPlayDecisionTiming> decisionTiming;
+    };
+
+    /** @brief Copies the host's reload capability for one selected authored controller in Play. */
+    struct EditorPlayDecisionReloadRequest final {
+        Runtime::EntityRef owner;
+        AI::AgentHandle agent;
+        AI::ControllerTypeId controller;
+        Assets::AssetId artifact;
+        Sha256Digest currentPlan;
+        bool operator==(const EditorPlayDecisionReloadRequest &) const = default;
+
+        /** @brief Compares the selected controller scope across a successful plan replacement. */
+        [[nodiscard]] bool SameTarget(const EditorPlayDecisionReloadRequest &other) const noexcept {
+            return owner == other.owner && agent == other.agent && controller == other.controller && artifact == other.artifact;
+        }
+    };
+
+    /** @brief Product-facing status of an explicit cooked Decision reload. */
+    enum class EditorPlayDecisionReloadState : std::uint8_t {
+        Queued,
+        Applied,
+        AlreadyCurrent,
+        Rejected
+    };
+
+    /** @brief Detached outcome for the originally submitted Play controller capability. */
+    struct EditorPlayDecisionReloadOutcome final {
+        EditorPlayDecisionReloadRequest request;
+        EditorPlayDecisionReloadState state{EditorPlayDecisionReloadState::Queued};
+        std::optional<ErrorCode> error;
     };
 
     /** @brief Owned observations captured for the exact Play Scene and agent. */

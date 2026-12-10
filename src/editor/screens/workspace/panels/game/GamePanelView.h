@@ -34,6 +34,7 @@ namespace Horo::Editor {
         const EditorPlayAiPolicy *aiPolicy{};
         std::span<const EditorPlayAgentInspection> agentHistory;
         const EditorPlayDecisionDebugState *debug{};
+        GameDecisionReloadView decisionReload;
         const std::string *inputMappingLabel{}; /**< Current localized name, present when the Input Mapping panel has a route. */
         bool canRequestDecisionAction{};        /**< Whether the workspace has a command slot for Decision actions. */
         GameMirrorCaptionOverlay captions;
@@ -68,7 +69,8 @@ namespace Horo::Editor {
     struct GameOpenInputMapping final {};
 
     /** @brief One Game action to be routed by the workspace adapter. */
-    using GamePanelAction = std::variant<std::monostate, GameOpenInputMapping, GameDecisionProblemAction, EditorPlayDecisionDebugCommand>;
+    using GamePanelAction = std::variant<std::monostate, GameOpenInputMapping, GameDecisionProblemAction, EditorPlayDecisionDebugCommand,
+                                         EditorPlayDecisionReloadRequest>;
 
     /** @brief Visibility evidence and the action, if any, selected by the Game panel. */
     struct GamePanelResult final {

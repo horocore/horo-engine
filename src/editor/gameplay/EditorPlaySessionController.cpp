@@ -3,6 +3,7 @@
 #include "EditorPlayModulePrograms.h"
 #include "EditorPlaySaveSession.h"
 #include "EditorPlayXrHost.h"
+#include "Horo/AI/AIErrors.h"
 #include "Horo/Gameplay/GameplayAccessibility.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
@@ -874,6 +875,40 @@ namespace Horo::Editor {
         return sceneHost_ ? sceneHost_->ReadDecisionDebugState() : std::nullopt;
     }
 
+    /** @copydoc EditorPlaySessionController::ReadDecisionReloadRequest */
+    std::optional<EditorPlayDecisionReloadRequest> EditorPlaySessionController::ReadDecisionReloadRequest() const {
+        if (!sceneHost_ || fixedAttempt_ || !inspectedOwner_ || inspectionCount_ == 0 ||
+            (state_ != EditorPlaySessionState::Playing && state_ != EditorPlaySessionState::Paused))
+            return std::nullopt;
+        const auto &latest = inspectionHistory_[inspectionCount_ - 1];
+        if (latest.owner != *inspectedOwner_)
+            return std::nullopt;
+        const auto request = sceneHost_->ReadDecisionReloadRequest(latest.owner, latest.agent);
+        return request && request->owner == latest.owner && request->agent == latest.agent ? request : std::nullopt;
+    }
+
+    /** @copydoc EditorPlaySessionController::QueueDecisionReload */
+    Result<void> EditorPlaySessionController::QueueDecisionReload(const EditorPlayDecisionReloadRequest &request) {
+        if (ReadDecisionReloadRequest() != request)
+            return Result<void>::Failure(MakeError(AI::AIErrors::DecisionAssetActivationInvalid));
+        auto queued = sceneHost_->QueueDecisionReload(request);
+        decisionReloadRejection_.reset();
+        if (queued.HasError())
+            decisionReloadRejection_.emplace(request, EditorPlayDecisionReloadState::Rejected, queued.ErrorValue().code);
+        return queued;
+    }
+
+    /** @copydoc EditorPlaySessionController::ReadDecisionReloadOutcome */
+    std::optional<EditorPlayDecisionReloadOutcome> EditorPlaySessionController::ReadDecisionReloadOutcome(
+        const EditorPlayDecisionReloadRequest &scope) const {
+        if (!sceneHost_)
+            return std::nullopt;
+        if (decisionReloadRejection_ && decisionReloadRejection_->request == scope)
+            return decisionReloadRejection_;
+        const auto outcome = sceneHost_->ReadDecisionReloadOutcome();
+        return outcome && outcome->request.SameTarget(scope) ? outcome : std::nullopt;
+    }
+
     /** @copydoc EditorPlaySessionController::ResolveQueryInspectionSource */
     std::optional<Sha256Digest> EditorPlaySessionController::ResolveQueryInspectionSource(const AI::EnvironmentQueryAsset &source) const {
         if (!sceneHost_ || (state_ != EditorPlaySessionState::Playing && state_ != EditorPlaySessionState::Paused))
@@ -900,6 +935,7 @@ namespace Horo::Editor {
         for (auto &captured : std::span{inspectionHistory_}.first(inspectionCount_))
             captured = {};
         inspectionCount_ = 0;
+        decisionReloadRejection_.reset();
     }
 
     std::optional<EditorSceneCollisionReceipt> EditorPlaySessionController::CollisionReceipt() const noexcept {

@@ -72,6 +72,7 @@ namespace Horo::Editor {
     struct ColliderViewportRequest;
     struct DocumentRecoveryRecord;
     struct EditorPlayDecisionDebugCommand;
+    struct EditorPlayDecisionReloadRequest;
     struct InspectorExtensionEdit;
     struct PrefabApplyRecoveryCandidate;
     struct PrefabWorkspaceDocumentRequest;
@@ -131,6 +132,7 @@ namespace Horo::Editor {
         NavigatePlayDecisionProblem,
         NavigatePlayDecisionGraphProblem,
         ControlPlayDecision,
+        ReloadPlayDecision,
         PausePlay,
         ResumePlay,
         StepPlay,
@@ -261,6 +263,7 @@ namespace Horo::Editor {
         std::optional<PlayDecisionGraphNavigationRequest> playDecisionGraphNavigation;
         std::optional<AI::AgentHandle> visiblePlayDecisionInspector;
         std::shared_ptr<const EditorPlayDecisionDebugCommand> playDecisionDebugCommand;
+        std::shared_ptr<const EditorPlayDecisionReloadRequest> playDecisionReload;
         std::optional<DocumentInstanceId> documentMoveBefore;
         std::shared_ptr<const PrefabWorkspaceDocumentRequest> prefabDocument;
         std::shared_ptr<const PrefabApplyRecoveryCandidate> prefabApplyRecovery;

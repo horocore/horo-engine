@@ -685,7 +685,7 @@ horo_allow_target_dependencies(TARGET HoroEditorInspectorComponentViewInternal
         HoroEditorInspectorFieldsInternal HoroEditorGuiContext HoroEditorDesignSystem HoroEditorLocalization HoroEditorGuiLiveApi
         HoroAssetIdentity)
 horo_allow_target_dependencies(TARGET HoroEditorGameInspectionInternal
-    DEPENDENCIES HoroAIInspectionTypes HoroEditorLocalization HoroEditorDesignSystem HoroAssetIdentity)
+    DEPENDENCIES HoroAIInspectionTypes HoroEditorLocalization HoroEditorDesignSystem HoroAssetIdentity HoroEditorLabelWrapInternal)
 horo_allow_target_dependencies(TARGET HoroEditorInspectorFieldsInternal
     DEPENDENCIES HoroEditorInspectorPhysicsFieldsInternal HoroSceneComponentValues)
 horo_allow_target_dependencies(TARGET HoroEditorInspectorPhysicsFieldsInternal
@@ -788,7 +788,7 @@ horo_allow_target_dependencies(TARGET HoroEditorPlaySceneCompositionInternal DEP
 horo_allow_target_dependencies(TARGET HoroEditorPlaySaveBindingInternal DEPENDENCIES HoroSaveManagerProjection)
 horo_allow_target_dependencies(TARGET HoroEditorPlaySceneHostInternal
     DEPENDENCIES HoroEditorPlaySceneCompositionInternal HoroEditorPlaySaveBindingInternal
-        HoroRuntimeSceneService HoroSaveSceneContracts HoroGameplaySceneContracts HoroAISceneModel)
+        HoroRuntimeSceneService HoroSaveSceneContracts HoroGameplaySceneContracts HoroAISceneModel HoroAssetIdentity)
 horo_allow_target_dependencies(TARGET HoroEditorProjectGameplayRegistryInternal
     DEPENDENCIES HoroGameplayAuthoringModel HoroGameplayRuntime HoroGameplayModuleHost HoroGameplayLua HoroNetworkApi
         HoroAI HoroAssetSourcePublication HoroProjectNetworkSettings HoroSaveApi)

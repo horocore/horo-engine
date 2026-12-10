@@ -1,5 +1,6 @@
 #include "GameAgentInspection.h"
 
+#include "EditorUiLabelWrap.h"
 #include "Horo/AI/AiAgentInspection.h"
 #include "Horo/AI/DecisionStepTrace.h"
 #include "Horo/Assets/AssetId.h"
@@ -201,6 +202,48 @@ namespace Horo::Editor {
                 DebugButton("ai_debug_pause", state, Pause, command, context);
             if (state.breakpoint)
                 DebugButton("ai_debug_clear_breakpoint", state, ClearBreakpoint, command, context);
+        }
+
+        /** @brief Draws an explicit cook reload for the exact displayed Plan and shows only related outcomes. */
+        bool DrawDecisionReload(const EditorPlayDecisionReloadRequest &request, const EditorPlayDecisionReloadOutcome *outcome,
+                                const bool canRequestAction, const GameInspectionDrawContext &context) {
+            using enum EditorPlayDecisionReloadState;
+            if (outcome && !outcome->request.SameTarget(request))
+                outcome = nullptr;
+            const auto text = [&](const char *key) -> const std::string & {
+                return kGameTextScope.Text(context.localization, key);
+            };
+            const ScopedAgentIdentity identity{request.agent};
+            const auto controller = request.controller.Value();
+            const auto &artifact = request.artifact.Bytes();
+            auto actionId = ImHashData(&controller, sizeof(controller), ImGui::GetID("##CookedDecisionReload"));
+            actionId = ImHashData(artifact.data(), artifact.size(), actionId);
+            const auto &tokens = Theme::GetActiveTokens();
+            const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Small);
+            const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+            const auto layout = [&] {
+                const Theme::ScopedTextStyle textStyle{context.fonts.sans, metrics.fontSize, Theme::FontPx::Sans};
+                return Ui::MeasureWrappedButtonLabel(text("ai_reload_plan"), "ai_reload_plan", available, metrics);
+            }();
+            ImGui::PushOverrideID(ImHashData(request.currentPlan.bytes.data(), request.currentPlan.bytes.size(), actionId));
+            const bool activated = Ui::Button({.label = layout.label.c_str(),
+                                               .size = {layout.width / tokens.sizes.uiScale, layout.height / tokens.sizes.uiScale},
+                                               .variant = Ui::ButtonVariant::Secondary,
+                                               .enabled = canRequestAction && (!outcome || outcome->state != Queued),
+                                               .font = context.fonts.sans,
+                                               .componentSize = Ui::ComponentSize::Small});
+            ImGui::PopID();
+            if (outcome) {
+                constexpr std::array keys{"ai_reload_queued", "ai_reload_applied", "ai_reload_current", "ai_reload_rejected"};
+                const auto &status = text(keys[static_cast<std::size_t>(outcome->state)]);
+                const auto color = outcome->state == Rejected ? Theme::Warn() : Theme::Muted();
+                const auto width = ImGui::GetContentRegionAvail().x;
+                if (outcome->error)
+                    Ui::WrappedText(width, std::format("{} ({})", status, outcome->error->Value()), color, context.fonts);
+                else
+                    Ui::WrappedText(width, status, color, context.fonts);
+            }
+            return activated;
         }
 
         /** @brief Whether this observation contributes a displayed node or state row. */
@@ -539,7 +582,7 @@ namespace Horo::Editor {
     /** @copydoc GameAgentInspection::Draw */
     GameAgentInspectionResult GameAgentInspection::Draw(const std::span<const EditorPlayAgentInspection> history,
                                                         const EditorPlayDecisionDebugState *debug, const bool canRequestAction,
-                                                        const GameInspectionDrawContext &context) {
+                                                        const GameInspectionDrawContext &context, const GameDecisionReloadView reload) {
         if (history.empty() || !history.back().snapshot) {
             inspectedAgent_ = {};
             comparisonTick_ = 0;
@@ -576,6 +619,11 @@ namespace Horo::Editor {
             DecisionDebugRequest command{.canRequestAction = canRequestAction};
             if (debug)
                 DrawDecisionDebug(*debug, command, context);
+            if (reload.request && reload.request->owner == history.back().owner && reload.request->agent == *result.visibleAgent &&
+                DrawDecisionReload(*reload.request, reload.outcome, canRequestAction && !command.action, context)) {
+                result.reload = *reload.request;
+                command.canRequestAction = false;
+            }
             const auto *comparison = ChooseComparison(history.first(history.size() - 1), history.back().agent, comparisonTick_, context);
             static_cast<void>(
                 Ui::InputTextControl("##AgentKeyFilter", inspectionFilter_, 65, fonts, {.hint = text("ai_inspection_filter").c_str()}));

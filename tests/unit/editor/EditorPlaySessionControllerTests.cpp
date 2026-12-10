@@ -1195,13 +1195,36 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
                                   Decisions::TreeNode(3, AI::DecisionControlKind::Task)},
                                  {Decisions::Edge(1, 1, 2), Decisions::Edge(2, 2, 3)});
     graph.executionTask = Decisions::MakeIdentity<AI::TaskId>(401);
-    const auto decision = inputs.Compile(std::span{&graph, 1}, 84);
+    bool reloadController = false;
+    SECTION("A published cooked controller reloads at the Play Scene cutoff") {
+        reloadController = true;
+        providerState->failure = EditorDecisionFixtureExecutor::FailedCallback::None;
+    }
+    auto compileEnvironment = inputs.Environment();
+    std::optional<std::vector<std::uint8_t>> extraSchema;
+    if (reloadController) {
+        auto captured = AI::BlackboardSchema::Capture(
+            {Decisions::MakeIdentity<AI::BlackboardSchemaId>(9001), 1, AI::BlackboardUnknownValuePolicy::Reject, inputs.schema->Keys()});
+        REQUIRE(captured.HasValue());
+        auto encoded = AI::BlackboardSchemaCodec::Encode(captured.Value());
+        REQUIRE(encoded.HasValue());
+        extraSchema.emplace(std::move(encoded).Value());
+        compileEnvironment.schemas.push_back(std::make_shared<const AI::BlackboardSchema>(std::move(captured).Value()));
+    }
+    const auto compile = [&](const AI::DecisionGraphSource &authored) {
+        auto compiled = AI::DecisionGraphCompiler::Compile(authored.asset, std::span{&authored, 1}, compileEnvironment);
+        REQUIRE(compiled.HasValue());
+        REQUIRE(compiled.Value().plan);
+        return compiled.Value().plan;
+    };
+    const auto decision = compile(graph);
     const auto controller = Decisions::MakeIdentity<AI::ControllerTypeId>(402);
     const auto agent = Decisions::MakeIdentity<AI::AgentId>(403);
     const auto peer = Decisions::MakeIdentity<AI::AgentId>(404);
     constexpr Runtime::SceneObjectId peerObject{8};
     const auto decisionId = Assets::AssetId::FromBytes({0x42});
     const auto schemaId = Assets::AssetId::FromBytes({0x43});
+    const auto extraSchemaId = Assets::AssetId::FromBytes({0x44});
     constexpr auto sceneType = "core.scene";
     constexpr auto treeType = "core.behavior_tree";
     constexpr auto scenePath = "assets/level.horo";
@@ -1283,6 +1306,11 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     const auto schemaPath = std::string{"assets/keys"} + std::string{AI::BlackboardSchemaSourceExtension};
     project.WriteText(schemaPath, {reinterpret_cast<const char *>(schema.Value().data()), schema.Value().size()});
     project.WriteText(schemaPath + ".horo", Cook::SidecarJson(schemaId.ToString(), AI::BlackboardSchemaAssetType));
+    if (extraSchema) {
+        const auto extraPath = std::string{"assets/unused-keys"} + std::string{AI::BlackboardSchemaSourceExtension};
+        project.WriteText(extraPath, {reinterpret_cast<const char *>(extraSchema->data()), extraSchema->size()});
+        project.WriteText(extraPath + ".horo", Cook::SidecarJson(extraSchemaId.ToString(), AI::BlackboardSchemaAssetType));
+    }
     const auto target = project.request.assets.target;
     std::vector<Assets::AssetCookManifestEntry> entries;
     std::vector<std::vector<std::uint8_t>> artifacts;
@@ -1297,6 +1325,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     add(project.sceneId, sceneType, scene.Value());
     add(decisionId, treeType, plan.Value());
     add(schemaId, AI::BlackboardSchemaAssetType, schema.Value());
+    if (extraSchema)
+        add(extraSchemaId, AI::BlackboardSchemaAssetType, *extraSchema);
     REQUIRE(Output::PublishFixture(project.cooked.path, target, entries, artifacts).HasValue());
 
     bool changed = false;
@@ -1419,17 +1449,21 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
             return hearingProbe->Capture(scene, ai, registry, spatial, tick, identity);
         };
     }
+    std::unique_ptr<JobSystem> reloadJobs;
+    if (reloadController)
+        reloadJobs = std::make_unique<JobSystem>(JobSystemConfig{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1});
     const auto projectFactory =
-        MakeEditorProjectSceneFactory(project.jobs, {.cooked = SceneCookSelection{project.cooked.path, target},
-                                                     .decisions = EditorPlayDecisionSelection{project.project.dir.path,
-                                                                                              project.sceneId,
-                                                                                              {{controller, decisionId, {}}},
-                                                                                              std::move(disclosure),
-                                                                                              livePerception ? perceptionPath : "",
-                                                                                              Duration::FromMilliseconds(10),
-                                                                                              decisionDebug || projectDisallowsDebug ||
-                                                                                                  deferStepUntilWake},
-                                                     .perceptionEvents = std::move(hearingProducer)});
+        MakeEditorProjectSceneFactory(reloadJobs ? *reloadJobs : project.jobs,
+                                      {.cooked = SceneCookSelection{project.cooked.path, target},
+                                       .decisions =
+                                           EditorPlayDecisionSelection{project.project.dir.path,
+                                                                       project.sceneId,
+                                                                       {{controller, decisionId, {}}},
+                                                                       std::move(disclosure),
+                                                                       livePerception ? perceptionPath : "",
+                                                                       Duration::FromMilliseconds(10),
+                                                                       decisionDebug || projectDisallowsDebug || deferStepUntilWake},
+                                       .perceptionEvents = std::move(hearingProducer)});
     const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
         return projectFactory(project.project.dir.path, id, definition);
     };
@@ -1533,6 +1567,101 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     const auto &inspection = play.AgentInspectionHistory().front();
     CHECK(inspection.owner == selectedEntity);
     CHECK(inspection.tick == 1);
+    if (reloadController) {
+        using ReloadState = Editor::EditorPlayDecisionReloadState;
+        const auto initial = play.ReadDecisionReloadRequest();
+        REQUIRE(initial);
+        CHECK(initial->controller == controller);
+        CHECK(initial->artifact == decisionId);
+        CHECK(initial->currentPlan == decision->Digest());
+        const auto jobsBefore = reloadJobs->SnapshotIfChanged(0);
+        REQUIRE(play.QueueDecisionReload(*initial).HasValue());
+        REQUIRE(play.QueueDecisionReload(*initial).HasValue());
+        const auto workerFinished = [&] {
+            const auto snapshot = reloadJobs->SnapshotIfChanged(jobsBefore ? jobsBefore->revision : 0);
+            return snapshot && std::ranges::any_of(snapshot->jobs, [&](const auto &job) {
+                return job.state == JobState::Succeeded &&
+                       (!jobsBefore || std::ranges::find(jobsBefore->jobs, job.id, &JobSnapshot::id) == jobsBefore->jobs.end());
+            });
+        };
+        const auto jobDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (!workerFinished() && std::chrono::steady_clock::now() < jobDeadline)
+            std::this_thread::yield();
+        REQUIRE(workerFinished());
+        REQUIRE(tick().HasValue());
+        const auto pending = play.ReadDecisionReloadOutcome(*initial);
+        REQUIRE(pending);
+        CHECK(pending->state == ReloadState::Queued);
+        REQUIRE(play.Pause().HasValue());
+        play.PresentationUpdate({0});
+        const auto unchanged = play.ReadDecisionReloadOutcome(*initial);
+        REQUIRE(unchanged);
+        CHECK(unchanged->state == ReloadState::AlreadyCurrent);
+        const auto reload = [&](const Editor::EditorPlayDecisionReloadRequest &scope) {
+            REQUIRE(play.QueueDecisionReload(scope).HasValue());
+            REQUIRE(play.QueueDecisionReload(scope).HasValue());
+            auto outcome = play.ReadDecisionReloadOutcome(scope);
+            REQUIRE(outcome);
+            CHECK(outcome->state == ReloadState::Queued);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            do {
+                play.PresentationUpdate({0});
+                outcome = play.ReadDecisionReloadOutcome(scope);
+                if (outcome && outcome->state != ReloadState::Queued)
+                    return *outcome;
+                std::this_thread::yield();
+            } while (std::chrono::steady_clock::now() < deadline);
+            FAIL("Cooked controller preparation did not reach a Scene cutoff");
+            return Editor::EditorPlayDecisionReloadOutcome{scope};
+        };
+        const auto &retainedTask = providerState->firstContinuation;
+        REQUIRE(retainedTask.IsCurrent());
+
+        auto revised = Decisions::Tree(84,
+                                       {Decisions::TreeNode(1, AI::DecisionControlKind::Root), condition,
+                                        Decisions::TreeNode(4, AI::DecisionControlKind::Task)},
+                                       {Decisions::Edge(1, 1, 2), Decisions::Edge(2, 2, 4)});
+        revised.executionTask = graph.executionTask;
+        const auto replacement = compile(revised);
+        const auto updated = AI::DecisionPlanCodec::EncodeCooked(*replacement);
+        REQUIRE(updated.HasValue());
+        const auto publish = [&](const std::vector<std::uint8_t> &sceneBytes) {
+            entries.clear();
+            artifacts.clear();
+            add(project.sceneId, sceneType, sceneBytes);
+            add(decisionId, treeType, updated.Value());
+            add(schemaId, AI::BlackboardSchemaAssetType, schema.Value());
+            REQUIRE(extraSchema);
+            add(extraSchemaId, AI::BlackboardSchemaAssetType, *extraSchema);
+            REQUIRE(Output::PublishFixture(project.cooked.path, target, entries, artifacts).HasValue());
+        };
+        auto changedScene = scene.Value();
+        changedScene.back() ^= 1U;
+        publish(changedScene);
+        const auto rejected = reload(*initial);
+        CHECK(rejected.state == ReloadState::Rejected);
+        REQUIRE(rejected.error);
+        CHECK(rejected.error->Value() == AI::AIErrors::DecisionAssetActivationInvalid.code.Value());
+        CHECK(play.ReadDecisionReloadRequest() == initial);
+        CHECK(retainedTask.IsCurrent());
+
+        publish(scene.Value());
+        CHECK(reload(*initial).state == ReloadState::Applied);
+        const auto active = play.ReadDecisionReloadRequest();
+        REQUIRE(active);
+        CHECK(active->SameTarget(*initial));
+        CHECK(active->currentPlan == replacement->Digest());
+        CHECK_FALSE(retainedTask.IsCurrent());
+        CHECK(play.QueueDecisionReload(*initial).HasError());
+        REQUIRE(play.Resume().HasValue());
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->startTick == 3);
+        CHECK(providerState->continuation.IsCurrent());
+        CHECK(play.SceneView()->Find({7}) == selectedEntity);
+        play.Stop();
+        lifecycle.Shutdown();
+        return;
+    }
     if (multipleProviderFailures) {
         REQUIRE(providerState->secondFailedAgent.IsValid());
         REQUIRE(inspection.agent == providerState->secondFailedAgent);

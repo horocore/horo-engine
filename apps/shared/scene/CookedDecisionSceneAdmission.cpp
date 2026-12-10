@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <map>
 #include <new>
+#include <ranges>
 #include <set>
 
 namespace Horo::Application::Internal {
@@ -440,6 +441,63 @@ namespace Horo::Application::Internal {
             return Result<Catalog>::Success(std::move(admitted));
         }
     }  // namespace
+
+    /** @copydoc AdmitCookedSceneControllerReload */
+    Result<std::shared_ptr<const AI::CookedDecisionPlan>> AdmitCookedSceneControllerReload(
+        const CommittedSceneAssets &baseline, const CommittedSceneAssets &candidate, const Assets::AssetId scene,
+        const Assets::AssetId artifact, const AI::AiControllerDescriptor &controller,
+        std::shared_ptr<const AI::DecisionNodeGeneration> providers, const AI::DecisionCodecLimits limits,
+        const CancellationToken &cancellation) {
+        using Reload = Result<std::shared_ptr<const AI::CookedDecisionPlan>>;
+        if (cancellation.IsCancellationRequested())
+            return Reload::Failure(JobCancelled().ErrorValue());
+        const auto *activeScene = baseline.Find(scene);
+        const auto *publishedScene = candidate.Find(scene);
+        const auto *publishedPlan = candidate.Find(artifact);
+        if (!activeScene || !publishedScene || activeScene->payloadDigest != publishedScene->payloadDigest || !publishedPlan ||
+            publishedPlan->type.Value() != AI::DecisionAssetType(controller.decisionKind) || !controller.cookedPlan ||
+            !controller.blackboardSchema || !providers)
+            return Reload::Failure(MakeError(AI::AIErrors::DecisionAssetActivationInvalid,
+                                             "The committed cook must retain the active Scene and the selected controller asset."));
+
+        const auto schemaAsset = [](const Assets::AssetCookArtifact &entry) {
+            return entry.type.Value() == AI::BlackboardSchemaAssetType;
+        };
+        auto before = baseline.Artifacts() | std::views::filter(schemaAsset);
+        auto after = candidate.Artifacts() | std::views::filter(schemaAsset);
+        if (!std::ranges::equal(before, after, [](const auto &left, const auto &right) {
+            return left.id == right.id && left.payloadDigest == right.payloadDigest;
+        }))
+            return Reload::Failure(MakeError(AI::AIErrors::DecisionAssetSchemaIncompatible));
+
+        try {
+            const AI::DecisionCompilationEnvironment source{.nodes = std::move(providers)};
+            const CookedDecisionSceneBinding binding{.controller = controller.controller, .artifact = artifact};
+            auto resolved = ResolveEnvironment({baseline, source, std::span{&binding, 1}, limits, {}}, cancellation);
+            if (resolved.HasError())
+                return Reload::Failure(std::move(resolved).ErrorValue());
+            auto environment = std::move(resolved).Value();
+            auto &schemas = environment.schemas;
+            const auto schema = std::ranges::find_if(schemas, [&](const auto &current) {
+                return current->Identity() == controller.blackboardSchema->Identity() &&
+                       current->Version() == controller.blackboardSchema->Version();
+            });
+            if (schema == schemas.end())
+                return Reload::Failure(MakeError(AI::AIErrors::DecisionAssetSchemaMissing));
+            *schema = controller.blackboardSchema;
+            auto plan = DecodePlan(environment, limits, *publishedPlan);
+            if (plan.HasError())
+                return plan;
+            if (cancellation.IsCancellationRequested())
+                return Reload::Failure(JobCancelled().ErrorValue());
+            auto descriptor = controller;
+            if (auto bound = BindPlan(descriptor, plan.Value(), nullptr); bound.HasError())
+                return Reload::Failure(bound.ErrorValue());
+            return plan;
+        } catch (const std::bad_alloc &) {
+            return Reload::Failure(MakeError(AI::AIErrors::DecisionAssetStorageUnavailable));
+        }
+    }
 
     Result<std::vector<CookedDecisionSceneBinding>> ConfigureSceneLocalPolicies(const std::span<const CookedDecisionSceneBinding> bindings,
                                                                                 const ProjectLocalPolicySettings *policy,

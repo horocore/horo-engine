@@ -71,6 +71,11 @@ namespace Horo::Editor {
                 command.playDecisionDebugCommand = std::make_shared<const EditorPlayDecisionDebugCommand>(action);
             }
 
+            void operator()(const EditorPlayDecisionReloadRequest &request) const {
+                command.command = EditorWorkspaceViewCommand::ReloadPlayDecision;
+                command.playDecisionReload = std::make_shared<const EditorPlayDecisionReloadRequest>(request);
+            }
+
             void operator()(GameDecisionProblemAction action) const {
                 switch (action) {
                     case GameDecisionProblemAction::None:
@@ -127,6 +132,11 @@ namespace Horo::Editor {
             .aiPolicy = inspection.aiPolicy ? &*inspection.aiPolicy : nullptr,
             .agentHistory = inspection.agents,
             .debug = inspection.decisionDebug ? &*inspection.decisionDebug : nullptr,
+            .decisionReload =
+                {
+                    .request = inspection.decisionReload ? &*inspection.decisionReload : nullptr,
+                    .outcome = inspection.decisionReloadOutcome ? &*inspection.decisionReloadOutcome : nullptr,
+                },
             .inputMappingLabel = inputMappingDock ? &kInputMappingTextScope.Text(context.localization, "title") : nullptr,
             .canRequestDecisionAction = command.command == EditorWorkspaceViewCommand::None,
             .captions = {context.playCaptions, &DrawViewportPlayCaptions},

@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/panels/game/GamePanelView.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -74,6 +75,18 @@ namespace Horo::Editor::Tests {
             ImGui::ActivateItemByID(ImHashStr(kGameTextScope.Text(localization, key).c_str(), 0, AgentControlScope(window, agent, scope)));
         }
 
+        /** @brief Queues activation of the control shown for one exact cooked plan. */
+        void ActivateReload(ImGuiWindow &window, const EditorPlayDecisionReloadRequest &request) {
+            const auto controller = request.controller.Value();
+            const auto &artifact = request.artifact.Bytes();
+            const auto agent = AgentControlScope(window, request.agent);
+            auto seed = ImHashData(&controller, sizeof(controller), ImHashStr("##CookedDecisionReload", 0, agent));
+            seed = ImHashData(artifact.data(), artifact.size(), seed);
+            seed = ImHashData(request.currentPlan.bytes.data(), request.currentPlan.bytes.size(), seed);
+            ImGui::FocusWindow(&window);
+            ImGui::ActivateItemByID(ImHashStr("###ai_reload_plan", 0, seed));
+        }
+
         /** @brief Opens the shared baseline picker for one displayed agent. */
         void ActivateComparisonPicker(ImGuiWindow &window, AI::AgentHandle agent) {
             constexpr const char *Combo = "##AgentBaseline";
@@ -127,6 +140,105 @@ namespace Horo::Editor::Tests {
             return output;
         }
     }  // namespace
+
+    TEST_CASE("Game reload uses only the displayed cooked controller and keeps its scoped status", "[unit][editor][game][ai]") {
+        HeadlessEditorGuiFixture gui;
+
+        const struct ScopedUiScale final {
+            ScopedUiScale() {
+                Theme::ApplyUiScale(200, 1.0F);
+            }
+
+            ~ScopedUiScale() {
+                Theme::ApplyUiScale(100, 1.0F);
+            }
+        } scale;
+
+        const auto *locale = GENERATE("en-US", "tr-TR");
+        LocalizationService localization{LocaleTag{locale}};
+        LoadCatalog(localization, locale);
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        const auto label = [&](const char *key) -> const std::string & {
+            return kGameTextScope.Text(localization, key);
+        };
+        GameAgentInspection inspection;
+        const AI::AgentHandle agent{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
+        const Runtime::EntityRef entity{{19}, {1, 1}};
+        const EditorPlayDecisionReloadRequest initial{entity, agent, AI::ControllerTypeId::Create(3).Value(),
+                                                      Assets::AssetId::FromBytes({4}), Sha256Digest{{5}}};
+        auto current = initial;
+        current.currentPlan.bytes.front() = 6;
+        auto selected = Snapshot(agent, 1);
+        selected.owner = entity;
+        const std::array history{selected};
+        const auto draw = [&](GameDecisionReloadView reload, const bool canRequest = true) {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({185, 650});
+            ImGui::Begin("Game reload test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            auto result = DrawGamePanel(ImGui::GetContentRegionAvail(),
+                                        {.state = EditorPlayState::Playing,
+                                         .agentHistory = history,
+                                         .decisionReload = reload,
+                                         .canRequestDecisionAction = canRequest},
+                                        nullptr, inspection, context);
+            std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            return std::pair{std::move(result), std::move(text)};
+        };
+        const auto withoutLayoutWhitespace = [](std::string value) {
+            std::erase_if(value, [](const char byte) {
+                return byte == ' ' || byte == '\n' || byte == '\r';
+            });
+            return value;
+        };
+        const auto shows = [&](const std::string &text, const char *key) {
+            return withoutLayoutWhitespace(text).find(withoutLayoutWhitespace(label(key))) != std::string::npos;
+        };
+        static_cast<void>(draw({.request = &initial}));
+        auto *window = ImGui::FindWindowByName("Game reload test");
+        REQUIRE(window);
+        auto *game = FindInspectionChild(window, "##GameContent");
+        REQUIRE(game);
+        Activate(*game, localization, "ai_inspection_title");
+        CHECK_FALSE(shows(draw({}).second, "ai_reload_plan"));
+        const auto narrow = draw({.request = &initial}).second;
+        CHECK(shows(narrow, "ai_reload_plan"));
+        CHECK(narrow.find(label("ai_reload_plan")) == std::string::npos);
+        auto *child = FindInspectionChild(game);
+        REQUIRE(child);
+        ActivateReload(*child, initial);
+        CHECK(std::holds_alternative<std::monostate>(draw({.request = &initial}, false).first.action));
+
+        ActivateReload(*child, initial);
+        const auto emitted = draw({.request = &initial});
+        REQUIRE(std::holds_alternative<EditorPlayDecisionReloadRequest>(emitted.first.action));
+        CHECK(std::get<EditorPlayDecisionReloadRequest>(emitted.first.action) == initial);
+
+        const EditorPlayDecisionReloadOutcome queued{initial, EditorPlayDecisionReloadState::Queued};
+        ActivateReload(*child, initial);
+        const auto pending = draw({.request = &initial, .outcome = &queued});
+        CHECK(std::holds_alternative<std::monostate>(pending.first.action));
+        CHECK(shows(pending.second, "ai_reload_queued"));
+
+        const EditorPlayDecisionReloadOutcome applied{initial, EditorPlayDecisionReloadState::Applied};
+        ActivateReload(*child, initial);
+        const auto replaced = draw({.request = &current, .outcome = &applied});
+        CHECK(std::holds_alternative<std::monostate>(replaced.first.action));
+        CHECK(shows(replaced.second, "ai_reload_applied"));
+
+        auto other = initial;
+        other.controller = AI::ControllerTypeId::Create(8).Value();
+        const EditorPlayDecisionReloadOutcome unrelated{other, EditorPlayDecisionReloadState::Applied};
+        CHECK_FALSE(shows(draw({.request = &current, .outcome = &unrelated}).second, "ai_reload_applied"));
+
+        const EditorPlayDecisionReloadOutcome denied{current, EditorPlayDecisionReloadState::Rejected, ErrorCode{"ai.reload.fixture"}};
+        const auto rejected = draw({.request = &current, .outcome = &denied}).second;
+        CHECK(shows(rejected, "ai_reload_rejected"));
+        CHECK(rejected.find("ai.reload.fixture") != std::string::npos);
+    }
 
     TEST_CASE("Game inspection reports the visible agent while fencing debugger actions", "[unit][editor][game][ai]") {
         HeadlessEditorGuiFixture gui;

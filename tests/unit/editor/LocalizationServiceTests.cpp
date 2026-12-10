@@ -972,6 +972,11 @@ namespace {
                                           "workspace.game.ai_debug_step",
                                           "workspace.game.ai_debug_step_pending",
                                           "workspace.game.ai_debug_resume",
+                                          "workspace.game.ai_reload_plan",
+                                          "workspace.game.ai_reload_queued",
+                                          "workspace.game.ai_reload_applied",
+                                          "workspace.game.ai_reload_current",
+                                          "workspace.game.ai_reload_rejected",
                                           "workspace.game.ai_debug_set_breakpoint",
                                           "workspace.game.ai_debug_clear_breakpoint"};
         constexpr std::array policyKeys{"workspace.game.ai_policy_agent_capacity",     "workspace.game.ai_policy_commands",

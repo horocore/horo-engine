@@ -27,6 +27,8 @@ namespace Horo::Editor {
         bool decisionObjectAvailable{};
         std::vector<EditorPlayAgentInspection> agents;
         std::optional<EditorPlayDecisionDebugState> decisionDebug;
+        std::optional<EditorPlayDecisionReloadRequest> decisionReload;
+        std::optional<EditorPlayDecisionReloadOutcome> decisionReloadOutcome;
         DocumentInstanceId queryDocument;
         EditorPlayQueryInspection queryInspection;
     };

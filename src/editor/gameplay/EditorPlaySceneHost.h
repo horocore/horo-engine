@@ -178,6 +178,20 @@ namespace Horo::Editor {
             return std::nullopt;
         }
 
+        /** @brief Copies the exact currently reloadable authored controller scope for the selected Play agent. */
+        [[nodiscard]] virtual std::optional<EditorPlayDecisionReloadRequest> ReadDecisionReloadRequest(Runtime::EntityRef,
+                                                                                                       AI::AgentHandle) const {
+            return std::nullopt;
+        }
+
+        /** @brief Queues an already published cooked Decision for admission at the Scene owner's cutoff. */
+        [[nodiscard]] virtual Result<void> QueueDecisionReload(const EditorPlayDecisionReloadRequest &);
+
+        /** @brief Copies the latest detached outcome, scoped to the request that initiated it. */
+        [[nodiscard]] virtual std::optional<EditorPlayDecisionReloadOutcome> ReadDecisionReloadOutcome() const {
+            return std::nullopt;
+        }
+
         /** @brief Reports an explicit host-selected committed Decision configuration awaiting the project provider lease. */
         [[nodiscard]] virtual bool RequiresDecisionProviders() const noexcept {
             return false;

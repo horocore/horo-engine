@@ -208,6 +208,14 @@ namespace Horo::Editor {
         /** @brief Copies the live control state separately from the bounded inspection history. */
         [[nodiscard]] std::optional<EditorPlayDecisionDebugState> ReadDecisionDebugState() const noexcept;
 
+        /** @brief Copies the reload capability of the currently inspected Play entity and agent. */
+        [[nodiscard]] std::optional<EditorPlayDecisionReloadRequest> ReadDecisionReloadRequest() const;
+        /** @brief Routes an exact still-current reload request between fixed attempts. */
+        [[nodiscard]] Result<void> QueueDecisionReload(const EditorPlayDecisionReloadRequest &request);
+        /** @brief Copies the scoped outcome, including a synchronous rejection of the current selection. */
+        [[nodiscard]] std::optional<EditorPlayDecisionReloadOutcome> ReadDecisionReloadOutcome(
+            const EditorPlayDecisionReloadRequest &scope) const;
+
         /** @brief Borrows chronological detached snapshots until the next refresh or Play transition. */
         [[nodiscard]] std::span<const EditorPlayAgentInspection> AgentInspectionHistory() const noexcept;
         /** @brief Resolves a saved source through the current Play schema and committed query inventory. */
@@ -304,6 +312,7 @@ namespace Horo::Editor {
         std::unique_ptr<EditorPlaySceneHost> sceneHost_;
         std::array<EditorPlayAgentInspection, AgentInspectionHistoryLimit> inspectionHistory_{};
         std::optional<Runtime::EntityRef> inspectedOwner_;
+        std::optional<EditorPlayDecisionReloadOutcome> decisionReloadRejection_;
         std::size_t inspectionCount_{};
         std::uint64_t lastInspectionTick_{};
         const Gameplay::BehaviorRegistry *pendingRegistry_{}; /**< Frozen module owner remains alive while Starting. */
