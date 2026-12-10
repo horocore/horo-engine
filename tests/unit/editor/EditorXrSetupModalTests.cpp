@@ -210,6 +210,56 @@ namespace {
         }
     }
 
+    TEST_CASE("XR Setup distinguishes available eye-gaze preview from a capability not requested by the profile",
+              "[editor][xr][setup][inspection]") {
+        using Capability = XR::XRCapability;
+        using State = XR::XRCapabilityState;
+        using Decision = XR::XRFeatureDecisionState;
+        SetupFixture fixture;
+        REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(fixture.gui.localization.ActivatePrepared());
+        auto &inspection = fixture.setup.inspection;
+        inspection.session = XR::XRSessionState::Focused;
+        inspection.status = EditorXrInspectionStatus::WaitingForSample;
+        inspection.runtimeGeneration = 1;
+        inspection.systemGeneration = 2;
+        inspection.sessionGeneration = 3;
+        inspection.capabilityRevision = 4;
+        inspection.focused = true;
+        inspection.capabilities = {{{Capability::Projection, State::Available, Decision::Required},
+                                    {Capability::ViewSpace, State::Available, Decision::Required},
+                                    {Capability::LocalSpace, State::Available, Decision::Required},
+                                    {Capability::StageSpace, State::Available, Decision::NotRequested},
+                                    {Capability::CanonicalInputProjection, State::Available, Decision::Required},
+                                    {Capability::HandTracking, State::Unsupported, Decision::NotRequested},
+                                    {Capability::EyeGaze, State::Available, Decision::NotRequested}}};
+
+        const auto text = fixture.Draw();
+        const auto stage = text.find(fixture.Label("inspect_stage"));
+        const auto afterStage = text.find(fixture.Label("inspect_action_projection"), stage);
+        REQUIRE(stage != std::string::npos);
+        REQUIRE(afterStage != std::string::npos);
+        CHECK(text.substr(stage, afterStage - stage).find(fixture.Label("inspect_not_requested")) != std::string::npos);
+        const auto gaze = text.find(fixture.Label("inspect_eye_gaze"));
+        REQUIRE(gaze != std::string::npos);
+        const auto gazeRow = text.substr(gaze);
+        INFO("English gaze row:\n" << gazeRow);
+        CHECK(gazeRow.find(fixture.Label("inspect_available")) != std::string::npos);
+        CHECK(gazeRow.find("Outside negotiated profile") != std::string::npos);
+        CHECK(gazeRow.find(fixture.Label("inspect_not_requested")) == std::string::npos);
+        CHECK(text.find(fixture.Label("inspect_redacted")) != std::string::npos);
+        CHECK(text.find(fixture.Label("inspect_capture_ms")) == std::string::npos);
+        CHECK(text.find(fixture.Label("inspect_poses")) == std::string::npos);
+
+        const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/tr-TR.json";
+        REQUIRE(fixture.gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"tr-TR"}));
+        REQUIRE(fixture.gui.localization.ActivatePrepared());
+        const auto translated = fixture.Draw();
+        CHECK(translated.find("Kabul edilen profilin dışında") != std::string::npos);
+        CHECK(translated.find("Outside negotiated profile") == std::string::npos);
+    }
+
     TEST_CASE("XR Setup reports a redacted request rejection without replacing retained qualification", "[editor][xr][setup]") {
         SetupFixture fixture;
         fixture.setup.report.mayRequestTest = true;

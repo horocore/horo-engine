@@ -213,7 +213,10 @@ namespace Horo::Editor {
         for (const auto &entry : report.capabilities) {
             rows.Begin(Text(CapabilityKey(entry.kind)));
             rows.Cell(Text(InspectionKey(entry.observed, CapabilityStateKeys)));
-            rows.Cell(Text(InspectionKey(entry.decision, DecisionKeys)));
+            const auto *decision = entry.kind == XR::XRCapability::EyeGaze && entry.decision == XR::XRFeatureDecisionState::NotRequested
+                                       ? "inspect_outside_profile"
+                                       : InspectionKey(entry.decision, DecisionKeys);
+            rows.Cell(Text(decision));
         }
     }
 

@@ -4485,6 +4485,7 @@
     "workspace.xr_setup.inspect_temporary": {"text": "Geçici olarak kullanılamıyor"},
     "workspace.xr_setup.inspect_policy_disabled": {"text": "İlke gereği kapalı"},
     "workspace.xr_setup.inspect_not_requested": {"text": "İstenmedi"},
+    "workspace.xr_setup.inspect_outside_profile": {"text": "Kabul edilen profilin dışında"},
     "workspace.xr_setup.inspect_required": {"text": "Zorunlu"},
     "workspace.xr_setup.inspect_optional_enabled": {"text": "İsteğe bağlı ve etkin"},
     "workspace.xr_setup.inspect_optional_disabled": {"text": "İsteğe bağlı ve kapalı"},

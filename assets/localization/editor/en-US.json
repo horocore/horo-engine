@@ -4485,6 +4485,7 @@
     "workspace.xr_setup.inspect_temporary": {"text": "Temporarily unavailable"},
     "workspace.xr_setup.inspect_policy_disabled": {"text": "Disabled by policy"},
     "workspace.xr_setup.inspect_not_requested": {"text": "Not requested"},
+    "workspace.xr_setup.inspect_outside_profile": {"text": "Outside negotiated profile"},
     "workspace.xr_setup.inspect_required": {"text": "Required"},
     "workspace.xr_setup.inspect_optional_enabled": {"text": "Optional and enabled"},
     "workspace.xr_setup.inspect_optional_disabled": {"text": "Optional and disabled"},
