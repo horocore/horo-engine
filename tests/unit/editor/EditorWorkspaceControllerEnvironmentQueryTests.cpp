@@ -329,6 +329,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     bool framePoint = false;
     bool frameWinner = false;
     bool editBeforeFrame = false;
+    bool movedFilterEarlier = false;
     SECTION("registered provider choices are named and used only with the host grants") {
         auto selection = location;
         SECTION("the owner grants the selected provider capability") {
@@ -435,9 +436,38 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
             authored.stages.back().executionOrder = 2;
             scored = EnvironmentQueryAsset::Capture(authored);
             REQUIRE(scored.HasValue());
+            SECTION("the authored order matches the stable order") {}
+            SECTION("moving the filter earlier preserves scores and changes the stage presentation order") {
+                movedFilterEarlier = true;
+            }
         }
         project.WriteAsset(scored.Value());
         Project::Open(controller, Project::Path);
+        if (movedFilterEarlier) {
+            const auto beforeSource = document.source;
+            const auto apply = [&](const EnvironmentQueryEditRequest &request) {
+                controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
+                                           .ai = WorkspaceAiAuthoringRequests{.environmentQueryEdit = request}});
+            };
+            const EnvironmentQueryEditRequest move{.fence = {document.identity.instance, document.revision},
+                                                   .stageChange = EnvironmentQueryStageMove{*filterStage, *distanceStage}};
+            apply(move);
+            REQUIRE_FALSE(document.diagnostic);
+            REQUIRE(document.dirty);
+            CHECK(document.source == beforeSource);
+            CHECK(document.query->Stages()[1].id == *filterStage);
+            CHECK(document.query->Stages()[2].id == *distanceStage);
+            const auto movedRevision = document.revision;
+            REQUIRE(movedRevision != move.fence.revision);
+            apply(move);
+            REQUIRE(document.diagnostic);
+            CHECK(document.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+            CHECK(document.revision == movedRevision);
+            apply({.fence = {document.identity.instance, movedRevision}, .action = EnvironmentQueryEditAction::Save});
+            REQUIRE_FALSE(document.diagnostic);
+            REQUIRE_FALSE(document.dirty);
+            REQUIRE(document.source != beforeSource);
+        }
         auto edited = pinned;
         edited.source = document.source;
         submit(edited);
@@ -638,19 +668,22 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
         REQUIRE(preview.candidates.size() == 25);
         REQUIRE(preview.stages.size() == 50);
         CHECK(preview.winnerCount == 5);
-        const auto &diagonalScore = preview.stages[12];
+        const auto distanceSlot = movedFilterEarlier ? 1U : 0U;
+        const auto filterSlot = movedFilterEarlier ? 0U : 1U;
+        const auto &diagonalScore = preview.stages[12 + distanceSlot];
         CHECK(diagonalScore.candidateIndex == 6);
         CHECK(diagonalScore.score.stage == *distanceStage);
         CHECK(diagonalScore.score.status == QueryScoreStatus::Eligible);
-        const auto &diagonalFilter = preview.stages[13];
+        const auto &diagonalFilter = preview.stages[12 + filterSlot];
         CHECK(diagonalFilter.candidateIndex == 6);
         CHECK(diagonalFilter.score.stage == *filterStage);
         CHECK(diagonalFilter.score.status == QueryScoreStatus::Filtered);
-        CHECK(preview.stages[24].score.contribution == 0.25);
-        CHECK(preview.stages[25].score.contribution == 0.75);
+        CHECK(preview.stages[24 + distanceSlot].score.contribution == 0.25);
+        CHECK(preview.stages[24 + filterSlot].score.contribution == 0.75);
         REQUIRE_FALSE(preview.winners.empty());
         CHECK(preview.winners.front().itemIndex == 12);
         CHECK(preview.winners.front().scoreKey == QueryScoringPlan::ScoreKeyScale);
+        CHECK(preview.candidates[12].point == Math::WorldCoordinate64::FromMillimeters(2000, 3000, -4000));
         CHECK(model.documentRevision == pinned.scene);
         CHECK(active->IsCurrent());
         return;

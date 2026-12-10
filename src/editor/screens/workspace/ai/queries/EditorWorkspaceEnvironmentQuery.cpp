@@ -134,10 +134,16 @@ namespace Horo::Editor {
 
         using LatticePreviewTest = std::variant<LatticePreviewDistance, AI::QueryStageId, LatticePreviewNavigation>;
 
+        /** @brief One test in authored order and its stable scoring sample slot. */
+        struct LatticePreviewStage final {
+            LatticePreviewTest test;
+            std::size_t sampleSlot{};
+        };
+
         /** @brief Detached native test programs and their canonical query ranking rules. */
         struct LatticePreviewScoring final {
             AI::QueryScoringPlan plan;
-            std::vector<LatticePreviewTest> tests;
+            std::vector<LatticePreviewStage> tests;
             std::optional<AI::QueryPointVisibilityStageSettings> visibility;
             std::optional<AI::QueryPointNavigationStageSettings> navigation;
         };
@@ -151,14 +157,14 @@ namespace Horo::Editor {
             const auto authored = plan.Stages().subspan(1);
             const auto &visibility = settings.visibility;
             const auto &navigation = settings.navigation;
-            std::vector<LatticePreviewTest> tests;
+            std::vector<LatticePreviewStage> tests;
             std::vector<AI::QueryScoreRule> rules;
             tests.reserve(authored.size());
             rules.reserve(authored.size());
             for (const auto &stage : authored) {
                 if (visibility && stage.id == visibility->stage) {
                     rules.push_back({.stage = stage.id, .requiredFilterValue = true});
-                    tests.emplace_back(stage.id);
+                    tests.push_back({stage.id});
                     continue;
                 }
                 if (navigation && stage.id == navigation->stage) {
@@ -168,7 +174,7 @@ namespace Horo::Editor {
                                                          .weight = static_cast<double>(navigation->scoreWeight),
                                                          .direction = AI::QueryScoreDirection::Lower};
                     rules.push_back(rule);
-                    tests.emplace_back(LatticePreviewNavigation{stage.id});
+                    tests.push_back({LatticePreviewNavigation{stage.id}});
                     continue;
                 }
                 auto test = AI::BuiltinPointDistanceQuery::Capture(stage, schema);
@@ -179,33 +185,40 @@ namespace Horo::Editor {
                 if (!center)
                     return Output::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextMissing));
                 rules.push_back(test.Value().Rule());
-                tests.emplace_back(LatticePreviewDistance{std::move(test).Value(), *center});
+                tests.push_back({LatticePreviewDistance{std::move(test).Value(), *center}});
             }
             auto scoring = AI::QueryScoringPlan::Capture(plan, schema, rules, AI::QueryScoreTieBreak::StableIndex);
             if (scoring.HasError())
                 return Output::Failure(scoring.ErrorValue());
+            // The score reducer expects samples in stable stage ID order.
+            std::ranges::sort(rules, {}, &AI::QueryScoreRule::stage);
+            for (std::size_t index = 0; index < tests.size(); ++index) {
+                const auto slot = std::ranges::lower_bound(rules, authored[index].id, {}, &AI::QueryScoreRule::stage);
+                tests[index].sampleSlot = static_cast<std::size_t>(slot - rules.begin());
+            }
             return Output::Success({std::move(scoring).Value(), std::move(tests), visibility, navigation});
         }
 
         /** @brief Evaluates one bounded set of native stages without consulting mutable Scene state. */
-        Result<void> EvaluateLatticeTests(std::span<const LatticePreviewTest> tests, const Math::WorldCoordinate64 &point, bool visible,
+        Result<void> EvaluateLatticeTests(std::span<const LatticePreviewStage> tests, const Math::WorldCoordinate64 &point, bool visible,
                                           const AI::QueryTestSample *path, std::span<AI::QueryTestSample> facts) {
-            for (std::size_t index = 0; index < tests.size(); ++index) {
-                if (const auto *stage = std::get_if<AI::QueryStageId>(&tests[index])) {
-                    facts[index] = {.stage = *stage, .filter = visible, .metric = visible ? 1.0 : 0.0};
+            for (const auto &test : tests) {
+                auto &fact = facts[test.sampleSlot];
+                if (const auto *stage = std::get_if<AI::QueryStageId>(&test.test)) {
+                    fact = {.stage = *stage, .filter = visible, .metric = visible ? 1.0 : 0.0};
                     continue;
                 }
-                if (const auto *navigation = std::get_if<LatticePreviewNavigation>(&tests[index])) {
+                if (const auto *navigation = std::get_if<LatticePreviewNavigation>(&test.test)) {
                     if (!path || path->stage != navigation->stage)
                         return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextInvalid));
-                    facts[index] = *path;
+                    fact = *path;
                     continue;
                 }
-                const auto &distance = std::get<LatticePreviewDistance>(tests[index]);
+                const auto &distance = std::get<LatticePreviewDistance>(test.test);
                 const auto evaluated = distance.test.Evaluate(distance.center, point);
                 if (evaluated.HasError())
                     return Result<void>::Failure(evaluated.ErrorValue());
-                facts[index] = evaluated.Value();
+                fact = evaluated.Value();
             }
             return Result<void>::Success();
         }
@@ -279,18 +292,18 @@ namespace Horo::Editor {
         }
 
         /** @brief Retains a selected point and all of its stage contributions under the preview sample cap. */
-        void RecordLatticePreviewSample(AI::QueryDebugSnapshot &snapshot, const AI::QueryScoringPlan &scoring,
+        void RecordLatticePreviewSample(AI::QueryDebugSnapshot &snapshot, const LatticePreviewScoring &scoring,
                                         const AI::QueryCandidateScore &score, Math::WorldCoordinate64 point,
                                         std::span<const AI::QueryTestSample> facts) {
             snapshot.candidates.push_back({.index = score.itemIndex, .point = point, .score = score});
-            for (const auto &fact : facts)
-                if (const auto stage = scoring.DescribeSample(fact))
+            for (const auto &test : scoring.tests)
+                if (const auto stage = scoring.plan.DescribeSample(facts[test.sampleSlot]))
                     snapshot.stages.push_back({score.itemIndex, *stage});
         }
 
         /** @brief Keeps a replacement point and its stage rows in the original sample's ordered slots. */
         void ReplaceLatticePreviewSample(AI::QueryDebugSnapshot &snapshot, std::vector<AI::QueryDebugCandidate>::iterator old,
-                                         const AI::QueryScoringPlan &scoring, const AI::QueryCandidateScore &score,
+                                         const LatticePreviewScoring &scoring, const AI::QueryCandidateScore &score,
                                          Math::WorldCoordinate64 point, std::span<const AI::QueryTestSample> facts) {
             const auto oldStages = std::ranges::equal_range(snapshot.stages, old->index, {}, &AI::QueryDebugStage::candidateIndex);
             const auto stageOffset = oldStages.begin() - snapshot.stages.begin();
@@ -479,7 +492,7 @@ namespace Horo::Editor {
                 scores.push_back(scoring.plan.Evaluate(static_cast<std::uint32_t>(candidate), 0, facts));
                 const auto sampled = snapshot.candidates.size();
                 if (sampled < samples && index == PreviewCandidateIndex(sampled, evaluated, samples))
-                    RecordLatticePreviewSample(snapshot, scoring.plan, scores.back(), point, facts);
+                    RecordLatticePreviewSample(snapshot, scoring, scores.back(), point, facts);
             }
             const auto winners = scoring.plan.SelectBest(scores, plan.ResultSchema().maximumResults);
             if (winners.HasError())
@@ -497,7 +510,7 @@ namespace Horo::Editor {
                     const auto &point = std::get<Math::WorldCoordinate64>(candidates.items[winner.itemIndex]);
                     if (const auto tested = testPoint(ordinal, point); tested.HasError())
                         return Preview::Failure(tested.ErrorValue());
-                    ReplaceLatticePreviewSample(snapshot, old, scoring.plan, winner, point, facts);
+                    ReplaceLatticePreviewSample(snapshot, old, scoring, winner, point, facts);
                 }
             }
             if (cancel.IsCancellationRequested())
