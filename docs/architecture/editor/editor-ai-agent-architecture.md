@@ -1192,9 +1192,12 @@ separate committed envelope.
 Unified text diffs use paired project-relative paths, declared old and new
 line ranges, and exact source context. The decoder accepts plain unified
 headers and matching Git text headers, preserves source line endings, and
-recognizes the missing-final-newline marker. Creates and complete deletions
-use the unified null-file sentinel. Renames are represented explicitly in the
-structured format. Git hash text supplies no source revision authority.
+recognizes the missing-final-newline marker. In CRLF-framed diffs, paired
+replacement lines inherit the removed lines' terminators. Unpaired additions
+use the source's first line ending when present and LF otherwise. Creates and
+complete deletions use the unified null-file sentinel. Renames are represented
+explicitly in the structured format. Git hash text supplies no source revision
+authority.
 
 Workspace edit planning binds one admitted proposal to explicit read-only
 observations of its source and destination paths. Current source leases must

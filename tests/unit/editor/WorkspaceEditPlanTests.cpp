@@ -77,6 +77,78 @@ namespace {
     }
 }  // namespace
 
+TEST_CASE("Unified review preserves the matched mixed-ending source lines", "[editor][proposal][patch]") {
+    std::string_view original, patch, removed, replacement, expected;
+    SECTION("CRLF transport replaces an LF line after an initial CRLF line") {
+        original = "first\r\nsecond\nthird\r\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2 +2 @@\r\n-second\r\n+changed\r\n";
+        removed = "second\n";
+        replacement = "changed\n";
+        expected = "first\r\nchanged\nthird\r\n";
+    }
+    SECTION("CRLF transport replaces a CRLF line after an initial LF line") {
+        original = "first\nsecond\r\nthird\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2 +2 @@\r\n-second\r\n+changed\r\n";
+        removed = "second\r\n";
+        replacement = "changed\r\n";
+        expected = "first\nchanged\r\nthird\n";
+    }
+    SECTION("LF framing retains an explicitly proposed CRLF line") {
+        original = "first\r\nsecond\nthird\r\n";
+        patch = "--- a/src/edit.cpp\n+++ b/src/edit.cpp\n@@ -2 +2 @@\n-second\n+changed\r\n";
+        removed = "second\n";
+        replacement = "changed\r\n";
+        expected = "first\r\nchanged\r\nthird\r\n";
+    }
+    SECTION("CRLF transport pairs a mixed run and preserves fallback for an extra insertion") {
+        original = "first\r\nlow\nhigh\r\nlast\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2,2 +2,3 @@\r\n-low\r\n-high\r\n+lower\r\n+higher\r\n+extra\r\n";
+        removed = "low\nhigh\r\n";
+        replacement = "lower\nhigher\r\nextra\r\n";
+        expected = "first\r\nlower\nhigher\r\nextra\r\nlast\n";
+    }
+    SECTION("CRLF transport pairs mixed replacements even when additions precede removals") {
+        original = "first\r\nlow\nhigh\r\nlast\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2,2 +2,3 @@\r\n+lower\r\n-low\r\n+higher\r\n-high\r\n+extra\r\n";
+        removed = "low\nhigh\r\n";
+        replacement = "lower\nhigher\r\nextra\r\n";
+        expected = "first\r\nlower\nhigher\r\nextra\r\nlast\n";
+    }
+    SECTION("CRLF transport preserves an explicit missing final newline in an inverted run") {
+        original = "first\r\nsecond\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2 +2 @@\r\n+changed\r\n\\ No newline at end of file\r\n-second\r\n";
+        removed = "second\n";
+        replacement = "changed";
+        expected = "first\r\nchanged";
+    }
+    Workspace workspace;
+    const auto source = workspace.Open("src/edit.cpp", original);
+    REQUIRE(source.Metadata().newlines == SourceNewlines::Mixed);
+    const std::array sources{source};
+    const auto decoded = DecodeUnifiedPatch(patch, workspace.policy, {"proposal", 1, {"provider", "model", "request"}}, sources);
+    REQUIRE(decoded.HasValue());
+    REQUIRE(decoded.Value().Files().size() == 1);
+    const auto *edit = std::get_if<EditFile>(&decoded.Value().Files().front());
+    REQUIRE(edit);
+    REQUIRE(edit->hunks.size() == 1);
+    CHECK(edit->hunks.front().before == removed);
+    CHECK(edit->hunks.front().after == replacement);
+
+    const std::array observations{SourcePathObservation{source.Identity().key.source, source}};
+    const auto plan = PlanWorkspaceEdits(decoded.Value(), workspace.policy, observations);
+    REQUIRE(plan.HasValue());
+    REQUIRE(plan.Value().entries.size() == 1);
+    const auto *preview = std::get_if<FilePreview>(&plan.Value().entries.front());
+    REQUIRE(preview);
+    REQUIRE(preview->after);
+    CHECK(*preview->after == expected);
+    CHECK(preview->before.SharesStateWith(source));
+    CHECK(workspace.documents.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+    std::ifstream disk(workspace.project.directory / "src/edit.cpp", std::ios::binary);
+    REQUIRE(disk.good());
+    CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == original));
+}
+
 TEST_CASE("Review decisions target exact hunks and undo an entire decision batch", "[editor][proposal][review]") {
     Workspace workspace;
     const auto source = workspace.Open("src/edit.cpp", "one two\n");

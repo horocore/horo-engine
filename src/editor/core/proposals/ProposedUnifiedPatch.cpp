@@ -10,6 +10,8 @@ namespace Horo::Editor::Proposals {
             const ErrorCodeDescriptor &code;
         };
 
+        constexpr std::string_view MissingFinalNewline = "\\ No newline at end of file";
+
         /** @brief Retains wire line views and removes only the selected transport delimiter. */
         class Lines final {
         public:
@@ -28,26 +30,41 @@ namespace Horo::Editor::Proposals {
             }
 
             std::string_view Peek() const {
-                const auto end = remaining_.find('\n');
-                if (end == std::string_view::npos)
+                const auto line = ReadLine();
+                if (!line)
                     throw PatchError{Errors::Malformed};
-                auto line = remaining_.substr(0, end);
-                if (crlf_) {
-                    if (!line.ends_with('\r'))
-                        throw PatchError{Errors::Malformed};
-                    line.remove_suffix(1);
+                return *line;
+            }
+
+            std::string_view Take() {
+                const auto line = TryTake();
+                if (!line)
+                    throw PatchError{Errors::Malformed};
+                return *line;
+            }
+
+            std::optional<std::string_view> TryTake() noexcept {
+                const auto line = ReadLine();
+                if (line) {
+                    remaining_.remove_prefix(line->size() + (crlf_ ? 2U : 1U));
+                    ++lastLine_;
                 }
                 return line;
             }
 
-            std::string_view Take() {
-                const auto line = Peek();
-                remaining_.remove_prefix(line.size() + (crlf_ ? 2U : 1U));
-                ++lastLine_;
+        private:
+            std::optional<std::string_view> ReadLine() const noexcept {
+                const auto end = remaining_.find('\n');
+                if (end == std::string_view::npos)
+                    return std::nullopt;
+                auto line = remaining_.substr(0, end);
+                if (crlf_) {
+                    if (!line.ends_with('\r'))
+                        return std::nullopt;
+                    line.remove_suffix(1);
+                }
                 return line;
             }
-
-        private:
             std::string_view remaining_;
             bool crlf_{};
             std::size_t lastLine_{};
@@ -155,7 +172,7 @@ namespace Horo::Editor::Proposals {
             std::size_t oldLine{};
             std::size_t newLine{};
             bool newEnded{};
-            bool crlfAddition{};
+            bool defaultCrLfAddition{};
         };
 
         /** @brief Advances one source line once, preserving both the bytes and its exact ending. */
@@ -202,6 +219,45 @@ namespace Horo::Editor::Proposals {
             file.newLine = after.start;
         }
 
+        /** @brief Counts only the removal records in a changed run. The real parser validates their bytes and location. */
+        std::size_t CountRunRemovals(Lines lines, std::size_t before, std::size_t after) noexcept {
+            std::size_t count{};
+            while (before != 0) {
+                const auto line = lines.TryTake();
+                if (!line || line->empty())
+                    break;
+                if (line->front() == '-') {
+                    --before;
+                    ++count;
+                } else if (line->front() == '+' && after != 0) {
+                    --after;
+                } else if (*line != MissingFinalNewline) {
+                    break;
+                }
+            }
+            return count;
+        }
+
+        struct ReplacementRun final {
+            std::size_t sourceOffset;
+            std::size_t remainingRemovals;
+        };
+
+        /** @brief Pairs replacement lines with removed source lines regardless of the record order within a run. */
+        bool ReplacementUsesCrLf(const FileCursor &file, ReplacementRun &run) {
+            if (run.remainingRemovals == 0)
+                return file.defaultCrLfAddition;
+            --run.remainingRemovals;
+            const auto removed = file.source.substr(run.sourceOffset);
+            const auto end = removed.find('\n');
+            if (end == std::string_view::npos) {
+                run.sourceOffset = file.source.size();
+                return file.defaultCrLfAddition;
+            }
+            run.sourceOffset += end + 1;
+            return end != 0 && removed[end - 1] == '\r';
+        }
+
         /** @brief Reads one hunk, comparing context and counting its declared source and result lines. */
         TextHunk ReadHunk(Lines &lines, FileCursor &file, const Limits &limits) {
             auto header = lines.Take();
@@ -214,12 +270,16 @@ namespace Horo::Editor::Proposals {
                 throw PatchError{Errors::Malformed};
             Seek(file, before, after);
             TextHunk hunk{file.offset};
+            std::optional<ReplacementRun> run;
             while (before.count || after.count) {
+                const auto lookahead = lines.CrLf() && !run ? std::optional{lines} : std::nullopt;
                 const auto line = lines.Take();
                 if (line.empty() || (line.front() != ' ' && line.front() != '+' && line.front() != '-'))
                     throw PatchError{Errors::Malformed};
+                if (lookahead && line.front() != ' ')
+                    run.emplace(ReplacementRun{file.offset, CountRunRemovals(*lookahead, before.count, after.count)});
                 const auto payload = line.substr(1);
-                const bool newline = lines.Empty() || lines.Peek() != "\\ No newline at end of file";
+                const bool newline = lines.Empty() || lines.Peek() != MissingFinalNewline;
                 if (!newline)
                     static_cast<void>(lines.Take());
                 std::string_view original;
@@ -230,6 +290,8 @@ namespace Horo::Editor::Proposals {
                     original = TakeSourceLine(file);
                     CheckSourceLine(original, payload, newline, lines.CrLf());
                     Append(hunk.before, original, limits);
+                    if (line.front() == ' ')
+                        run.reset();
                 }
                 if (line.front() != '-') {
                     if (!after.count || file.newEnded)
@@ -238,8 +300,10 @@ namespace Horo::Editor::Proposals {
                     ++file.newLine;
                     file.newEnded = !newline;
                     Append(hunk.after, line.front() == ' ' ? original : payload, limits);
-                    if (line.front() == '+' && newline)
-                        Append(hunk.after, file.crlfAddition ? "\r\n" : "\n", limits);
+                    if (line.front() == '+' && newline) {
+                        const bool crlf = run && ReplacementUsesCrLf(file, *run);
+                        Append(hunk.after, crlf ? "\r\n" : "\n", limits);
+                    }
                 }
             }
             return hunk;
@@ -269,7 +333,7 @@ namespace Horo::Editor::Proposals {
                 file.source = source->Text();
                 file.offset = base->utf8Bom ? 3U : 0U;
                 const auto firstEnd = file.source.find('\n');
-                file.crlfAddition = lines.CrLf() && firstEnd != std::string_view::npos && firstEnd && file.source[firstEnd - 1] == '\r';
+                file.defaultCrLfAddition = firstEnd != std::string_view::npos && firstEnd && file.source[firstEnd - 1] == '\r';
                 used.push_back(source);
             }
             std::vector<TextHunk> hunks;
