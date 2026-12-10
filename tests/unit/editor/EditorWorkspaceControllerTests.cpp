@@ -1930,6 +1930,47 @@ namespace {
         CHECK(workspace.AgentSceneReferencesCurrent(*refreshed));
     }
 
+    /** @brief Keeps a selected authored row outside current reference scope after its Play entity is destroyed. */
+    void VerifyDestroyedLockedPlaySelection(EditorWorkspaceController &workspace, Runtime::RuntimeSceneService &scenes) {
+        constexpr SceneObjectId locked{4};
+        const auto play = scenes.ActiveScene();
+        REQUIRE(play);
+        const auto entity = play->Find({locked.value});
+        REQUIRE(entity);
+        const auto revision = workspace.ViewModel().documentRevision;
+        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::SelectObject, .objectPayload = locked});
+        REQUIRE(workspace.ViewModel().primarySelection == locked);
+        const auto before = workspace.ReadSelectedPlayReferences();
+        REQUIRE(before);
+        REQUIRE(before->Candidates().size() == 1);
+        CHECK(before->Candidates().front().object == locked.value);
+        CHECK(before->Candidates().front().state == AgentSceneReferenceState::Locked);
+        CHECK(before->Candidates().front().displayName == "Locked object");
+        REQUIRE(workspace.AgentSceneReferencesCurrent(*before));
+
+        Runtime::SceneCommandBuffer removal;
+        removal.Destroy(*entity);
+        REQUIRE(scenes.QueueStructuralCommands(std::move(removal)).HasValue());
+        const CancellationToken cancellation;
+        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = 101, .cancellation = cancellation})
+                    .HasValue());
+        const auto updated = scenes.ActiveScene();
+        REQUIRE(updated);
+        REQUIRE_FALSE(updated->Find({locked.value}));
+        CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*before));
+        REQUIRE(workspace.ViewModel().primarySelection == locked);
+        const auto after = workspace.ReadSelectedPlayReferences();
+        REQUIRE(after);
+        REQUIRE(after->Candidates().size() == 1);
+        CHECK(workspace.AgentSceneReferencesCurrent(*after));
+        CHECK(after->Candidates().front().object == locked.value);
+        CHECK(after->Candidates().front().state == AgentSceneReferenceState::OutOfScope);
+        CHECK(after->Candidates().front().displayName.empty());
+        CHECK_FALSE(after->Candidates().front().worldPosition);
+        CHECK(workspace.ViewModel().documentRevision == revision);
+        CHECK_FALSE(workspace.ViewModel().isDirty);
+    }
+
     TEST_CASE("Play Decision navigation honors the exact Scene and report identities", "[unit][editor][play][ai]") {
         Tests::OwnedTestDirectory project{"workspace-decision-navigation"};
         const auto scenePath = project.Path() / "assets/scenes/main.horo";
@@ -2220,6 +2261,9 @@ namespace {
         workspace.ProcessCommand(entityNavigation);
         CHECK(workspace.ViewModel().primarySelection == beforeStaleNavigation);
         CHECK(navigationWarnings.size() == 5);
+        SECTION("A selected authored lock cannot hide that the Play entity was destroyed") {
+            VerifyDestroyedLockedPlaySelection(workspace, activeHost->Scenes());
+        }
         workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
     }
 

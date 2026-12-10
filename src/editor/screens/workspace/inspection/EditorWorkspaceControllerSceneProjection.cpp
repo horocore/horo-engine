@@ -718,11 +718,10 @@ namespace Horo::Editor {
                 return {OutOfScope};
             if (!editorState->effectivelyVisible)
                 return {Hidden};
-            const bool inPlay = play.Find({object.value}).has_value();
-            const auto name = inPlay && IsValidSceneObjectName(authored->name) ? std::string_view{authored->name} : std::string_view{};
-            if (editorState->effectivelyLocked)
-                return {Locked, name};
-            return {inPlay ? Available : OutOfScope, name};
+            if (!play.Find({object.value}))
+                return {OutOfScope};
+            const auto name = IsValidSceneObjectName(authored->name) ? std::string_view{authored->name} : std::string_view{};
+            return {editorState->effectivelyLocked ? Locked : Available, name};
         }
 
         /** @brief Mounted references come from committed runtime content under an exact structural revision. */
