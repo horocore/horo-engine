@@ -128,8 +128,8 @@ def check_host_platform_observation(category: str, value: object) -> None:
     require(match is not None and platform_state(category, match) == observation, error)
 
 
-def check_host_observation_window(value: object) -> None:
-    """Verify the deployer's bounded, ordered pressure and lifecycle timeline."""
+def check_host_observation_window(value: object, observed: dict) -> None:
+    """Verify the timeline and the current summary for each represented platform signal."""
     window = fields(value, {"durationSeconds", "complete", "truncated", "transitions"},
                     "Android host deployment observation window")
     require(window["complete"] is True and window["truncated"] is False, "Android host deployment observation is incomplete")
@@ -142,6 +142,7 @@ def check_host_observation_window(value: object) -> None:
     previous = 0
     seen = set()
     size = 0
+    latest = {}
     for transition in transitions:
         require(isinstance(transition, dict) and {"category", "elapsedNs"} <= transition.keys(),
                 "Invalid Android host deployment transition")
@@ -156,10 +157,14 @@ def check_host_observation_window(value: object) -> None:
         else:
             check_host_platform_observation(category, sample)
             identity = (category, sample["revision"])
+            if sample["revision"] > latest.get(category, {}).get("revision", 0):
+                latest[category] = sample
         require(identity not in seen, "Duplicate Android host deployment transition")
         seen.add(identity)
         size += len(canonical_json(transition)) + 1
         require(size <= DEPLOY_TRANSITION_BYTES, "Android host deployment transition bytes exceed the size limit")
+    for category, sample in latest.items():
+        require(observed.get(category) == sample, f"Android host {category} summary does not match the observation window")
 
 
 def check_host_deployment_observations(value: object) -> None:
@@ -183,7 +188,7 @@ def check_host_deployment_observations(value: object) -> None:
         if category in observed:
             check_host_platform_observation(category, observed[category])
     if "observationWindow" in observed:
-        check_host_observation_window(observed["observationWindow"])
+        check_host_observation_window(observed["observationWindow"], observed)
 
 
 def check_android_host_deployment(data: bytes, receipt: dict) -> set[str]:

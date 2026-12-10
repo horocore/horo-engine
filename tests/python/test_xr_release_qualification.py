@@ -1243,6 +1243,41 @@ def test_standalone_android_host_rejects_invalid_deployment(release, path, value
     assert "private-host-data" not in result.stderr + result.stdout
 
 
+@pytest.mark.parametrize(("summary", "memory_samples", "passes"), [
+    (None, None, True),
+    ({"revision": 4, "state": "normal"}, [], True),
+    ({"revision": 4, "state": "normal"}, [(4, "normal"), (3, "critical")], True),
+    ({"revision": 4, "state": "normal"}, [(4, "critical")], False),
+    ({"revision": 4, "state": "normal"}, [(4, "normal"), (5, "low")], False),
+    ({"revision": 4, "state": "normal"}, [(3, "critical")], False),
+    (None, [(4, "critical")], False),
+], ids=["legacy", "unrepresented-category", "highest-revision", "same-revision-conflict", "stale-summary",
+        "unrecorded-summary", "missing-summary"])
+def test_standalone_android_host_summary_matches_completed_observation_window(release, summary, memory_samples, passes):
+    matrix, evidence = release
+    row = matrix["tuples"][0]
+    capture_android_smoke(row, evidence)
+    host = json.loads((evidence / row["androidHostQualificationSha256"]).read_bytes())
+    report = json.loads((evidence / host["deploymentSha256"]).read_bytes())
+    observed = report["observed"]
+    if summary is not None:
+        observed["memory"] = summary
+    if memory_samples is not None:
+        observed["observationWindow"] = {
+            "durationSeconds": 2, "complete": True, "truncated": False,
+            "transitions": [
+                {"category": "memory", "elapsedNs": index, "revision": revision, "state": state}
+                for index, (revision, state) in enumerate(memory_samples, start=1)
+            ],
+        }
+    host["deploymentSha256"] = store(evidence, json.dumps(report).encode())
+    row["androidHostQualificationSha256"] = store(evidence, json.dumps(host).encode())
+    result = run_matrix(release)
+    assert result.returncode == (0 if passes else 1), result.stderr
+    if not passes:
+        assert "Android host memory summary does not match the observation window" in result.stderr
+
+
 @pytest.mark.parametrize("role", ["deployment", "diagnostic-apk", "package-provenance"])
 def test_android_host_scenario_requires_a_separate_observation(release, role):
     matrix, evidence = release
