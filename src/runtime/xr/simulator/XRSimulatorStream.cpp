@@ -270,9 +270,12 @@ namespace Horo::XR {
         ++cursor;
         Record(step);
         if (!replay) {
-            pendingEvent.reset();
-            controls.event.reset();
-            controls.failure = XRFakeFailure::None;
+            if (step.executeFrame) {
+                controls.event.reset();
+                controls.failure = XRFakeFailure::None;
+            } else {
+                pendingEvent.reset();
+            }
         }
         if (actual.status == XRFrameStatus::Ok && step.executeFrame)
             if (auto published = Publish(step, actual); published.HasError()) {

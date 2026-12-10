@@ -38,6 +38,56 @@ namespace {
         REQUIRE(replay->Snapshot().session.session != runtime->Snapshot().session.session);
     }
 
+    TEST_CASE("Simulator records a pending event before the independently staged frame fault", "[xr][simulator][capture][faults]") {
+        auto runtime = Runtime();
+        auto frame = runtime->Controls();
+        frame.shouldRender = false;
+        frame.event = XRSessionEvent::BecameFocused;
+        frame.failure = XRFakeFailure::Wait;
+        REQUIRE(runtime->SetControls(frame).HasValue());
+        REQUIRE(runtime->SetControls(Event(XRSessionEvent::FocusLost)).HasValue());
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step({}).HasError());
+        CHECK(runtime->Snapshot().capture.steps == 0);
+
+        const auto checkSequence = [](XRSimulatorRuntime &owner, const bool replaying) {
+            const auto advance = [&](const std::uint64_t serial) {
+                auto result = replaying ? owner.Tick(Cutoff(serial)) : owner.Step(Cutoff(serial));
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().consumed);
+                return result.Value().frame;
+            };
+            const auto event = advance(1);
+            CHECK(event.session.state == XRSessionState::Visible);
+            CHECK(event.failure == XRFakeFailure::None);
+            const auto fault = advance(2);
+            CHECK(fault.session.state == XRSessionState::Focused);
+            CHECK(fault.failure == XRFakeFailure::Wait);
+            CHECK(fault.status == XRFrameStatus::Unavailable);
+            const auto resumed = advance(3);
+            CHECK(resumed.session.state == XRSessionState::Focused);
+            CHECK(resumed.failure == XRFakeFailure::None);
+            CHECK(resumed.status == XRFrameStatus::Ok);
+        };
+        checkSequence(*runtime, false);
+        REQUIRE(runtime->StopCapture().HasValue());
+        const auto captured = runtime->RecordedScenario();
+        REQUIRE(captured.HasValue());
+        const auto steps = captured.Value().Steps();
+        REQUIRE(steps.size() == 3);
+        CHECK(steps[0].event == XRSessionEvent::FocusLost);
+        CHECK_FALSE(steps[0].executeFrame);
+        CHECK(steps[1].event == XRSessionEvent::BecameFocused);
+        CHECK(steps[1].failure == XRFakeFailure::Wait);
+        CHECK(steps[2].failure == XRFakeFailure::None);
+        CHECK_FALSE(steps[2].event);
+
+        auto replay = Runtime();
+        REQUIRE(replay->LoadScenario(captured.Value()).HasValue());
+        REQUIRE(replay->Replay().HasValue());
+        checkSequence(*replay, true);
+    }
+
     TEST_CASE("Simulator capture allocation failure preserves the previous export", "[xr][simulator][capture]") {
         auto runtime = Runtime();
         REQUIRE(runtime->ArmCapture({.maximumSteps = 1}).HasValue());
