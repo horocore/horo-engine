@@ -1,6 +1,7 @@
 #include "Horo/XR/XRProjectSettings.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <numbers>
 
@@ -323,6 +324,43 @@ namespace Horo::XR {
             REQUIRE(admitted.HasValue());
             CHECK(admitted.Value().Limits().maximumViews == 4);
             CHECK(admitted.Value().Decision(XRCapability::QuadViews).state == XRFeatureDecisionState::Required);
+        }
+
+        TEST_CASE("XR quad settings report the winning source of incompatible projection features", "[unit][xr][settings][quad]") {
+            const auto key = GENERATE("xr.features.fixed_foveation", "xr.features.space_warp");
+            const bool override = GENERATE(false, true);
+            CAPTURE(key, override);
+            constexpr auto requestFeature = static_cast<std::int64_t>(XRProjectFeaturePolicy::OptionalProjection);
+            constexpr auto unrequested = static_cast<std::int64_t>(XRProjectFeaturePolicy::Unrequested);
+            const SourceLocation packaged{"xr-profile.json", 21, 7};
+            const SourceLocation invocation{"editor-command-line", 1, 15};
+            ConfigurationResolutionRequest request;
+            request.packagedProfile.emplace(SettingKey{key}, ConfigurationInputValue{requestFeature, packaged});
+            if (override) {
+                Project(request, key, unrequested);
+                request.invocation.emplace(SettingKey{key}, ConfigurationInputValue{requestFeature, invocation});
+            }
+            Evidence evidence;
+            REQUIRE(AdmitXRProjectSettings(Enabled(request), evidence.Admission()).HasValue());
+
+            Project(request, "xr.enabled", true);
+            Project(request, "xr.capability_profile", static_cast<std::int64_t>(XRFeatureProfile::FoveatedInsetProjection));
+            Project(request, "xr.limits.views", std::int64_t{4});
+            auto unrequestedQuad = request;
+            unrequestedQuad.invocation.insert_or_assign(SettingKey{key}, ConfigurationInputValue{unrequested, invocation});
+            evidence.capabilities = evidence.Capabilities(4);
+            REQUIRE(AdmitXRProjectSettings(Enabled(unrequestedQuad), evidence.Admission()).HasValue());
+
+            const auto rejected = ResolveXRProjectSettings(Configuration(request));
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+            const auto &diagnostics = rejected.ErrorValue().diagnostics;
+            REQUIRE(diagnostics.size() == 1);
+            CHECK(diagnostics.front().path == key);
+            const auto &expected = override ? invocation : packaged;
+            CHECK(diagnostics.front().location.source == expected.source);
+            CHECK(diagnostics.front().location.line == expected.line);
+            CHECK(diagnostics.front().location.column == expected.column);
         }
 
         TEST_CASE("XR retained settings reject replacement, owner shutdown and incompatible renderer", "[unit][xr][settings]") {

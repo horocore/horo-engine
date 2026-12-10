@@ -1,5 +1,7 @@
 #include "Horo/XR/XRProjectSettings.h"
 
+#include "XRFeatureRequestPolicy.h"
+
 #include <format>
 #include <limits>
 #include <numbers>
@@ -116,18 +118,6 @@ namespace Horo::XR {
             const auto policy = static_cast<XRProjectFeaturePolicy>(value.Value());
             if (policy == XRProjectFeaturePolicy::Unrequested)
                 return Result<std::optional<XRFeatureRequest>>::Success(std::nullopt);
-            if (const bool projectionFallback =
-                    feature.capability == XRCapability::DepthComposition || feature.capability == XRCapability::FixedFoveation ||
-                    feature.capability == XRCapability::RefreshRateSelection || feature.capability == XRCapability::VisibilityMask ||
-                    feature.capability == XRCapability::SpaceWarp;
-                (policy == XRProjectFeaturePolicy::OptionalProjection && !projectionFallback) ||
-                (feature.capability == XRCapability::ControllerPresentation && profile != XRFeatureProfile::TrackedInteraction1_0) ||
-                (feature.capability == XRCapability::EyeGaze && policy == XRProjectFeaturePolicy::Required) ||
-                (feature.capability == XRCapability::SpaceWarp && policy != XRProjectFeaturePolicy::OptionalProjection &&
-                 policy != XRProjectFeaturePolicy::Disabled))
-                return Result<std::optional<XRFeatureRequest>>::Failure(
-                    Failure(source, feature.key, XRErrors::OperationIncompatible,
-                            "Select an extra-feature policy compatible with the exact product profile."));
             XRFeatureRequest request{feature.capability, XRFeatureRequirementKind::Optional, XRFeatureFallback::Disable};
             if (policy == XRProjectFeaturePolicy::Required || policy == XRProjectFeaturePolicy::Disabled) {
                 request.kind =
@@ -136,7 +126,14 @@ namespace Horo::XR {
             } else if (policy == XRProjectFeaturePolicy::OptionalProjection) {
                 request.fallback = XRFeatureFallback::BaselineProjection;
             }
-
+            // Eye gaze is a consent-gated preview setting and never enters the negotiated profile.
+            const bool allowed = feature.capability == XRCapability::EyeGaze
+                                     ? policy == XRProjectFeaturePolicy::OptionalDisable || policy == XRProjectFeaturePolicy::Disabled
+                                     : RuntimeInternal::ValidExtraRequest(profile, request);
+            if (!allowed)
+                return Result<std::optional<XRFeatureRequest>>::Failure(
+                    Failure(source, feature.key, XRErrors::OperationIncompatible,
+                            "Select an extra-feature policy compatible with the exact product profile."));
             return Result<std::optional<XRFeatureRequest>>::Success(request);
         }
 

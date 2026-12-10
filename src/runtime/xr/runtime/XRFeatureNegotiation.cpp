@@ -1,5 +1,7 @@
 #include "Horo/XR/XRFeatureNegotiation.h"
 
+#include "XRFeatureRequestPolicy.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -84,26 +86,12 @@ namespace Horo::XR {
                    limits.maximumDevices >= (request.profile == XRFeatureProfile::TrackedInteraction1_0 ? 2U : 1U);
         }
 
-        [[nodiscard]] bool ValidExtraRequest(const XRFeatureProfile profile, const XRFeatureRequest &feature) noexcept {
-            if (!IsKnown(feature.capability) || IsPostOne(feature.capability) || !IsOptionalOne(profile, feature.capability) ||
-                IsProfileRequired(profile, feature.capability) || feature.kind >= XRFeatureRequirementKind::Count ||
-                feature.fallback >= XRFeatureFallback::Count)
-                return false;
-            if (feature.capability == XRCapability::SpaceWarp)
-                return (feature.kind == XRFeatureRequirementKind::Optional && feature.fallback == XRFeatureFallback::BaselineProjection) ||
-                       (feature.kind == XRFeatureRequirementKind::Disabled && feature.fallback == XRFeatureFallback::None);
-            if (feature.kind == XRFeatureRequirementKind::Optional)
-                return feature.fallback == XRFeatureFallback::Disable ||
-                       (feature.fallback == XRFeatureFallback::BaselineProjection && AllowsProjectionFallback(feature.capability));
-            return feature.fallback == XRFeatureFallback::None;
-        }
-
         [[nodiscard]] bool ValidRequestShape(const XRFeatureNegotiationRequest &request) noexcept {
             if (request.profile >= XRFeatureProfile::Count || !ValidLimits(request) || request.features.size() > FeatureCount)
                 return false;
             std::array<bool, FeatureCount> seen{};
             for (const XRFeatureRequest &feature : request.features) {
-                if (!ValidExtraRequest(request.profile, feature) || seen[static_cast<std::size_t>(feature.capability)])
+                if (!RuntimeInternal::ValidExtraRequest(request.profile, feature) || seen[static_cast<std::size_t>(feature.capability)])
                     return false;
                 seen[static_cast<std::size_t>(feature.capability)] = true;
             }
@@ -154,6 +142,21 @@ namespace Horo::XR {
             return {XRFeatureNegotiationStatus::Ok, XRCapability::Count, XRCapabilityState::Unsupported, std::nullopt};
         }
     }  // namespace
+
+    /** @copydoc RuntimeInternal::ValidExtraRequest */
+    bool RuntimeInternal::ValidExtraRequest(const XRFeatureProfile profile, const XRFeatureRequest &feature) noexcept {
+        if (!IsKnown(feature.capability) || IsPostOne(feature.capability) || !IsOptionalOne(profile, feature.capability) ||
+            IsProfileRequired(profile, feature.capability) || feature.kind >= XRFeatureRequirementKind::Count ||
+            feature.fallback >= XRFeatureFallback::Count)
+            return false;
+        if (feature.capability == XRCapability::SpaceWarp)
+            return (feature.kind == XRFeatureRequirementKind::Optional && feature.fallback == XRFeatureFallback::BaselineProjection) ||
+                   (feature.kind == XRFeatureRequirementKind::Disabled && feature.fallback == XRFeatureFallback::None);
+        if (feature.kind == XRFeatureRequirementKind::Optional)
+            return feature.fallback == XRFeatureFallback::Disable ||
+                   (feature.fallback == XRFeatureFallback::BaselineProjection && AllowsProjectionFallback(feature.capability));
+        return feature.fallback == XRFeatureFallback::None;
+    }
 
     /** @copydoc XRFeaturePlan::XRFeaturePlan */
     XRFeaturePlan::XRFeaturePlan(const XRFeatureProfile profile, const XRCapabilitySnapshot &evidence, const XRSystemLimits limits,
