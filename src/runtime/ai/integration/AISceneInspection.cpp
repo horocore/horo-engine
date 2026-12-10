@@ -109,8 +109,16 @@ namespace Horo::AI {
                 const auto memory = ReadPerceptionAtSafePoint(scene, result.owner);
                 if (memory.HasError())
                     result.perceptionFailure = FailureIdentity(memory.ErrorValue());
-                else
+                else {
                     InspectMemory(result, memory.Value());
+                    if (const auto &failure = selected->sensing->partialFailure; failure) {
+                        try {
+                            result.perceptionFailure.emplace(*failure);
+                        } catch (const std::bad_alloc &) {
+                            // Keep valid observations if the advisory copy exceeds the available storage.
+                        }
+                    }
+                }
             }
             return Snapshot::Success(std::move(result));
         } catch (const std::bad_alloc &) {

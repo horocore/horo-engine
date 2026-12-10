@@ -929,17 +929,33 @@ namespace Horo::AI {
                 REQUIRE(retained.HasValue());
                 REQUIRE(retained.Value().count == 1);
                 CHECK(retained.Value().entries[0].key.listener == otherListener);
-                const auto inspection = runtime.CaptureAgentInspectionAtSafePoint(view, agent, {});
-                REQUIRE(inspection.HasValue());
-                REQUIRE(inspection.Value().senseProviders.size() == 2);
-                CHECK_FALSE(inspection.Value().senseProviders[0].available);
-                CHECK(inspection.Value().senseProviders[1].available);
+                const auto checkPartialInspection = [&](const std::uint64_t tick) {
+                    const auto inspection = runtime.CaptureAgentInspectionAtSafePoint(view, agent, {});
+                    REQUIRE(inspection.HasValue());
+                    CHECK(inspection.Value().agent == agent);
+                    CHECK(inspection.Value().owner == recipient);
+                    CHECK(inspection.Value().decisionTick == tick);
+                    REQUIRE(inspection.Value().senseProviders.size() == 2);
+                    CHECK_FALSE(inspection.Value().senseProviders[0].available);
+                    CHECK(inspection.Value().senseProviders[1].available);
+                    REQUIRE(inspection.Value().stimuli.size() == 1);
+                    CHECK(inspection.Value().stimuli.front().key.listener == otherListener);
+                    const auto &failure = inspection.Value().perceptionFailure;
+                    REQUIRE(failure);
+                    CHECK(failure->domain.Value() == AIErrors::PerceptionProviderFailed.domain.Value());
+                    CHECK(failure->code.Value() == AIErrors::PerceptionProviderFailed.code.Value());
+                };
+                checkPartialInspection(6);
 
                 const auto failedPolls = primary.evaluations;
                 const auto activePolls = secondary.evaluations;
                 CHECK(evaluate(7) == 0);
                 CHECK(primary.evaluations == failedPolls);
                 CHECK(secondary.evaluations == activePolls + 2);
+                checkPartialInspection(7);
+                auto stale = agent;
+                ++stale.slot.generation;
+                TestSupport::ExpectError(runtime.CaptureAgentInspectionAtSafePoint(view, stale, {}), AIErrors::HandleInvalid);
                 secondary.fails = true;
                 CHECK(evaluate(8) == 0);
                 TestSupport::ExpectError(runtime.ReadPerceptionAtSafePoint(view, recipient), AIErrors::PerceptionProviderFailed);

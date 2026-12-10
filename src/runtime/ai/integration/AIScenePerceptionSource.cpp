@@ -180,7 +180,10 @@ namespace Horo::AI {
                 return result;
             if (!hasActiveListener)
                 sensing.suspension = firstFault ? std::move(*firstFault) : MakeError(AIErrors::RuntimeUnavailable);
-            return sensing.memory.AdvanceTo(tick);
+            auto advanced = sensing.memory.AdvanceTo(tick);
+            if (advanced.HasValue() && hasActiveListener && firstFault && !sensing.partialFailure)
+                sensing.partialFailure.emplace(AiInspectionFailure{std::move(firstFault->domain), std::move(firstFault->code)});
+            return advanced;
         }
 
         /** @brief Appends one fully admitted endpoint using exact host-captured coordinates. */
