@@ -12,10 +12,12 @@ handles or extension types do not cross Horo-owned subsystem boundaries.
 
 ## Current Status
 
-The repository does not yet contain a production OpenXR backend. The contracts
-below describe the target architecture. A runtime, headset, or platform is not
-supported merely because it appears in a design example or because an OpenXR
-loader can discover it. Support requires reproducible qualification evidence.
+The repository includes the private `HoroXROpenXR` backend. OpenXR-enabled Vulkan
+Editor builds compose it through `HoroOpenXRApplicationHost` for Setup and Play.
+The simulator exercises the shared runtime contracts with deterministic inputs.
+The [XR release qualification guide](../../guides/xr-release-qualification.md)
+defines the physical evidence required to claim support for each device, runtime,
+platform, and connection mode.
 
 The backend-neutral `HoroEngine::XRCoreApi` contract owns the
 Horo XR contract version, generation-safe system/session/space/view/action/device
