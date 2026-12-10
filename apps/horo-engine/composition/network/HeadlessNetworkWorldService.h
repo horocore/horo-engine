@@ -670,8 +670,8 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             if (initialOrigin.HasError())
                 return Result<void>::Failure(initialOrigin.ErrorValue());
             const auto &selection = *input.cookedDecisions;
-            auto reduced = HeadlessReducedPopulation::Create(*selection.reducedPopulation, *owners_->definition,
-                                                               *selection.execution->scheduler.simulationProfile, initialOrigin.Value());
+            auto reduced = HeadlessReducedPopulation::Create(*selection.reducedPopulation, *owners_->definition, selection.simulationAnchor,
+                                                             *selection.execution->scheduler.simulationProfile, initialOrigin.Value());
             if (reduced.HasError())
                 return Result<void>::Failure(reduced.ErrorValue());
             record_->reducedPopulation.emplace(std::move(reduced).Value());

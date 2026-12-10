@@ -149,7 +149,7 @@ namespace Horo::WorldCook {
             }
 
             MountedReducedPopulation(A::AssetRegistry &registry, JobSystem &jobs, const GameplayWorldSelection *native,
-                                     const bool twoNearbyCandidates) {
+                                     const bool twoNearbyCandidates, const S::SceneObjectId simulationAnchor) {
                 namespace D = AI::DecisionGraphTestSupport;
                 std::vector<std::uint8_t> cookedNativeGraph;
                 const auto plan = CookPlan(native, cookedNativeGraph);
@@ -215,7 +215,7 @@ namespace Horo::WorldCook {
                                                 .execution = execution,
                                                 .provider = native ? HeadlessDecisionProvider::SelectedNativeGameplay
                                                                    : HeadlessDecisionProvider::Captured,
-                                                .simulationAnchor = Anchor,
+                                                .simulationAnchor = simulationAnchor,
                                                 .reducedPopulation =
                                                     HeadlessReducedPopulationSelection{std::make_shared<const S::RuntimeSceneDefinition>(
                                                                                            std::move(population).Value()),
@@ -321,11 +321,13 @@ namespace Horo::WorldCook {
                                         const bool withReducedPopulation = false,
                                         const std::optional<GameplayWorldSelection> &gameplay = std::nullopt,
                                         const bool nativeDecisions = false, const bool limitCanonicalPopulation = false,
-                                        MountedCellDecision *mountedDecision = nullptr) {
+                                        MountedCellDecision *mountedDecision = nullptr,
+                                        const std::optional<S::SceneObjectId> reducedAnchor = {}) {
                 namespace N = Network;
                 if (withReducedPopulation) {
                     REQUIRE((!nativeDecisions || gameplay.has_value()));
-                    reduced_.emplace(registry_, jobs_, nativeDecisions ? &*gameplay : nullptr, limitCanonicalPopulation);
+                    reduced_.emplace(registry_, jobs_, nativeDecisions ? &*gameplay : nullptr, limitCanonicalPopulation,
+                                     reducedAnchor.value_or(MountedReducedPopulation::Anchor));
                     // These two mutually exclusive cells represent the same moving gameplay anchor.
                     fixture_.entities.front().localTransform.translation.x = -2;
                     fixture_.entities.back().localTransform.translation.x = -1;
@@ -412,7 +414,7 @@ namespace Horo::WorldCook {
                 REQUIRE(created.HasValue());
                 host_ = std::move(created).Value();
                 auto started = host_->Startup();
-                if (mountedDecision && started.HasError()) {
+                if ((mountedDecision || reducedAnchor) && started.HasError()) {
                     startupError_ = std::move(started).ErrorValue();
                     return;
                 }
@@ -1140,6 +1142,15 @@ namespace Horo::WorldCook {
         CHECK(product.WorldPosition(*replacement).Value() == Math::WorldCoordinate64::FromMillimeters(-1000, 0, 0));
         CHECK(starts() == 2);
         CHECK_FALSE(product.Find(Population::DistantAgent));
+    }
+
+    TEST_CASE("Mounted headless World rejects its own reduced template as the simulation anchor",
+              "[world_cook][native][mounted_world][live_cell][product][reduced-population]") {
+        MountedCellProduct product{true, false, 1, true, std::nullopt, false, false, nullptr, MountedReducedPopulation::Agent};
+        CHECK(product.ReducedDecisions().starts == 0);
+        REQUIRE(product.StartupError());
+        CHECK(product.StartupError()->domain.Value() == AI::AIErrors::SceneActivationInvalid.domain.Value());
+        CHECK(product.StartupError()->code.Value() == AI::AIErrors::SceneActivationInvalid.code.Value());
     }
 
     TEST_CASE("Standalone cooked AI admits the exact controller authored only in the selected World cell",
