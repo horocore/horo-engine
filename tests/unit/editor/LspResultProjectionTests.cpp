@@ -31,6 +31,20 @@ namespace {
         /** @brief Delivers a bounded payload already associated with the source request. */
         Result<LanguageResult> Map(const SourceLanguageRequestKind kind, const std::string_view body) {
             const auto envelope = "{\"jsonrpc\":\"2.0\",\"id\":\"1\"," + std::string{body} + "}";
+            return Project(kind, envelope);
+        }
+
+        /** @brief Delivers diagnostics published for the exact document and wire version. */
+        Result<LanguageResult> PublishDiagnostics(const std::string_view items) {
+            const auto envelope = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{"
+                                  "\"uri\":\"file:///project/test.cpp\",\"version\":" +
+                                  std::to_string(source.Revision()) + ",\"diagnostics\":" + std::string{items} + "}}";
+            return Project(Diagnostics, envelope);
+        }
+
+    private:
+        /** @brief Projects a wire envelope for this fixture's current source occurrence. */
+        Result<LanguageResult> Project(const SourceLanguageRequestKind kind, const std::string_view envelope) {
             auto decoded = DecodeLspMessage(envelope);
             REQUIRE(decoded.HasValue());
             const LspIncoming incoming{std::move(decoded).Value(), SourceLanguageReply{kind, source}, 1,
@@ -56,6 +70,44 @@ namespace {
         const auto splitSurrogate = fixture.Map(Hover, R"("result":{"contents":"hover",
             "range":{"start":{"line":1,"character":1},"end":{"line":1,"character":2}}})");
         CHECK(splitSurrogate.HasError());
+    }
+
+    TEST_CASE("LSP diagnostics retain the validated one-based starting line") {
+        SourceFixture fixture;
+        bool pushed = false;
+        SECTION("diagnostics correlated to a pull request") {}
+        SECTION("diagnostics published for the current wire version") {
+            pushed = true;
+        }
+        const auto diagnostics = [&](const std::string_view items) {
+            if (pushed)
+                return fixture.PublishDiagnostics(items);
+            return fixture.Map(Diagnostics, R"("result":{"kind":"full","items":)" + std::string{items} + "}");
+        };
+
+        const auto projected = diagnostics(R"([
+            {"message":"after astral scalar","severity":2,"range":{"start":{"line":1,"character":2},"end":{"line":1,"character":8}}},
+            {"message":"across CRLF","severity":1,"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":0}}}
+        ])");
+        REQUIRE(projected.HasValue());
+        const auto &items = std::get<LanguageDiagnostics>(projected.Value().payload).items;
+        REQUIRE(items.size() == 2);
+        CHECK(items[0].span == LanguageByteSpan{9, 15});
+        CHECK(items[0].severity == LanguageSeverity::Warning);
+        CHECK(items[0].sourceLine == 2);
+        CHECK(items[1].span == LanguageByteSpan{0, 5});
+        CHECK(items[1].severity == LanguageSeverity::Error);
+        CHECK(items[1].sourceLine == 1);
+
+        const auto empty = diagnostics("[]");
+        REQUIRE(empty.HasValue());
+        CHECK(std::get<LanguageDiagnostics>(empty.Value().payload).items.empty());
+        CHECK(diagnostics(R"([{"message":"split astral scalar",
+            "range":{"start":{"line":1,"character":1},"end":{"line":1,"character":2}}}])")
+                  .HasError());
+        CHECK(diagnostics(R"([{"message":"out of range",
+            "range":{"start":{"line":2,"character":0},"end":{"line":2,"character":1}}}])")
+                  .HasError());
     }
 
     TEST_CASE("LSP projects plain completion edits and rejects overlapping or out of range edits") {
