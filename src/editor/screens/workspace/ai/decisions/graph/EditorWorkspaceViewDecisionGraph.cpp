@@ -23,6 +23,7 @@
 #include <array>
 #include <charconv>
 #include <format>
+#include <limits>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -217,9 +218,17 @@ namespace Horo::Editor {
             const auto start = static_cast<std::size_t>(page) * PageSize;
             const auto visible = findings.subspan(start, std::min(PageSize, findings.size() - start));
             for (std::size_t index = 0; index < visible.size(); ++index) {
+                const auto &finding = visible[index];
+                const auto &target = finding.target;
+                constexpr std::size_t IdWidth = std::numeric_limits<std::uint64_t>::digits10 + 1;
+                std::array<char, 5 * IdWidth + 4> actionId;
+                const auto id = std::format_to_n(actionId.data(), actionId.size(), "{}:{}:{}:{}:{}", document.revision,
+                                                 target.asset.Value(), target.node.Value(), target.blackboard.Value(), target.key.Value());
                 ImGui::PushID(static_cast<int>(start + index));
-                if (const auto node = DrawDecisionProblem(document, visible[index], context, command); node.IsValid())
+                ImGui::PushID(actionId.data(), id.out);
+                if (const auto node = DrawDecisionProblem(document, finding, context, command); node.IsValid())
                     focus = node;
+                ImGui::PopID();
                 ImGui::PopID();
                 if (index + 1 < visible.size())
                     ImGui::Separator();
