@@ -743,6 +743,11 @@ namespace Horo::Editor {
         return state.reviewStatus;
     }
 
+    /** @copydoc SourceEditorWidget::HasReviewLocations */
+    bool SourceEditorWidget::HasReviewLocations() const noexcept {
+        return !storage_->reviewLocations.empty();
+    }
+
     /** @copydoc SourceEditorWidget::NavigateReview */
     bool SourceEditorWidget::NavigateReview(const bool forward) {
         const auto &locations = storage_->reviewLocations;

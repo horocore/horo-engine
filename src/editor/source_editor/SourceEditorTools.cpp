@@ -180,7 +180,7 @@ namespace Horo::Editor {
         const auto revision = widget.ReviewPresentationRevision();
         ImGui::PushID(static_cast<int>(revision >> 32U));
         ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
-        if (status == SourceReviewStatus::Ready) {
+        if (status == SourceReviewStatus::Ready && widget.HasReviewLocations()) {
             const auto step = [&](const char *key, const bool forward) {
                 if (!Button(context, key) || !widget.NavigateReview(forward))
                     return;
@@ -191,7 +191,9 @@ namespace Horo::Editor {
             step("workspace.source_review.previous", false);
             step("workspace.source_review.next", true);
         } else {
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, "workspace.source_review.conflict"), Theme::ConsoleWarning(),
+            const bool conflict = status == SourceReviewStatus::Conflicted;
+            const auto *key = conflict ? "workspace.source_review.conflict" : "workspace.source_review.no_text_changes";
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, key), conflict ? Theme::ConsoleWarning() : Theme::Muted(),
                             context.theme.fonts);
         }
         if (Button(context, "workspace.source_review.dismiss"))

@@ -386,6 +386,147 @@ TEST_CASE("Narrow source review keeps localized controls reachable by keyboard",
     CHECK(source.IsCurrent());
 }
 
+TEST_CASE("A rename-only source review skips unavailable text navigation and keeps Dismiss reachable",
+          "[editor][source][review][keyboard]") {
+    const auto *language = GENERATE("en-US", "tr-TR");
+    const bool renameOnly = GENERATE(false, true);
+    CAPTURE(language, renameOnly);
+    WidgetFixture fixture;
+    constexpr std::string_view original = "alpha\nbeta\n";
+    const auto source = fixture.Open("code.cpp", original);
+    const auto instance = source.Identity().instance;
+    SourceEditorSession session;
+    auto *view = session.Acquire(instance);
+    REQUIRE(view);
+    view->Publish(source);
+    constexpr SourceWidgetSelection initial{2, 2};
+    REQUIRE(view->widget.Select(initial));
+    const auto overlay = [&] {
+        if (!renameOnly)
+            return Overlay(source, {{0, "a", "A"}, {6, "b", "B"}});
+        const auto path = source.Identity().key.source;
+        const auto destination = SourceDocumentId::Parse("renamed.cpp").Value();
+        const auto policy = ProjectPolicy::Capture("workspace", 1, {{path, false}, {destination, false}}).Value();
+        const auto proposal = ChangeSet::Capture(policy, {"rename",
+                                                          1,
+                                                          {"provider", "model", "request"},
+                                                          {RenameFile{FileBase::Capture(source).Value(), destination, {}}}});
+        REQUIRE(proposal.HasValue());
+        const std::array observed{SourcePathObservation{path, source}, SourcePathObservation{destination, SourcePathState::Absent}};
+        const auto plan = PlanWorkspaceEdits(proposal.Value(), policy, observed);
+        REQUIRE(plan.HasValue());
+        auto captured = SourceReviewOverlay::Capture(proposal.Value(), plan.Value(), 0);
+        REQUIRE(captured.HasValue());
+        return std::move(captured).Value();
+    }();
+    CHECK(overlay.Changes().size() == (renameOnly ? 0 : 2));
+    REQUIRE(session.StageReview(std::make_shared<const SourceReviewOverlay>(overlay)));
+    view->Publish(source);
+    REQUIRE(view->widget.ReviewStatus() == SourceReviewStatus::Ready);
+    CHECK(view->widget.Selection().caret == (renameOnly ? initial.caret : 0));
+
+    EngineDataBus engineEvents;
+    EditorDataBus editorEvents;
+    LocalizationService locale{LocaleTag{language}};
+    const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (std::string{language} + ".json");
+    REQUIRE(locale.LoadCatalogFile(catalog));
+    REQUIRE(locale.Prepare(LocaleTag{language}));
+    REQUIRE(locale.ActivatePrepared());
+    const ThemeContext theme{fixture.gui.Fonts()};
+    const EditorSettingsSnapshot settings;
+    const EditorGuiContext context{engineEvents, editorEvents, locale, theme, settings};
+    SourceEditorTools tools;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    constexpr auto windowName = "Source review operation";
+    constexpr std::array keys{"workspace.source_review.previous", "workspace.source_review.next", "workspace.source_review.dismiss"};
+    std::array<ImGuiID, keys.size()> actions{};
+    ImGuiID goTo{};
+    bool focusWindow = true;
+    const auto frame = [&](std::string *log = nullptr) {
+        fixture.gui.BeginFrame();
+        ImGui::SetNextWindowSize({580, 500});
+        if (std::exchange(focusWindow, false))
+            ImGui::SetNextWindowFocus();
+        ImGui::Begin(windowName, nullptr, ImGuiWindowFlags_NoSavedSettings);
+        const auto identity = view->widget.Identity().value;
+        ImGui::PushID(static_cast<int>(identity >> 32U));
+        ImGui::PushID(static_cast<int>(identity & 0xffffffffU));
+        ImGui::PushID("workspace.source_edit.go_to");
+        goTo = ImGui::GetID("##icon-button");
+        ImGui::PopID();
+        const auto revision = view->widget.ReviewPresentationRevision();
+        ImGui::PushID(static_cast<int>(revision >> 32U));
+        ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
+        for (std::size_t index = 0; index < keys.size(); ++index)
+            actions[index] = ImGui::GetID(locale.Get("editor", keys[index]).c_str());
+        ImGui::PopID();
+        ImGui::PopID();
+        ImGui::PopID();
+        ImGui::PopID();
+        if (log)
+            ImGui::LogToBuffer();
+        CHECK_FALSE(tools.Draw(view->widget, source, {}, {}, context));
+        if (log) {
+            *log = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
+        const auto available = ImGui::GetContentRegionAvail();
+        CHECK_FALSE(view->widget.Draw({available.x, available.y, 1.0F, tools.TakeFocusRequest(), true}));
+        ImGui::End();
+        fixture.gui.EndFrame();
+    };
+    const auto press = [&](const ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        frame();
+        frame();
+    };
+    frame();
+    auto *window = ImGui::FindWindowByName(windowName);
+    REQUIRE(window);
+    ImGui::ClearActiveID();
+    ImGui::FocusWindow(window);
+    ImGui::SetNavCursorVisible(true);
+    auto *imgui = ImGui::GetCurrentContext();
+    for (int attempt = 0; attempt < 8 && imgui->NavId != goTo; ++attempt)
+        press(ImGuiKey_Tab);
+    REQUIRE(imgui->NavWindow == window);
+    REQUIRE(imgui->NavId == goTo);
+    REQUIRE(imgui->NavIdIsAlive);
+    press(ImGuiKey_Tab);
+    if (renameOnly) {
+        CHECK(imgui->NavId == actions[2]);
+        std::string log;
+        frame(&log);
+        const auto notice = std::string_view{language} == "tr-TR" ? "Bu öneri kaynak metnini değiştirmiyor."
+                                                                  : "This proposal does not change the source text.";
+        CHECK(log.find(notice) != std::string::npos);
+        for (int attempt = 0; attempt < 2 && imgui->NavId != actions[2]; ++attempt)
+            press(ImGuiKey_Tab);
+        CHECK(view->widget.Selection() == initial);
+    } else {
+        CHECK(imgui->NavId == actions[0]);
+        press(ImGuiKey_Tab);
+        REQUIRE(imgui->NavId == actions[1]);
+        press(ImGuiKey_Enter);
+        CHECK(view->widget.Selection().caret == 6);
+        press(ImGuiKey_Tab);
+    }
+    REQUIRE(imgui->NavWindow == window);
+    REQUIRE(imgui->NavId == actions[2]);
+    REQUIRE(imgui->NavIdIsAlive);
+    press(ImGuiKey_Enter);
+    CHECK(view->widget.ReviewStatus() == SourceReviewStatus::None);
+    const auto &documents = fixture.documents.Documents();
+    CHECK(documents.Snapshot(instance).Value().SharesStateWith(source));
+    CHECK(documents.History(instance).Value().undoEntries == 0);
+    CHECK_FALSE(std::filesystem::exists(fixture.directory.Path() / "renamed.cpp"));
+    std::ifstream disk{fixture.directory.Path() / "code.cpp", std::ios::binary};
+    CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == original);
+}
+
 TEST_CASE("Source review is isolated by exact publication and retires after typing", "[editor][source][review]") {
     WidgetFixture fixture;
     const auto source = fixture.Open("code.cpp", "alpha");

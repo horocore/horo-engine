@@ -152,6 +152,9 @@ namespace Horo::Editor {
         [[nodiscard]] std::uint64_t ReviewPresentationRevision() const noexcept {
             return reviewPresentationRevision_;
         }
+
+        /** @brief Whether the displayed review has source text locations for caret navigation. */
+        [[nodiscard]] bool HasReviewLocations() const noexcept;
         /** @brief Selects and reveals the previous or next review location, wrapping around the file. */
         [[nodiscard]] bool NavigateReview(bool forward);
 

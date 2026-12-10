@@ -1262,6 +1262,7 @@
     "workspace.source_review.next": { "text": "Sonraki değişiklik" },
     "workspace.source_review.previous": { "text": "Önceki değişiklik" },
     "workspace.source_review.conflict": { "text": "Kaynak değişti. İncelemek için yeni bir öneri isteyin." },
+    "workspace.source_review.no_text_changes": { "text": "Bu öneri kaynak metnini değiştirmiyor." },
     "workspace.source_review.dismiss": { "text": "İncelemeyi kapat" },
     "workspace.source_review.source_diagnostics": { "text": "Güncel kaynak tanıları" },
     "workspace.source_review.applied_diagnostics": { "text": "Uygulanan kaynağın tanıları" },
