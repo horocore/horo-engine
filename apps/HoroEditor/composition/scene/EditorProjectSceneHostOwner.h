@@ -530,7 +530,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         [[nodiscard]] Result<std::optional<Editor::InspectionPenetrationSample>> CapturePreviewPenetration(
             const Runtime::RuntimeSceneView &scene, const Runtime::PhysicsBodyReference &source,
             const Runtime::PhysicsBodyReference &target, std::string_view channelId);
-        [[nodiscard]] Result<Editor::EnvironmentQueryPreviewNavigation::Evaluate> CapturePreviewNavigation(
+        [[nodiscard]] Result<Editor::EnvironmentQueryPreviewNavigation::Captured> CapturePreviewNavigation(
             const std::filesystem::path &previewRoot, const std::optional<SceneCookSelection> &cook, JobSystem &jobs,
             const Editor::EnvironmentQueryPreviewNavigationRequest &request) const;
 

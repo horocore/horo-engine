@@ -648,6 +648,13 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
 
 TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence for the same saved Scene",
           "[unit][editor][eqs][workspace]") {
+    enum class Generator {
+        Lattice,
+        Surface,
+        UnavailableSurface
+    };
+    const auto generator = GENERATE(Generator::Lattice, Generator::Surface, Generator::UnavailableSurface);
+    CAPTURE(static_cast<int>(generator));
     Project project;
     const auto sceneAsset = Assets::AssetId::FromBytes({8});
     const std::array objects{SceneSource::SceneObjectSnapshot{.id = {1}, .name = "Query anchor"}};
@@ -668,10 +675,14 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     const auto distance = QueryStageId::Create(23).Value();
     const auto visibility = QueryStageId::Create(24).Value();
     const auto path = QueryStageId::Create(25).Value();
-    const auto lattice = CreateBuiltinLatticeQuery(queryId, QueryStageId::Create(22).Value(), QueryResultSchemaId::Create(26).Value(),
-                                                   "Mixed preview", {.stepMillimeters = 500, .outerSteps = outerSteps}, 9);
-    REQUIRE(lattice.HasValue());
-    const auto ranged = AddBuiltinPointDistanceTest(lattice.Value(), distance, {4000, true, 2});
+    const auto stage = QueryStageId::Create(22).Value();
+    const auto result = QueryResultSchemaId::Create(26).Value();
+    const auto source =
+        generator == Generator::Lattice
+            ? CreateBuiltinLatticeQuery(queryId, stage, result, "Mixed preview", {.stepMillimeters = 500, .outerSteps = outerSteps}, 9)
+            : CreateBuiltinNavigationSurfaceQuery(queryId, stage, result, "Mixed preview", {4000, expectedGenerated}, 9);
+    REQUIRE(source.HasValue());
+    const auto ranged = AddBuiltinPointDistanceTest(source.Value(), distance, {4000, true, 2});
     REQUIRE(ranged.HasValue());
     const auto occlusion = AddBuiltinPointVisibilityTest(ranged.Value(), visibility, {1});
     REQUIRE(occlusion.HasValue());
@@ -682,13 +693,20 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     REQUIRE(registry.HasValue());
 
     const auto owner = std::this_thread::get_id();
+    std::thread::id surfaceWorker;
     std::thread::id pathWorker;
+    QueryNavigationSurfaceSettings sampledSettings;
+    QueryGeneratorProvenance sampledGenerator;
+    bool retainedPaths{};
+    std::size_t visibilityCaptures{};
     std::vector<Math::WorldCoordinate64> rayPoints;
     std::vector<Math::WorldCoordinate64> pathPoints;
     const EnvironmentQueryPreviewPhysics physics{[&](const Runtime::RuntimeSceneView &scene, const QueryPhysicsVisibilityRequest &request) {
+        CHECK(std::this_thread::get_id() == owner);
         CHECK(scene.IsCurrent());
         CHECK(request.stage == visibility);
         REQUIRE_FALSE(request.points.empty());
+        ++visibilityCaptures;
         rayPoints.assign(request.points.begin(), request.points.end());
         EnvironmentQueryPreviewPhysics::Visibility clear;
         clear.fill(true);
@@ -701,8 +719,7 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
         CHECK(request.scene.Get(request.querier).HasValue());
         CHECK(request.definition.Revision() == request.scene.DefinitionRevision());
         CHECK(request.stage == path);
-        return Result<EnvironmentQueryPreviewNavigation::Evaluate>::Success(
-            [&](std::span<const Math::WorldCoordinate64> points, const CancellationToken &) {
+        const auto evaluate = [&](std::span<const Math::WorldCoordinate64> points, const CancellationToken &) {
             pathWorker = std::this_thread::get_id();
             pathPoints.assign(points.begin(), points.end());
             std::vector<QueryTestSample> samples;
@@ -710,7 +727,25 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
             for (std::size_t index = 0; index < points.size(); ++index)
                 samples.push_back({.stage = path, .filter = index != 0, .metric = index == 1 ? 1.0 : 9.0});
             return Result<std::vector<QueryTestSample>>::Success(std::move(samples));
-        });
+        };
+        EnvironmentQueryPreviewNavigation::Captured capture{.paths = evaluate};
+        if (generator == Generator::Surface) {
+            capture.surface = [&, evaluate](QueryNavigationSurfaceSettings settings, QueryGeneratorProvenance generatorEvidence,
+                                            bool includePaths, const CancellationToken &) {
+                surfaceWorker = std::this_thread::get_id();
+                sampledSettings = settings;
+                sampledGenerator = generatorEvidence;
+                retainedPaths = includePaths;
+                EnvironmentQueryPreviewNavigation::SurfaceSamples samples{.paths = evaluate};
+                for (std::uint32_t index = 0; index < expectedGenerated; ++index) {
+                    const auto column = static_cast<std::int64_t>(index % side) - outerSteps;
+                    const auto row = static_cast<std::int64_t>(index / side) - outerSteps;
+                    samples.points.emplace_back(Math::WorldCoordinate64::FromMillimeters(column * 500, 0, row * 500));
+                }
+                return Result<EnvironmentQueryPreviewNavigation::SurfaceSamples>::Success(std::move(samples));
+            };
+        }
+        return Result<EnvironmentQueryPreviewNavigation::Captured>::Success(std::move(capture));
     }};
     const CancellationToken token;
     REQUIRE(project.runtime.Startup(token).HasValue());
@@ -748,10 +783,34 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = request});
     using enum EnvironmentQueryPreviewStatus;
     INFO((document.preview.diagnostic ? document.preview.diagnostic->code.Value() : std::string{}));
+    if (generator == Generator::UnavailableSurface) {
+        REQUIRE(document.preview.status == Failed);
+        REQUIRE(document.preview.diagnostic);
+        CHECK(document.preview.diagnostic->code.Value() == AIErrors::EnvironmentQueryContextCapabilityUnavailable.code.Value());
+        CHECK_FALSE(document.preview.snapshot);
+        CHECK(model.playState == EditorPlayState::Idle);
+        return;
+    }
     REQUIRE(document.preview.status == Running);
-    jobs.Shutdown(ShutdownPolicy::Drain);
-    controller.UpdateEnvironmentQueryPreview();
+    if (generator == Generator::Surface) {
+        const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (document.preview.status == Running && std::chrono::steady_clock::now() < readyDeadline) {
+            controller.UpdateEnvironmentQueryPreview();
+            std::this_thread::yield();
+        }
+    } else {
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        controller.UpdateEnvironmentQueryPreview();
+    }
     REQUIRE(document.preview.status == Ready);
+    if (generator == Generator::Surface) {
+        CHECK(surfaceWorker != owner);
+        CHECK(sampledSettings.radiusMillimeters == 4000);
+        CHECK(sampledSettings.maximumCandidates == expectedGenerated);
+        CHECK(sampledGenerator.stage == stage);
+        CHECK(sampledGenerator.generator == source.Value().Stages().front().generator);
+        CHECK(retainedPaths);
+    }
     CHECK(pathWorker != owner);
     CHECK(pathPoints == rayPoints);
     REQUIRE(document.preview.snapshot);
@@ -770,17 +829,26 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     REQUIRE_FALSE(snapshot.winners.empty());
     CHECK(snapshot.winners.front().itemIndex == snapshot.candidates[1].index);
 
+    const auto runRequest = request;
     request.action = EnvironmentQueryPreviewAction::FocusCandidate;
     request.previewEvidence = document.preview.snapshot;
     request.candidate = snapshot.winners.front().itemIndex;
     const auto camera = model.viewportCamera.target;
     auto transform = model.objects.front().localTransform;
     transform.translation.x += 1;
+    const auto captures = visibilityCaptures;
+    if (generator == Generator::Surface) {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = runRequest});
+        REQUIRE(document.preview.status == Running);
+    }
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CommitObjectTransform, .objectPayload = anchor, .transformPayload = transform});
+    controller.UpdateEnvironmentQueryPreview();
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = request});
     CHECK(model.viewportCamera.target == camera);
     CHECK(document.preview.status == Stale);
+    CHECK_FALSE(document.preview.snapshot);
+    CHECK(visibilityCaptures == captures);
 }
 
 TEST_CASE("Environment Query checkpoints recover only over the same registered source and metadata", "[unit][editor][eqs][workspace]") {

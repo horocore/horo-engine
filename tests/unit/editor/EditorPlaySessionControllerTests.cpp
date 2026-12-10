@@ -1920,7 +1920,7 @@ TEST_CASE("Editor authoring EQS evaluates a committed NavMesh without starting P
     REQUIRE(captured.HasValue());
     const std::array points{Math::WorldCoordinate64::FromMillimeters(1500, 0, 1000),
                             Math::WorldCoordinate64::FromMillimeters(15000, 0, 1000)};
-    const auto results = captured.Value()(points, cancellation);
+    const auto results = captured.Value().paths(points, cancellation);
     if (results.HasError())
         UNSCOPED_INFO(results.ErrorValue().message);
     REQUIRE(results.HasValue());
@@ -1930,6 +1930,28 @@ TEST_CASE("Editor authoring EQS evaluates a committed NavMesh without starting P
     REQUIRE(results.Value()[0].metric);
     CHECK(*results.Value()[0].metric > 0.0);
     CHECK(results.Value()[1].filter == false);
+    const auto surfaceAsset =
+        AI::CreateBuiltinNavigationSurfaceQuery(AI::QueryId::Create(1).Value(), stage, AI::QueryResultSchemaId::Create(1).Value(),
+                                                "Preview surface", {2500, 16}, 4);
+    REQUIRE(surfaceAsset.HasValue());
+    const auto schema = AI::CaptureBuiltinQuerySchema();
+    REQUIRE(schema.HasValue());
+    const auto *generator = schema.Value().Find(surfaceAsset.Value().Stages().front().generator);
+    REQUIRE(generator);
+    const AI::QueryGeneratorProvenance provenance{stage, generator->id, generator->origin.provider, 1};
+    const auto surface = captured.Value().surface({2500, 16}, provenance, true, cancellation);
+    if (surface.HasError())
+        UNSCOPED_INFO(surface.ErrorValue().code.Value() + " - " + surface.ErrorValue().message);
+    REQUIRE(surface.HasValue());
+    REQUIRE_FALSE(surface.Value().points.empty());
+    CHECK(surface.Value().points.size() <= 16);
+    CHECK(surface.Value().invalidCoordinates == 0);
+    CHECK(surface.Value().points.front().Millimeters()[1] == 0);
+    REQUIRE(surface.Value().paths);
+    const auto evaluatedSurface = surface.Value().paths(points, cancellation);
+    REQUIRE(evaluatedSurface.HasValue());
+    CHECK(evaluatedSurface.Value()[0].filter == results.Value()[0].filter);
+    CHECK(evaluatedSurface.Value()[1].filter == results.Value()[1].filter);
     CHECK(scene->IsCurrent());
     CHECK(scene->StructuralRevision() == structure);
     const auto after = scene->Get(*querier);
@@ -1939,9 +1961,13 @@ TEST_CASE("Editor authoring EQS evaluates a committed NavMesh without starting P
 
     CancellationSource cancelled;
     cancelled.RequestCancellation();
-    const auto stopped = captured.Value()(points, cancelled.Token());
+    const auto stopped = captured.Value().paths(points, cancelled.Token());
     REQUIRE(stopped.HasError());
     CHECK(ErrorChainContains(stopped.ErrorValue(), Navigation::NavigationErrors::QueryCancelled.domain,
+                             Navigation::NavigationErrors::QueryCancelled.code));
+    const auto stoppedSurface = captured.Value().surface({2500, 16}, provenance, false, cancelled.Token());
+    REQUIRE(stoppedSurface.HasError());
+    CHECK(ErrorChainContains(stoppedSurface.ErrorValue(), Navigation::NavigationErrors::QueryCancelled.domain,
                              Navigation::NavigationErrors::QueryCancelled.code));
 
     auto edit = fixture.source.objects;

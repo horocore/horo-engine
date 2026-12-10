@@ -1329,7 +1329,6 @@
     "workspace.environment_query.remove_point": {"text": "Remove"},
     "workspace.environment_query.surface_radius": {"text": "Sampling radius (mm)"},
     "workspace.environment_query.surface_candidates": {"text": "Candidate limit"},
-    "workspace.environment_query.surface_play_preview": {"text": "Run the query in Play with baked Navigation to inspect its surface candidates."},
     "workspace.environment_query.perceived_actors": {"text": "Perceived actors"},
     "workspace.environment_query.currently_sensed": {"text": "Currently sensed only"},
     "workspace.environment_query.perception_preview": {"text": "Perception queries use the agent’s live observations."},

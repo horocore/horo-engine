@@ -65,7 +65,7 @@ namespace Horo::Editor {
         /** @brief Checks whether the installed native stages need a distinct preview target. */
         bool NeedsPreviewTarget(const AI::BuiltinPointQuerySettings &settings) {
             const auto target = AI::BuiltinQueryContextId(AI::BuiltinQueryContext::TargetLocation);
-            return settings.lattice.center == target ||
+            return (std::holds_alternative<std::monostate>(settings.alternateGenerator) && settings.lattice.center == target) ||
                    std::ranges::any_of(settings.distanceTests, [target](const AI::QueryPointDistanceStageSettings &stage) {
                 return stage.test.center == target;
             });
@@ -138,42 +138,36 @@ namespace Horo::Editor {
         struct LatticePreviewScoring final {
             AI::QueryScoringPlan plan;
             std::vector<LatticePreviewTest> tests;
-            std::optional<AI::BuiltinPointVisibilityPlan> visibility;
-            std::optional<AI::BuiltinPointNavigationPlan> navigation;
+            std::optional<AI::QueryPointVisibilityStageSettings> visibility;
+            std::optional<AI::QueryPointNavigationStageSettings> navigation;
         };
 
         /** @brief Admits every authored preview test before a worker can observe the Scene capture. */
         Result<LatticePreviewScoring> CaptureLatticePreviewScoring(const AI::EnvironmentQueryPlan &plan,
                                                                    const AI::QuerySchemaRegistry &schema,
-                                                                   const AI::QueryContextSnapshot &contexts) {
+                                                                   const AI::QueryContextSnapshot &contexts,
+                                                                   const AI::BuiltinPointQuerySettings &settings) {
             using Output = Result<LatticePreviewScoring>;
             const auto authored = plan.Stages().subspan(1);
-            std::optional<AI::BuiltinPointVisibilityPlan> visibility;
-            if (AI::UsesBuiltinPointVisibility(plan)) {
-                const auto captured = AI::CaptureBuiltinPointVisibility(plan, schema, contexts);
-                if (captured.HasError())
-                    return Output::Failure(captured.ErrorValue());
-                visibility = captured.Value();
-            }
-            std::optional<AI::BuiltinPointNavigationPlan> navigation;
-            if (AI::UsesBuiltinPointNavigation(plan)) {
-                const auto captured = AI::CaptureBuiltinPointNavigation(plan, schema, contexts);
-                if (captured.HasError())
-                    return Output::Failure(captured.ErrorValue());
-                navigation = captured.Value();
-            }
+            const auto &visibility = settings.visibility;
+            const auto &navigation = settings.navigation;
             std::vector<LatticePreviewTest> tests;
             std::vector<AI::QueryScoreRule> rules;
             tests.reserve(authored.size());
             rules.reserve(authored.size());
             for (const auto &stage : authored) {
-                if (visibility && stage.id == visibility->test) {
+                if (visibility && stage.id == visibility->stage) {
                     rules.push_back({.stage = stage.id, .requiredFilterValue = true});
                     tests.emplace_back(stage.id);
                     continue;
                 }
-                if (navigation && stage.id == navigation->test) {
-                    rules.push_back(navigation->Rule());
+                if (navigation && stage.id == navigation->stage) {
+                    AI::QueryScoreRule rule{.stage = stage.id, .requiredFilterValue = true};
+                    if (navigation->maximumScoredCost)
+                        rule.score = AI::QueryScoreRange{.maximum = *navigation->maximumScoredCost,
+                                                         .weight = static_cast<double>(navigation->scoreWeight),
+                                                         .direction = AI::QueryScoreDirection::Lower};
+                    rules.push_back(rule);
                     tests.emplace_back(LatticePreviewNavigation{stage.id});
                     continue;
                 }
@@ -245,9 +239,9 @@ namespace Horo::Editor {
             return Candidates::Success(std::move(candidates));
         }
 
-        Result<LatticePreviewCandidates> CaptureVisibilityPreview(const AI::EnvironmentQueryPlan &plan,
+        Result<LatticePreviewCandidates> CaptureVisibilityPreview(LatticePreviewCandidates candidates,
                                                                   const AI::QueryContextSnapshot &contexts,
-                                                                  const AI::BuiltinPointVisibilityPlan &visibility,
+                                                                  const AI::QueryPointVisibilityStageSettings &visibility,
                                                                   const Runtime::RuntimeSceneView &scene, SceneObjectId anchor,
                                                                   bool navigation, const EnvironmentQueryPreviewPhysics *physics) {
             using Candidates = Result<LatticePreviewCandidates>;
@@ -256,27 +250,25 @@ namespace Horo::Editor {
             const auto querier = scene.Find(Runtime::SceneObjectId{anchor.value});
             if (!querier)
                 return Candidates::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextStale));
-            auto candidates = GenerateLatticePreview(plan, contexts, visibility.generator);
-            if (candidates.HasError() || candidates.Value().items.empty())
-                return candidates;
+            if (candidates.items.empty())
+                return Candidates::Success(std::move(candidates));
             const auto *location = contexts.Find(AI::BuiltinQueryContextId(AI::BuiltinQueryContext::QuerierLocation));
             const auto *eye = location ? std::get_if<Math::WorldCoordinate64>(&location->value) : nullptr;
             if (!eye)
                 return Candidates::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextMissing));
 
             std::array<Math::WorldCoordinate64, AI::MaximumQueryPhysicsVisibilityRays> points;
-            const auto &items = candidates.Value().items;
+            const auto &items = candidates.items;
             const auto count =
                 std::min({points.size(), items.size(), navigation ? EnvironmentQueryPreviewNavigation::MaximumPaths : points.size()});
             const auto sample = std::span{points}.first(count);
             CapturePreviewPoints(items, sample);
-            auto clear = physics->capture(scene, {*querier, visibility.test, *eye, sample,
+            auto clear = physics->capture(scene, {*querier, visibility.stage, *eye, sample,
                                                   Physics::PhysicsQueryChannelId::FromBytes(visibility.channel)});
             if (clear.HasError())
                 return Candidates::Failure(clear.ErrorValue());
-            auto output = std::move(candidates).Value();
-            output.clear = clear.Value();
-            return Candidates::Success(std::move(output));
+            candidates.clear = clear.Value();
+            return Candidates::Success(std::move(candidates));
         }
 
         /** @brief Retains a selected point and all of its stage contributions under the preview sample cap. */
@@ -480,6 +472,47 @@ namespace Horo::Editor {
             return Preview::Success(std::move(snapshot));
         }
 
+        struct PointPreviewProgram final {
+            AI::EnvironmentQueryPlan plan;
+            std::shared_ptr<const AI::QueryContextSnapshot> contexts;
+            LatticePreviewScoring scoring;
+            AI::QueryGeneratorProvenance origin;
+        };
+
+        /** @brief Queues read-only ranking after any owner-lane inputs have been detached. */
+        Result<EnvironmentQueryPreviewResultWork> QueuePreviewRanking(JobSystem &jobs, PointPreviewProgram program,
+                                                                      std::optional<LatticePreviewCandidates> candidates,
+                                                                      EnvironmentQueryPreviewNavigation::Evaluate navigation) {
+            using Work = Result<EnvironmentQueryPreviewResultWork>;
+            auto output = std::make_shared<std::shared_ptr<const AI::QueryDebugSnapshot>>();
+            auto job = jobs.SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Cpu},
+                                         [program = std::move(program), candidates = std::move(candidates),
+                                          navigation = std::move(navigation), output](const CancellationToken &cancel) mutable {
+                auto evaluated = EvaluateLatticePreview(program.plan, *program.contexts, program.scoring, program.origin,
+                                                        std::move(candidates), navigation, cancel);
+                if (evaluated.HasError())
+                    return Result<void>::Failure(std::move(evaluated).ErrorValue());
+                *output = std::make_shared<const AI::QueryDebugSnapshot>(std::move(evaluated).Value());
+                return Result<void>::Success();
+            });
+            if (job.HasError())
+                return Work::Failure(std::move(job).ErrorValue());
+            return Work::Success({std::move(job).Value(), std::move(output)});
+        }
+
+        /** @brief Admits one bounded detached point batch before any owner-lane Physics access. */
+        Result<LatticePreviewCandidates> ReadPreviewSurface(const EnvironmentQueryPreviewNavigation::SurfaceSamples &samples,
+                                                            const AI::QueryNavigationSurfaceSettings settings,
+                                                            const CancellationToken &cancel) {
+            using Candidates = Result<LatticePreviewCandidates>;
+            if (cancel.IsCancellationRequested())
+                return Candidates::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
+            if (samples.invalidCoordinates > settings.maximumCandidates ||
+                samples.points.size() > settings.maximumCandidates - samples.invalidCoordinates)
+                return Candidates::Failure(MakeError(AI::AIErrors::EnvironmentQueryLimitExceeded));
+            return Candidates::Success({{samples.points.begin(), samples.points.end()}, samples.invalidCoordinates});
+        }
+
         /** @brief Exact query and result namespaces from current pinned source pairs. */
         struct QueryNamespace final {
             std::set<AI::QueryId> queries;
@@ -585,9 +618,9 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EnvironmentQueryWorkspaceState::CaptureNavigation */
-    Result<EnvironmentQueryPreviewNavigation::Evaluate> EditorWorkspaceController::EnvironmentQueryWorkspaceState::CaptureNavigation(
+    Result<EnvironmentQueryPreviewNavigation::Captured> EditorWorkspaceController::EnvironmentQueryWorkspaceState::CaptureNavigation(
         EditorWorkspaceController &workspace, const Runtime::RuntimeSceneView &scene, SceneObjectId anchor, AI::QueryStageId stage) const {
-        using Captured = Result<EnvironmentQueryPreviewNavigation::Evaluate>;
+        using Captured = Result<EnvironmentQueryPreviewNavigation::Captured>;
         const auto unavailable = [] {
             return Captured::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextCapabilityUnavailable));
         };
@@ -604,11 +637,8 @@ namespace Horo::Editor {
         const auto definition = workspace.BuildRuntimeSceneProjection(workspace.SceneState().document.Snapshot());
         if (definition.HasError())
             return Captured::Failure(definition.ErrorValue());
-        auto access = previewNavigation->capture(
+        return previewNavigation->capture(
             {projectRoot, asset->id, definition.Value(), scene, actor.Value().entity, actor.Value().point, stage});
-        if (access.HasValue() && !access.Value())
-            return unavailable();
-        return access;
     }
 
     /** @copydoc EditorWorkspaceController::StartEnvironmentQueryPreview */
@@ -639,47 +669,91 @@ namespace Horo::Editor {
         const auto stages = plan.Value().Stages();
         if (!document.settings)
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
+        const auto *surface = std::get_if<AI::QueryNavigationSurfaceSettings>(&document.settings->alternateGenerator);
         const auto *generator = m_querySchema->Find(stages.front().generator);
         if (!generator)
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryDescriptorUnavailable));
         auto contexts = CaptureLatticePreviewContext(plan.Value(), *m_querySchema, *current, pin, m_environmentQuery->contextAccess);
         if (contexts.HasError())
             return Result<void>::Failure(contexts.ErrorValue());
-        auto scoring = CaptureLatticePreviewScoring(plan.Value(), *m_querySchema, *contexts.Value());
+        auto scoring = CaptureLatticePreviewScoring(plan.Value(), *m_querySchema, *contexts.Value(), *document.settings);
         if (scoring.HasError())
             return Result<void>::Failure(scoring.ErrorValue());
         const AI::QueryGeneratorProvenance origin{stages.front().id, generator->id, generator->origin.provider,
                                                   contexts.Value()->Revision()};
+        PointPreviewProgram program{std::move(plan).Value(), std::move(contexts).Value(), std::move(scoring).Value(), origin};
         std::optional<LatticePreviewCandidates> candidates;
-        if (scoring.Value().visibility) {
-            auto visibility = CaptureVisibilityPreview(plan.Value(), *contexts.Value(), *scoring.Value().visibility, *current, pin.anchor,
-                                                       scoring.Value().navigation.has_value(), m_environmentQuery->previewPhysics);
+        if (!surface && program.scoring.visibility) {
+            const auto &stage = *program.scoring.visibility;
+            auto generated = GenerateLatticePreview(program.plan, *program.contexts, origin);
+            if (generated.HasError())
+                return Result<void>::Failure(std::move(generated).ErrorValue());
+            auto visibility = CaptureVisibilityPreview(std::move(generated).Value(), *program.contexts, stage, *current, pin.anchor,
+                                                       program.scoring.navigation.has_value(), m_environmentQuery->previewPhysics);
             if (visibility.HasError())
-                return Result<void>::Failure(visibility.ErrorValue());
+                return Result<void>::Failure(std::move(visibility).ErrorValue());
             candidates.emplace(std::move(visibility).Value());
         }
-        EnvironmentQueryPreviewNavigation::Evaluate navigation;
-        if (const auto &stage = scoring.Value().navigation) {
-            auto access = m_environmentQuery->CaptureNavigation(*this, *current, pin.anchor, stage->test);
+        EnvironmentQueryPreviewNavigation::Captured navigation;
+        if (surface || program.scoring.navigation) {
+            const auto stage = program.scoring.navigation ? program.scoring.navigation->stage : origin.stage;
+            auto access = m_environmentQuery->CaptureNavigation(*this, *current, pin.anchor, stage);
             if (access.HasError())
-                return Result<void>::Failure(access.ErrorValue());
+                return Result<void>::Failure(std::move(access).ErrorValue());
             navigation = std::move(access).Value();
+            if (surface ? !navigation.surface : !navigation.paths)
+                return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextCapabilityUnavailable));
         }
-        auto output = std::make_shared<std::shared_ptr<const AI::QueryDebugSnapshot>>();
-        auto job =
-            m_sourceRecoveryJobs->SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Cpu},
-                                               [plan = std::move(plan).Value(), contexts = std::move(contexts).Value(),
-                                                scoring = std::move(scoring).Value(), origin, output, candidates = std::move(candidates),
-                                                navigation = std::move(navigation)](const CancellationToken &cancel) mutable {
-            auto evaluated = EvaluateLatticePreview(plan, *contexts, scoring, origin, std::move(candidates), navigation, cancel);
-            if (evaluated.HasError())
-                return Result<void>::Failure(std::move(evaluated).ErrorValue());
-            *output = std::make_shared<const AI::QueryDebugSnapshot>(std::move(evaluated).Value());
-            return Result<void>::Success();
-        });
-        if (job.HasError())
-            return Result<void>::Failure(job.ErrorValue());
-        m_environmentQuery->previewWork.emplace(EnvironmentQueryPreviewWork{document.identity.instance, std::move(job).Value(), output});
+        EnvironmentQueryPreviewWork active{.instance = document.identity.instance,
+                                           .revision = document.revision,
+                                           .source = document.source};
+        if (surface) {
+            struct SurfaceOutput final {
+                LatticePreviewCandidates candidates;
+                EnvironmentQueryPreviewNavigation::Evaluate paths;
+            };
+
+            const bool pathTests = program.scoring.navigation.has_value();
+            const auto output = std::make_shared<SurfaceOutput>();
+            auto job = m_sourceRecoveryJobs->SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Cpu},
+                                                          [sample = std::move(navigation.surface), settings = *surface, origin, pathTests,
+                                                           output](const CancellationToken &cancel) {
+                auto result = sample(settings, origin, pathTests, cancel);
+                if (result.HasError())
+                    return Result<void>::Failure(std::move(result).ErrorValue());
+                auto samples = std::move(result).Value();
+                if (pathTests && !samples.paths)
+                    return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextCapabilityUnavailable));
+                auto generated = ReadPreviewSurface(samples, settings, cancel);
+                if (generated.HasError())
+                    return Result<void>::Failure(std::move(generated).ErrorValue());
+                *output = {std::move(generated).Value(), std::move(samples.paths)};
+                return Result<void>::Success();
+            });
+            if (job.HasError())
+                return Result<void>::Failure(std::move(job).ErrorValue());
+            active.work.job = std::move(job).Value();
+            active.resume = [program = std::move(program), output, anchor = pin.anchor, pathTests, jobs = m_sourceRecoveryJobs,
+                             physics = m_environmentQuery->previewPhysics](const Runtime::RuntimeSceneView &scene) mutable {
+                using Work = Result<EnvironmentQueryPreviewResultWork>;
+                auto candidates = std::move(output->candidates);
+                if (const auto &stage = program.scoring.visibility) {
+                    auto visibility =
+                        CaptureVisibilityPreview(std::move(candidates), *program.contexts, *stage, scene, anchor, pathTests, physics);
+                    if (visibility.HasError())
+                        return Work::Failure(std::move(visibility).ErrorValue());
+                    candidates = std::move(visibility).Value();
+                }
+                return QueuePreviewRanking(*jobs, std::move(program), std::move(candidates), std::move(output->paths));
+            };
+        } else {
+            auto ranking =
+                QueuePreviewRanking(*m_sourceRecoveryJobs, std::move(program), std::move(candidates), std::move(navigation.paths));
+            if (ranking.HasError())
+                return Result<void>::Failure(std::move(ranking).ErrorValue());
+            active.work = std::move(ranking).Value();
+        }
+        m_environmentQuery->previewWork.emplace(std::move(active));
         document.preview = {.status = EnvironmentQueryPreviewStatus::Running, .scene = pin};
         return Result<void>::Success();
     }
@@ -762,7 +836,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::StopEnvironmentQueryPreview */
     void EditorWorkspaceController::StopEnvironmentQueryPreview() {
         if (m_environmentQuery->previewWork) {
-            static_cast<void>(m_environmentQuery->previewWork->job.RequestCancel());
+            static_cast<void>(m_environmentQuery->previewWork->work.job.RequestCancel());
             m_environmentQuery->previewWork.reset();
         }
     }
@@ -816,7 +890,7 @@ namespace Horo::Editor {
         }
         if (!m_environmentQuery->previewWork)
             return;
-        const auto job = m_environmentQuery->previewWork->job.Snapshot();
+        const auto job = m_environmentQuery->previewWork->work.job.Snapshot();
         if (!job || !job->terminalResult)
             return;
         auto work = std::move(*m_environmentQuery->previewWork);
@@ -827,12 +901,32 @@ namespace Horo::Editor {
         if (document == documents.end())
             return;
         auto &preview = document->preview;
-        if (job->state == JobState::Succeeded && *work.result) {
-            preview.status = Ready;
-            preview.snapshot = std::move(*work.result);
-        } else {
-            preview = {.status = job->state == JobState::Cancelled ? Cancelled : Failed, .diagnostic = job->terminalResult->error};
+        if (document->dirty || document->conflict || document->revision != work.revision || document->source != work.source ||
+            !RegisteredQueryDocument(*document, m_assetRegistry) || !IsEnvironmentQueryPreviewCurrent(preview.scene, current)) {
+            preview = {.status = Stale, .diagnostic = MakeError(AI::AIErrors::EnvironmentQueryContextStale)};
+            return;
         }
+        if (job->state != JobState::Succeeded) {
+            preview = {.status = job->state == JobState::Cancelled ? Cancelled : Failed, .diagnostic = job->terminalResult->error};
+            return;
+        }
+        if (work.resume) {
+            auto ranking = work.resume(*current);
+            if (ranking.HasError()) {
+                preview = {.status = Failed, .diagnostic = std::move(ranking).ErrorValue()};
+                return;
+            }
+            work.resume = {};
+            work.work = std::move(ranking).Value();
+            m_environmentQuery->previewWork.emplace(std::move(work));
+            return;
+        }
+        if (!work.work.result || !*work.work.result) {
+            preview = {.status = Failed, .diagnostic = MakeError(AI::AIErrors::EnvironmentQueryProviderFailed)};
+            return;
+        }
+        preview.status = Ready;
+        preview.snapshot = std::move(*work.work.result);
     }
 
     /** @copydoc EditorWorkspaceController::CopyEnvironmentQuerySource */
@@ -994,10 +1088,6 @@ namespace Horo::Editor {
         }
         if (opened->perception) {
             label(text("workspace.environment_query.perception_preview"), Theme::Muted());
-            return true;
-        }
-        if (opened->settings && std::holds_alternative<AI::QueryNavigationSurfaceSettings>(opened->settings->alternateGenerator)) {
-            label(text("workspace.environment_query.surface_play_preview"), Theme::Muted());
             return true;
         }
         using enum EnvironmentQueryPreviewStatus;

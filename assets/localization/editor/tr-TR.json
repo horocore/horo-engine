@@ -1329,7 +1329,6 @@
     "workspace.environment_query.remove_point": {"text": "Kaldır"},
     "workspace.environment_query.surface_radius": {"text": "Örnekleme yarıçapı (mm)"},
     "workspace.environment_query.surface_candidates": {"text": "Aday sınırı"},
-    "workspace.environment_query.surface_play_preview": {"text": "Yüzey adaylarını incelemek için sorguyu hazırlanmış navigasyon verisiyle Play modunda çalıştırın."},
     "workspace.environment_query.perceived_actors": {"text": "Algılanan aktörler"},
     "workspace.environment_query.currently_sensed": {"text": "Yalnızca şu anda algılananlar"},
     "workspace.environment_query.perception_preview": {"text": "Algı sorguları ajanın çalışma anındaki gözlemlerini kullanır."},
