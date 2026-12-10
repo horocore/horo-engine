@@ -79,6 +79,14 @@ namespace Horo::Editor {
             Agent::AgentHistoryReference reference;
         };
 
+        /** @brief An exact result in the current query. An absent message identifies the conversation title. */
+        struct SearchMatch final {
+            Agent::AgentHistoryProjectRevision project;
+            Agent::AgentConversationId conversation;
+            std::optional<Agent::AgentHistoryMessageId> message;
+            bool operator==(const SearchMatch &) const noexcept = default;
+        };
+
         struct Recovery final {
             Agent::AgentHistoryRecoveryTurn binding;
             std::uint64_t checkpointTime{};
@@ -104,9 +112,11 @@ namespace Horo::Editor {
         void DrawTokenUsage(const ILocalizationService &locale, Agent::AgentHistoryUsage usage) const;
         [[nodiscard]] bool DrawManager(const EditorGuiContext &context, const Agent::AgentHistorySessionView &view);
         /** @brief Searches only the current published history after an explicit input submission. */
-        [[nodiscard]] bool DrawSearch(const EditorGuiContext &context, std::span<const Agent::AgentConversation> conversations);
-        /** @brief Selects the first matching conversation and shows the matching message's page when applicable. */
-        [[nodiscard]] bool SelectSearchMatch(std::span<const Agent::AgentConversation> conversations);
+        [[nodiscard]] bool DrawSearch(const EditorGuiContext &context, const Agent::AgentHistorySessionView &view);
+        /** @brief Selects the first or following match and opens its page without retaining result text. */
+        [[nodiscard]] bool SelectSearchMatch(const Agent::AgentHistorySessionView &view, bool advance);
+        /** @brief Retires the current result and its keyboard identity when the query or history owner changes. */
+        void ClearSearchMatch() noexcept;
         /** @brief Draws at most eight sanitized messages for the exact selected project and conversation. */
         void DrawMessagePage(const ILocalizationService &locale, Agent::AgentHistoryProjectRevision project,
                              const Agent::AgentConversation &conversation);
@@ -128,11 +138,14 @@ namespace Horo::Editor {
         std::size_t messagePageFromNewest_{};
         std::string title_;
         std::string searchQuery_;
+        std::optional<SearchMatch> searchMatch_;
+        std::uint64_t searchGeneration_{};
         std::string buttonLabel_; /**< Scratch for localized history controls. */
         std::string messageRangeLabel_; /**< Scratch for the localized range of the displayed messages. */
         std::optional<std::string> export_;
         const char *status_{};
         bool managing_{};
         bool searchNotFound_{};
+        bool searchCanAdvance_{};
     };
 }  // namespace Horo::Editor

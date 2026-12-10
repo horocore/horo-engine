@@ -96,6 +96,7 @@ namespace Horo::Editor {
         messagePageFromNewest_ = 0;
         title_.clear();
         searchQuery_.clear();
+        ClearSearchMatch();
         searchNotFound_ = false;
         export_.reset();
         status_ = nullptr;
@@ -117,8 +118,11 @@ namespace Horo::Editor {
         const auto accepted = *pending_;
         const auto action = accepted.action;
         pending_.reset();
-        if (!completed->error && action != Action::Export)
-            searchNotFound_ = false;
+        if (action != Action::Export) {
+            ClearSearchMatch();
+            if (!completed->error)
+                searchNotFound_ = false;
+        }
         if (action == Action::SaveDraft) {
             AdoptDraftReceipt(!completed->error, accepted.checkpointTime);
             return false;
@@ -406,7 +410,7 @@ namespace Horo::Editor {
             managing_ = !managing_;
         if (!managing_)
             return false;
-        const bool searchActive = DrawSearch(context, view.conversations);
+        const bool searchActive = DrawSearch(context, view);
         const auto selected = std::ranges::find(view.conversations, selected_, &AgentConversation::id);
         if (selected == view.conversations.end())
             Select(view.conversations.back());
@@ -421,53 +425,105 @@ namespace Horo::Editor {
             Select(conversations[static_cast<std::size_t>(index)]);
         ImGui::EndDisabled();
         const auto &conversation = conversations[static_cast<std::size_t>(index)];
+        if (searchMatch_ == SearchMatch{view.project, conversation.id, std::nullopt})
+            DrawText(LocalizedText(locale, "history_search_current_match"));
         const bool textActive = DrawActions(context, view, conversation);
         DrawMessagePage(locale, view.project, conversation);
         return searchActive || textActive;
     }
 
     /** @copydoc EditorLocalAgentHistory::DrawSearch */
-    bool EditorLocalAgentHistory::DrawSearch(const EditorGuiContext &context, std::span<const AgentConversation> conversations) {
+    bool EditorLocalAgentHistory::DrawSearch(const EditorGuiContext &context, const AgentHistorySessionView &view) {
         const auto &locale = context.localization;
         const auto &hint = LocalizedText(locale, "history_search_query");
         ImGui::BeginDisabled(pending_.has_value());
         const bool submitted = Ui::InputTextControl("##LocalHistorySearch", searchQuery_, AgentHistoryLimits::MaximumTitleBytes + 1U,
                                                     context.theme.fonts, {.hint = hint.c_str(), .submitOnEnter = true});
         const bool textActive = ImGui::IsItemActive();
-        if (ImGui::IsItemEdited())
+        if (ImGui::IsItemEdited()) {
+            ClearSearchMatch();
             searchNotFound_ = false;
+        }
         ImGui::EndDisabled();
         const bool enabled = !pending_ && !searchQuery_.empty();
-        if (Button(locale, "history_search", enabled) || (enabled && submitted))
-            searchNotFound_ = !SelectSearchMatch(conversations);
+        if (Button(locale, "history_search", enabled) || (enabled && submitted)) {
+            ClearSearchMatch();
+            searchNotFound_ = !SelectSearchMatch(view, false);
+        }
+        if (searchMatch_ && searchMatch_->project == view.project && searchCanAdvance_) {
+            ImGui::PushID(static_cast<int>(view.project.value >> 32U));
+            ImGui::PushID(static_cast<int>(view.project.value & 0xffffffffU));
+            ImGui::PushID(static_cast<int>(searchGeneration_ >> 32U));
+            ImGui::PushID(static_cast<int>(searchGeneration_ & 0xffffffffU));
+            const bool next = Button(locale, "history_search_next", enabled);
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            if (next && !SelectSearchMatch(view, true))
+                ClearSearchMatch();
+        }
         if (searchNotFound_)
             DrawText(LocalizedText(locale, "history_search_not_found"));
         return textActive;
     }
 
     /** @copydoc EditorLocalAgentHistory::SelectSearchMatch */
-    bool EditorLocalAgentHistory::SelectSearchMatch(std::span<const AgentConversation> conversations) {
+    bool EditorLocalAgentHistory::SelectSearchMatch(const AgentHistorySessionView &view, const bool advance) {
+        struct LocatedMatch final {
+            const AgentConversation *conversation;
+            SearchMatch identity;
+            std::size_t page;
+        };
+
+        if (advance && (!searchMatch_ || searchMatch_->project != view.project))
+            return false;
         const auto matches = [this](const std::string_view text) {
             return text.find(searchQuery_) != std::string_view::npos;
         };
-        for (auto current = conversations.rbegin(); current != conversations.rend(); ++current) {
+        std::optional<LocatedMatch> first;
+        std::optional<LocatedMatch> following;
+        bool encounteredCurrent = false;
+        bool multiple = false;
+        const auto consider = [&](const AgentConversation &conversation, const std::optional<AgentHistoryMessageId> message,
+                                  const std::size_t page) {
+            const LocatedMatch hit{&conversation, {view.project, conversation.id, message}, page};
+            if (first)
+                multiple = true;
+            else
+                first = hit;
+            if (encounteredCurrent)
+                following = hit;
+            encounteredCurrent |= searchMatch_ == hit.identity;
+            return multiple && (!advance || following.has_value());
+        };
+        bool done = false;
+        for (auto current = view.conversations.rbegin(); current != view.conversations.rend() && !done; ++current) {
             const auto &conversation = *current;
-            if (matches(conversation.title)) {
-                Select(conversation);
-                return true;
-            }
-            const auto begin = conversation.messages.rbegin();
-            const auto end = conversation.messages.rend();
-            const auto match = std::find_if(begin, end, [&](const AgentHistoryMessage &message) {
-                return matches(message.text);
-            });
-            if (match != end) {
-                Select(conversation);
-                messagePageFromNewest_ = static_cast<std::size_t>(std::distance(begin, match)) / MessagesPerPage;
-                return true;
+            if (matches(conversation.title))
+                done = consider(conversation, std::nullopt, 0);
+            for (std::size_t offset = 0; offset < conversation.messages.size() && !done; ++offset) {
+                const auto &message = conversation.messages[conversation.messages.size() - offset - 1];
+                if (matches(message.text))
+                    done = consider(conversation, message.id, offset / MessagesPerPage);
             }
         }
-        return false;
+        if (!first || (advance && !encounteredCurrent))
+            return false;
+        const auto &selected = following ? *following : *first;
+        Select(*selected.conversation);
+        messagePageFromNewest_ = selected.page;
+        searchMatch_ = selected.identity;
+        searchCanAdvance_ = multiple;
+        return true;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::ClearSearchMatch */
+    void EditorLocalAgentHistory::ClearSearchMatch() noexcept {
+        if (searchMatch_)
+            ++searchGeneration_;
+        searchMatch_.reset();
+        searchCanAdvance_ = false;
     }
 
     /** @copydoc EditorLocalAgentHistory::DrawMessagePage */
@@ -504,6 +560,8 @@ namespace Horo::Editor {
             DrawText(messageRangeLabel_);
         }
         for (const auto &message : messages.subspan(begin, end - begin)) {
+            if (searchMatch_ == SearchMatch{project, conversation.id, message.id})
+                DrawText(LocalizedText(locale, "history_search_current_match"));
             if (const auto key = ResponseStateKey(message.state))
                 ImGui::TextUnformatted(LocalizedText(locale, key).c_str());
             DrawText(message.text);

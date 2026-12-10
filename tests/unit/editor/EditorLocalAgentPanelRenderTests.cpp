@@ -546,6 +546,189 @@ namespace {
         CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
     }
 
+    TEST_CASE("Saved conversation search advances through exact literal matches within the current project",
+              "[editor][agent][gui][history][keyboard]") {
+        using namespace Agent;
+        const bool narrow = GENERATE(false, true);
+        const std::string locale = narrow ? "tr-TR" : "en-US";
+        const float width = narrow ? 185.0F : 420.0F;
+        CAPTURE(locale, width);
+        constexpr auto query = "same stored phrase";
+        const auto *nextLabel = narrow ? "Sonraki eşleşme" : "Next match";
+        const auto *currentMatch = narrow ? "Geçerli arama eşleşmesi" : "Current search match";
+        Horo::Tests::OwnedTestDirectory firstProject{"saved-match-next"};
+        Horo::Tests::OwnedTestDirectory secondProject{"saved-match-replacement"};
+        const auto firstRoot = std::filesystem::canonical(firstProject.Path());
+        const auto secondRoot = std::filesystem::canonical(secondProject.Path());
+        NativeDurableFileSystem files;
+        AgentConversationId latest;
+        {
+            auto store = AgentConversationStore::Open(files, firstRoot, "layout-test", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            REQUIRE(store
+                        .RecordCompleted({.title = "First conversation", .userText = "Prior prompt", .now = 1},
+                                         {"Third answer with same stored phrase and alternate search text.", {}})
+                        .HasValue());
+            const auto older = store.RecordCompleted({.title = "Latest conversation", .userText = "Early prompt", .now = 2},
+                                                     {"Older same-page answer with same stored phrase.", {}});
+            REQUIRE(older.HasValue());
+            latest = older.Value().conversation;
+            REQUIRE(store
+                        .RecordCompleted({.conversation = latest, .userText = "Other early prompt", .now = 3},
+                                         {"Second answer with same stored phrase.", {}})
+                        .HasValue());
+            for (std::size_t turn = 4; turn <= 7; ++turn) {
+                REQUIRE(store
+                            .RecordCompleted({.conversation = latest, .userText = "Later prompt", .now = turn},
+                                             {turn != 7 ? "Unrelated answer." : "First answer with same stored phrase.", {}})
+                            .HasValue());
+            }
+        }
+        {
+            auto store = AgentConversationStore::Open(files, secondRoot, "replacement-matches", RedactHistoryDisplayText);
+            REQUIRE(store.Availability() == AgentHistoryAvailability::Ready);
+            REQUIRE(store
+                        .RecordCompleted({.title = "Prior replacement", .userText = "Other prompt", .now = 1},
+                                         {"Replacement second answer with same stored phrase.", {}})
+                        .HasValue());
+            const auto current = store.RecordCompleted({.title = "Latest replacement", .userText = "Replacement prompt", .now = 2},
+                                                       {"Replacement first answer with same stored phrase.", {}});
+            REQUIRE(current.HasValue());
+            REQUIRE(current.Value().conversation == latest);
+        }
+        const auto readHistory = [](const std::filesystem::path &root) {
+            std::ifstream disk{root / ".horo/local/agent/conversations.sqlite", std::ios::binary};
+            REQUIRE(disk.good());
+            return std::string(std::istreambuf_iterator<char>{disk}, {});
+        };
+        const auto firstBytes = readHistory(firstRoot);
+        const auto secondBytes = readHistory(secondRoot);
+
+        LocalAgentFixture fixture{locale, [&](PanelContext &context) {
+            context.projectFileRoot = &firstRoot;
+        }, {}, {}, true, {}, {}, 1};
+        const auto label = [&](const std::string_view key) -> const std::string & {
+            return fixture.gui.localization.Get("editor", std::string{"workspace.local_agent."}.append(key));
+        };
+        const auto action = [&](const std::string_view key) {
+            return label(key) + "##" + std::string{key};
+        };
+        const auto openSaved = [&] {
+            REQUIRE(Await([&] {
+                return !FindLoggedButton(fixture.DrawnText(width), label("history_manage")).empty();
+            }));
+            fixture.Activate(action("history_manage").c_str());
+            return fixture.DrawnText(width);
+        };
+        const auto press = [&](const ImGuiKey key) {
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(key, true);
+            fixture.Draw(width);
+            io.AddKeyEvent(key, false);
+            fixture.Draw(width);
+            fixture.Draw(width);
+        };
+        const auto editQuery = [&](const char *text, const bool submit) {
+            fixture.Activate("##LocalHistorySearch", true);
+            REQUIRE(ImGui::GetActiveID() == fixture.ChatWindow()->GetID("##LocalHistorySearch"));
+            auto &io = ImGui::GetIO();
+            const auto selectAll = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            io.AddKeyEvent(selectAll, true);
+            io.AddKeyEvent(ImGuiKey_A, true);
+            fixture.Draw(width);
+            io.AddKeyEvent(ImGuiKey_A, false);
+            io.AddKeyEvent(selectAll, false);
+            fixture.Draw(width);
+            io.AddInputCharactersUTF8(text);
+            fixture.Draw(width);
+            if (submit)
+                press(ImGuiKey_Enter);
+        };
+        const auto nextMatch = [&] {
+            const auto log = fixture.DrawnText(width);
+            REQUIRE_FALSE(FindLoggedButton(log, nextLabel).empty());
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            const auto search = chat->GetID(action("history_search").c_str());
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(chat);
+            ImGui::SetFocusID(search, chat);
+            ImGui::SetNavCursorVisible(true);
+            fixture.Draw(width);
+            const auto *context = ImGui::GetCurrentContext();
+            REQUIRE(context->NavWindow == chat);
+            REQUIRE(context->NavId == search);
+            REQUIRE(context->NavIdIsAlive);
+            press(ImGuiKey_Tab);
+            REQUIRE(context->NavWindow == chat);
+            REQUIRE(context->NavId != search);
+            REQUIRE(context->NavIdIsAlive);
+            const auto item = ImGui::WindowRectRelToAbs(chat, chat->NavRectRel[ImGuiNavLayer_Main]);
+            CHECK(item.Min.y >= chat->InnerClipRect.Min.y - 1.0F);
+            CHECK(item.Max.y <= chat->InnerClipRect.Max.y + 1.0F);
+            const auto activated = context->NavId;
+            press(ImGuiKey_Enter);
+            return activated;
+        };
+        const auto visible = [&](const std::string_view text) {
+            CHECK(fixture.DrawnText(width).find(text) != std::string::npos);
+        };
+        const auto marked = [&](const std::string_view text) {
+            const auto log = fixture.DrawnText(width);
+            const auto marker = log.find(currentMatch);
+            REQUIRE(marker != std::string::npos);
+            const auto following = marker + std::string_view{currentMatch}.size();
+            const auto match = log.find(text, following);
+            REQUIRE(match != std::string::npos);
+            CHECK(std::string_view{log}.substr(following, match - following).find_first_not_of(" \t\r\n") == std::string_view::npos);
+        };
+        const auto sendQueued = [&](const ImGuiID id) {
+            ImGui::ClearActiveID();
+            ImGui::FocusWindow(fixture.ChatWindow());
+            ImGui::ActivateItemByID(id);
+            fixture.Draw(width);
+        };
+
+        CHECK(openSaved().find("First answer with same stored phrase") != std::string::npos);
+        editQuery(query, true);
+        marked("First answer with same stored phrase");
+        const auto originalNext = nextMatch();
+        marked("Second answer with same stored phrase");
+        visible("Older same-page answer with same stored phrase");
+        fixture.Activate(action("history_manage").c_str());
+        CHECK(fixture.DrawnText(width).find("Second answer with same stored phrase") == std::string::npos);
+        CHECK(openSaved().find("Second answer with same stored phrase") != std::string::npos);
+        nextMatch();
+        marked("Older same-page answer with same stored phrase");
+        nextMatch();
+        marked("Third answer with same stored phrase");
+        nextMatch();
+        marked("First answer with same stored phrase");
+
+        editQuery("alternate search text", false);
+        sendQueued(originalNext);
+        visible("First answer with same stored phrase");
+        editQuery("alternate search text", true);
+        visible("Third answer with same stored phrase");
+
+        fixture.panels.DetachAll();
+        PanelContext replacement{.dataBus = fixture.gui.editorEvents,
+                                 .inputRouter = &fixture.gui.input,
+                                 .workspaceInputContext = &fixture.workspace,
+                                 .projectIdentity = "replacement-matches",
+                                 .projectFileRoot = &secondRoot};
+        fixture.panels.AttachAll(replacement);
+        CHECK(openSaved().find("Replacement first answer with same stored phrase") != std::string::npos);
+        editQuery(query, true);
+        sendQueued(originalNext);
+        visible("Replacement first answer with same stored phrase");
+        CHECK(nextMatch() != originalNext);
+        marked("Replacement second answer with same stored phrase");
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(readHistory(firstRoot) == firstBytes);
+        CHECK(readHistory(secondRoot) == secondBytes);
+    }
+
     TEST_CASE("Cloud chat asks before looking up credentials for either approved operation", "[editor][agent][gui][cloud]") {
         Horo::Tests::OwnedTestDirectory directory{"cloud-profile"};
         const auto path = directory.Path() / "connection.profile";
