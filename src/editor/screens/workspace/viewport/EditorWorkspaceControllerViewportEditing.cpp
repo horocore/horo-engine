@@ -14,6 +14,7 @@
 #include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/inspection/EditorSceneCameraImpact.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
@@ -99,6 +100,7 @@ namespace Horo::Editor {
             AgentSceneReviewProjection result;
             result.view.objectCount = impact.createdObjects + impact.updatedObjects + impact.removedObjects;
             result.view.requiresSpatialWarning = RequiresSpatialConfirmation(impact);
+            result.view.requiresCameraWarning = impact.changesCameras;
             for (const auto &change : preview.Changes()) {
                 const auto found = std::ranges::find(objects, change.object, &SceneObjectSnapshot::id);
                 if (found == objects.end()) {
@@ -341,6 +343,14 @@ namespace Horo::Editor {
             const auto scene = ReadAuthoredRuntimeScene();
             if (!scene)
                 return Output::Failure(RejectReview(SceneTransactionFailure::Stale));
+            if (!view.requiresCameraWarning && !projection.transforms.empty()) {
+                std::array<std::uint64_t, MaximumProposalObjects> moved;
+                std::ranges::transform(projection.transforms, moved.begin(), [](const SceneObjectTransformPreview &transform) {
+                    return transform.object.value;
+                });
+                const auto impact = ReadAgentSceneCameraImpact(*scene, std::span{moved}.first(projection.transforms.size()), {});
+                view.requiresCameraWarning = impact.HasValue() && impact.Value();
+            }
             const auto firstGhost = m_viewportPublication->scene.instances.size();
             const auto ghosts = StageEditorViewportSceneReviewGhosts(*scene, projection.transforms, projection.creations,
                                                                      m_viewportPublication->primitiveMeshes,

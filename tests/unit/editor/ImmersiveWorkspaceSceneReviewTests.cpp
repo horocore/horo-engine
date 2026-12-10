@@ -1,9 +1,11 @@
+#include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "../../support/AllocationProbe.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "AgentTurnMcp.h"
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/NotificationService.h"
 #include "Horo/Editor/ProjectMutation.h"
@@ -20,17 +22,22 @@
 #include "editor/gameplay/EditorPlaySceneHost.h"
 #include "editor/renderer/xr/EditorXrSceneSourcePort.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
+#include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <imgui_internal.h>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -384,7 +391,8 @@ namespace Horo::Editor {
                  .components = {.camera = Runtime::CameraComponent{}}},
                 {.id = {4}, .name = "Independent prop"},
             }};
-            REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << SceneSource::EncodeSceneSource({.objects = objects})));
+            const auto originalDisk = SceneSource::EncodeSceneSource({.objects = objects});
+            REQUIRE(static_cast<bool>(std::ofstream{scene, std::ios::binary} << originalDisk));
             Runtime::RuntimeSceneService scenes;
             const CancellationSource lifetime;
             REQUIRE(scenes.Startup(lifetime.Token()).HasValue());
@@ -461,6 +469,93 @@ namespace Horo::Editor {
                 const auto stale =
                     inspect({{"transforms", nlohmann::json::array({transform(1)})}}, {revision.epoch, revision.revision + 1});
                 CHECK_FALSE((stale.HasValue() && stale.Value().changesCamera));
+            }
+            SECTION("the final authored viewport singles out actual camera effects") {
+                enum class Change {
+                    Ancestor,
+                    CameraRemoval,
+                    Unrelated,
+                    Creation
+                };
+                const auto change = GENERATE(Change::Ancestor, Change::CameraRemoval, Change::Unrelated, Change::Creation);
+                const auto *locale = GENERATE("en-US", "tr-TR");
+                CAPTURE(static_cast<int>(change), locale);
+                const std::array moves{AgentViewportTransform{.object = change == Change::Ancestor ? 1U : 4U,
+                                                              .translation = {3, 0, 0},
+                                                              .rotation = {0, 0, 0, 1},
+                                                              .scale = {1, 1, 1}}};
+                const std::array removals{AgentSceneObjectRemoval{3}};
+                const std::array creations{AgentSceneObjectCreation{"Independent marker", std::string{"primitive.mesh.sphere"}, {}}};
+                const auto authorize = [] {
+                    return true;
+                };
+                const bool movesObject = change == Change::Ancestor || change == Change::Unrelated;
+                const auto staged = endpoint->proposeEdits(revision, std::span{moves}.first(movesObject ? 1 : 0), {}, {},
+                                                           std::span{removals}.first(change == Change::CameraRemoval ? 1 : 0),
+                                                           std::span{creations}.first(change == Change::Creation ? 1 : 0), authorize);
+                REQUIRE(staged.HasValue());
+                const auto &model = workspace.ViewModel();
+                REQUIRE(model.SceneReview());
+                CHECK(model.SceneReview()->id == staged.Value());
+                CHECK(model.SceneReview()->requiresSpatialWarning);
+                CHECK_FALSE(model.SceneReview()->impactConfirmed);
+
+                auto gui = std::make_unique<Tests::EditorGuiContextFixture>(ImVec2{1280, 1100});
+                ImGui::GetIO().IniFilename = nullptr;
+                gui->settings.settings = DefaultEditorSettings();
+                Theme::ApplyCurrentTheme();
+                const auto catalog =
+                    std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (std::string{locale} + ".json");
+                REQUIRE(gui->localization.LoadCatalogFile(catalog));
+                REQUIRE(gui->localization.Prepare(LocaleTag{locale}));
+                REQUIRE(gui->localization.ActivatePrepared());
+                WorkspacePanelRegistry panels;
+                panels.RegisterPanel(std::make_shared<ViewportPanel>());
+                auto input = gui->input.PushContext(Input::InputContextId{"scene-camera-review"}, Input::InputContextKind::EditorWorkspace);
+                EditorWorkspaceView view{gui->context, panels, 0, gui->input, input};
+                const auto compact = [](std::string value) {
+                    std::erase_if(value, [](const char byte) {
+                        return byte == ' ' || byte == '\n' || byte == '\r';
+                    });
+                    return value;
+                };
+                const auto draw = [&] {
+                    gui->imgui.BeginFrame();
+                    EditorWorkspaceViewCommandData command;
+                    ImGui::LogToBuffer();
+                    view.Draw(model, command, {.width = 1280, .height = 1100});
+                    const std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+                    ImGui::LogFinish();
+                    gui->imgui.EndFrame();
+                    CHECK(command.command == EditorWorkspaceViewCommand::None);
+                    CHECK_FALSE(command.agentSceneReviewDecision);
+                    return compact(log);
+                };
+                const auto genericWarning = compact(gui->localization.Get("editor", "workspace.viewport.agent_review.spatial_warning"));
+                const auto cameraWarning = compact(gui->localization.Get("editor", "workspace.local_agent.xr_edit_plan_camera_warning"));
+                const auto apply = "[" + compact(gui->localization.Get("editor", "workspace.viewport.agent_review.apply")) + "]";
+                const auto confirm =
+                    "[" + compact(gui->localization.Get("editor", "workspace.viewport.agent_review.confirm_spatial_impact")) + "]";
+                const bool cameraAffected = change == Change::Ancestor || change == Change::CameraRemoval;
+                static_cast<void>(draw());
+                const auto pending = draw();
+                CHECK(pending.find(genericWarning) != std::string::npos);
+                CHECK((pending.find(cameraWarning) != std::string::npos) == cameraAffected);
+                CHECK(pending.find(confirm) != std::string::npos);
+                CHECK(pending.find(apply) == std::string::npos);
+
+                REQUIRE(workspace.ConfirmAgentSceneReviewImpact(staged.Value()).HasValue());
+                const auto confirmed = draw();
+                CHECK(confirmed.find(apply) != std::string::npos);
+                CHECK(confirmed.find(confirm) == std::string::npos);
+                REQUIRE(workspace.CancelAgentSceneReview(staged.Value()));
+                CHECK_FALSE(model.SceneReview());
+                const auto cancelled = draw();
+                CHECK(cancelled.find(cameraWarning) == std::string::npos);
+                CHECK(cancelled.find(genericWarning) == std::string::npos);
+                std::ifstream inputFile{scene, std::ios::binary};
+                REQUIRE(inputFile.good());
+                CHECK(std::string(std::istreambuf_iterator<char>{inputFile}, {}) == originalDisk);
             }
 
             const auto after = endpoint->readTransforms(camera);

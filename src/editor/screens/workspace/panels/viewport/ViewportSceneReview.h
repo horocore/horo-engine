@@ -64,6 +64,7 @@ namespace Horo::Editor {
         std::vector<Light> lights;
         std::vector<Transform> transforms;
         bool requiresSpatialWarning{};
+        bool requiresCameraWarning{}; /**< Effective changes affect a committed Scene camera. */
         bool impactConfirmed{};
         bool hasSpatialPreview{};
         std::string workspaceIdentity; /**< Identity of the workspace instance that issued this review. */

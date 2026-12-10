@@ -116,6 +116,10 @@ namespace Horo::Editor {
         ImGui::TextWrapped("%s", summary.c_str());
         if (review.requiresSpatialWarning)
             ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.spatial_warning").c_str());
+        if (review.requiresCameraWarning)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x,
+                            localization.Get("editor", "workspace.local_agent.xr_edit_plan_camera_warning"), Theme::ConsoleWarning(),
+                            fonts);
         const bool removesObjects = !review.removals.empty();
         if (removesObjects)
             ImGui::TextWrapped("%s", localization.Get("editor", "workspace.viewport.agent_review.removal_warning").c_str());
