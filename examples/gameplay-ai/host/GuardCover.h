@@ -4,8 +4,26 @@
  * @brief Scene-owner composition for the guard example's cover selection.
  */
 #include "Horo/Gameplay/TacticalCover.h"
+#include "Horo/Physics/PhysicsQuery.h"
 
 namespace Horo::Examples {
+    /** @brief Sample host geometry; the cover catalog does not select these Physics inputs. */
+    struct GuardCoverExposureProfile final {
+        float crouchedHeight;
+        float standingHeight;
+        float distance;
+    };
+
+    /** @brief Builds the exposure ray for the authored stance and direction of one captured point.
+     * @param point Exact captured cover point.
+     * @param localPosition Its position already resolved in the host's current Physics frame.
+     * @param profile Sample-owned offsets and distance in Physics local units.
+     * @return Detached query input or typed invalid geometry. The host submits it with its current Physics publication.
+     */
+    [[nodiscard]] Result<Physics::PhysicsRayQuery> BuildGuardCoverExposure(const Gameplay::TacticalCoverPoint &point,
+                                                                           Math::Vec3 localPosition,
+                                                                           const GuardCoverExposureProfile &profile);
+
     /** @brief Detached reachability and threat visibility measured for one captured cover point. */
     struct GuardCoverObservation final {
         Gameplay::TacticalCoverHandle cover;

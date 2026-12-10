@@ -618,10 +618,10 @@ namespace Horo::AI {
             return *reachable.Value();
         }
 
-        TEST_CASE("Cover combines actual reachability and occlusion without claiming occupancy", "[unit][ai][navigation][eqs][cover]") {
+        TEST_CASE("Guard cover exposure follows the current stance before an explicit reservation", "[unit][ai][navigation][eqs][cover]") {
             auto scene = QueryTestSupport::MakeScene();
             const auto view = scene->View();
-            const auto point = CoverPoint(*view.Find({1}));
+            auto point = CoverPoint(*view.Find({1}));
             const auto occupant = *view.Find({2});
             TacticalCoverRegistry cover;
             REQUIRE(cover.Publish(view, 1, std::span{&point, 1}).HasValue());
@@ -637,22 +637,29 @@ namespace Horo::AI {
 
             SightTest::SightWorld physics;
             (void)physics.Box(-5);
-            physics.Advance();
-            const auto tick = physics.world->PublishedTick();
-            const QueryPhysicsPublication publication{physics.capability.Identity(), 7, tick.publicationRevision, tick.completedTick};
-            QueryPhysicsProbe sight;
-            // The Physics fixture is rebased to a threat ten meters in front of the cover.
-            const std::array rays{Physics::PhysicsRayQuery{.origin = {-0.25F, 0, 0}, .maximumDistanceMeters = 10},
-                                  Physics::PhysicsRayQuery{.origin = {0.25F, 0, 0}, .maximumDistanceMeters = 10}};
-            REQUIRE(sight.StartExposure(physics.capability, publication, exposureStage, rays, {.channel = SightTest::VisibilityChannel()})
-                        .Value());
-            REQUIRE(physics.world->ProcessQueryBatch().HasValue());
-            const auto visibility = sight.Poll(publication);
-            REQUIRE(visibility.HasValue());
-            REQUIRE(visibility.Value().has_value());
-            REQUIRE(visibility.Value()->filter == false);
+            const auto measureExposure = [&](const TacticalCoverPoint &captured) {
+                physics.Advance();
+                const auto tick = physics.world->PublishedTick();
+                const QueryPhysicsPublication publication{physics.capability.Identity(), 7, tick.publicationRevision, tick.completedTick};
+                // This synthetic Physics frame is centered at the cover anchor.
+                const auto ray = Examples::BuildGuardCoverExposure(captured, {}, {0.25F, 0.75F, 10.0F});
+                REQUIRE(ray.HasValue());
+                QueryPhysicsProbe sight;
+                REQUIRE(sight
+                            .StartExposure(physics.capability, publication, exposureStage, std::span{&ray.Value(), 1},
+                                           {.channel = SightTest::VisibilityChannel()})
+                            .Value());
+                REQUIRE(physics.world->ProcessQueryBatch().HasValue());
+                const auto sample = sight.Poll(publication);
+                REQUIRE(sample.HasValue());
+                REQUIRE(sample.Value());
+                return *sample.Value();
+            };
+            const auto crouched = measureExposure(candidates.Value().front().point);
+            REQUIRE(crouched.filter == false);
+            const auto crouchedPublication = physics.world->PublishedTick().publicationRevision;
 
-            const auto scored = cover.Score(view, selection, reachable, *visibility.Value(), contentionStage);
+            const auto scored = cover.Score(view, selection, reachable, crouched, contentionStage);
             REQUIRE(scored.HasValue());
             CHECK(scored.Value()[0].stage == exposureStage);
             CHECK(scored.Value()[0].filter == true);
@@ -660,14 +667,37 @@ namespace Horo::AI {
             CHECK(scored.Value()[1].filter == true);
             CHECK(scored.Value()[2].stage == reachableStage);
             CHECK(scored.Value()[2].filter == true);
-            const std::array observation{Examples::GuardCoverObservation{selection, reachable, *visibility.Value()}};
+            const std::array observation{Examples::GuardCoverObservation{selection, reachable, crouched}};
             const auto reserved = Examples::TrySelectGuardCover(cover, view, occupant, observation, contentionStage);
             REQUIRE(reserved.HasValue());
             REQUIRE(reserved.Value());
             CHECK(reserved.Value()->destination == point.position);
-            const auto occupied = cover.Score(view, selection, reachable, *visibility.Value(), contentionStage);
+            const auto occupied = cover.Score(view, selection, reachable, crouched, contentionStage);
             REQUIRE(occupied.HasValue());
             CHECK(occupied.Value()[1].filter == false);
+            REQUIRE(cover.Release(reserved.Value()->reservation));
+
+            point.stance = TacticalCoverStance::Standing;
+            REQUIRE(cover.Publish(view, 2, std::span{&point, 1}).HasValue());
+            REQUIRE(cover.Resolve(view, selection).HasError());
+            const auto updated = cover.Capture(view, 1);
+            REQUIRE(updated.HasValue());
+            REQUIRE(updated.Value().size() == 1);
+            const auto standingHandle = updated.Value().front().handle;
+            CHECK(standingHandle.id == selection.id);
+            CHECK(standingHandle.anchor == selection.anchor);
+            CHECK(standingHandle.revision > selection.revision);
+            const auto standing = measureExposure(updated.Value().front().point);
+            CHECK(physics.world->PublishedTick().publicationRevision > crouchedPublication);
+            REQUIRE(standing.filter == true);
+            const std::array exposed{Examples::GuardCoverObservation{standingHandle, reachable, standing}};
+            const auto rejected = Examples::TrySelectGuardCover(cover, view, occupant, exposed, contentionStage);
+            REQUIRE(rejected.HasValue());
+            CHECK_FALSE(rejected.Value());
+            const auto unoccupied = cover.Score(view, standingHandle, reachable, standing, contentionStage);
+            REQUIRE(unoccupied.HasValue());
+            CHECK(unoccupied.Value()[0].filter == false);
+            CHECK(unoccupied.Value()[1].filter == true);
         }
 #endif
 

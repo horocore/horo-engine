@@ -106,8 +106,10 @@ Hosts that withhold player preferences use the original timing.
 The Navigation host test loads the shipped behavior on a real runtime Scene
 and exercises request admission and cancellation.
 
-The cover sample pairs each captured cover handle with Navigation
-reachability and Physics visibility from the same Scene publication.
+The cover policy pairs each captured cover handle with Navigation reachability
+and Physics visibility from the same Scene publication. The sample host builds
+the exposure ray from the point's authored stance and direction with its own
+synthetic-level offsets. Physics owns the query and its publication fence.
 `host/GuardCover.cpp` filters out exposed, unreachable and occupied points,
 chooses the lowest Navigation cost, and reserves the winner on the Scene owner.
 Equal costs favor the lower authored cover ID. Retain the returned receipt
@@ -117,9 +119,12 @@ fails, the task is cancelled, or the guard leaves cover. When no point is
 selected, inspect reachability, exposure and the current guard reservations.
 
 With the engine configured using `HORO_BUILD_EXAMPLES=ON`, run the
-deterministic cover fixture. It demonstrates the selection policy with
-captured sample facts. The native Navigation and Physics integration test
-also runs the same helper against actual provider results.
+deterministic cover fixture. With native Physics configured, it samples a
+synthetic level using the canonical Physics query adapter and uses supplied
+reachability facts. Builds without native Physics use supplied visibility facts
+as well. The native Navigation and Physics integration test runs the same
+policy with both actual providers and checks both stances at the same cover
+identity before any reservation.
 
 ```sh
 rtk proxy cmake --build <engine-build> --target HoroGuardCoverSample

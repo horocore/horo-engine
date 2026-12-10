@@ -1,11 +1,27 @@
 #include "GuardCover.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/Math/SceneMath.h"
 
 #include <algorithm>
 #include <cmath>
 
 namespace Horo::Examples {
+    /** @copydoc BuildGuardCoverExposure */
+    Result<Physics::PhysicsRayQuery> BuildGuardCoverExposure(const Gameplay::TacticalCoverPoint &point, Math::Vec3 localPosition,
+                                                             const GuardCoverExposureProfile &profile) {
+        using Ray = Result<Physics::PhysicsRayQuery>;
+        if (point.stance >= Gameplay::TacticalCoverStance::Count || !Math::IsFinite(point.direction) ||
+            std::abs(Math::LengthSquared(point.direction) - 1.0F) >= 0.001F || !std::isfinite(profile.crouchedHeight) ||
+            !std::isfinite(profile.standingHeight) || !std::isfinite(profile.distance) || profile.crouchedHeight < 0 ||
+            profile.standingHeight <= profile.crouchedHeight || profile.distance <= 0)
+            return Ray::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextInvalid));
+        localPosition.y += point.stance == Gameplay::TacticalCoverStance::Crouched ? profile.crouchedHeight : profile.standingHeight;
+        if (!Math::IsFinite(localPosition))
+            return Ray::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextInvalid));
+        return Ray::Success({localPosition, point.direction, profile.distance});
+    }
+
     namespace {
         /** @brief Checks the three mandatory published facts before a candidate can rank. */
         bool Eligible(const std::array<AI::QueryTestSample, 3> &samples) {
