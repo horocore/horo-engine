@@ -194,6 +194,8 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<EditorPlayContactSnapshot> ReadAgentSceneContacts(Runtime::EntityRef object);
         /** @brief Reads the selected ready host's completed Decision problem. */
         [[nodiscard]] std::optional<EditorPlayDecisionProblem> ReadDecisionProblem() const;
+        /** @brief Copies the current ready Play Scene's admitted AI policy, if any. */
+        [[nodiscard]] std::optional<EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept;
         static constexpr std::uint64_t AgentInspectionTickSpacing = EditorPlayAgentInspectionTickSpacing;
         static constexpr std::size_t AgentInspectionHistoryLimit = 8;
 

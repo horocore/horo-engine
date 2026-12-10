@@ -124,6 +124,7 @@ namespace Horo::Editor {
                                                                                .graphUnavailable = inspection.decisionGraphUnavailable,
                                                                                .objectAvailable = inspection.decisionObjectAvailable}}
                                        : std::nullopt,
+            .aiPolicy = inspection.aiPolicy ? &*inspection.aiPolicy : nullptr,
             .agentHistory = inspection.agents,
             .debug = inspection.decisionDebug ? &*inspection.decisionDebug : nullptr,
             .inputMappingLabel = inputMappingDock ? &kInputMappingTextScope.Text(context.localization, "title") : nullptr,

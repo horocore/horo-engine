@@ -47,6 +47,11 @@ namespace Horo::Editor {
     [[nodiscard]] GameDecisionProblemAction DrawGameDecisionProblem(const GameDecisionProblemView &view, bool canRequestAction,
                                                                     const GameInspectionDrawContext &context);
 
+    /** @brief Draws the active Scene's read-only policy in a bounded disclosure independent of agent selection.
+     * @param policy Current Scene policy. @param context Borrowed message catalog and fonts.
+     */
+    void DrawGameAiPolicy(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context);
+
     /** @brief Visibility evidence and optional debugger command from one inspection draw. */
     struct GameAgentInspectionResult final {
         std::optional<AI::AgentHandle> visibleAgent;          /**< Exact generation whose inspector child was visible. */

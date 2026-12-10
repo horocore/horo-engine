@@ -4231,6 +4231,9 @@ The canonical project document can declare `settings.ai` with
 validator used to create a Scene scheduler. Projects that omit `settings.ai`
 continue to use the host's defaults. Renderer selection and editor-local
 visualization preferences stay outside the AI policy.
+The Game panel exposes the admitted Play Scene's active policy as soon as the
+Scene is ready. Agent selection and Decision sampling are independent of this
+read-only view. The policy is removed when its Scene retires.
 
 The optional `scheduler` object accepts `maximumAgents`,
 `evaluationsPerTick`, `workUnitsPerTick`, `commandsPerTick`,
@@ -4240,8 +4243,8 @@ Omitted limits retain the runtime defaults. The `mode` accepts
 `simulationProfile` with increasing `fullDistanceMillimeters`,
 `reducedDistanceMillimeters`, and `suspensionDistanceMillimeters`, plus
 `reducedIntervalTicks` greater than one and a positive `demotionDelayTicks`.
-Editor Decision Play requires deterministic timing and rejects an incompatible
-project profile before admitting the Scene's Decision providers.
+Editor Decision Play admits deterministic scheduling and eligible best-effort
+profiles. It rejects incompatible profiles before admitting Decision providers.
 The headless network-product launcher captures the same project source before
 world composition and applies its budgets to the authoritative cooked Decision
 scheduler. The launcher's current cooked Decision path requires deterministic

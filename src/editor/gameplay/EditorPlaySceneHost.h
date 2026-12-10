@@ -132,6 +132,11 @@ namespace Horo::Editor {
             return std::nullopt;
         }
 
+        /** @brief Copies the admitted Scene's read-only policy independently of agent selection or tick sampling. */
+        [[nodiscard]] virtual std::optional<EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept {
+            return std::nullopt;
+        }
+
         /** @brief Last fully committed Decision tick available for inspection, or zero before readiness. */
         [[nodiscard]] virtual std::uint64_t AgentInspectionTick() const noexcept {
             return 0;

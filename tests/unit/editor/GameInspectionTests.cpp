@@ -2,7 +2,7 @@
 #include "Horo/AI/AiAgentInspection.h"
 #include "Horo/AI/DecisionStepTrace.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
-#include "editor/screens/workspace/panels/game/GameAgentInspection.h"
+#include "editor/screens/workspace/panels/game/GamePanelView.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
 
 #include <array>
@@ -40,11 +40,11 @@ namespace Horo::Editor::Tests {
             return {.agent = agent, .tick = tick, .snapshot = std::move(snapshot), .navigation = EditorPlayAgentNavigation{7, 8, true}};
         }
 
-        /** @brief Finds the rendered inspector child whose controls can receive keyboard activation. */
-        ImGuiWindow *FindInspectionChild(const ImGuiWindow *parent) {
+        /** @brief Finds one rendered child whose controls can receive keyboard activation. */
+        ImGuiWindow *FindInspectionChild(const ImGuiWindow *parent, const std::string_view identity = "##AgentInspection") {
             for (auto *window : ImGui::GetCurrentContext()->Windows) {
                 const std::string_view name{window->Name};
-                if (window->Active && window->ParentWindow == parent && name.find("##AgentInspection") != std::string_view::npos)
+                if (window->Active && window->ParentWindow == parent && name.find(identity) != std::string_view::npos)
                     return window;
             }
             return nullptr;
@@ -267,31 +267,37 @@ namespace Horo::Editor::Tests {
         LocalizationService localization{LocaleTag{"en-US"}};
         LoadCatalog(localization, locale);
         const GameInspectionDrawContext context{localization, gui.Fonts()};
-        const AI::AgentHandle agent{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
-        auto current = Snapshot(agent, 7);
-        current.policy = EditorPlayAiPolicy{.scheduler = {.maximumAgents = 271,
-                                                          .evaluationsPerTick = 38,
-                                                          .workUnitsPerTick = 702,
-                                                          .commandsPerTick = 83,
-                                                          .workerSubmissionsPerTick = 17,
-                                                          .pendingWorkers = 42,
-                                                          .starvationTicks = 23}};
-        const auto history = std::array{std::move(current)};
-
+        const EditorPlayAiPolicy policy{.scheduler = {.maximumAgents = 271,
+                                                      .evaluationsPerTick = 38,
+                                                      .workUnitsPerTick = 702,
+                                                      .commandsPerTick = 83,
+                                                      .workerSubmissionsPerTick = 17,
+                                                      .pendingWorkers = 42,
+                                                      .starvationTicks = 23}};
+        GamePanelFrame frame{.state = EditorPlayState::Playing, .aiPolicy = &policy};
         GameAgentInspection inspection;
         const auto draw = [&] {
-            return DrawInspectionText(gui, "AI policy inspection test", {225, 710}, inspection, history, context);
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({225, 710});
+            ImGui::Begin("AI policy inspection test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            const auto result = DrawGamePanel({225, 710}, frame, nullptr, inspection, context);
+            const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            CHECK_FALSE(result.visibleAgent);
+            CHECK(std::holds_alternative<std::monostate>(result.action));
+            return output;
         };
-        static_cast<void>(draw());
+        const auto &title = kGameTextScope.Text(localization, "ai_policy_title");
+        const auto collapsed = draw();
+        CHECK(collapsed.find(title) != std::string::npos);
+        CHECK(collapsed.find("271") == std::string::npos);
         auto *window = ImGui::FindWindowByName("AI policy inspection test");
         REQUIRE(window);
-        Activate(*window, localization, "ai_inspection_title");
-        const auto collapsed = draw();
-        CHECK(collapsed.find("271") == std::string::npos);
-
-        auto *child = FindInspectionChild(window);
+        auto *child = FindInspectionChild(window, "##GameContent");
         REQUIRE(child);
-        const auto &title = kGameTextScope.Text(localization, "ai_policy_title");
         ImGui::FocusWindow(child);
         ImGui::ActivateItemByID(child->GetID(std::format("{}###PlayAiPolicy", title).c_str()));
         const auto text = draw();
@@ -302,7 +308,20 @@ namespace Horo::Editor::Tests {
                                  "Bekleyen işçi görevi kapasitesi 42", "Çalışma bekleme eşiği (adım) 23"};
         for (const auto *row : std::string_view{locale} == "en-US" ? english : turkish)
             CHECK(text.find(row) != std::string::npos);
-        CHECK(child->ScrollMax.x == 0.0F);
+        const auto *values = FindInspectionChild(child, "##PlayAiPolicyValues");
+        REQUIRE(values);
+        CHECK(values->ScrollMax.x == 0.0F);
+
+        const AI::AgentHandle selected{AI::AiRuntimeIncarnation::Create(7).Value(), {0, 1}};
+        const std::array history{Snapshot(selected, 7)};
+        frame.agentHistory = history;
+        const auto *capacity = std::string_view{locale} == "en-US" ? english.front() : turkish.front();
+        CHECK(draw().find(capacity) != std::string::npos);
+        frame.agentHistory = {};
+        CHECK(draw().find(capacity) != std::string::npos);
+
+        frame.state = EditorPlayState::Stopping;
+        CHECK(draw().find(title) == std::string::npos);
     }
 
     TEST_CASE("Game inspection distinguishes current and remembered Perception at the same age", "[unit][editor][game][ai]") {

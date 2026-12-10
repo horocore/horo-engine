@@ -43,6 +43,5 @@ namespace Horo::Editor {
         std::shared_ptr<const AI::AiAgentInspectionSnapshot> snapshot;
         std::optional<EditorPlayAgentNavigation> navigation;
         std::shared_ptr<const AI::DecisionStepTrace> decisionTrace;
-        std::optional<EditorPlayAiPolicy> policy;
     };
 }  // namespace Horo::Editor

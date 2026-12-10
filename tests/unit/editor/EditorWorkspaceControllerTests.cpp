@@ -160,6 +160,11 @@ namespace {
                                              hasProblemGraph ? problemNode.value_or(node_) : AI::DecisionNodeId{}};
         }
 
+        std::optional<EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept override {
+            ++aiPolicyReads;
+            return EditorPlayAiPolicy{.scheduler = {.maximumAgents = 37}};
+        }
+
         std::optional<EditorPlayContactSnapshot> ReadAgentSceneContacts(const Runtime::EntityRef object) override {
             const auto scene = scenes_.ActiveScene();
             if (!scene || scene->Get(object).HasError())
@@ -179,6 +184,7 @@ namespace {
         Runtime::SceneObjectId contactPeer{1};
         bool staleContactPeer{};
         bool hasProblemGraph{true};
+        mutable std::size_t aiPolicyReads{};
         std::uint64_t problemTick{2};
         std::optional<AI::DecisionNodeId> problemNode;
 
@@ -2028,6 +2034,10 @@ namespace {
             REQUIRE(workspace.ViewModel().playState == EditorPlayState::Playing);
             REQUIRE(workspace.ViewModel().PlayInspection().decisionProblem);
             REQUIRE(workspace.ViewModel().PlayInspection().decisionObjectAvailable);
+            REQUIRE(workspace.ViewModel().PlayInspection().aiPolicy);
+            CHECK(workspace.ViewModel().PlayInspection().aiPolicy->scheduler.maximumAgents == 37);
+            REQUIRE(activeHost);
+            CHECK(activeHost->aiPolicyReads == 1);
             return *workspace.ViewModel().PlayInspection().decisionProblem;
         };
         CHECK_FALSE(workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay));
@@ -2042,6 +2052,7 @@ namespace {
         REQUIRE(first.entity);
         VerifyUnselectedPlayCapture(workspace, first.scene);
         workspace.UpdatePlayPresentation(0.0F);
+        CHECK(activeHost->aiPolicyReads == 1);
         const auto emitted = diagnostics.SnapshotIfChanged(0);
         REQUIRE(emitted);
         REQUIRE(emitted->records.size() == 1);
@@ -2118,6 +2129,7 @@ namespace {
         CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*selectionReview));
         CHECK_FALSE(workspace.ReadSelectedPlayReferences());
         CHECK_FALSE(workspace.ViewModel().PlayInspection().decisionProblem);
+        CHECK_FALSE(workspace.ViewModel().PlayInspection().aiPolicy);
         const auto resumedEdit = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersiveEdit);
         REQUIRE(resumedEdit);
         CHECK_FALSE(resumedEdit->lifetime.IsCancellationRequested());

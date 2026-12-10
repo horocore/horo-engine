@@ -511,6 +511,9 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         /** @copydoc Editor::EditorPlaySceneHost::ReadDecisionProblem */
         std::optional<Editor::EditorPlayDecisionProblem> ReadDecisionProblem() const override;
 
+        /** @copydoc Editor::EditorPlaySceneHost::ReadActiveAiPolicy */
+        [[nodiscard]] std::optional<Editor::EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept override;
+
         std::uint64_t AgentInspectionTick() const noexcept override;
         bool IsAgentInspectionCurrent(Runtime::EntityRef owner, AI::AgentHandle agent) const override;
         std::optional<Editor::EditorPlayAgentInspection> ReadAgentInspection(Runtime::EntityRef owner) const override;
@@ -870,7 +873,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         JobSystem *decisionJobs_{};
         std::unique_ptr<PlayPerception> playPerception_;
         std::vector<EditorPlayInspectionKey> inspectionKeys_;
-        std::optional<Editor::EditorPlayAiPolicy> inspectionPolicy_;
+        std::optional<Editor::EditorPlayAiPolicy> activeAiPolicy_;
         std::optional<Editor::EditorPlayDecisionDebugState> decisionDebug_;
         bool decisionDebugGranted_{};
         bool queryInspectionGranted_{};

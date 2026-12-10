@@ -31,6 +31,7 @@ namespace Horo::Editor {
         bool simulatorAvailable{};
         std::string_view playError;
         std::optional<GameDecisionProblemView> decisionProblem;
+        const EditorPlayAiPolicy *aiPolicy{};
         std::span<const EditorPlayAgentInspection> agentHistory;
         const EditorPlayDecisionDebugState *debug{};
         const std::string *inputMappingLabel{}; /**< Current localized name, present when the Input Mapping panel has a route. */

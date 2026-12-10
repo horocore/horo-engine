@@ -805,6 +805,14 @@ namespace Horo::Editor {
         return sceneHost_->ReadDecisionProblem();
     }
 
+    /** @copydoc EditorPlaySessionController::ReadActiveAiPolicy */
+    std::optional<EditorPlayAiPolicy> EditorPlaySessionController::ReadActiveAiPolicy() const noexcept {
+        if (!sceneHost_ || (state_ != EditorPlaySessionState::Playing && state_ != EditorPlaySessionState::Paused))
+            return std::nullopt;
+        const auto scene = SceneView();
+        return scene && scene->IsCurrent() ? sceneHost_->ReadActiveAiPolicy() : std::nullopt;
+    }
+
     /** @copydoc EditorPlaySessionController::RefreshAgentInspection */
     void EditorPlaySessionController::RefreshAgentInspection(const std::optional<Runtime::EntityRef> selection) {
         if (fixedAttempt_)

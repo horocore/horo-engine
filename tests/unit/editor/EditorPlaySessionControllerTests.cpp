@@ -689,6 +689,7 @@ TEST_CASE("Play keeps bounded immutable agent inspection history for one live ge
     auto registry = Registry();
     Controller play;
     REQUIRE(play.Start(AuthoringScene(), registry, ObservePlayOwner(observations)).HasValue());
+    CHECK_FALSE(play.ReadActiveAiPolicy());
     const auto owner = play.SceneView()->Find({2});
     REQUIRE(owner);
     play.RefreshAgentInspection(owner);
@@ -1458,6 +1459,9 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         UNSCOPED_INFO(play.LastError()->message);
     REQUIRE(play.State() == Editor::EditorPlaySessionState::Playing);
     REQUIRE(play.SceneView());
+    CHECK(play.AgentInspectionHistory().empty());
+    const auto scenePolicy = play.ReadActiveAiPolicy();
+    REQUIRE(scenePolicy);
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
     const auto selectedEntity = multipleProviderFailures ? play.SceneView()->Find(peerObject) : entity;
@@ -1527,8 +1531,7 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         lifecycle.Shutdown();
         return;
     }
-    REQUIRE(inspection.policy);
-    const auto &activePolicy = *inspection.policy;
+    const auto &activePolicy = *scenePolicy;
     CHECK(activePolicy.scheduler.mode == watchedScheduler.value_or(AI::AiSchedulingMode::Deterministic));
     if (projectDisallowsDebug || watchedScheduler) {
         CHECK(activePolicy.scheduler.evaluationsPerTick == (watchedScheduler ? 2 : 1));
@@ -1892,6 +1895,10 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     REQUIRE(lifecycle.Startup(stop.Token()).HasValue());
     REQUIRE(scheduler.Value()->RunFrame(lifecycle, stop.Token(), false).HasValue());
     REQUIRE(play.SceneView());
+    const auto activePolicy = play.ReadActiveAiPolicy();
+    REQUIRE(activePolicy);
+    CHECK(activePolicy->scheduler.simulationProfile.has_value() == profile);
+    CHECK(activePolicy->scheduler.mode == (profile ? AiSchedulingMode::BestEffort : AiSchedulingMode::Deterministic));
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
     play.RefreshAgentInspection(entity);
@@ -1910,9 +1917,6 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     play.RefreshAgentInspection(entity);
     REQUIRE_FALSE(play.AgentInspectionHistory().empty());
     const auto &latest = play.AgentInspectionHistory().back();
-    REQUIRE(latest.policy);
-    CHECK(latest.policy->scheduler.simulationProfile.has_value() == profile);
-    CHECK(latest.policy->scheduler.mode == (profile ? AiSchedulingMode::BestEffort : AiSchedulingMode::Deterministic));
     CHECK(latest.owner == *entity);
     CHECK(latest.tick == 2);
     REQUIRE(latest.decisionTrace);
@@ -1929,6 +1933,7 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     REQUIRE(observed != latest.snapshot->keys.end());
     CHECK(observed->value == BlackboardValue{BlackboardScalarValue{featureValue}});
     play.Stop();
+    CHECK_FALSE(play.ReadActiveAiPolicy());
     lifecycle.Shutdown();
 }
 

@@ -4,11 +4,13 @@
 #include "Horo/AI/DecisionStepTrace.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
 #include <imgui_internal.h>
+#include <limits>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -235,13 +237,10 @@ namespace Horo::Editor {
         }
 
         /** @brief Shows the active Scene budgets without writing project or user settings. */
-        void DrawAiPolicy(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
+        void DrawAiPolicyRows(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
             const auto text = [&](const std::string_view key) -> const std::string & {
                 return kGameTextScope.Text(context.localization, key);
             };
-            const auto title = std::format("{}###PlayAiPolicy", text("ai_policy_title"));
-            if (!ImGui::CollapsingHeader(title.c_str()))
-                return;
             const auto line = [&](const std::string &value) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, Theme::Muted(), context.fonts);
             };
@@ -406,6 +405,19 @@ namespace Horo::Editor {
         return action;
     }
 
+    /** @copydoc DrawGameAiPolicy */
+    void DrawGameAiPolicy(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
+        const auto title = std::format("{}###PlayAiPolicy", kGameTextScope.Text(context.localization, "ai_policy_title"));
+        if (!ImGui::CollapsingHeader(title.c_str()))
+            return;
+        constexpr float maximumHeightFraction = 0.4F;
+        const auto maximumHeight = std::max(1.0F, ImGui::GetContentRegionAvail().y * maximumHeightFraction);
+        ImGui::SetNextWindowSizeConstraints({0.0F, 0.0F}, {std::numeric_limits<float>::max(), maximumHeight});
+        const Ui::ScopedContentRegion values({.id = "##PlayAiPolicyValues", .autoHeight = true});
+        if (values.IsVisible())
+            DrawAiPolicyRows(policy, context);
+    }
+
     /** @copydoc GameAgentInspection::Draw */
     GameAgentInspectionResult GameAgentInspection::Draw(const std::span<const EditorPlayAgentInspection> history,
                                                         const EditorPlayDecisionDebugState *debug, const bool canRequestAction,
@@ -446,8 +458,6 @@ namespace Horo::Editor {
             DecisionDebugRequest command{.canRequestAction = canRequestAction};
             if (debug)
                 DrawDecisionDebug(*debug, command, context);
-            if (const auto &policy = history.back().policy)
-                DrawAiPolicy(*policy, context);
             const auto *comparison = ChooseComparison(history.first(history.size() - 1), comparisonTick_, context);
             static_cast<void>(
                 Ui::InputTextControl("##AgentKeyFilter", inspectionFilter_, 65, fonts, {.hint = text("ai_inspection_filter").c_str()}));

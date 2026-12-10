@@ -348,13 +348,22 @@ namespace Horo::Editor {
             m_viewModel->playError = error->message;
         RefreshPlayDecisionProblem();
         const auto scene = m_playSession->SceneView();
+        auto &inspection = m_viewModel->PlayInspection();
+        const bool showingPlay = m_viewModel->playState == EditorPlayState::Playing || m_viewModel->playState == EditorPlayState::Paused;
+        if (!showingPlay || !scene || !scene->IsCurrent()) {
+            inspection.aiPolicy.reset();
+            inspection.aiPolicyScene = {};
+        } else if (inspection.aiPolicyScene != scene->RuntimeId()) {
+            inspection.aiPolicy = m_playSession->ReadActiveAiPolicy();
+            inspection.aiPolicyScene = scene->RuntimeId();
+        }
         const auto selected = m_selection.Current().primary;
         const auto owner = scene && selected ? scene->Find(Runtime::SceneObjectId{selected->value}) : std::nullopt;
         m_playSession->RefreshAgentInspection(owner);
         RefreshLiveEnvironmentQueryPreview(owner);
         const auto history = m_playSession->AgentInspectionHistory();
-        m_viewModel->PlayInspection().agents.assign(history.begin(), history.end());
-        m_viewModel->PlayInspection().decisionDebug = m_playSession->ReadDecisionDebugState();
+        inspection.agents.assign(history.begin(), history.end());
+        inspection.decisionDebug = m_playSession->ReadDecisionDebugState();
     }
 
     /** @copydoc EditorWorkspaceController::SetPlayDecisionInspectorVisibility */

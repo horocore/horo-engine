@@ -19,6 +19,8 @@ namespace Horo::Editor {
 
     /** @brief Detached Play observations published by the workspace lane before presentation. */
     struct PlayWorkspaceInspection final {
+        Runtime::SceneRuntimeId aiPolicyScene;
+        std::optional<EditorPlayAiPolicy> aiPolicy; /**< Detached once for the admitted Play Scene, independent of selection. */
         std::optional<EditorPlayDecisionProblem> decisionProblem;
         std::optional<PlayDecisionGraphFocus> decisionGraphFocus;
         bool decisionGraphUnavailable{};

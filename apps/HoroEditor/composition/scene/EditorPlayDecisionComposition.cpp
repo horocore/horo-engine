@@ -80,6 +80,14 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                  .node = origin.node};
     }
 
+    /** @copydoc Editor::EditorPlaySceneHost::ReadActiveAiPolicy */
+    std::optional<Editor::EditorPlayAiPolicy> ProjectPlaySceneHost::ReadActiveAiPolicy() const noexcept {
+        if (sceneClosed_ || !scenes_ || std::this_thread::get_id() != ownerLane_)
+            return std::nullopt;
+        const auto scene = scenes_->ActiveScene();
+        return scene && scene->IsCurrent() ? activeAiPolicy_ : std::nullopt;
+    }
+
     /** @copydoc Editor::EditorPlaySceneHost::AgentInspectionTick */
     std::uint64_t ProjectPlaySceneHost::AgentInspectionTick() const noexcept {
         return ai_ && !sceneClosed_ && !decisionTickPending_ && std::this_thread::get_id() == ownerLane_ ? committedDecisionTick_ : 0;
@@ -301,8 +309,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                      committedDecisionTrace_ && decisionTraceOwner_ == owner &&
                                                              committedDecisionTrace_->Header().blackboard.agent == *handle
                                                          ? committedDecisionTrace_
-                                                         : nullptr,
-                                                     inspectionPolicy_};
+                                                         : nullptr};
         } catch (const std::bad_alloc &) {
             return std::nullopt;
         }
@@ -415,7 +422,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (!reactive && mode == AI::AiSchedulingMode::BestEffort)
                 execution.timing = AI::AiCookedDecisionTiming::BestEffortQueries;
         }
-        const auto inspection =
+        const auto activePolicy =
             Editor::EditorPlayAiPolicy{.scheduler = execution.scheduler,
                                        .perceptionLimit = configured.perceptionWorkUnitsLimit,
                                        .scenePerceptionWork = playPerception_
@@ -428,7 +435,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         auto admitted = RegisterPresentationParticipants(policy, std::move(execution));
         if (admitted.HasValue()) {
             localPolicies_ = std::move(models);
-            inspectionPolicy_ = inspection;
+            activeAiPolicy_ = activePolicy;
             inspectionKeys_ = std::move(policy.decisions->inspectionKeys);
             decisionDebugGranted_ = settings.Value().debugGranted;
             queryInspectionGranted_ = settings.Value().queryInspectionGranted;

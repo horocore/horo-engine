@@ -37,6 +37,9 @@ namespace Horo::Editor {
                     result.action = choice;
             }
 
+            if (frame.aiPolicy && (frame.state == EditorPlayState::Playing || frame.state == EditorPlayState::Paused))
+                DrawGameAiPolicy(*frame.aiPolicy, context);
+
             const auto inspection =
                 agentInspection.Draw(frame.agentHistory, frame.debug,
                                      frame.canRequestDecisionAction && std::holds_alternative<std::monostate>(result.action), context);
