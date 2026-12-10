@@ -6,8 +6,8 @@
 #include "EditorMcpWorkspaceHost.h"
 #include "EditorSourceMcpTools.h"
 #include "EditorTestMcpTools.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "Horo/Platform/SecureRandom.h"
@@ -28,7 +28,7 @@ namespace Horo::Editor {
 
     /** @copydoc IWorkspacePanel::DrawPanel */
     void EditorMcpCommandPanel::DrawPanel(const ImVec2 &, const ImVec2 &size, const EditorWorkspaceViewModel &,
-                                         EditorWorkspaceViewCommandData &, const EditorGuiContext &context) {
+                                          EditorWorkspaceViewCommandData &, const EditorGuiContext &context) {
         Draw(size, context.localization, context.theme.fonts);
     }
 

@@ -7,4 +7,4 @@ namespace Horo::Editor {
      * @return The prepared output or a typed error, including ProviderUnavailable when SDL3 support is absent.
      */
     [[nodiscard]] Result<EditorAudioPreviewBackend> MakeSdl3AudioPreviewOutput(Audio::AudioRuntimeId owner);
-}
+}  // namespace Horo::Editor

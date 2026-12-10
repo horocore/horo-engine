@@ -56,10 +56,12 @@ namespace Horo::Editor {
         [[nodiscard]] const EditorProviderOperationLimits &Limits() const noexcept {
             return limits_;
         }
+
         /** @brief Returns the accepted operations counted against the session ceiling. */
         [[nodiscard]] std::uint32_t SessionOperations() const noexcept {
             return sessionOperations_;
         }
+
         /** @brief Returns the accepted operations counted against this project's ceiling. */
         [[nodiscard]] std::uint32_t ProjectOperations(const std::string &project) const {
             const auto used = projectOperations_.find(project);

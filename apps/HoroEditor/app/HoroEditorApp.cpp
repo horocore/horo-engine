@@ -76,6 +76,7 @@
 #include "Horo/Application/GameplayTestService.h"
 #include "Horo/Application/HostObservability.h"
 #include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Application/ProjectAssetRegistrySource.h"
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ShaderBuildService.h"
@@ -97,8 +98,6 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiRoute.h"
 #include "Horo/Editor/GuiScreenHost.h"
-#include "editor/screens/GuiScreenHostGameplayRetirement.h"
-#include "editor/screens/GuiScreenHostXrSetup.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
 #include "Horo/Editor/NativeAssetRegistrySource.h"
 #include "Horo/Editor/ProjectCreationService.h"
@@ -123,7 +122,6 @@
 #include "Horo/Platform/ExternalProcess.h"
 #include "Horo/Platform/NativeCredentialBackend.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
-#include "Horo/Application/ProjectAssetRegistrySource.h"
 #include "Horo/Platform/SecureRandom.h"
 #include "Horo/PlatformServices/PlatformProjectSettings.h"
 #include "Horo/Runtime/Input.h"
@@ -144,12 +142,14 @@
 #include "editor/EditorServiceErrors.h"
 #include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/input/EditorInputActions.h"
-#include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 #include "editor/project_model/RendererAvailability.h"
 #include "editor/renderer/EditorGuiComposition.h"
 #include "editor/renderer/EditorGuiRenderer.h"
 #include "editor/renderer/EditorRenderMemoryScopes.h"
 #include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/GuiScreenHostGameplayRetirement.h"
+#include "editor/screens/GuiScreenHostXrSetup.h"
+#include "editor/screens/workspace/panels/viewport/ViewportPlayCaptions.h"
 #include "editor/update/UpdateExperienceSession.h"
 #include "runtime/input/sdl/SdlInputBackend.h"
 
@@ -2029,7 +2029,8 @@ namespace Horo::Editor {
                 {{config.Revision(), visual.Value().HighContrast(), safety.Value().ReduceMotion(), visual.Value().ScaleFactor(),
                   Runtime::Ui::DefaultUiAccessibleTargetDips, safety.Value().SuppressFlash()},
                  safety.Value().Scale(Accessibility::VisualEffectIntent::CameraShake),
-                 visual.Value().UiScale(), ResolveEditorUiScalePercent(config)});
+                 visual.Value().UiScale(),
+                 ResolveEditorUiScalePercent(config)});
         }
 
         /** @brief Projects one committed revision into each attached presentation owner. */
@@ -2113,14 +2114,16 @@ namespace Horo::Editor {
 
             /** @brief Exposes only a bounded local capture whose lifetime is scoped to the Agent panel. */
             Port Access() {
-                return {
-                    [this] { return xr_.ReadWorldUiPointer(player_).has_value(); },
-                    [this](const CancellationToken lifetime) { return Start(lifetime); },
-                    [this](const std::uint64_t id) { return Read(id); },
-                    [this](const std::uint64_t id) {
-                        if (capture_ && capture_->id == id)
-                            Reset();
-                    }};
+                return {[this] {
+                    return xr_.ReadWorldUiPointer(player_).has_value();
+                }, [this](const CancellationToken lifetime) {
+                    return Start(lifetime);
+                }, [this](const std::uint64_t id) {
+                    return Read(id);
+                }, [this](const std::uint64_t id) {
+                    if (capture_ && capture_->id == id)
+                        Reset();
+                }};
             }
 
             /** @brief Uses the same current routing and tracking cutoff as World UI and immersive speech. */
@@ -2642,8 +2645,8 @@ namespace Horo::Editor {
             /** @brief Samples committed configuration on the frame owner before dispatching queued notification hints. */
             Result<void> RefreshAccessibility() {
                 const auto snapshot = p_->configuration.Snapshot();
-                if (auto updated = RefreshRuntimeVisualAccessibility(snapshot, authorities_.ui, visualAccessibility_,
-                                                                     authorities_.scene, viewportSceneState_);
+                if (auto updated = RefreshRuntimeVisualAccessibility(snapshot, authorities_.ui, visualAccessibility_, authorities_.scene,
+                                                                     viewportSceneState_);
                     updated.HasError())
                     return updated;
                 try {
@@ -4319,12 +4322,15 @@ namespace Horo::Editor {
                     publishers = packages.approval->publishers.get();
                     policy = std::move(packages.approval->policy);
                 }
-                auto created =
-                    Application::Internal::PackageProjectHost::Create({p.background.jobs, durableFiles, clock, wallClock, *execution,
-                                                                       {Platform::CreateNativeProjectReadFiles,
-                                                                        Application::CreateProjectAssetRegistrySource}},
-                                                                      std::move(policy), Duration::FromMilliseconds(1'000), nullptr,
-                                                                      publishers);
+                auto created = Application::Internal::PackageProjectHost::Create({p.background.jobs,
+                                                                                  durableFiles,
+                                                                                  clock,
+                                                                                  wallClock,
+                                                                                  *execution,
+                                                                                  {Platform::CreateNativeProjectReadFiles,
+                                                                                   Application::CreateProjectAssetRegistrySource}},
+                                                                                 std::move(policy), Duration::FromMilliseconds(1'000),
+                                                                                 nullptr, publishers);
                 if (created.HasError())
                     return Output::Failure(created.ErrorValue());
                 packages.owned = std::move(created).Value();
@@ -4748,7 +4754,8 @@ namespace Horo::Editor {
             const EditorPlayCaptionPreview playCaptionPreview{*playCaptionTimeline, p.configuration, p.localization};
             guiContext.playCaptions = &playCaptionPreview;
             playPolicy.authoredNpcDialogue =
-                Application::Internal::EditorPlayAuthoredNpcDialogue{Gameplay::GameplayActionId{kGameplayInteractAction}, playCaptionTimeline};
+                Application::Internal::EditorPlayAuthoredNpcDialogue{Gameplay::GameplayActionId{kGameplayInteractAction},
+                                                                     playCaptionTimeline};
             auto playSceneFactory = Application::Internal::MakeEditorProjectSceneFactory(p.background.jobs, std::move(playPolicy));
             auto prefabStageFactory = Application::Internal::MakeEditorProjectPrefabStageFactory(p.background.jobs, scenePolicy);
             // Null is explicit; canonical activation needs an exact owner receipt.
@@ -4808,8 +4815,8 @@ namespace Horo::Editor {
             }, .acquireDecisionNodes = [&packages](const std::filesystem::path &root, const PackageWorkspaceDecisionCatalog &stamp) {
                 return packages->AcquireDecisionNodes(root, {stamp.project, stamp.activation});
             }, .gameplayModuleOwner = packages->HasGameplayModuleOwner(), .importerModuleOwner = packages->HasImporterModuleOwner()};
-            const GuiScreenHostImporterComposer composeImporters = [&packages](
-                const std::filesystem::path &root, std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> host) {
+            const GuiScreenHostImporterComposer composeImporters =
+                [&packages](const std::filesystem::path &root, std::shared_ptr<const Assets::AssetImporterCatalogSnapshot> host) {
                 return packages->ComposeImporters(root, std::move(host));
             };
             RegisterEditorWorkspaceScreen(screenRegistry, packageWorkspace);
@@ -5020,10 +5027,19 @@ namespace Horo::Editor {
                 commandPanel->Pump();
                 localAgent.Poll();
             };
-            EditorRuntimeSession
-                session{p,        screenHost,      viewportSceneState, settingsSnapshot, liveGui,         clock,
-                        packages, navigationBakes, updateSession,      networkDebugger,  mountedViewport, pollWorkspaceClients,
-                        agentPointing};
+            EditorRuntimeSession session{p,
+                                         screenHost,
+                                         viewportSceneState,
+                                         settingsSnapshot,
+                                         liveGui,
+                                         clock,
+                                         packages,
+                                         navigationBakes,
+                                         updateSession,
+                                         networkDebugger,
+                                         mountedViewport,
+                                         pollWorkspaceClients,
+                                         agentPointing};
             return session.Run(std::move(createdRuntime).Value(), std::move(runtimeScene), std::move(preparedUi->paint));
         }
     }  // namespace
@@ -6060,15 +6076,15 @@ namespace Horo::Editor {
             }
             // Closed vocabulary on the pipe. Native labels, paths and tracking data stay in the child.
             const auto displayFacts = DesktopProbeDisplayFacts(observed.display);
-            terminal.healthy = std::fprintf(stdout, "%s %s %s %s %s %s %u %u %u %u %u %u %u %u %u %s\n",
-                                            OpenXRProbeWire::DisplayRecord.data(),
-                                            digest.c_str(), observed.platform.operatingSystem.c_str(), OpenXRProbeWire::Route.data(),
-                                            OpenXRProbeWire::Renderer.data(), targetIdentity.c_str(), static_cast<unsigned>(runtime.major),
-                                            static_cast<unsigned>(runtime.minor), static_cast<unsigned>(runtime.patch),
-                                            static_cast<unsigned>(graphics.major), static_cast<unsigned>(graphics.minor),
-                                            static_cast<unsigned>(graphics.patch), static_cast<unsigned>(observed.referenceSpaceCount),
-                                            static_cast<unsigned>(observed.runtimeSwapchainFormatCount), admittedRoutes, displayFacts.c_str()) > 0 &&
-                               std::fflush(stdout) == 0;
+            terminal.healthy =
+                std::fprintf(stdout, "%s %s %s %s %s %s %u %u %u %u %u %u %u %u %u %s\n", OpenXRProbeWire::DisplayRecord.data(),
+                             digest.c_str(), observed.platform.operatingSystem.c_str(), OpenXRProbeWire::Route.data(),
+                             OpenXRProbeWire::Renderer.data(), targetIdentity.c_str(), static_cast<unsigned>(runtime.major),
+                             static_cast<unsigned>(runtime.minor), static_cast<unsigned>(runtime.patch),
+                             static_cast<unsigned>(graphics.major), static_cast<unsigned>(graphics.minor),
+                             static_cast<unsigned>(graphics.patch), static_cast<unsigned>(observed.referenceSpaceCount),
+                             static_cast<unsigned>(observed.runtimeSwapchainFormatCount), admittedRoutes, displayFacts.c_str()) > 0 &&
+                std::fflush(stdout) == 0;
         } else {
             EmitDesktopProbeFailure(target, failure);
         }

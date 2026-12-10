@@ -83,7 +83,9 @@ namespace Horo::Editor {
         std::optional<EditorRecordingTake> take;
         EditorRecordingPublication publication;
         EditorMicrophoneRecordingStatus recordingStatus{EditorMicrophoneRecordingStatus::Idle};
-        EditorMicrophoneMonitorControls monitor{[this] { return !NativeInputBusy(); }};
+        EditorMicrophoneMonitorControls monitor{[this] {
+            return !NativeInputBusy();
+        }};
 
         struct SavedRecording final {
             std::string path;

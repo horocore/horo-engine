@@ -60,6 +60,7 @@ namespace Horo::Editor {
             AgentSceneReferenceSource source) const;
         /** @brief Borrows a fresh plane publication before returning any captured surface coordinates. */
         [[nodiscard]] std::optional<ImmersiveSurfaceHits> ReviewSurfaces() const;
+
         /** @brief Current consent and host readiness for the explicit listening controls. */
         struct StartAvailability final {
             enum class Blocker : std::uint8_t {

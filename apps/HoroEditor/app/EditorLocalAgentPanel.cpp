@@ -607,7 +607,8 @@ namespace Horo::Editor {
             }
 
             /** @brief Presents distinct owner permission requests without opening capture. */
-            void DrawListeningPermissions(const ILocalizationService &locale, const EditorImmersiveListening::StartAvailability &availability) {
+            void DrawListeningPermissions(const ILocalizationService &locale,
+                                          const EditorImmersiveListening::StartAvailability &availability) {
                 if (availability.requestMicrophone && Button(locale, "xr_listening_microphone_permission", true))
                     listening_->RequestMicrophone();
                 if (availability.requestSpeech && Button(locale, "xr_listening_speech_permission", true))
@@ -961,15 +962,14 @@ namespace Horo::Editor {
                 if (!pointingSelection_ || evidence.count > evidence.objects.size())
                     return;
                 const auto selection = *pointingSelection_;
-                auto result = reviewAgentSceneReferences_({
-                    .documentEpoch = selection.documentEpoch,
-                    .documentRevision = selection.documentRevision,
-                    .worldGeneration = evidence.worldGeneration,
-                    .objects = std::span{evidence.objects}.first(evidence.count),
-                    .source = AgentSceneReferenceSource::Pointing,
-                    .structuralRevision = evidence.structuralRevision,
-                    .mounted = evidence.mounted,
-                    .lifetime = selection.lifetime});
+                auto result = reviewAgentSceneReferences_({.documentEpoch = selection.documentEpoch,
+                                                           .documentRevision = selection.documentRevision,
+                                                           .worldGeneration = evidence.worldGeneration,
+                                                           .objects = std::span{evidence.objects}.first(evidence.count),
+                                                           .source = AgentSceneReferenceSource::Pointing,
+                                                           .structuralRevision = evidence.structuralRevision,
+                                                           .mounted = evidence.mounted,
+                                                           .lifetime = selection.lifetime});
                 if (pointingCapture_ == capture && pointing_.read(capture))
                     pointingReview_ = std::move(result);
             }
@@ -1920,7 +1920,8 @@ namespace Horo::Editor {
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_arguments"), Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_scope") + " " + contextProject_, Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_impact"), Theme::Muted(), fonts);
-                Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(), fonts);
+                Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(),
+                                fonts);
                 if (Button(locale, "ask_with_scene_count", CanSendPrompt())) {
                     sceneQueryReview_.reset();
                     Send(prompt_, review.scene.count);
@@ -2530,14 +2531,14 @@ namespace Horo::Editor {
                 DrawHunkNavigation(review, hunks.size(), locale);
                 const auto index = review.displayedHunk;
                 const auto &hunk = hunks[index];
-                const auto range =
-                    std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, hunks.size(),
-                                LocalizedText(locale, "source_patch_offset"), hunk.offset, hunk.offset + hunk.before.size());
+                const auto range = std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, hunks.size(),
+                                               LocalizedText(locale, "source_patch_offset"), hunk.offset, hunk.offset + hunk.before.size());
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Text(), fonts);
                 DrawPatchText(review, hunk.before, hunk.after, locale, fonts);
                 if (edit) {
                     const auto state = review.decisions.State({file, index}).Value();
-                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(), fonts);
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(),
+                                    fonts);
                     // A queued keyboard action must stay bound to the hunk that presented it.
                     ImGui::PushID(static_cast<int>(index));
                     DrawUnitDecisions(review, {file, index}, state, conflict, locale);
@@ -2727,8 +2728,8 @@ namespace Horo::Editor {
                 ImGui::PushID(static_cast<int>(sourceReviewActionRevision_ >> 32U));
                 ImGui::PushID(static_cast<int>(sourceReviewActionRevision_ & 0xffffffffU));
                 DrawSourceValidation(state, locale, fonts, command);
-                const bool revert = requestSourceReviewUndo_ && contextLifetime_ && state.canUndo &&
-                                    Button(locale, "source_patch_revert", true);
+                const bool revert =
+                    requestSourceReviewUndo_ && contextLifetime_ && state.canUndo && Button(locale, "source_patch_revert", true);
                 ImGui::PopID();
                 ImGui::PopID();
                 if (revert)
@@ -2922,7 +2923,8 @@ namespace Horo::Editor {
                 const auto first = page * FilesPerPage;
                 const auto last = std::min(first + FilesPerPage, count);
                 if (count > FilesPerPage) {
-                    const auto range = std::format("{} {}–{} / {}", LocalizedText(locale, "source_patch_file_page"), first + 1, last, count);
+                    const auto range =
+                        std::format("{} {}–{} / {}", LocalizedText(locale, "source_patch_file_page"), first + 1, last, count);
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Muted(), fonts);
                 }
                 for (auto index = first; index < last; ++index) {
@@ -3004,7 +3006,9 @@ namespace Horo::Editor {
                     endpoint.remove_suffix(1);
                 ModelRoute route{cloudMode_, std::string{endpoint}};
                 const auto now = std::chrono::steady_clock::now();
-                std::erase_if(modelRetryDeadlines_, [now](const auto &entry) { return entry.second <= now; });
+                std::erase_if(modelRetryDeadlines_, [now](const auto &entry) {
+                    return entry.second <= now;
+                });
                 if (modelRetryDeadlines_.contains(route))
                     return FailureKey(ModelErrorCode::RateLimited, cloudMode_);
                 const auto admitted = providerBudget_.TryStart(contextProject_, [&] {
@@ -3359,9 +3363,8 @@ namespace Horo::Editor {
                                                         const EditorModelProviderOptions options, EditorLocalAgentXrPointingPort pointing,
                                                         EditorImmersiveEditPlanningPort editPlanning) {
         auto background = std::make_shared<BackgroundTurn>();
-        auto panel =
-            std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options,
-                                              std::move(pointing), std::move(editPlanning));
+        auto panel = std::make_shared<LocalAgentPanel>(jobs, files, background, std::move(cloudProfiles), processes, listening, options,
+                                                       std::move(pointing), std::move(editPlanning));
         return {panel, [background = std::move(background), owner = std::weak_ptr{panel}] {
             if (const auto current = owner.lock()) {
                 current->Poll();
