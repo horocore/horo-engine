@@ -622,7 +622,13 @@ namespace Horo::AI {
          * Scheduler budgets, callbacks and evaluation order are unchanged. */
         [[nodiscard]] Result<void> ArmDecisionReplayAtSafePoint(AgentHandle agent, std::uint64_t tick) const;
 
-        /** @brief Arms the same bounded evidence for inspection, including decisions backed by a local policy model. */
+        /** @brief Arms a bounded read-only trace for the next scheduled cooked Decision tick.
+         * @param agent Exact active Scene agent generation selected by the host.
+         * @param tick Next fixed tick, or the initial positive tick before scheduling starts.
+         * @return Success or typed owner, phase, capacity or plan failure.
+         * @details Supports deterministic and best-effort Decisions, including local policy models. A deferred or
+         *          skipped evaluation produces no trace. This starts no work and confers no canonical replay authority.
+         */
         [[nodiscard]] Result<void> ArmDecisionTraceAtSafePoint(AgentHandle agent, std::uint64_t tick) const;
 
         /** @brief Drops an unconsumed replay arm or observation on the simulation owner.

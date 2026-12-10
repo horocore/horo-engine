@@ -410,6 +410,12 @@ namespace Horo::AI {
          * @param agent Exact agent handle. @return Evidence until the next owner mutation, or null if unavailable.
          */
         [[nodiscard]] const InspectionFailure *InspectFailureIdentity(AgentHandle agent) noexcept;
+        /** @brief Resolves the exact registered evaluator before its next scheduled tick.
+         * @param agent Exact agent handle. @param image Exact executable image.
+         * @return Borrowed evaluator or a typed failure for an unavailable owner boundary or registration.
+         */
+        [[nodiscard]] Result<IAiScheduledDecision *> ValidateDecisionAtTickStart(AgentHandle agent,
+                                                                                 const std::shared_ptr<const void> &image);
         /** @brief Borrows the evaluator only for an exact registered image at an eligible decision replacement boundary. */
         [[nodiscard]] Result<IAiScheduledDecision *> ValidateDecisionReplacement(AgentHandle agent,
                                                                                  const std::shared_ptr<const void> &previousImage);

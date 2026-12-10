@@ -1539,12 +1539,13 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         CHECK(*activePolicy.scenePerceptionWork <= activePolicy.perceptionLimit);
     CHECK_FALSE(activePolicy.queryCache);
     REQUIRE(inspection.snapshot);
-    if (!watchedScheduler) {
-        REQUIRE(inspection.decisionTrace);
-        CHECK(inspection.decisionTrace->Header().tick == 1);
-        CHECK(inspection.decisionTrace->Header().root == graph.asset);
-        CHECK(inspection.decisionTrace->Header().blackboard.agent == inspection.agent);
-    }
+    REQUIRE(inspection.decisionTrace);
+    CHECK(inspection.decisionTrace->Header().root == graph.asset);
+    CHECK(inspection.decisionTrace->Header().MatchesObservation(decision->Digest(), 1, inspection.snapshot->blackboard,
+                                                                inspection.snapshot->blackboardRevision));
+    CHECK(std::ranges::any_of(inspection.decisionTrace->Records(), [&](const AI::DecisionStepRecord &record) {
+        return record.occurrence.graph == graph.asset && record.node == Decisions::MakeIdentity<AI::DecisionNodeId>(3);
+    }));
     CHECK(inspection.snapshot->agent == inspection.agent);
     CHECK(inspection.snapshot->decisionTick == 1);
     using enum Editor::EditorPlayDecisionDebugAction;
@@ -1664,6 +1665,15 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
             REQUIRE(tick().HasValue());
             CHECK(providerState->checkTick == 3);
             CHECK(providerState->resumeTick == 3);
+            REQUIRE(tick().HasValue());
+            REQUIRE(tick().HasValue());
+            CHECK(providerState->checkTick == 3);
+            play.RefreshAgentInspection(entity);
+            REQUIRE(play.AgentInspectionHistory().size() == 2);
+            const auto &quiet = play.AgentInspectionHistory().back();
+            CHECK(quiet.tick == 5);
+            CHECK(quiet.agent == selectedAgent);
+            CHECK_FALSE(quiet.decisionTrace);
         }
         play.Stop();
         lifecycle.Shutdown();
@@ -1903,16 +1913,17 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     REQUIRE(latest.policy);
     CHECK(latest.policy->scheduler.simulationProfile.has_value() == profile);
     CHECK(latest.policy->scheduler.mode == (profile ? AiSchedulingMode::BestEffort : AiSchedulingMode::Deterministic));
-    if (profile) {
-        CHECK_FALSE(latest.decisionTrace);
-    } else {
-        REQUIRE(latest.decisionTrace);
-        CHECK(latest.decisionTrace->Header().tick == 1);
-        CHECK(latest.decisionTrace->Header().root == graph.asset);
-        CHECK(std::ranges::any_of(latest.decisionTrace->Records(), [expected](const DecisionStepRecord &record) {
-            return record.kind == DecisionStepRecordKind::BehaviorNode && record.task == expected;
-        }));
-    }
+    CHECK(latest.owner == *entity);
+    CHECK(latest.tick == 2);
+    REQUIRE(latest.decisionTrace);
+    const auto &trace = *latest.decisionTrace;
+    CHECK(trace.Header().tick == 1);
+    CHECK(trace.Header().root == graph.asset);
+    CHECK(trace.Header().planDigest == plan->Digest());
+    CHECK(trace.Header().blackboard.agent == latest.agent);
+    CHECK(std::ranges::any_of(trace.Records(), [expected](const DecisionStepRecord &record) {
+        return record.kind == DecisionStepRecordKind::BehaviorNode && record.task == expected;
+    }));
     REQUIRE(latest.snapshot);
     const auto observed = std::ranges::find(latest.snapshot->keys, feature, &AiInspectionBlackboardRow::key);
     REQUIRE(observed != latest.snapshot->keys.end());

@@ -323,7 +323,7 @@ namespace Horo::AI {
         if (auto valid = CapabilityAtSafePoint().ValidateAtSafePoint(); valid.HasError())
             return valid;
         auto *scheduler = active_->scheduler.get();
-        if (!scheduler || !decisionExecution_ || decisionExecution_->timing != AiCookedDecisionTiming::Deterministic)
+        if (!scheduler || !decisionExecution_ || (replay && decisionExecution_->timing != AiCookedDecisionTiming::Deterministic))
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto previousTick = scheduler->report_.tick;
         if (tick == 0 || (previousTick != 0 && (tick <= previousTick || tick - previousTick != 1)))
@@ -332,7 +332,8 @@ namespace Horo::AI {
         if (selected.HasError())
             return Result<void>::Failure(selected.ErrorValue());
         const auto &slot = *selected.Value();
-        const auto registered = scheduler->ValidateDecisionReplacement(agent, slot.cookedPlan);
+        const auto registered = replay ? scheduler->ValidateDecisionReplacement(agent, slot.cookedPlan)
+                                       : scheduler->ValidateDecisionAtTickStart(agent, slot.cookedPlan);
         if (registered.HasError())
             return Result<void>::Failure(registered.ErrorValue());
         const auto *executor = dynamic_cast<const ScheduledCookedDecision *>(registered.Value());

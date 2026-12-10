@@ -4191,7 +4191,10 @@ memory after the completed tick and exposes ages and identities without
 sensed coordinates or provider payloads.
 The selected Play agent also gets a read-only Decision trace sample at the
 inspector's fixed-tick cadence. The host publishes it only after the full
-Play tick commits. The Game inspector shows active nodes, state-machine
+Play tick commits. Deterministic and best-effort plans use the same path.
+An armed tick without an evaluated observation clears the current trace when
+that tick commits. Between sampling ticks, the current trace retains its
+original tick label. The Game inspector shows active nodes, state-machine
 transitions and any omitted record count using the versioned Decision trace.
 Local model-backed Utility decisions emit the same evidence for their selected
 action or authored fallback. The trace omits model feature values and the

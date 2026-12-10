@@ -677,8 +677,10 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (decisionTickPending_) {
                 ++committedDecisionTick_;
                 decisionTickPending_ = false;
-                if (pendingDecisionTrace_)
-                    committedDecisionTrace_ = std::move(pendingDecisionTrace_);
+                if (pendingDecisionTrace_) {
+                    committedDecisionTrace_ = std::move(*pendingDecisionTrace_);
+                    pendingDecisionTrace_.reset();
+                }
                 CommitDecisionDebugTick();
                 if (decisionQueries_) {
                     if (auto snapshot = decisionQueries_->TakeInspection())
@@ -877,7 +879,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         std::shared_ptr<const AI::QueryDebugSnapshot> committedQueryInspection_;
         std::optional<Runtime::EntityRef> decisionTraceOwner_;
         std::uint64_t lastDecisionTraceTick_{};
-        std::shared_ptr<const AI::DecisionStepTrace> pendingDecisionTrace_;
+        std::optional<std::shared_ptr<const AI::DecisionStepTrace>> pendingDecisionTrace_; /**< An armed tick may have no observation. */
         std::shared_ptr<const AI::DecisionStepTrace> committedDecisionTrace_;
         std::uint64_t committedDecisionTick_{};
         bool decisionTickPending_{};

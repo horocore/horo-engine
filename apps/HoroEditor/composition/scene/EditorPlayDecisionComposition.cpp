@@ -233,6 +233,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         if (!agent || ai_->ArmDecisionTraceAtSafePoint(*agent, tick).HasError())
             return std::nullopt;
         lastDecisionTraceTick_ = tick;
+        pendingDecisionTrace_.emplace();
         return agent;
     }
 
@@ -241,7 +242,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         if (const auto scene = scenes_->ActiveScene()) {
             auto trace = ai_->TakeDecisionTraceAtSafePoint(*scene, agent, tick);
             if (trace.HasValue()) {
-                pendingDecisionTrace_ = std::move(trace).Value();
+                pendingDecisionTrace_.emplace(std::move(trace).Value());
                 return;
             }
         }

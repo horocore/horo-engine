@@ -461,17 +461,24 @@ namespace Horo::AI {
         return &entry->inspectionFailure;
     }
 
-    /** @copydoc AiTaskScheduler::ValidateDecisionReplacement */
-    Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionReplacement(const AgentHandle agent,
-                                                                                const std::shared_ptr<const void> &previousImage) {
+    /** @copydoc AiTaskScheduler::ValidateDecisionAtTickStart */
+    Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionAtTickStart(const AgentHandle agent,
+                                                                                const std::shared_ptr<const void> &image) {
         using Validated = Result<IAiScheduledDecision *>;
-        if (!CanChangePopulation(true) || settings_.mode != AiSchedulingMode::Deterministic ||
-            report_.tick == std::numeric_limits<std::uint64_t>::max())
+        if (!CanChangePopulation(true) || report_.tick == std::numeric_limits<std::uint64_t>::max())
             return Validated::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
-        const auto *entry = FindBoundDecision(agent, previousImage);
+        const auto *entry = FindBoundDecision(agent, image);
         if (!entry)
             return Validated::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
         return Validated::Success(entry->executor.get());
+    }
+
+    /** @copydoc AiTaskScheduler::ValidateDecisionReplacement */
+    Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionReplacement(const AgentHandle agent,
+                                                                                const std::shared_ptr<const void> &previousImage) {
+        if (settings_.mode != AiSchedulingMode::Deterministic)
+            return Result<IAiScheduledDecision *>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        return ValidateDecisionAtTickStart(agent, previousImage);
     }
 
     /** @copydoc AiTaskScheduler::PublishRetainedDecisionImage */

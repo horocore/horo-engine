@@ -511,6 +511,16 @@ namespace Horo::AI {
                                                              .timing = AiCookedDecisionTiming::BestEffortReactive})
                         .HasValue());
             auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
+            REQUIRE(live.HasValue());
+            const auto view = live.Value()->View();
+            TestSupport::ExpectError(runtime.ArmDecisionReplayAtSafePoint(agent, 1), AIErrors::RuntimeUnavailable);
+            REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, 1).HasValue());
             AiTaskPublicationDisposition feedback = AiTaskPublicationDisposition::Stale;
             bool reentrantRejected{};
             fixture.probe.onStart = [&] {
@@ -522,14 +532,23 @@ namespace Horo::AI {
             CHECK(reentrantRejected);
             CHECK(scheduler->EvaluateAtDecision(1).Value().evaluated == 1);
             CHECK(fixture.probe.resumes == 0);
+            TestSupport::ExpectError(runtime.TakeDecisionTraceAtSafePoint(view, agent, 1), AIErrors::SchedulerPhaseInvalid);
             REQUIRE(scheduler->CommitAtIntentDispatch(1).HasValue());
+            TestSupport::ExpectError(runtime.CaptureDecisionReplayAtSafePoint(view, 1, 4096), AIErrors::CanonicalStateInvalid);
+            const auto trace = runtime.TakeDecisionTraceAtSafePoint(view, agent, 1);
+            REQUIRE(trace.HasValue());
+            CHECK(trace.Value()->Header().blackboard.agent == agent);
+            CHECK(trace.Value()->Header().planDigest == plan->Digest());
+            CHECK(trace.Value()->Header().tick == 1);
 
             REQUIRE(scheduler->EvaluateAtDecision(2).Value().evaluated == 1);
             CHECK(fixture.probe.resumes == 1);
             CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
             REQUIRE(scheduler->CommitAtIntentDispatch(2).HasValue());
+            REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, 3).HasValue());
             CHECK(scheduler->EvaluateAtDecision(3).Value().evaluated == 0);
             REQUIRE(scheduler->CommitAtIntentDispatch(3).HasValue());
+            TestSupport::ExpectError(runtime.TakeDecisionTraceAtSafePoint(view, agent, 3), AIErrors::CanonicalRestoreStale);
             runtime.BeginShutdown();
         }
 
