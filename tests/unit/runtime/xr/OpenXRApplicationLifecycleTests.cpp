@@ -5832,6 +5832,90 @@ namespace Horo::Tests::OpenXRApplication {
     }
 
     namespace {
+        /** @brief Injects one late native presentation failure after the current Input cutoff and image import. */
+        Result<bool> FailPresentationLocate(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
+            auto &script = fixture.script;
+            if (failure != XR_SUCCESS) {
+                script.native.fail = operation;
+                script.native.failureResult = failure;
+            } else if (operation == "locate-views") {
+                script.presentation.malformedFov = true;
+            } else {
+                script.actions.tracking.flags = XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            }
+            const auto prior = std::ranges::count(script.native.calls, operation);
+            auto prepared = fixture.play->PrepareRenderFrame(1);
+            script.native.fail = {};
+            CHECK(std::ranges::count(script.native.calls, operation) == prior + 1);
+            CHECK(script.swapchain.imageCalls.size() == 2);
+            CHECK(script.swapchain.releases == 0);
+            return prepared;
+        }
+
+        /** @brief Confirms that only definitive owner loss abandons the normal native frame tail. */
+        void CheckPresentationLossTail(ApplicationFixture &fixture, const bool loss) {
+            RequireValue(fixture.play->ProgressRenderTail());
+            const auto &script = fixture.script;
+            CHECK(script.frames.ends == (loss ? 0 : 1));
+            CHECK(script.frames.layers == 0);
+            CHECK(script.swapchain.imageCalls.size() == (loss ? 2 : 3));
+            CHECK(script.swapchain.releases == (loss ? 0 : 1));
+            CHECK(script.swapchain.destroys == 0);
+            CHECK(fixture.vulkan->native.encoded.renderingCalls.empty());
+        }
+    }  // namespace
+
+    TEST_CASE("Definitive late OpenXR presentation loss withdraws the installed current action and frame",
+              "[xr][application][play][frame][recovery][late-pose]") {
+        const auto operation = GENERATE(std::string_view{"locate-views"}, std::string_view{"locate-space"});
+        const auto failure =
+            GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE, XR_SESSION_LOSS_PENDING, XR_SUCCESS);
+        const bool loss = failure == XR_ERROR_SESSION_LOST || failure == XR_ERROR_INSTANCE_LOST;
+        CAPTURE(operation, failure);
+        using enum XR::XRProjectFeaturePolicy;
+        using Editor::EditorXrInspectionStatus;
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, PointerBindingDocument()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        auto sampler = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = sampler.get();
+        RequireValue(fixture.scheduler->AddParticipant(std::move(sampler)));
+        RequireValue(fixture.scheduler->Startup());
+        fixture.script.clock.sample = 1;
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        REQUIRE(fixture.play->ReadWorldUiPointer(player));
+
+        const auto failed = FailPresentationLocate(fixture, operation, failure);
+        REQUIRE(failed.HasError());
+        if (failure != XR_SUCCESS) {
+            const auto &expected =
+                loss || failure == XR_SESSION_LOSS_PENDING ? XR::XRErrors::RuntimeUnavailable : XR::XRErrors::OperationUnavailable;
+            CHECK(failed.ErrorValue().domain.Value() == expected.domain.Value());
+            CHECK(failed.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        }
+        const auto inspection = fixture.play->ReadInspection();
+        CHECK(inspection.status == (loss ? EditorXrInspectionStatus::Stale : EditorXrInspectionStatus::Current));
+        CHECK(fixture.play->ReadWorldUiPointer(player).has_value() == !loss);
+        CHECK(fixture.play->ReadSetup().rendererReady == (failure != XR_ERROR_INSTANCE_LOST));
+        CheckPresentationLossTail(fixture, loss);
+
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(fixture.script.swapchain.destroys == 1);
+        if (loss) {
+            CHECK(fixture.script.frames.ends == 0);
+            CHECK(fixture.script.swapchain.imageCalls.size() == 2);
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+        }
+    }
+
+    namespace {
         /** @brief Drives the installed color owner to the native image call under test. */
         Result<void> FailColorImage(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
             auto &swapchain = fixture.script.swapchain;

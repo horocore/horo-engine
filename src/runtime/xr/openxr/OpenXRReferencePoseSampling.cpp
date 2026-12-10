@@ -1,9 +1,33 @@
 #include "host/OpenXRActionBindings.h"
 
 #include <cmath>
+#include <utility>
 
 namespace Horo::XR::OpenXRInternal {
     namespace {
+        const ErrorDomainId PresentationDomain{"horo.xr.openxr.presentation"};
+        const ErrorCodeDescriptor PresentationSessionLost{.domain = PresentationDomain,
+                                                          .code = ErrorCode{"xr.openxr.presentation.session_lost"},
+                                                          .defaultSeverity = ErrorSeverity::Error,
+                                                          .summary = "Native presentation lost its OpenXR session.",
+                                                          .remediationHint = {},
+                                                          .deprecatedBy = std::nullopt};
+        const ErrorCodeDescriptor PresentationInstanceLost{.domain = PresentationDomain,
+                                                           .code = ErrorCode{"xr.openxr.presentation.instance_lost"},
+                                                           .defaultSeverity = ErrorSeverity::Error,
+                                                           .summary = "Native presentation lost its OpenXR instance.",
+                                                           .remediationHint = {},
+                                                           .deprecatedBy = std::nullopt};
+
+        /** @brief Retains the exact ownership loss without replacing the existing native diagnostic. */
+        Error WithPresentationOwnerLoss(Error error, const XrResult result) {
+            const auto loss = ClassifyOwnerLoss(result);
+            if (loss == NativeOwnerLoss::None)
+                return error;
+            const auto &cause = loss == NativeOwnerLoss::Instance ? PresentationInstanceLost : PresentationSessionLost;
+            return WithCause(std::move(error), MakeError(cause));
+        }
+
         /** @brief Decodes a fully tracked rigid calibration pose without normalizing invalid native data. */
         Result<Math::Transform> DecodeCalibrationPose(const XrSpaceLocation &location) {
             using Pose = Result<Math::Transform>;
@@ -64,6 +88,14 @@ namespace Horo::XR::OpenXRInternal {
         }
     }  // namespace
 
+    /** @copydoc PresentationOwnerLoss */
+    NativeOwnerLoss PresentationOwnerLoss(const Error &error) noexcept {
+        if (ErrorChainContains(error, PresentationDomain, PresentationInstanceLost.code))
+            return NativeOwnerLoss::Instance;
+        return ErrorChainContains(error, PresentationDomain, PresentationSessionLost.code) ? NativeOwnerLoss::Session
+                                                                                           : NativeOwnerLoss::None;
+    }
+
     /** @copydoc OpenXRActionBindings::Tracking::PresentationReference */
     Result<XRPoseDescriptor> OpenXRActionBindings::Tracking::PresentationReference(const TrackingContext &context,
                                                                                    const XRTimeEvidence &time) const {
@@ -71,7 +103,8 @@ namespace Horo::XR::OpenXRInternal {
         XrSpaceLocation reference{XR_TYPE_SPACE_LOCATION, &velocity};
         if (const auto transformed = context.DispatchTable().locate(base, world, time.renderPrediction->Nanoseconds(), &reference);
             transformed != XR_SUCCESS)
-            return Result<XRPoseDescriptor>::Failure(PoseFailure("locate presentation reference in World", transformed));
+            return Result<XRPoseDescriptor>::Failure(
+                WithPresentationOwnerLoss(PoseFailure("locate presentation reference in World", transformed), transformed));
         if (auto valid = ValidateLocation(reference, velocity); valid.HasError())
             return Result<XRPoseDescriptor>::Failure(valid.ErrorValue());
         return Result<XRPoseDescriptor>::Success(
@@ -194,7 +227,7 @@ namespace Horo::XR::OpenXRInternal {
         if (const auto located =
                 dispatch_.locateViews(current.Value().session, &info, &state, expectedViews, &output.count, output.views.data());
             located != XR_SUCCESS)
-            return Outcome::Failure(Tracking::PoseFailure("locate primary views", located));
+            return Outcome::Failure(WithPresentationOwnerLoss(Tracking::PoseFailure("locate primary views", located), located));
         if (auto valid = ValidatePresentationViews(output, state, expectedViews); valid.HasError())
             return Outcome::Failure(valid.ErrorValue());
         if (configuration.Value().type == XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET &&

@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Render/MultiviewShaderParameters.h"
 #include "Horo/Runtime/Render/RenderFrontend.h"
 #include "Horo/XR/XRMultiviewScene.h"
+#include "OpenXRActionBindings.h"
 #include "OpenXRFrameCompositor.h"
 #include "OpenXRPlayFrameState.h"
 #include "OpenXRPlayHost.h"
@@ -745,8 +746,13 @@ namespace Horo::Application::Internal {
             return Output::Success(false);
         }
         const auto acquired = render_->PrepareProjectionInputs();
-        if (acquired.HasError())
+        if (acquired.HasError()) {
+            if (const auto loss = PresentationOwnerLoss(acquired.ErrorValue()); loss != NativeOwnerLoss::None) {
+                RevokeNativeOwnerAdmission(loss);
+                return acquired;
+            }
             return RevokeImageOwnerAdmission() ? Output::Failure(acquired.ErrorValue()) : render_->Fail(acquired.ErrorValue());
+        }
         if (!acquired.Value())
             return Output::Success(false);
         if (auto bound = BindRenderFrame(frameNumber, admittedCanvas.Value(), comfortOpacity); bound.HasError())
