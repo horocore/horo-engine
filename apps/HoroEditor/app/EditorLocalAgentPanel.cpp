@@ -2640,13 +2640,14 @@ namespace Horo::Editor {
                 return text.substr(begin, end - begin);
             }
 
-            /** @brief Keeps the visible diff bounded while making the entire proposed text available. */
-            void DrawPatchText(EditorLocalAgentPatchReview &review, const std::string_view before, const std::string_view after,
-                               const ILocalizationService &locale, const Theme::Fonts &fonts) {
-                const auto bytes = std::max(before.size(), after.size());
+            /** @brief Pages text operands and identifies genuinely empty sides of the operation. */
+            void DrawPatchText(EditorLocalAgentPatchReview &review, const std::optional<std::string_view> before,
+                               const std::string_view after, const ILocalizationService &locale, const Theme::Fonts &fonts) {
+                const auto original = before.value_or(std::string_view{});
+                const auto bytes = std::max(original.size(), after.size());
                 auto pages = std::max(std::size_t{1}, (bytes + PatchTextPageBytes - 1) / PatchTextPageBytes);
                 // A scalar crossing the last boundary can leave the final page empty on both sides.
-                if (pages > 1 && PatchTextPage(before, pages - 1).empty() && PatchTextPage(after, pages - 1).empty())
+                if (pages > 1 && PatchTextPage(original, pages - 1).empty() && PatchTextPage(after, pages - 1).empty())
                     --pages;
                 auto &page = review.displayedTextPage;
                 if (pages > 1) {
@@ -2659,13 +2660,18 @@ namespace Horo::Editor {
                 }
                 const auto draw = [&](const std::string_view text, const char *label) {
                     const auto slice = PatchTextPage(text, page);
-                    if (slice.empty())
+                    const bool emptyOperand = page == 0 && text.empty();
+                    if (slice.empty() && !emptyOperand)
                         return;
                     const auto width = ImGui::GetContentRegionAvail().x;
                     Ui::WrappedText(width, LocalizedText(locale, label), Theme::Muted(), fonts);
-                    Ui::WrappedText(width, slice, Theme::Text(), fonts);
+                    if (emptyOperand)
+                        Ui::WrappedText(width, LocalizedText(locale, "source_patch_empty_text"), Theme::Muted(), fonts);
+                    else
+                        Ui::WrappedText(width, slice, Theme::Text(), fonts);
                 };
-                draw(before, "source_patch_before_text");
+                if (before)
+                    draw(original, "source_patch_before_text");
                 draw(after, "source_patch_after_text");
             }
 
@@ -2694,7 +2700,7 @@ namespace Horo::Editor {
                 const auto range = std::format("{} {}/{} · {} {}–{}", LocalizedText(locale, "source_patch_range"), index + 1, hunks.size(),
                                                LocalizedText(locale, "source_patch_offset"), hunk.offset, hunk.offset + hunk.before.size());
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Text(), fonts);
-                DrawPatchText(review, hunk.before, hunk.after, locale, fonts);
+                DrawPatchText(review, std::string_view{hunk.before}, hunk.after, locale, fonts);
                 if (edit) {
                     const auto state = review.decisions.State({file, index}).Value();
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, PatchDecisionLabel(state)), Theme::Muted(),
@@ -2718,7 +2724,7 @@ namespace Horo::Editor {
                 }
                 if (review.expandedFile != index)
                     return;
-                DrawPatchText(review, {}, *preview->after, locale, fonts);
+                DrawPatchText(review, std::nullopt, *preview->after, locale, fonts);
             }
 
             /** @brief Runs the selected language provider on immutable proposal bytes off the draw lane. */

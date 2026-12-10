@@ -3219,6 +3219,132 @@ namespace {
         CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
     }
 
+    TEST_CASE("Restored source reviews distinguish empty operands from exhausted preview pages", "[editor][agent][source][history]") {
+        using namespace Proposals;
+        const bool narrow = GENERATE(false, true);
+        const std::string locale = narrow ? "tr-TR" : "en-US";
+        const float width = narrow ? 185.0F : 420.0F;
+        CAPTURE(locale, width);
+        constexpr std::string_view original = "lead\ndelete me\nsource text\n";
+        TestSupport::SourceProject project;
+        project.Put(original, "code.cpp");
+        SourceFileOpenService owner{project.directory};
+        const auto opened = owner.Open({.path = "code.cpp"});
+        REQUIRE(opened.HasValue());
+        REQUIRE(opened.Value().sourceSnapshot);
+        const auto source = *opened.Value().sourceSnapshot;
+        const std::array sources{source};
+        const auto code = source.Identity().key.source;
+        const auto destination = SourceDocumentId::Parse("new.cpp");
+        REQUIRE(destination.HasValue());
+        const std::array destinations{destination.Value()};
+        const auto longReplacement = "First replacement page " + std::string(1080, 'x') + " exact tail";
+        const auto proposal = std::string{R"({"version":1,"files":[
+            {"kind":"edit","path":"code.cpp","hunks":[
+                {"offset":0,"before":"","after":"new short text"},
+                {"offset":5,"before":"delete me\n","after":""},
+                {"offset":15,"before":"source text","after":")"} +
+                              longReplacement + R"("}]},
+            {"kind":"create","path":"new.cpp","text":""}
+        ]})";
+        NativeDurableFileSystem files;
+        const EditorPatchReviewFiles reviewFiles{destinations, project.directory, files, {}};
+        auto planned = PrepareEditorLocalPatchReview(proposal, {{source}, "test", 1}, "layout-test", 1, &reviewFiles);
+        REQUIRE(planned.HasValue());
+        auto review = std::move(planned).Value();
+        REQUIRE(review.files.size() == 2);
+        REQUIRE(review.files.front().path == code);
+        REQUIRE(review.files.back().path == destination.Value());
+        REQUIRE(review.decisions.Decide(*review.plan, {0, 0}, ReviewChoice::Accept).HasValue());
+        REQUIRE(review.decisions.Decide(*review.plan, {0, 1}, ReviewChoice::Reject).HasValue());
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        const auto readDisk = [](const std::filesystem::path &path) {
+            std::ifstream disk{path, std::ios::binary};
+            REQUIRE(disk.good());
+            return std::string(std::istreambuf_iterator<char>{disk}, {});
+        };
+        const auto checkpoint = project.directory / ".horo/local/agent/source-review";
+        const auto stored = readDisk(checkpoint);
+
+        LocalAgentFixture fixture{locale, [&](PanelContext &panel) {
+            panel.projectFileRoot = &project.directory;
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            panel.requestSourceReview = [](const auto &, const auto &, std::size_t, auto &) {
+                return false;
+            };
+        }};
+        const auto label = [&](const std::string_view key) -> const std::string & {
+            return fixture.gui.localization.Get("editor", std::string{"workspace.local_agent."}.append(key));
+        };
+        const auto *empty = narrow ? "Boş metin" : "Empty text";
+        const auto &beforeText = label("source_patch_before_text");
+        const auto &afterText = label("source_patch_after_text");
+        const auto hasEmptyOperand = [&](const std::string_view log, const std::string &operand) {
+            const auto title = log.find(operand);
+            if (title == std::string_view::npos)
+                return false;
+            const auto start = title + operand.size();
+            const auto value = log.find_first_not_of(" \t\r\n", start);
+            return value != std::string_view::npos && log.substr(value).starts_with(empty);
+        };
+        const auto fileActionId = [&](const int file, const char *key) {
+            auto *chat = fixture.ChatWindow();
+            REQUIRE(chat);
+            return ImHashStr(key, 0, chat->GetID(file));
+        };
+        const auto activate = [&](const int file, const char *key) {
+            ImGui::FocusWindow(fixture.ChatWindow());
+            ImGui::ActivateItemByID(fileActionId(file, key));
+            fixture.Draw(width);
+        };
+        fixture.Draw(width);
+        fixture.Activate("###source_patch_checkpoint_load");
+        REQUIRE(Await([&] {
+            return fixture.DrawnText(width).find(label("source_patch_checkpoint_loaded")) != std::string::npos;
+        }));
+        activate(0, "###source_patch_hunks");
+        const auto insertion = fixture.DrawnText(width);
+        CHECK(insertion.find("new short text") != std::string::npos);
+        CHECK(insertion.find(label("patch_file_accepted")) != std::string::npos);
+        CHECK(hasEmptyOperand(insertion, beforeText));
+        CHECK_FALSE(hasEmptyOperand(insertion, afterText));
+
+        activate(0, "###source_patch_next_hunk");
+        const auto deletion = fixture.DrawnText(width);
+        CHECK(deletion.find("delete me") != std::string::npos);
+        CHECK(deletion.find(label("patch_file_rejected")) != std::string::npos);
+        CHECK(hasEmptyOperand(deletion, afterText));
+        CHECK_FALSE(hasEmptyOperand(deletion, beforeText));
+
+        activate(0, "###source_patch_next_hunk");
+        const auto replacement = fixture.DrawnText(width);
+        CHECK(replacement.find("source text") != std::string::npos);
+        CHECK(replacement.find("First replacement page") != std::string::npos);
+        CHECK(replacement.find("exact tail") == std::string::npos);
+        CHECK_FALSE(hasEmptyOperand(replacement, beforeText));
+        CHECK_FALSE(hasEmptyOperand(replacement, afterText));
+        activate(0, "###source_patch_next_text_page");
+        const auto finalPage = fixture.DrawnText(width);
+        CHECK(finalPage.find("exact tail") != std::string::npos);
+        CHECK(finalPage.find(beforeText) == std::string::npos);
+        CHECK(finalPage.find(empty) == std::string::npos);
+
+        activate(1, "###source_patch_create_preview");
+        const auto creation = fixture.DrawnText(width);
+        CHECK(creation.find("new.cpp") != std::string::npos);
+        CHECK(creation.find(beforeText) == std::string::npos);
+        CHECK(hasEmptyOperand(creation, afterText));
+        CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
+        CHECK(owner.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+        CHECK(owner.Documents().History(source.Identity().instance).Value().undoEntries == 0);
+        CHECK(readDisk(project.directory / "code.cpp") == original);
+        CHECK(readDisk(checkpoint) == stored);
+        CHECK_FALSE(std::filesystem::exists(project.directory / "new.cpp"));
+    }
+
     TEST_CASE("A queued hunk decision cannot select the newly displayed change", "[editor][agent][source]") {
         TestSupport::SourceProject project;
         project.Put("one two", "review.cpp");

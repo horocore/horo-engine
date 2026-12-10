@@ -441,6 +441,7 @@ namespace {
             "workspace.local_agent.source_patch_diagnostic_line",
             "workspace.local_agent.source_patch_before_text",
             "workspace.local_agent.source_patch_after_text",
+            "workspace.local_agent.source_patch_empty_text",
             "workspace.local_agent.source_patch_previous_text_page",
             "workspace.local_agent.source_patch_next_text_page",
             "workspace.local_agent.source_patch_text_page",

@@ -444,6 +444,7 @@
     "workspace.local_agent.source_patch_diagnostic_line": {"text": "Öneride satır {0}"},
     "workspace.local_agent.source_patch_before_text": {"text": "Özgün metin"},
     "workspace.local_agent.source_patch_after_text": {"text": "Önerilen metin"},
+    "workspace.local_agent.source_patch_empty_text": {"text": "Boş metin"},
     "workspace.local_agent.source_patch_previous_text_page": {"text": "Önceki metin sayfası"},
     "workspace.local_agent.source_patch_next_text_page": {"text": "Sonraki metin sayfası"},
     "workspace.local_agent.source_patch_text_page": {"text": "Metin sayfası"},
