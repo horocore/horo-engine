@@ -131,6 +131,46 @@ TEST_CASE("OpenAI adapter accepts SSE data fields without optional spaces and wi
     REQUIRE(events[3].kind == ModelEventKind::Completed);
 }
 
+TEST_CASE("Ollama accepts its final record with empty separators and rejects later data", "[agent][model][http]") {
+    const auto [model, valid] = GENERATE(Catch::Generators::table<const char *, bool>({
+        {"local-final-record", true},
+        {"local-trailing-content", false},
+        {"local-duplicate-final", false},
+    }));
+    CAPTURE(model);
+    auto provider = Create(false);
+    std::vector<ModelEvent> events;
+    const auto outcome = provider->Stream(Request(model), [&](const ModelEvent &event) {
+        events.push_back(event);
+        return true;
+    }, {});
+    REQUIRE(events.size() >= 2);
+    CHECK(events[0].kind == ModelEventKind::TextDelta);
+    CHECK(events[0].text == "Before completion");
+    CHECK(events[1].kind == ModelEventKind::TextDelta);
+    CHECK(events[1].text == " and final text");
+    if (valid) {
+        REQUIRE(outcome.Succeeded());
+        REQUIRE(events.size() == 4);
+        CHECK(events[2].kind == ModelEventKind::Usage);
+        CHECK(events[2].usage.inputTokens == 7);
+        CHECK(events[2].usage.outputTokens == 2);
+        CHECK(events[3].kind == ModelEventKind::Completed);
+    } else {
+        CHECK(events.size() == 2);
+        CHECK_FALSE(outcome.Succeeded());
+        if (outcome.error)
+            CHECK(outcome.error->code == ModelErrorCode::Protocol);
+
+        AgentTurnRuntime runtime;
+        const auto turn = runtime.Run(*provider, nullptr, 1, Request(model), {}, {});
+        CHECK(turn.status == AgentTurnStatus::ProviderFailed);
+        CHECK(turn.providerError == ModelErrorCode::Protocol);
+        CHECK(turn.messages.empty());
+        CHECK_FALSE(turn.finalUsage);
+    }
+}
+
 TEST_CASE("Real adapters assemble tool intents without executing them", "[agent][model][http]") {
     for (const bool cloud : {false, true}) {
         DYNAMIC_SECTION((cloud ? "cloud" : "local")) {

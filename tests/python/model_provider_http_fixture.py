@@ -346,6 +346,19 @@ class Handler(BaseHTTPRequestHandler):
         if model == "editor-cloud-idle":
             self.hold_response("text/event-stream", b'data: {"choices":[{"delta":{"content":"first"}}]}\r\n\r\n')
             return
+        if not cloud and model in {"local-final-record", "local-trailing-content", "local-duplicate-final"}:
+            records = [
+                json.dumps({"message": {"content": "Before completion"}, "done": False}) + "\r\n",
+                json.dumps({"message": {"content": " and final text"}, "done": True, "prompt_eval_count": 7, "eval_count": 2}) + "\r\n",
+                "\r\n",
+                "\n",
+            ]
+            if model == "local-trailing-content":
+                records.append(json.dumps({"message": {"content": "Unexpected late text"}, "done": False}))
+            elif model == "local-duplicate-final":
+                records.append(json.dumps({"done": True, "prompt_eval_count": 99, "eval_count": 99}) + "\n")
+            self.send_records(records, content_type="application/x-ndjson")
+            return
         if model == "buffer-allocation":
             text = "x" * 32768
             frames = ([{"choices": [{"delta": {"content": text}}]}] if cloud else
