@@ -284,6 +284,20 @@ def reference_tuple_failures(claims: list[dict]) -> list[str]:
     return failures
 
 
+def describe_planning_row(row: dict, evidence: Evidence) -> str:
+    """Report an attached observation at its original evidence level without qualifying the tuple."""
+    description = f"{row['category']} planning"
+    if row["recordSha256"] is None:
+        return description
+
+    record = evidence.smoke_record(row["recordSha256"])
+    require(record["category"] == row["category"], "Evidence category does not match the matrix row")
+    if (declaration := row["declaration"]) is not None:
+        require(record["tuple"] == declaration["tuple"], "Evidence does not match the declared product tuple")
+        require(record["provenance"]["testPlan"] == declaration["testPlan"], "Evidence uses a different test plan")
+    return f"{description} ({record['evidenceLevel']}, {record['status']})"
+
+
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     matrix = fields(value, {"schemaVersion", "sourceRevision", "reviews", "tuples"}, "release matrix")
     require(is_json_integer(matrix["schemaVersion"]) and matrix["schemaVersion"] == 1, "Unsupported release matrix schema")
@@ -310,10 +324,10 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
         label = f"{row['id']} ({row['owner']})"
-        if not row["releaseClaim"]:
-            messages[label] = f"{label}: {row['category']} planning"
-            continue
         try:
+            if not row["releaseClaim"]:
+                messages[label] = f"{label}: {describe_planning_row(row, evidence)}"
+                continue
             check_product_artifact_roles(row, android_diagnostics, desktop_receipts, desktop_components)
             claim = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
                                  preflight_artifacts=preflight_artifacts)

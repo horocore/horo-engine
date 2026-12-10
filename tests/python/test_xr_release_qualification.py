@@ -141,6 +141,47 @@ def test_reference_pair_and_optional_planning_owner(release):
     assert "XR 1.0 matrix evidence passed" in result.stdout
 
 
+@pytest.mark.parametrize(("change", "reason"), [
+    ("valid", None),
+    ("blocked", None),
+    ("category", "Evidence category does not match the matrix row"),
+    ("tuple", "Evidence does not match the declared product tuple"),
+    ("plan", "Evidence uses a different test plan"),
+    ("missing", "Missing regular artifact"),
+])
+def test_planning_row_reports_and_checks_an_attached_smoke_record(release, change, reason):
+    matrix, evidence = release
+    planned = make_claim(evidence, "WirelessStreaming", "Compatibility")
+    planned["releaseClaim"] = False
+    record = json.loads((evidence / planned["recordSha256"]).read_bytes())
+    record["evidenceLevel"] = "SimulatorReplay"
+    if change == "blocked":
+        record.update(evidenceLevel="PhysicalDeviceQualification", status="Blocked", display=None)
+        record["provenance"]["runId"] = None
+        for check in record["checks"].values():
+            check.update(status="NotRun", evidenceSha256=None, issue="headset-unavailable")
+    elif change == "category":
+        record["category"] = "Enterprise"
+    elif change == "tuple":
+        record["tuple"]["runtimeVersion"] = "other"
+    elif change == "plan":
+        record["provenance"]["testPlan"] = "other"
+    planned["recordSha256"] = store(evidence, json.dumps(record).encode())
+    if change == "missing":
+        (evidence / planned["recordSha256"]).unlink()
+    matrix["tuples"].append(planned)
+
+    result = run_matrix(release)
+    if reason is None:
+        assert result.returncode == 0, result.stderr
+        outcome = f"{record['evidenceLevel']}, {record['status']}"
+        assert f"WirelessStreaming (xr-platform): Compatibility planning ({outcome})" in result.stdout
+    else:
+        assert result.returncode == 1
+        assert f"WirelessStreaming (xr-platform): {reason}" in result.stderr
+        assert "XR 1.0 matrix evidence passed" not in result.stdout
+
+
 @pytest.mark.parametrize("version", [True, 1.0])
 def test_release_matrix_requires_an_integer_schema_version(release, version):
     matrix, _ = release

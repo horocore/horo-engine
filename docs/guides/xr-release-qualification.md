@@ -93,7 +93,10 @@ testing require `XR_EXT_future`, `XR_EXT_spatial_entity` and
 An unrun claim has a null
 `recordSha256` and blocks the gate. A Conditional or Future planning row
 uses `releaseClaim: false`. Its declaration and record may be null while
-the device owner investigates.
+the device owner investigates. If a planning row attaches a smoke record, the
+checker verifies its bytes, category, and any declared tuple and test plan. It
+reports the record's evidence level and result as planning information. A
+simulator observation or a blocked device remains outside release qualification.
 
 Every claimed smoke record must include `provenance.sourceRevision` from the
 tested package's build provenance. It must match the matrix's exact source
