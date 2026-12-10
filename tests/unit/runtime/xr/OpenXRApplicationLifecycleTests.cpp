@@ -5561,6 +5561,44 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(located() == previousLocations);
             CHECK(script.frames.layers == 0);
         }
+        SECTION("image wait crossing the CPU or display deadline cannot admit a projection") {
+            const auto deadline = GENERATE(Deadline::CpuSubmissionMissed, Deadline::DisplayMissed);
+            script.swapchain.afterCall = [&](const std::string_view operation) {
+                if (operation == "wait")
+                    script.clock.sample = script.frames.prediction - (deadline == Deadline::CpuSubmissionMissed ? 1 : 0);
+            };
+            const auto prepared = fixture.play->PrepareRenderFrame(2);
+            script.swapchain.afterCall = {};
+            CHECK_FALSE(RequireValue(prepared));
+            CHECK(script.frames.ends == 1);
+            CHECK(script.swapchain.releases == 1);
+            expectedDeadlines[static_cast<std::size_t>(deadline)] = 1;
+            if (prepared.Value())
+                RequireValue(fixture.play->FinishGui(false));
+            RequireValue(fixture.play->ProgressRenderTail());
+            CHECK(script.frames.layers == 0);
+            CHECK(fixture.vulkan->native.encoded.renderingCalls.empty());
+        }
+        SECTION("clock conversion failure after locating the presentation pose retains actionable zero-layer debt") {
+            script.clock.onConvert = [&] {
+                if (located() > previousLocations)
+                    script.clock.result = XR_ERROR_TIME_INVALID;
+            };
+            const auto prepared = fixture.play->PrepareRenderFrame(2);
+            script.clock.onConvert = {};
+            script.clock.result = XR_SUCCESS;
+            CHECK(prepared.HasError());
+            if (prepared.HasError()) {
+                CHECK(prepared.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
+                CHECK(prepared.ErrorValue().message.find(std::to_string(XR_ERROR_TIME_INVALID)) != std::string::npos);
+            } else if (prepared.Value()) {
+                RequireValue(fixture.play->FinishGui(false));
+            }
+            expectedDeadlines.back() = 1;
+            RequireValue(fixture.play->ProgressRenderTail());
+            CHECK(script.frames.layers == 0);
+            CHECK(fixture.vulkan->native.encoded.renderingCalls.empty());
+        }
         CHECK(script.frames.waits == 1);
         CHECK(script.frames.ends == 1);
         CHECK(script.swapchain.releases == 1);

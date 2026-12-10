@@ -751,6 +751,8 @@ namespace Horo::Application::Internal {
             return Output::Success(false);
         if (auto bound = BindRenderFrame(frameNumber, admittedCanvas.Value(), comfortOpacity); bound.HasError())
             return RevokeImageOwnerAdmission() ? Output::Failure(bound.ErrorValue()) : render_->Fail(bound.ErrorValue());
+        if (const auto pacing = render_->CheckDeadline(); pacing.HasError() || !pacing.Value())
+            return pacing;
         composition_.metrics.RecordCpuDeadline(NativeFrameDeadline::WithinBudget);
         return Output::Success(true);
     }
