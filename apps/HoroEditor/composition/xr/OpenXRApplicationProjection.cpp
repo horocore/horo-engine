@@ -295,6 +295,9 @@ namespace Horo::Application::Internal {
         if (!targets.Value().colorAvailable)
             return Outcome::Failure(
                 MakeError(XRErrors::OperationUnsupported, "The installed runtime does not offer RGBA8 UNORM stereo swapchains for Play."));
+        if (!SupportsProjectionTargets(renderer, targets.Value().color))
+            return Outcome::Failure(
+                MakeError(XRErrors::OperationIncompatible, "The selected renderer cannot render the two-view projection target."));
         display.viewCount = system.primaryViewCount;
         std::ranges::transform(std::span{system.primaryViews}.first(display.viewCount), display.viewExtents.begin(),
                                [](const XrViewConfigurationView &view) {

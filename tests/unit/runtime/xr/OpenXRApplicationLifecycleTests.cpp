@@ -1,6 +1,7 @@
 #include "EditorVulkanXrViewportAccess.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Logging/StructuredLogStore.h"
+#include "Horo/Runtime/Render/MultiviewSceneExtraction.h"
 #include "Horo/Runtime/Render/NullBackendModule.h"
 #include "Horo/Runtime/Render/RenderOriginScene.h"
 #include "Horo/Runtime/RuntimeHost.h"
@@ -255,10 +256,11 @@ namespace Horo::Tests::OpenXRApplication {
                 Supported
             };
 
-            explicit ApplicationFixture(ProjectionTiming timing, const bool fixedFoveation = false)
+            explicit ApplicationFixture(ProjectionTiming timing, const bool fixedFoveation = false,
+                                        const std::uint32_t maximumProjectionViews = 2)
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
-                                     false, {}, nullptr, false, false, fixedFoveation, 2, false, timing) {}
+                                     false, {}, nullptr, false, false, fixedFoveation, maximumProjectionViews, false, timing) {}
 
             explicit ApplicationFixture(ProjectionFixture mode)
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
@@ -837,7 +839,7 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("XR setup checks a private session and leaves the selected owner available for Play", "[xr][application][setup]") {
         using enum Editor::EditorXrSetupTestState;
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto initial = fixture.play->ReadSetup();
         REQUIRE(initial.loaderMajor > 0);
@@ -875,7 +877,7 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("XR setup hands sealed packaged compatibility to the current device qualification", "[xr][application][setup]") {
         using enum Editor::EditorXrSetupTestState;
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         constexpr std::array<std::string_view, 1> displayExtensions{XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME};
         constexpr std::array displayRates{72.0F, 90.0F};
         fixture.script.native.extraExtensions = displayExtensions;
@@ -945,7 +947,7 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasValue());
         }
         SECTION("a changed native device invalidates the retained report") {
-            fixture.graphics.deviceIdentity = 9;
+            ++fixture.activeGraphics->deviceIncarnation;
             const auto stale = fixture.play->ReadDeviceQualificationPreflight();
             REQUIRE(stale.HasError());
             CHECK(stale.ErrorValue().code.Value() == XR::XRErrors::CapabilityStale.code.Value());
@@ -961,7 +963,7 @@ namespace Horo::Tests::OpenXRApplication {
         SECTION("a cancelled retest cannot skip refreshing retained display evidence") {
             const bool refreshBeforeRetest = GENERATE(false, true);
             const auto created = std::ranges::count(fixture.script.native.calls, "session");
-            fixture.graphics.deviceIdentity = 9;
+            ++fixture.activeGraphics->deviceIncarnation;
             if (refreshBeforeRetest)
                 fixture.play->RequestSetupRefresh();
             const auto request = RequireValue(fixture.play->RequestSetupTest());
@@ -1089,7 +1091,7 @@ namespace Horo::Tests::OpenXRApplication {
     TEST_CASE("XR setup rejects unsupported or invalid swapchain formats and withdraws prior qualification", "[xr][application][setup]") {
         using enum Editor::EditorXrSetupTestState;
         using enum Editor::EditorXrSetupIssue;
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto run = [&] {
             RequireValue(fixture.play->RequestSetupTest());
@@ -1170,7 +1172,7 @@ namespace Horo::Tests::OpenXRApplication {
         CAPTURE(failure);
         constexpr std::array incompatibleFormats{std::int64_t{VK_FORMAT_D32_SFLOAT}, std::int64_t{VK_FORMAT_R8G8B8A8_SRGB}};
         constexpr std::array supportedFormats{std::int64_t{VK_FORMAT_D32_SFLOAT}, std::int64_t{VK_FORMAT_R8G8B8A8_UNORM}};
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto run = [&] {
             return fixture.session->RunPackagedPreflight(*fixture.bindings, fixture.frontend->Capabilities().support);
@@ -1211,7 +1213,7 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("XR setup probes the explicit installed desktop runtime and HMD in the actual package owner",
               "[xr][application][setup][deployment]") {
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         RequireValue(fixture.play->RequestSetupTest());
         fixture.play->PumpSetupTest();
@@ -1273,7 +1275,7 @@ namespace Horo::Tests::OpenXRApplication {
     }
 
     TEST_CASE("XR setup distinguishes busy Play, permission denial, and retained cleanup", "[xr][application][setup]") {
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto queued = RequireValue(fixture.play->RequestSetupTest());
         SECTION("the owner can enter Play between enqueue and pump") {
@@ -1670,6 +1672,56 @@ namespace Horo::Tests::OpenXRApplication {
             return ActivatePlay(fixture, player);
         }
     }  // namespace
+
+    TEST_CASE("XR Setup and desktop preflight require the selected renderer to admit stereo", "[xr][application][setup][selected-stereo]") {
+        using enum Editor::EditorXrSetupTestState;
+        using enum Editor::EditorXrSetupIssue;
+        const auto maximumViews = GENERATE(1U, 2U);
+        const bool supportsStereo = maximumViews == 2;
+        CAPTURE(maximumViews);
+        ApplicationFixture fixture{ApplicationFixture::ProjectionTiming::Synthetic, false, maximumViews};
+        const auto renderer = fixture.frontend->Capabilities().support;
+        REQUIRE(Render::ResolveMultiviewCapabilities(renderer).maximumViews == maximumViews);
+        REQUIRE(renderer.features.Supports(Render::RenderCapability::ViewIndexedShaders));
+        const auto component = fixture.product.Candidate().component.IdentityDigest();
+        const Host::OpenXRDesktopProbeTarget target{fixture.product.platform.operatingSystem, "Actual scripted runtime",
+                                                    "Observed native system", component};
+        fixture.CreatePlay();
+        REQUIRE(fixture.play->ReadSetup().rendererReady);
+        RequireValue(fixture.play->RequestSetupTest());
+        fixture.play->PumpSetupTest();
+        const auto setup = fixture.play->ReadSetup();
+        const auto receipt = fixture.play->ReadDeviceQualificationPreflight();
+        CHECK(setup.test == (supportsStereo ? Passed : Failed));
+        CHECK(setup.issue == (supportsStereo ? None : Renderer));
+        CHECK(setup.display.has_value() == supportsStereo);
+        CHECK(receipt.HasValue() == supportsStereo);
+        CHECK(fixture.script.native.liveSessions == 0);
+
+        const auto &native = fixture.script.native;
+        const auto retirements = std::ranges::count(native.calls, "destroy-session");
+        const auto packaged = fixture.session->ProbeDesktopTarget(*fixture.bindings, target, renderer);
+        CHECK(std::ranges::count(native.calls, "destroy-session") == retirements + 1);
+        CHECK(native.liveSessions == 0);
+        CHECK(fixture.script.events.begins == 0);
+        CHECK(fixture.script.swapchain.creates == 0);
+        if (supportsStereo) {
+            REQUIRE(packaged.HasValue());
+            const auto &qualified = packaged.Value().Compatibility();
+            CHECK(qualified.profile == XR::XRFeatureProfile::Projection1_0);
+            CHECK(qualified.display.viewCount == 2);
+            CHECK(qualified.renderDeviceIncarnation == renderer.deviceIncarnation);
+            CHECK(qualified.renderCapabilityRevision == renderer.capabilityRevision);
+        } else {
+            CHECK(packaged.HasError());
+            if (packaged.HasError()) {
+                const auto &expected = XR::XRErrors::OperationIncompatible;
+                CHECK(packaged.ErrorValue().domain.Value() == expected.domain.Value());
+                CHECK(packaged.ErrorValue().code.Value() == expected.code.Value());
+            }
+        }
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
 
     TEST_CASE("XR Setup qualifies only the selected quad target and current renderer", "[xr][application][setup][selected-quad]") {
         using enum Editor::EditorXrSetupTestState;
