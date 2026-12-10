@@ -382,6 +382,49 @@ namespace {
         CHECK(X(*workflow) > initial);
     }
 
+    TEST_CASE("Simulator project does not advance gameplay after a refused single step", "[xr][simulator][workflow]") {
+        Project project;
+        {
+            std::ofstream script{project.root / "Assets/Scripts/SimulatorMovement.horo_script"};
+            script << R"(return horo.behavior {
+    type_id = "game.xr_simulator.movement",
+    display_name = "Count fixed steps",
+    category = "Simulator",
+    schema_version = 1,
+    fields = {},
+    on_fixed_update = function(ctx, dt)
+        local x, y, z = ctx.transform.position()
+        ctx.transform.set_position(x + 1, y, z)
+    end
+})";
+            script.close();
+            REQUIRE_FALSE(script.fail());
+        }
+        auto workflow = Open(project.root);
+        REQUIRE(workflow->Pause().HasValue());
+        Frame(*workflow);
+        const auto initial = X(*workflow);
+        const auto session = workflow->Model().Snapshot().state.session.session;
+        const auto loss = LifecycleEvent(XRSessionEvent::SessionLost);
+        REQUIRE(workflow->Model().Apply({session, XRSimulatorCommandKind::Controls, loss}).HasValue());
+        REQUIRE(workflow->Step().HasValue());
+        Frame(*workflow);
+        REQUIRE(X(*workflow) == Catch::Approx(initial + 1.0F));
+        REQUIRE(workflow->Model().Snapshot().state.playback == XRSimulatorPlayback::Failed);
+
+        const auto rejected = workflow->Step();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+        Frame(*workflow);
+        CHECK(X(*workflow) == Catch::Approx(initial + 1.0F));
+
+        Apply(*workflow, XRSimulatorCommandKind::Reset);
+        Frame(*workflow);
+        REQUIRE(workflow->Step().HasValue());
+        Frame(*workflow);
+        CHECK(X(*workflow) == Catch::Approx(initial + 2.0F));
+    }
+
     TEST_CASE("Simulator weak model and project artifact capability revoke on actual parent retirement", "[xr][simulator][workflow]") {
         Project project;
         auto workflow = Open(project.root);

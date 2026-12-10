@@ -292,11 +292,15 @@ namespace Horo::Application::Internal {
         const auto policy = control.ReadPolicy();
         if (policy.HasError())
             return Result<void>::Failure(policy.ErrorValue());
+        // The scheduler receipt observes committed work; releasing it cannot undo a queued step.
+        const auto view = impl_->model->Snapshot();
+        using enum XR::XRSimulatorPlayback;
+        if (!view.available || view.state.playback == Failed || view.state.playback == Stopped)
+            return Result<void>::Failure(MakeError(XR::XRErrors::OperationUnavailable));
         auto requested = control.RequestStep(policy.Value());
         if (requested.HasError())
             return Result<void>::Failure(requested.ErrorValue());
         impl_->step.emplace(std::move(requested).Value());
-        const auto view = impl_->model->Snapshot();
         return impl_->model->Apply({view.state.session.session, Editor::XRSimulatorCommandKind::Step, {}});
     }
 
