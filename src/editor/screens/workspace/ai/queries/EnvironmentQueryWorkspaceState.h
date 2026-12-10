@@ -6,6 +6,7 @@
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "Horo/AI/LatticeQueryAuthoringFactory.h"
 #include "Horo/AI/QueryContextProviderAccess.h"
+#include "Horo/Assets/AssetCookInputCapture.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/Foundation/JobHandle.h"
 #include "Horo/Foundation/Sha256.h"
@@ -53,11 +54,12 @@ namespace Horo::Editor {
         std::shared_ptr<std::shared_ptr<const AI::QueryDebugSnapshot>> result;
     };
 
-    /** @brief One active phase, with an owner-lane resume step only for sampled Navigation candidates. */
+    /** @brief One preview in generation, ranking, or final verification of the saved source. */
     struct EnvironmentQueryPreviewWork final {
         DocumentInstanceId instance;
         std::uint64_t revision;
         Sha256Digest source;
+        std::optional<Assets::AssetCookInputSnapshot> savedInput; /**< Moved into final I/O verification after ranking. */
         EnvironmentQueryPreviewResultWork work;
         std::function<Result<EnvironmentQueryPreviewResultWork>(const Runtime::RuntimeSceneView &)> resume;
     };

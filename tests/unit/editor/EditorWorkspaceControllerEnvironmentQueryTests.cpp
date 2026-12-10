@@ -122,6 +122,16 @@ namespace {
                 {.command = EditorWorkspaceViewCommand::DuplicateContentBrowserAsset, .stringPayload = WorkspacePathText(root / Path)});
         }
     };
+
+    /** @brief Drives the owner cutoffs without closing submissions between detached preview phases. */
+    void AwaitPreview(EditorWorkspaceController &controller, const EnvironmentQueryWorkspaceDocument &document) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (document.preview.status == EnvironmentQueryPreviewStatus::Running && std::chrono::steady_clock::now() < deadline) {
+            controller.UpdateEnvironmentQueryPreview();
+            if (document.preview.status == EnvironmentQueryPreviewStatus::Running)
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    }
 }  // namespace
 
 TEST_CASE("Environment Query sources open saved typed tabs and duplicate through the authored asset publisher",
@@ -252,7 +262,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
 
     CancellationSource cancellation;
     REQUIRE(project.runtime.Startup(cancellation.Token()).HasValue());
-    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8}};
+    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1}};
     const auto owner = std::this_thread::get_id();
     std::size_t physicsCaptures{};
     const EnvironmentQueryPreviewPhysics physics{[&](const Runtime::RuntimeSceneView &scene, const QueryPhysicsVisibilityRequest &request) {
@@ -541,8 +551,46 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
         submit(pinned);
         expected = Stale;
     }
-    jobs.Shutdown(ShutdownPolicy::Drain);
-    controller.UpdateEnvironmentQueryPreview();
+    SECTION("only verified saved inputs publish after the ranking worker finishes") {
+        submit(pinned);
+        REQUIRE(document.preview.status == Running);
+        const auto ranked =
+            jobs.SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Cpu}, [](const CancellationToken &) {
+            return Result<void>::Success();
+        });
+        REQUIRE(ranked.HasValue());
+        REQUIRE(ranked.Value()
+                    .Wait({.waitPolicy = WaitPolicy::OwnerThreadBlockAllowed, .timeout = Duration::FromMilliseconds(2000)})
+                    .HasValue());
+        REQUIRE_FALSE(document.preview.snapshot);
+        SECTION("the captured source and sidecar remain current") {}
+        SECTION("the saved query changes before the owner can verify the completed ranking") {
+            const auto replacement =
+                CreateBuiltinLatticeQuery(query.Value().Id(), query.Value().Stages().front().id, query.Value().ResultSchema().id,
+                                          "Other points", {.stepMillimeters = 500, .outerSteps = MaximumQueryLatticeOuterSteps}, 100);
+            REQUIRE(replacement.HasValue());
+            project.WriteAsset(replacement.Value());
+            expected = Stale;
+        }
+        SECTION("the identity sidecar changes before the owner can verify the completed ranking") {
+            std::ofstream sidecar(project.root / (std::string{Project::Path} + ".horo"), std::ios::binary | std::ios::app);
+            sidecar << '\n';
+            REQUIRE(static_cast<bool>(sidecar));
+            expected = Stale;
+        }
+        controller.UpdateEnvironmentQueryPreview();
+        CHECK(document.preview.status == Running);
+        CHECK_FALSE(document.preview.snapshot);
+        AwaitPreview(controller, document);
+        CHECK(document.source == pinned.source);
+        CHECK(model.documentRevision == pinned.scene);
+        CHECK(active->IsCurrent());
+        if (expected == Stale) {
+            REQUIRE(document.preview.diagnostic);
+            CHECK(document.preview.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+        }
+    }
+    AwaitPreview(controller, document);
     REQUIRE(document.preview.status == expected);
     CHECK_FALSE(controller.HasDirtySourceDocuments());
     if (expected != Ready) {
@@ -840,7 +888,7 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     }};
     const CancellationToken token;
     REQUIRE(project.runtime.Startup(token).HasValue());
-    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8}};
+    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1}};
     EditorWorkspaceController controller(project.root, project.runtime, project.registry.Snapshot(),
                                          {.assets = {.mutableAssetRegistry = &project.registry},
                                           .mutations = &project.mutations,
@@ -883,16 +931,7 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
         return;
     }
     REQUIRE(document.preview.status == Running);
-    if (generator == Generator::Surface) {
-        const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
-        while (document.preview.status == Running && std::chrono::steady_clock::now() < readyDeadline) {
-            controller.UpdateEnvironmentQueryPreview();
-            std::this_thread::yield();
-        }
-    } else {
-        jobs.Shutdown(ShutdownPolicy::Drain);
-        controller.UpdateEnvironmentQueryPreview();
-    }
+    AwaitPreview(controller, document);
     REQUIRE(document.preview.status == Ready);
     if (generator == Generator::Surface) {
         CHECK(surfaceWorker != owner);

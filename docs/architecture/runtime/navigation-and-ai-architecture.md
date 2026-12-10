@@ -2789,7 +2789,10 @@ bounded test lookup and evaluation. It rejects a retired Scene revision before
 publishing a winner. A Decision task can commit the winning point through the
 existing typed Blackboard binding at BlackboardSync.
 
-The editor can frame a retained sampled point in the authoring viewport while
+After ranking, the editor verifies the captured saved query and identity
+sidecar on the I/O worker. The workspace admits the result against the current
+document and Scene before showing it. The editor can frame a retained sampled
+point in the authoring viewport while
 its saved query source and pinned Scene revision still match. The command
 identifies the exact preview publication and resolves the point from that
 publication. It changes the viewport camera only.

@@ -546,6 +546,20 @@ namespace Horo::Editor {
             return Work::Success({std::move(job).Value(), std::move(output)});
         }
 
+        /** @brief Rechecks the exact saved recipe and identity sidecar after ranking has finished. */
+        Result<JobHandle> QueuePreviewSourceVerification(JobSystem &jobs, Assets::AssetCookInputSnapshot input) {
+            return jobs.SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Io},
+                                     [input = std::move(input)](const CancellationToken &cancel) {
+                if (auto verified = input.VerifyUnchanged(cancel); verified.HasError()) {
+                    if (cancel.IsCancellationRequested())
+                        return JobCancelled();
+                    return Result<void>::Failure(
+                        WithCause(MakeError(Assets::AssetSourceErrors::Conflict), std::move(verified).ErrorValue()));
+                }
+                return Result<void>::Success();
+            });
+        }
+
         /** @brief Admits one bounded detached point batch before any owner-lane Physics access. */
         Result<LatticePreviewCandidates> ReadPreviewSurface(const EnvironmentQueryPreviewNavigation::SurfaceSamples &samples,
                                                             const AI::QueryNavigationSurfaceSettings settings,
@@ -689,7 +703,7 @@ namespace Horo::Editor {
                                                request.target};
         if (!IsEnvironmentQueryPreviewCurrent(pin, current) || !RegisteredQueryDocument(document, m_assetRegistry))
             return Result<void>::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextStale));
-        const auto captured = CaptureQuerySource(ProjectRoot(), m_assetRegistry, document.asset);
+        auto captured = CaptureQuerySource(ProjectRoot(), m_assetRegistry, document.asset);
         if (captured.HasError())
             return Result<void>::Failure(captured.ErrorValue());
         if (captured.Value().Sources().front().sourceDigest != request.source || captured.Value().VerifyUnchanged().HasError())
@@ -738,7 +752,8 @@ namespace Horo::Editor {
         }
         EnvironmentQueryPreviewWork active{.instance = document.identity.instance,
                                            .revision = document.revision,
-                                           .source = document.source};
+                                           .source = document.source,
+                                           .savedInput = std::move(captured).Value()};
         if (surface) {
             struct SurfaceOutput final {
                 LatticePreviewCandidates candidates;
@@ -939,7 +954,12 @@ namespace Horo::Editor {
             return;
         }
         if (job->state != JobState::Succeeded) {
-            preview = {.status = job->state == JobState::Cancelled ? Cancelled : Failed, .diagnostic = job->terminalResult->error};
+            const auto &error = job->terminalResult->error;
+            const auto &conflict = Assets::AssetSourceErrors::Conflict;
+            const bool savedSourceChanged = !work.savedInput && error && error->domain.Value() == conflict.domain.Value() &&
+                                            error->code.Value() == conflict.code.Value();
+            preview = {.status = job->state == JobState::Cancelled ? Cancelled : (savedSourceChanged ? Stale : Failed),
+                       .diagnostic = error};
             return;
         }
         if (work.resume) {
@@ -955,6 +975,17 @@ namespace Horo::Editor {
         }
         if (!work.work.result || !*work.work.result) {
             preview = {.status = Failed, .diagnostic = MakeError(AI::AIErrors::EnvironmentQueryProviderFailed)};
+            return;
+        }
+        if (work.savedInput) {
+            auto verification = QueuePreviewSourceVerification(*m_sourceRecoveryJobs, std::move(*work.savedInput));
+            if (verification.HasError()) {
+                preview = {.status = Failed, .diagnostic = std::move(verification).ErrorValue()};
+                return;
+            }
+            work.savedInput.reset();
+            work.work.job = std::move(verification).Value();
+            m_environmentQuery->previewWork.emplace(std::move(work));
             return;
         }
         preview.status = Ready;
