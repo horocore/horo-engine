@@ -90,7 +90,8 @@ namespace Horo::XR {
                     view.recommendedExtent.width > view.maximumExtent.width || view.recommendedExtent.height > view.maximumExtent.height)
                     return Reject<void>(XRErrors::ViewPlanInvalid);
                 for (std::size_t priorIndex = 0; priorIndex < index; ++priorIndex) {
-                    if (descriptor.views[priorIndex].id == view.id)
+                    // Both views belong to the same active session, which can publish only one generation per slot.
+                    if (descriptor.views[priorIndex].id.slot.index == view.id.slot.index)
                         return Reject<void>(XRErrors::ViewPlanInvalid);
                 }
                 if (auto pose = XRPoseSample::Create(view.pose, activeSession, activeOriginRevision); pose.HasError())
@@ -244,11 +245,11 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        /** @brief Checks whether an acquired image was already listed earlier in the same bounded set. */
-        [[nodiscard]] bool DuplicateAcquiredImage(const std::span<const XRSwapchainImageId> acquiredImages,
-                                                  const std::size_t index) noexcept {
+        /** @brief Rejects multiple current acquisitions for the same stable image slot, including different generations. */
+        [[nodiscard]] bool DuplicateAcquiredImageSlot(const std::span<const XRSwapchainImageId> acquiredImages,
+                                                      const std::size_t index) noexcept {
             for (std::size_t priorIndex = 0; priorIndex < index; ++priorIndex) {
-                if (acquiredImages[priorIndex] == acquiredImages[index])
+                if (SameImageSlot(acquiredImages[priorIndex], acquiredImages[index]))
                     return true;
             }
             return false;
@@ -287,7 +288,7 @@ namespace Horo::XR {
                 return Reject<void>(XRErrors::ExternalTargetInvalid);
             if (auto target = ValidateXRSessionObject(active.target, activeSession); target.HasError())
                 return target;
-            if (DuplicateAcquiredImage(acquiredImages, index) || !KnownTargetSlot(targets, active))
+            if (DuplicateAcquiredImageSlot(acquiredImages, index) || !KnownTargetSlot(targets, active))
                 return Reject<void>(XRErrors::ExternalTargetInvalid);
             return Result<void>::Success();
         }

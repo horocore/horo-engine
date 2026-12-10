@@ -7,6 +7,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -162,6 +163,24 @@ namespace Horo::XR {
                 fixture.views[0].role = XRViewRole::Auxiliary;
                 RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::OperationIncompatible);
             }
+        }
+
+        TEST_CASE("Quad view plans admit only one live generation of each view slot", "[unit][xr][views][generation]") {
+            PlanFixture fixture{4};
+            const XRViewAdmissionPolicy policy{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            auto &inset = fixture.views.back();
+            ++inset.id.slot.generation;
+            fixture.targets[3].view = inset.id;
+            const auto plan = fixture.Create(policy);
+            REQUIRE(plan.Views().size() == 4);
+            CHECK(plan.Views()[3].id == inset.id);
+            CHECK(plan.Targets()[0].image == plan.Targets()[3].image);
+            CHECK(plan.Targets()[0].arrayLayer != plan.Targets()[3].arrayLayer);
+
+            inset.id.slot.index = fixture.views[0].id.slot.index;
+            fixture.targets[3].view = inset.id;
+            REQUIRE(inset.id != fixture.views[0].id);
+            RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::ViewPlanInvalid);
         }
 
         TEST_CASE("XR implementation admission rejects unsupported complete configurations without truncation", "[unit][xr][views]") {
@@ -362,6 +381,51 @@ namespace Horo::XR {
                 fixture.targets[1].image = {fixture.targets[1].target, {71, 1}};
                 RequireFailureIdentity(fixture.TryCreate(), XRErrors::OperationUnavailable);
             }
+        }
+
+        TEST_CASE("XR view plans reject contradictory acquisition generations", "[unit][xr][targets][generation]") {
+            const bool replacementFirst = GENERATE(false, true);
+            PlanFixture fixture;
+            const auto retained = fixture.Create();
+            const auto old = fixture.acquired[0];
+            auto replacement = old;
+            ++replacement.slot.generation;
+            fixture.acquired[0] = replacementFirst ? replacement : old;
+            fixture.acquired[1] = replacementFirst ? old : replacement;
+            fixture.acquiredCount = 2;
+
+            SECTION("a new plan cannot list both acquisitions as current") {
+                RequireFailureIdentity(fixture.TryCreate(), XRErrors::ExternalTargetInvalid);
+            }
+            SECTION("a retained plan cannot use contradictory acquired-image evidence") {
+                RequireFailureIdentity(ValidateXRViewRenderPlan(retained, fixture.session, fixture.configurationId, fixture.revision,
+                                                                fixture.origin, fixture.Descriptor().acquiredImages),
+                                       XRErrors::ExternalTargetInvalid);
+            }
+        }
+
+        TEST_CASE("XR view plans rebind an image only after release and reacquisition", "[unit][xr][targets][generation]") {
+            PlanFixture fixture;
+            const auto retired = fixture.Create();
+            const auto revalidate = [&fixture](const XRViewRenderPlan &plan) {
+                return ValidateXRViewRenderPlan(plan, fixture.session, fixture.configurationId, fixture.revision, fixture.origin,
+                                                fixture.Descriptor().acquiredImages);
+            };
+            fixture.acquiredCount = 0;
+            RequireFailureIdentity(fixture.TryCreate(), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(revalidate(retired), XRErrors::OperationUnavailable);
+
+            fixture.acquiredCount = 1;
+            ++fixture.acquired[0].slot.generation;
+            RequireFailureIdentity(fixture.TryCreate(), XRErrors::IdentityStale);
+            RequireFailureIdentity(revalidate(retired), XRErrors::IdentityStale);
+
+            fixture.targets[0].image = fixture.acquired[0];
+            fixture.targets[1].image = fixture.acquired[0];
+            const auto replacement = fixture.Create();
+            REQUIRE(revalidate(replacement).HasValue());
+            CHECK(replacement.Targets()[0].arrayLayer == 0);
+            CHECK(replacement.Targets()[1].arrayLayer == 1);
         }
 
         TEST_CASE("XR plan revalidation fences session configuration image origin replacement and shutdown", "[unit][xr][lifecycle]") {
