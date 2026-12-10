@@ -2,6 +2,8 @@
 #include "BehaviorTreeAsyncTestSupport.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <catch2/generators/catch_generators.hpp>
+
 namespace Horo::AI {
     namespace {
         using SchedulerTestSupport::Harness;
@@ -92,6 +94,57 @@ namespace Horo::AI {
             CHECK(EvaluateTick(scheduler, 11) == 1);
             CHECK(Tier(scheduler, agent) == AiSimulationTier::Full);
             CHECK(probe->cancelled == 0);
+        }
+
+        TEST_CASE("AI delivers only trusted wakes when the relevance suspension dwell expires", "[unit][ai][simulation-tier]") {
+            enum class Wake {
+                Perception,
+                Explicit,
+                Ordinary
+            };
+            const auto wake = GENERATE(Wake::Perception, Wake::Explicit, Wake::Ordinary);
+            const bool trusted = wake != Wake::Ordinary;
+            auto settings = Settings();
+            settings.evaluationsPerTick = 1;
+            settings.simulationProfile->demotionDelayTicks = 1;
+            Harness fixture(settings);
+            auto &scheduler = *fixture.scheduler;
+            const auto agent = fixture.Handle(0);
+            const auto probe = fixture.Register(0, {.intervalTicks = 0});
+
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 31'000}).HasValue());
+            probe->exhaust = true;
+            CHECK(EvaluateTick(scheduler, 1) == 1);
+            probe->exhaust = false;
+            CHECK(Tier(scheduler, agent) == AiSimulationTier::Full);
+            const auto blocker = fixture.Register(1, {.priority = AiTaskPriority::Urgent});
+            REQUIRE(scheduler
+                        .Wake(agent, {.blackboard = true,
+                                      .perception = wake == Wake::Perception,
+                                      .task = true,
+                                      .polling = true,
+                                      .explicitRequest = wake == Wake::Explicit})
+                        .HasValue());
+            const auto saturated = scheduler.EvaluateAtDecision(2);
+            REQUIRE(saturated.HasValue());
+            CHECK(saturated.Value().evaluated == 1);
+            CHECK(saturated.Value().deferred == static_cast<std::size_t>(trusted));
+            REQUIRE(scheduler.CommitAtIntentDispatch(2).HasValue());
+            CHECK(blocker->evaluations == 1);
+            CHECK(Tier(scheduler, agent) == (trusted ? AiSimulationTier::EventOnly : AiSimulationTier::Suspended));
+            REQUIRE(scheduler.Unregister(fixture.Handle(1)).HasValue());
+
+            CHECK(EvaluateTick(scheduler, 3) == static_cast<std::size_t>(trusted));
+            if (trusted) {
+                CHECK(probe->reasons.perception == (wake == Wake::Perception));
+                CHECK(probe->reasons.explicitRequest == (wake == Wake::Explicit));
+                CHECK_FALSE(probe->reasons.blackboard);
+                CHECK_FALSE(probe->reasons.task);
+                CHECK_FALSE(probe->reasons.polling);
+            }
+            CHECK(EvaluateTick(scheduler, 4) == 0);
+            CHECK(Tier(scheduler, agent) == AiSimulationTier::Suspended);
+            CHECK(probe->cancelled == 1);
         }
 
         TEST_CASE("A rejected relevance batch preserves all previously accepted facts", "[unit][ai][simulation-tier]") {

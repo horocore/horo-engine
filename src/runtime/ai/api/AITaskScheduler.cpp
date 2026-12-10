@@ -111,7 +111,13 @@ namespace Horo::AI {
         AiSimulationTier current{AiSimulationTier::Full};
         AiSimulationTier demotionTarget{AiSimulationTier::Full};
         AiSimulationTier next{AiSimulationTier::Full};
-        bool trustedWake{};
+        bool perceptionWake{};
+        bool explicitWake{};
+
+        /** @brief Keeps only externally admitted wake reasons eligible to prevent suspension. */
+        [[nodiscard]] DecisionWakeReasons TrustedWakeReasons() const noexcept {
+            return {.perception = perceptionWake, .explicitRequest = explicitWake};
+        }
 
         /** @brief Checks whether the same demotion has been requested for the full dwell period. */
         [[nodiscard]] bool DemotionIsDue(const AiSimulationTier target, const std::uint64_t tick,
@@ -121,8 +127,9 @@ namespace Horo::AI {
 
         /** @brief Stages a changed tier from admitted facts without invoking callbacks. */
         [[nodiscard]] bool Stage(const std::uint64_t tick, const std::uint64_t delay) noexcept {
-            next = current == AiSimulationTier::Suspended && requested == current && trustedWake ? AiSimulationTier::EventOnly
-                                                                                                 : requested;
+            next = current == AiSimulationTier::Suspended && requested == current && TrustedWakeReasons().Any()
+                       ? AiSimulationTier::EventOnly
+                       : requested;
             if (next <= current) {
                 demotionSince = 0;
                 return next != current;
@@ -541,8 +548,11 @@ namespace Horo::AI {
         reasons = AdmittedWake(tier, reasons);
         if (!reasons.Any())
             return Result<void>::Success();
-        if (tier == AiSimulationTier::Suspended)
-            relevance_[static_cast<std::size_t>(entry - entries_.data())].trustedWake = true;
+        if (!relevance_.empty()) {
+            auto &state = relevance_[static_cast<std::size_t>(entry - entries_.data())];
+            state.perceptionWake |= reasons.perception;
+            state.explicitWake |= reasons.explicitRequest;
+        }
         if (!entry->pending.Any())
             entry->waitingSince = report_.tick == 0 ? 1 : report_.tick;
         entry->pending.activation |= reasons.activation;
@@ -641,7 +651,6 @@ namespace Horo::AI {
         const auto previous = state.current;
         state.current = tier;
         state.demotionSince = 0;
-        state.trustedWake = false;
         entry.pending.polling = false;
         const auto interval = PeriodicInterval(entry);
         entry.nextTick = interval == 0 ? 0 : Next(entry.evaluatedTick, interval);
@@ -669,8 +678,18 @@ namespace Horo::AI {
             if (closed_)
                 break;
             auto &entry = entries_[slot];
-            if (entry.executor && !entry.cancellation.IsCancellationRequested())
-                ChangeTier(entry, relevance_[slot].next);
+            if (!entry.executor || entry.cancellation.IsCancellationRequested())
+                continue;
+            const auto &state = relevance_[slot];
+            const auto trusted = state.TrustedWakeReasons();
+            if (state.next == AiSimulationTier::Suspended && trusted.Any()) {
+                // A due suspension may drop ordinary work, but must still deliver an admitted owner wake.
+                entry.pending = trusted;
+                if (state.current != AiSimulationTier::EventOnly)
+                    ChangeTier(entry, AiSimulationTier::EventOnly);
+            } else {
+                ChangeTier(entry, state.next);
+            }
         }
     }
 
@@ -792,6 +811,11 @@ namespace Horo::AI {
         entry.evaluatedTick = tick;
         entry.context = {entry.agent, tick, entry.pending, entry.cancellation, CurrentTier(entry)};
         entry.pending = {};
+        if (!relevance_.empty()) {
+            auto &state = relevance_[static_cast<std::size_t>(&entry - entries_.data())];
+            state.perceptionWake = false;
+            state.explicitWake = false;
+        }
         const auto interval = PeriodicInterval(entry);
         entry.nextTick = interval == 0 ? 0 : Next(tick, interval);
         AiWorkBudget budget{units};
