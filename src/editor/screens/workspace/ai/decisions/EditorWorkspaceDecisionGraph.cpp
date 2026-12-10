@@ -305,15 +305,20 @@ namespace Horo::Editor {
             return Captured::Success({std::move(schema), asset, digest, std::move(inputs).Value(), std::move(rows)});
         }
 
-        /** @brief Checks a navigation request against the exact active graph and its current compiler report. */
-        bool HasDecisionDiagnosticKey(const DecisionGraphWorkspaceDocument &document, const DecisionDiagnosticKeyRequest &request) {
-            if (document.revision != request.fence.revision || !document.validation || !request.key.IsValid() ||
-                !request.schema.IsValid() || document.graph->blackboard != request.schema)
-                return false;
-            return std::ranges::any_of(document.validation->Diagnostics(), [&](const auto &finding) {
-                const auto &target = finding.target;
-                return target.asset == document.graph->asset && target.blackboard == request.schema && target.key == request.key;
-            });
+        /** @brief Resolves the exact current compiler finding's key within the document's shared schema. */
+        std::optional<AI::BlackboardKeyId> ResolveDecisionDiagnosticKey(const DecisionGraphWorkspaceDocument &document,
+                                                                        const DecisionDiagnosticKeyRequest &request) {
+            const auto report = request.report.lock();
+            if (document.revision != request.fence.revision || !report || report != document.validation)
+                return {};
+            const auto findings = report->Diagnostics();
+            if (request.finding >= findings.size())
+                return {};
+            const auto &target = findings[request.finding].target;
+            if (!target.asset.IsValid() || !target.blackboard.IsValid() || target.blackboard != document.graph->blackboard ||
+                !target.key.IsValid())
+                return {};
+            return target.key;
         }
 
         /** @brief Finds the output declaration owned by the exact installed task contract. */
@@ -2341,14 +2346,17 @@ namespace Horo::Editor {
         const auto graph = std::ranges::find_if(graphs, [&](const auto &document) {
             return document.identity.instance == request.fence.instance;
         });
-        if (graph == graphs.end() || !HasDecisionDiagnosticKey(*graph, request))
+        if (graph == graphs.end())
+            return;
+        const auto key = ResolveDecisionDiagnosticKey(*graph, request);
+        if (!key)
             return;
 
         const auto schema = CaptureDecisionDraftSchema(ProjectRoot(), m_assetRegistry, *graph->graph);
         if (schema.HasError())
             return;
         const auto &captured = schema.Value();
-        if (!std::ranges::binary_search(captured.schema->Keys(), request.key, {}, &AI::BlackboardKeyDescriptor::key)) {
+        if (!std::ranges::binary_search(captured.schema->Keys(), *key, {}, &AI::BlackboardKeyDescriptor::key)) {
             feedback = "workspace.decision_graph.diagnostic_key_missing";
             return;
         }
@@ -2361,7 +2369,7 @@ namespace Horo::Editor {
         const auto canSelect = [&](const BlackboardWorkspaceDocument &document) {
             return document.snapshot.sourceDigest == captured.digest && !document.snapshot.conflict &&
                    document.diagnosticKeyRequest < std::numeric_limits<std::uint64_t>::max() &&
-                   std::ranges::binary_search(document.snapshot.schema->Keys(), request.key, {}, &AI::BlackboardKeyDescriptor::key);
+                   std::ranges::binary_search(document.snapshot.schema->Keys(), *key, {}, &AI::BlackboardKeyDescriptor::key);
         };
         const auto *source = captured.inputs.Find(captured.asset);
         if (!source || captured.inputs.VerifyUnchanged().HasError())
@@ -2378,7 +2386,7 @@ namespace Horo::Editor {
             feedback = unavailable;
             return;
         }
-        selected->diagnosticKey = request.key;
+        selected->diagnosticKey = *key;
         ++selected->diagnosticKeyRequest;
     }
 

@@ -1225,6 +1225,9 @@ source decoder. The same Decision compiler checks cycles, dependency bounds,
 Blackboard compatibility and providers before authoring, replay and save
 publication. The source retains the reviewed graph identity and exact graph
 schema version. Cross-family and legacy calls remain inspectable.
+Problems can open a key in the shared saved Blackboard when a compiler
+finding comes from a subtree. The action stays bound to its exact report row
+and document revision.
 
 The workspace usage review submits one bounded Project-owned read of the exact
 durable schema bytes and registered Decision and Environment Query sources. The

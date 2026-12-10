@@ -106,8 +106,9 @@ namespace Horo::Editor {
 
         /** @brief Renders one finding and admits only actions owned by that finding and the active graph. */
         AI::DecisionNodeId DrawDecisionProblem(const DecisionGraphWorkspaceDocument &document,
-                                               const AI::DecisionAssetValidationDiagnostic &finding, const EditorGuiContext &context,
-                                               EditorWorkspaceViewCommandData &command) {
+                                               const AI::DecisionAssetValidationDiagnostic &finding, std::size_t ordinal,
+                                               const std::shared_ptr<const AI::DecisionAssetValidationReport> &report,
+                                               const EditorGuiContext &context, EditorWorkspaceViewCommandData &command) {
             const auto text = [&](const char *key) -> const std::string & {
                 return context.localization.Get("editor", key);
             };
@@ -122,15 +123,15 @@ namespace Horo::Editor {
             if (!finding.source.source.empty())
                 label(ProblemSourceLabel(finding.source), Theme::Muted());
             const auto &target = finding.target;
-            if (target.asset != document.graph->asset)
-                return {};
+            const bool local = target.asset == document.graph->asset;
             const DecisionGraphDocumentFence fence{document.identity.instance, document.revision};
-            if (target.blackboard == document.graph->blackboard && target.key.IsValid() &&
+            if (report && target.asset.IsValid() && target.blackboard.IsValid() && target.blackboard == document.graph->blackboard &&
+                target.key.IsValid() &&
                 Ui::Button({.label = text("workspace.decision_graph.open_diagnostic_key").c_str(), .font = context.theme.fonts.sans})) {
                 command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticKey;
-                command.decisionDiagnosticKey = DecisionDiagnosticKeyRequest{fence, target.blackboard, target.key};
+                command.decisionDiagnosticKey = DecisionDiagnosticKeyRequest{fence, report, ordinal};
             }
-            if (target.node.IsValid()) {
+            if (local && target.node.IsValid()) {
                 if (!HasProblemNode(*document.graph, target.node))
                     label(text("workspace.decision_graph.problem_node_missing"), Theme::Muted());
                 else if (Ui::Button(
@@ -210,6 +211,9 @@ namespace Horo::Editor {
         };
         const auto documentId = std::to_string(document.identity.instance.Value());
         ImGui::PushID(documentId.c_str());
+        const auto retained =
+            document.validation ? document.validation->Diagnostics() : std::span<const AI::DecisionAssetValidationDiagnostic>{};
+        const auto report = findings.data() == retained.data() && findings.size() == retained.size() ? document.validation : nullptr;
         auto &storage = *ImGui::GetStateStorage();
         const auto pageId = ImGui::GetID("##DecisionProblemsPage");
         const auto heading = std::format("{} ({})", text("workspace.decision_graph.problems"), findings.size());
@@ -229,12 +233,16 @@ namespace Horo::Editor {
                 std::array<char, 5 * IdWidth + 4> actionId;
                 const auto id = std::format_to_n(actionId.data(), actionId.size(), "{}:{}:{}:{}:{}", document.revision,
                                                  target.asset.Value(), target.node.Value(), target.blackboard.Value(), target.key.Value());
+                if (report)
+                    ImGui::PushID(report.get());
                 ImGui::PushID(static_cast<int>(start + index));
                 ImGui::PushID(actionId.data(), id.out);
-                if (const auto node = DrawDecisionProblem(document, finding, context, command); node.IsValid())
+                if (const auto node = DrawDecisionProblem(document, finding, start + index, report, context, command); node.IsValid())
                     focus = node;
                 ImGui::PopID();
                 ImGui::PopID();
+                if (report)
+                    ImGui::PopID();
                 if (index + 1 < visible.size())
                     ImGui::Separator();
             }

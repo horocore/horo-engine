@@ -3420,6 +3420,57 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         CHECK(active().revision == beforeRevision);
         write(childFile, captured.Value().bytes);
 
+        auto invalidChild = *targetDocument->graph;
+        auto childTree = std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(invalidChild.body)->Data();
+        const auto task = std::ranges::find(childTree.nodes, AI::BehaviorTreeNodeKind::Task, &AI::BehaviorTreeNode::kind);
+        REQUIRE(task != childTree.nodes.end());
+        const auto taskId = AI::DecisionNodeId::Create(task->id.Value()).Value();
+        task->requirements.push_back({.key = project.key, .kind = AI::BlackboardValueKind::Boolean, .source = invalidChild.location});
+        auto invalidTree = AI::BehaviorTreeAsset::Capture(std::move(childTree));
+        REQUIRE(invalidTree.HasValue());
+        invalidChild.body = std::make_shared<const AI::BehaviorTreeAsset>(std::move(invalidTree).Value());
+        const auto invalidBytes = AI::DecisionPlanCodec::EncodeSource(std::span{&invalidChild, 1}, invalidChild.asset);
+        REQUIRE(invalidBytes.HasValue());
+        write(childFile, std::as_bytes(std::span{invalidBytes.Value()}));
+        const auto invalidTarget = review(child);
+        edit({.operation = AppendSubtree, .node = parentGroup, .subtree = invalidTarget});
+        REQUIRE(active().validation);
+        const AI::DecisionDiagnosticTarget target{invalidChild.asset, taskId, project.schema, project.key};
+        const auto reportRow = [&](const AI::DecisionAssetValidationReport &report) {
+            const auto childFindings = report.Diagnostics();
+            const auto childFinding = std::ranges::find(childFindings, target, &AI::DecisionAssetValidationDiagnostic::target);
+            REQUIRE(childFinding != childFindings.end());
+            return static_cast<std::size_t>(childFinding - childFindings.begin());
+        };
+        const auto shown = active().validation;
+        const auto row = reportRow(*shown);
+        CHECK(active().graph == before);
+        CHECK(active().revision == beforeRevision);
+        const auto caller = active().identity.instance;
+        const auto navigate = [&](const DecisionDiagnosticKeyRequest &request) {
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticKey, .decisionDiagnosticKey = request});
+        };
+        navigate({{caller, beforeRevision + 1}, shown, row});
+        CHECK(controller.ViewModel().ActiveDocument() == caller);
+        navigate({{caller, beforeRevision}, shown, shown->Diagnostics().size()});
+        CHECK(controller.ViewModel().ActiveDocument() == caller);
+        const auto freshInvalid = review(child);
+        edit({.operation = AppendSubtree, .node = parentGroup, .subtree = freshInvalid});
+        REQUIRE(active().validation);
+        REQUIRE(active().validation != shown);
+        REQUIRE(active().revision == beforeRevision);
+        navigate({{caller, beforeRevision}, shown, row});
+        CHECK(controller.ViewModel().ActiveDocument() == caller);
+        navigate({{caller, beforeRevision}, active().validation, reportRow(*active().validation)});
+        const auto &boards = controller.ViewModel().Ai().blackboardDocuments;
+        REQUIRE(boards.size() == 1);
+        REQUIRE(controller.ViewModel().ActiveDocument() == boards.front().snapshot.document.instance);
+        CHECK(boards.front().diagnosticKey == project.key);
+        CHECK(controller.ViewModel().contentBrowserOperationError.empty());
+        open("assets/Subtree caller.horo_bt");
+        REQUIRE(active().asset == parent);
+        write(childFile, captured.Value().bytes);
+
         const auto fresh = review(child);
         const auto schemaFile = project.root / project.Path;
         const auto savedSchema = Assets::CaptureAssetSource(project.root, schemaFile, AI::BlackboardSchemaSourceCodec::MaximumBytes);
@@ -3584,8 +3635,15 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         CHECK(view.diagnostic.has_value());
         REQUIRE(view.validation);
         const auto navigate = [&](std::uint64_t revision, AI::BlackboardKeyId key) {
+            REQUIRE(view.validation);
+            const auto findings = view.validation->Diagnostics();
+            const auto found = std::ranges::find_if(findings, [&](const auto &finding) {
+                return finding.target.asset == view.graph->asset && finding.target.blackboard == project.schema &&
+                       finding.target.key == key;
+            });
+            const auto row = static_cast<std::size_t>(found - findings.begin());
             controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticKey,
-                                       .decisionDiagnosticKey = DecisionDiagnosticKeyRequest{{instance, revision}, project.schema, key}});
+                                       .decisionDiagnosticKey = DecisionDiagnosticKeyRequest{{instance, revision}, view.validation, row}});
         };
         navigate(view.revision, project.key);
         CHECK(controller.ViewModel().ActiveDocument() == instance);

@@ -9,6 +9,7 @@
 #include "helpers/editor_ui/DecisionRenderFixture.h"
 #include "support/DecisionGraphCompilerTestSupport.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -50,7 +51,8 @@ namespace Horo::Editor {
             const auto &target = finding.target;
             const auto identity = std::format("{}:{}:{}:{}:{}", document.revision, target.asset.Value(), target.node.Value(),
                                               target.blackboard.Value(), target.key.Value());
-            const auto rowSeed = ImHashData(&row, sizeof(row), card.ID);
+            const auto reportSeed = document.validation ? card.GetID(document.validation.get()) : card.ID;
+            const auto rowSeed = ImHashData(&row, sizeof(row), reportSeed);
             const auto exactSeed = ImHashStr(identity.data(), identity.size(), rowSeed);
             ImGui::FocusWindow(&card);
             ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, exactSeed));
@@ -105,11 +107,7 @@ namespace Horo::Editor {
         activate("workspace.decision_graph.open_diagnostic_key", 0);
         CHECK(draw().second.command == EditorWorkspaceViewCommand::None);
         activate("workspace.decision_graph.open_diagnostic_key", 2);
-        const auto selected = draw().second.decisionDiagnosticKey;
-        REQUIRE(selected);
-        CHECK(selected->key == secondKey);
-        CHECK(selected->fence.instance == document.identity.instance);
-        CHECK(selected->fence.revision == document.revision);
+        CHECK(draw().second.command == EditorWorkspaceViewCommand::None);
         activate("workspace.decision_graph.locate_problem_node", 1);
         CHECK(draw().first == Node(1));
 
@@ -166,12 +164,67 @@ namespace Horo::Editor {
         activate();
         const auto [node, command] = draw();
         if (openKey) {
-            REQUIRE(command.decisionDiagnosticKey);
-            CHECK(command.decisionDiagnosticKey->key == findings.front().target.key);
-            CHECK(command.decisionDiagnosticKey->fence.instance == document.identity.instance);
-            CHECK(command.decisionDiagnosticKey->fence.revision == document.revision);
+            CHECK_FALSE(command.decisionDiagnosticKey);
         } else {
             CHECK(node == findings.front().target.node);
         }
+    }
+
+    TEST_CASE("Decision Problems offers a Blackboard key from a compiled subtree finding", "[unit][editor][decision][canvas]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        Fixture providers;
+        const auto key = BlackboardKeyId::Create(1).Value();
+        auto task = TreeNode(2, DecisionControlKind::Task);
+        task.requirements.push_back({.key = key, .kind = BlackboardValueKind::Scalar, .source = Location()});
+        const std::array sources{CallTree(4, 5, DecisionPlanKind::BehaviorTree),
+                                 Tree(5, {TreeNode(1, DecisionControlKind::Root), std::move(task)}, {Edge(1, 1, 2)})};
+        auto compiled = DecisionGraphCompiler::Compile(sources.front().asset, sources, providers.Environment());
+        REQUIRE(compiled.HasValue());
+        REQUIRE(compiled.Value().validation.HasErrors());
+        DecisionGraphWorkspaceDocument document;
+        document.identity.instance = DocumentInstanceId::Create(21).Value();
+        document.graph = std::make_shared<const DecisionGraphSource>(sources.front());
+        document.revision = 3;
+        document.validation = std::make_shared<const DecisionAssetValidationReport>(std::move(compiled).Value().validation);
+        const auto findings = document.validation->Diagnostics();
+        const auto child = std::ranges::find_if(findings, [&](const auto &finding) {
+            return finding.target == DecisionDiagnosticTarget{sources.back().asset, Node(2), document.graph->blackboard, key};
+        });
+        REQUIRE(child != findings.end());
+        const auto row = static_cast<int>(child - findings.begin());
+        REQUIRE(row < 6);
+
+        Tests::DecisionRenderFixture fixture;
+        EngineDataBus engine;
+        EditorDataBus editor;
+        const ThemeContext theme{fixture.imgui.fonts};
+        const EditorSettingsSnapshot settings{.settings = DefaultEditorSettings()};
+        const EditorGuiContext context{engine, editor, fixture.labels, theme, settings};
+        const auto draw = [&] {
+            return DrawProblemsFrame(document, document.validation->Diagnostics(), context);
+        };
+        const auto activate = [&] {
+            auto *card = FindProblemsCard();
+            REQUIRE(card);
+            ActivateProblemAction(*card, document, document.validation->Diagnostics()[static_cast<std::size_t>(row)], row,
+                                  fixture.labels.Get("editor", "workspace.decision_graph.open_diagnostic_key"));
+        };
+        CHECK(draw().second.command == EditorWorkspaceViewCommand::None);
+        activate();
+        const auto shown = document.validation;
+        document.validation = std::make_shared<const DecisionAssetValidationReport>(*shown);
+        const auto [staleNode, staleCommand] = draw();
+        CHECK_FALSE(staleNode.IsValid());
+        CHECK(staleCommand.command == EditorWorkspaceViewCommand::None);
+
+        activate();
+        const auto [node, command] = draw();
+        CHECK_FALSE(node.IsValid());
+        REQUIRE(command.decisionDiagnosticKey);
+        CHECK(command.decisionDiagnosticKey->report.lock() == document.validation);
+        CHECK(command.decisionDiagnosticKey->finding == static_cast<std::size_t>(row));
+        CHECK(command.decisionDiagnosticKey->fence.instance == document.identity.instance);
+        CHECK(command.decisionDiagnosticKey->fence.revision == document.revision);
     }
 }  // namespace Horo::Editor
