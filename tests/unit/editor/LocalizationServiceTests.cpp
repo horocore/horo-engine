@@ -966,6 +966,7 @@ namespace {
                                           "workspace.game.ai_inspection_trace_overflow",
                                           "workspace.game.ai_debug_pause",
                                           "workspace.game.ai_debug_step",
+                                          "workspace.game.ai_debug_step_pending",
                                           "workspace.game.ai_debug_resume",
                                           "workspace.game.ai_debug_set_breakpoint",
                                           "workspace.game.ai_debug_clear_breakpoint"};

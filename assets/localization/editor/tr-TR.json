@@ -3272,6 +3272,7 @@
     "workspace.game.ai_inspection_trace_overflow": {"text": "Listelenmeyen iz kayıtları"},
     "workspace.game.ai_debug_pause": {"text": "Ajanı duraklat"},
     "workspace.game.ai_debug_step": {"text": "Ajanı tek adım ilerlet"},
+    "workspace.game.ai_debug_step_pending": {"text": "Adım, ajan çalışmaya hazır olana kadar bekliyor."},
     "workspace.game.ai_debug_resume": {"text": "Ajanı devam ettir"},
     "workspace.game.ai_debug_set_breakpoint": {"text": "Bir sonraki ziyarette duraklat"},
     "workspace.game.ai_debug_clear_breakpoint": {"text": "Kesme noktasını kaldır"},

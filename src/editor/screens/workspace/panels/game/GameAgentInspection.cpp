@@ -176,8 +176,10 @@ namespace Horo::Editor {
                          const std::optional<EditorPlayDecisionBreakpoint> breakpoint = std::nullopt) {
             const auto &label = kGameTextScope.Text(context.localization, key);
             const ScopedAgentIdentity identity{state.agent};
+            const bool enabled = action != EditorPlayDecisionDebugAction::Step || !state.stepPending;
             const bool activated = Ui::Button({.label = label.c_str(),
                                                .variant = Ui::ButtonVariant::Secondary,
+                                               .enabled = enabled,
                                                .font = context.fonts.sans,
                                                .componentSize = Ui::ComponentSize::Small});
             if (activated && command.canRequestAction && !command.action)
@@ -190,8 +192,10 @@ namespace Horo::Editor {
             using enum EditorPlayDecisionDebugAction;
             if (state.paused) {
                 DebugButton("ai_debug_resume", state, Resume, command, context);
-                if (!state.stepPending)
-                    DebugButton("ai_debug_step", state, Step, command, context);
+                DebugButton("ai_debug_step", state, Step, command, context);
+                if (state.stepPending)
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, kGameTextScope.Text(context.localization, "ai_debug_step_pending"),
+                                    Theme::Muted(), context.fonts);
             } else
                 DebugButton("ai_debug_pause", state, Pause, command, context);
             if (state.breakpoint)

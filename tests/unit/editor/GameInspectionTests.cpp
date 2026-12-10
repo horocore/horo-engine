@@ -204,6 +204,70 @@ namespace Horo::Editor::Tests {
         CHECK_FALSE(draw(newHistory).visibleAgent);
     }
 
+    TEST_CASE("Game reports that the exact selected Decision step is pending", "[unit][editor][game][ai]") {
+        const bool narrow = GENERATE(false, true);
+        const char *status = narrow ? "Adım, ajan çalışmaya hazır olana kadar bekliyor." : "Step pending until the agent can run.";
+        HeadlessEditorGuiFixture gui;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadCatalog(localization, narrow ? "tr-TR" : "en-US");
+        const GameInspectionDrawContext context{localization, gui.Fonts()};
+        GameAgentInspection inspection;
+        const auto incarnation = AI::AiRuntimeIncarnation::Create(7).Value();
+        const AI::AgentHandle agent{incarnation, {0, 1}};
+        const AI::AgentHandle replacement{incarnation, {0, 2}};
+        const std::array selected{Snapshot(agent, 1), Snapshot(agent, 5)};
+        const std::array replaced{Snapshot(replacement, 5)};
+        const EditorPlayDecisionDebugState ready{.agent = agent, .paused = true};
+        const EditorPlayDecisionDebugState pending{.agent = agent, .paused = true, .stepPending = true};
+
+        constexpr const char *Window = "Pending AI step test";
+        const auto draw = [&](std::span<const EditorPlayAgentInspection> history, const EditorPlayDecisionDebugState *state) {
+            gui.BeginFrame();
+            ImGui::SetNextWindowSize({narrow ? 225.0F : 410.0F, 650.0F});
+            ImGui::Begin(Window, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
+            auto result = inspection.Draw(history, state, true, context);
+            const std::string text{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            ImGui::End();
+            gui.EndFrame();
+            return std::pair{std::move(result), text};
+        };
+
+        static_cast<void>(draw(selected, nullptr));
+        auto *window = ImGui::FindWindowByName(Window);
+        REQUIRE(window);
+        Activate(*window, localization, "ai_inspection_title");
+        CHECK(draw(selected, &ready).second.find(status) == std::string::npos);
+        auto *child = FindInspectionChild(window);
+        REQUIRE(child);
+
+        ActivateDebugger(*child, localization, agent, "ai_debug_step");
+        const auto [started, before] = draw(selected, &ready);
+        REQUIRE(started.action);
+        CHECK(started.action->action == EditorPlayDecisionDebugAction::Step);
+        CHECK(started.action->agent == agent);
+        CHECK(before.find(status) == std::string::npos);
+
+        ActivateDebugger(*child, localization, agent, "ai_debug_step");
+        const auto [waiting, waitingText] = draw(selected, &pending);
+        CHECK(waiting.visibleAgent == agent);
+        CHECK_FALSE(waiting.action);
+        CHECK(waitingText.find(status) != std::string::npos);
+
+        ActivateDebugger(*child, localization, agent, "ai_debug_resume");
+        const auto resuming = draw(selected, &pending).first;
+        REQUIRE(resuming.action);
+        CHECK(resuming.action->action == EditorPlayDecisionDebugAction::Resume);
+        CHECK(resuming.action->agent == agent);
+        CHECK(draw(selected, &ready).second.find(status) == std::string::npos);
+
+        const auto [changed, otherText] = draw(replaced, &pending);
+        CHECK(changed.visibleAgent == replacement);
+        CHECK_FALSE(changed.action);
+        CHECK(otherText.find(status) == std::string::npos);
+    }
+
     TEST_CASE("Game inspector cannot arm a replacement breakpoint from an old trace row", "[unit][editor][game][ai]") {
         using namespace AI;
         using namespace AI::DecisionGraphTestSupport;
