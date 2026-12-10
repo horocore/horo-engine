@@ -736,6 +736,7 @@ namespace Horo::Application::Internal {
             return Output::Success(false);
         if (auto bound = BindRenderFrame(frameNumber, admittedCanvas.Value(), comfortOpacity); bound.HasError())
             return render_->Fail(bound.ErrorValue());
+        composition_.metrics.RecordCpuDeadline(NativeFrameDeadline::WithinBudget);
         return Output::Success(true);
     }
 

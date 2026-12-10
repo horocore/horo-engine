@@ -11,6 +11,7 @@
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRApplicationSession.h"
 #include "OpenXRApplicationVulkanTestSupport.h"
+#include "OpenXRFrameMetricsTestSupport.h"
 #include "OpenXRPlayHost.h"
 #include "RenderExternalImages.h"
 #include "VulkanExternalImages.h"
@@ -445,7 +446,7 @@ namespace Horo::Tests::OpenXRApplication {
                 RequireValue(session->PrepareSession());
             }
 
-            void CreatePlay(Host::OpenXRInputCaptureClock captureClock = {}) {
+            void CreatePlay(Host::OpenXRInputCaptureClock captureClock = {}, XR::OpenXRInternal::NativeFrameMetricHandles metrics = {}) {
                 Prepare();
                 play = RequireValue(Host::OpenXRPlayHost::Create({*session,
                                                                   router,
@@ -456,7 +457,7 @@ namespace Horo::Tests::OpenXRApplication {
                                                                   Duration::FromMilliseconds(10),
                                                                   {objects.parent.value},
                                                                   nullptr,
-                                                                  {},
+                                                                  metrics,
                                                                   captureClock}));
             }
 
@@ -5305,8 +5306,16 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("OpenXR Play locates presentation poses only when the projection image is ready",
               "[xr][application][play][frame][late-pose]") {
+        using Deadline = XR::OpenXRInternal::NativeFrameDeadline;
+        XR::OpenXRInternal::NativeFrameMetricHandles metrics;
+#if HORO_ENABLE_TELEMETRY
+        OpenXR::FrameMetricRecorder recorder;
+        recorder.Start();
+        metrics = recorder.handles;
+#endif
         ApplicationFixture fixture{true};
-        auto scene = PublishPlay(fixture);
+        fixture.CreatePlay({}, metrics);
+        auto scene = ActivatePlay(fixture, std::nullopt);
         auto cutoff = std::make_unique<AppInputSample>(*fixture.play);
         REQUIRE(fixture.scheduler->AddParticipant(std::move(cutoff)).HasValue());
         REQUIRE(fixture.scheduler->Startup().HasValue());
@@ -5325,10 +5334,12 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK(script.frames.waits == 1);
         CHECK(script.swapchain.releases == 0);
 
+        [[maybe_unused]] std::array<unsigned, 4> expectedDeadlines{};
         script.swapchain.timeout = false;
         SECTION("the renderer and compositor use one late view pose at the original prediction") {
             script.presentation.eyeHeight = 0.125F;
             REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(2)));
+            expectedDeadlines[static_cast<std::size_t>(Deadline::WithinBudget)] = 1;
             CHECK(located() == previousLocations + 1);
             CHECK(script.presentation.time == script.frames.prediction);
             auto frame = RequireValue(fixture.frontend->BeginFrame({2, {8, 8}}));
@@ -5354,6 +5365,7 @@ namespace Horo::Tests::OpenXRApplication {
         SECTION("an expired frame is retired without sampling obsolete views") {
             script.clock.sample = 100'000'000;
             REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(2)));
+            expectedDeadlines[static_cast<std::size_t>(Deadline::DisplayMissed)] = 1;
             CHECK(located() == previousLocations);
             CHECK(script.frames.layers == 0);
         }
@@ -5365,6 +5377,11 @@ namespace Horo::Tests::OpenXRApplication {
         fixture.scheduler->Shutdown();
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
+#if HORO_ENABLE_TELEMETRY
+        recorder.Finish();
+        for (unsigned index = 0; index < expectedDeadlines.size(); ++index)
+            CHECK(recorder.sink->Total("horo.xr.cpu_deadline", index) == expectedDeadlines[index]);
+#endif
     }
 
     TEST_CASE("Real installed Play recovers a terminal native begin fault through repeated bounded Close",

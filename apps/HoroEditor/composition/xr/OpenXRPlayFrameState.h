@@ -224,10 +224,12 @@ namespace Horo::Application::Internal {
             using Output = Result<bool>;
             const auto state = host.frames_.Snapshot();
             const auto pacing = ObservePacing(state.frame);
-            host.composition_.metrics.RecordCpuDeadline(pacing.HasValue() ? std::optional{pacing.Value().deadline} : std::nullopt);
-            if (pacing.HasError())
+            if (pacing.HasError()) {
+                host.composition_.metrics.RecordCpuDeadline(std::nullopt);
                 return Fail(pacing.ErrorValue());
-            if (pacing.Value().deadline != XR::OpenXRInternal::NativeFrameDeadline::WithinBudget) {
+            }
+            if (const auto deadline = pacing.Value().deadline; deadline != XR::OpenXRInternal::NativeFrameDeadline::WithinBudget) {
+                host.composition_.metrics.RecordCpuDeadline(deadline);
                 if (auto aborted = host.AbortRenderFrame(); aborted.HasError())
                     return Output::Failure(aborted.ErrorValue());
                 if (auto tail = host.ProgressTail(); tail.HasError())
