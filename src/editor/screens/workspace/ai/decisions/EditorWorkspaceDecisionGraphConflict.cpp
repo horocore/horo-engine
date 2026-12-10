@@ -4,6 +4,7 @@
 #include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/BehaviorTree.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/AI/UtilityDecision.h"
 #include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Application/DecisionGraphSourceReader.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
@@ -105,9 +106,16 @@ namespace Horo::Editor {
 
         using DecisionSource = AI::DecisionGraphSource;
         using Machine = AI::StateMachineAssetDescriptor;
+        using Utility = AI::UtilityDecisionSource;
 
         Result<std::vector<std::uint8_t>> CanonicalDecision(const DecisionSource &source) {
             return AI::DecisionPlanCodec::EncodeSource(std::span{&source, 1}, source.asset);
+        }
+
+        /** @brief Keeps independently merged records under their exact authored Decision and Blackboard identities. */
+        auto DecisionSourceHeader(const DecisionSource &source) {
+            return std::tie(source.asset, source.schemaVersion, source.blackboard, source.blackboardVersion, source.executionTask,
+                            source.location.source, source.location.line, source.location.column);
         }
 
         DecisionSource MachineHeader(const DecisionSource &source, const Machine &machine) {
@@ -120,19 +128,20 @@ namespace Horo::Editor {
                     Machine{.initial = machine.initial, .maximumTransitionsPerStep = machine.maximumTransitionsPerStep}};
         }
 
-        template <typename Record> struct MachineRecordVersion final {
+        template <typename Record> struct CanonicalRecordVersion final {
             const Record *record{};
             std::vector<std::uint8_t> canonical;
         };
 
-        template <typename Record> using MachineRecordIndex = std::map<AI::DecisionNodeId, std::array<MachineRecordVersion<Record>, 3>>;
+        template <typename Record> using CanonicalRecordIndex = std::map<AI::DecisionNodeId, std::array<CanonicalRecordVersion<Record>, 3>>;
 
-        template <typename Record>
-        Result<void> IndexMachineRecords(const std::vector<Record> &records, std::size_t side, std::vector<Record> Machine::*member,
-                                         DecisionSource &reference, MachineRecordIndex<Record> &byId) {
-            auto &single = std::get<Machine>(reference.body).*member;
+        /** @brief Compares each authored record using its family's existing canonical source encoder. */
+        template <typename Body, typename Record, typename Key>
+        Result<void> IndexCanonicalRecords(const std::vector<Record> &records, std::size_t side, std::vector<Record> Body::*member,
+                                           DecisionSource &reference, CanonicalRecordIndex<Record> &byId, Key key) {
+            auto &single = std::get<Body>(reference.body).*member;
             for (const auto &record : records) {
-                auto &entry = byId[record.id][side];
+                auto &entry = byId[key(record)][side];
                 if (entry.record)
                     return Result<void>::Failure(MakeError(DecisionExternalErrors::Overlap));
                 single.assign(1, record);
@@ -144,13 +153,14 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
-        template <typename Record>
-        Result<std::vector<Record>> MergeMachineRecords(const std::array<const std::vector<Record> *, 3> &versions,
-                                                        std::vector<Record> Machine::*member, DecisionSource reference) {
+        /** @brief Selects additions, removals and replacements by stable identity after canonical comparison. */
+        template <typename Body, typename Record, typename Key>
+        Result<std::vector<Record>> MergeCanonicalRecords(const std::array<const std::vector<Record> *, 3> &versions,
+                                                          std::vector<Record> Body::*member, DecisionSource reference, Key key) {
             using Merged = Result<std::vector<Record>>;
-            MachineRecordIndex<Record> byId;
+            CanonicalRecordIndex<Record> byId;
             for (std::size_t side = 0; side < versions.size(); ++side) {
-                if (auto indexed = IndexMachineRecords(*versions[side], side, member, reference, byId); indexed.HasError())
+                if (auto indexed = IndexCanonicalRecords(*versions[side], side, member, reference, byId, key); indexed.HasError())
                     return Merged::Failure(indexed.ErrorValue());
             }
             std::vector<Record> merged;
@@ -182,12 +192,15 @@ namespace Horo::Editor {
             if (previous.HasError() || draft.HasError() || disk.HasError() || Overlaps(previous.Value(), draft.Value(), disk.Value()))
                 return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
 
-            auto states =
-                MergeMachineRecords({&baseMachine->states, &localMachine->states, &remoteMachine->states}, &Machine::states, baseHeader);
+            const auto stableId = [](const auto &record) {
+                return record.id;
+            };
+            auto states = MergeCanonicalRecords({&baseMachine->states, &localMachine->states, &remoteMachine->states}, &Machine::states,
+                                                baseHeader, stableId);
             if (states.HasError())
                 return Merged::Failure(states.ErrorValue());
-            auto transitions = MergeMachineRecords({&baseMachine->transitions, &localMachine->transitions, &remoteMachine->transitions},
-                                                   &Machine::transitions, baseHeader);
+            auto transitions = MergeCanonicalRecords({&baseMachine->transitions, &localMachine->transitions, &remoteMachine->transitions},
+                                                     &Machine::transitions, baseHeader, stableId);
             if (transitions.HasError())
                 return Merged::Failure(transitions.ErrorValue());
 
@@ -208,15 +221,11 @@ namespace Horo::Editor {
             if (!baseTree || !*baseTree || !localTree || !*localTree || !remoteTree || !*remoteTree)
                 return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
 
-            const auto sourceHeader = [](const DecisionSource &source) {
-                return std::tie(source.asset, source.schemaVersion, source.blackboard, source.blackboardVersion, source.executionTask,
-                                source.location.source, source.location.line, source.location.column);
-            };
             const auto treeHeader = [](const AI::BehaviorTreeAssetDescriptor &tree) {
                 return std::tie(tree.version, tree.graph, tree.displayName, tree.root);
             };
             const auto &baseData = (*baseTree)->Data();
-            if (sourceHeader(local) != sourceHeader(base) || sourceHeader(remote) != sourceHeader(base) ||
+            if (DecisionSourceHeader(local) != DecisionSourceHeader(base) || DecisionSourceHeader(remote) != DecisionSourceHeader(base) ||
                 treeHeader((*localTree)->Data()) != treeHeader(baseData) || treeHeader((*remoteTree)->Data()) != treeHeader(baseData))
                 return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
 
@@ -247,6 +256,49 @@ namespace Horo::Editor {
             return Merged::Success(std::move(merged));
         }
 
+        /** @brief Merges Utility options and declared score bindings without reinterpreting their policies. */
+        Result<DecisionSource> MergeDecisionUtility(const DecisionSource &base, const DecisionSource &local, const DecisionSource &remote) {
+            using Merged = Result<DecisionSource>;
+            const auto *accepted = std::get_if<Utility>(&base.body);
+            const auto *draft = std::get_if<Utility>(&local.body);
+            const auto *disk = std::get_if<Utility>(&remote.body);
+            if (!accepted || !draft || !disk || draft->root != accepted->root || disk->root != accepted->root ||
+                DecisionSourceHeader(local) != DecisionSourceHeader(base) || DecisionSourceHeader(remote) != DecisionSourceHeader(base))
+                return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
+
+            const auto requirements = MergeAuthoringRecords(accepted->requirements, draft->requirements, disk->requirements,
+                                                            &AI::DecisionBlackboardRequirement::key);
+            if (!requirements)
+                return Merged::Failure(MakeError(DecisionExternalErrors::Overlap));
+            const auto stableId = [](const AI::UtilityDecisionOption &option) {
+                return option.option.id;
+            };
+            auto reference = base;
+            reference.body = Utility{.root = accepted->root};
+            auto options = MergeCanonicalRecords({&accepted->options, &draft->options, &disk->options}, &Utility::options,
+                                                 std::move(reference), stableId);
+            if (options.HasError())
+                return Merged::Failure(options.ErrorValue());
+
+            Utility combined{.root = accepted->root, .options = std::move(options).Value()};
+            combined.requirements.reserve(requirements->size());
+            for (const auto *requirement : *requirements | std::views::values)
+                combined.requirements.push_back(*requirement);
+
+            auto merged = base;
+            merged.body = std::move(combined);
+            return Merged::Success(std::move(merged));
+        }
+
+        /** @brief Dispatches competing semantic edits to their authored family's merge contract. */
+        Result<DecisionSource> MergeDecisionSources(const DecisionSource &base, const DecisionSource &local, const DecisionSource &remote) {
+            if (std::holds_alternative<std::shared_ptr<const AI::BehaviorTreeAsset>>(base.body))
+                return MergeDecisionTrees(base, local, remote);
+            if (std::holds_alternative<Utility>(base.body))
+                return MergeDecisionUtility(base, local, remote);
+            return MergeDecisionMachines(base, local, remote);
+        }
+
         Result<DecisionGraphDocumentRoot> MergeDecisionRoots(const DecisionGraphDocumentRoot &local,
                                                              const DecisionGraphDocumentRoot &remote, Sha256Digest baseDigest,
                                                              const DecisionSource &baseGraph, const DecisionGraphLayout &baseLayout) {
@@ -263,9 +315,7 @@ namespace Horo::Editor {
                 const auto &semantic = local.digest == baseDigest ? remote : local;
                 return Merged::Success({semantic.graph, std::move(placement), semantic.digest});
             }
-            auto combined = std::holds_alternative<std::shared_ptr<const AI::BehaviorTreeAsset>>(baseGraph.body)
-                                ? MergeDecisionTrees(baseGraph, *local.graph, *remote.graph)
-                                : MergeDecisionMachines(baseGraph, *local.graph, *remote.graph);
+            auto combined = MergeDecisionSources(baseGraph, *local.graph, *remote.graph);
             if (combined.HasError())
                 return Merged::Failure(combined.ErrorValue());
             const auto canonical = CanonicalDecision(combined.Value());

@@ -2701,6 +2701,187 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         CHECK(std::filesystem::is_regular_file(project.root / "assets/First tree.horo_bt.horo"));
         CHECK(std::filesystem::is_regular_file(project.root / "assets/First utility.horo_utility.horo"));
     }
+    SECTION("Utility Review merges independent native options and placements") {
+        using namespace AI;
+        constexpr auto path = "assets/Merging utility.horo_utility";
+        const auto source = project.root / path;
+        const auto placementSource = DecisionLayoutPath(source);
+        const auto &schema = project.Snapshot(controller);
+        REQUIRE(schema.sourceDigest);
+        const UtilityScoreEdit score{{.key = project.key, .minimum = 0, .maximum = 12}, *schema.sourceDigest};
+
+        controller.ProcessCommand(make(DecisionPlanKind::Utility, "Merging utility"));
+        REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
+        const auto &documents = controller.ViewModel().Ai().decisionGraphDocuments;
+        REQUIRE(documents.size() == 1);
+        const auto &view = documents.front();
+        REQUIRE(view.editable);
+        REQUIRE(view.layoutWritable);
+        const auto edit = [&](UtilityGraphEditRequest request) {
+            request.instance = view.identity.instance;
+            request.revision = view.revision;
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
+                                       .ai = WorkspaceAiAuthoringRequests{.utilityGraphEdit = request}});
+            REQUIRE_FALSE(view.diagnostic);
+        };
+        const auto option = [](const DecisionGraphWorkspaceDocument &current, DecisionNodeId id) -> const UtilityDecisionOption & {
+            const auto &options = std::get<UtilityDecisionSource>(current.graph->body).options;
+            const auto found = std::ranges::find_if(options, [id](const auto &entry) {
+                return entry.option.id == id;
+            });
+            REQUIRE(found != options.end());
+            return *found;
+        };
+        const auto &initial = std::get<UtilityDecisionSource>(view.graph->body);
+        REQUIRE(initial.options.size() == 1);
+        const auto first = initial.options.front().option.id;
+        const auto firstTask = initial.options.front().option.action;
+        const DecisionTaskSelection installed{provider->type, provider->provider, provider->version,
+                                              controller.ViewModel().availableBehaviorsRevision};
+        edit({.operation = UtilityGraphEditOperation::AddOption, .task = installed, .score = score, .priority = 0.875});
+        const auto &options = std::get<UtilityDecisionSource>(view.graph->body).options;
+        const auto added = std::ranges::find_if(options, [first](const auto &entry) {
+            return entry.option.id != first;
+        });
+        REQUIRE(added != options.end());
+        const auto second = added->option.id;
+        const auto secondTask = added->option.action;
+        auto alternate = score;
+        alternate.score.minimum = 2;
+        alternate.score.weight = 0.5;
+        edit({.operation = UtilityGraphEditOperation::AddConsideration, .option = second, .score = alternate});
+        controller.ProcessCommand(MakeDecisionHistoryCommand(view, DecisionHistoryAction::Save));
+        REQUIRE_FALSE(view.diagnostic);
+        REQUIRE_FALSE(view.dirty);
+        const auto base = view.graph;
+
+        enum class MergeScenario {
+            Independent,
+            SameOption,
+            SamePlacement,
+        };
+        const auto scenario = GENERATE(MergeScenario::Independent, MergeScenario::SameOption, MergeScenario::SamePlacement);
+        edit({.operation = UtilityGraphEditOperation::SetOptionPolicy, .option = first, .priority = 0.625, .compensation = 0.25});
+        const DecisionNodePlacement localPlacement{first, 120, 90};
+        const DecisionNodePlacement diskPlacement{scenario == MergeScenario::SamePlacement ? first : second, 245, 110};
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
+             .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = DecisionGraphLayoutRequest{{view.identity.instance, view.revision},
+                                                                                                 DecisionLayoutOperation::Move,
+                                                                                                 {localPlacement}}}});
+        REQUIRE_FALSE(view.diagnostic);
+        REQUIRE(view.dirty);
+        REQUIRE(view.canUndo);
+        const auto localGraph = view.graph;
+        const auto localLayout = view.layout;
+
+        auto remote = *base;
+        auto &remoteOptions = std::get<UtilityDecisionSource>(remote.body).options;
+        const auto changed = std::ranges::find_if(remoteOptions, [&](const auto &entry) {
+            return entry.option.id == (scenario == MergeScenario::SameOption ? first : second);
+        });
+        REQUIRE(changed != remoteOptions.end());
+        changed->option.priority = 0.75;
+        changed->option.compensation = 0.5;
+        if (changed->option.id == second) {
+            REQUIRE(changed->option.considerations.size() == 2);
+            std::ranges::reverse(changed->option.considerations);
+            const auto stableZero = std::ranges::find_if(remoteOptions, [&](const auto &entry) {
+                return entry.option.id == first;
+            });
+            REQUIRE(stableZero != remoteOptions.end());
+            REQUIRE(stableZero->option.compensation == 0.0);
+            stableZero->option.compensation = -0.0;
+        }
+        const auto diskGraph = DecisionPlanCodec::EncodeSource(std::span{&remote, 1}, remote.asset);
+        const auto diskLayout = EncodeDecisionLayout({diskPlacement}, view.asset, remote.asset);
+        REQUIRE(diskGraph.HasValue());
+        REQUIRE(diskLayout.HasValue());
+        const auto write = [](const auto &target, const auto &bytes) {
+            std::ofstream out(target, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            REQUIRE(static_cast<bool>(out));
+        };
+        write(source, diskGraph.Value());
+        write(placementSource, diskLayout.Value());
+        const auto capture = [&](const auto &path, std::size_t limit) {
+            const auto current = Assets::CaptureAssetSource(project.root, path, limit);
+            REQUIRE(current.HasValue());
+            return current.Value().identity;
+        };
+        const auto diskSourceIdentity = capture(source, DecisionCodecLimits{}.maximumBytes);
+        const auto diskLayoutIdentity = capture(placementSource, MaximumDecisionLayoutBytes);
+
+        controller.ProcessCommand(MakeDecisionHistoryCommand(view, DecisionHistoryAction::Save));
+        REQUIRE(view.conflict);
+        REQUIRE(view.canUndo);
+        CHECK(view.graph == localGraph);
+        CHECK(view.layout == localLayout);
+        const auto resolve = [&](DecisionExternalAction action, std::optional<DecisionExternalReview> review = {}) {
+            controller.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
+                 .ai = WorkspaceAiAuthoringRequests{.decisionExternal =
+                                                        DecisionExternalRequest{{view.identity.instance, view.revision}, action, review}}});
+        };
+        resolve(DecisionExternalAction::Review);
+        REQUIRE(view.externalReview);
+        CHECK(view.externalReview->graphChanged);
+        CHECK(view.externalReview->layoutChanged);
+        CHECK(view.externalReview->source == diskSourceIdentity);
+        CHECK(view.externalReview->layout == diskLayoutIdentity);
+        const auto revision = view.revision;
+        const auto review = *view.externalReview;
+        resolve(DecisionExternalAction::Merge, review);
+        CHECK(capture(source, DecisionCodecLimits{}.maximumBytes) == diskSourceIdentity);
+        CHECK(capture(placementSource, MaximumDecisionLayoutBytes) == diskLayoutIdentity);
+        if (scenario != MergeScenario::Independent) {
+            REQUIRE(view.diagnostic);
+            CHECK(view.diagnostic->code.Value() == DecisionExternalErrors::Overlap.code.Value());
+            CHECK(view.conflict);
+            CHECK(view.canUndo);
+            CHECK(view.revision == revision);
+            CHECK(view.graph == localGraph);
+            CHECK(view.layout == localLayout);
+            return;
+        }
+        REQUIRE_FALSE(view.conflict);
+        REQUIRE_FALSE(view.diagnostic);
+        CHECK(view.revision > revision);
+        CHECK_FALSE(view.canUndo);
+        CHECK_FALSE(view.canRedo);
+        REQUIRE(view.dirty);
+        const auto checkCombined = [&](const DecisionGraphWorkspaceDocument &current) {
+            CHECK(option(current, first).option.action == firstTask);
+            CHECK(option(current, first).option.priority == 0.625);
+            CHECK(option(current, first).option.compensation == 0.25);
+            CHECK(option(current, second).option.action == secondTask);
+            CHECK(option(current, second).option.priority == 0.75);
+            CHECK(option(current, second).option.compensation == 0.5);
+            const auto &considerations = option(current, second).option.considerations;
+            REQUIRE(considerations.size() == 2);
+            CHECK(considerations[0].minimum == 2);
+            CHECK(considerations[0].weight == 0.5);
+            CHECK(considerations[1].minimum == 0);
+            CHECK(considerations[1].weight == 1);
+            REQUIRE(current.layout->size() == 2);
+            CHECK(std::ranges::find(*current.layout, localPlacement) != current.layout->end());
+            CHECK(std::ranges::find(*current.layout, diskPlacement) != current.layout->end());
+        };
+        checkCombined(view);
+        controller.ProcessCommand(MakeDecisionHistoryCommand(view, DecisionHistoryAction::Save));
+        REQUIRE_FALSE(view.diagnostic);
+        REQUIRE_FALSE(view.dirty);
+        CHECK(capture(source, DecisionCodecLimits{}.maximumBytes) != diskSourceIdentity);
+        CHECK(capture(placementSource, MaximumDecisionLayoutBytes) != diskLayoutIdentity);
+        controller.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = view.identity.instance});
+        REQUIRE(documents.empty());
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
+                                   .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
+        REQUIRE(documents.size() == 1);
+        checkCombined(documents.front());
+    }
+
     SECTION("all five AI families share workspace tabs with Viewport and Game") {
         constexpr auto queryPath = "assets/Cover.horo_eqs";
         const auto queryAsset = Assets::AssetId::FromBytes({8});
