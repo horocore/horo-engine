@@ -57,7 +57,8 @@ namespace Horo::Editor {
         /** @brief Supplies the isolated Play Scene service and its real simulator activation participant. */
         class SimulatorReplayScene final : public EditorPlaySceneHost {
         public:
-            explicit SimulatorReplayScene(Application::Internal::SimulatorPlayHost &simulator) : simulator_(simulator) {
+            SimulatorReplayScene(Application::Internal::SimulatorPlayHost &simulator, const Runtime::SceneRuntimeId identity)
+                : simulator_(simulator), scenes_(identity) {
                 REQUIRE(scenes_.AddActivationParticipant(simulator_.MakeSceneParticipant()).HasValue());
             }
 
@@ -125,11 +126,166 @@ namespace Horo::Editor {
             return scenario.Value().BindingFingerprint();
         }
 
+        /** @brief Drives the real simulator and Scene owner without retaining setup data in the test frame. */
+        struct SimulatorReplayDriver final {
+            Runtime::RuntimeHost &runtime;
+            SimulatorReplayClock &clock;
+            const Runtime::FrameSchedulerConfig &scheduler;
+            EditorWorkspaceController &workspace;
+            Application::Internal::SimulatorPlayHost &simulator;
+
+            void Frame() const;
+            void StartPlay() const;
+            void Replay(XRSimulatorModel &model, std::span<const std::byte> bytes) const;
+        };
+
+        /** @brief Steps the real scheduler by one fixed interval. */
+        void SimulatorReplayDriver::Frame() const {
+            clock.time += scheduler.fixedStep;
+            REQUIRE(runtime.RunFrame().HasValue());
+        }
+
+        /** @brief Keeps the complete workspace command temporary off the scheduler's call stack. */
+        void DispatchReplayPlayCommand(EditorWorkspaceController &workspace, const EditorWorkspaceViewCommand command) {
+            workspace.ProcessCommand(HoroEditorWorkspaceControllerFilesystemTests::SceneCommand(command));
+        }
+
+        /** @brief Starts the Scene through its ordinary owner and commits the first simulator sample. */
+        void SimulatorReplayDriver::StartPlay() const {
+            DispatchReplayPlayCommand(workspace, EditorWorkspaceViewCommand::StartPlay);
+            for (std::size_t tick = 0; tick < 4 && workspace.ViewModel().playState == EditorPlayState::Starting; ++tick) {
+                Frame();
+                workspace.UpdatePlayPresentation(0.0F);
+            }
+            INFO(workspace.ViewModel().playError);
+            REQUIRE(workspace.ViewModel().playState == EditorPlayState::Playing);
+            REQUIRE(simulator.SetPlayState(EditorPlayState::Playing).HasValue());
+            Frame();
+        }
+
+        /** @brief Extracts only the session lifecycle from the simulator's full view. */
+        XR::XRSessionSnapshot ReadReplaySession(const XRSimulatorModel &model) {
+            const auto view = model.Snapshot();
+            REQUIRE(view.available);
+            return view.state.session;
+        }
+
+        /** @brief Imports the same serialized artifact through the simulator controls. */
+        void SimulatorReplayDriver::Replay(XRSimulatorModel &model, const std::span<const std::byte> bytes) const {
+            REQUIRE(model.Import(ReadReplaySession(model).session, bytes).HasValue());
+            Frame();  // Commits the outgoing Input owners before Replay replaces the imported runtime.
+            const auto command = std::make_unique<XRSimulatorCommand>();
+            command->expectedSession = ReadReplaySession(model).session;
+            command->kind = XRSimulatorCommandKind::Replay;
+            REQUIRE(model.Apply(*command).HasValue());
+            Frame();
+        }
+
+        /** @brief Serializes a native simulator fixture outside the scheduler call stack. */
+        std::vector<std::byte> EncodeAimReplay(const XRSimulatorModel &model, const XR::XRTrackedDeviceRole controller) {
+            using enum XR::XRSessionEvent;
+            using enum XR::XRTrackedDeviceRole;
+            const auto initial = model.Snapshot();
+            REQUIRE(initial.available);
+            auto aim = initial.controls;
+            aim.actionCount = 0;
+            if (controller == LeftController)
+                aim.sources[3] = aim.sources[2];
+            aim.sources[controller == LeftController ? 2U : 3U] = {controller,
+                                                                   XR::XRTrackedPoseKind::Aim,
+                                                                   XR::XRTrackedDeviceState::Tracked,
+                                                                   {.position = {0, 0, 3}}};
+            aim.sourceCount = 4;
+            const std::array
+                steps{aim, aim,
+                      XR::XRSimulatorStep{.event = FocusLost, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
+                      XR::XRSimulatorStep{.event = BecameFocused, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
+                      aim};
+            const auto scenario = XR::XRSimulatorScenario::Create({.steps = steps, .bindings = ReplayBindingFingerprint()});
+            REQUIRE(scenario.HasValue());
+            auto bytes = XR::EncodeXRSimulatorScenario(scenario.Value());
+            REQUIRE(bytes.HasValue());
+            return std::move(bytes).Value();
+        }
+
+        /** @brief Sends measured Aim hits to the existing owner with the exact Scene and selection witnesses. */
+        std::optional<AgentSceneReferenceReview> ReviewReplayAim(const EditorWorkspaceController &workspace,
+                                                                 const Application::Internal::SimulatorAimSample &sample,
+                                                                 const AgentSceneSelectionSnapshot &scope,
+                                                                 const std::span<const std::uint64_t> objectIds) {
+            return workspace.ReviewAgentSceneReferences({.documentEpoch = scope.documentEpoch,
+                                                         .documentRevision = scope.documentRevision,
+                                                         .worldGeneration = sample.scene.value,
+                                                         .objects = objectIds,
+                                                         .source = AgentSceneReferenceSource::Pointing,
+                                                         .structuralRevision = sample.structuralRevision,
+                                                         .lifetime = scope.lifetime});
+        }
+
+        /** @brief Verifies exact Aim and Scene scope retirement across a real Stop and fresh Start. */
+        void VerifyAimReplayRestart(const SimulatorReplayDriver &driver, XRSimulatorModel &model, const std::span<const std::byte> bytes,
+                                    const XR::XRTrackedDeviceRole controller,
+                                    const std::span<const SceneSource::SceneObjectSnapshot> objects) {
+            auto &workspace = driver.workspace;
+            auto &simulator = driver.simulator;
+            const std::array expected{Runtime::SceneObjectId{2}, Runtime::SceneObjectId{3}};
+            const std::array identities{expected[0].value, expected[1].value};
+            std::array<Runtime::SceneObjectId, 2> hits{};
+            const auto beforeStop = simulator.ReadSimulatorAim(controller);
+            REQUIRE(beforeStop);
+            const auto stoppingHits = simulator.QuerySimulatorAim(*beforeStop, hits);
+            REQUIRE(stoppingHits.HasValue());
+            CHECK(stoppingHits.Value() == hits.size());
+            CHECK(hits == expected);
+            const auto stoppingSelection = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
+            REQUIRE(stoppingSelection);
+            const auto stoppingReview = ReviewReplayAim(workspace, *beforeStop, *stoppingSelection, identities);
+            REQUIRE(stoppingReview);
+            REQUIRE(workspace.AgentSceneReferencesCurrent(*stoppingReview));
+            DispatchReplayPlayCommand(workspace, EditorWorkspaceViewCommand::StopPlay);
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*stoppingReview));
+            CHECK(stoppingReview->lifetime.IsCancellationRequested());
+            CHECK_FALSE(simulator.ReadSimulatorAim(controller));
+            CHECK(simulator.QuerySimulatorAim(*beforeStop, hits).HasError());
+
+            REQUIRE(workspace.ViewModel().playState == EditorPlayState::Idle);
+            // The next editor frame commits the retired XR input source's neutral cutoff before a new Play action.
+            driver.Frame();
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*stoppingReview));
+            driver.StartPlay();
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*stoppingReview));
+            driver.Replay(model, bytes);
+            const auto restarted = simulator.ReadSimulatorAim(controller);
+            REQUIRE(restarted);
+            CHECK(restarted->scene != beforeStop->scene);
+            CHECK(restarted->cutoff.session != beforeStop->cutoff.session);
+            CHECK_FALSE(restarted->SharesSource(*beforeStop));
+            CHECK(simulator.QuerySimulatorAim(*beforeStop, hits).HasError());
+            CHECK(hits == expected);
+            const auto restartedHits = simulator.QuerySimulatorAim(*restarted, hits);
+            REQUIRE(restartedHits.HasValue());
+            CHECK(restartedHits.Value() == hits.size());
+            CHECK(hits == expected);
+            const auto restartedSelection = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
+            REQUIRE(restartedSelection);
+            CHECK(restartedSelection->documentEpoch == stoppingSelection->documentEpoch);
+            CHECK(restartedSelection->documentRevision == stoppingSelection->documentRevision);
+            CHECK_FALSE(ReviewReplayAim(workspace, *restarted, *stoppingSelection, identities));
+            CHECK_FALSE(ReviewReplayAim(workspace, *beforeStop, *restartedSelection, identities));
+            const auto restartedReview = ReviewReplayAim(workspace, *restarted, *restartedSelection, identities);
+            REQUIRE(restartedReview);
+            REQUIRE(restartedReview->Candidates().size() == identities.size());
+            CHECK(restartedReview->Candidates()[0].displayName == objects[1].name);
+            CHECK(restartedReview->Candidates()[1].displayName == objects[2].name);
+            CHECK(workspace.AgentSceneReferencesCurrent(*restartedReview));
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*stoppingReview));
+            DispatchReplayPlayCommand(workspace, EditorWorkspaceViewCommand::StopPlay);
+            CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*restartedReview));
+        }
+
         TEST_CASE("Serialized simulator Aim replays through the real workspace reference review",
                   "[agent][immersive][replay][scene-review]") {
             using Application::Internal::SimulatorPlayHost;
-            using HoroEditorWorkspaceControllerFilesystemTests::SceneCommand;
-            using enum XR::XRSessionEvent;
             using enum XR::XRTrackedDeviceRole;
             const auto controller = GENERATE(LeftController, RightController);
             const bool renameTarget = GENERATE(false, true);
@@ -165,7 +321,8 @@ namespace Horo::Editor {
             Runtime::FrameSchedulerConfig scheduler;
             auto runtime = Runtime::RuntimeHost::Create(clock, scheduler);
             REQUIRE(runtime.HasValue());
-            Input::InputRouter router;
+            const auto routerOwner = std::make_unique<Input::InputRouter>();
+            auto &router = *routerOwner;
             const auto inputContext =
                 router.PushContext(Input::InputContextId{"editor.workspace"}, Input::InputContextKind::EditorWorkspace);
             REQUIRE(router
@@ -176,12 +333,15 @@ namespace Horo::Editor {
             REQUIRE(simulator.HasValue());
             Runtime::RuntimeSceneService authoredPreview;
             EditorWorkspaceDependencies dependencies;
-            dependencies.gameplay.sceneFactory = [&](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
-                return Result<std::unique_ptr<EditorPlaySceneHost>>::Success(std::make_unique<SimulatorReplayScene>(*simulator.Value()));
+            dependencies.gameplay.sceneFactory = [&](const Runtime::SceneRuntimeId identity, const Runtime::RuntimeSceneDefinition &) {
+                return Result<std::unique_ptr<EditorPlaySceneHost>>::Success(
+                    std::make_unique<SimulatorReplayScene>(*simulator.Value(), identity));
             };
             const CancellationSource lifetime;
             REQUIRE(authoredPreview.Startup(lifetime.Token()).HasValue());
-            EditorWorkspaceController workspace{root, authoredPreview, {}, dependencies};
+            const auto workspaceOwner =
+                std::make_unique<EditorWorkspaceController>(root, authoredPreview, Assets::AssetRegistrySnapshot{}, dependencies);
+            auto &workspace = *workspaceOwner;
             REQUIRE_FALSE(workspace.InitializationError());
             workspace.SelectXrPlayHost(simulator.Value().get());
             const auto port = router.ActionCollection(inputContext);
@@ -190,49 +350,16 @@ namespace Horo::Editor {
             REQUIRE(workspace.BindPlayRuntimeDispatch(runtime.Value()->DispatchSource()).HasValue());
             REQUIRE(runtime.Value()->AddParticipant(std::make_unique<SimulatorReplayInput>(*simulator.Value(), workspace)).HasValue());
             REQUIRE(runtime.Value()->Startup().HasValue());
-            const auto frame = [&] {
-                clock.time += scheduler.fixedStep;
-                REQUIRE(runtime.Value()->RunFrame().HasValue());
-            };
-            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StartPlay));
-            UNSCOPED_INFO(workspace.ViewModel().playError);
-            for (std::size_t tick = 0; tick < 4 && workspace.ViewModel().playState == EditorPlayState::Starting; ++tick) {
-                frame();
-                workspace.UpdatePlayPresentation(0.0F);
-            }
-            INFO(workspace.ViewModel().playError);
-            REQUIRE(workspace.ViewModel().playState == EditorPlayState::Playing);
-            REQUIRE(simulator.Value()->SetPlayState(EditorPlayState::Playing).HasValue());
-            frame();
+            const SimulatorReplayDriver driver{*runtime.Value(), clock, scheduler, workspace, *simulator.Value()};
+            driver.StartPlay();
             XRSimulatorModel model{simulator.Value()};
-            const auto initial = model.Snapshot();
-            REQUIRE(initial.available);
-            auto aim = initial.controls;
-            aim.actionCount = 0;
-            if (controller == LeftController)
-                aim.sources[3] = aim.sources[2];
-            aim.sources[controller == LeftController ? 2U : 3U] = {controller,
-                                                                   XR::XRTrackedPoseKind::Aim,
-                                                                   XR::XRTrackedDeviceState::Tracked,
-                                                                   {.position = {0, 0, 3}}};
-            aim.sourceCount = 4;
-            const std::array
-                steps{aim, aim,
-                      XR::XRSimulatorStep{.event = FocusLost, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
-                      XR::XRSimulatorStep{.event = BecameFocused, .executeFrame = false, .shouldRender = false, .deltaNanoseconds = 0},
-                      aim};
-            const auto scenario = XR::XRSimulatorScenario::Create({.steps = steps, .bindings = ReplayBindingFingerprint()});
-            REQUIRE(scenario.HasValue());
-            const auto bytes = XR::EncodeXRSimulatorScenario(scenario.Value());
-            REQUIRE(bytes.HasValue());
-            REQUIRE(model.Import(initial.state.session.session, bytes.Value()).HasValue());
-            frame();  // Commits the outgoing Input owners before Replay replaces the imported runtime.
-            REQUIRE(model.Apply({model.Snapshot().state.session.session, XRSimulatorCommandKind::Replay, {}}).HasValue());
-            frame();
+            const auto originalSession = ReadReplaySession(model).session;
+            const auto bytes = EncodeAimReplay(model, controller);
+            driver.Replay(model, bytes);
             const auto source = simulator.Value()->ReadSimulatorAim(controller);
             REQUIRE(source);
             CHECK(source->role == controller);
-            CHECK(source->cutoff.session != initial.state.session.session);
+            CHECK(source->cutoff.session != originalSession);
             std::array<Runtime::SceneObjectId, 2> hits;
             const auto queried = simulator.Value()->QuerySimulatorAim(*source, hits);
             REQUIRE(queried.HasValue());
@@ -255,13 +382,7 @@ namespace Horo::Editor {
             const auto selection = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
             REQUIRE(selection);
             const std::array identities{hits[0].value, hits[1].value};
-            const auto review = workspace.ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
-                                                                      .documentRevision = selection->documentRevision,
-                                                                      .worldGeneration = source->scene.value,
-                                                                      .objects = identities,
-                                                                      .source = AgentSceneReferenceSource::Pointing,
-                                                                      .structuralRevision = source->structuralRevision,
-                                                                      .lifetime = selection->lifetime});
+            const auto review = ReviewReplayAim(workspace, *source, *selection, identities);
             REQUIRE(review);
             REQUIRE(review->Candidates().size() == identities.size());
             CHECK(review->RequiresClarification());
@@ -303,24 +424,25 @@ namespace Horo::Editor {
                 CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*review));
                 CHECK(selection->lifetime.IsCancellationRequested());
                 CHECK(review->Candidates()[0].displayName == objects[1].name);
-                workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+                DispatchReplayPlayCommand(workspace, EditorWorkspaceViewCommand::StopPlay);
                 runtime.Value()->Shutdown();
                 return;
             }
 
-            frame();
+            driver.Frame();
             const auto continuous = simulator.Value()->ReadSimulatorAim(controller);
             REQUIRE(continuous);
             CHECK(continuous->inputFrame > source->inputFrame);
             CHECK(continuous->SharesSource(*source));
 
             // The simulator observes focus changes while the Agent dock is not reading its Aim receipt.
-            frame();
-            CHECK(model.Snapshot().state.session.state == XR::XRSessionState::Visible);
-            CHECK_FALSE(model.Snapshot().state.session.admitsActions);
-            frame();
-            CHECK(model.Snapshot().state.session.state == XR::XRSessionState::Focused);
-            frame();
+            driver.Frame();
+            const auto unfocused = ReadReplaySession(model);
+            CHECK(unfocused.state == XR::XRSessionState::Visible);
+            CHECK_FALSE(unfocused.admitsActions);
+            driver.Frame();
+            CHECK(ReadReplaySession(model).state == XR::XRSessionState::Focused);
+            driver.Frame();
             const auto focused = simulator.Value()->ReadSimulatorAim(controller);
             REQUIRE(focused);
             CHECK(focused->cutoff.session == source->cutoff.session);
@@ -377,7 +499,8 @@ namespace Horo::Editor {
             REQUIRE(finalClarification);
             REQUIRE(finalClarification->outcome == AgentSceneReferenceReview::Outcome::SelectionLimitExceeded);
             REQUIRE(workspace.AgentSceneReferencesCurrent(*finalClarification));
-            workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
+
+            VerifyAimReplayRestart(driver, model, bytes, controller, objects);
             CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*review));
             CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*finalClarification));
             CHECK(finalClarification->lifetime.IsCancellationRequested());
