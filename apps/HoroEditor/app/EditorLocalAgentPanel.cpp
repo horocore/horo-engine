@@ -3277,12 +3277,13 @@ namespace Horo::Editor {
             [[nodiscard]] bool Start(std::optional<ModelRequest> request, std::optional<std::size_t> sceneCount = {},
                                      std::optional<EditorLocalAgentContext> source = {}) {
                 try {
+                    const bool inference = request.has_value();
                     auto offeredSources = source ? source->PatchSources() : std::vector<SourceDocumentSnapshot>{};
                     auto offeredModel = request && !offeredSources.empty() ? request->model : std::string{};
                     auto draft = request && !sceneCount ? std::make_shared<AgentHistoryLiveDraft>() : nullptr;
                     auto sceneQuery = sceneCount ? std::make_shared<SceneQueryProgress>() : nullptr;
                     // Model discovery can run while a viewport preview reserves the next inference identity.
-                    const auto requestId = request ? ++turn_ : 0;
+                    const auto requestId = inference ? ++turn_ : 0;
                     BackgroundTurn::Operation task{[endpoint = endpoint_, request = std::move(request), sceneCount,
                                                     source = std::move(source), turn = requestId, draft,
                                                     sceneQuery](std::stop_token stop) mutable {
@@ -3295,6 +3296,8 @@ namespace Horo::Editor {
                         sceneQuery_ = std::move(sceneQuery);
                         displayedDraftBytes_ = 0;
                         status_ = "working";
+                        if (!inference)
+                            return true;
                         response_.clear();
                         modelUsage_.reset();
                         patchSource_ = {std::move(offeredSources), std::move(offeredModel), turn_};

@@ -2910,7 +2910,7 @@ namespace {
     TEST_CASE("Chat shows reported token usage for the completed reply and clears it for a later failure", "[.][chat-http]") {
         const auto *endpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(endpoint);
-        LocalAgentFixture fixture{"en-US"};
+        LocalAgentFixture fixture{"en-US", {}, {}, {.limits = {.session = 2}}};
         fixture.Draw(420);
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "normal");
@@ -2921,10 +2921,28 @@ namespace {
         }));
         CHECK(fixture.DrawnText().find("Input tokens reported for the final inference 7") != std::string::npos);
 
-        fixture.Enter("##Model", "limited");
-        fixture.Activate("###ask");
-        REQUIRE(Await([&] { return fixture.DrawnText().find("The local provider limited requests.") != std::string::npos; }));
-        CHECK(fixture.DrawnText().find("tokens reported for the final inference") == std::string::npos);
+        SECTION("a model list refresh retains the completed reply and its usage") {
+            REQUIRE(fixture.DrawnText().find("hello world") != std::string::npos);
+            CHECK(fixture.DrawnText().find("Editor session AI operations 1/2") != std::string::npos);
+            fixture.Activate("###discover");
+            std::string updated;
+            REQUIRE(Await([&] {
+                updated = fixture.DrawnText();
+                return updated.find("Editor session AI operations 2/2") != std::string::npos &&
+                       updated.find("Waiting for the local model service") == std::string::npos;
+            }));
+            CHECK(updated.find("hello world") != std::string::npos);
+            CHECK(updated.find("Input tokens reported for the final inference 7") != std::string::npos);
+            CHECK(updated.find("Output tokens reported for the final inference 2") != std::string::npos);
+        }
+        SECTION("a subsequent failed inference clears the old usage") {
+            fixture.Enter("##Model", "limited");
+            fixture.Activate("###ask");
+            REQUIRE(Await([&] {
+                return fixture.DrawnText().find("The local provider limited requests.") != std::string::npos;
+            }));
+            CHECK(fixture.DrawnText().find("tokens reported for the final inference") == std::string::npos);
+        }
     }
 
     TEST_CASE("Model and speech dispatch share the provider operation budget", "[editor][agent]") {
@@ -3081,7 +3099,7 @@ namespace {
                 queued = std::make_shared<const SourceReviewOverlay>(std::move(overlay).Value());
                 return true;
             };
-        }};
+        }, {}, {.limits = {.session = 2}}};
         fixture.Draw(420);
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-inline-patch");
@@ -3134,6 +3152,29 @@ namespace {
             fixture.Activate("###source_patch_review");
             CHECK_FALSE(queued);
             CHECK(fixture.DrawnText().find("The source changed after this request.") != std::string::npos);
+        }
+        SECTION("a model list refresh retains Source decisions and their exact review lease") {
+            fixture.Activate("###source_patch_accept_file");
+            REQUIRE(fixture.DrawnText().find("Accepted") != std::string::npos);
+            CHECK(fixture.DrawnText().find("Editor session AI operations 1/2") != std::string::npos);
+            fixture.Activate("###discover");
+            std::string updated;
+            REQUIRE(Await([&] {
+                updated = fixture.DrawnText();
+                return updated.find("Editor session AI operations 2/2") != std::string::npos &&
+                       updated.find("Waiting for the local model service") == std::string::npos;
+            }));
+            CHECK(updated.find("Accepted") != std::string::npos);
+            fixture.Activate("###source_patch_review");
+            REQUIRE(queued);
+            CHECK(queued->Source().SharesStateWith(source));
+            fixture.Activate("###source_patch_undo");
+            CHECK(fixture.DrawnText().find("Awaiting review") != std::string::npos);
+            CHECK(owner.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+            CHECK(owner.History(source.Identity().instance).Value().undoEntries == 0);
+            std::ifstream disk{project.directory / "code.cpp", std::ios::binary};
+            REQUIRE(disk.good());
+            CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "int value = 1;\n");
         }
     }
 
