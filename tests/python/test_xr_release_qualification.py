@@ -17,7 +17,7 @@ sys.path.insert(0, str(SCRIPTS))
 try:
     import qualify_xr_android
     from qualify_xr_device import ALL_CHECKS, IDENTITY_FIELDS
-    from qualify_xr_release import REVIEWS
+    from qualify_xr_release import INTERACTION_SCENARIOS, REVIEWS
 finally:
     sys.path.pop(0)
 
@@ -105,6 +105,18 @@ def make_claim(root, mode, category="Reference"):
     return row
 
 
+def store_interaction_report(matrix, evidence, report=None):
+    review = matrix["reviews"]["interaction"]
+    if report is None:
+        report = {
+            "schemaVersion": 1, "sourceRevision": review["sourceRevision"], "evidenceLevel": review["evidenceLevel"],
+            "scenarios": {name: {"status": "Passed", "artifactSha256": store(evidence, f"fixture: {name}".encode())}
+                          for name in sorted(INTERACTION_SCENARIOS)},
+        }
+    review["artifactSha256"] = store(evidence, json.dumps(report).encode())
+    return report
+
+
 @pytest.fixture
 def release(tmp_path):
     evidence = tmp_path / "XR evidence"
@@ -117,6 +129,7 @@ def release(tmp_path):
         "tuples": [make_claim(evidence, "Standalone"), make_claim(evidence, "Tethered")],
     }
     capture_android_smoke(matrix["tuples"][0], evidence)
+    store_interaction_report(matrix, evidence)
     return matrix, evidence
 
 
@@ -139,6 +152,35 @@ def test_reference_pair_and_optional_planning_owner(release):
     assert result.returncode == 0, result.stderr
     assert "WirelessStreaming (xr-platform): Future planning" in result.stdout
     assert "XR 1.0 matrix evidence passed" in result.stdout
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ("missing-scenario", "Unexpected fields in interaction qualification scenarios"),
+    ("blocked-scenario", "Interaction scenario trackingLoss has no passing evidence"),
+    ("stale-revision", "Interaction report is from another source revision"),
+    ("mislabeled-level", "Interaction report evidence level differs from its review"),
+    ("missing-artifact", "Missing regular artifact"),
+    ("product-artifact", "Interaction scenario ray must reference its own qualification evidence"),
+])
+def test_interaction_review_requires_complete_revision_bound_scenario_evidence(release, change, reason):
+    matrix, evidence = release
+    report = store_interaction_report(matrix, evidence)
+    if change == "missing-scenario":
+        del report["scenarios"]["captureCancellation"]
+    elif change == "blocked-scenario":
+        report["scenarios"]["trackingLoss"]["status"] = "NotRun"
+    elif change == "stale-revision":
+        report["sourceRevision"] = "b" * 40
+    elif change == "mislabeled-level":
+        report["evidenceLevel"] = "PhysicalDeviceQualification"
+    elif change == "missing-artifact":
+        report["scenarios"]["ray"]["artifactSha256"] = "f" * 64
+    elif change == "product-artifact":
+        report["scenarios"]["ray"]["artifactSha256"] = matrix["tuples"][0]["declaration"]["tuple"]["buildSha256"]
+    store_interaction_report(matrix, evidence, report)
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert f"interaction (xr-interaction): {reason}" in result.stderr
 
 
 @pytest.mark.parametrize(("change", "reason"), [

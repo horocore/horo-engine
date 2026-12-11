@@ -129,6 +129,19 @@ Prepare a version 1 JSON matrix with these fields.
 | `reviews` | An object with `foundation`, `backend`, `input`, `renderer` and `interaction` keys. Each review has `owner`, `status`, `sourceRevision`, `evidenceLevel` and `artifactSha256`. The owner accepts results against that source revision, including relevant normal, unsupported, replacement and shutdown behavior. Keep deterministic, simulator, runtime and physical levels labeled in the review. |
 | `tuples` | An array of rows with a unique `id`, planning `category`, and named `owner`. Each row also has an explicit `releaseClaim` boolean, a `declaration`, a `requiredOptionalChecks` array and a `recordSha256`. |
 
+The interaction review references a JSON report with integer `schemaVersion`
+1 and the review's exact `sourceRevision` and `evidenceLevel`. Its `scenarios`
+object contains `ray`, `directTouch`, `worldSpaceUi`, `locomotion`,
+`reducedMotion`, `trackingLoss`, `captureCancellation`, `invalidTeleport`,
+`sessionRestart`, `unsupportedInteraction`, and `shutdown`. Each scenario
+has a `status` and an `artifactSha256` for the redacted test output stored
+in the evidence directory. A scenario passes when its expected behavior is
+observed, including rejection or cancellation where expected. If a scenario
+is blocked or unrun, keep the interaction review open and record the gap with
+its owner. Convert older interaction reviews using their original test
+outputs or rerun the missing scenarios. Physical qualification still requires
+the separate observations bound to each claimed device tuple.
+
 Each claimed row has a complete smoke `declaration` with `tuple` and
 `testPlan`. Use `requiredOptionalChecks` to require `haptics` and
 `optionalMR` when the product claims them. When reporting a positive `optionalMR` result,

@@ -22,6 +22,10 @@ from qualify_xr_device import (
 
 
 REVIEWS = {"foundation", "backend", "input", "renderer", "interaction"}
+INTERACTION_SCENARIOS = {
+    "ray", "directTouch", "worldSpaceUi", "locomotion", "reducedMotion", "trackingLoss",
+    "captureCancellation", "invalidTeleport", "sessionRestart", "unsupportedInteraction", "shutdown",
+}
 MAX_TUPLES = 64
 PRIMARY_STEREO_VIEW_COUNT = 2
 
@@ -132,7 +136,7 @@ def validate_row(value: object) -> dict:
     return row
 
 
-def verify_review(value: object, evidence: Evidence, revision: str, reserved_artifacts: frozenset[str],
+def verify_review(name: str, value: object, evidence: Evidence, revision: str, reserved_artifacts: frozenset[str],
                   physical_artifacts: set[str]) -> None:
     review = fields(value, {"owner", "status", "sourceRevision", "evidenceLevel", "artifactSha256"}, "subsystem review")
     require(is_token(review["owner"]), "Subsystem review needs an owner")
@@ -145,7 +149,32 @@ def verify_review(value: object, evidence: Evidence, revision: str, reserved_art
             "Subsystem review cannot use a product artifact or XR preflight evidence as its report")
     require(review["artifactSha256"] not in physical_artifacts,
             "Subsystem review cannot use physical qualification evidence as its report")
-    evidence.verify(review["artifactSha256"])
+    if name == "interaction":
+        verify_interaction_report(review, evidence, reserved_artifacts | physical_artifacts)
+    else:
+        evidence.verify(review["artifactSha256"])
+
+
+def verify_interaction_report(review: dict, evidence: Evidence, reserved_artifacts: frozenset[str]) -> None:
+    digest = review["artifactSha256"]
+    with evidence.path(digest).open("rb") as source:
+        data = source.read(MAX_RECORD_BYTES + 1)
+    require(hashlib.sha256(data).hexdigest() == digest, "Interaction report content changed")
+    report = fields(decode_record(data), {"schemaVersion", "sourceRevision", "evidenceLevel", "scenarios"},
+                    "interaction qualification report")
+    require(is_json_integer(report["schemaVersion"]) and report["schemaVersion"] == 1,
+            "Unsupported interaction report schema")
+    require(report["sourceRevision"] == review["sourceRevision"], "Interaction report is from another source revision")
+    require(report["evidenceLevel"] == review["evidenceLevel"], "Interaction report evidence level differs from its review")
+    scenarios = fields(report["scenarios"], INTERACTION_SCENARIOS, "interaction qualification scenarios")
+    for name, value in sorted(scenarios.items()):
+        scenario = fields(value, {"status", "artifactSha256"}, f"interaction scenario {name}")
+        require(scenario["status"] == "Passed", f"Interaction scenario {name} has no passing evidence")
+        artifact = scenario["artifactSha256"]
+        require(is_digest(artifact), f"Invalid artifact digest for interaction scenario {name}")
+        require(artifact != digest and artifact not in reserved_artifacts,
+                f"Interaction scenario {name} must reference its own qualification evidence")
+        evidence.verify(artifact)
 
 
 def verify_packaged_route(row: dict, evidence: Evidence, identity: dict) -> None:
@@ -265,7 +294,7 @@ def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str,
     failures = []
     for name, review in sorted(reviews.items()):
         try:
-            verify_review(review, evidence, revision, reserved_artifacts, physical_artifacts)
+            verify_review(name, review, evidence, revision, reserved_artifacts, physical_artifacts)
         except (OSError, ValueError) as error:
             owner = review.get("owner") if isinstance(review, dict) else None
             label = f"{name} ({owner})" if is_token(owner) else name
