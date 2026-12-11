@@ -258,10 +258,11 @@ namespace Horo::Tests::OpenXRApplication {
             };
 
             explicit ApplicationFixture(ProjectionTiming timing, const bool fixedFoveation = false,
-                                        const std::uint32_t maximumProjectionViews = 2)
+                                        const std::uint32_t maximumProjectionViews = 2, ConfigurationResolutionRequest request = {})
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
-                                     false, {}, nullptr, false, false, fixedFoveation, maximumProjectionViews, false, timing) {}
+                                     false, {}, nullptr, false, false, fixedFoveation, maximumProjectionViews, false, timing,
+                                     std::move(request)) {}
 
             explicit ApplicationFixture(ProjectionFixture mode,
                                         const std::optional<XR::XRLoaderApiVersion> maximumLoaderVersion = std::nullopt)
@@ -6775,6 +6776,59 @@ namespace Horo::Tests::OpenXRApplication {
         CheckProjectionTiming(fixture, timing == Timing::Supported, OpenXR::NativeHandle<XrSwapchain>(1));
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Signed Play retains required fixed foveation across optional extension refusal",
+              "[xr][application][play][frame][timing][foveation][required-foveation]") {
+        enum class Route {
+            Supported,
+            OptionalExtensionRefused,
+            Missing
+        };
+        const auto route = GENERATE(Route::Supported, Route::OptionalExtensionRefused, Route::Missing);
+        CAPTURE(route);
+        ConfigurationResolutionRequest request;
+        request.invocation.emplace(SettingKey{"xr.features.fixed_foveation"},
+                                   ConfigurationInputValue{static_cast<std::int64_t>(XR::XRProjectFeaturePolicy::Required), std::nullopt});
+        ApplicationFixture fixture{ApplicationFixture::ProjectionTiming::Supported, route != Route::Missing, 2, std::move(request)};
+        auto &script = fixture.script;
+        if (route == Route::Missing) {
+            const auto discovery = fixture.session->PrepareDiscovery();
+            REQUIRE(discovery.HasError());
+            CHECK(discovery.ErrorValue().domain.Value() == XR::XRErrors::OperationUnsupported.domain.Value());
+            CHECK(discovery.ErrorValue().code.Value() == XR::XRErrors::OperationUnsupported.code.Value());
+            CHECK(std::ranges::count(script.native.calls, "instance") == 0);
+            CHECK(script.native.liveInstances == 0);
+            CHECK(script.native.liveSessions == 0);
+            return;
+        }
+        if (route == Route::OptionalExtensionRefused) {
+            script.native.gazeExtension = true;
+            script.native.refusedInstanceExtension = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+            ++script.native.extensionCount;
+        }
+        XR::OpenXRInternal::NativeFrameMetricHandles handles;
+#if HORO_ENABLE_TELEMETRY
+        OpenXR::FrameMetricRecorder metrics;
+        metrics.Start(256);
+        handles = metrics.handles;
+#endif
+        fixture.CreatePlay({}, handles);
+        CHECK(std::ranges::count(script.native.calls, "instance") == (route == Route::OptionalExtensionRefused ? 2 : 1));
+        CHECK(std::ranges::count(script.native.enabledExtensions, std::string{XR_HTC_FOVEATION_EXTENSION_NAME}) == 1);
+        CHECK(std::ranges::count(script.native.enabledExtensions, std::string{XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME}) == 0);
+        auto scene = ActivatePlay(fixture, std::nullopt);
+        REQUIRE(script.swapchain.foveationModes == std::vector{XR_FOVEATION_MODE_FIXED_HTC});
+        CHECK(script.swapchain.creates == 1);
+        CheckProjectionTiming(fixture, false, OpenXR::NativeHandle<XrSwapchain>(1));
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(script.swapchain.destroys == 1);
+#if HORO_ENABLE_TELEMETRY
+        metrics.Finish();
+        CHECK(metrics.sink->Total(XR::XRFeatureDecisionState::Required) == 1);
+        CHECK(metrics.sink->Total(XR::XRFeatureDecisionState::BaselineProjection) == 0);
+#endif
     }
 
     TEST_CASE("Signed Play uses adaptive resolution only when optional fixed foveation falls back",

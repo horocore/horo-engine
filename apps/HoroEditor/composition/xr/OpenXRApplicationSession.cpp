@@ -102,9 +102,10 @@ namespace Horo::Application::Internal {
             constexpr std::array<std::string_view, 1> anchorDependencies{XR_MSFT_SPATIAL_ANCHOR_EXTENSION_NAME};
             const bool planePreview = settings.AllowsPlaneCapturePreview();
             const bool persistence = settings.AllowsSpatialAnchorPersistence();
-            const bool fixedFoveation = std::ranges::any_of(settings.Features(), [](const XRFeatureRequest &feature) {
-                return feature.capability == XRCapability::FixedFoveation && feature.kind == XRFeatureRequirementKind::Optional;
-            });
+            const auto features = settings.Features();
+            const auto fixedFoveation = std::ranges::find(features, XRCapability::FixedFoveation, &XRFeatureRequest::capability);
+            const bool wantsFixedFoveation = fixedFoveation != features.end() && fixedFoveation->kind != XRFeatureRequirementKind::Disabled;
+            const bool requiresFixedFoveation = wantsFixedFoveation && fixedFoveation->kind == XRFeatureRequirementKind::Required;
 
             const bool quadViews = settings.Profile() == XRFeatureProfile::FoveatedInsetProjection;
 
@@ -118,7 +119,7 @@ namespace Horo::Application::Internal {
                 Selection{{XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME}, true},
                 Selection{{XR_EXT_HAND_TRACKING_EXTENSION_NAME}, handsRequested},
                 Selection{{XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME}, true},
-                Selection{{XR_HTC_FOVEATION_EXTENSION_NAME}, fixedFoveation},
+                Selection{{.name = XR_HTC_FOVEATION_EXTENSION_NAME, .required = requiresFixedFoveation}, wantsFixedFoveation},
                 Selection{{.name = XR_VARJO_QUAD_VIEWS_EXTENSION_NAME, .required = true, .promotedToCore = XRLoaderApiVersion{1, 1, 0}},
                           quadViews},
                 Selection{{XR_ANDROID_LIGHT_ESTIMATION_EXTENSION_NAME}, lightEstimation},
