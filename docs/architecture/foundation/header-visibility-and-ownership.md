@@ -1644,6 +1644,13 @@ Hosts opt in per connection after validating the project profile and reserving
 work. No existing transport budget changes. The mode header consumer and
 runtime tests cover scheduling and malformed inputs.
 
+## NET-006.4 Visibility policy boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/InterestPolicy.h`.
+A successful candidate set now identifies its source cut. Consumers opt in to
+filtering with matching immutable role and group evidence. The mode header
+consumer and runtime tests cover this additive API.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

@@ -113,6 +113,6 @@ namespace Horo::Network {
                 return {InterestStatus::Revoked, {}, costs};
         if (writer.status_ != InterestStatus::Complete)
             return {writer.status_, {}, costs};
-        return {InterestStatus::Complete, objects, costs};
+        return {InterestStatus::Complete, objects, costs, cut};
     }
 }  // namespace Horo::Network

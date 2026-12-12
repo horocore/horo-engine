@@ -91,6 +91,7 @@ namespace Horo::Network {
         InterestStatus status{};
         std::span<const NetworkObjectId> objects;
         std::span<const InterestCost> costs;
+        InterestQuery cut{}; /**< Exact successful collection identity, invalid on failure. */
     };
 
     /** @brief Stack-scoped registration and collection for a pinned cut, used by the authority scheduler. */
