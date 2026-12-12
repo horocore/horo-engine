@@ -1,5 +1,7 @@
 #include "Horo/Audio/AlgorithmicReverbNode.h"
 
+#include "DisjointAudioDSPStorage.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,27 +12,6 @@ namespace Horo::Audio {
     namespace {
         constexpr std::uint32_t MaximumDecaySeconds = 8;
         constexpr std::array<std::uint32_t, 4> DelayTenthsOfMillisecond{113, 179, 233, 311};
-
-        /** @brief Require disjoint host state, read-only input and writable output capacities. */
-        bool Aliased(const AudioDSPProcessContext &context, const std::size_t stateBytes) noexcept {
-            const auto &input = context.inputs.front().block;
-            const auto &output = context.outputs.front().block;
-            const auto overlaps = [](const AudioPlanarBlockView &block, const void *base, const std::size_t size) {
-                const auto begin = reinterpret_cast<std::uintptr_t>(base);
-                for (const auto *plane : block.planes) {
-                    const auto address = reinterpret_cast<std::uintptr_t>(plane);
-                    if (address < begin + size && begin < address + block.capacityFrames * sizeof(AudioSample))
-                        return true;
-                }
-                return false;
-            };
-            if (overlaps(input, context.stateStorage.data(), stateBytes) || overlaps(output, context.stateStorage.data(), stateBytes))
-                return true;
-            for (const auto *plane : input.planes)
-                if (overlaps(output, plane, input.capacityFrames * sizeof(AudioSample)))
-                    return true;
-            return false;
-        }
 
         /** @brief Interpolate an explicit segment in double precision before the current frame. */
         double Parameter(const AudioDSPParameterValue &value, const std::uint32_t frame) noexcept {
@@ -176,7 +157,7 @@ namespace Horo::Audio {
     AudioDSPProcessResult AlgorithmicReverbNode::Process(const AudioDSPProcessContext &context) noexcept {
         using enum AudioDSPProcessStatus;
         if (!m_Storage || context.stateStorage.data() != static_cast<void *>(m_Storage) || context.frames > m_MaximumFrames ||
-            !ValidateAudioDSPProcess(m_Descriptor, context) || Aliased(context, m_Descriptor.memory.stateBytes))
+            !ValidateAudioDSPProcess(m_Descriptor, context) || DspDetail::Aliased(context, m_Descriptor.memory.stateBytes))
             return {.fault = AudioDSPFault::InvalidInput};
 
         const auto &input = context.inputs.front().block;

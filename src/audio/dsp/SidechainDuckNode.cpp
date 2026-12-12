@@ -1,5 +1,6 @@
 #include "Horo/Audio/SidechainDuckNode.h"
 
+#include "DisjointAudioDSPStorage.h"
 #include "Horo/Audio/AudioErrors.h"
 
 #include <algorithm>
@@ -20,32 +21,6 @@ namespace Horo::Audio {
             return settings.thresholdDb >= -120.0F && settings.thresholdDb <= 0.0F && settings.duckAmountDb >= 0.0F &&
                    settings.duckAmountDb <= 120.0F && settings.attackMs >= 0.0F && settings.attackMs <= 60'000.0F &&
                    settings.releaseMs >= 0.0F && settings.releaseMs <= 60'000.0F;
-        }
-
-        /** @brief Check the entire admitted plane capacity against a writable storage region. */
-        bool Overlaps(const AudioPlanarBlockView &block, const void *address, const std::size_t bytes) noexcept {
-            const auto start = reinterpret_cast<std::uintptr_t>(address);
-            for (const auto *plane : block.planes) {
-                const auto base = reinterpret_cast<std::uintptr_t>(plane);
-                if (base < start + bytes && start < base + block.capacityFrames * sizeof(AudioSample))
-                    return true;
-            }
-            return false;
-        }
-
-        /** @brief Keep both input ports immutable and state isolated from every plane. */
-        bool Aliased(const AudioDSPProcessContext &context) noexcept {
-            const auto &output = context.outputs.front().block;
-            if (Overlaps(output, context.stateStorage.data(), sizeof(double)))
-                return true;
-            for (const auto &input : context.inputs) {
-                if (Overlaps(input.block, context.stateStorage.data(), sizeof(double)))
-                    return true;
-                for (const auto *plane : input.block.planes)
-                    if (Overlaps(output, plane, input.block.capacityFrames * sizeof(AudioSample)))
-                        return true;
-            }
-            return false;
         }
 
         /** @brief Check both inputs and detect a linked absolute peak for the current frame. */
@@ -111,7 +86,7 @@ namespace Horo::Audio {
     AudioDSPProcessResult SidechainDuckNode::Process(const AudioDSPProcessContext &context) noexcept {
         using enum AudioDSPProcessStatus;
         if (!m_Gain || context.stateStorage.data() != static_cast<void *>(m_Gain) || context.frames > m_MaximumFrames ||
-            !ValidateAudioDSPProcess(m_Descriptor, context) || Aliased(context))
+            !ValidateAudioDSPProcess(m_Descriptor, context) || DspDetail::Aliased(context, m_Descriptor.memory.stateBytes))
             return {.fault = AudioDSPFault::InvalidInput};
 
         const auto &main = context.inputs[0].block;
