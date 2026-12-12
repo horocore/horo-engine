@@ -2686,6 +2686,18 @@ HoroEditor provides audio authoring tools:
   unsupported spatial settings
 - Project Settings > Audio > Focus Behavior and per-platform profile UI
 
+For AUD-009.2 the full headless `HoroEngine::EditorAudioAuthoring` target
+provides `AudioClipDocument` for resident clip annotations. An edit describes
+one ordered marker or loop row before and after the change. The document
+validates each candidate against the runtime asset schema and retains up to
+64 changes within a 1 MiB semantic history budget. It keeps analysis and media
+facts unchanged. A marker seek or half-open loop becomes a normal voice control
+request for the captured revision. The host submits it through the preview
+transport, which owns live voice and phase validation. Frame positions outside
+the 32-bit control range remain inspectable but cannot be submitted.
+`ClipWaveform` borrows the finest imported envelope covering the visible range
+within the supplied point budget, without decoding the source again.
+
 Editor preview uses the same audio frontend contracts as runtime playback. It
 does not bypass real-time thread rules.
 
