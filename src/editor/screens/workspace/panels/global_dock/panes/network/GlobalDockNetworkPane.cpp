@@ -54,14 +54,6 @@ namespace Horo::Editor {
             return GlobalDockNetworkPane::kTextScope.Text(context.localization, index < keys.size() ? keys[index] : keys[0]);
         }
 
-        /** @brief Searchable object, receipt interval and measured absolute error. */
-        std::string DescribeRecord(const Network::NetworkPredictionDivergence &record, const EditorGuiContext &context) {
-            return std::format("{} · {} {}–{} · {} {}", Occurrence(record.object),
-                               GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.ack"), record.firstSequence,
-                               record.lastSequence, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.correction"),
-                               record.comparison.correctionMicrounits);
-        }
-
         /** @brief Searchable recipient and object without conflating peer and transport identity. */
         std::string DescribeRecord(const Network::NetworkScheduleRecord &record, const EditorGuiContext &context) {
             return std::format("{} {} · {} · {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
@@ -96,6 +88,18 @@ namespace Horo::Editor {
             static_assert(N == static_cast<std::size_t>(Enum::Count));
             const auto index = static_cast<std::size_t>(value);
             return GlobalDockNetworkPane::kTextScope.Text(context.localization, index < N ? keys[index] : "unavailable");
+        }
+
+        constexpr std::array PredictionCategories{"unavailable",        "category.gameplay",  "category.scene", "category.physics",
+                                                  "category.character", "category.animation", "category.clock", "category.random_stream"};
+
+        /** @brief Searchable object, receipt interval and measured absolute error. */
+        std::string DescribeRecord(const Network::NetworkPredictionDivergence &record, const EditorGuiContext &context) {
+            return std::format("{} · {} · {} {}–{} · {} {}", Occurrence(record.object),
+                               EnumLabel(record.comparison.category, PredictionCategories, context),
+                               GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.ack"), record.firstSequence,
+                               record.lastSequence, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.correction"),
+                               record.comparison.correctionMicrounits);
         }
 
         constexpr std::array RpcOutcomes{"call.rejected",   "call.queued",    "call.duplicate", "call.rate",
@@ -135,10 +139,10 @@ namespace Horo::Editor {
 
         /** @brief Formats timing evidence while retaining unavailable and stale provenance. */
         std::string DescribeRecord(const Network::NetworkPredictionRecord &record, const EditorGuiContext &context) {
-            return record.hasMapping && !record.stale
-                       ? std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.local_tick"),
-                                     record.localTick)
-                       : GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
+            if (!record.hasMapping || record.stale)
+                return GlobalDockNetworkPane::kTextScope.Text(context.localization, record.hasMapping ? "timing.stale" : "unavailable");
+            return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.local_tick"),
+                               record.localTick);
         }
 
         /** @brief Localizes the selected authority decision independently of scoring and budget. */
@@ -627,8 +631,8 @@ namespace Horo::Editor {
             for (auto &cell : rows_[row].cells)
                 cell.color = selection_ && selection_->ordinal == ordinals_[row] ? Theme::Accent() : Theme::Text();
         if ((view_ == View::Objects && !s.objects.mappingRevision) || (view_ == View::RpcLog && !s.rpcEvents.size) ||
-            (view_ == View::Interest && !s.interest.size) || (view_ == View::Divergence && !s.divergence.size) ||
-            (view_ == View::Budget && !s.scheduling.size)) {
+            (view_ == View::Prediction && !s.prediction.size) || (view_ == View::Interest && !s.interest.size) ||
+            (view_ == View::Divergence && !s.divergence.size) || (view_ == View::Budget && !s.scheduling.size)) {
             DrawGlobalDockWrappedText(width, kTextScope.Text(context.localization, "unavailable"), GlobalDockTone::Neutral,
                                       context.theme.fonts);
             return false;
@@ -724,9 +728,11 @@ namespace Horo::Editor {
                 field("field.cancelled", r.cancelled);
             } else if constexpr (std::is_same_v<T, Network::NetworkPredictionRecord>) {
                 field("field.local_tick", r.localTick);
-                field("field.server_tick", r.serverTick);
-                field("field.sample_age", r.sampleAgeTicks);
-                DrawEvidenceRow(width, context, text("field.mapping"), text(r.hasMapping && !r.stale ? "timing.measured" : "unavailable"));
+                if (r.hasMapping && !r.stale)
+                    field("field.server_tick", r.serverTick);
+                if (r.hasMapping)
+                    field("field.sample_age", r.sampleAgeTicks);
+                field("field.mapping", text(!r.hasMapping ? "unavailable" : r.stale ? "timing.stale" : "timing.measured"));
             } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
                 field("field.considered", r.considered);
                 field("field.relevant", r.relevant);
@@ -744,6 +750,7 @@ namespace Horo::Editor {
                 field("field.session", r.session.Value());
                 field("field.object", Occurrence(r.object));
                 if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence>) {
+                    field("field.category", EnumLabel(r.comparison.category, PredictionCategories, context));
                     field("field.server_tick", r.comparison.tick);
                     field("field.ownership", r.ownership.Value());
                     field("field.schema", std::format("{}:{}.{}:{}", r.schema.Value(), r.schemaVersion.major, r.schemaVersion.minor,

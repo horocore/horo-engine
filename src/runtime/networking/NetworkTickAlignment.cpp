@@ -123,7 +123,8 @@ namespace Horo::Network {
         if (debugger_)
             (void)debugger_->Observe(diagnosticSource_,
                                      NetworkPredictionRecord{snapshot.localTick, snapshot.serverTick, snapshot.sampleAgeTicks,
-                                                             snapshot.hasMapping, snapshot.quality == NetworkTimingQuality::Stale});
+                                                             snapshot.hasMapping && snapshot.retainedSamples != 0,
+                                                             snapshot.quality == NetworkTimingQuality::Stale});
         return Result<NetworkTickAlignmentSnapshot>::Success(snapshot);
     }
 

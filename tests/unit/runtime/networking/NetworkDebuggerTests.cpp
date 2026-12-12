@@ -276,3 +276,42 @@ TEST_CASE("Capture commands cannot freshen obsolete metrics", "[network][debugge
     REQUIRE(service.Publish(source, &next));
     CHECK(service.Query().metricsFresh);
 }
+
+TEST_CASE("A resumed network clock cannot report measured prediction timing until a fresh sample", "[network][debugger][producer]") {
+    NetworkDebugger debugger;
+    REQUIRE(debugger.Begin(Source, true));
+    const auto connection = MakeConnectionHandle();
+    const auto session = NetworkOperationGeneration::Create(7).Value();
+    auto mapper = NetworkTickAlignment::Create(connection, session, {8, 2, 3}, &debugger).Value();
+    REQUIRE(mapper.Observe({connection, session, 1, 1, 0, 100, 2}).HasValue());
+    REQUIRE(mapper.Advance(1).HasValue());
+    SECTION("Game pause") {
+        REQUIRE(mapper.Pause().HasValue());
+        REQUIRE(mapper.Resume().HasValue());
+    }
+    SECTION("Platform suspension") {
+        REQUIRE(mapper.Suspend().HasValue());
+        REQUIRE(mapper.ResumeFromSuspend().HasValue());
+    }
+    const auto resumed = mapper.Advance(2).Value();
+    CHECK(resumed.hasMapping);
+    CHECK(resumed.retainedSamples == 0);
+    REQUIRE(debugger.Publish(Source, 1));
+    const auto pending = debugger.Snapshot().prediction.records[1];
+    CHECK(pending.localTick == 2);
+    CHECK_FALSE(pending.hasMapping);
+    REQUIRE(mapper.Observe({connection, session, resumed.clockEpoch, 2, 2, 104, 2}).HasValue());
+    REQUIRE(mapper.Advance(3).HasValue());
+    REQUIRE(debugger.Publish(Source, 2));
+    const auto fresh = debugger.Snapshot().prediction.records[2];
+    CHECK(fresh.hasMapping);
+    CHECK_FALSE(fresh.stale);
+    CHECK(fresh.sampleAgeTicks == 1);
+    REQUIRE(mapper.Advance(4).HasValue());
+    REQUIRE(mapper.Advance(5).HasValue());
+    REQUIRE(debugger.Publish(Source, 3));
+    const auto stale = debugger.Snapshot().prediction.records[4];
+    CHECK(stale.hasMapping);
+    CHECK(stale.stale);
+    CHECK(stale.sampleAgeTicks == 3);
+}

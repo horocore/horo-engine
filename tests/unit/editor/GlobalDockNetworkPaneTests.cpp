@@ -201,6 +201,50 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Detached);
 }
 
+TEST_CASE("Prediction timing separates unavailable and stale estimates from measured ticks", "[unit][editor][gui][network]") {
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(7, 8, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    REQUIRE(service.Publish(source));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "prediction");
+    CHECK(harness.visibleText.find("No measured evidence") != std::string::npos);
+    CHECK(harness.visibleText.find("Records: 0") == std::string::npos);
+    bool mapped = false;
+    bool stale = false;
+    SECTION("An absent mapping does not publish an invented sample age") {}
+    SECTION("A stale projection keeps the measured age but hides the obsolete server estimate") {
+        mapped = true;
+        stale = true;
+    }
+    SECTION("A measured mapping preserves a genuine zero sample age") {
+        mapped = true;
+    }
+    REQUIRE(producer.Observe(source, Network::NetworkPredictionRecord{42, 987654, stale ? 19U : 0U, mapped, stale}));
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Local tick: 42") != std::string::npos);
+    CHECK((harness.visibleText.find("987654") != std::string::npos) == (mapped && !stale));
+    CHECK((harness.visibleText.find("Sample age (ticks): 0") != std::string::npos) == (mapped && !stale));
+    if (stale) {
+        CHECK(harness.visibleText.find("Stale mapping") != std::string::npos);
+        CHECK(harness.visibleText.find("Sample age (ticks): 19") != std::string::npos);
+    }
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    CHECK(harness.visibleText.find("[missing:") == std::string::npos);
+}
+
 TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][editor][gui][network]") {
     using namespace Horo::Network;
     Harness harness;
@@ -243,6 +287,10 @@ TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][
     harness.Click(pane, "divergence");
     CHECK(harness.visibleText.find("73569") != std::string::npos);
     CHECK(harness.visibleText.find("10–12") != std::string::npos);
+    CHECK(harness.visibleText.find("Oynanış") != std::string::npos);
+    harness.SelectLastRow(pane);
+    CHECK(harness.visibleText.find("Durum kategorisi: Oynanış") != std::string::npos);
+    CHECK(harness.visibleText.find("sha256:") == std::string::npos);
     const auto &published = pane.Projection().snapshot;
     REQUIRE(published.firstDivergence);
     auto later = *published.firstDivergence;

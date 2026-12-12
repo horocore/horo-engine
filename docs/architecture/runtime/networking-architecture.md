@@ -1453,8 +1453,14 @@ the existing decision after admission. Only the first limiting resource is
 reported, and eligibility age saturates at the starvation deadline. No observer
 can consume tokens or request a new simulation sample. Rebuild consumers of the
 snapshot and scheduler together. Existing callers omit the optional probe.
-The Network pane reads only published records. Budget and divergence remain
-unavailable without evidence. The latter shows the accepted input range, schema,
+The Network pane reads only published records. Timing, budget and divergence
+remain unavailable without evidence. Clock continuity across pause or suspend
+does not count as a measured mapping. The first new sample in that clock epoch
+restores timing evidence. Until then the details show the committed local tick.
+A stale mapping still reports its sample age and hides the obsolete server
+estimate. A measured age of zero remains a valid observation.
+
+Divergence shows the localized state category, accepted input range, schema,
 field, ownership revision and absolute correction in millionths without retaining
 input values or exposing state hashes. A search can match the epoch, slot and
 generation together. A peer identifier is independent of the transport handle.
