@@ -236,7 +236,8 @@ namespace Horo::Input::Detail {
             const bool admitted = eligible || (policy.stickyModifiers && cell.chordHeld && physical.down && chordEligible);
             if (admitted && physical.pressed && policy.stickyModifiers) {
                 cell.chordHeld = physical.down;
-                consumeSticky_ = true;
+                // An unmodified binding may belong to a player without access to the keyboard latch.
+                consumeSticky_ = consumeSticky_ || source.requiredModifiers != ModifierState{};
             }
             if (!physical.down)
                 cell.chordHeld = false;

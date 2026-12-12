@@ -549,6 +549,47 @@ namespace Horo::Input {
         CHECK_FALSE(read().repeated);
     }
 
+    TEST_CASE("An unmodified gamepad press cannot consume another player's sequential modifier",
+              "[input][accessibility][router][sticky][device]") {
+        const auto aggregate = GENERATE(false, true);
+        CAPTURE(aggregate);
+        MappingFixture fixture{{.stickyModifiers = true}};
+        auto &router = fixture.input.Router();
+        VirtualGamepad pad{fixture.input.Collector()};
+        InputBinding keyboard{.kind = BindingControlKind::Key, .key = Key::K, .requiredModifiers = {.control = true}};
+        InputBinding gamepad{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        keyboard.accessibility.stickyModifiers = true;
+        gamepad.accessibility.stickyModifiers = true;
+        REQUIRE(router.SetProfile({.overrides = {{fixture.action, {keyboard, gamepad}}}}).HasValue());
+        fixture.Begin(std::nullopt);
+        const auto device = pad.Connect();
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(router.AssignGamepad(1, device));
+        const auto keyboardRead = [&] {
+            return router.ReadAction(fixture.context, fixture.action, aggregate ? std::nullopt : std::optional<PlayerId>{0});
+        };
+        const auto padRead = [&] { return router.ReadAction(fixture.context, fixture.action, 1); };
+        fixture.Begin(std::nullopt);  // Re-arm the modifier latch after assignment.
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE_FALSE(keyboardRead().down);
+        REQUIRE_FALSE(padRead().down);
+        fixture.Begin(std::nullopt);
+        fixture.input.Collector().SetModifiers({.control = true});
+        static_cast<void>(fixture.input.CommitFrame());
+        fixture.Begin(std::nullopt);
+        fixture.input.Collector().SetModifiers({});
+        REQUIRE(pad.Press(GamepadButton::South));
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(padRead().pressed);
+        CHECK_FALSE(padRead().pressed);
+        fixture.Begin(std::nullopt);
+        REQUIRE(pad.Release(GamepadButton::South));
+        fixture.input.Collector().SetKey(Key::K, true);
+        static_cast<void>(fixture.input.CommitFrame());
+        CHECK(keyboardRead().pressed);
+        CHECK_FALSE(keyboardRead().pressed);
+    }
+
     TEST_CASE("A reassigned keyboard keeps aggregate sticky chords but cannot transfer a player latch",
               "[input][accessibility][router][transfer]") {
         MappingFixture fixture{{.stickyModifiers = true}};
