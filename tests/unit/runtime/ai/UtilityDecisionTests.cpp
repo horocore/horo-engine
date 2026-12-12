@@ -1,6 +1,7 @@
 #include "DecisionGraphCompilerTestSupport.h"
 
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 
 namespace Horo::AI {
@@ -129,6 +130,56 @@ namespace Horo::AI {
             REQUIRE(instance->Cancel(AiTaskCancellationReason::Requested).HasValue());
             CHECK(fixture.probe.aborts == 2);
             CHECK(fixture.probe.cleanups == 2);
+        }
+
+        TEST_CASE("A failed Utility provider preserves parallel policy and leaves a replacement graph usable",
+                  "[ai][decision-compiler][utility][qualification]") {
+            UtilityFixture fixture;
+            const bool stopOnFailure = GENERATE(false, true);
+            const auto policy =
+                stopOnFailure ? BehaviorTreeParallelPolicy::StopOthersOnFailure : BehaviorTreeParallelPolicy::RequireAllSuccess;
+            const std::array sources{ParallelCalls(1, 2, DecisionPlanKind::Utility, policy), UtilitySource(2)};
+            const auto plan = fixture.Compile(sources, 1);
+            auto instance = fixture.Instance(plan);
+            AiTaskContinuation sibling;
+            bool siblingWasCurrent{};
+            fixture.probe.onStart = [&] {
+                if (fixture.probe.starts == 1) {
+                    sibling = fixture.probe.continuation;
+                } else {
+                    siblingWasCurrent = sibling.IsCurrent();
+                    fixture.probe.startOutcome = Result<AiTaskState>::Failure(MakeError(AIErrors::CapabilityUnavailable));
+                }
+            };
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            AiWorkBudget agent{8}, global{8};
+            DecisionStepTrace trace;
+            const auto first = instance->StepWithTrace({1, fixture.binding, snapshot.Value(), {}, &agent, &global}, trace);
+            REQUIRE(first.HasValue());
+            const auto expected = stopOnFailure ? AiTaskState::Failed : AiTaskState::Running;
+            CHECK(first.Value() == expected);
+            CHECK(siblingWasCurrent);
+            REQUIRE(fixture.probe.tasks.size() == 2);
+            CHECK(fixture.probe.tasks[0] != fixture.probe.tasks[1]);
+            CHECK(trace.Header().outcome == expected);
+            CHECK(sibling.IsCurrent() == !stopOnFailure);
+            if (!stopOnFailure)
+                CHECK(fixture.Tick(*instance, 2, agent, global, &trace) == AiTaskState::Failed);
+            CHECK(trace.Header().outcome == AiTaskState::Failed);
+            CHECK_FALSE(sibling.IsCurrent());
+
+            instance.reset();
+            CHECK(fixture.probe.aborts == (stopOnFailure ? 1 : 0));
+            CHECK(fixture.probe.cleanups == 2);
+            fixture.probe.onStart = {};
+            fixture.probe.startOutcome.reset();
+            auto replacement = fixture.Instance(plan);
+            AiWorkBudget replacementAgent{8}, replacementGlobal{8};
+            REQUIRE(fixture.Tick(*replacement, 1, replacementAgent, replacementGlobal) == AiTaskState::Running);
+            REQUIRE(fixture.Tick(*replacement, 2, replacementAgent, replacementGlobal) == AiTaskState::Succeeded);
+            CHECK(fixture.probe.cleanups == 4);
+            CHECK_FALSE(sibling.IsCurrent());
         }
 
         TEST_CASE("Compiled utility honors sparse scalar bindings and derived-value revocation", "[ai][decision-compiler][utility]") {

@@ -201,11 +201,14 @@ namespace Horo::AI::DecisionGraphTestSupport {
         return Tree(graph, {TreeNode(1, DecisionControlKind::Root), std::move(call)}, {Edge(1, 1, 2)});
     }
 
-    inline DecisionGraphSource ParallelCalls(std::uint64_t graph, std::uint64_t child, DecisionPlanKind family) {
+    inline DecisionGraphSource ParallelCalls(std::uint64_t graph, std::uint64_t child, DecisionPlanKind family,
+                                             BehaviorTreeParallelPolicy policy = BehaviorTreeParallelPolicy::RequireAllSuccess) {
         auto first = TreeNode(3, DecisionControlKind::Subplan), second = TreeNode(4, DecisionControlKind::Subplan);
         first.call = DecisionSubplanCall{Graph(child), family, {1, 1}};
         second.call = first.call;
-        return Tree(graph, {TreeNode(1, DecisionControlKind::Root), TreeNode(2, DecisionControlKind::Parallel), first, second},
+        auto parallel = TreeNode(2, DecisionControlKind::Parallel);
+        parallel.control.parallelPolicy = policy;
+        return Tree(graph, {TreeNode(1, DecisionControlKind::Root), parallel, first, second},
                     {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 2, 4, 1)});
     }
 
