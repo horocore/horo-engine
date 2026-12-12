@@ -321,6 +321,7 @@ namespace Horo::Input {
         if (!ownsTextInput)
             return;
         ownsTextInput = false;
+        collector.CancelTextComposition();
         if (auto *window = SDL_GetWindowFromID(windowId))
             SDL_StopTextInput(window);
     }

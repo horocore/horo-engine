@@ -165,6 +165,44 @@ namespace {
                     backend.StopTextInput(window.get());
                     CHECK_FALSE(SDL_TextInputActive(window.get()));
                 }
+                SECTION("Restarting between frames cancels pre-edit without changing the sealed snapshot") {
+                    const SDL_Event editing{.edit = {.type = SDL_EVENT_TEXT_EDITING, .windowID = id, .text = "previous"}};
+                    backend.ProcessEvent(editing);
+                    const auto &previous = backend.Commit();
+                    REQUIRE(previous.composition.active);
+                    const auto previousRevision = previous.compositionRevision;
+                    backend.StopTextInput(window.get());
+                    REQUIRE(backend.StartTextInput(window.get(), area));
+                    CHECK(previous.composition.text == "previous");
+
+                    backend.BeginFrame(2);
+                    const auto &replacement = backend.Commit();
+                    CHECK_FALSE(replacement.composition.active);
+                    CHECK(replacement.composition.text.empty());
+                    CHECK(replacement.compositionRevision == previousRevision + 1);
+                    backend.BeginFrame(3);
+                    CHECK(backend.Commit().compositionRevision == previousRevision + 1);
+                }
+                SECTION("Stopping during collection retires only the previous session's pre-edit") {
+                    const SDL_Event committed{.text = {.type = SDL_EVENT_TEXT_INPUT, .windowID = id, .text = "accepted"}};
+                    backend.ProcessEvent(committed);
+                    SDL_Event editing{.edit = {.type = SDL_EVENT_TEXT_EDITING, .windowID = id, .text = "previous"}};
+                    backend.ProcessEvent(editing);
+                    backend.StopTextInput(window.get());
+                    SECTION("No subsequent session") {
+                        const auto &stopped = backend.Commit();
+                        CHECK_FALSE(stopped.composition.active);
+                        CHECK(stopped.text == "accepted");
+                    }
+                    SECTION("The replacement session starts editing immediately") {
+                        REQUIRE(backend.StartTextInput(window.get(), area));
+                        editing.edit.text = "replacement";
+                        backend.ProcessEvent(editing);
+                        CHECK(backend.Commit().composition.text == "replacement");
+                        backend.BeginFrame(2);
+                        CHECK(backend.Commit().composition.text == "replacement");
+                    }
+                }
                 SECTION("Rebinding retires the original window") {
                     backend.BindWindow(id);
                     CHECK(SDL_TextInputActive(window.get()));

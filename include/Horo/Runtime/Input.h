@@ -218,6 +218,10 @@ namespace Horo::Input {
         void CancelTouchContacts(TouchCancellationReason reason) noexcept;
         void AppendText(std::string_view utf8);
         void SetTextComposition(std::string_view utf8, std::int32_t selectionStart, std::int32_t selectionLength);
+        /** @brief Ends active pre-edit without discarding committed text or mutating a sealed snapshot.
+         * @details Between frames cancellation applies at the start of the next collection, before new native edits.
+         */
+        void CancelTextComposition() noexcept;
         /** @brief Replace one finite monotonic sensor sample; invalid data never changes the last valid sample.
          * @param sensor Canonical sensor kind. @param sample Owned value; unavailable values are forcibly zeroed.
          * @return False for invalid kind, nonfinite data, nonpositive or regressing available timestamp.
