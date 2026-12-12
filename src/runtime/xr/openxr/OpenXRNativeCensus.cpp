@@ -370,7 +370,7 @@ namespace Horo::XR::OpenXRInternal {
             std::uint32_t count{};
             const auto result = enumerate.Value()(owner.instance, owner.system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
                                                   static_cast<std::uint32_t>(views.size()), &count, views.data());
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return result == XR_ERROR_SIZE_INSUFFICIENT ? XRCapabilityState::Incompatible : XRCapabilityState::TemporarilyUnavailable;
             if (count != views.size())
                 return XRCapabilityState::Incompatible;
@@ -395,7 +395,7 @@ namespace Horo::XR::OpenXRInternal {
             XrSystemSpaceWarpPropertiesFB spaceWarp{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};
             XrSystemProperties system{XR_TYPE_SYSTEM_PROPERTIES, legacy ? &spaceWarp : nullptr};
             const auto result = get.Value()(owner.instance, owner.system, &system);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return XRCapabilityState::TemporarilyUnavailable;
             if (system.type != XR_TYPE_SYSTEM_PROPERTIES || system.systemId != owner.system ||
                 system.next != (legacy ? &spaceWarp : nullptr) || !system.graphicsProperties.maxSwapchainImageWidth ||

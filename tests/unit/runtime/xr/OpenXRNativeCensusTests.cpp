@@ -1267,6 +1267,44 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR reprojection sizing ignores output from unconfirmed native results", "[unit][xr][native][reprojection]") {
+        CensusFixture fixture;
+        bool extension = true;
+        std::string_view failedQuery = "system-properties";
+        SECTION("FB system properties") {
+            extension = false;
+        }
+        SECTION("EXT system properties") {}
+        SECTION("EXT view sizes") {
+            failedQuery = "views";
+        }
+        fixture.native.synthesisExtension = extension;
+        fixture.native.spaceWarpExtension = !extension;
+        fixture.native.extensionCount = 2;
+        const std::array routes{
+            NativeExtensionRequest{extension ? XR_EXT_FRAME_SYNTHESIS_EXTENSION_NAME : XR_FB_SPACE_WARP_EXTENSION_NAME}};
+        auto discovery = fixture.Discovery();
+        discovery.extensions = routes;
+        REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
+
+        fixture.census.fail = failedQuery;
+        fixture.census.failureResult = XR_TIMEOUT_EXPIRED;
+        const auto refused = fixture.owner.DiscoverReprojection(fixture.preflight.Attempt());
+        REQUIRE(refused.HasValue());
+        CHECK(refused.Value().availabilityWithoutProducer == XRCapabilityState::TemporarilyUnavailable);
+        CHECK_FALSE(refused.Value().extents[0].IsValid());
+        CHECK_FALSE(refused.Value().extents[1].IsValid());
+        CHECK(fixture.census.synthesisEyeQueries == (failedQuery == "views" ? 2 : 0));
+
+        fixture.census.fail = {};
+        const auto recovered = fixture.owner.DiscoverReprojection(fixture.preflight.Attempt());
+        REQUIRE(recovered.HasValue());
+        CHECK(recovered.Value().availabilityWithoutProducer == XRCapabilityState::DependencyMissing);
+        CHECK(recovered.Value().extents[0].IsValid());
+        CHECK(recovered.Value().extents[1].IsValid());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR session-dependent census runs only on the actual unpublished prepared session", "[unit][xr][native]") {
         CensusFixture fixture;
         REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
