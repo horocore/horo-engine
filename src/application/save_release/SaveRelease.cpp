@@ -8,6 +8,7 @@
 #include <new>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <vector>
 
 namespace Horo::Application {
     namespace {
@@ -191,18 +192,25 @@ namespace Horo::Application {
         if (std::ranges::find(extensions, expected.Value()) == extensions.end())
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::ArchiveExtensionInvalid));
         try {
+            // The product launcher may refresh the host inventory during a check. Retain the signed
+            // expectations before its first callback, and own only one disposable input at a time.
+            const std::vector<SaveReleaseFixture> inventory(profile_.corpus.begin(), profile_.corpus.end());
+            const auto candidate = manifest.Digest();
             Coverage coverage;
-            for (const auto &fixture : profile_.corpus)
+            for (const auto &fixture : inventory)
                 if (auto admitted = Admit(profile_, fixture, coverage); admitted.HasError())
                     return admitted;
             if (auto verified = coverage.Verify(profile_.policy); verified.HasError())
                 return verified;
-            for (const auto &fixture : profile_.corpus) {
-                const auto observed = reader_.Observe(root, manifest, fixture.bytes);
+            for (const auto &fixture : inventory) {
+                const std::vector<std::byte> input(fixture.bytes.begin(), fixture.bytes.end());
+                if (ComputeSha256(input) != fixture.digest || manifest.Digest() != candidate)
+                    return Result<void>::Failure(MakeError(Runtime::SaveErrors::ArchiveContentHashMismatch));
+                const auto observed = reader_.Observe(root, manifest, input);
                 if (observed.HasError())
                     return Result<void>::Failure(observed.ErrorValue());
                 const auto &result = observed.Value();
-                if (result.manifest != manifest.Digest() || result.fixture != fixture.digest)
+                if (result.manifest != candidate || manifest.Digest() != candidate || result.fixture != fixture.digest)
                     return Result<void>::Failure(MakeError(Runtime::SaveErrors::ArchiveContentHashMismatch));
                 if (result.action != fixture.expected)
                     return Result<void>::Failure(MakeError(Runtime::SaveErrors::MigrationCandidateInvalid));

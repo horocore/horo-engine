@@ -3,10 +3,12 @@
 #include "Horo/Release/ReleaseCandidateVerification.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <span>
 
 using namespace Horo;
@@ -160,6 +162,8 @@ namespace {
         Result<SaveReleaseObservation> Observe(const std::filesystem::path &root, const ReleaseArtifactManifest &manifest,
                                                std::span<const std::byte> bytes) override {
             ++calls;
+            if (calls == 1 && onFirstLaunch)
+                onFirstLaunch();
             REQUIRE(std::filesystem::is_regular_file(root / "bin/game"));
             const auto admitted = Runtime::SaveArchiveReader{}.Read(bytes);
             REQUIRE(admitted.HasValue());
@@ -178,6 +182,7 @@ namespace {
         bool stale{};
         bool wrongState{};
         bool migrateLegacy{};
+        std::function<void()> onFirstLaunch;
     };
 
     SaveReleaseProfile Profile(std::span<const SaveReleaseFixture> corpus) {
@@ -279,4 +284,41 @@ TEST_CASE("The save corpus covers writer and historical migrations without impli
     profile.decision = Golden::Digest(8);
     REQUIRE(SaveReleaseMetadata(profile).HasValue());
     REQUIRE(verify().HasError());
+}
+
+TEST_CASE("Packaged save evidence remains pinned while the launcher refreshes its inventory", "[release][save]") {
+    TemporaryCandidate candidate;
+    WriteFile(candidate.root / "bin/game", "game");
+    const auto one = Golden::MakeArchive("1.2.3-preview.4");
+    auto two = Golden::MakeArchive("1.2.3-preview.5");
+    const auto state = Golden::Manifest().canonicalState;
+    std::array corpus{SaveReleaseFixture{one.bytes, ComputeSha256(one.bytes), SaveReleaseAction::Read, state},
+                      SaveReleaseFixture{two.bytes, ComputeSha256(two.bytes), SaveReleaseAction::Read, state}};
+    REQUIRE(corpus[0].digest != corpus[1].digest);
+    auto profile = Profile(corpus);
+    const auto manifest = WithSaves(profile);
+    PackageReader reader;
+    SaveReleaseProbe gate(profile, reader);
+    SECTION("a changed expected result cannot approve a different restored state") {
+        reader.wrongState = true;
+        reader.onFirstLaunch = [&] {
+            for (auto &entry : corpus)
+                entry.restored = {};
+        };
+        const auto verified = gate.Check(candidate.root, manifest);
+        REQUIRE(verified.HasError());
+        CHECK(verified.ErrorValue().code.Value() == Runtime::SaveErrors::CanonicalStateHashMismatch.code.Value());
+        CHECK(reader.calls == 1);
+    }
+    SECTION("a replaced future fixture is rejected before the second launch") {
+        REQUIRE(one.bytes.size() == two.bytes.size());
+        reader.onFirstLaunch = [&] {
+            std::ranges::copy(one.bytes, two.bytes.begin());
+            corpus[1].digest = ComputeSha256(two.bytes);
+        };
+        const auto verified = gate.Check(candidate.root, manifest);
+        REQUIRE(verified.HasError());
+        CHECK(verified.ErrorValue().code.Value() == Runtime::SaveErrors::ArchiveContentHashMismatch.code.Value());
+        CHECK(reader.calls == 1);
+    }
 }
