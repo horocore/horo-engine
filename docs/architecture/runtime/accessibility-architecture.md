@@ -641,8 +641,19 @@ migrates them once before validation (an explicitly supplied new key wins).
 | `accessibility.visual.ui.high_contrast` | `bool` | `false` | `User` | High contrast UI mode |
 | `accessibility.visual.safety.reduce_motion` | `bool` | `false` | `User` | Suppress non-essential motion/shake |
 | `accessibility.visual.safety.flash_suppression`| `bool`| `false` | `User` | Clamp high-frequency flashes |
-| `accessibility.gameplay.aim_assist` | `float` | `0.0` | `User` | Aim assist strength |
+| `accessibility.gameplay.aim_assist` | `integer` | `0` | `User` | Aim assist strength, 0–1000 thousandths |
+| `accessibility.gameplay.auto_aim_snap` | `bool` | `false` | `User` | Snap aim to targets |
+| `accessibility.gameplay.aggression_reduction` | `integer` | `0` | `User` | Aggression reduction, 0–1000 thousandths |
+| `accessibility.gameplay.reaction_time_multiplier` | `integer` | `1000` | `User` | Reaction time multiplier, 1000–10000 thousandths |
 | `accessibility.gameplay.skip_qte` | `bool` | `false` | `User` | Automatically pass QTE events |
+| `accessibility.gameplay.post_hit_invulnerability_ms` | `integer` | `0` | `User` | Invulnerability after a hit, 0–60000 milliseconds |
+| `accessibility.gameplay.damage_multiplier` | `integer` | `1000` | `User` | Damage multiplier, 0–10000 thousandths |
+
+Gameplay assist limits are inclusive. The shared Accessibility tab edits these
+integer and boolean values. At the next tick boundary,
+`GameplayAssistTickSnapshot::Capture` converts thousandths into strengths and
+multipliers and milliseconds into seconds. For example, an aim assist setting
+of `750` becomes `0.75` and an invulnerability setting of `250` becomes `0.25` seconds.
 
 ### Provenance And Synchronization
 
