@@ -19,13 +19,6 @@
 
 namespace Horo::Audio::Backend {
     namespace {
-        /** @brief Scratch is released only by detached control. */
-        struct AlignedDelete final {
-            void operator()(float *samples) const noexcept {
-                ::operator delete[](samples, std::align_val_t{64});
-            }
-        };
-
         /** @brief All native peers share the host steady-clock domain, never a device sample clock. */
         AudioMonotonicTimestamp Now(const std::uint64_t domain) noexcept {
             return {domain,
@@ -40,6 +33,13 @@ namespace Horo::Audio::Backend {
     }  // namespace
 
     struct NativeAudioBackend::Impl final {
+        /** @brief Scratch is released only by detached control. */
+        struct AlignedDelete final {
+            void operator()(float *samples) const noexcept {
+                ::operator delete[](samples, std::align_val_t{64});
+            }
+        };
+
         static_assert(std::atomic<bool>::is_always_lock_free);
         static_assert(std::atomic<RenderPhase>::is_always_lock_free);
         enum class State : std::uint8_t {
@@ -184,6 +184,9 @@ namespace Horo::Audio::Backend {
             const auto channels = self.planes.size();
             if (frames > MaximumAudioCallbackFrames || output.size() != static_cast<std::size_t>(frames) * channels) {
                 std::fill_n(output.begin(), std::min<std::size_t>(output.size(), MaximumAudioCallbackFrames * MaximumAudioChannels), 0.0F);
+                // A short native span can fault midway through a valid planar block. Drop its unconsumed suffix
+                // so the next period observes the fault latch before copying any old samples.
+                self.consumed = self.opened.format.callbackFrames;
                 self.Latch(2, {self.epoch, self.sampleFrame, Now(self.config.clockDomain),
                                AudioCallbackFault{AudioCallbackFaultCode::BackendFailure}});
                 return;

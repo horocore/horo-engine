@@ -71,6 +71,19 @@ add_executable(HoroAudioBackendContractTests
 target_compile_features(HoroAudioBackendContractTests PRIVATE cxx_std_20)
 target_include_directories(HoroAudioBackendContractTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_link_libraries(HoroAudioBackendContractTests PRIVATE HoroAudioMiddlewareOutput HoroAudioBackendContract HoroAudioCaptureBuffer Threads::Threads)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(HoroAudioBackendContractTests PRIVATE unit/runtime/audio/NativeAudioCallbackTests.cpp)
+    if(TARGET HoroAudioNativeRuntime)
+        target_link_libraries(HoroAudioBackendContractTests PRIVATE HoroAudioNativeRuntime)
+    else()
+        # Exercise the shared PCM adapter without a PipeWire SDK or daemon.
+        target_sources(HoroAudioBackendContractTests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/audio/backend/native/NativeAudioBackend.cpp
+            ${PROJECT_SOURCE_DIR}/src/audio/backend/native/NativeAudioNegotiation.cpp)
+        target_include_directories(HoroAudioBackendContractTests PRIVATE ${PROJECT_SOURCE_DIR}/src/audio/backend/native/include)
+        target_link_libraries(HoroAudioBackendContractTests PRIVATE HoroAudioWatchdog)
+    endif()
+endif()
 horo_register_catch_test(HoroAudioBackendContractTests LABELS "unit;audio;headless")
 add_executable(HoroAudioWatchdogTests
         unit/runtime/audio/AudioCallbackWatchdogTests.cpp

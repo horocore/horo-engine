@@ -2680,6 +2680,12 @@ epoch. Missing endpoint class or hardware period stays unknown. The private
 PipeWire loop publishes loss and completes detachment through a retained
 retirement worker before a replacement can open.
 
+A native period may consume only a prefix of the prepared planar block.
+A frame or channel-span mismatch silences the bounded destination and
+invalidates the unconsumed suffix. Later periods observe the
+latched fault before interleaving samples again. Control can still obtain
+the final quiescence acknowledgement and retire the epoch.
+
 `HORO_ENABLE_PIPEWIRE_DAEMON_TESTS` runs the native lifecycle against a
 private PipeWire daemon, WirePlumber and a virtual sink. The test retires and
 restarts the daemon, checks old callback detachment and verifies a new
