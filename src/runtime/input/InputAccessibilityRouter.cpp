@@ -48,7 +48,9 @@ namespace Horo::Input::Detail {
         serial_ = exhausted_ ? 0 : serial_ + 1;
         if (clockReversed_ || serial_ == 0)
             CancelAll();
-        previousTime_ = raw.sampleTime;
+        // Keep the last known boundary for reversal detection only. Missing time still refuses timed actions.
+        if (raw.sampleTime)
+            previousTime_ = raw.sampleTime;
         for (auto &cell : cells_) {
             const bool missingClock = !raw.sampleTime && (cell.policy.digital.holdMicroseconds != 0 || cell.policy.digital.repeat);
             const bool lostDevice =

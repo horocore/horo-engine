@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <limits>
 
 namespace Horo::Input {
     namespace {
@@ -140,6 +141,33 @@ namespace Horo::Input {
         REQUIRE(fixture.Sample(InputSampleTime{180}, true).value.repeated);
         REQUIRE(fixture.Sample(InputSampleTime{190}, false).value.released);
         REQUIRE(fixture.Sample(std::nullopt, true).status == ActionReadStatus::ClockUnavailable);
+    }
+
+    TEST_CASE("An unavailable sample cannot hide a clock reversal from sticky repeat bindings",
+              "[input][accessibility][router][sticky][time]") {
+        const bool reversed = GENERATE(false, true);
+        CAPTURE(reversed);
+        constexpr InputSampleTime maximum{std::numeric_limits<std::uint64_t>::max()};
+        MappingFixture fixture{{.stickyModifiers = true}};
+        InputBinding binding{.kind = BindingControlKind::Key, .key = Key::K, .requiredModifiers = {.control = true}};
+        binding.accessibility = {.digital = {.repeat = true, .repeatDelayMicroseconds = 0}, .stickyModifiers = true};
+        REQUIRE(fixture.input.Router().SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
+        REQUIRE_FALSE(fixture.Sample(maximum, false).value.down);
+        fixture.Begin(maximum);
+        fixture.input.Collector().SetModifiers({.control = true});
+        static_cast<void>(fixture.input.CommitFrame());
+        fixture.Begin(std::nullopt);
+        fixture.input.Collector().SetModifiers({});
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(fixture.Read().status == ActionReadStatus::ClockUnavailable);
+
+        const auto resumed = reversed ? InputSampleTime{0} : maximum;
+        REQUIRE_FALSE(fixture.Sample(resumed, false).value.down);
+        const auto activation = fixture.Sample(resumed, true).value;
+        CHECK(activation.pressed == !reversed);
+        CHECK_FALSE(activation.repeated);
+        CHECK(fixture.Sample(resumed, true).value.repeated == !reversed);
+        CHECK_FALSE(fixture.Sample(resumed, true).value.repeated);
     }
 
     TEST_CASE("Timed cancellation releases retain missing clock cause independently of the current action map",
