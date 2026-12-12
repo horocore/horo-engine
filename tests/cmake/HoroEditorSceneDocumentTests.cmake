@@ -40,6 +40,7 @@ horo_register_catch_test(HoroSceneDocumentPersistenceTests LABELS "native")
 
 add_executable(HoroEditorPhysicsDebugTests
     unit/editor/PhysicsDebugGeometryTests.cpp
+    unit/editor/PhysicsDebugSelectionTests.cpp
     unit/editor/CharacterDebugGeometryTests.cpp
     support/AllocationProbe.cpp)
 target_compile_features(HoroEditorPhysicsDebugTests PRIVATE cxx_std_20)

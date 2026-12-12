@@ -41,3 +41,19 @@ Inspect `evidenceLimited` and `outputTruncated` independently. Slope sliding
 and step application are committed decisions. They can exist even if no
 drawable probe remains. Step sweeps and platform frames come from the
 recorded observations. The builder never runs a new query to fill a gap.
+
+## Source navigation
+
+`ResolvePhysicsDebugSelection` accepts a category and the original index
+within that category. Keep that index when filtering rows. Contacts and
+broadphase pairs need an explicit first or second endpoint. A contact with
+shape evidence must resolve that exact collider and its owner. A stale
+shape cannot silently redirect the selection to its body.
+`ResolvePhysicsDiagnosticSelection` reads typed diagnostic context only.
+
+Refresh the binding tables and authored component views together after
+each scene change. A binding slot alone cannot identify an unpublished
+replacement in a different document revision. Use only a `Resolved` result
+and revalidate the returned component generation before editing. A copied
+asset ID still requires a catalog lookup. Neither resolver opens an asset,
+changes the document selection or owns a runtime pointer.
