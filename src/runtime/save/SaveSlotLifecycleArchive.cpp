@@ -20,6 +20,24 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
             return !owner || (owner->user == scope.user && owner->profile == scope.profile);
         }
 
+        /** @brief Verifies lazy optional payloads outside the host's required-participant semantic contract. */
+        [[nodiscard]] Result<void> VerifyOptionalChunks(const ValidatedSaveArchive &archive) {
+            // Compatibility already admitted the manifest. Check installed and opaque owners alike, one bounded
+            // decode at a time. Repack reads the original stored spans, so no preservation copy is needed here.
+            for (const auto &participant : archive.Manifest().participants) {
+                if (participant.required)
+                    continue;
+                for (const auto &record : participant.chunks) {
+                    auto decoded = archive.SelectChunk(record);
+                    if (decoded.HasError())
+                        return Result<void>::Failure(std::move(decoded).ErrorValue());
+                    if (!decoded.Value())
+                        return Result<void>::Failure(MakeError(SaveErrors::ArchiveDirectoryInvalid));
+                }
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Allows signing to change framing/trailer only, preserving every stored record and identity. */
         [[nodiscard]] Result<void> VerifyRepack(const ValidatedSaveArchive &verified, const SaveArchiveHeader &header,
                                                 const SaveGameManifest &manifest, const std::span<const PreservedSaveChunk> chunks) {
@@ -87,8 +105,8 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
                                                                  archive.Manifest(), policy.compatibility);
             compatibility.disposition != SaveCompatibilityDisposition::DirectRead)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::VersionUnsupportedNewer));
-        if (auto unknown = archive.InspectUnknownData(policy.compatibility, policy.archiveLimits.maximumArchiveBytes); unknown.HasError())
-            return Result<ValidatedSaveArchive>::Failure(unknown.ErrorValue());
+        if (auto optional = VerifyOptionalChunks(archive); optional.HasError())
+            return Result<ValidatedSaveArchive>::Failure(std::move(optional).ErrorValue());
         if (auto semantics = InvokeSaveSlotHost([&host, &archive] {
             return host.ValidateSemantics(archive);
         });

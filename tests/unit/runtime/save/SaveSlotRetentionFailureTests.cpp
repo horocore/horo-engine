@@ -104,6 +104,48 @@ namespace Horo::Runtime {
         }
     }
 
+    TEST_CASE("Retention verifies installed optional chunks before replacing the selected generation",
+              "[runtime][save][retention][failure]") {
+        const bool damaged = GENERATE(true, false);
+        RetentionFixture fixture;
+        const auto source = ReadOwned(MakeArchiveWithUnknown().bytes);
+        const auto &optional = source.Manifest().participants.back();
+        fixture.native.policy.compatibility.participants.push_back(
+            {.participant = optional.participant,
+             .versions = {.direct = {optional.schemaVersion, optional.schemaVersion}},
+             .required = false});
+        fixture.native.Reopen();
+        fixture.Commit(1, 10, SaveSlotKind::Manual);
+        const auto target = fixture.native.Target(1);
+        REQUIRE(target.generation);
+        const auto previous = DiskBytes(fixture.native.Generation(*target.generation));
+        auto candidate = fixture.Candidate(1, SaveSlotKind::Manual);
+        ArchiveFixture replacement{.bytes = RewriteHeader(source, ReadOwned(*candidate.archive.bytes).Header())};
+        if (damaged) {
+            // Keep the envelope and publication metadata consistent with the bytes, but break only the lazy inner digest.
+            replacement.bytes[replacement.bytes.size() - SaveArchiveUnsignedTrailerByteLength - 1] ^= std::byte{1};
+            Rehash(replacement);
+        }
+        const auto archive = ReadOwned(replacement.bytes);
+        CHECK(archive.SelectChunk(optional.chunks.front()).HasError() == damaged);
+        candidate.metadata.publication.archiveContent = archive.Integrity().archiveContent;
+        candidate.archive.bytes = std::make_shared<const std::vector<std::byte>>(std::move(replacement.bytes));
+        auto cloud = fixture.Cloud();
+        const auto result = fixture.native.owner->CommitSave(target, candidate, 20, false, {}, &cloud);
+        fixture.native.Reopen();
+        if (damaged) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == SaveErrors::ArchiveChunkHashMismatch.code.Value());
+            CHECK(fixture.native.Target(1).generation == target.generation);
+            CHECK(fixture.Snapshot().retained.empty());
+            CHECK(DiskBytes(fixture.native.Generation(*target.generation)) == previous);
+            CHECK_FALSE(std::filesystem::exists(fixture.native.Generation(candidate.metadata.publication.generation)));
+        } else {
+            REQUIRE(result.HasValue());
+            CHECK(fixture.native.Target(1).generation == candidate.metadata.publication.generation);
+        }
+    }
+
     TEST_CASE("Cancelled retention save and semantic failure leave rotation unchanged", "[runtime][save][retention][failure]") {
         const bool cancelled = GENERATE(false, true);
         RetentionFixture fixture;
