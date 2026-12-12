@@ -64,6 +64,44 @@ ctest -R "^HoroXR(Core|Api|Runtime|ActionBinding)Tests::" --timeout 20 --no-test
 This Linux run used deterministic fixtures. Native dispatch, hardware behavior
 and optimized frame timings remain unmeasured by this run.
 
+## Controller, hand and consent evidence
+
+[XRA-003.9](https://github.com/horocore/horo-engine/issues/2136) also needs the
+simulator and the editor's consent and output controls. Use a GUI-enabled build
+with testing enabled and native XR disabled. These cases run without a display.
+Run from the build directory and retain the revision, build flags, discovery
+manifest and CTest report together.
+
+```sh
+set -e
+cmake --build . --target HoroXRCoreTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXRSimulatorTests HoroEditorXrSetupModalTests
+selection='^Horo(XR(Core|Runtime|ActionBinding|Simulator)|EditorXrSetupModal)Tests::'
+ctest -R "$selection" --show-only=json-v1 > xr-input-cases.json
+python3 - <<'PY'
+import json
+from pathlib import Path
+cases = json.loads(Path("xr-input-cases.json").read_text(encoding="utf-8"))["tests"]
+expected = {"HoroXRCoreTests", "HoroXRRuntimeTests", "HoroXRActionBindingTests",
+            "HoroXRSimulatorTests", "HoroEditorXrSetupModalTests"}
+missing = expected - {case["name"].split("::")[0] for case in cases}
+if missing:
+    raise SystemExit(f"Unregistered suites: {sorted(missing)}")
+PY
+ctest -R "$selection" --no-tests=error --timeout 30 --output-on-failure --output-junit xr-input-results.xml
+```
+
+| Area | Headless exercise | Remaining evidence and owner |
+|---|---|---|
+| Controller bindings | Action Binding checks control conflicts, profile fallback, plan limits and stale revisions before input registration. Simulator covers independent grip and aim loss, disconnect while unfocused, replacement and shutdown. | XR Input verifies actual profile paths and hot-plug behavior on the declared runtime. |
+| Fixed-step gameplay | Simulator replays a cancelled axis followed by committed movement through the player collection. The fixed update sees no cancelled movement, one press across catch-up ticks and one release after a neutral frame. | Application composition verifies real device sampling at the host cutoff. |
+| Hands | Core checks palm and joint cutoff agreement, conflicting space generations and gesture derivation. | Hand tracking owner measures confidence and loss behavior on supported devices. |
+| Gaze | Editor XR Setup exercises rejected grants, retry, distinct pointing and rendering choices, and combined withdrawal. | Privacy and platform owners verify actual permission denial, revocation and sample retirement in the native session. |
+| Haptics | Editor XR Setup checks output receipts and cancellation eligibility. Runtime checks unsupported activation and preservation of the prior script. | XR Input verifies output and cancellation on focus loss, disconnect and shutdown with a capable provider. |
+
+These cases qualify individual contracts only. An unavailable feature or a rejected
+request provides no evidence of successful device output. The release gate below
+still applies.
+
 ## Open release evidence
 
 These rows record evidence outside this foundation run. The release qualification owner

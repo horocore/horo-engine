@@ -131,6 +131,68 @@ namespace {
         REQUIRE(host.router.ReadAction(host.context, host.action.id).x == 0.5F);
     }
 
+    TEST_CASE("Fixed ticks receive only committed controller movement from a simulator replay",
+              "[xr][simulator][bindings][gameplay]") {
+        BoundHost host;
+        auto cancelled = host.Controls();
+        cancelled.actions[0].x = -1.0F;
+        const std::array steps{cancelled, host.Controls()};
+        const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
+        REQUIRE(scenario.HasValue());
+        REQUIRE(host.runtime->LoadScenario(scenario.Value()).HasValue());
+        REQUIRE(host.runtime->Replay().HasValue());
+
+        constexpr Input::PlayerId player = 7;
+        const auto port = host.router.ActionCollectionForPlayer(host.context, player);
+        REQUIRE(port.HasValue());
+        const auto session = host.candidate->Session();
+        const auto revision = host.candidate->Revision();
+        const auto projection = XRInputProjection::Create(port.Value(), session, *host.candidate->Current(), revision);
+        REQUIRE(projection.HasValue());
+        Input::GameplayInputFrameBuilder commands{host.action.id, {}, {}, {}};
+        const auto collect = [&](const Input::FrameNumber serial, const bool commit) {
+            const auto tick = host.runtime->Tick(Cutoff(serial));
+            REQUIRE(tick.HasValue());
+            REQUIRE(tick.Value().consumed);
+            const auto *snapshot = host.runtime->Tracking();
+            REQUIRE(snapshot);
+            host.collector.BeginFrame(serial);
+            const auto &raw = host.collector.Commit();
+            auto opened = port.Value().Begin(raw);
+            REQUIRE(opened.HasValue());
+            auto frame = std::move(opened).Value();
+            REQUIRE(projection.Value()
+                        .Append(*snapshot, session, snapshot->Revision(), snapshot->WorldOriginRevision(), revision, frame)
+                        .HasValue());
+            CHECK_FALSE(port.Value().ReadCollectedAxis(host.action.id).has_value());
+            if (commit) {
+                REQUIRE(frame.Commit().HasValue());
+            } else {
+                REQUIRE(frame.Cancel().HasValue());
+                host.router.BeginFrame(raw);
+            }
+            commands.Capture(host.router, host.context, player);
+        };
+
+        collect(1, false);
+        CHECK(commands.Consume(41) == Input::GameplayInputFrame{.tick = 41});
+        collect(2, true);
+        // Exhaust the replay before the fixed update. Only the committed typed command may supply movement.
+        const auto exhausted = host.runtime->Tick(Cutoff(3));
+        REQUIRE(exhausted.HasValue());
+        REQUIRE_FALSE(exhausted.Value().consumed);
+        REQUIRE(host.runtime->Tracking() == nullptr);
+        CHECK(commands.Consume(42) ==
+              Input::GameplayInputFrame{.tick = 42, .moveX = 0.5F, .moveY = -0.25F, .moveDown = true, .movePressed = true});
+        CHECK(commands.Consume(43) == Input::GameplayInputFrame{.tick = 43, .moveX = 0.5F, .moveY = -0.25F, .moveDown = true});
+
+        host.collector.BeginFrame(3);
+        host.router.BeginFrame(host.collector.Commit());
+        commands.Capture(host.router, host.context, player);
+        CHECK(commands.Consume(44) == Input::GameplayInputFrame{.tick = 44, .moveReleased = true});
+        CHECK(commands.Consume(45) == Input::GameplayInputFrame{.tick = 45});
+    }
+
     TEST_CASE("Simulator separates controller loss from projection loss in live and replayed Input", "[xr][simulator][bindings][loss]") {
         enum class Fault {
             Projection,
