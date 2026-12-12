@@ -185,6 +185,8 @@ namespace Horo::Assets {
     Result<AssetImportMetadata> DecodeAssetImportMetadata(std::string_view contents) {
         if (contents.empty() || contents.size() > kMaximumMetadataBytes)
             return Result<AssetImportMetadata>::Failure(MetadataError("Asset import metadata is missing, empty, or too large."));
+        if (contents.find('\0') != std::string_view::npos)
+            return Result<AssetImportMetadata>::Failure(MetadataError("Asset import metadata contains a raw NUL byte."));
         const nlohmann::json json = nlohmann::json::parse(contents, nullptr, false, true);
         if (!json.is_object())
             return Result<AssetImportMetadata>::Failure(MetadataError("Asset import metadata schema is missing or unsupported."));

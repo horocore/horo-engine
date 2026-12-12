@@ -30,6 +30,9 @@ namespace {
         CHECK(decoded.Value().assetId == AssetId::Parse("00000000-0000-0000-0000-000000000081").Value());
         CHECK(decoded.Value().assetType.Value() == "core.terrain");
         CHECK(decoded.Value().importerContributionId.empty());
+        const std::string prefab = R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000081","assetType":"core.prefab"})";
+        REQUIRE(DecodeAssetImportMetadata(prefab).HasValue());
+        CHECK(DecodeAssetImportMetadata(prefab + '\0' + "{}").HasError());
         CHECK(DecodeAssetImportMetadata("").HasError());
         CHECK(DecodeAssetImportMetadata("{invalid").HasError());
         CHECK(DecodeAssetImportMetadata(std::string(1024 * 1024 + 1, ' ')).HasError());

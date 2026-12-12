@@ -154,6 +154,18 @@ namespace Horo::Prefab {
         });
     }
 
+    TEST_CASE("Prefab sources and identity sidecars reject raw NUL after a valid document", "[prefab][prefab-fuzz][sidecar]") {
+        const auto source = Baseline("multi.prefab");
+        const std::string sidecar = R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000002","assetType":"core.prefab"})";
+        for (const auto *suffix : {"", "{}", "trailing"}) {
+            CAPTURE(suffix);
+            const auto parsed = PrefabDocument::Parse(source + '\0' + suffix, Profile());
+            CHECK(parsed.HasError());
+            const auto identity = Assets::DecodeAssetIdentitySidecar("assets/multi.prefab", sidecar + '\0' + suffix);
+            CHECK(identity.HasError());
+        }
+    }
+
     TEST_CASE("Prefab sidecar fuzz rejects ambiguous identity version and path inputs without publishing",
               "[prefab][prefab-fuzz][sidecar]") {
         constexpr auto baseline = R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000002","assetType":"core.prefab"})";

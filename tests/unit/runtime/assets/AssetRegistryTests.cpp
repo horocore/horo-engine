@@ -380,6 +380,11 @@ namespace {
         REQUIRE((valid.Value().size() == 1));
         REQUIRE((valid.Value().front().type == PrefabType()));
 
+        Write(index, std::string{R"({"schemaVersion":1,"assets":[]})"} + '\0' + "{}");
+        const auto trailing = AssetIndexStore::Load(index);
+        REQUIRE(trailing.HasError());
+        CHECK(trailing.ErrorValue().code.Value() == "asset.registry.index_malformed");
+
         Write(
             index,
             R"({"schemaVersion":1,"assets":[{"assetId":"00112233-4455-6677-8899-aabbccddeeff","assetType":"core.mesh","sourcePath":"assets/prefabs/player.prefab","metadataPath":"assets/prefabs/player.prefab.horo"}]})");

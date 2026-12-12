@@ -205,6 +205,8 @@ namespace Horo::Prefab {
         /** @brief Parses one bounded JSON DOM while retaining duplicate-key and depth
          * diagnostics. */
         [[nodiscard]] Result<Json> ParseJsonSource(const std::string_view source, const std::size_t maximumDepth) {
+            if (source.find('\0') != std::string_view::npos)
+                return Failed<Json>(PrefabErrors::DocumentInvalid, "Prefab source contains a raw NUL byte.");
             Json root;
             try {
                 {
