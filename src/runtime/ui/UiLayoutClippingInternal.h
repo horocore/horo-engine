@@ -28,10 +28,12 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] std::int64_t Right(const UiLogicalRect &rect) noexcept;
         [[nodiscard]] std::int64_t Bottom(const UiLogicalRect &rect) noexcept;
         [[nodiscard]] Result<UiLogicalRect> Translate(UiLogicalRect rect, UiLogicalPoint translation);
+        /** @brief Clips a focus box to the portion that remains interactive through a viewport. */
+        [[nodiscard]] UiLogicalRect Intersect(const UiLogicalRect &box, const UiLogicalRect &clip) noexcept;
         [[nodiscard]] Result<UiLogicalRect> Union(UiLogicalRect first, UiLogicalRect second);
         [[nodiscard]] Result<std::int32_t> ClampOffset(std::int64_t value, std::int32_t minimum, std::int32_t maximum);
         [[nodiscard]] Result<std::int64_t> DesiredOffset(UiFocusBringIntoViewPolicy policy, UiLogicalRect target, UiLogicalRect viewport,
-                                                         bool horizontal);
+                                                         bool horizontal, std::int32_t current);
         [[nodiscard]] Result<UiLogicalPoint> OffsetDelta(UiLogicalPoint value);
     }  // namespace UiLayoutClippingInternal
 
@@ -98,10 +100,7 @@ namespace Horo::Runtime::Ui {
                                                          const std::optional<UiFocusBringIntoViewRequest> &request) const;
         [[nodiscard]] Result<void> BuildRevealPath(std::uint32_t target);
         [[nodiscard]] Result<void> SetRevealOffset(std::uint32_t scrollElement, UiFocusBringIntoViewPolicy policy, UiLogicalRect target);
-        [[nodiscard]] Result<void> RevealScrollContainer(std::span<const UiLayoutRecord> records, std::size_t pathIndex,
-                                                         std::uint32_t target, UiFocusBringIntoViewPolicy policy,
-                                                         UiLogicalPoint innerTranslation);
-        [[nodiscard]] Result<void> ApplyBringIntoView(std::span<const UiLayoutRecord> records, const UiFocusBringIntoViewRequest &request);
+        [[nodiscard]] Result<void> ApplyBringIntoView(std::span<const UiLayoutRecord> records, const UiLayoutClipUpdateRequest &request);
         [[nodiscard]] Result<void> BuildParentProjection(std::uint32_t index);
         [[nodiscard]] Result<void> BuildClipProjection(std::span<const UiLayoutRecord> records,
                                                        std::span<const UiLayoutClipDescriptor> descriptors, std::uint32_t index);

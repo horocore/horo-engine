@@ -1,36 +1,19 @@
 #include "UiAnimationOwnerInternal.h"
-
-#include <algorithm>
-#include <limits>
+#include "UiLayoutClippingInternal.h"
 
 namespace Horo::Runtime::Ui {
     namespace {
-        /** @brief Intersects finite boxes without overflowing signed logical coordinates. */
-        UiLogicalRect Intersect(const UiLogicalRect &box, const UiLogicalRect &clip) noexcept {
-            const auto left = std::max(box.origin.x, clip.origin.x);
-            const auto top = std::max(box.origin.y, clip.origin.y);
-            const auto right = std::min(static_cast<std::int64_t>(box.origin.x) + box.extent.width,
-                                        static_cast<std::int64_t>(clip.origin.x) + clip.extent.width);
-            const auto bottom = std::min(static_cast<std::int64_t>(box.origin.y) + box.extent.height,
-                                         static_cast<std::int64_t>(clip.origin.y) + clip.extent.height);
-            return {{left, top},
-                    {static_cast<std::int32_t>(std::max<std::int64_t>(0, right - left)),
-                     static_cast<std::int32_t>(std::max<std::int64_t>(0, bottom - top))}};
-        }
-
         /** @brief Copies actual scroll translation and ancestor clipping into one interaction box. */
         Result<UiLogicalRect> Project(const UiLogicalRect &source, const UiLayoutClipRecord &record,
                                       const std::span<const UiLayoutClipNode> clips) {
-            const auto x = static_cast<std::int64_t>(source.origin.x) + record.scrollTranslation.x;
-            const auto y = static_cast<std::int64_t>(source.origin.y) + record.scrollTranslation.y;
-            if (x < std::numeric_limits<std::int32_t>::min() || x > std::numeric_limits<std::int32_t>::max() ||
-                y < std::numeric_limits<std::int32_t>::min() || y > std::numeric_limits<std::int32_t>::max())
-                return Result<UiLogicalRect>::Failure(MakeError(UiErrors::LayoutClipInvalid));
-            UiLogicalRect box{{static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)}, source.extent};
+            const auto translated = UiLayoutClippingInternal::Translate(source, record.scrollTranslation);
+            if (translated.HasError())
+                return translated;
+            auto box = translated.Value();
             for (auto index = record.clip; index != NoUiLayoutClip; index = clips[index].parent) {
                 if (index >= clips.size() || (clips[index].parent != NoUiLayoutClip && clips[index].parent >= index))
                     return Result<UiLogicalRect>::Failure(MakeError(UiErrors::LayoutClipInvalid));
-                box = Intersect(box, clips[index].rect);
+                box = UiLayoutClippingInternal::Intersect(box, clips[index].rect);
             }
             return Result<UiLogicalRect>::Success(box);
         }

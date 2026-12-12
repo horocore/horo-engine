@@ -69,6 +69,17 @@ namespace Horo::Runtime::Ui {
             return Result<UiLogicalRect>::Success({{x.Value(), y.Value()}, rect.extent});
         }
 
+        /** @copydoc UiLayoutClippingInternal::Intersect */
+        UiLogicalRect Intersect(const UiLogicalRect &box, const UiLogicalRect &clip) noexcept {
+            const auto left = std::max(box.origin.x, clip.origin.x);
+            const auto top = std::max(box.origin.y, clip.origin.y);
+            const auto right = std::min(Right(box), Right(clip));
+            const auto bottom = std::min(Bottom(box), Bottom(clip));
+            return {{left, top},
+                    {static_cast<std::int32_t>(std::max<std::int64_t>(0, right - left)),
+                     static_cast<std::int32_t>(std::max<std::int64_t>(0, bottom - top))}};
+        }
+
         Result<UiLogicalRect> Union(const UiLogicalRect first, const UiLogicalRect second) {
             if (!first.IsValid() || !second.IsValid())
                 return Failure<UiLogicalRect>(UiErrors::LayoutClipInvalid);
@@ -93,23 +104,18 @@ namespace Horo::Runtime::Ui {
         }
 
         Result<std::int64_t> DesiredOffset(const UiFocusBringIntoViewPolicy policy, const UiLogicalRect target,
-                                           const UiLogicalRect viewport, const bool horizontal) {
+                                           const UiLogicalRect viewport, const bool horizontal, const std::int32_t current) {
             using enum UiFocusBringIntoViewPolicy;
-            const auto targetStart = horizontal ? target.origin.x : target.origin.y;
+            const std::int64_t targetStart = horizontal ? target.origin.x : target.origin.y;
             const auto targetEnd = horizontal ? Right(target) : Bottom(target);
             const auto viewportStart = horizontal ? viewport.origin.x : viewport.origin.y;
             const auto viewportEnd = horizontal ? Right(viewport) : Bottom(viewport);
             switch (policy) {
                 case Nearest: {
-                    const auto before = targetStart - viewportStart;
-                    const auto after = targetEnd - viewportEnd;
-                    if (before < 0 && after > 0)
-                        return Result<std::int64_t>::Success(-before <= after ? before : after);
-                    if (before < 0)
-                        return Result<std::int64_t>::Success(before);
-                    if (after > 0)
-                        return Result<std::int64_t>::Success(after);
-                    return Result<std::int64_t>::Success(0);
+                    // The interval between aligned edges maximizes visibility even when the target exceeds the viewport.
+                    const auto start = targetStart - viewportStart;
+                    const auto end = targetEnd - viewportEnd;
+                    return Result<std::int64_t>::Success(std::clamp<std::int64_t>(current, std::min(start, end), std::max(start, end)));
                 }
                 case Start:
                     return Result<std::int64_t>::Success(targetStart - viewportStart);
