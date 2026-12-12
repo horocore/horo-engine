@@ -3,6 +3,7 @@
 /** @file CharacterSceneFixedAccess.h
  * @brief Non-installed Character fixed-tick transaction for the Scene owner.
  */
+#include "CharacterBodyPush.h"
 #include "Horo/Physics/CharacterWorld.h"
 
 #include <vector>
@@ -107,6 +108,16 @@ namespace Horo::Character::Detail {
         [[nodiscard]] static Result<const CharacterMovementResult *> ReadMovement(const CharacterWorld &world,
                                                                                   CharacterSceneTickAttempt attempt,
                                                                                   CharacterControllerHandle controller);
+
+        /** @brief Advances the paired Physics world once and publishes this exact attempt with one-way dynamic interaction.
+         * @param world Staged owner. @param attempt Exact live attempt. @param physics Paired solver at its captured query revision.
+         * @param profile Immutable push limits. @param lifetime Checked at the host commitment fence.
+         * @return Success consumes the attempt. Admission failure leaves it staged for abort, with no impulse applied.
+         * @pre Exclusive scheduler commitment, without staged platform targets, deferred structural edits or injected solver work.
+         */
+        [[nodiscard]] static Result<void> CommitOneWayPush(CharacterWorld &world, CharacterSceneTickAttempt attempt,
+                                                           Physics::PhysicsWorld &physics, const CharacterPushProfile &profile,
+                                                           const CancellationToken &lifetime = {});
 
         /** @brief Publishes the preflighted candidate after the scheduler commitment fence.
          * @param world Exact active paired owner. @param attempt Current staged attempt. A mismatched caller breaks the commit invariant.

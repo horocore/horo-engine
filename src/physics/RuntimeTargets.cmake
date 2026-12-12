@@ -50,6 +50,8 @@ add_library(HoroPhysics STATIC
         physics/model/diagnostics/PhysicsSaturatingAdd.h
         physics/world/settings/PhysicsTransformAuthority.cpp
         physics/world/settings/PhysicsTransformContracts.cpp
+        physics/internal/CharacterBodyPush.h
+        physics/character/runtime/CharacterWorldPush.cpp
         physics/PhysicsWorld.cpp
         physics/world/query/PhysicsWorldQuery.cpp
         physics/world/query/PhysicsQueryEventCapability.cpp
@@ -79,6 +81,7 @@ if(HORO_BUILD_PHYSICS_NATIVE)
         physics/canonical/query/CanonicalPhysicsRuntimeQueryAuthority.cpp
         physics/canonical/query/CanonicalPhysicsRuntimeQueryBridge.cpp
         physics/canonical/diagnostics/CanonicalPhysicsRuntimeReadback.cpp
+        physics/canonical/scene/CanonicalPhysicsRuntimePush.cpp
         physics/canonical/scene/CanonicalPhysicsRuntimeScene.cpp
         physics/canonical/solver/CanonicalSolver.cpp
         physics/canonical/solver/CanonicalWorldSettings.cpp)

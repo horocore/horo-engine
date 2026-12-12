@@ -1020,6 +1020,40 @@ fallback; without it, missing query/impulse/proxy/reaction capability or an
 unqualified determinism tier rejects scene activation. Disabled interaction is an
 explicit mode, not a runtime error fallback.
 
+### One-way push implementation, revision 1
+
+A Scene owner can opt into `CharacterSceneFixedAccess::CommitOneWayPush`
+after staging at the next shared tick. This private operation consumes the
+attempt and advances both owners once. The existing `Commit` path creates no
+proxy, scans no contacts and schedules no impulses. The application host
+retains its default query-only behavior. Authored mode negotiation and
+bidirectional proxies remain separate work.
+
+The opt-in path requires a joined Physics publication, matching world, scene,
+filter generation and query revision, and the same fixed quantum. It requires
+an exclusive pre-step without deferred edits or staged platform targets.
+The owner checks cancellation at the commitment fence. On admission failure
+the host can abort the staged attempt and retry. A fatal solver failure after
+native integration begins follows the normal terminal world lifecycle.
+
+Only retained blocking sweeps with measured inbound velocity participate.
+The owner sorts by controller, body, authored child, point, normal and shape
+before applying any budget. A truncated result or more than 128 candidate
+contacts fails admission. The configured Character impulse capacity, Physics
+command limit and distinct-body budget can tighten these bounds.
+
+For contact velocity `v` relative to the body's point velocity, the normal
+component is `n * dot(v,n)`. Separating contacts contribute nothing. Multiply
+the normal and residual tangent by their respective transfer factors in
+[0, 1], then multiply their sum by the reduced mass
+`1 / (1 / virtualMass + inverseBodyMass)`. Clamp the magnitude to the
+smallest remaining contact, body or tick allowance in newton seconds.
+Opposite impulses both spend budget. All point velocities come from the
+same pre-step state. Physics applies the completed batch at the contact
+points and owns the resulting angular response. A sleeping body can be
+excluded explicitly. Query fixtures, sensors, statics, kinematics, locked
+translation and masses outside the inclusive profile window receive nothing.
+
 ## Crouching And Size Changes
 
 The controller supports runtime size changes:

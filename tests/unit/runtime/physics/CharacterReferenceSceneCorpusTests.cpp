@@ -1,6 +1,7 @@
 #include "CharacterReferenceSceneCorpus.h"
 #include "CharacterReferenceSceneCorpusTestHelpers.h"
 #include "Horo/Physics/PhysicsCollisionSchema.h"
+#include "internal/CharacterSceneFixedAccess.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <cmath>
+#include <limits>
 
 namespace Horo::Character {
     namespace {
@@ -74,7 +76,7 @@ namespace Horo::Character {
             Physics::CollisionProfileId profile;
             Physics::PhysicsQueryChannelId channel;
 
-            NativeScene(const Recipe &source, const bool reverse) : recipe(source) {
+            NativeScene(const Recipe &source, const bool reverse, std::uint32_t impulseCapacity = 0) : recipe(source) {
                 auto settings = Physics::Test::SmallWorldSettings().Values();
                 settings.world.gravity = {};
                 const auto policy = ControllerDescriptor({61, WorldId(), PhysicsWorldId(), 1, 101, 1});
@@ -116,6 +118,8 @@ namespace Horo::Character {
                 owner.physicsSnapshotRevision = physics->PublishedTick().publicationRevision;
                 CharacterWorldSettingsDescriptor configuration;
                 configuration.capacities.maximumControllers = recipe.controllers;
+                if (impulseCapacity)
+                    configuration.capacities.maximumStagedImpulses = impulseCapacity;
                 configuration.work.maximumQueriesPerTick = 512;
                 configuration.work.maximumCommandsPerTick = 32;
                 character = CharacterWorld::Prepare(owner, CharacterWorldSettings::Capture(configuration).Value()).Value();
@@ -400,6 +404,146 @@ namespace Horo::Character {
             scene.character->Shutdown();
             scene.physics->Shutdown();
             CHECK(ValidateCharacterLocomotionSnapshot(before, descriptor).HasValue());
+        }
+
+        /** @brief Start from a completed paired publication and capture a real off-center impact on a 1 kg box. */
+        void StagePush(NativeScene &scene, std::uint64_t attempt = 1, bool reverse = false) {
+            if (attempt == 1) {
+                auto first = FixedTick(1);
+                first.query = scene.Query(1);
+                REQUIRE(scene.character->AdvanceFixedTick(first).HasValue());
+                for (std::size_t i = 0; i < scene.recipe.controllers; ++i) {
+                    const auto index = reverse ? scene.recipe.controllers - 1 - i : i;
+                    auto command = Movement(scene.controllers[index], 2, 1);
+                    command.desiredVelocityMetersPerSecond = Math::Vec3{40, 0, 0};
+                    REQUIRE(scene.character->QueueMovementCommand(command).HasValue());
+                }
+            }
+            const auto result = Detail::CharacterSceneFixedAccess::Stage(*scene.character, {2, attempt},
+                                                                         {.delta = FixedTick(2).fixedDelta, .query = scene.Query(2)});
+            if (result.HasError())
+                UNSCOPED_INFO(result.ErrorValue().message);
+            REQUIRE(result.HasValue());
+            const auto movement = Detail::CharacterSceneFixedAccess::ReadMovement(*scene.character, {2, attempt}, scene.controllers[0]);
+            REQUIRE(movement.HasValue());
+            REQUIRE(movement.Value());
+            REQUIRE(movement.Value()->contactCount > 0);
+            const auto contacts = std::span{movement.Value()->contacts}.first(movement.Value()->contactCount);
+            const auto impact = std::ranges::find(contacts, scene.body, &CharacterSurfaceContact::body);
+            REQUIRE(impact != contacts.end());
+            REQUIRE(impact->impactVelocityMetersPerSecond);
+        }
+
+        const Recipe &PushRecipe(ReferenceScene kind) {
+            const auto found = std::ranges::find(Recipes, kind, &Recipe::scene);
+            REQUIRE(found != Recipes.end());
+            return *found;
+        }
+
+        constexpr Detail::CharacterPushProfile PushPolicy{1, 0.5F, 2, 1, 0, 3, 2, 1, 1, Physics::PhysicsWakePolicy::WakeIfSleeping};
+
+        TEST_CASE("One-way contact uses bounded reduced mass without granting pose authority", "[physics][native][character-push]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(PushRecipe(ReferenceScene::DynamicSleeping), false);
+            auto policy = PushPolicy;
+            float expected = 1;
+            SECTION("aggregate cap") {}
+            SECTION("per body") {
+                policy.perTick = 8;
+                expected = 2;
+            }
+            SECTION("per contact") {
+                policy.perTick = policy.perBody = 8;
+                expected = 3;
+            }
+            SECTION("equal masses exchange half of the closing momentum") {
+                policy.perTick = policy.perBody = policy.perContact = 100;
+                expected = 20;
+            }
+            SECTION("outside the mass window") {
+                policy.minimumMass = 1.1F;
+                expected = 0;
+            }
+            SECTION("preserve sleeping") {
+                policy.wake = Physics::PhysicsWakePolicy::PreserveSleeping;
+                expected = 0;
+            }
+            StagePush(scene);
+            const auto position = Access::ReadMovement(*scene.character, {2, 1}, scene.controllers[0]).Value()->finalPosition;
+            const auto advanced = Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy);
+            if (advanced.HasError())
+                UNSCOPED_INFO(advanced.ErrorValue().message);
+            REQUIRE(advanced.HasValue());
+            const auto state = scene.physics->ReadSceneBodyReconciliation(*scene.body).Value().state;
+            CHECK(state.linearVelocity.x == Catch::Approx(expected).epsilon(0.002));
+            CHECK((state.activity == Physics::PhysicsBodyActivity::Awake) == (expected > 0));
+            CHECK((Math::Length(state.angularVelocity) > 0) == (expected > 0));
+            CHECK(scene.physics->PublishedTick().appliedCommands == (expected > 0 ? 1 : 0));
+            CHECK(scene.physics->PublishedTick().completedTick == 2);
+            CHECK(scene.character->PublishedTick().completedTick == 2);
+            CHECK(scene.character->ControllerTransform(scene.controllers[0]).Value().position == position);
+            RequireError(Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy), CharacterErrors::InvalidState);
+        }
+
+        TEST_CASE("Multiple controllers share a body budget and overflow rejects the complete batch", "[physics][native][character-push]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const auto reverse = GENERATE(false, true);
+            const auto overflow = GENERATE(false, true);
+            auto recipe = PushRecipe(ReferenceScene::DynamicSleeping);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, reverse, overflow ? 1 : 2);
+            StagePush(scene, 1, reverse);
+            auto policy = PushPolicy;
+            policy.perContact = 1;
+            policy.perBody = 1.5F;
+            policy.perTick = 10;
+            const auto result = Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy);
+            const auto state = scene.physics->ReadSceneBodyReconciliation(*scene.body).Value().state;
+            if (overflow) {
+                RequireError(result, CharacterErrors::CapacityExceeded);
+                CHECK(scene.physics->PublishedTick().completedTick == 1);
+                CHECK(scene.character->PublishedTick().completedTick == 1);
+                CHECK(state.activity == Physics::PhysicsBodyActivity::Sleeping);
+                CHECK(state.linearVelocity == Math::Vec3{});
+                Access::Abort(*scene.character, {2, 1});
+                return;
+            }
+            REQUIRE(result.HasValue());
+            CHECK(scene.physics->PublishedTick().appliedCommands == 2);
+            CHECK(state.linearVelocity.x == Catch::Approx(1.5F).epsilon(0.002));
+        }
+
+        TEST_CASE("Stale and cancelled one-way attempts cannot wake the body or consume a queued movement",
+                  "[physics][native][character-push]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(PushRecipe(ReferenceScene::DynamicSleeping), true);
+            StagePush(scene);
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto before = physics.PublishedTick();
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            RequireError(Access::CommitOneWayPush(world, {2, 1}, physics, PushPolicy, cancelled.Token()),
+                         Physics::PhysicsErrors::QueryCancelled);
+            auto invalid = PushPolicy;
+            invalid.perTick = std::numeric_limits<float>::quiet_NaN();
+            RequireError(Access::CommitOneWayPush(world, {2, 1}, physics, invalid), CharacterErrors::DescriptorInvalid);
+            Access::Abort(world, {2, 1});
+            StagePush(scene, 2);
+            RequireError(Access::CommitOneWayPush(world, {2, 1}, physics, PushPolicy), CharacterErrors::InvalidState);
+            CHECK(physics.PublishedTick().publicationRevision == before.publicationRevision);
+            CHECK(world.PublishedTick().completedTick == 1);
+            auto retirement = physics.PrepareSceneGroup({}, {}).Value();
+            const std::array retired{*scene.body};
+            REQUIRE(retirement->PrepareRetirement(retired, {}, {}).HasValue());
+            REQUIRE(retirement->ValidatePublication().HasValue());
+            retirement->Publish();
+            scene.AddResidentBody();
+            REQUIRE(*scene.body != retired.front());
+            RequireError(Access::CommitOneWayPush(world, {2, 2}, physics, PushPolicy), Physics::PhysicsErrors::QuerySnapshotStale);
+            CHECK(physics.PublishedTick().completedTick == 1);
+            CHECK(world.PublishedTick().completedTick == 1);
+            Access::Abort(world, {2, 2});
         }
 
         TEST_CASE("Versioned Character reference scenes match authored outcomes and admission-order replay",

@@ -27,6 +27,8 @@ namespace Horo::Character {
             std::uint32_t applied{};
             std::optional<CharacterTransformPublication> teleport;
             CancellationToken teleportLifetime;
+            Duration delta;
+            bool hasPlatformTargets{};
         };
 
         /** @brief Target-private owned controller state prepared for later fixed-tick behavior. */

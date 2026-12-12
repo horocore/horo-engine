@@ -1,4 +1,5 @@
 #include "PhysicsWorldInternal.h"
+#include "internal/CharacterBodyPush.h"
 #include "state/canonical/abi/CanonicalPhysicsStateFpControl.h"
 #include "state/construction/plans/PhysicsStateConstructionPlans.h"
 #include "world/lifecycle/PhysicsWorldContainmentInternal.h"
@@ -568,8 +569,17 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsWorld::AdvanceFixedTick */
     Result<void> PhysicsWorld::AdvanceFixedTick(const PhysicsFixedTickInput &input) {
+        return AdvanceInternal(input, nullptr);
+    }
+
+    /** @copydoc PhysicsWorld::AdvanceInternal */
+    Result<void> PhysicsWorld::AdvanceInternal(const PhysicsFixedTickInput &input, const Character::Detail::CharacterPushFrame *push) {
         if (const auto admitted = CheckTickAdmission(*impl_, input); admitted.HasError())
             return admitted;
+        if (push &&
+            (impl_->identity != push->physicsWorld || impl_->querySceneGeneration != input.sceneGeneration ||
+             impl_->simulation.generation != push->filterGeneration || impl_->publication.Snapshot().publicationRevision != push->revision))
+            return Result<void>::Failure(MakeError(PhysicsErrors::QuerySnapshotStale));
         if (Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "Scene group preparation must complete before stepping."));
 
@@ -588,12 +598,23 @@ namespace Horo::Physics {
         if (frame.HasError())
             return Result<void>::Failure(frame.ErrorValue());
         const std::uint32_t eligible = frame.Value();
+        if (push && eligible != 0)
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "One-way pushes require an exclusive pre-step."));
         std::uint32_t applied{};
         if (const auto preStep = RunCanonicalPreStep(*impl_, input, eligible, applied); preStep.HasError())
             return preStep;
 
         if (const Result<void> jobs = Detail::RunInjectedSolverJobs(*impl_, input); jobs.HasError())
             return jobs;
+
+        if (push) {
+            const auto &settings = impl_->settings.Values();
+            const auto impulses = Detail::ApplyCanonicalPush(impl_->native, *push, settings.budgets.maximumCommandsPerTick,
+                                                             settings.bounds.localHalfExtentMeters);
+            if (impulses.HasError())
+                return Result<void>::Failure(impulses.ErrorValue());
+            applied += impulses.Value();
+        }
 
         if (const auto stepped = StepCanonicalWorldForTick(*impl_, input); stepped.HasError())
             return Result<void>::Failure(stepped.ErrorValue());

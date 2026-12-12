@@ -36,6 +36,8 @@ namespace Horo {
 }
 
 namespace Horo::Character::Detail {
+    class CharacterSceneFixedAccess;
+    struct CharacterPushFrame;
     class CharacterScenePlacement;
 }
 
@@ -789,6 +791,11 @@ namespace Horo::Physics {
 
     private:
         friend struct PhysicsWorldContainmentTestAccess;
+        friend class Character::Detail::CharacterSceneFixedAccess;
+
+        /** @brief Runs the ordinary joined step with optional preflighted Character input on the owner lane. */
+        [[nodiscard]] Result<void> AdvanceInternal(const PhysicsFixedTickInput &input, const Character::Detail::CharacterPushFrame *push);
+
         friend class Character::Detail::CharacterScenePlacement;
         friend class PhysicsSceneActivationCandidate;
         friend class PhysicsSceneBodyPreparation;

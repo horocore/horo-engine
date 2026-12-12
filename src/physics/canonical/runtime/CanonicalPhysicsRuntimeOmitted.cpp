@@ -136,6 +136,11 @@ namespace Horo::Physics::Detail {
         return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
     }
 
+    /** @copydoc ApplyCanonicalPush */
+    Result<std::uint32_t> ApplyCanonicalPush(CanonicalWorldHandle, const Character::Detail::CharacterPushFrame &, std::uint32_t, float) {
+        return Result<std::uint32_t>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
     /** @copydoc ReadCanonicalSceneBodyReconciliation */
     Result<PhysicsBodyReconciliation> ReadCanonicalSceneBodyReconciliation(const CanonicalWorldHandle, const PhysicsWorldId,
                                                                            const BodyHandle) {

@@ -328,7 +328,9 @@ namespace Horo::Character {
         const auto publicationLock = impl.synchronization.LockPublication();
         if (const auto valid = PreflightCommandFrame(impl, attempt.tick); valid.HasError())
             return valid;
-        impl.stagedSceneTick = StagedCharacterSceneTick{attempt, resolved.Value(), teleport, source.teleportLifetime};
+        impl.stagedSceneTick = StagedCharacterSceneTick{attempt,      resolved.Value(),
+                                                        teleport,     source.teleportLifetime,
+                                                        source.delta, !source.platformTargets.empty()};
         static_cast<void>(reservation.release());
         ticking.RetainForScene();
         return Result<void>::Success();

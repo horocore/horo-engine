@@ -24,6 +24,11 @@
 
 namespace Horo::Physics::Detail {
     class PhysicsEventProjection;
+    struct CanonicalWorldHandle;
+    /** @brief Validates and reduces all point impulses before the first native write. */
+    [[nodiscard]] Result<std::uint32_t> ApplyCanonicalPush(CanonicalWorldHandle world, const Character::Detail::CharacterPushFrame &frame,
+                                                           std::uint32_t commandLimit, float halfExtent);
+
     struct CanonicalSceneBodyBatchState;
 
     /** @brief Move-only unpublished native batch; destruction aborts on the Physics owner lane. */
