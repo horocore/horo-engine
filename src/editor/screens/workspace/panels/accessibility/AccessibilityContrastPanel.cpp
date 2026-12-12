@@ -1,6 +1,8 @@
 #include "AccessibilityContrastPanel.h"
 
+#include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/renderer/EditorViewportSurface.h"
 
@@ -22,16 +24,21 @@ namespace Horo::Editor {
 
     /** @copydoc AccessibilityContrastPanel::GetObservedEventTypes */
     std::vector<std::string> AccessibilityContrastPanel::GetObservedEventTypes() const {
-        return {};
+        return {WorkspacePanelClosedEvent::HoroEventTypeName};
     }
 
     /** @copydoc AccessibilityContrastPanel::OnAttach */
     void AccessibilityContrastPanel::OnAttach(PanelContext &context) {
         colorPreview_.viewport = context.viewportRenderer;
+        panelClosed_ = context.dataBus.Subscribe<WorkspacePanelClosedEvent>([this](const WorkspacePanelClosedEvent &event) {
+            if (event.panelId == GetId())
+                view_.Withdraw(ActiveColorPreview());
+        });
     }
 
     /** @copydoc AccessibilityContrastPanel::OnDetach */
     void AccessibilityContrastPanel::OnDetach() {
+        panelClosed_.Reset();
         view_.Withdraw(ActiveColorPreview());
         colorPreview_.viewport = nullptr;
     }

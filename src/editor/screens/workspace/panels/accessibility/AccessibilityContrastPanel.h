@@ -4,6 +4,7 @@
 
 #include "AccessibilityContrastView.h"
 #include "Horo/Editor/IWorkspacePanel.h"
+#include "Horo/Foundation/DataBus.h"
 
 namespace Horo::Editor {
     class IEditorViewportSurface;
@@ -48,5 +49,6 @@ namespace Horo::Editor {
 
         AccessibilityContrastView view_;
         ViewportColorPreview colorPreview_;
+        Subscription panelClosed_;
     };
 }  // namespace Horo::Editor
