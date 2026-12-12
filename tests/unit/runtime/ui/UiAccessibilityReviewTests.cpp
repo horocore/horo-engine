@@ -2,6 +2,43 @@
 #include "UiAccessibilityTestUtils.h"
 
 namespace Horo::Runtime::Ui {
+    TEST_CASE("Accessibility review follows renamed labels in retained order without replacing explicit names",
+              "[runtime_ui][accessibility][review][labels]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        auto publisher = MakePublisher(tree);
+        ProjectionFixture fixture;
+        fixture.nodes[2].name = {"\u00A0", UiAccessibilityTextSource::ResolvedMessage};
+        fixture.nodes[1].role = UiAccessibilityRole::Group;
+        fixture.nodes[1].name = {};
+        const std::array links{UiAccessibilityRelationInput{UiAccessibilityRelationKind::LabelledBy, fixture.nodes[3].element}};
+        fixture.nodes[1].relations = links;
+        fixture.nodes[0].relations = links;
+        std::swap(fixture.nodes[1], fixture.nodes[3]);
+
+        const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        REQUIRE(publisher.Publish(first).HasValue());
+        UiAccessibilityReviewLog log;
+        log.SetEnabled(true, true);
+        REQUIRE(log.Record(first, publisher).Value() == 4);
+        CHECK(log.Entry(0)->Name() == "Main menu");
+        CHECK(log.Entry(2)->Name() == "Open inventory");
+        CHECK(first.Nodes()[2].name.offset == first.Nodes()[3].name.offset);
+        CHECK(first.Nodes()[2].name.source == UiAccessibilityTextSource::UserContent);
+
+        fixture.nodes[1].name = {"Envanteri aç", UiAccessibilityTextSource::ResolvedMessage};
+        const auto next = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+        REQUIRE(publisher.Publish(next).HasValue());
+        REQUIRE(log.Record(next, publisher).Value() == 3);
+        CHECK(log.Entry(5)->node == next.Nodes()[2].id);
+        CHECK(log.Entry(5)->properties == static_cast<std::uint32_t>(UiAccessibilityProperty::Name));
+        CHECK(log.Entry(5)->Name() == "Envanteri aç");
+        CHECK(first.Text(first.Nodes()[2].name) == "Open inventory");
+        log.SetEnabled(true);
+        REQUIRE(log.Record(next, publisher).Value() == 3);
+        CHECK(log.Entry(1)->Name().empty());
+    }
+
     TEST_CASE("Accessibility QA journal requires the exact adopted publication even when revisions and nodes match",
               "[runtime_ui][accessibility][review]") {
         auto tree = MakeTree();

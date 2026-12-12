@@ -293,20 +293,38 @@ namespace Horo::Runtime::Ui {
         /** @brief Visits each node once, checking all edges for cycles but inheriting names only through explicit labels. */
         [[nodiscard]] bool VisitRelations(const std::size_t nodeIndex, const std::span<const UiAccessibilityNodeInput> nodes,
                                           const ProjectionLookup lookup, const std::span<RelationVisit> visits) {
-            auto &state = visits[nodeIndex];
-            if (state != RelationVisit::Unvisited)
-                return state != RelationVisit::Visiting;
-            state = RelationVisit::Visiting;
-            bool named = HasNameContent(nodes[nodeIndex].name.text);
+            auto &visit = visits[nodeIndex];
+            if (visit.state != RelationVisit::State::Unvisited)
+                return visit.state != RelationVisit::State::Visiting;
+            visit.state = RelationVisit::State::Visiting;
+            if (HasNameContent(nodes[nodeIndex].name.text))
+                visit.nameProvider = static_cast<std::uint32_t>(nodeIndex);
             for (const auto &relation : nodes[nodeIndex].relations) {
                 const auto target = FindProjectionIndex(lookup, relation.target);
                 if (target == std::numeric_limits<std::size_t>::max() || !VisitRelations(target, nodes, lookup, visits))
                     return false;
-                if (relation.kind == UiAccessibilityRelationKind::LabelledBy && visits[target] == RelationVisit::Named)
-                    named = true;
+                // Prefer an explicit name, then the first meaningful label in authored order.
+                if (relation.kind == UiAccessibilityRelationKind::LabelledBy && visit.nameProvider == NoUiAccessibilityIndex)
+                    visit.nameProvider = visits[target].nameProvider;
             }
-            state = named ? RelationVisit::Named : RelationVisit::Unnamed;
+            visit.state = RelationVisit::State::Complete;
             return true;
+        }
+
+        /** @brief Shares the retained label's owned text and provenance without charging it twice to the text budget. */
+        void ResolvePublishedNames(const std::span<UiAccessibilityNode> nodes, const UiAccessibilityProjection &input,
+                                   const std::span<const RelationVisit> visits, const ProjectionLookup reading) {
+            for (std::size_t index = 0; index < visits.size(); ++index) {
+                const auto provider = visits[index].nameProvider;
+                if (provider == NoUiAccessibilityIndex || provider == index)
+                    continue;
+                const auto retained = FindProjectionIndex(reading, input.nodes[index].element);
+                if (retained == std::numeric_limits<std::size_t>::max())
+                    continue;
+                // All links from retained nodes survived hidden-subtree filtering in PrepareReading.
+                const auto label = FindProjectionIndex(reading, input.nodes[provider].element);
+                nodes[retained].name = nodes[label].name;
+            }
         }
 
         struct ProjectionTotals final {
@@ -375,11 +393,11 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::AccessibilityFocusConflict);
             if (const auto relations = ValidateRelationTargets(projection.nodes, lookupScratch); relations.HasError())
                 return relations;
-            relationScratch.assign(projection.nodes.size(), RelationVisit::Unvisited);
+            relationScratch.assign(projection.nodes.size(), RelationVisit{});
             for (std::size_t index = 0; index < projection.nodes.size(); ++index) {
                 if (!VisitRelations(index, projection.nodes, lookupScratch, relationScratch))
                     return Failure<void>(UiErrors::AccessibilityRelationInvalid);
-                if (RequiresName(projection.nodes[index].role) && relationScratch[index] == RelationVisit::Unnamed)
+                if (RequiresName(projection.nodes[index].role) && relationScratch[index].nameProvider == NoUiAccessibilityIndex)
                     return Failure<void>(UiErrors::AccessibilityNameMissing);
             }
             return Result<void>::Success();
@@ -511,6 +529,7 @@ namespace Horo::Runtime::Ui {
 
         try {
             slot->Publish(tree, descriptor, reading, storage_->lookupScratch);
+            ResolvePublishedNames(slot->nodes, projection, storage_->relationScratch, storage_->lookupScratch);
             slot->PublishFocus(focusOrder, focusState);
         } catch (const std::bad_alloc &) {
             return Failure<UiAccessibilitySnapshot>(UiErrors::CapacityExceeded);

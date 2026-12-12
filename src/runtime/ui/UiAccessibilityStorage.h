@@ -19,11 +19,10 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
     using ProjectionLookup = std::span<const ProjectionLookupEntry>;
 
     /** @brief Tracks cycle detection and the resolved name evidence of each completed node. */
-    enum class RelationVisit : std::uint8_t {
-        Unvisited,
-        Visiting,
-        Unnamed,
-        Named
+    struct RelationVisit final {
+        enum class State : std::uint8_t { Unvisited, Visiting, Complete };
+        State state{State::Unvisited};
+        std::uint32_t nameProvider{NoUiAccessibilityIndex};
     };
 
     [[nodiscard]] std::size_t FindProjectionIndex(ProjectionLookup lookup, UiElementId element) noexcept;
