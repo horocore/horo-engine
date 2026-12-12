@@ -95,9 +95,12 @@ namespace Horo::Gameplay {
         // Preserve event retirement without constructing an unused command buffer on the fixed path.
         if (impl_->instances.empty())
             return Result<void>::Success();
+        // A callback can change the host's storage. Every behavior must observe the same tick-start values.
+        const auto preferences = assists ? *assists : GameplayAssistPreferences{};
+        const auto *const tickView = assists ? &preferences : nullptr;
         Runtime::SceneCommandBuffer commands;
         for (std::size_t index = 0; index < impl_->instances.size(); ++index)
-            if (auto updated = RunFixedInstance(index, input, delta, commands, evidence, assists, colorAccessibility); updated.HasError())
+            if (auto updated = RunFixedInstance(index, input, delta, commands, evidence, tickView, colorAccessibility); updated.HasError())
                 return updated;
         return impl_->CommitFixedCommands(std::move(commands), evidence);
     }

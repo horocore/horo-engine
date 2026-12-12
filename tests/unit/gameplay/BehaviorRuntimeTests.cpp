@@ -32,6 +32,7 @@ namespace {
         std::function<void()> onFactory;
         std::function<void()> onCreate;
         std::function<void()> onEnable;
+        std::function<void(const BehaviorContext &)> onFixed;
     };
 
     class RecordingBehavior final : public IBehaviorInstance {
@@ -68,6 +69,8 @@ namespace {
 
         void OnFixedUpdate(BehaviorContext &context, FixedDeltaTime) override {
             recorder_->calls.emplace_back("fixed");
+            if (recorder_->onFixed)
+                recorder_->onFixed(context);
             const auto input = context.InputActions();
             if (!input.empty() && input.front().down) {
                 auto transform = context.LocalTransform();
@@ -152,6 +155,34 @@ namespace {
         return std::move(definition).Value();
     }
 }  // namespace
+
+TEST_CASE("Gameplay assist changes during a callback reach every behavior on the next tick", "[gameplay][accessibility]") {
+    Recorder recorder;
+    auto registry = Registry(recorder, true);
+    auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+
+    GameplayAssistPreferences hostPreferences{.reactionTimeMultiplier = 2.0F};
+    std::vector<float> observed;
+    recorder.onFixed = [&](const BehaviorContext &context) {
+        const auto before = context.AssistPreferences();
+        REQUIRE(before.has_value());
+        observed.push_back(before->reactionTimeMultiplier);
+        hostPreferences.reactionTimeMultiplier = 3.0F;
+        CHECK(context.AssistPreferences().value().reactionTimeMultiplier == before->reactionTimeMultiplier);
+    };
+
+    REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &hostPreferences).HasValue());
+    REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &hostPreferences).HasValue());
+    CHECK(observed == std::vector<float>{2.0F, 2.0F, 3.0F, 3.0F});
+
+    recorder.onFixed = [](const BehaviorContext &context) {
+        CHECK_FALSE(context.AssistPreferences().has_value());
+    };
+    REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}).HasValue());
+}
 
 TEST_CASE("Gameplay group preparation never constructs callbacks and preserves the existing runner", "[prefab][gameplay]") {
     Recorder recorder;
