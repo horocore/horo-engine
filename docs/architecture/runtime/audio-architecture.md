@@ -861,6 +861,19 @@ tails and the longest aligned path. DSP faults invalidate all delay history.
 Pause suppresses direct voice input
 but preserves routing; the voice owner remains responsible for paused clocks.
 
+`PublishReload` explicitly requests history preservation for authored bus
+gain or mute changes. It requires an acknowledged source generation, a newer
+asset revision, unchanged catalog, profile, routes and effects, and a nonzero
+matching provider migration key on each insert. Providers must change that
+key whenever prepared code or state ceases to be interchangeable. Automation
+bindings require ordinary replacement. Incompatible, stale or over-budget
+requests leave the active graph untouched. At the accepted boundary the
+complete DSP owners and backing storage move together, including delay history
+and pending tails. The new meter begins a fresh generation. The fader reaches
+the new target on the last requested frame, up to one maximum callback size.
+A second reload ramps from the current amplitude. Displaced owners retire on
+control after acknowledgement.
+
 `MixerGraphRuntime` retains at most one active and one pending plan, with a combined
 backing-byte budget. The control owner submits the existing `AudioSwapGraphCommand`
 through scene-gated `AudioCommandStaging`. The host dispatcher passes its consumed

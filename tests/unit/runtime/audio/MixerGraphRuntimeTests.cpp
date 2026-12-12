@@ -228,3 +228,88 @@ TEST_CASE("Mixer joined native callback permits detached cleanup without a final
     REQUIRE(runtime->Reconcile().status == MixerRenderStatus::Quiesced);
     REQUIRE(runtime->CompleteShutdown(Scope, true) == MixerRenderStatus::Quiesced);
 }
+
+TEST_CASE("Mixer compatible reload fades bus gain across block boundaries without callback destruction", "[audio][mixer][reload]") {
+    Probe original, replacement;
+    Factory firstFactory(original), nextFactory(replacement);
+    firstFactory.migrationKey = nextFactory.migrationKey = 17;
+    auto runtime = Runtime();
+    auto staging = Staging();
+    auto asset = Asset(true);
+    asset.buses[1].effects.front().parameters = MixerGainEffectParameters{};
+    auto first = Plan(asset, 1, &firstFactory);
+    Block input, output;
+    input.Fill(1);
+    std::array voices{Voice(*first, input)};
+    auto initial = Publish(*runtime, staging, first);
+    REQUIRE(runtime->Render(Scope, &initial, voices, output.View()).generation == 1);
+    REQUIRE(runtime->Reconcile().generation == 1);
+    asset.buses[1].defaults.muted = true;
+    auto second = Plan(asset, 2, &nextFactory);
+    voices[0] = Voice(*second, input);
+    REQUIRE(runtime->PublishReload(second, Identity(2), staging, 1, 4).status == AudioCommandStagingStatus::Ok);
+    auto record = ConsumePublished(staging);
+    original.callback = replacement.callback = true;
+    const auto allocations = Horo::Tests::AllocationProbe::Count();
+    const auto frees = Horo::Tests::AllocationProbe::FreeCount();
+    const auto result = runtime->Render(Scope, &record, voices, output.View(2));
+    const auto acquired = Horo::Tests::AllocationProbe::Count() - allocations;
+    const auto released = Horo::Tests::AllocationProbe::FreeCount() - frees;
+    original.callback = replacement.callback = false;
+    REQUIRE(result.status == MixerRenderStatus::Rendered);
+    REQUIRE(result.generation == 2);
+    REQUIRE(acquired == 0);
+    REQUIRE(released == 0);
+    REQUIRE(output.left[0] == 0.75F);
+    REQUIRE(output.right[1] == 0.5F);
+    REQUIRE(runtime->Reconcile().generation == 2);
+    REQUIRE(original.destroyed == 0);
+    REQUIRE(replacement.destroyed == 1);
+    REQUIRE(runtime->Render(Scope, &record, voices, output.View()).status == MixerRenderStatus::InvalidCommand);
+    REQUIRE(output.left[0] == 0.25F);
+    REQUIRE(output.right[1] == 0);
+    ShutDown(*runtime, output);
+    REQUIRE(original.destroyed == 1);
+    REQUIRE(original.destroyedOnCallback == 0);
+    REQUIRE(replacement.destroyedOnCallback == 0);
+}
+
+TEST_CASE("Mixer rejects incompatible reload before staging and preserves last usable generation", "[audio][mixer][reload]") {
+    Probe probe;
+    Factory factory(probe);
+    factory.migrationKey = 7;
+    auto runtime = Runtime();
+    auto staging = Staging();
+    auto asset = Asset(true);
+    auto first = Plan(asset, 1, &factory);
+    Block input, output;
+    input.Fill(0.25F);
+    std::array voices{Voice(*first, input)};
+    auto initial = Publish(*runtime, staging, first);
+    REQUIRE(runtime->Render(Scope, &initial, voices, output.View()).generation == 1);
+    const auto before = output.left[0];
+    REQUIRE(runtime->Reconcile().generation == 1);
+    std::uint64_t source = 1;
+    SECTION("foreign provider") {
+        factory.migrationKey = 8;
+    }
+    SECTION("no provider guarantee") {
+        factory.migrationKey = 0;
+    }
+    SECTION("removed insert") {
+        asset.buses[1].effects.clear();
+    }
+    SECTION("changed authored node") {
+        asset.buses[1].effects.front().bypassed = true;
+    }
+    SECTION("stale source generation") {
+        source = 2;
+    }
+    auto next = Plan(asset, 2, &factory);
+    REQUIRE(runtime->PublishReload(next, Identity(2), staging, source, 4).status == AudioCommandStagingStatus::InvalidCommand);
+    REQUIRE(next != nullptr);
+    REQUIRE(staging.Pump(1).published == 0);
+    REQUIRE(runtime->Render(Scope, nullptr, voices, output.View()).generation == 1);
+    REQUIRE(output.left[0] == before);
+    ShutDown(*runtime, output);
+}

@@ -147,7 +147,7 @@ namespace Horo::Tests::MixerFixture {
             node->descriptor_.maximumFrames = maximumFrames;
             if (mismatchedFormat)
                 node->descriptor_.outputs.front().format.layout = MakeAudioSpeakerLayout(AudioSpeakerPreset::Mono);
-            return Result<MixerDSPStrategy>::Success({std::move(node), operations});
+            return Result<MixerDSPStrategy>::Success({std::move(node), operations, std::nullopt, migrationKey});
         }
 
         bool sidechain{};
@@ -155,6 +155,7 @@ namespace Horo::Tests::MixerFixture {
         std::size_t scratch{64};
         bool allocationFree{true};
         std::uint64_t operations{4};
+        std::uint64_t migrationKey{};
         bool failCreate{};
         bool noNode{};
         bool mismatchedFormat{};

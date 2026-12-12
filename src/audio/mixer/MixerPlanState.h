@@ -34,6 +34,7 @@ namespace Horo::Audio {
             std::vector<AudioDSPParameterValue> parameters;
             std::optional<std::size_t> detectorBus; /**< Earlier bus in the same execution order. */
             std::size_t stateOffset{};
+            std::uint64_t migrationKey{};
             Delay alignMain, alignDetector, bypass;
         };
 
@@ -47,6 +48,8 @@ namespace Horo::Audio {
             float gain{1.0F}; /**< Callback value, separate from the immutable compiled fader descriptor. */
             bool muted{};
             Delay direct;
+            float fadeGain{};
+            std::uint32_t fadeRemaining{};
         };
 
         /** @brief Fixed 48 kHz analysis state owned by one prepared graph generation. */
@@ -123,6 +126,8 @@ namespace Horo::Audio {
         std::uint64_t sampleOperations{};
         bool automationBound{};
         std::uint64_t drainFrames{};
+        bool preserveHistory{};
+        std::uint32_t fadeFrames{};
 
         AudioMemoryHandle handle; /**< Assigned once before release-publication, never changed while visible. */
         std::uint64_t sequence{};

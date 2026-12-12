@@ -224,6 +224,7 @@ namespace Horo::Audio {
             insert.descriptor = strategy.node->Descriptor();
             insert.node = std::move(strategy.node);
             insert.effect = effect;
+            insert.migrationKey = strategy.migrationKey;
             if (const Result<void> valid = ValidateInsert(insert.descriptor, bus.format, s.profile.maximumFrames, effect.bypassed,
                                                          strategy.sidechainSource.has_value());
                 valid.HasError())

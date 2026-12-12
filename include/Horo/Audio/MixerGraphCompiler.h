@@ -64,6 +64,7 @@ namespace Horo::Audio {
         std::unique_ptr<IAudioDSPNode> node;
         std::uint64_t maximumOperationsPerFrame{}; /**< Positive bound includes all channels and private DSP work. */
         std::optional<AudioBusId> sidechainSource{}; /**< Required second input reads this bus's current post-fader tap. */
+        std::uint64_t migrationKey{}; /**< Zero disables reuse. Equal keys guarantee equivalent prepared strategies for equal effects. */
     };
 
     /** @brief Explicit off-callback construction port; returned nodes own every provider/code lease.
@@ -245,6 +246,15 @@ namespace Horo::Audio {
          */
         [[nodiscard]] AudioCommandAdmission Publish(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
                                                     AudioCommandStaging &staging) noexcept;
+        /** @brief Preserve compatible, non-automated DSP history across authored bus fader changes.
+         * @param plan Detached replacement. Only accepted publication consumes it.
+         * @param current Exact replacement identity. @param staging Same control-owned transport as Publish.
+         * @param sourceGeneration Required reconciled generation. @param fadeFrames Linear amplitude ramp, zero for immediate.
+         * @return Admission status. Incompatible providers or topology leave the live graph untouched.
+         */
+        [[nodiscard]] AudioCommandAdmission PublishReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                          AudioCommandStaging &staging, std::uint64_t sourceGeneration,
+                                                          std::uint32_t fadeFrames) noexcept;
         /** @brief Render one complete buffer boundary and at most one host-dispatched graph command.
          * @param scope Exact admitted runtime/epoch/context; foreign entry cannot mutate active state.
          * @param swap Optional record consumed from existing staging by the host dispatcher; only SwapGraph is admitted.

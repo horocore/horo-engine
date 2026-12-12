@@ -162,12 +162,19 @@ namespace Horo::Audio::MixerDetail {
         }
 
         /** @brief Publish separate post-fader storage without modifying pre-fader samples still read by sends. */
-        bool Fader(const MixerCompiledBus &bus, const BusState &processing, const std::uint32_t frames) noexcept {
-            for (std::size_t c = 0; c < bus.layout.orderedChannels.size(); ++c)
-                for (std::uint32_t f = 0; f < frames; ++f)
-                    if (!Store(static_cast<double>(processing.pre[c][f]) * (processing.muted ? 0.0F : processing.gain),
-                               processing.post[c][f]))
+        bool Fader(const MixerCompiledBus &bus, BusState &processing, const std::uint32_t frames) noexcept {
+            const float target = processing.muted ? 0.0F : processing.gain;
+            for (std::uint32_t f = 0; f < frames; ++f) {
+                float gain = target;
+                if (processing.fadeRemaining) {
+                    const auto remaining = processing.fadeRemaining--;
+                    gain = remaining == 1 ? target : processing.fadeGain + (target - processing.fadeGain) / static_cast<float>(remaining);
+                    processing.fadeGain = gain;
+                }
+                for (std::size_t c = 0; c < bus.layout.orderedChannels.size(); ++c)
+                    if (!Store(static_cast<double>(processing.pre[c][f]) * gain, processing.post[c][f]))
                         return false;
+            }
             return true;
         }
 

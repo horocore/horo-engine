@@ -57,7 +57,7 @@ namespace {
                 return Result<MixerDSPStrategy>::Success(
                     {std::make_unique<SidechainDuckNode>(format, settings, 16), 256, IdOf<AudioBusId>(5)});
             }
-            return Result<MixerDSPStrategy>::Success({std::make_unique<DelayedTap>(format, fault), 24});
+            return Result<MixerDSPStrategy>::Success({std::make_unique<DelayedTap>(format, fault), 24, std::nullopt, 73});
         }
         bool fault{};
     };
@@ -166,5 +166,30 @@ TEST_CASE("Mixer compensates only the earlier sidechain input and keeps the rout
     REQUIRE(output.right[0] == 0);
     REQUIRE(std::abs(output.left[3] - 0.25F) < 1e-6F);
     REQUIRE(output.right[3] == 1);
+    ShutDown(*runtime, output);
+}
+
+TEST_CASE("Compatible reload keeps delayed routes and insert tails after old storage retirement", "[mixer][reload]") {
+    auto profile = Profile();
+    profile.maximumLatencyFrames = 3;
+    DelayFactory factory;
+    auto plan = Plan(Asset(true), 1, &factory, profile);
+    Block impulse, output;
+    impulse.left[0] = 1;
+    const std::array voices{Voice(*plan, impulse, 2, 1), Voice(*plan, impulse, 3, 2)};
+    auto runtime = Runtime(profile);
+    auto staging = Staging();
+    auto record = Publish(*runtime, staging, plan);
+    REQUIRE(runtime->Render(Scope, &record, voices, output.View(1)).drainFrames == 4);
+    REQUIRE(runtime->Reconcile().generation == 1);
+    auto next = Plan(Asset(true), 2, &factory, profile);
+    REQUIRE(runtime->PublishReload(next, Identity(2), staging, 1, 0).status == AudioCommandStagingStatus::Ok);
+    auto swap = ConsumePublished(staging);
+    REQUIRE(runtime->Render(Scope, &swap, {}, output.View(2)).drainFrames == 2);
+    REQUIRE(runtime->Reconcile().generation == 2);
+    REQUIRE(runtime->Render(Scope, nullptr, {}, output.View()).drainFrames == 0);
+    REQUIRE(output.left[0] == 2);
+    REQUIRE(output.left[1] == 0.5F);
+    REQUIRE(output.left[2] == 0);
     ShutDown(*runtime, output);
 }

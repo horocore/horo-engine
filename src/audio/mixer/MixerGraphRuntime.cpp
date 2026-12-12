@@ -40,6 +40,54 @@ namespace Horo::Audio {
                    plan.profile == runtime.descriptor.profile;
         }
 
+        /** @brief Match immutable contracts only. Active gain, ring cursors and node internals belong to the callback. */
+        bool CompatibleInsert(const MixerDetail::Insert &a, const MixerDetail::Insert &b) noexcept {
+            return a.migrationKey != 0 && a.migrationKey == b.migrationKey && a.effect == b.effect && a.detectorBus == b.detectorBus &&
+                   a.descriptor.latencyFrames == b.descriptor.latencyFrames && a.descriptor.tailFrames == b.descriptor.tailFrames &&
+                   a.descriptor.memory.stateBytes == b.descriptor.memory.stateBytes &&
+                   a.descriptor.memory.scratchBytes == b.descriptor.memory.scratchBytes;
+        }
+
+        /** @brief Preserve whole storage only for identical route, code and preparation contracts with independent faders. */
+        bool CompatibleReload(const MixerRenderPlan::State &a, const MixerRenderPlan::State &b, const std::uint32_t fade) noexcept {
+            if (a.automationBound || b.automationBound || a.identity.catalogRevision != b.identity.catalogRevision ||
+                a.identity.profileRevision != b.identity.profileRevision || a.identity.assetRevision >= b.identity.assetRevision ||
+                a.buses.size() != b.buses.size() || a.routes != b.routes || a.storageBytes != b.storageBytes ||
+                a.sampleOperations != b.sampleOperations || fade > MaximumAudioCallbackFrames)
+                return false;
+            const auto extra = a.buses.size() * (16ULL + (fade ? 12ULL * a.profile.maximumFrames : 0ULL));
+            if (extra > a.profile.maximumSampleOperations - a.sampleOperations)
+                return false;
+            for (std::size_t i = 0; i < a.routeState.size(); ++i)
+                if (a.routeState[i].kind != b.routeState[i].kind)
+                    return false;
+            for (std::size_t i = 0; i < a.buses.size(); ++i) {
+                const auto &left = a.buses[i];
+                const auto &right = b.buses[i];
+                if (left.id != right.id || left.role != right.role || left.layout != right.layout || left.paused != right.paused ||
+                    left.incomingCount != right.incomingCount ||
+                    !std::ranges::equal(a.processing[i].inserts, b.processing[i].inserts, CompatibleInsert))
+                    return false;
+            }
+            return true;
+        }
+
+        /** @brief Transfer complete prepared owners at one block boundary. The displaced candidate retires on control. */
+        void Migrate(MixerRenderPlan::State &live, MixerRenderPlan::State &next) noexcept {
+            live.storage.swap(next.storage);
+            live.processing.swap(next.processing);
+            live.routeState.swap(next.routeState);
+            next.drainFrames = live.drainFrames;
+            for (std::size_t i = 0; i < next.processing.size(); ++i) {
+                auto &bus = next.processing[i];
+                if (!bus.fadeRemaining)
+                    bus.fadeGain = bus.muted ? 0.0F : bus.gain;
+                bus.gain = next.buses[i].gain;
+                bus.muted = false;
+                bus.fadeRemaining = bus.fadeGain == bus.gain ? 0 : next.fadeFrames;
+            }
+        }
+
         /** @brief Charge active plus pending backing storage with checked subtraction. */
         bool BackingFits(const MixerGraphRuntime::State &runtime, const MixerRenderPlan &plan) noexcept {
             const std::size_t retained = runtime.activeSlot == -1 ? 0 : runtime.plans[runtime.activeSlot]->StorageBytes();
@@ -133,6 +181,31 @@ namespace Horo::Audio {
         return admission;
     }
 
+    /** @copydoc MixerGraphRuntime::PublishReload */
+    AudioCommandAdmission MixerGraphRuntime::PublishReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                           AudioCommandStaging &staging, const std::uint64_t sourceGeneration,
+                                                           const std::uint32_t fadeFrames) noexcept {
+        using enum AudioCommandStagingStatus;
+        State &s = *state_;
+        if (s.closed.load())
+            return {Closed};
+        if (s.pendingSlot != -1)
+            return {Busy};
+        if (s.activeSlot == -1 || !plan || !ValidCandidate(s, *plan->state_, current))
+            return {InvalidCommand};
+        const auto &active = *s.plans[s.activeSlot]->state_;
+        if (sourceGeneration != active.identity.generation || !CompatibleReload(active, *plan->state_, fadeFrames))
+            return {InvalidCommand};
+        plan->state_->preserveHistory = true;
+        plan->state_->fadeFrames = fadeFrames;
+        auto admission = Publish(plan, current, staging);
+        if (plan) {
+            plan->state_->preserveHistory = false;
+            plan->state_->fadeFrames = 0;
+        }
+        return admission;
+    }
+
     /** @copydoc MixerGraphRuntime::Render */
     MixerRenderResult MixerGraphRuntime::Render(const AudioCommandScope &scope, const AudioCommandRecord *swap,
                                                 const std::span<const MixerVoiceInput> voices,
@@ -172,6 +245,8 @@ namespace Horo::Audio {
             if (!MatchingCommand(scope, *swap, prepared, s.callbackSequence)) {
                 invalidCommand = true;
             } else {
+                if (prepared->preserveHistory)
+                    Migrate(*s.active->state_, *candidate->state_);
                 s.active = candidate;
                 s.callbackSequence = swap->sequence;
             }
