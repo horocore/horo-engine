@@ -55,6 +55,7 @@ namespace Horo::Audio {
         AudioAcousticQuery ray; /**< Exact accepted segment for overlays. Invalid during neutral recovery. */
         std::uint64_t ageUpdates{}; /**< Control ticks since sampling. Zero when no segment is retained. */
         AudioAcousticStatus reason{AudioAcousticStatus::Ok}; /**< Ok for retained evidence, otherwise the neutral recovery cause. */
+        std::uint64_t controlUpdate{}; /**< Latest settled control tick, including neutral recovery without a ray. */
     };
 
     /** @brief Single control owner. No provider, world or callback borrow is retained across calls. */

@@ -81,6 +81,8 @@ namespace Horo::Audio {
         std::array<AudioZoneLayer, MaximumAudioZones> layers{};
         std::array<AudioZoneTarget, MaximumScheduledAudioCommands> targets{};
         std::size_t layerCount{}, targetCount{};
+        AudioSpatialIdentity source{};   /**< Exact transition subject when supplied. */
+        AudioSpatialIdentity listener{}; /**< Exact transition subject when supplied. */
     };
 
     /** @brief Rejections leave caller storage and live automation untouched. */

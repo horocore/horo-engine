@@ -126,6 +126,7 @@ add_library(HoroAudioMixer STATIC
         audio/mixer/AudioAccessibilityMix.cpp
         audio/mixer/AudioDSPPluginRegistry.cpp
         audio/mixer/EnvironmentReverb.cpp
+        audio/mixer/SpatialEnvironmentDebug.cpp
         audio/mixer/AudioProjectSettings.cpp
         audio/mixer/MixerGraphCompiler.cpp
         audio/mixer/MixerCycleEvidence.cpp

@@ -217,6 +217,8 @@ namespace Horo::Audio {
         if (std::this_thread::get_id() != ownerThread_ || listener != listener_ || !source.IsValid() || source.slot > ramps_.size() ||
             ramps_[source.slot - 1].source != source)
             return std::nullopt;
-        return ramps_[source.slot - 1].value;
+        auto value = ramps_[source.slot - 1].value;
+        value.controlUpdate = update_;
+        return value;
     }
 }  // namespace Horo::Audio

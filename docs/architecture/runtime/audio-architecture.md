@@ -2608,6 +2608,15 @@ creates no device/backend and retains no preview, scene or callback state. See
 [Mixer document commands](../../guides/mixer-document-commands.md) for the additive
 consumer contract, lifecycle and migration path.
 
+For AUD-009.6, `SpatialEnvironmentDebug` copies up to four selected source and listener
+pairs into a control-thread snapshot. The host supplies successful spatial extractions
+from one frame and optionally a settled scene-local raycast owner and resolved zone
+reports for both subjects. The capture checks the graph, scene, slot, generation,
+control tick and spatial sequence. Mismatches retain the last publication. Empty pages
+clear the view. A positive control-tick interval bounds inspection attempts, including
+rejected pairs. Recreate the capture on scene or mixer replacement. The host owns the
+handoff and scene-local raycast mapping. Refresh performs no DSP reads or world queries.
+
 [AUD-009](https://github.com/HoroCore/horo-engine/issues/615) delivers these
 workflows for M5 — 1.0. Middleware/procedural/capture-specific authoring surfaces
 follow their Post-1.0 capability boundaries and are not implied by the core tools.

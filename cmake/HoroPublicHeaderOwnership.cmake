@@ -996,6 +996,7 @@ horo_configure_target_header_boundary(HoroAudioMixer PUBLIC_HEADERS
     Horo/Audio/AudioDSPPluginABI.h
     Horo/Audio/AudioDSPPluginRegistry.h
     Horo/Audio/EnvironmentReverb.h
+    Horo/Audio/SpatialEnvironmentDebug.h
     Horo/Audio/AudioProjectSettings.h
     Horo/Audio/MixerGraphCompiler.h
 )

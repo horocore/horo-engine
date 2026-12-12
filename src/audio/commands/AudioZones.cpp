@@ -201,6 +201,8 @@ namespace Horo::Audio {
         report->scene = transition.scene;
         report->controlUpdate = transition.controlUpdate;
         report->graphGeneration = transition.graphGeneration;
+        report->source = transition.source;
+        report->listener = transition.listener;
         for (const auto &layer : layers) {
             const auto &region = *layer.region;
             report->layers[report->layerCount++] = {region.id, region.shape, region.subject, layer.depth, layer.coverage};
