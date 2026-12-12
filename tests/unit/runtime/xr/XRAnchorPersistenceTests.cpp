@@ -34,6 +34,7 @@ namespace Horo::XR {
             bool available{true};
             const ErrorCodeDescriptor *resolveFault{};
             std::function<void()> onClock;
+            std::function<void()> onFindLive;
             mutable unsigned lookups{};
 
             Result<void> Admit(const XRAnchorStoreScope &) const override {
@@ -47,6 +48,8 @@ namespace Horo::XR {
             }
 
             Result<XRProtectedAnchorEntry> FindLive(const XRAnchorStoreScope &, const XRSpatialAnchorId &anchor) const override {
+                if (onFindLive)
+                    onFindLive();
                 return anchor == live ? Result<XRProtectedAnchorEntry>::Success(entry)
                                       : Result<XRProtectedAnchorEntry>::Failure(MakeError(XRErrors::IdentityStale));
             }
@@ -272,6 +275,19 @@ namespace Horo::XR {
             fixture.store->onClock = {};
             fixture.store->authorized = true;
             CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
+        }
+        SECTION("the clock cannot release the registry and still expose a durable reference") {
+            fixture.store->onClock = [&fixture] {
+                fixture.anchors.reset();
+            };
+            RequireFailureIdentity(fixture.owner->Read(), XRErrors::IdentityStale);
+        }
+        SECTION("releasing the registry during live lookup prevents recording") {
+            fixture.store->onFindLive = [&fixture] {
+                fixture.anchors.reset();
+            };
+            RequireFailureIdentity(fixture.owner->RecordLocalized(fixture.store->live, Take(XRRuntimeTime::Create(60))),
+                                   XRErrors::IdentityStale);
         }
         SECTION("revoked local access fails the aggregate gate") {
             REQUIRE(transaction.Prepare().HasValue());
