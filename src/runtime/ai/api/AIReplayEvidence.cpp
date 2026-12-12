@@ -20,8 +20,8 @@ namespace Horo::AI {
             const auto &decision = manifest.boundaries[DecisionIndex];
             const auto &canonical = manifest.boundaries[CanonicalIndex];
             if ((decision.coverage == Deterministic) != manifest.decisionSubject.IsValid() ||
-                (decision.coverage == Deterministic && decision.schemaVersion != DecisionTraceHeader::CurrentVersion) ||
-                (canonical.coverage == Deterministic && canonical.schemaVersion != AiCanonicalRecordVersion &&
+                (decision.coverage != Omitted && decision.schemaVersion != DecisionTraceHeader::CurrentVersion) ||
+                (canonical.coverage != Omitted && canonical.schemaVersion != AiCanonicalRecordVersion &&
                  canonical.schemaVersion != AiCanonicalReferenceRecordVersion))
                 return false;
             return std::ranges::all_of(manifest.boundaries, [](const auto &source) {

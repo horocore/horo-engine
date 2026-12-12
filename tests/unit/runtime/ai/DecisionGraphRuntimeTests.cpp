@@ -64,6 +64,30 @@ namespace Horo::AI {
             CheckTraceReplay(sources, trace, {});
         }
 
+        TEST_CASE("Nondeterministic AI replay boundaries still require supported schemas", "[ai][decision-graph-runtime][replay]") {
+            constexpr auto scene = static_cast<std::size_t>(AiReplayBoundary::SceneInput);
+            constexpr auto decision = static_cast<std::size_t>(AiReplayBoundary::Decision);
+            constexpr auto canonical = static_cast<std::size_t>(AiReplayBoundary::CanonicalAi);
+            const auto digest = ComputeSha256(std::as_bytes(std::span{"replay fixture"}));
+            AiReplayManifest manifest;
+            manifest.boundaries[scene] = {AiReplayCoverage::Deterministic, 1, digest};
+            manifest.boundaries[decision] = {AiReplayCoverage::Nondeterministic, DecisionTraceHeader::CurrentVersion, digest};
+            manifest.boundaries[canonical] = {AiReplayCoverage::Nondeterministic, AiCanonicalReferenceRecordVersion, digest};
+            std::array ticks{AiReplayTick{.tick = 1}};
+            ticks.front().observations[scene] = AiReplayObservation{{1, 1}, digest};
+            const auto supported = CompareAiReplayEvidence(manifest, ticks, manifest, ticks);
+            REQUIRE(supported.HasValue());
+            CHECK_FALSE(supported.Value());
+
+            SECTION("an unsupported decision trace version is rejected even when both manifests agree") {
+                ++manifest.boundaries[decision].schemaVersion;
+            }
+            SECTION("an unsupported canonical record version is rejected even when both manifests agree") {
+                ++manifest.boundaries[canonical].schemaVersion;
+            }
+            TestSupport::ExpectError(CompareAiReplayEvidence(manifest, ticks, manifest, ticks), AIErrors::CanonicalSchemaUnsupported);
+        }
+
         TEST_CASE("Decision replay locates the first changed operation in the original trace", "[ai][decision-graph-runtime][replay]") {
             Fixture fixture;
             auto source = TransitionChain(1);
