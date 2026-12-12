@@ -1,3 +1,4 @@
+#include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRSessionEvents.h"
 #include "support/OpenXREventScriptTestSupport.h"
 #include "support/OpenXRNativeTestSupport.h"
@@ -302,6 +303,47 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(retained.Value().actionsInterrupted);
             CHECK(f.script.polls == polls);
             REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+        }
+
+        TEST_CASE("OpenXR synchronization cannot replace an unconsumed Ready or an outstanding Stop", "[xr][native][events][recovery]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK_FALSE(f.events.Running());
+            SECTION("An early synchronized event preserves readiness for a deferred begin") {
+                f.script.Push(XR_SESSION_STATE_SYNCHRONIZED);
+                RequireFailureIdentity(f.events.Poll(false), XRSessionErrors::TransitionInvalid);
+                CHECK(f.sessions.Snapshot().state == XRSessionState::Ready);
+                CHECK(f.script.begins == 0);
+                REQUIRE(f.events.Poll(true).HasValue());
+            }
+            SECTION("A late synchronized event cannot strand a stop while frame retirement is pending") {
+                REQUIRE(f.events.Poll(true).HasValue());
+                REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+                f.script.Push(XR_SESSION_STATE_STOPPING);
+                f.script.Push(XR_SESSION_STATE_SYNCHRONIZED);
+                RequireFailureIdentity(f.events.Poll(false), XRSessionErrors::TransitionInvalid);
+                CHECK(f.sessions.Snapshot().state == XRSessionState::Stopping);
+                CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+                CHECK(f.script.ends == 0);
+                CHECK(f.script.exits == 0);
+                REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+                REQUIRE(f.events.Poll(false).HasValue());
+                CHECK(f.script.ends == 1);
+                CHECK_FALSE(f.events.Running());
+                f.script.Push(XR_SESSION_STATE_IDLE);
+                f.script.Push(XR_SESSION_STATE_READY);
+                REQUIRE(f.events.Poll(true).HasValue());
+            }
+            REQUIRE(f.events.Running());
+            const auto begins = f.script.begins;
+            f.script.Push(XR_SESSION_STATE_SYNCHRONIZED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            CHECK(f.sessions.Snapshot().admitsFrames);
+            CHECK(f.script.begins == begins);
+            f.script.Push(XR_SESSION_STATE_STOPPING);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK(f.script.ends == begins);
         }
 
         TEST_CASE("OpenXR native end waits for the canonical frame obligation and rejects reentry", "[xr][native][events]") {

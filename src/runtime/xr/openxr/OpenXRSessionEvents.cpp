@@ -144,9 +144,8 @@ namespace Horo::XR::OpenXRInternal {
             case XR_SESSION_STATE_FOCUSED:
                 return sessions_->ApplyEvent(session_, BecameFocused);
             case XR_SESSION_STATE_SYNCHRONIZED:
-                if (previous == XRSessionState::Visible || previous == XRSessionState::Focused)
-                    return sessions_->ApplyEvent(session_, VisibilityLost);
-                return Result<void>::Success();
+                // Only a running epoch may synchronize. Reject an invalid transition before it replaces READY or STOPPING.
+                return sessions_->ApplyEvent(session_, VisibilityLost);
             case XR_SESSION_STATE_STOPPING:
                 return sessions_->ApplyEvent(session_, Stopping);
             case XR_SESSION_STATE_LOSS_PENDING:
