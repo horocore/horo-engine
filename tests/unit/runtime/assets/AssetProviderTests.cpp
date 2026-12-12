@@ -40,14 +40,15 @@ namespace {
 
         Result<std::vector<std::uint8_t>> Load(AssetId, const CancellationToken &cancellation) const override {
             entered.store(true, std::memory_order_release);
-            while (!release.load(std::memory_order_acquire) && !cancellation.IsCancellationRequested())
+            while (!release.load(std::memory_order_acquire) && (returnLateSuccess || !cancellation.IsCancellationRequested()))
                 std::this_thread::yield();
-            if (cancellation.IsCancellationRequested())
+            if (!returnLateSuccess && cancellation.IsCancellationRequested())
                 return Result<std::vector<std::uint8_t>>::Failure(
                     Error{ErrorCode{"asset.load.cancelled"}, ErrorDomainId{"horo.asset"}, ErrorSeverity::Error, "cancelled", {}});
             return Result<std::vector<std::uint8_t>>::Success({7, 8, 9});
         }
 
+        bool returnLateSuccess{};
         mutable std::atomic<bool> entered{};
         mutable std::atomic<bool> release{};
     };
@@ -180,6 +181,55 @@ namespace {
         service.Shutdown();
         jobs.Shutdown(ShutdownPolicy::Drain);
         REQUIRE((handle.RequestCancel().ErrorValue().code.Value() == "asset.load.shutdown"));
+    }
+
+    TEST_CASE("Parent cancellation releases queued asset admission without waiting on the worker", "[unit][runtime][assets]") {
+        const auto id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        BlockingProvider provider;
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetLoadService service{jobs, provider, 2};
+        auto first = service.LoadAsync(registry.Snapshot(), id).Value();
+        while (!provider.entered.load())
+            std::this_thread::yield();
+        CancellationSource parent;
+        auto queued = service.LoadAsync(registry.Snapshot(), id, parent.Token()).Value();
+        parent.RequestCancellation();
+        auto retry = service.LoadAsync(registry.Snapshot(), id);
+        CHECK(retry.HasValue());
+        CHECK(queued.State() == AssetLoadState::Cancelled);
+        CHECK(queued.TakeResult().ErrorValue().code.Value() == "asset.load.cancelled");
+        CHECK(queued.TakeResult().ErrorValue().code.Value() == "asset.load.consumed");
+        provider.release.store(true);
+        REQUIRE(first.Wait().HasValue());
+        REQUIRE(queued.Wait().HasValue());
+        REQUIRE(retry.HasValue());
+        auto replacement = std::move(retry).Value();
+        REQUIRE(replacement.Wait().HasValue());
+        CHECK(replacement.TakeResult().HasValue());
+    }
+
+    TEST_CASE("A cancelled running load discards late successful provider bytes", "[unit][runtime][assets]") {
+        const auto id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        BlockingProvider provider;
+        provider.returnLateSuccess = true;
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetLoadService service{jobs, provider};
+        CancellationSource parent;
+        auto load = service.LoadAsync(registry.Snapshot(), id, parent.Token()).Value();
+        while (!provider.entered.load())
+            std::this_thread::yield();
+        SECTION("parent cancellation") { parent.RequestCancellation(); }
+        SECTION("explicit request cancellation") { CHECK(load.RequestCancel().HasValue()); }
+        provider.release.store(true);
+        REQUIRE(load.Wait().HasValue());
+        CHECK(load.State() == AssetLoadState::Cancelled);
+        const auto result = load.TakeResult();
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.load.cancelled");
     }
 
     TEST_CASE("Queued Cancellation And Shutdown Join Are Deterministic", "[unit][runtime][assets]") {

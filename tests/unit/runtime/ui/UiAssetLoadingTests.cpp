@@ -1,4 +1,5 @@
 #include "Horo/Foundation/Sha256.h"
+#include "Horo/Assets/AssetArchive.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Ui/UiAssetLoading.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
@@ -166,13 +167,34 @@ namespace Horo::Runtime::Ui {
             Assets::AssetRegistry registry;
             REQUIRE(registry.Publish({Record(root, rootType), Record(dependency, Type("core.texture"))}).status ==
                     Assets::AssetRegistryBuildStatus::Complete);
-            Assets::MemoryAssetProvider provider;
-            provider.Insert(root, Artifact(root, rootType, {cooked.Value().Payload().begin(), cooked.Value().Payload().end()}));
-            provider.Insert(dependency, Artifact(dependency, Type("core.texture"), {9, 8, 7}));
-            JobSystem jobs{JobSystemConfig{2, 16}};
-            Assets::AssetLoadService assetLoads{jobs, provider};
+            const std::array chunks{Assets::AssetChunkDefinition{.id = Assets::AssetChunkId::Parse("ui").Value(),
+                                                                 .assets = {root, dependency}}};
+            const auto plan = Assets::AssetChunkPlan::Create(chunks);
+            REQUIRE(plan.HasValue());
+            const std::array artifacts{
+                Assets::AssetArchiveInput{root, Artifact(root, rootType, {cooked.Value().Payload().begin(), cooked.Value().Payload().end()})},
+                Assets::AssetArchiveInput{dependency, Artifact(dependency, Type("core.texture"), {9, 8, 7})}};
+            const auto archive = Assets::BuildAssetArchive(plan.Value(), Target(), artifacts);
+            REQUIRE(archive.HasValue());
+            const auto provider = Assets::AssetArchiveProvider::Open(archive.Value(), Target());
+            REQUIRE(provider.HasValue());
+            JobSystem jobs{JobSystemConfig{1, 16}};
+            Assets::AssetLoadService assetLoads{jobs, provider.Value(), 1};
             UiRuntimeAssetLoadService loader{registry, assetLoads};
 
+            // A cancelled prefetch must not strand the sole package read slot needed by the screen.
+            std::atomic<bool> release{};
+            auto gate = jobs.Submit({}, [&](const CancellationToken &) {
+                while (!release.load())
+                    std::this_thread::yield();
+            });
+            REQUIRE(gate.HasValue());
+            CancellationSource parent;
+            auto prefetch = assetLoads.LoadAsync(registry.Snapshot(), root, parent.Token());
+            parent.RequestCancellation();
+            release.store(true);
+            REQUIRE(prefetch.HasValue());
+            REQUIRE(prefetch.Value().State() == Assets::AssetLoadState::Cancelled);
             auto requested = loader.LoadAsync(registry.Snapshot(), Request(root, rootType));
             REQUIRE(requested.HasValue());
             auto handle = std::move(requested).Value();
