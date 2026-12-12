@@ -90,7 +90,7 @@ namespace Horo::Editor {
                 return Unfocused;
             const bool hasSample =
                 report.tracking && report.trackingRevision != 0 && report.originRevision != 0 && report.sampleNanoseconds > 0;
-            return hasSample ? Current : WaitingForSample;
+            return hasSample && report.tracking == XR::XRTrackingState::Active ? Current : WaitingForSample;
         }
 
         /** @brief Borrows the complete ordered refresh inventory or rejects malformed and unavailable observations. */
@@ -192,6 +192,9 @@ namespace Horo::Editor {
         rows.Text(Text("inspect_session"), Text(InspectionKey(*report.session, SessionKeys)));
         if (hasPlan)
             DrawInspectionPlan(report, status);
+        // A retained sample may outlive its tracking permission. Show the loss without exposing the old observations.
+        if (hasPlan && status == WaitingForSample && report.tracking && report.tracking != XR::XRTrackingState::Active)
+            rows.Text(Text("inspect_tracking"), Text(InspectionKey(*report.tracking, TrackingKeys)));
         if (status == Current) {
             DrawInspectionTracking(report);
             DrawInspectionActions(report);

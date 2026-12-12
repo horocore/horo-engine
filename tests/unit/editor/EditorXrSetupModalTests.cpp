@@ -177,6 +177,9 @@ namespace {
         SECTION("the exact tracking revision is withdrawn") {
             inspection.trackingRevision = 0;
         }
+        SECTION("tracking loss withdraws advice despite a retained revision") {
+            inspection.tracking = XR::XRTrackingState::TrackingLost;
+        }
         SECTION("native events are pending") {
             inspection.status = EventsPending;
         }
@@ -209,6 +212,21 @@ namespace {
         CHECK(current.find(fixture.Label("inspect_devices")) != std::string::npos);
 
         using enum EditorXrInspectionStatus;
+        SECTION("loss reports its cause without exposing retained devices or actions") {
+            using State = XR::XRTrackingState;
+            for (const auto state : {State::PermissionLost, State::TrackingLost, State::SessionLost, State::Count}) {
+                inspection.tracking = state;
+                const auto text = fixture.Draw();
+                CHECK(text.find(fixture.Label("inspect_waiting")) != std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_current")) == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_action_count")) == std::string::npos);
+                if (state == State::PermissionLost)
+                    CHECK(text.find(fixture.Label("inspect_tracking_permission")) != std::string::npos);
+            }
+            inspection.tracking = State::Active;
+            CHECK(fixture.Draw().find(fixture.Label("inspect_devices")) != std::string::npos);
+        }
         SECTION("a live session without current tracking keeps only the admitted plan visible") {
             for (const auto status : {Unfocused, EventsPending, WaitingForSample}) {
                 inspection.status = status;
