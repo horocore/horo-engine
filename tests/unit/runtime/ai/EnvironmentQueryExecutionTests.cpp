@@ -71,6 +71,7 @@ namespace Horo::AI {
             std::function<void()> onGenerate;
             std::function<void()> onTestStart;
             std::function<void()> onPoll;
+            std::function<void()> onCancel;
             std::size_t destroyed{};
         };
 
@@ -156,6 +157,8 @@ namespace Horo::AI {
             void CancelTest() noexcept override {
                 ++probe_.cancelled;
                 sample_.reset();
+                if (probe_.onCancel)
+                    probe_.onCancel();
             }
 
         private:
@@ -1618,6 +1621,48 @@ namespace Horo::AI {
             REQUIRE(query->Published()->winners.size() == 1);
             CHECK(query->Published()->winners[0].score.itemIndex == 0);
             CHECK_FALSE(query->Sync(9));
+        }
+
+        TEST_CASE("EQS rechecks partial result authority after retiring outstanding provider work", "[unit][ai][eqs][execution]") {
+            auto scene = MakeScene();
+            CancellationSource owner;
+            ExecutionProbe probe;
+            auto query = MakeExecution(probe, *scene, false, false, nullptr, {}, owner.Token());
+            AiWorkBudget budget{32};
+            REQUIRE_FALSE(query->Sync(5));
+            query->Advance(5, {budget, budget, budget});
+            REQUIRE_FALSE(query->Sync(6));
+            query->Advance(6, {budget, budget, budget});
+            REQUIRE(probe.attempts == 2);
+            probe.ready = false;
+
+            auto expected = QueryExecutionStatus::PartialSuccess;
+            SECTION("retirement preserves current input authority") {}
+            SECTION("provider input becomes stale during retirement") {
+                expected = QueryExecutionStatus::StaleInputs;
+                probe.onCancel = [&] {
+                    probe.current = false;
+                };
+            }
+            SECTION("owner cancellation during retirement") {
+                expected = QueryExecutionStatus::Cancelled;
+                probe.onCancel = [&] {
+                    owner.RequestCancellation();
+                };
+            }
+            SECTION("explicit query cancellation during retirement") {
+                expected = QueryExecutionStatus::Cancelled;
+                probe.onCancel = [&] {
+                    query->Cancel();
+                };
+            }
+            REQUIRE(query->Sync(7, true));
+            REQUIRE(query->Published());
+            CHECK(query->Published()->evaluated == 1);
+            CHECK(query->Published()->status == expected);
+            CHECK(query->Published()->winners.size() == (expected == QueryExecutionStatus::PartialSuccess ? 1 : 0));
+            CHECK_FALSE(query->Sync(8));
+            CHECK(probe.cancelled == 1);
         }
 
         TEST_CASE("EQS retains pending work and retires it exactly once on cancellation or staleness", "[unit][ai][eqs][execution]") {

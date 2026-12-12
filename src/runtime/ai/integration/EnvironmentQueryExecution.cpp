@@ -674,7 +674,10 @@ namespace Horo::AI {
 
     /** @brief Reduces the completed candidate prefix and publishes exactly once. */
     void QueryExecution::Publish(QueryExecutionStatus status) {
-        StopTest();
+        if (pending_) {
+            StopTest();
+            status = InputInvalidation().value_or(status);
+        }
         result_.evaluated = scores_.size();
         if (status == QueryExecutionStatus::Completed || status == QueryExecutionStatus::PartialSuccess)
             status = ReduceWinners(status);
