@@ -1567,9 +1567,12 @@ namespace Horo::Editor {
             static_cast<void>(host.FocusDocument(existing->identity.instance));
             return;
         }
+        // A previously rejected root may become editable when a dependency is repaired without changing the graph bytes.
+        const auto canPrepareDraft = [&](const AI::DecisionGraphSource &graph) {
+            return m_mutations && m_durableFiles && (EditableMachine(graph) || (m_gameplayRegistry && NeedsDecisionTaskProviders(graph)));
+        };
         if (!reloadExternal && existing != documents.end() && existing->identity == opened.identity && existing->asset == record->id &&
-            existing->source == source.sourceDigest &&
-            (existing->editable || !m_gameplayRegistry || !NeedsDecisionTaskProviders(*existing->graph))) {
+            existing->source == source.sourceDigest && (existing->editable || !canPrepareDraft(*existing->graph))) {
             const auto layout = layoutIsCurrent();
             if (layout.HasError()) {
                 existing->conflict = true;
@@ -1608,14 +1611,10 @@ namespace Horo::Editor {
             candidate.layout = std::make_shared<const DecisionGraphLayout>(std::move(metadata.Value().layout));
             candidate.layoutWritable = true;
         }
-        const bool needsProviders = NeedsDecisionTaskProviders(*candidate.graph);
-        if (m_mutations && m_durableFiles && (EditableMachine(*candidate.graph) || (needsProviders && m_gameplayRegistry))) {
-            const auto providers = AcquireDecisionDraftProviders(*candidate.graph);
-            const auto admitted = !needsProviders        ? Result<void>::Success()
-                                  : providers.HasValue() ? ValidateDecisionDraft(ProjectRoot(), m_assetRegistry, *candidate.graph,
-                                                                                 providers.Value(), candidate)
-                                                         : Result<void>::Failure(providers.ErrorValue());
-            if (admitted.HasError() && (HasDecisionTreeCalls(*candidate.graph) || !admitted.ErrorValue().diagnostics.empty()))
+        if (canPrepareDraft(*candidate.graph)) {
+            // The first undo target must pass the same compiler and saved-schema checks as subsequent edits.
+            const auto admitted = ValidateDecisionDraftRoot(*candidate.graph, candidate);
+            if (admitted.HasError())
                 candidate.diagnostic = admitted.ErrorValue();
             const auto encoded = AI::DecisionPlanCodec::EncodeSource(std::span{candidate.graph.get(), 1}, candidate.graph->asset);
             if (admitted.HasValue() && encoded.HasValue()) {

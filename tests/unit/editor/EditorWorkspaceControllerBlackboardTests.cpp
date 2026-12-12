@@ -1052,6 +1052,79 @@ namespace {
     };
 }  // namespace
 
+TEST_CASE_METHOD(StateMachineWorkspaceFixture, "State Machine validates the first undo target before authoring",
+                 "[unit][editor][decision][workspace]") {
+    using namespace AI::DecisionGraphTestSupport;
+    auto graph = TerminalMachine(603);
+    graph.blackboard = project.schema;
+    auto &machine = std::get<AI::StateMachineAssetDescriptor>(graph.body);
+    const auto write = [&] {
+        const auto encoded = AI::DecisionPlanCodec::EncodeSource(std::span{&graph, 1}, graph.asset);
+        REQUIRE(encoded.HasValue());
+        REQUIRE(project.files.WriteDurable(project.root / path, std::as_bytes(std::span{encoded.Value()})).HasValue());
+    };
+    bool unreachable{};
+    SECTION("an unreachable state remains visible with compiler findings") {
+        machine.states.push_back({.id = Node(2), .terminal = AI::DecisionStateTerminal::Failed});
+        unreachable = true;
+    }
+    SECTION("repairing the Blackboard alone reactivates the same tab") {
+        std::ofstream broken(project.root / project.Path, std::ios::binary | std::ios::trunc);
+        broken << "invalid schema";
+        REQUIRE(broken.good());
+    }
+    write();
+    project.WriteSidecar(path, Assets::AssetId::FromBytes({0x24}), Application::DecisionStateMachineSourceType);
+    project.RebuildRegistry();
+    controller.RefreshAssets(project.registry.Snapshot());
+    const auto open = [&] {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::OpenSourceFile,
+                                   .sourceOpenRequest = SourceOpenRequest{.path = path, .origin = SourceOpenOrigin::AssetActivation}});
+        REQUIRE(controller.ViewModel().Ai().decisionGraphDocuments.size() == 1);
+    };
+    open();
+    const auto &view = controller.ViewModel().Ai().decisionGraphDocuments.front();
+    const auto instance = view.identity.instance;
+    const auto revision = view.revision;
+    REQUIRE(view.diagnostic);
+    CHECK_FALSE(view.editable);
+    CHECK_FALSE(view.layoutWritable);
+    CHECK_FALSE(view.canUndo);
+    CHECK_FALSE(view.dirty);
+    CHECK(std::get<AI::StateMachineAssetDescriptor>(view.graph->body).states.size() == machine.states.size());
+    if (unreachable) {
+        REQUIRE(view.validation);
+        CHECK_FALSE(view.validation->Empty());
+        machine.states.pop_back();
+        write();
+    } else {
+        project.Write("Observer", AI::BlackboardKeyPresence::Optional);
+    }
+
+    open();
+    REQUIRE(view.identity.instance == instance);
+    CHECK(view.revision > revision);
+    REQUIRE(view.editable);
+    CHECK_FALSE(view.validation);
+    CHECK_FALSE(view.diagnostic);
+    const auto accepted = view.graph;
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+         .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = StateMachineEditRequest{instance,
+                                                                                        view.revision,
+                                                                                        StateMachineEditOperation::SetTerminal,
+                                                                                        machine.initial,
+                                                                                        {},
+                                                                                        AI::DecisionStateTerminal::Failed}}});
+    REQUIRE(view.canUndo);
+    REQUIRE(view.dirty);
+    controller.ProcessCommand(MakeDecisionHistoryCommand(view, DecisionHistoryAction::Undo));
+    CHECK_FALSE(view.diagnostic);
+    CHECK_FALSE(view.dirty);
+    CHECK(view.canRedo);
+    CHECK(view.graph == accepted);
+}
+
 TEST_CASE_METHOD(StateMachineWorkspaceFixture,
                  "State Machine New publishes a canonical Decision source bound to the selected saved Blackboard",
                  "[unit][editor][decision][workspace]") {
