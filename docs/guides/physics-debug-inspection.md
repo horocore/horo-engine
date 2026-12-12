@@ -27,3 +27,17 @@ Pass the returned triangle batch to `BuildViewportOverlayTriangles` before
 reusing the buffer. Thickness is measured in world meters. The host must
 honor the requested depth policy or decline submission. The builder does
 not install a render pass or an editor toggle.
+
+## Character layers
+
+Use `CaptureCharacterInspection` with the selected scene binding. Compare the
+result with the current publication and controller identity supplied by the
+host. Never construct the expected identity from a retained stale snapshot.
+`BuildCharacterDebugGeometry` emits world-space line pairs for one requested
+layer at a time. Feed these pairs into the viewport line batch with the
+host's theme color and physical pixel width.
+
+Inspect `evidenceLimited` and `outputTruncated` independently. Slope sliding
+and step application are committed decisions. They can exist even if no
+drawable probe remains. Step sweeps and platform frames come from the
+recorded observations. The builder never runs a new query to fill a gap.
