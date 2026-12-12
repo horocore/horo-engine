@@ -136,20 +136,12 @@ namespace Horo::Terrain {
         constexpr std::uint64_t DigestBytes = 32;
         constexpr std::uint64_t HashChunkBytes = 4096;
 
-        bool ProjectedCrs(std::string_view crs) noexcept {
-            if (!crs.starts_with("EPSG:") || crs.size() < 6 || crs.size() > 16)
-                return false;
-            return std::ranges::all_of(crs.substr(5), [](char ch) {
-                return ch >= '0' && ch <= '9';
-            });
-        }
-
         bool CoordinateSpace(const TerrainSourceCoordinates &coordinates) noexcept {
             switch (coordinates.space) {
                 case TerrainCoordinateSpace::LocalMeters:
                     return coordinates.projectedCrs.empty();
                 case TerrainCoordinateSpace::ProjectedMeters:
-                    return ProjectedCrs(coordinates.projectedCrs);
+                    return IsValidProjectedCrs(coordinates.projectedCrs);
                 default:
                     return false;
             }

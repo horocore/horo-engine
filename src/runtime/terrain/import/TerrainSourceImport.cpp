@@ -38,20 +38,12 @@ namespace Horo::Terrain {
             return static_cast<std::uint64_t>(row) * raster.width + x;
         }
 
-        [[nodiscard]] bool ValidProjectedCrs(const std::string_view crs) noexcept {
-            if (!crs.starts_with("EPSG:") || crs.size() < 6 || crs.size() > 16)
-                return false;
-            return std::ranges::all_of(crs.substr(5), [](const char c) {
-                return c >= '0' && c <= '9';
-            });
-        }
-
         [[nodiscard]] bool ValidCoordinates(const TerrainSourceCoordinates &coordinates, const std::uint32_t width,
                                             const std::uint32_t height) noexcept {
             using enum TerrainCoordinateSpace;
             if ((coordinates.space != LocalMeters && coordinates.space != ProjectedMeters) ||
                 (coordinates.space == LocalMeters && !coordinates.projectedCrs.empty()) ||
-                (coordinates.space == ProjectedMeters && !ValidProjectedCrs(coordinates.projectedCrs)))
+                (coordinates.space == ProjectedMeters && !IsValidProjectedCrs(coordinates.projectedCrs)))
                 return false;
             if (!std::isfinite(coordinates.originX) || !std::isfinite(coordinates.originZ) || !std::isfinite(coordinates.spacingX) ||
                 !std::isfinite(coordinates.spacingZ) || !std::isfinite(coordinates.heightScale) ||
