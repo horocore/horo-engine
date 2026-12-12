@@ -264,10 +264,9 @@ namespace Horo::Runtime::Ui {
             return std::nullopt;
         }
 
+        /** @brief Apply the recovery policy to an existing target and initial defaults to an unfocused graph. */
         [[nodiscard]] std::optional<std::size_t> ResolveReload(const RestorationEntry &entry) const noexcept {
-            if (const auto restored = ResolveSavedOrAncestor(entry); restored.has_value())
-                return restored;
-            return ResolveInitial();
+            return entry.focused.IsValid() ? ResolveRestoration(entry) : ResolveInitial();
         }
 
         void CollectPath(const std::optional<std::size_t> index, RestorationEntry &output) const noexcept {

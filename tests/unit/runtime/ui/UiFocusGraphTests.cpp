@@ -248,6 +248,42 @@ namespace Horo::Runtime::Ui {
             CHECK(second.CurrentFocus().Value()->id == nodes[2].id);
         }
 
+        TEST_CASE("Reload honors recovery policy when modal focus becomes unavailable", "[runtime_ui][focus][modal][reload]") {
+            const auto initial = ModalNodes(Owner());
+            auto nodes = initial;
+            auto descriptor = Descriptor(Context(), nodes[1].id);
+            descriptor.recovery = UiFocusRecoveryPolicy::Clear;
+            SECTION("a hidden target clears focus without activating the modal default") {
+                nodes[4].visible = false;
+            }
+            SECTION("a disabled target recovers to the first eligible element inside the trap") {
+                descriptor.recovery = UiFocusRecoveryPolicy::FirstFocusable;
+                nodes[3].focusable = true;
+                nodes[4].enabled = false;
+            }
+            auto graph = CreateGraph(descriptor, initial);
+            const auto opened = graph.PushModal({nodes[3].element, nodes[3].id, nodes[5].id});
+            REQUIRE(opened.HasValue());
+            REQUIRE(graph.SetFocus(nodes[4].element).HasValue());
+
+            descriptor.owner = Context(73, 4);
+            const auto change = graph.Reload(descriptor, nodes);
+            REQUIRE(change.HasValue());
+            if (descriptor.recovery == UiFocusRecoveryPolicy::Clear) {
+                CHECK(change.Value().kind == UiFocusChangeKind::FocusCleared);
+                CHECK_FALSE(change.Value().current);
+                CHECK_FALSE(change.Value().bringIntoView);
+            } else {
+                REQUIRE(change.Value().current);
+                CHECK(change.Value().current->id == nodes[3].id);
+            }
+            ExpectError(graph.SetFocus(nodes[1].element), UiErrors::FocusModalBoundaryViolation);
+            const auto closed = graph.PopModal(opened.Value().modal);
+            REQUIRE(closed.HasValue());
+            REQUIRE(closed.Value().current);
+            CHECK(closed.Value().current->id == nodes[1].id);
+        }
+
         TEST_CASE("Reload preserves only the nested modal chain still contained by its parents", "[runtime_ui][focus][modal][reload]") {
             auto nodes = ModalNodes(Owner());
             auto graph = CreateGraph(Descriptor(Context(), nodes[1].id), nodes);
