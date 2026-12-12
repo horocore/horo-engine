@@ -210,16 +210,17 @@ namespace Horo::Audio {
         /** @brief Advances the declared finite tail budget only for active filter processing. */
         void AdvanceTail(const AudioDSPProcessContext &context, FilterState &state, const std::uint32_t frame,
                          const std::uint32_t tailFrames) noexcept {
+            // Retire the prior tail before a new excitation on any channel renews the shared budget.
+            if (state.remainingTailFrames == 0)
+                std::ranges::fill(state.low, 0.0);
+            else
+                --state.remainingTailFrames;
             for (const auto *plane : context.inputs.front().block.planes) {
                 if (plane[frame] != 0.0F) {
                     state.remainingTailFrames = tailFrames;
                     return;
                 }
             }
-            if (state.remainingTailFrames == 0)
-                std::ranges::fill(state.low, 0.0);
-            else
-                --state.remainingTailFrames;
         }
 
         /** @brief Executes every admitted frame even if one needs a subsequent whole-block fault clear. */

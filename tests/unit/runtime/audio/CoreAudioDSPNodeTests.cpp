@@ -362,7 +362,8 @@ namespace Horo::Audio {
         }
 
         TEST_CASE("Filter tail accounting is bounded and bypass preserves the remaining budget", "[audio][dsp][core]") {
-            Fixture fixture(CoreAudioDSPKind::LowPass);
+            Fixture fixture(CoreAudioDSPKind::LowPass, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo));
+            fixture.Value(1.0F);  // Minimum cutoff leaves measurable history through the final admitted frame.
             fixture.process.frames = 1;
             fixture.input[0] = 1.0F;
             const auto active = fixture.node.Process(fixture.process);
@@ -377,13 +378,22 @@ namespace Horo::Audio {
             while (remaining != 0) {
                 fixture.process.frames = std::min(remaining, Frames);
                 const auto tail = fixture.node.Process(fixture.process);
-                bounded = bounded && tail.processedFrames == fixture.process.frames;
-                remaining = tail.remainingTailFrames;
+                remaining -= fixture.process.frames;
+                bounded = bounded && tail.processedFrames == fixture.process.frames && tail.remainingTailFrames == remaining;
             }
             REQUIRE(bounded);
+            REQUIRE(fixture.output[fixture.process.frames - 1] > 0.0F);
             fixture.process.frames = 1;
-            REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == 0);
-            REQUIRE(fixture.output[0] == 0.0F);
+            SECTION("The next frame is silent") {
+                REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == 0);
+            }
+            SECTION("The next frame starts a new tail on the other channel") {
+                fixture.input[Frames] = 1.0F;
+                REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == active.remainingTailFrames);
+                CHECK(fixture.output[Frames] > 0.0F);
+                fixture.input[Frames] = 0.0F;
+            }
+            REQUIRE(std::fpclassify(fixture.output[0]) == FP_ZERO);
             fixture.node.Reset();
             REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == 0);
             REQUIRE(fixture.output[0] == 0.0F);
