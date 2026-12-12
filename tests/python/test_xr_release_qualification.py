@@ -316,6 +316,37 @@ def test_planning_checks_cannot_supply_physical_observations(release, level, pla
     assert f"WirelessStreaming (xr-platform): Future planning ({level}, PassedWithLimitations)" in result.stdout
 
 
+@pytest.mark.parametrize("source", ["earlier-plan", "later-plan", "interaction"])
+@pytest.mark.parametrize("level", ["SimulatorReplay", "RuntimeCompatibility", "PhysicalDeviceQualification"])
+def test_planning_row_cannot_relabel_simulated_observations(release, source, level):
+    matrix, evidence = release
+    planned = make_claim(evidence, "WirelessStreaming", category="Future")
+    planned["releaseClaim"] = False
+    record = json.loads((evidence / planned["recordSha256"]).read_bytes())
+    record["evidenceLevel"] = level
+    matrix["tuples"].append(planned)
+    if source == "interaction":
+        matrix["reviews"]["interaction"]["evidenceLevel"] = "SimulatorReplay"
+        report = store_interaction_report(matrix, evidence)
+        record["checks"]["recovery"]["evidenceSha256"] = report["scenarios"]["trackingLoss"]["artifactSha256"]
+    else:
+        replay = dict(record, evidenceLevel="SimulatorReplay")
+        simulation = dict(planned, id="replay", recordSha256=store(evidence, json.dumps(replay).encode()))
+        matrix["tuples"].insert(0 if source == "earlier-plan" else len(matrix["tuples"]), simulation)
+    planned["recordSha256"] = store(evidence, json.dumps(record).encode())
+
+    result = run_matrix(release)
+    label = "WirelessStreaming (xr-platform)"
+    if level == "SimulatorReplay":
+        assert result.returncode == 0, result.stderr
+        assert f"{label}: Future planning (SimulatorReplay, PassedWithLimitations)" in result.stdout
+    else:
+        assert result.returncode == 1
+        origin = "subsystem" if source == "interaction" else "planning"
+        assert f"{label}: Planning row cannot upgrade {origin} evidence to {level}" in result.stderr
+        assert f"{label}: Future planning" not in result.stdout
+
+
 @pytest.mark.parametrize("review_name", ["input", "interaction"])
 @pytest.mark.parametrize(("source", "level", "accepted"), [
     ("SimulatorReplay", "SimulatorReplay", True),

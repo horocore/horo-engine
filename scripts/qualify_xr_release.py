@@ -33,7 +33,7 @@ PRIMARY_STEREO_VIEW_COUNT = 2
 
 class PlanningEvidence(NamedTuple):
     description: str
-    nonphysical_observations: set[str]
+    observations: set[str]
     level: str | None = None
 
 
@@ -51,11 +51,11 @@ class EvidenceLevels:
         if level != "RuntimeCompatibility":
             self.synthetic.update(digests)
 
-    def check_level(self, digests: set[str], level: str, source: str) -> None:
+    def check_level(self, digests: set[str], level: str, source: str, *, target: str = "Review") -> None:
         if level == "PhysicalDeviceQualification":
-            require(digests.isdisjoint(self.nonphysical), f"Review cannot upgrade {source} evidence to {level}")
+            require(digests.isdisjoint(self.nonphysical), f"{target} cannot upgrade {source} evidence to {level}")
         elif level == "RuntimeCompatibility":
-            require(digests.isdisjoint(self.synthetic), f"Review cannot upgrade {source} evidence to {level}")
+            require(digests.isdisjoint(self.synthetic), f"{target} cannot upgrade {source} evidence to {level}")
 
 
 class ReviewArtifacts(NamedTuple):
@@ -328,8 +328,8 @@ def validate_matrix_rows(raw_rows: object) -> tuple[list[dict], list[dict]]:
     return rows, claims
 
 
-def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str, artifacts: ReviewArtifacts) -> list[str]:
-    """Check each independent review and retain its failure for the assessment report."""
+def assess_reviews(reviews: dict, evidence: Evidence, revision: str, artifacts: ReviewArtifacts) -> tuple[list[str], EvidenceLevels]:
+    """Retain review failures and observed levels for cross-checking the planning rows."""
     failures = []
     levels = EvidenceLevels()
     verified = {}
@@ -348,7 +348,7 @@ def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str, 
             levels.check_level(digests, level, "subsystem")
         except ValueError as error:
             failures.append(f"{label}: {error}")
-    return failures
+    return failures, levels
 
 
 def reference_tuple_failures(claims: list[dict]) -> list[str]:
@@ -373,10 +373,8 @@ def describe_planning_row(row: dict, evidence: Evidence) -> PlanningEvidence:
     if (declaration := row["declaration"]) is not None:
         require(record["tuple"] == declaration["tuple"], "Evidence does not match the declared product tuple")
         require(record["provenance"]["testPlan"] == declaration["testPlan"], "Evidence uses a different test plan")
-    nonphysical = set()
-    if record["evidenceLevel"] != "PhysicalDeviceQualification":
-        nonphysical = {check["evidenceSha256"] for check in record["checks"].values() if check["status"] in OBSERVED_STATUSES}
-    return PlanningEvidence(f"{description} ({record['evidenceLevel']}, {record['status']})", nonphysical, record["evidenceLevel"])
+    observations = {check["evidenceSha256"] for check in record["checks"].values() if check["status"] in OBSERVED_STATUSES}
+    return PlanningEvidence(f"{description} ({record['evidenceLevel']}, {record['status']})", observations, record["evidenceLevel"])
 
 
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
@@ -402,6 +400,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     messages: dict[str, str] = {}
     failures = reference_tuple_failures(claims)
     planning_levels = EvidenceLevels()
+    plans: dict[str, PlanningEvidence] = {}
     claimed_observations: set[str] = set()
     verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
@@ -409,7 +408,8 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
         try:
             if not row["releaseClaim"]:
                 planning = describe_planning_row(row, evidence)
-                planning_levels.record(planning.nonphysical_observations, planning.level)
+                plans[label] = planning
+                planning_levels.record(planning.observations, planning.level)
                 messages[label] = f"{label}: {planning.description}"
                 continue
             check_product_artifact_roles(row, android_diagnostics, desktop_receipts, desktop_components)
@@ -432,7 +432,17 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
     physical_artifacts = claimed_observations | host_artifacts | {row["recordSha256"] for row in rows if row["recordSha256"] is not None}
     artifacts = ReviewArtifacts(reserved_review_artifacts, physical_artifacts, planning_levels)
-    failures.extend(subsystem_review_failures(reviews, evidence, revision, artifacts))
+    review_failures, review_levels = assess_reviews(reviews, evidence, revision, artifacts)
+    failures.extend(review_failures)
+    for label, plan in plans.items():
+        if plan.level is None:
+            continue
+        try:
+            planning_levels.check_level(plan.observations, plan.level, "planning", target="Planning row")
+            review_levels.check_level(plan.observations, plan.level, "subsystem", target="Planning row")
+        except ValueError as error:
+            failures.append(f"{label}: {error}")
+            del messages[label]
     return list(messages.values()), failures
 
 
