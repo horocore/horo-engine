@@ -8,6 +8,9 @@ namespace Horo::XR::SimulatorInternal {
         bool valid{};
     };
 
+    /** @brief Checks typed controller values at JSON precision before narrowing to the simulation payload. */
+    [[nodiscard]] bool ValidActionValue(XRTrackedActionKind kind, bool active, double x, double y) noexcept;
+
     /** @brief Allocation-free exact step encoding measure shared with canonical export. */
     [[nodiscard]] EncodedMeasure Measure(const XRSimulatorStep &step) noexcept;
     inline constexpr std::size_t CaptureManifestCharge = 512;

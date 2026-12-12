@@ -89,6 +89,43 @@ namespace {
         REQUIRE(ValidateXRSimulatorStep(step).HasError());
     }
 
+    TEST_CASE("Simulator rejects out-of-range controller inputs before float rounding", "[xr][simulator][codec][input]") {
+        auto runtime = Runtime();
+        auto step = runtime->Controls();
+        step.actionCount = 1;
+        auto &action = step.actions[0];
+        action = {0, XRTrackedDeviceRole::LeftController, XRTrackedActionKind::Scalar, true, 1, 0};
+        std::string_view replacement;
+        SECTION("trigger pressure above the upper bound") {
+            replacement = R"("x":1.00000001,"y":0)";
+        }
+        SECTION("stick below the lower bound") {
+            action.kind = XRTrackedActionKind::Vector2;
+            replacement = R"("x":1,"y":-1.00000001)";
+        }
+        SECTION("fractional button press") {
+            action.kind = XRTrackedActionKind::Boolean;
+            replacement = R"("x":0.99999999,"y":0)";
+        }
+        SECTION("a scalar's second component must be exactly zero") {
+            replacement = R"("x":1,"y":1e-50)";
+        }
+        const std::array steps{step};
+        const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = {std::byte{1}}});
+        REQUIRE(scenario.HasValue());
+        const auto encoded = EncodeXRSimulatorScenario(scenario.Value());
+        REQUIRE(encoded.HasValue());
+        auto text = Text(encoded.Value());
+        REQUIRE(Parse(text).HasValue());
+        constexpr std::string_view axes = R"("x":1,"y":0)";
+        const auto position = text.find(axes);
+        REQUIRE(position != std::string::npos);
+        text.replace(position, axes.size(), replacement);
+        const auto decoded = Parse(text);
+        REQUIRE(decoded.HasError());
+        CHECK(decoded.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
+    }
+
     TEST_CASE("Simulator scenario requires semantic identity for persisted action ordinals", "[xr][simulator][codec]") {
         auto runtime = Runtime();
         auto step = runtime->Controls();

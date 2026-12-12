@@ -43,6 +43,17 @@ namespace Horo::XR {
                                                      false};
     }  // namespace XRSimulatorErrors
 
+    /** @copydoc SimulatorInternal::ValidActionValue */
+    bool SimulatorInternal::ValidActionValue(const XRTrackedActionKind kind, const bool active, const double x, const double y) noexcept {
+        if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 1 || std::abs(y) > 1)
+            return false;
+        if (!active && (x != 0 || y != 0))
+            return false;
+        if (kind != XRTrackedActionKind::Vector2 && y != 0)
+            return false;
+        return kind != XRTrackedActionKind::Boolean || x == 0 || x == 1;
+    }
+
     namespace {
         Result<void> Invalid() {
             return Result<void>::Failure(MakeError(XRSimulatorErrors::Invalid));
@@ -109,23 +120,9 @@ namespace Horo::XR {
             return found == sources.end() ? nullptr : std::to_address(found);
         }
 
-        bool Normalized(const XRSimulatorAction &action) noexcept {
-            return std::isfinite(action.x) && std::isfinite(action.y) && std::abs(action.x) <= 1 && std::abs(action.y) <= 1;
-        }
-
-        bool ActionValue(const XRSimulatorAction &action) noexcept {
-            if (!Normalized(action))
-                return false;
-            if (!action.active && (action.x != 0 || action.y != 0))
-                return false;
-            if (action.kind != XRTrackedActionKind::Vector2 && action.y != 0)
-                return false;
-            return action.kind != XRTrackedActionKind::Boolean || action.x == 0 || action.x == 1;
-        }
-
         bool ActionShape(const XRSimulatorAction &action) noexcept {
             return action.bindingIndex < XRSimulatorHardLimits::MaximumActions && action.kind < XRTrackedActionKind::Count &&
-                   ControllerRole(action.role) && ActionValue(action);
+                   ControllerRole(action.role) && SimulatorInternal::ValidActionValue(action.kind, action.active, action.x, action.y);
         }
 
         Result<void> ValidateActions(const XRSimulatorStep &step) {
