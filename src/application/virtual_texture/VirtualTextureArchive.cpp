@@ -67,8 +67,6 @@ namespace Horo::Application {
             Result<void> Expand(Assets::AssetChunkDefinition &chunk) {
                 const auto roots = chunk.assets.size();
                 for (std::size_t i = 0; i < roots; ++i) {
-                    if (auto resolved = ApplyFallback(chunk.assets[i]); resolved.HasError())
-                        return resolved;
                     const auto id = chunk.assets[i];
                     const auto found = textures.find(id);
                     const auto *texture = found == textures.end() ? nullptr : found->second;
@@ -133,6 +131,21 @@ namespace Horo::Application {
             for (std::size_t i = 0; i < inventory.entries.size(); ++i)
                 selection.locations.emplace(inventory.entries[i].assetId, i);
             std::vector<Assets::AssetChunkDefinition> chunks(roots.Chunks().begin(), roots.Chunks().end());
+            // Validate every alternative against the complete publication before Take consumes any location.
+            if (!selection.fallbacks.empty()) {
+                for (auto &chunk : chunks) {
+                    for (auto &id : chunk.assets) {
+                        if (stop.IsCancellationRequested())
+                            return Staged::Failure(MakeError(ExtractionCancelled));
+                        if (auto resolved = selection.ApplyFallback(id); resolved.HasError())
+                            return Staged::Failure(resolved.ErrorValue());
+                    }
+                    // Distinct slots may share one verified ordinary asset within a single release role.
+                    std::ranges::sort(chunk.assets);
+                    const auto duplicates = std::ranges::unique(chunk.assets);
+                    chunk.assets.erase(duplicates.begin(), duplicates.end());
+                }
+            }
             for (auto &chunk : chunks)
                 if (auto expanded = selection.Expand(chunk); expanded.HasError())
                     return Staged::Failure(expanded.ErrorValue());

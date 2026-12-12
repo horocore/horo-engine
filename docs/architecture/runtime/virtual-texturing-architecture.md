@@ -232,7 +232,10 @@ and rechecks the supplied cook manifest digest before publishing.
 For a dedicated server or a headless product the host instead calls
 `StageNonVisualArchive`. It accepts ordinary roots and explicit replacements
 for optional texture slots. Each replacement names a cooked ordinary texture
-or material and its exact envelope digest. A missing, changed or mistyped
+or material and its exact envelope digest. Staging checks each choice against
+the full inventory before collecting members. Slots in one chunk may share
+the same ordinary asset. Cross-chunk duplication still fails ownership
+validation. A missing, changed or mistyped
 fallback fails staging. A required VTX root without an alternative also
 fails. Client packs remain excluded even when present in the shared build
 output. Client and dedicated-server archives are staged separately.

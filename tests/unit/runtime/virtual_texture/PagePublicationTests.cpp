@@ -403,6 +403,67 @@ namespace Horo::VirtualTexture {
                                                   std::array{choices.front(), choices.front()}, {}).HasError());
     }
 
+    TEST_CASE("Server fallback resolution uses the complete inventory before consuming shared members", "[vtx][server][fallback]") {
+        Project project;
+        const auto first = project.request.asset;
+        const auto second = Assets::AssetId::FromBytes({4});
+        const auto ordinary = Assets::AssetId::FromBytes({8});
+        const auto other = Assets::AssetId::FromBytes({9});
+        const auto encode = [](const Assets::AssetId id) {
+            auto decoded = Assets::DecodeCookedArtifact(Support::MakePayload(id, 16)).Value();
+            decoded.type = Support::Type("core.texture");
+            return Assets::EncodeCookedArtifact(decoded).Value();
+        };
+        const std::array artifacts{encode(ordinary), encode(other)};
+        std::array entries{Support::Entry(ordinary, artifacts[0]), Support::Entry(other, artifacts[1])};
+        for (auto &entry : entries)
+            entry.assetType = Support::Type("core.texture");
+        const auto generation = Support::PublishFixture(project.root.path, project.profile.target, entries, artifacts).Value();
+        Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("server").Value(),
+                                           .kind = Assets::AssetChunkKind::DedicatedServer,
+                                           .assets = {first, second}};
+        std::array choices{Application::OrdinaryTextureFallback{first, ordinary, entries.front().artifactHash},
+                           Application::OrdinaryTextureFallback{second, ordinary, entries.front().artifactHash}};
+        const auto stage = [&] {
+            const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+            return Application::StageNonVisualArchive(project.files, generation, roots, choices, {});
+        };
+        SECTION("ordinary alternatives cannot masquerade as absent virtual slots after consumption") {
+            chunk.assets.back() = ordinary;
+            choices.back() = {ordinary, other, entries.back().artifactHash};
+            const auto rejected = stage();
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == ImportErrors::InvalidSource.code.Value());
+            return;
+        }
+        SECTION("every consumer must pin the correct digest") {
+            choices.back().digest.bytes[0] ^= 1;
+            CHECK(stage().HasError());
+            choices.back().digest = entries.front().artifactHash;
+        }
+        SECTION("separate release roles cannot own the same member") {
+            auto split = chunk;
+            split.id = Assets::AssetChunkId::Parse("extra").Value();
+            split.kind = Assets::AssetChunkKind::Optional;
+            split.assets = {second};
+            chunk.assets = {first};
+            const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk, split}).Value();
+            CHECK(Application::StageNonVisualArchive(project.files, generation, roots, choices, {}).HasError());
+            return;
+        }
+        SECTION("also selected directly") { chunk.assets.push_back(ordinary); }
+        SECTION("two slots") {}
+        const auto result = stage();
+        REQUIRE(result.HasValue());
+        const auto archive = Assets::AssetArchiveProvider::Open(result.Value().bytes, project.profile.target).Value();
+        CHECK(archive.Load(ordinary, {}).Value() == artifacts.front());
+        CHECK_FALSE(archive.Exists(first, {}).Value());
+        CHECK_FALSE(archive.Exists(second, {}).Value());
+        CHECK_FALSE(archive.Exists(other, {}).Value());
+        std::ranges::reverse(choices);
+        CHECK(stage().Value().bytes == result.Value().bytes);
+    }
+
     TEST_CASE("Incremental packaging isolates unchanged textures and rejects mixed-generation reachability",
               "[vtx][publication][archive][qualification]") {
         Project project;
