@@ -1,4 +1,5 @@
 #include "Horo/Physics/PhysicsErrors.h"
+#include "Horo/Physics/PhysicsWorldSettings.h"
 #include "events/PhysicsEventProjection.h"
 
 #include <array>
@@ -295,6 +296,36 @@ namespace Horo::Physics::Detail {
         CHECK(bounded.truncated);
         CHECK(bounded.omittedRecordCount == 1);
         CHECK(projection.CopyPublishedBodyEvents(records, 2, std::array{Endpoint(4, 2).body}).recordCount == 0);
+    }
+
+    TEST_CASE("Contact and event saturation recovers a complete canonical prefix on every tick",
+              "[physics][pressure][events][projection]") {
+        PhysicsWorldSettingsDescriptor settings;
+        settings.budgets.maximumContactPairs = 128;
+        settings.budgets.maximumInFlightPairs = 128;
+        settings.budgets.maximumEvents = 128;
+        const auto budgets = PhysicsWorldSettings::Capture(settings).Value().Values().budgets;
+        PhysicsEventProjection projection(budgets.maximumEvents, budgets.maximumInFlightPairs, budgets.eventOverflow);
+        for (std::uint64_t tick = 1; tick <= 16; ++tick) {
+            CAPTURE(tick);
+            projection.BeginTick(tick);
+            // Alternate disjoint sets: the outgoing and incoming records compete for the same output budget.
+            const std::uint32_t base = tick % 2 == 1 ? 1 : 1001;
+            for (auto index = budgets.maximumInFlightPairs; index > 0; --index) {
+                const auto first = base + 2 * (index - 1);
+                REQUIRE(projection.TryCapture(Observation(tick, first, first + 1)));
+            }
+            REQUIRE_FALSE(projection.TryCapture(Observation(tick, 2001, 2002)));
+            const auto result = projection.CompleteTick(tick);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().overflowed);
+            REQUIRE(result.Value().publishedRecordCount == budgets.maximumEvents);
+            REQUIRE(result.Value().droppedRecordCount == (tick == 1 ? 1U : budgets.maximumEvents + 1));
+            const auto events = projection.PublishedEvents();
+            REQUIRE(events.front().pair.first.body.slot.index == 1);
+            REQUIRE(events.back().pair.first.body.slot.index == 2 * budgets.maximumEvents - 1);
+            REQUIRE(events.front().kind == (tick % 2 == 1 ? PhysicsEventKind::ContactBegin : PhysicsEventKind::ContactEnd));
+        }
     }
 
     TEST_CASE("Physics event projection applies drop-newest and fail-tick overflow policies", "[physics][events][projection]") {

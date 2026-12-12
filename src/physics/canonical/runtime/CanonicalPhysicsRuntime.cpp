@@ -98,12 +98,13 @@ namespace Horo::Physics::Detail {
                                    const std::uint32_t maximumShapes, const std::uint32_t maximumConstraints)
         : owner(runtime), objectVsBroadPhase(simulation), objectPairs(simulation), contactListener(*this),
           scene(maximumBodies, maximumShapes, maximumConstraints), query(maximumFixtures, maximumBodies) {
-        ++owner.resources.worlds;
         query.fixtures.reserve(query.maximumFixtures);
         scene.shapes.reserve(scene.maximumShapes);
         scene.bodies.reserve(scene.maximumBodies);
         scene.constraints.reserve(scene.maximumConstraints);
         scene.disabledJointCollisionPairs.reserve(scene.maximumConstraints);
+        // A throwing reservation skips this object's destructor and cannot release a resource count.
+        ++owner.resources.worlds;
     }
 
     CanonicalWorld::~CanonicalWorld() {

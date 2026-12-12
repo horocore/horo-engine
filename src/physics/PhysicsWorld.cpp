@@ -117,6 +117,19 @@ namespace Horo::Physics {
             return Result<void>::Success();
         }
 
+        /** @brief Count reservations for the consuming tick before ownership transfers, including quarantined ordering keys. */
+        [[nodiscard]] bool CommandFrameFull(const auto &impl, const std::uint64_t tick) noexcept {
+            const auto limit = impl.settings.Values().budgets.maximumCommandsPerTick;
+            if (impl.commandCount < limit)
+                return false;
+            std::uint32_t reserved{};
+            for (std::uint32_t index = 0; index < impl.commandCount; ++index) {
+                if (impl.CommandAt(index).order.simulationTick == tick && ++reserved == limit)
+                    return true;
+            }
+            return false;
+        }
+
         /** @brief Validates command identity and complete mutation intent before queue transfer. */
         [[nodiscard]] Result<void> ValidateQueuedCommand(const auto &impl, const PhysicsStructuralCommand &command) {
             if (const auto valid = ValidatePhysicsCommandOrderKey(command.order); valid.HasError())
@@ -460,7 +473,8 @@ namespace Horo::Physics {
             return Result<PhysicsCommandAdmission>::Failure(
                 MakeError(PhysicsErrors::InvalidState, "Validated Physics command storage is unexpectedly unavailable."));
         const bool destruction = command.order.commandKind == PhysicsStructuralCommandKind::Destroy;
-        if (const auto ordinaryLimit = capacity - 1; impl_->commandCount >= (destruction ? capacity : ordinaryLimit))
+        if (const auto ordinaryLimit = capacity - 1;
+            impl_->commandCount >= (destruction ? capacity : ordinaryLimit) || CommandFrameFull(*impl_, command.order.simulationTick))
             return Result<PhysicsCommandAdmission>::Success(Detail::RejectFullCommand(*impl_, destruction));
 
         const auto tail = (impl_->commandHead + impl_->commandCount) % capacity;
