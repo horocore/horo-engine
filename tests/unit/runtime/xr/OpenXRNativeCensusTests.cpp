@@ -66,6 +66,7 @@ namespace Horo::Tests::OpenXR {
                                        IdentityValue<XRLightEstimateGrant>(1)};
             const XRLightEstimateLimits limits{Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)};
             bool lightPermitted{true};
+            std::function<void()> onAuthorize;
 
             void Create(bool enabled = true) {
                 static constexpr std::array<std::string_view, 1> extensions{XR_ANDROID_LIGHT_ESTIMATION_EXTENSION_NAME};
@@ -91,7 +92,10 @@ namespace Horo::Tests::OpenXR {
 
             NativeLightAuthorization Authorization() noexcept {
                 return {this, [](void *context, const XRLightEstimateScope &) noexcept {
-                    return static_cast<const LightFixture *>(context)->lightPermitted;
+                    const auto &fixture = *static_cast<const LightFixture *>(context);
+                    if (fixture.onAuthorize)
+                        fixture.onAuthorize();
+                    return fixture.lightPermitted;
                 }};
             }
 
@@ -317,6 +321,40 @@ namespace Horo::Tests::OpenXR {
         RequireFailureIdentity(fixture.Read(102), XRErrors::OperationUnavailable);
         RequireFailureIdentity(fixture.Advance(103), XRErrors::OperationUnavailable);
         CHECK(fixture.script.sampleCalls == sampled);
+        REQUIRE(fixture.native.owner.Close().HasValue());
+    }
+
+    TEST_CASE("Light authorization cannot publish after it invalidates native session admission", "[unit][xr][native][lighting]") {
+        LightFixture fixture;
+        fixture.native.census.lightEstimationSupport = XR_TRUE;
+        fixture.Create();
+        REQUIRE(fixture.Start(fixture.scope).HasValue());
+        REQUIRE(fixture.Advance(100).Value());
+
+        unsigned checks{};
+        unsigned revokeAt = 1;
+        fixture.onAuthorize = [&] {
+            if (++checks == revokeAt)
+                fixture.native.native.stale = true;
+        };
+        SECTION("cached read") {
+            RequireFailureIdentity(fixture.Read(110), XRErrors::CapabilityStale);
+            CHECK(fixture.script.sampleCalls == 1);
+        }
+        SECTION("sample admission") {
+            RequireFailureIdentity(fixture.Advance(110), XRErrors::CapabilityStale);
+            CHECK(fixture.script.sampleCalls == 1);
+        }
+        SECTION("sample publication") {
+            revokeAt = 2;
+            fixture.script.sampleTime = 110;
+            RequireFailureIdentity(fixture.Advance(110), XRErrors::CapabilityStale);
+            CHECK(fixture.script.sampleCalls == 2);
+        }
+        fixture.onAuthorize = {};
+        fixture.native.native.stale = false;
+        CHECK(fixture.native.owner.NeedsLightRetirement(fixture.scope));
+        RequireFailureIdentity(fixture.Read(111), XRErrors::OperationUnavailable);
         REQUIRE(fixture.native.owner.Close().HasValue());
     }
 

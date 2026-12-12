@@ -369,13 +369,20 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRNativeSession::RecheckLightObservation */
     Result<void> OpenXRNativeSession::RecheckLightObservation(const XRLightEstimateScope &scope,
                                                               const NativeLightAuthorization &authorization) {
-        if (const auto current = Borrow(scope.session); current.HasError()) {
+        if (const auto current = Validate(scope.session); current.HasError()) {
             RevokeLightEstimation();
             return Result<void>::Failure(current.ErrorValue());
         }
         if (!AllowsLight(authorization, scope)) {
             RevokeLightEstimation();
             return Result<void>::Failure(MakeError(XRErrors::PermissionDenied));
+        }
+        if (!light_.active)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        // The host permission callback may invalidate native admission even when it returns consent.
+        if (const auto current = Validate(scope.session); current.HasError()) {
+            RevokeLightEstimation();
+            return Result<void>::Failure(current.ErrorValue());
         }
         if (!light_.active)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
