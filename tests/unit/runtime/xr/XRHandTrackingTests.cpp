@@ -238,6 +238,44 @@ namespace Horo::XR {
         CHECK_FALSE(contact.Classify(std::array{thumb, index}).has_value());
     }
 
+    TEST_CASE("Pinch evidence requires a single live meaning for each hand space slot", "[xr][hands][gesture]") {
+        HandFixture fixture;
+        auto pose = Pose(fixture.session);
+        auto middle = pose;
+        middle.source.id.slot.index = 4;
+        bool compatible = false;
+        SECTION("the thumb source was replaced before the index sample") {
+            ++pose.source.id.slot.generation;
+        }
+        SECTION("the same source slot changes from action to reference space") {
+            pose.source.kind = XRSpaceKind::Stage;
+        }
+        SECTION("the source reuses a retired generation of the target") {
+            pose.source.id.slot.index = pose.target.id.slot.index;
+            ++pose.source.id.slot.generation;
+        }
+        SECTION("a separate source slot has an independent generation") {
+            pose.source.id.slot.index = 5;
+            ++pose.source.id.slot.generation;
+            compatible = true;
+        }
+
+        const auto thumb = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip);
+        auto knuckle = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexProximal);
+        auto index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip);
+        knuckle.sample = XRPoseSample::Create(middle, fixture.session, Origin()).Value();
+        index.sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        const std::array joints{thumb, knuckle, index};
+        CHECK(XRContactPinchGesturePolicy{}.Classify(joints).has_value() == compatible);
+        auto descriptor = fixture.Descriptor();
+        descriptor.handJoints = joints;
+        const auto snapshot = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
+        if (compatible)
+            CHECK(snapshot.HasValue());
+        else
+            CHECK(ErrorIs(snapshot, XRErrors::CoordinateSpaceIncompatible));
+    }
+
     TEST_CASE("XR contact policy preserves pinch geometry across finite coordinate scales", "[xr][hands][gesture]") {
         HandFixture fixture;
         float radius = 1e-25F;
@@ -364,18 +402,14 @@ namespace Horo::XR {
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), stale, probes), XRErrors::TrackingSnapshotStale));
     }
 
-    TEST_CASE("An interaction probe cannot use a retired generation of its World slot as its source", "[xr][interaction]") {
+    TEST_CASE("A single hand joint cannot publish a retired generation of its World slot as its source", "[xr][interaction]") {
         HandFixture fixture;
         auto pose = Pose(fixture.session);
         pose.target.kind = XRSpaceKind::World;
         pose.target.id.slot = {pose.source.id.slot.index, pose.source.id.slot.generation + 1};
         fixture.joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
         const auto snapshot = XRTrackingSnapshot::Create(fixture.Descriptor(), fixture.session, Origin());
-        REQUIRE(snapshot.HasValue());
-        const auto cutoff = DescribeXRInteractionCutoff(snapshot.Value());
-        const std::array probes{
-            XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{}, XRTrackingConfidence::High}};
-        CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::CoordinateSpaceIncompatible));
+        CHECK(ErrorIs(snapshot, XRErrors::CoordinateSpaceIncompatible));
     }
 
     TEST_CASE("One interaction batch requires a common World space and simulation time across hands", "[xr][interaction]") {

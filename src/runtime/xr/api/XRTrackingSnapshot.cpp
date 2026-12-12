@@ -1,6 +1,7 @@
 #include "Horo/XR/XRTrackingSnapshot.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRHandJointSpaces.h"
 
 #include <algorithm>
 #include <array>
@@ -212,7 +213,7 @@ namespace Horo::XR {
                     descriptor.state == XRTrackingState::Active);
         }
 
-        /** @brief Fences an ordered hand's joints to one device, reference space and simulation cutoff. */
+        /** @brief Fences an ordered hand's joints to one device and simulation cutoff. */
         Result<void> ValidateNextHandJoint(const XRHandJointRecord &previous, const XRHandJointRecord &joint) {
             if (!(std::pair{previous.hand, previous.joint} < std::pair{joint.hand, joint.joint}))
                 return Reject<void>(XRErrors::TrackingSnapshotInvalid);
@@ -220,8 +221,6 @@ namespace Horo::XR {
                 return Result<void>::Success();
             if (previous.device != joint.device)
                 return Reject<void>(XRErrors::TrackingSnapshotInvalid);
-            if (previous.sample->Target() != joint.sample->Target())
-                return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
             if (previous.sample->Time() != joint.sample->Time())
                 return Reject<void>(XRErrors::TimeDomainIncompatible);
             return Result<void>::Success();
@@ -229,6 +228,7 @@ namespace Horo::XR {
 
         Result<void> ValidateHands(const XRTrackingSnapshotDescriptor &descriptor, const XRSessionId &activeSession,
                                    const XRWorldOriginRevision origin) {
+            std::size_t handStart = 0;
             for (std::size_t index = 0; index < descriptor.handJoints.size(); ++index) {
                 const auto &joint = descriptor.handJoints[index];
                 if (auto shape = ValidateXRHandJointRecord(joint, activeSession, descriptor.sampledAt, origin); shape.HasError())
@@ -241,6 +241,12 @@ namespace Horo::XR {
                 if (index > 0) {
                     if (auto next = ValidateNextHandJoint(descriptor.handJoints[index - 1], joint); next.HasError())
                         return next;
+                }
+                const auto end = index + 1;
+                if (end == descriptor.handJoints.size() || descriptor.handJoints[end].hand != joint.hand) {
+                    if (!HandTrackingInternal::ConsistentHandSpaces(descriptor.handJoints.subspan(handStart, end - handStart)))
+                        return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+                    handStart = end;
                 }
             }
             return Result<void>::Success();

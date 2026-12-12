@@ -2,6 +2,7 @@
 
 #include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRTrackingSnapshot.h"
+#include "XRHandJointSpaces.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,8 @@ namespace Horo::XR {
     /** @copydoc XRContactPinchGesturePolicy::Classify */
     std::optional<std::pair<XRHandGestureKind, XRTrackingConfidence>> XRContactPinchGesturePolicy::Classify(
         std::span<const XRHandJointRecord> joints) const noexcept {
+        if (!HandTrackingInternal::ConsistentHandSpaces(joints))
+            return std::nullopt;
         const auto thumb = std::ranges::find(joints, XRHandJoint::ThumbTip, &XRHandJointRecord::joint);
         const auto index = std::ranges::find(joints, XRHandJoint::IndexTip, &XRHandJointRecord::joint);
         const auto admitsTip = [&](const auto &joint) {
@@ -47,8 +50,7 @@ namespace Horo::XR {
         };
         if (!admitsTip(thumb) || !admitsTip(index))
             return std::nullopt;
-        if (thumb->device != index->device || thumb->hand != index->hand || thumb->sample->Target() != index->sample->Target() ||
-            thumb->sample->Time() != index->sample->Time())
+        if (thumb->device != index->device || thumb->hand != index->hand || thumb->sample->Time() != index->sample->Time())
             return std::nullopt;
         const auto &thumbPosition = *thumb->sample->Components().positionMeters.value;
         const auto &indexPosition = *index->sample->Components().positionMeters.value;
