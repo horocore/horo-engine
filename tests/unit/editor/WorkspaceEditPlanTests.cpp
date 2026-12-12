@@ -178,6 +178,72 @@ TEST_CASE("Review decisions target exact hunks and undo an entire decision batch
     CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == "one two\n"));
 }
 
+TEST_CASE("Partial review preserves the output bound when a deletion offsets growth", "[editor][proposal][review]") {
+    Workspace workspace;
+    const Limits limits{.maximumTextBytes = 8};
+    const auto source = workspace.Open("src/edit.cpp", "xxxxxxxx");
+    const auto base = FileBase::Capture(source).Value();
+    const auto proposal = workspace.Build({EditFile{base, {{0, "x", "yy"}, {3, "x", ""}}}});
+    const std::array observations{SourcePathObservation{base.path, source}};
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations, limits).Value();
+    ReviewDecisions decisions{proposal};
+
+    SECTION("a narrower plan rechecks both undo history and prepared text") {
+        const auto wider = PlanWorkspaceEdits(proposal, workspace.policy, observations).Value();
+        REQUIRE(decisions.Decide(wider, {0, 0}, ReviewChoice::Accept).HasValue());
+        REQUIRE(decisions.PrepareAccepted(workspace.policy, wider).HasValue());
+        REQUIRE(decisions.PrepareAccepted(workspace.policy, plan).HasError());
+        REQUIRE(decisions.Decide(wider, {0}, ReviewChoice::Accept).HasValue());
+        REQUIRE(decisions.Undo(plan).HasError());
+        CHECK(decisions.State().Value() == ReviewState::Accepted);
+        CHECK(decisions.Undo(wider).Value());
+    }
+    SECTION("the active plan bounds each partial decision") {
+        const auto isolated = decisions.Decide(plan, {0, 0}, ReviewChoice::Accept);
+        REQUIRE(isolated.HasError());
+        CHECK(isolated.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+        CHECK(decisions.State().Value() == ReviewState::Pending);
+        CHECK_FALSE(decisions.Undo(plan).Value());
+
+        REQUIRE(decisions.Decide(plan, {0}, ReviewChoice::Accept).HasValue());
+        const auto unbalanced = decisions.Decide(plan, {0, 1}, ReviewChoice::Reject);
+        REQUIRE(unbalanced.HasError());
+        CHECK(unbalanced.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+        CHECK(decisions.State().Value() == ReviewState::Accepted);
+
+        // Older builds could persist a correctly checksummed selection with the deletion rejected.
+        auto legacy = decisions.Encode();
+        const auto row = legacy.find("++\n");
+        REQUIRE(row != std::string::npos);
+        legacy[row + 1] = '-';
+        legacy.resize(row + 3);
+        legacy += FormatSha256(ComputeSha256(std::as_bytes(std::span{legacy})));
+        const auto restored = ReviewDecisions::Decode(proposal, plan, legacy);
+        REQUIRE(restored.HasError());
+        CHECK(restored.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+        REQUIRE(decisions.Undo(plan).Value());
+        CHECK(decisions.State().Value() == ReviewState::Pending);
+        CHECK(source.IsCurrent());
+    }
+}
+
+TEST_CASE("Partial review counts structural changes against the combined output bound", "[editor][proposal][review]") {
+    Workspace workspace;
+    const auto source = workspace.Open("src/edit.cpp", "xxxx");
+    const auto base = FileBase::Capture(source).Value();
+    const auto created = Path("src/new.cpp");
+    const auto proposal = workspace.Build({EditFile{base, {{0, "x", "yy"}, {3, "x", ""}}}, CreateFile{created, "text"}});
+    const std::array observations{SourcePathObservation{base.path, source}, SourcePathObservation{created, SourcePathState::Absent}};
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations, {.maximumTotalTextBytes = 8}).Value();
+    ReviewDecisions decisions{proposal};
+    REQUIRE(decisions.Decide(plan, {1}, ReviewChoice::Accept).HasValue());
+    const auto overflow = decisions.Decide(plan, {0, 0}, ReviewChoice::Accept);
+    REQUIRE(overflow.HasError());
+    CHECK(overflow.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+    REQUIRE(decisions.Decide(plan, {0}, ReviewChoice::Accept).HasValue());
+    CHECK(decisions.PrepareTransaction(workspace.policy, plan).HasValue());
+}
+
 TEST_CASE("A substituted source preview cannot authorize a different replacement", "[editor][proposal][review]") {
     Workspace workspace;
     const auto source = workspace.Open("src/edit.cpp", "one two\n");

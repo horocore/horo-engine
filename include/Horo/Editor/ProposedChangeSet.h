@@ -274,6 +274,7 @@ namespace Horo::Editor::Proposals {
     struct WorkspaceEditPlan final {
         Sha256Digest proposal;
         std::vector<std::variant<FilePreview, PlanConflict>> entries;
+        Limits limits{}; /**< Captured planning bounds also apply to partial selections. */
     };
 
     /** @brief Projects an admitted proposal onto an explicitly observed workspace without performing I/O.

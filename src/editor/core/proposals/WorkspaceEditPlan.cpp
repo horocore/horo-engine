@@ -241,25 +241,13 @@ namespace Horo::Editor::Proposals {
             return result;
         }
 
-        /** @brief Estimates only the subset the user accepted, in original source coordinates. */
-        std::size_t AcceptedSize(const std::size_t sourceBytes, const EditFile &file, const std::span<const ReviewState> selection) {
-            auto bytes = sourceBytes;
-            for (std::size_t index = 0; index < selection.size(); ++index) {
-                if (selection[index] != ReviewState::Accepted)
-                    continue;
-                const auto &hunk = file.hunks[index];
-                bytes = bytes - hunk.before.size() + hunk.after.size();
-            }
-            return bytes;
-        }
-
         /** @brief Validates the accepted operation and reserves its output before reconstructing text. */
         Result<std::string> RenderAcceptedText(const ProjectPolicy &policy, const EditFile &edit, const std::string_view text,
                                                const std::span<const ReviewState> selection, Budget &budget) {
             using Output = Result<std::string>;
             if (!policy.Allows(edit.base.path))
                 return Output::Failure(MakeError(Errors::PolicyDenied));
-            const auto bytes = AcceptedSize(text.size(), edit, selection);
+            const auto bytes = PatchDetail::SelectedSize(text.size(), edit.hunks, selection);
             if (!budget.Charge(bytes, budget.output))
                 return Output::Failure(MakeError(Errors::Bounds));
             return Output::Success(Render(text, edit.hunks, bytes, selection));
@@ -279,9 +267,7 @@ namespace Horo::Editor::Proposals {
             if (const auto *rename = std::get_if<RenameFile>(&file)) {
                 if (source.Revision() == std::numeric_limits<std::uint64_t>::max())
                     return Output::Failure(MakeError(Errors::StaleBase));
-                auto bytes = source.Text().size();
-                for (const auto &hunk : rename->hunks)
-                    bytes = bytes - hunk.before.size() + hunk.after.size();
+                const auto bytes = PatchDetail::SelectedSize(source.Text().size(), rename->hunks);
                 if (!budget.Charge(bytes, budget.output))
                     return Output::Failure(MakeError(Errors::Bounds));
                 audit->revisions.push_back({ordinal, source.Revision(), source.Revision() + 1});
@@ -399,7 +385,7 @@ namespace Horo::Editor::Proposals {
                     return PlanResult::Failure(MakeError(Errors::Invalid));
                 const auto paths = AffectedPaths(proposal.Files());
                 Budget budget{limits, sourceMatch};
-                WorkspaceEditPlan plan{proposal.Digest(), {}};
+                WorkspaceEditPlan plan{proposal.Digest(), {}, limits};
                 plan.entries.reserve(proposal.Files().size());
                 for (const auto &file : proposal.Files()) {
                     auto entry = Prepare(Describe(file), index, paths, budget);
@@ -479,8 +465,7 @@ namespace Horo::Editor::Proposals {
                 return Output::Failure(attributed.ErrorValue());
             auto audit = std::move(attributed).Value();
             audit->revisions.reserve(units_.size());
-            const Limits limits;
-            Budget budget{limits, ReviewSourceMatch::CurrentRevision};
+            Budget budget{plan.limits, ReviewSourceMatch::CurrentRevision};
             for (std::size_t index = 0; index < units_.size(); ++index) {
                 if (cancellation.IsCancellationRequested())
                     return Output::Failure(MakeError(SourceDocumentErrors::Cancelled));

@@ -58,6 +58,31 @@ namespace Horo::Editor::Proposals {
             return {};
         }
 
+        /** @brief Structural operations are indivisible. Only regular edits can omit individual hunks. */
+        std::size_t SelectedBytes(const FileOperation &operation, const std::span<const ReviewState> units) {
+            if (const auto *create = std::get_if<CreateFile>(&operation))
+                return create->text.size();
+            if (const auto *edit = std::get_if<EditFile>(&operation))
+                return PatchDetail::SelectedSize(edit->base.bytes, edit->hunks, units);
+            if (const auto *rename = std::get_if<RenameFile>(&operation))
+                return PatchDetail::SelectedSize(rename->base.bytes, rename->hunks);
+            return 0;
+        }
+
+        /** @brief A partial selection can omit deletions that kept the full preview within its output limits. */
+        bool SelectionFits(const ChangeSet &proposal, const std::span<const std::vector<ReviewState>> units, const Limits &limits) {
+            auto remaining = limits.maximumTotalTextBytes;
+            for (std::size_t index = 0; index < units.size(); ++index) {
+                if (!HasAcceptance(units[index]))
+                    continue;
+                const auto bytes = SelectedBytes(proposal.Files()[index], units[index]);
+                if (bytes > limits.maximumTextBytes || bytes > remaining)
+                    return false;
+                remaining -= bytes;
+            }
+            return true;
+        }
+
         /** @brief Compares preview bytes with the validated original-coordinate edits without allocating another buffer. */
         bool MatchesReplacement(std::string_view original, const std::span<const TextHunk> hunks, std::string_view replacement) {
             std::size_t consumed{};
@@ -122,7 +147,7 @@ namespace Horo::Editor::Proposals {
 
     /** @copydoc ReviewDecisions::Matches */
     bool ReviewDecisions::Matches(const WorkspaceEditPlan &plan) const noexcept {
-        return plan.proposal == proposal_.Digest() && plan.entries.size() == units_.size();
+        return plan.limits.IsValid() && plan.proposal == proposal_.Digest() && plan.entries.size() == units_.size();
     }
 
     /** @copydoc ReviewDecisions::CanAccept */
@@ -194,6 +219,8 @@ namespace Horo::Editor::Proposals {
             const auto end = target.file ? first + 1 : units_.size();
             const auto state = choice == ReviewChoice::Accept ? ReviewState::Accepted : ReviewState::Rejected;
             SetUnits(std::span{pending}.subspan(first, end - first), target.hunk, state);
+            if (!SelectionFits(proposal_, pending, plan.limits))
+                return Fail<void>(Errors::Bounds);
             // Extending an accepted set must be as safe as restoring it. Rejection stays available to remove stale units.
             if (choice == ReviewChoice::Accept && !AcceptancesCurrent(plan, pending))
                 return Fail<void>(Errors::StaleBase);
@@ -211,6 +238,8 @@ namespace Horo::Editor::Proposals {
         if (undo_.empty())
             return Result<bool>::Success(false);
         try {
+            if (!SelectionFits(proposal_, undo_.back(), plan.limits))
+                return Fail<bool>(Errors::Bounds);
             if (!AcceptancesCurrent(plan, undo_.back()))
                 return Fail<bool>(Errors::StaleBase);
         } catch (const std::bad_alloc &) {
@@ -251,6 +280,8 @@ namespace Horo::Editor::Proposals {
                 return Fail<ReviewDecisions>(Errors::Malformed);
             if (!ReadUnits(payload.substr(header.size()), review.units_))
                 return Fail<ReviewDecisions>(Errors::Malformed);
+            if (!SelectionFits(review.proposal_, review.units_, plan.limits))
+                return Fail<ReviewDecisions>(Errors::Bounds);
             if (!review.AcceptancesCurrent(plan, review.units_))
                 return Fail<ReviewDecisions>(Errors::StaleBase);
             return Result<ReviewDecisions>::Success(std::move(review));
