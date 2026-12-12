@@ -719,6 +719,30 @@ namespace Horo::AI {
                                          AIErrors::BlackboardInstanceStale);
                 CHECK(adapter.updates == 1);
             }
+            SECTION("retirement without a subplan adapter preserves the child for cleanup on retry") {
+                REQUIRE(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter).HasValue());
+                const bool cancelled = GENERATE(true, false);
+                if (cancelled)
+                    fixture.cancellation.RequestCancellation();
+                else
+                    REQUIRE(fixture.blackboard->TeardownAtBlackboardSync().HasValue());
+
+                TestSupport::ExpectError(instance.Value()->Step(2, fixture.binding, snapshot.Value()), AIErrors::TaskContextInvalid);
+                CHECK(instance.Value()->ActiveState() == Node(1));
+                CHECK_FALSE(instance.Value()->TerminalResult());
+                CHECK(adapter.cancellations == 0);
+
+                const auto retried = instance.Value()->Step(2, fixture.binding, snapshot.Value(), {}, &adapter);
+                if (cancelled) {
+                    REQUIRE(retried.HasValue());
+                    CHECK(retried.Value().disposition == StateMachineStepDisposition::Terminal);
+                } else {
+                    TestSupport::ExpectError(retried, AIErrors::BlackboardInstanceStale);
+                }
+                REQUIRE(instance.Value()->TerminalResult());
+                CHECK(instance.Value()->TerminalResult()->state == (cancelled ? AiTaskState::Cancelled : AiTaskState::Failed));
+                CHECK(adapter.updates == 1);
+            }
             CHECK(adapter.cancellations == 1);
             CHECK_FALSE(instance.Value()->ActiveState().IsValid());
             CHECK(instance.Value()->CommittedTransitions().empty());

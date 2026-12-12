@@ -44,6 +44,13 @@ namespace Horo::AI {
             return {};
         }
 
+        /** @brief Identifies paths that need a subplan adapter even when no further actions will run. */
+        bool HasActiveCall(const CookedStateMachinePlan &plan, const std::span<const std::size_t> path) noexcept {
+            return std::ranges::any_of(path, [&plan](const std::size_t index) {
+                return plan.States()[index].call.has_value();
+            });
+        }
+
         bool FreshRestart(const AiTaskOperationContext *previous, const AiTaskOperationContext &next) noexcept {
             return previous && next.taskDefinition == previous->taskDefinition && next.task.incarnation == previous->task.incarnation &&
                    next.task.slot.index == previous->task.slot.index && next.task.slot.generation > previous->task.slot.generation;
@@ -112,10 +119,7 @@ namespace Horo::AI {
         if (evaluating_)
             return Result<AiTaskTransitionDisposition>::Failure(MakeError(StateMachineErrors::StepInvalid));
         EvaluationFence fence(evaluating_, actions_, actions);
-        const bool activeCall = std::ranges::any_of(std::span{path_}.first(depth_), [this](const std::size_t index) {
-            return plan_->source_.states[index].call.has_value();
-        });
-        if (activeCall && (!actions || !actions->SupportsSubplans()))
+        if (HasActiveCall(*plan_, std::span{path_}.first(depth_)) && (!actions || !actions->SupportsSubplans()))
             return Result<AiTaskTransitionDisposition>::Failure(MakeError(AIErrors::TaskContextInvalid));
         auto result = lifecycle_.RequestCancellation(reason);
         if (result.HasValue()) {
@@ -410,8 +414,12 @@ namespace Horo::AI {
                                                               StateMachineActions *const actions) {
         if (!ValidStep(tick, events))
             return Result<StateMachineStepResult>::Failure(MakeError(StateMachineErrors::StepInvalid));
-        committedTransitionCount_ = 0;
         EvaluationFence fence(evaluating_, actions_, actions);
+        // Resume and snapshot validation can both retire the path. Keep it retryable until its child can be stopped.
+        const bool actionsReady = !lifecycle_.TerminalResult() && HasRequiredActions(actions);
+        if (!actionsReady && HasActiveCall(*plan_, std::span{path_}.first(depth_)))
+            return Result<StateMachineStepResult>::Failure(MakeError(AIErrors::TaskContextInvalid));
+        committedTransitionCount_ = 0;
         const auto resumed = lifecycle_.PrepareResume(AiTaskResumeReason::FixedTick, current.agent);
         if (resumed.HasError())
             return Result<StateMachineStepResult>::Failure(resumed.ErrorValue());
@@ -422,7 +430,7 @@ namespace Horo::AI {
         }
         if (!MatchesInput(current, blackboard))
             return Fail(MakeError(AIErrors::BlackboardInstanceStale));
-        if (!HasRequiredActions(actions))
+        if (!actionsReady)
             return Result<StateMachineStepResult>::Failure(MakeError(AIErrors::TaskContextInvalid));
         lastTick_ = tick;
         auto terminal = PreparePath(blackboard, tick, actions);
