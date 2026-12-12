@@ -63,9 +63,12 @@ namespace Horo::Audio {
         struct JoinWorkers {
             std::span<std::thread> workers;
             std::atomic<bool> &stop;
+            std::atomic<std::uint32_t> &progress;
 
             ~JoinWorkers() {
                 stop.store(true);
+                ++progress;
+                progress.notify_all();
                 std::ranges::for_each(workers, [](std::thread &worker) {
                     if (worker.joinable()) {
                         worker.join();
@@ -80,6 +83,8 @@ namespace Horo::Audio {
             AudioCommandStaging &staging;
             std::atomic<bool> stop{};
             std::atomic<bool> consumerDone{};
+            std::atomic<std::uint32_t> progress{};
+            std::array<AudioCommandStagingStatus, ProducerCount> failures{};
             std::atomic<std::uint32_t> producersDone{};
             std::array<std::uint32_t, ProducerCount> sent{};
             std::array<std::uint32_t, ProducerCount> received{};
@@ -94,8 +99,20 @@ namespace Horo::Audio {
                 while (
                     std::ranges::all_of(std::array{!stop.load(), sent[producer] < PerProducer, std::chrono::steady_clock::now() < deadline},
                                         std::identity{})) {
-                    sent[producer] += static_cast<std::uint32_t>(staging.Submit(command).status == AudioCommandStagingStatus::Ok);
-                    std::this_thread::yield();
+                    const auto before = progress.load();
+                    const auto status = staging.Submit(command).status;
+                    if (status == AudioCommandStagingStatus::Ok) {
+                        ++sent[producer];
+                    } else if (status == AudioCommandStagingStatus::OrdinaryFull) {
+                        // Only the control pump can free ingress capacity. Avoid competing for its mutex while full.
+                        if (!stop.load())
+                            progress.wait(before);
+                    } else if (status == AudioCommandStagingStatus::Busy) {
+                        std::this_thread::yield();
+                    } else {
+                        failures[producer] = status;
+                        break;
+                    }
                 }
                 producersDone.fetch_add(1);
             }
@@ -132,7 +149,10 @@ namespace Horo::Audio {
             void Pump() {
                 while (
                     std::ranges::all_of(std::array{!consumerDone.load(), std::chrono::steady_clock::now() < deadline}, std::identity{})) {
-                    static_cast<void>(staging.Pump(8));
+                    if (staging.Pump(8).published != 0) {
+                        ++progress;
+                        progress.notify_all();
+                    }
                     const std::array readyToClose{!closed, producersDone.load() == ProducerCount};
                     if (std::ranges::all_of(readyToClose, std::identity{})) {
                         closed = staging.Close() == AudioCommandStagingStatus::Ok;
@@ -143,7 +163,7 @@ namespace Horo::Audio {
 
             void Run() {
                 std::array<std::thread, ProducerCount + 1> workers;
-                const JoinWorkers join{workers, stop};
+                const JoinWorkers join{workers, stop, progress};
                 std::ranges::for_each(std::views::iota(std::size_t{0}, ProducerCount), [&](const std::size_t producer) {
                     workers[producer] = std::thread([this, producer] {
                         Produce(producer);
@@ -460,6 +480,7 @@ namespace Horo::Audio {
             ConcurrentRun run{.staging = staging};
             run.Run();
             std::ranges::for_each(std::views::iota(std::size_t{0}, ConcurrentRun::ProducerCount), [&](const std::size_t producer) {
+                REQUIRE(run.failures[producer] == AudioCommandStagingStatus::Ok);
                 REQUIRE(run.sent[producer] == ConcurrentRun::PerProducer);
                 REQUIRE(run.received[producer] == ConcurrentRun::PerProducer);
             });
