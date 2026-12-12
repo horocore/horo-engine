@@ -454,6 +454,34 @@ namespace {
         CHECK_FALSE(std::filesystem::exists(native));
         CHECK(EncodeSourceReviewAudit(*reviews.Status().audit).HasValue());
 
+        SECTION("disk inspection distinguishes an absent draft from a competing empty file") {
+            const auto absent = open.Documents().InspectDisk(id->instance);
+            REQUIRE(absent.HasValue());
+            CHECK(absent.Value().SharesStateWith(draft));
+            CHECK(absent.Value().ExternalState() == SourceExternalState::InSync);
+            CHECK(reviews.Status().canUndo);
+
+            project.Put("", path.Value().c_str());
+            const auto occupiedPath = open.Documents().InspectDisk(id->instance);
+            REQUIRE(occupiedPath.HasValue());
+            CHECK(occupiedPath.Value().ExternalState() == SourceExternalState::Changed);
+            CHECK(occupiedPath.Value().Revision() == draft.Revision() + 1);
+            CHECK(occupiedPath.Value().Dirty());
+            CHECK_FALSE(draft.IsCurrent());
+            CHECK_FALSE(reviews.Status().canUndo);
+            CHECK(reviews.Status().disposition == SourceReviewDisposition::Stale);
+            const auto repeated = open.Documents().InspectDisk(id->instance);
+            REQUIRE(repeated.HasValue());
+            CHECK(repeated.Value().SharesStateWith(occupiedPath.Value()));
+
+            REQUIRE(std::filesystem::remove(native));
+            const auto vacant = open.Documents().InspectDisk(id->instance);
+            REQUIRE(vacant.HasValue());
+            CHECK(vacant.Value().ExternalState() == SourceExternalState::InSync);
+            CHECK(vacant.Value().Revision() == draft.Revision() + 2);
+            CHECK_FALSE(reviews.Status().canUndo);
+            CHECK_FALSE(std::filesystem::exists(native));
+        }
         SECTION("An explicit save materializes even an empty source") {
             const auto saved = open.Documents().Save({id->instance, draft.Revision(), {}}, files);
             REQUIRE(saved.HasValue());

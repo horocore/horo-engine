@@ -44,11 +44,15 @@ namespace Horo::Editor {
             return SourceExternalState::Unreadable;
         }
 
-        /** @brief Classifies one disk observation against the immutable disk base. */
-        SourceExternalState ObservedState(const Result<std::shared_ptr<const Detail::SourceText>> &loaded, const Detail::SourceText &base) {
-            if (loaded.HasError())
-                return FailedObservation(loaded.ErrorValue());
-            return loaded.Value()->bytes == base.bytes ? SourceExternalState::InSync : SourceExternalState::Changed;
+        /** @brief A new draft expects an absent path. Even an empty file belongs to another writer. */
+        SourceExternalState ObservedState(const Result<std::shared_ptr<const Detail::SourceText>> &loaded,
+                                          const Detail::SourceDocumentRoot &root) {
+            const bool expectsAbsent = root.draft && !root.saveUnconfirmed;
+            if (loaded.HasError()) {
+                const auto failure = FailedObservation(loaded.ErrorValue());
+                return expectsAbsent && failure == SourceExternalState::Removed ? SourceExternalState::InSync : failure;
+            }
+            return !expectsAbsent && loaded.Value()->bytes == root.base->bytes ? SourceExternalState::InSync : SourceExternalState::Changed;
         }
 
         /** @brief Recognizes exact already-clean disk bytes without advancing a revision. */
@@ -596,7 +600,8 @@ namespace Horo::Editor {
                                           : Detail::LoadSourceText(path.Value(), storage_->limits.maximumDocumentBytes, cancellation);
             if (cancellation.IsCancellationRequested())
                 return Failure<SourceDocumentSnapshot>(SourceDocumentErrors::Cancelled);
-            if (const auto disposition = ObservedState(loaded, *record.root->base); disposition != record.root->external) {
+            const auto disposition = ObservedState(loaded, *record.root);
+            if (disposition != record.root->external) {
                 auto next = Detail::NextRoot(*record.root);
                 if (next.HasError())
                     return Result<SourceDocumentSnapshot>::Failure(next.ErrorValue());
@@ -605,7 +610,7 @@ namespace Horo::Editor {
                     return Failure<SourceDocumentSnapshot>(SourceDocumentErrors::Cancelled);
                 record.Publish(std::move(next).Value());
             }
-            if (loaded.HasError())
+            if (loaded.HasError() && disposition != SourceExternalState::InSync)
                 return Result<SourceDocumentSnapshot>::Failure(loaded.ErrorValue());
             return Result<SourceDocumentSnapshot>::Success(SourceDocumentSnapshot{record.root});
         } catch (const std::bad_alloc &) {
