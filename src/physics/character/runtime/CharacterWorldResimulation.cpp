@@ -38,26 +38,26 @@ namespace Horo::Character::Detail {
         }
 
         /** @brief Remap exact source handles into a disposable world and use its ordinary fixed-tick pipeline. */
-        Result<void> RunPrefix(CharacterWorld &candidate, const CharacterWorldDescriptor &initial, const auto &roster,
-                               std::span<const CharacterControllerHandle> handles, const auto frames,
+        Result<void> RunPrefix(CharacterWorld &candidate, const CharacterWorldDescriptor &initial, const auto &map, const auto frames,
                                std::span<const CharacterMovementRequest> commands, const auto &context, const CancellationToken &lifetime) {
-            for (std::uint64_t tick = 1; tick <= frames.size(); ++tick) {
+            auto tick = candidate.PublishedTick().completedTick;
+            for (const auto &frame : frames) {
                 if (lifetime.IsCancellationRequested())
                     return Result<void>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
-                const auto &frame = frames[tick - 1];
+                ++tick;
                 if (frame.owner != initial || frame.tick != tick)
                     return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
                 for (auto command : commands.subspan(frame.offset, frame.count)) {
                     if (lifetime.IsCancellationRequested())
                         return Result<void>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
-                    const auto entry = std::ranges::lower_bound(roster, command.controller.slot.index, {}, [](const auto &spawn) {
-                        return spawn.source.slot.index;
-                    });
-                    if (entry == roster.end() || entry->source != command.controller)
+                    command.controller = map(command.controller);
+                    if (!command.controller.IsValid())
                         return Result<void>::Failure(MakeError(CharacterErrors::HandleStale));
-                    command.controller = handles[static_cast<std::size_t>(entry - roster.begin())];
-                    if (auto queued = candidate.QueueMovementCommand(command); queued.HasError())
+                    const auto queued = candidate.QueueMovementCommand(command);
+                    if (queued.HasError())
                         return Result<void>::Failure(queued.ErrorValue());
+                    if (queued.Value().status != CharacterCommandAdmissionStatus::Deferred)
+                        return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
                 }
                 const auto advanced = candidate.AdvanceFixedTick(
                     {.tick = tick, .sceneGeneration = initial.sceneGeneration, .fixedDelta = frame.delta, .query = context(tick)});
@@ -87,6 +87,61 @@ namespace Horo::Character::Detail {
             return ReplayResult::Success(std::move(endpoints));
         }
     }  // namespace
+
+    /** @copydoc CharacterSceneFixedAccess::ReplayFromCheckpoint */
+    Result<RestoredCharacterWorld> CharacterSceneFixedAccess::ReplayFromCheckpoint(
+        const CharacterWorld &source, Physics::PhysicsWorld &physics, const CharacterCheckpoint &checkpoint,
+        const CharacterMovementJournal &history, std::uint64_t through, const CancellationToken &lifetime) {
+        using Output = Result<RestoredCharacterWorld>;
+        const auto &impl = *source.impl_;
+        if (auto ready = CheckReplayOwner(impl); ready.HasError())
+            return Output::Failure(ready.ErrorValue());
+        const auto &limits = impl.settings.Values().history;
+        const auto bytes = sizeof(CharacterMovementJournal) + std::uint64_t{history.frameLimit_} * sizeof(CharacterMovementJournal::Frame) +
+                           std::uint64_t{history.commandLimit_} * sizeof(CharacterMovementRequest);
+        if (!history.roster_.empty())
+            return Output::Failure(MakeError(CharacterErrors::OperationUnsupported));
+        if (history.frameLimit_ > limits.maximumCheckpoints || bytes > limits.maximumBytes)
+            return Output::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        auto restored = RestoreCheckpoint(source, physics, checkpoint, lifetime);
+        if (restored.HasError())
+            return restored;
+        const auto &fork = restored.Value();
+        auto &candidate = *fork.world;
+        const auto start = candidate.PublishedTick().completedTick;
+        if (candidate.TickStatistics().pendingCommands)
+            return Output::Failure(MakeError(CharacterErrors::InvalidState, "Replay requires a checkpoint taken before input admission."));
+        if (through <= start || through > impl.published.completedTick || through - start > history.frames_.size())
+            return Output::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+        if (through - start > limits.maximumResimulationTicks)
+            return Output::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        {
+            const auto lock = impl.synchronization.LockRegistry();
+            for (const auto &[original, mapped] : fork.controllers) {
+                const auto *live = impl.controllers.TryResolve(original);
+                const auto *saved = candidate.impl_->controllers.TryResolve(mapped);
+                if (!live || !saved)
+                    return Output::Failure(MakeError(CharacterErrors::HandleStale));
+                if (live->lastTeleportTick != saved->lastTeleportTick)
+                    return Output::Failure(MakeError(CharacterErrors::OperationUnsupported));
+            }
+        }
+        CharacterPhysicsQueryAdapter adapter(physics);
+        const auto context = [&](std::uint64_t tick) {
+            return adapter.Context(QueryExpectations(*candidate.impl_, tick));
+        };
+        const auto map = [&](CharacterControllerHandle handle) {
+            const auto entry = std::ranges::lower_bound(fork.controllers, handle, {}, &decltype(fork.controllers)::value_type::first);
+            return entry != fork.controllers.end() && entry->first == handle ? entry->second : CharacterControllerHandle{};
+        };
+        auto replay = RunPrefix(candidate, impl.descriptor, map, std::span{history.frames_}.first(through - start), history.commands_,
+                                context, lifetime);
+        if (replay.HasError())
+            return Output::Failure(replay.ErrorValue());
+        if (lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
+        return restored;
+    }
 
     /** @copydoc CharacterSceneFixedAccess::PrepareSpawnReplay */
     JournalResult CharacterSceneFixedAccess::PrepareSpawnReplay(const CharacterWorld &world, std::uint32_t frames, std::uint32_t commands) {
@@ -184,8 +239,17 @@ namespace Horo::Character::Detail {
                 if (spawn.Value().publication.position != source.position)
                     return ReplayResult::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
             }
-            const auto replay = RunPrefix(candidate, initial, history.roster_, handles, std::span{history.frames_}.first(through),
-                                          history.commands_, context, lifetime);
+            const auto map = [&](CharacterControllerHandle source) {
+                const auto &roster = history.roster_;
+                const auto entry = std::ranges::lower_bound(roster, source.slot.index, {}, [](const auto &spawn) {
+                    return spawn.source.slot.index;
+                });
+                if (entry == roster.end() || entry->source != source)
+                    return CharacterControllerHandle{};
+                return handles[static_cast<std::size_t>(entry - roster.begin())];
+            };
+            const auto replay =
+                RunPrefix(candidate, initial, map, std::span{history.frames_}.first(through), history.commands_, context, lifetime);
             if (replay.HasError())
                 return ReplayResult::Failure(replay.ErrorValue());
             return ReadEndpoints(*candidate.impl_, history.roster_, handles, lifetime);

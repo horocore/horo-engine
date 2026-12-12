@@ -143,6 +143,19 @@ namespace Horo::Character::Detail {
                                                  CharacterPublishedTick publication, Math::Vec3 delta, std::uint64_t origin,
                                                  std::uint64_t revision);
 
+        /** @brief Continue a retained checkpoint through a bounded prefix of movement-only frames.
+         * @param source Active original owner at or beyond the requested tick.
+         * @param physics Unchanged solver publication used at capture.
+         * @param checkpoint Complete in-process capture with an empty input queue.
+         * @param history Continuous movement journal beginning on the next tick.
+         * @param through Last included absolute tick.
+         * @param lifetime Checked between commands and at the final ownership transfer.
+         * @return Detached continuation or a typed rejection without changing either source owner.
+         */
+        [[nodiscard]] static Result<RestoredCharacterWorld> ReplayFromCheckpoint(
+            const CharacterWorld &source, Physics::PhysicsWorld &physics, const CharacterCheckpoint &checkpoint,
+            const CharacterMovementJournal &history, std::uint64_t through, const CancellationToken &lifetime = {});
+
         /** @brief Reserve a movement journal with a replayable authored spawn recipe on a fixed Physics view.
          * @param world Active, fully spawned owner before tick one.
          * @param frames Maximum recorded ticks. @param commands Total retained commands.

@@ -316,6 +316,16 @@ delivery start independently. The Scene owner retains responsibility for
 publication. This path supplies no disk or network encoding and grants no
 permission to replace the live Physics world independently.
 
+`ReplayFromCheckpoint` advances a detached continuation through a contiguous
+movement journal. Capture before admitting that tick's inputs. The first
+record must address exactly the tick following capture. An empty tick
+consumes one unit of the resimulation limit. The limit applies to the
+distance from the checkpoint, including the requested terminal tick.
+The source must already have completed that tick. A retained queue, a
+subsequent teleport, an incompatible roster or a changed Physics view
+prevents replay. The same movement-only constraints as spawn replay apply.
+A failed attempt publishes neither a partial candidate nor live events.
+
 [ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md)
 uses this contract only for an explicitly admitted `RollbackResimulation` provider
 closure. `NonPredicted` and `LocalPrediction` do not construct Character checkpoint

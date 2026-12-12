@@ -572,6 +572,79 @@ namespace Horo::Character {
             CHECK(world.ControllerLocomotionSnapshot(controller).Value().movement.platformAttachment->body == support->body);
         }
 
+        TEST_CASE("Detached resimulation counts from the captured tick and preserves the published source",
+                  "[physics][native][character][checkpoint-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, true, 0, {4, 131072, 2});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            auto history = Access::PrepareJournal(world, 3, 4).Value();
+            const auto actor = scene.controllers[0];
+            const auto idle = scene.controllers[1];
+            auto first = Movement(actor, 1, 1);
+            first.desiredVelocityMetersPerSecond = Math::Vec3{2, 0, 0};
+            REQUIRE(world.QueueMovementCommand(first).HasValue());
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto checkpoint = Access::CaptureCheckpoint(world, physics).Value();
+            auto second = Movement(actor, 2, 2);
+            second.desiredVelocityMetersPerSecond = Math::Vec3{-1, 0, 0};
+            REQUIRE(Access::Record(world, *history, 2, input.fixedDelta, std::span{&second, 1}).HasValue());
+            REQUIRE(world.QueueMovementCommand(second).HasValue());
+            const auto queued = Access::CaptureCheckpoint(world, physics).Value();
+            input = FixedTick(2);
+            input.query = scene.Query(2);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto expected = world.ControllerLocomotionSnapshot(actor).Value();
+            auto gap = Access::PrepareJournal(world, 1, 0).Value();
+            REQUIRE(Access::Record(world, *gap, 3, input.fixedDelta, {}).HasValue());
+            REQUIRE(Access::Record(world, *history, 3, input.fixedDelta, {}).HasValue());
+            input = FixedTick(3);
+            input.query = scene.Query(3);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            auto fourth = Movement(actor, 4, 3);
+            fourth.desiredVelocityMetersPerSecond = Math::Vec3{3, 0, 0};
+            REQUIRE(Access::Record(world, *history, 4, input.fixedDelta, std::span{&fourth, 1}).HasValue());
+            REQUIRE(world.QueueMovementCommand(fourth).HasValue());
+            input = FixedTick(4);
+            input.query = scene.Query(4);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto before = world.PublishedTick();
+            const auto position = world.ControllerLocomotionSnapshot(actor).Value().transform.position;
+            REQUIRE(position != expected.transform.position);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 1), CharacterErrors::CommandOrderInvalid);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 4), CharacterErrors::CapacityExceeded);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 5), CharacterErrors::CommandOrderInvalid);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *queued, *history, 2), CharacterErrors::InvalidState);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *gap, 2), CharacterErrors::CommandOrderInvalid);
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 3, cancelled.Token()),
+                         Physics::PhysicsErrors::QueryCancelled);
+            for (std::uint64_t through : {2, 3}) {
+                auto result = Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, through);
+                REQUIRE(result.HasValue());
+                const auto &fork = result.Value();
+                REQUIRE(fork.controllers.size() == 2);
+                CHECK(fork.controllers[0].first == idle);
+                CHECK(fork.controllers[1].first == actor);
+                CHECK(fork.world->PublishedTick().completedTick == through);
+                CHECK(fork.world->PublishedTick().appliedCommands == (through == 2 ? 1 : 0));
+                const auto copy = fork.world->ControllerLocomotionSnapshot(fork.controllers[1].second).Value();
+                CHECK(copy.transform.position == expected.transform.position);
+                CHECK(copy.movement.achievedVelocityMetersPerSecond == expected.movement.achievedVelocityMetersPerSecond);
+                CHECK(copy.stateRevision == expected.stateRevision);
+                CHECK(copy.movement.sequence == 2);
+            }
+            CHECK(world.PublishedTick() == before);
+            CHECK(world.ControllerLocomotionSnapshot(actor).Value().transform.position == position);
+            REQUIRE(world.TeleportController({idle, 5, {8, 0.77F, 0}}, scene.Query(5)).HasValue());
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 2), CharacterErrors::OperationUnsupported);
+        }
+
         TEST_CASE("Replay from spawn restores a command prefix against a pinned native floor without publishing live effects",
                   "[physics][native][character][spawn-replay]") {
             using Access = Detail::CharacterSceneFixedAccess;
