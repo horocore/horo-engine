@@ -802,6 +802,7 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/SpatialInterest.cpp
         runtime/networking/ReplicationScheduler.cpp
         runtime/networking/InterestPolicy.cpp
+        runtime/networking/ReplicationDormancy.cpp
         runtime/networking/PeerSessionLifecycle.cpp
         runtime/networking/ReplicationWorldLifecycle.cpp
         runtime/networking/ReplicationStateCapture.cpp

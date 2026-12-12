@@ -12,6 +12,7 @@
 #include "Horo/Network/SpatialInterest.h"
 #include "Horo/Network/ReplicationScheduler.h"
 #include "Horo/Network/InterestPolicy.h"
+#include "Horo/Network/ReplicationDormancy.h"
 #include "Horo/Network/ReplicationInboundApply.h"
 #include "Horo/Network/ReplicationSnapshotHistory.h"
 #include "Horo/Network/ReplicationStateCapture.h"

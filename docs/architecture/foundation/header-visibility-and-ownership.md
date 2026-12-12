@@ -1651,6 +1651,13 @@ A successful candidate set now identifies its source cut. Consumers opt in to
 filtering with matching immutable role and group evidence. The mode header
 consumer and runtime tests cover this additive API.
 
+## NET-006.6 Dormancy boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationDormancy.h`.
+Hosts opt in for each exact recipient and object occurrence. Only a successful
+queue handoff retires pending work. The mode header consumer and runtime tests
+cover the added surface.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public
