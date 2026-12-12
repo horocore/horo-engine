@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "Horo/Runtime/Ui/UiRenderGeometry.h"
 #include "Horo/Runtime/Ui/UiRenderSnapshot.h"
 #include "Horo/Runtime/Ui/UiStyle.h"
 #include "Horo/Runtime/Ui/UiVisualAccessibility.h"
@@ -135,6 +136,34 @@ namespace Horo::Runtime::Ui {
                 CHECK(mark.rect.origin.x + mark.rect.extent.width <= inner.rect.origin.x + inner.rect.extent.width - width);
                 CHECK(mark.rect.origin.y + mark.rect.extent.height <= inner.rect.origin.y + inner.rect.extent.height - width);
             }
+        }
+    }
+
+    TEST_CASE("Compact selected and disabled controls keep every stroke after pixel snapping",
+              "[runtime_ui][accessibility][visual][pixel_snap]") {
+        const UiResolvedScreenCanvas canvas{{25600, 25600}, {400, 400}, {1, 1}, {0, 0, 400, 400}, {}, {}, {}, {}, UiPixelSnapMode::Edges};
+        auto states = (UiVisualState::Focused | UiVisualState::Selected) | UiVisualState::Disabled;
+        UiDrawCommand surface{.rect = {{0, 0}, {12 * 64, 24 * 64}}, .payload = UiSolidDraw{}};
+        std::size_t expected = UiVisualIndicatorLimits::FocusCommands + 4;
+        SECTION("Selected dot alongside disabled dash") {}
+        SECTION("All high contrast indicators on a square target") {
+            surface.rect.extent.width = 24 * 64;
+            states = states | UiVisualState::HighContrast | UiVisualState::Checked | UiVisualState::Pressed | UiVisualState::Invalid |
+                     UiVisualState::Busy;
+            expected = UiVisualIndicatorLimits::Commands;
+        }
+        std::array<UiDrawCommand, UiVisualIndicatorLimits::Commands> output;
+        const auto count = ProjectUiVisualIndicators(states, surface, output);
+        REQUIRE(count.HasValue());
+        REQUIRE(count.Value() == expected);
+        for (const auto &mark : std::span{output}.first(count.Value()).subspan(UiVisualIndicatorLimits::FocusCommands)) {
+            const auto [origin, extent] = mark.rect;
+            const auto start = SnapUiPointToPixels(canvas, origin.x, origin.y);
+            const auto end = SnapUiPointToPixels(canvas, origin.x + extent.width, origin.y + extent.height);
+            REQUIRE(start.HasValue());
+            REQUIRE(end.HasValue());
+            CHECK(end.Value().x > start.Value().x);
+            CHECK(end.Value().y > start.Value().y);
         }
     }
 
