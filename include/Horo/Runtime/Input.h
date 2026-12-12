@@ -9,6 +9,7 @@
 #include "Horo/Runtime/InputPresentation.h"
 
 #include <array>
+#include <bitset>
 #include <compare>
 #include <filesystem>
 #include <memory>
@@ -780,14 +781,15 @@ namespace Horo::Input {
         void CommitRawFrame(const RawInputSnapshot &snapshot);
         /** @brief Neutralizes terminal rebinding delivery before the capture owner releases its context. */
         void FinishBindingCapture() noexcept;
-        /** @brief Tracks activations independent of the pointer, even for simultaneous bindings. */
-        struct IndependentEdges {
-            bool pressed{};
-            bool repeated{};
+        /** @brief Preserves the origins of a routed edge before actions are coalesced for fixed ticks. */
+        struct ActivationEdges {
+            bool pressed{}, repeated{};
+            bool pointerPressed{}, pointerRepeated{};
+            std::bitset<MaximumCollectedInputSources> present, activated;
         };
-        /** @brief Resolves once through the consumption ledger, optionally retaining non-pointer edges for fixed ticks. */
+        /** @brief Resolves once through the consumption ledger, optionally exposing per-source activation evidence. */
         [[nodiscard]] ActionEvidence ResolveAction(const InputContextToken &context, const ActionId &actionId,
-                                                   std::optional<PlayerId> player, IndependentEdges *independent);
+                                                   std::optional<PlayerId> player, ActivationEdges *edges);
         friend class IInputCaptureOwner;
         friend class InputContextToken;
         friend class PointerCaptureToken;
@@ -919,6 +921,7 @@ namespace Horo::Input {
          *          sampling the new snapshot. Reversed sample time, changes to that scope's keyboard or
          *          gamepad assignment and withdrawal of a collected source also clear pending edges.
          *          A transfer and restoration between captures still interrupt the affected player's ownership.
+         *          Within a retained source an omitted action withdraws only that source's pending press for the action.
          *          Pointer device loss withdraws queued pointer activations while preserving independent
          *          activations of the same or other actions.
          *          A missing timed sample clock or mapping capacity failure clears the complete pending
@@ -972,17 +975,16 @@ namespace Horo::Input {
         float moveY_{0.0F};
         float lookX_{0.0F};
         float lookY_{0.0F};
-        /** @brief Coalesces activation edges independently of held axes and terminal releases. */
-        struct PendingActivations {
-            bool jump{};
-            bool interact{};
-            bool move{};
-            /** @brief Queues motion presses and both press and repeat edges for discrete commands. */
-            void Include(InputRouter::IndependentEdges movement, InputRouter::IndependentEdges jumping,
-                         InputRouter::IndependentEdges interaction) noexcept;
+        /** @brief Retains unconsumed presses independently for sources with different lifetimes. */
+        struct PendingActivation {
+            bool physical{}, pointer{};
+            std::bitset<MaximumCollectedInputSources> collected;
+            /** @brief Applies one committed cutoff. Only discrete actions admit repeats. */
+            void Include(const InputRouter::ActivationEdges &edges, bool pointerContinuous, bool allowRepeat) noexcept;
+            /** @brief Transfers the combined edge to exactly one gameplay tick. */
+            [[nodiscard]] bool Consume() noexcept;
         };
-        PendingActivations pending_{};
-        PendingActivations nonPointer_{};
+        PendingActivation pendingMove_, pendingJump_, pendingInteract_;
         bool moveDown_{false};
         bool pendingMoveReleased_{false};
     };

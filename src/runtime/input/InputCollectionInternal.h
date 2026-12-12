@@ -41,6 +41,7 @@ namespace Horo::Input {
             Value current;
             Value previous;
             bool appended{};
+            bool committed{}; /**< Explicitly supplied at the last admitted cutoff, including a neutral release. */
             bool consumed{};
         };
 
@@ -65,7 +66,8 @@ namespace Horo::Input {
         /** @brief Copies the covered generations in stable registration slot order. */
         [[nodiscard]] std::array<std::uint64_t, MaximumCollectedInputSources> CommittedGenerations(
             std::uint64_t context, std::optional<PlayerId> player) const noexcept;
-        void Accumulate(std::uint64_t context, std::size_t action, std::optional<PlayerId> player, ActionValue &value) noexcept;
+        void Accumulate(std::uint64_t context, std::size_t action, std::optional<PlayerId> player, ActionValue &value,
+                        InputRouter::ActivationEdges *edges) noexcept;
         InputRouter *router;
         const std::thread::id thread{std::this_thread::get_id()};
         std::array<Source, MaximumCollectedInputSources> sources{};

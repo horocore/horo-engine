@@ -353,7 +353,10 @@ Pointer loss, including removal and reconnection within one frame, withdraws
 queued pointer presses and repeats. Independent edges survive even when a
 pointer binding activated the same action. Ordinary releases preserve taps.
 A cutoff with no samples from a previously contributing source withdraws its
-gameplay authority for that cutoff. A valid sample reporting a released control
+gameplay authority for that cutoff. Within a still-contributing source, omitting
+one action withdraws its queued press independently of other actions. The
+same action can retain an independent press from another source or physical
+binding. A valid sample reporting a released control
 preserves an earlier tap until the next tick. The same registration can resume
 contributing after suspension.
 `Reset()` clears a builder when the host replaces the player or session.

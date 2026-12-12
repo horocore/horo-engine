@@ -50,9 +50,12 @@ namespace Horo::XR {
                 return SnapshotWithActions(actions, binding);
             }
 
-            /** @brief Builds an immutable snapshot with exact action evidence for this device. */
+            /** @brief Builds an immutable snapshot with exact action evidence for the supplied devices or the fixture controller. */
             std::unique_ptr<XRTrackingSnapshot> SnapshotWithActions(std::span<const XRTrackedActionRecord> actions,
-                                                                    const std::uint64_t binding = 4) const {
+                                                                    const std::uint64_t binding = 4,
+                                                                    std::span<const XRTrackedDeviceRecord> devices = {}) const {
+                if (devices.empty())
+                    devices = std::span{&device, 1};
                 auto value = XRTrackingSnapshot::Create({.session = session,
                                                          .revision = revision,
                                                          .sequence = 1,
@@ -61,8 +64,8 @@ namespace Horo::XR {
                                                          .focus = XRTrackingFocusState::Focused,
                                                          .visibility = XRTrackingVisibilityState::Visible,
                                                          .state = XRTrackingState::Active,
-                                                         .limits = {.maximumDevices = 1, .maximumPoses = 1, .maximumActions = 2},
-                                                         .devices = std::span{&device, 1},
+                                                         .limits = {.maximumDevices = 2, .maximumPoses = 1, .maximumActions = 2},
+                                                         .devices = devices,
                                                          .bindingRevision = binding,
                                                          .actions = actions},
                                                         session, origin);
@@ -424,6 +427,46 @@ namespace Horo::XR {
         commands.Capture(fixture.router, fixture.context);
         CHECK(commands.Consume(42).jumpPressed);
         CHECK(commands.Consume(43) == Input::GameplayInputFrame{.tick = 43});
+    }
+
+    TEST_CASE("XR disconnect withdraws only the lost controller's queued press in a shared projection", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        const Input::ActionDescriptor jump{Input::ActionId{"jump"}, Input::ActionValueType::Digital, fixture.action.context};
+        const Input::ActionDescriptor interact{Input::ActionId{"interact"}, Input::ActionValueType::Digital, fixture.action.context};
+        REQUIRE(fixture.router.SetActionMap({interact, jump}).HasValue());
+        const auto port = fixture.Port();
+        std::array devices{fixture.device, fixture.device};
+        devices[1].id.slot.index = 2;
+        devices[1].role = XRTrackedDeviceRole::RightController;
+        const XRResolvedActionBindings plan{1,
+                                            {{interact.id, interact.context, interact.valueType, {1}, devices[1].role, {1}, {1}},
+                                             {jump.id, jump.context, jump.valueType, {1}, devices[0].role, {1}, {2}}}};
+        const auto projection = XRInputProjection::Create(port, fixture.session, plan, 4);
+        REQUIRE(projection.HasValue());
+        Input::GameplayInputFrameBuilder commands{{}, {}, jump.id, interact.id};
+        std::array actions{XRTrackedActionRecord{devices[1].id, 0, XRTrackedActionKind::Boolean, true, 1, 0},
+                           XRTrackedActionRecord{devices[0].id, 1, XRTrackedActionKind::Boolean, true, 1, 0}};
+        const auto capture = [&](Input::FrameNumber number) {
+            const auto snapshot = fixture.SnapshotWithActions(actions, 4, devices);
+            fixture.collector.BeginFrame(number);
+            auto opened = port.Begin(fixture.collector.Commit());
+            REQUIRE(opened.HasValue());
+            auto frame = std::move(opened).Value();
+            REQUIRE(projection.Value().Append(*snapshot, fixture.session, fixture.revision, fixture.origin, 4, frame).HasValue());
+            REQUIRE(frame.Commit().HasValue());
+            commands.Capture(fixture.router, fixture.context);
+        };
+        capture(1);
+        devices[0].state = XRTrackedDeviceState::Disconnected;
+        actions[1].active = false;
+        actions[1].x = 0;
+        actions[0].x = 0;
+        capture(2);
+
+        const auto tick = commands.Consume(41);
+        CHECK_FALSE(tick.jumpPressed);
+        CHECK(tick.interactPressed);
+        CHECK(commands.Consume(42) == Input::GameplayInputFrame{.tick = 42});
     }
 
     TEST_CASE("XR suspension drops pending commands and recovery uses the same source", "[unit][xr][input]") {

@@ -112,7 +112,8 @@ namespace Horo::Input {
             const bool admitted = focused && current;
             entry.previous = entry.current;
             entry.current = admitted ? entry.pending : Value{};
-            source.committed |= admitted && entry.appended;
+            entry.committed = admitted && entry.appended;
+            source.committed |= entry.committed;
             entry.pending = {};
             entry.appended = false;
             entry.consumed = false;
@@ -169,7 +170,7 @@ namespace Horo::Input {
     }
 
     void InputCollectionLifetime::Accumulate(const std::uint64_t context, const std::size_t action, const std::optional<PlayerId> player,
-                                             ActionValue &value) noexcept {
+                                             ActionValue &value, InputRouter::ActivationEdges *edges) noexcept {
         for (auto &entry : entries) {
             if (entry.generation == 0 || entry.action != action)
                 continue;
@@ -185,7 +186,12 @@ namespace Horo::Input {
             value.x += entry.current.x;
             value.y += entry.current.y;
             value.down = value.down || down;
-            value.pressed = value.pressed || (down && !previous && !entry.consumed);
+            const bool pressed = down && !previous && !entry.consumed;
+            if (edges && entry.committed && !sources[entry.source].retiring) {
+                edges->present.set(entry.source);
+                edges->activated.set(entry.source, pressed);
+            }
+            value.pressed = value.pressed || pressed;
             value.released = value.released || (!down && previous);
             entry.consumed = true;
         }
