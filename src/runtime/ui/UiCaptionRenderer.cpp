@@ -34,10 +34,16 @@ namespace Horo::Runtime::Ui {
                    static_cast<std::int64_t>(glyph.origin.y) + glyph.extent.height <= extent.height;
         }
 
-        /** @brief Checks that the run references only the cue's fonts and glyphs. */
-        bool RunFits(const UiTextRun &run, const CaptionPaintCue &cue) noexcept {
-            return run.fontResource < cue.resources.size() && run.firstGlyph <= cue.glyphs.size() &&
-                   run.glyphCount <= cue.glyphs.size() - run.firstGlyph;
+        /** @brief Requires valid cue-local ranges and at least one referenced glyph before painting a caption background. */
+        bool HasValidText(const CaptionPaintCue &cue) noexcept {
+            bool hasGlyphs = false;
+            for (const auto &run : cue.runs) {
+                if (run.fontResource >= cue.resources.size() || run.firstGlyph > cue.glyphs.size() ||
+                    run.glyphCount > cue.glyphs.size() - run.firstGlyph)
+                    return false;
+                hasGlyphs = hasGlyphs || run.glyphCount != 0;
+            }
+            return hasGlyphs;
         }
 
         /** @brief Applies only semantic time and caption-owned display preferences, never audio/device/backend state. */
@@ -112,9 +118,7 @@ namespace Horo::Runtime::Ui {
             return GlyphFits(glyph, placement.bounds.extent);
         }))
             return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
-        if (!std::ranges::all_of(cue.runs, [&cue](const UiTextRun &run) {
-            return RunFits(run, cue);
-        }))
+        if (!HasValidText(cue))
             return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
         if (auto registered = RegisterFonts(cue.resources); registered.HasError())
             return registered;

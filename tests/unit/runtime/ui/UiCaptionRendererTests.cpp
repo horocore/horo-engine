@@ -216,6 +216,47 @@ namespace Horo::Runtime::Ui {
         CHECK(frame.snapshot.Resources()[0].revision == fixture.resources[0].revision);
     }
 
+    TEST_CASE("Speaker-following captions cannot publish a background without shaped text", "[runtime_ui][captions][render]") {
+        CaptionPaintFixture fixture;
+        fixture.appearance.position = CaptionPosition::FollowSpeaker;
+        fixture.appearance.showSoundDescriptions = true;
+        fixture.Enqueue();
+        fixture.Enqueue({1, 2}, CaptionCueKind::Sound);
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        std::array prepared{fixture.Prepare(), fixture.Prepare({1, 2})};
+        for (auto &cue : prepared)
+            cue.measured.speaker = UiLogicalPoint{0, 0};
+        const auto render = [&] {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(), {{0, 0}, {1280 * 64, 720 * 64}}, fixture.timeline,
+                                   fixture.appearance, fixture.localization, prepared);
+        };
+
+        auto emptyRuns = fixture.runs;
+        emptyRuns[0].glyphCount = 0;
+        SECTION("Missing text runs") {
+            prepared[1].runs = {};
+        }
+        SECTION("Runs omit all available glyphs") {
+            prepared[1].runs = emptyRuns;
+        }
+        const auto failed = render();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == UiErrors::CaptionInvalid.code.Value());
+
+        prepared[1].runs = fixture.runs;
+        const auto retried = render();
+        REQUIRE(retried.HasValue());
+        const auto &frame = retried.Value();
+        REQUIRE(frame.layout.count == 2);
+        REQUIRE(frame.snapshot.TextRuns().size() == 2);
+        CHECK(frame.snapshot.TextRuns()[1].firstGlyph == 1);
+        CHECK(frame.snapshot.TextRuns()[1].glyphCount == 1);
+        const auto &first = frame.layout.placements[0].bounds;
+        CHECK(frame.layout.placements[1].bounds.origin.y >= first.origin.y + first.extent.height);
+    }
+
     TEST_CASE("Caption presenter rejects command capacity overflow without partial publication", "[runtime_ui][captions][render]") {
         CaptionPaintFixture fixture;
         fixture.Enqueue();
