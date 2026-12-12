@@ -64,6 +64,27 @@ namespace Horo::Network {
         std::uint64_t sequence{};
         Input::SimulationTick latestMissingTick{}; /**< Zero until the first gap. */
         bool correctionRequired{};                 /**< A newly acknowledged tick used neutral input. */
+
+        /** @brief Local ledger evidence. Never serialized or projected into debugger snapshots. */
+        class Origin final {
+            friend class NetworkInputHistory;
+            friend struct NetworkInputAcknowledgement;
+
+            NetworkInputGrant grant_{};
+            Input::SimulationTick previousTick_{};
+            Input::SimulationTick throughTick_{};
+            Input::SimulationTick latestMissingTick_{};
+        };
+
+        Origin origin{}; /**< Empty for manually constructed values. */
+
+        /**
+         * @brief Verifies an unmodified receipt without retaining its history.
+         * @param grant Exact client grant at the comparison safe point.
+         * @param previousSequence Cumulative sequence before the receipt, zero initially.
+         * @return True only for decisions accepted by the matching client ledger at this prefix.
+         */
+        [[nodiscard]] bool AcceptedFor(const NetworkInputGrant &grant, std::uint64_t previousSequence) const noexcept;
     };
 
     /**

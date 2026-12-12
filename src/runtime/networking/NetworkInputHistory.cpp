@@ -285,6 +285,16 @@ namespace Horo::Network {
         return Result<std::size_t>::Success(ReceiptBytes);
     }
 
+    /** @copydoc NetworkInputAcknowledgement::AcceptedFor */
+    bool NetworkInputAcknowledgement::AcceptedFor(const NetworkInputGrant &grant, const std::uint64_t previousSequence) const noexcept {
+        if (!origin.grant_.firstTick || origin.grant_ != grant)
+            return false;
+        const auto baseline = grant.firstTick - 1;
+        return previousSequence == origin.previousTick_ - baseline && throughTick == origin.throughTick_ &&
+               sequence == origin.throughTick_ - baseline && latestMissingTick == origin.latestMissingTick_ &&
+               correctionRequired == (origin.latestMissingTick_ > origin.previousTick_);
+    }
+
     /** @copydoc NetworkInputHistory::Acknowledge */
     Result<NetworkInputAcknowledgement> NetworkInputHistory::Acknowledge(const NetworkInputGrant &current,
                                                                          std::span<const std::byte> payload) {
@@ -308,6 +318,10 @@ namespace Horo::Network {
             return Reject<NetworkInputAcknowledgement>(NetworkErrors::MessageDeliveryDuplicate);
 
         ack.correctionRequired = ack.latestMissingTick > retired_;
+        ack.origin.grant_ = grant_;
+        ack.origin.previousTick_ = retired_;
+        ack.origin.throughTick_ = ack.throughTick;
+        ack.origin.latestMissingTick_ = ack.latestMissingTick;
         while (retired_ < ack.throughTick)
             frames_[Index(++retired_)] = {};
         lastMissing_ = ack.latestMissingTick;

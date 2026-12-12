@@ -89,6 +89,9 @@ namespace Horo::Network {
         REQUIRE(link.server.Consume(link.remote, 42).Value().frame == Frame(42));
         const auto cumulative = link.Receipt();
         const auto ack = link.client.Acknowledge(link.local, cumulative).Value();
+        REQUIRE(cumulative.size() == 88);
+        REQUIRE(ack.AcceptedFor(link.local, 0));
+        REQUIRE_FALSE(ack.AcceptedFor(link.remote, 0));
         REQUIRE(ack.throughTick == 42);
         REQUIRE(ack.sequence == 2);
         REQUIRE_FALSE(ack.correctionRequired);
@@ -114,7 +117,21 @@ namespace Horo::Network {
         REQUIRE(ack.latestMissingTick == 41);
         REQUIRE(ack.correctionRequired);
         REQUIRE(link.server.Consume(link.remote, 43).Value().frame == Frame(43));
-        REQUIRE_FALSE(link.client.Acknowledge(link.local, link.Receipt()).Value().correctionRequired);
+        const auto next = link.client.Acknowledge(link.local, link.Receipt()).Value();
+        REQUIRE_FALSE(next.correctionRequired);
+        REQUIRE(next.AcceptedFor(link.local, 2));
+        REQUIRE_FALSE(next.AcceptedFor(link.local, 0));
+        REQUIRE(ack.AcceptedFor(link.local, 0));
+        auto edited = ack;
+        edited.latestMissingTick = 42;
+        REQUIRE_FALSE(edited.AcceptedFor(link.local, 0));
+        edited = ack;
+        edited.correctionRequired = false;
+        REQUIRE_FALSE(edited.AcceptedFor(link.local, 0));
+        edited = ack;
+        ++edited.throughTick;
+        ++edited.sequence;
+        REQUIRE_FALSE(edited.AcceptedFor(link.local, 0));
     }
 
     TEST_CASE("Network input history overflow terminally requires an authoritative resync", "[network][input]") {
@@ -275,7 +292,9 @@ namespace Horo::Network {
         REQUIRE(server.Consume(remote, last).Value().frame == Frame(last));
         RequireError(server.Consume(remote, 0), NetworkErrors::MessageDeliveryOutOfOrder);
         const auto count = server.EncodeAcknowledgement(remote, bytes).Value();
-        REQUIRE(client.Acknowledge(local, std::span{bytes}.first(count)).Value().throughTick == last);
+        const auto finalAck = client.Acknowledge(local, std::span{bytes}.first(count)).Value();
+        REQUIRE(finalAck.throughTick == last);
+        REQUIRE(finalAck.AcceptedFor(local, 0));
     }
 
     TEST_CASE("Network input v1 uses canonical binary32 rows and checks the full lookahead window", "[network][input]") {
