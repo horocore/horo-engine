@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Horo/Foundation/ErrorCode.h"
-#include "Horo/PlatformServices/PlatformStableIdRegistry.h"
+#include "Horo/PlatformServices/PlatformDefinitionRegistries.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -12,6 +12,15 @@
 #include <vector>
 
 namespace Horo::PlatformServices::DefinitionRegistryDetail {
+    /** @brief Check the projected stat against the exact registry captured for definition validation or cooking. */
+    [[nodiscard]] inline bool HasCompatibleSourceStat(const StatDefinitionRegistry &stats, const LeaderboardDefinition &definition) {
+        if (!definition.sourceStat)
+            return true;
+        const auto source = stats.Find(*definition.sourceStat);
+        return source.HasValue() && source.Value()->valueKind == definition.valueKind &&
+               source.Value()->range.minimum <= definition.range.minimum && source.Value()->range.maximum >= definition.range.maximum;
+    }
+
     [[nodiscard]] inline ErrorCodeDescriptor MakeDescriptor(const ErrorDomainId &domain, const std::string_view code,
                                                             const std::string_view summary, const std::string_view remediation,
                                                             const bool userActionable) {

@@ -340,6 +340,14 @@ namespace Horo::PlatformServices {
         if (!IsCoherent(input))
             return Result<Output>::Failure(MakeDiagnostic(PlatformProviderManifestCookErrors::StaleGeneration, "projectId",
                                                           "Policy or definitions target another stable-ID generation."));
+        // A shared ledger identifies the stat, but its captured numeric contract may have changed.
+        const auto boards = input.leaderboards.Definitions();
+        for (std::size_t index = 0; index < boards.size(); ++index) {
+            if (!DefinitionRegistryDetail::HasCompatibleSourceStat(input.stats, boards[index]))
+                return Result<Output>::Failure(MakeDiagnostic(PlatformProviderManifestCookErrors::StaleGeneration,
+                                                              std::format("leaderboards.definitions[{}].sourceStat", index),
+                                                              "Rebuild the leaderboard with a compatible source stat kind and range."));
+        }
         if (!RequiredPolicyIsCoherent(input))
             return Result<Output>::Failure(MakeDiagnostic(PlatformProviderManifestCookErrors::InvalidInput, "mappingPolicy",
                                                           "Required service kinds need mappings; disabled kinds cannot require them."));
