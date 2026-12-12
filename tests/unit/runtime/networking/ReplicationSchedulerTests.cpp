@@ -146,4 +146,57 @@ namespace Horo::Network {
         items[1].workMicros = 5;
         CHECK(active.Schedule(cut, items, output).Value().selected == 1);
     }
+
+    TEST_CASE_METHOD(SchedulingFixture, "A continuously eligible cosmetic overtakes fresh state at its service deadline",
+                     "[network][schedule]") {
+        input.profile.maxEligibleStarvationTicks.value = 3;
+        limits.messages = 1;
+        auto scheduler = Make();
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic)};
+        for (cut.tick = 1; cut.tick <= 4; ++cut.tick) {
+            items[0].eligibleSince = cut.tick;
+            REQUIRE(scheduler.Schedule(cut, items, output).Value().selected == 1);
+        }
+        CHECK(output[0].object == items[1].object);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Unserviceable lifecycle work escalates once and retires only that recipient",
+                     "[network][schedule]") {
+        input.profile.maxEligibleStarvationTicks.value = 2;
+        input.profile.saturationGraceTicks.value = 2;
+        auto scheduler = Make();
+        std::array items{Item(1, ReplicationTraffic::Spawn)};
+        items[0].bytes = 11;
+        for (cut.tick = 1; cut.tick < 5; ++cut.tick) {
+            auto report = scheduler.Schedule(cut, items, output).Value();
+            CHECK(report.oversized == 1);
+            CHECK(report.recovery == ReplicationRecovery::Resync);
+            CHECK(report.missedDeadlines == (cut.tick >= 3 ? 1 : 0));
+        }
+        CHECK(scheduler.Schedule(cut, items, output).Value().recovery == ReplicationRecovery::Disconnect);
+        CHECK(output[0].age == 2);
+        ++cut.tick;
+        CHECK(scheduler.Schedule(cut, items, output).HasError());
+        ++cut.generation;
+        auto fresh = Make();
+        items[0] = Item(1);
+        CHECK(fresh.Schedule(cut, items, output).Value().recovery == ReplicationRecovery::None);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Required capacity survives cosmetic debt at maximum tick", "[network][schedule]") {
+        limits.messages = 1;
+        auto scheduler = Make();
+        std::array items{Item(1, ReplicationTraffic::Control), Item(2, ReplicationTraffic::Cosmetic)};
+        CHECK(scheduler.Schedule(cut, items, output).Value().recovery == ReplicationRecovery::Coalesce);
+        cut.tick = std::numeric_limits<std::uint64_t>::max();
+        items[0].eligibleSince = cut.tick;
+        auto report = scheduler.Schedule(cut, items, output).Value();
+        CHECK(report.missedDeadlines == 1);
+        CHECK(report.recovery == ReplicationRecovery::Resync);
+        CHECK(output[1].age == input.profile.maxEligibleStarvationTicks.value);
+        CHECK(output[0].object == items[0].object);
+        items[1].eligibleSince = cut.tick;
+        auto other = Make();
+        CHECK(other.Schedule(cut, items, output).Value().missedDeadlines == 0);
+    }
 }  // namespace Horo::Network

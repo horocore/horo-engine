@@ -19,8 +19,22 @@ namespace Horo::Network {
         }
 
         /** @brief Required classes precede ordinary state. Age breaks persistent competition within each class. */
-        auto Rank(const ReplicationCandidate &item) noexcept {
-            return std::tuple{item.traffic, item.eligibleSince, -item.priority, -item.relevance, item.bytes, item.workMicros, item.object};
+        auto Rank(const ReplicationCandidate &item, const bool deadline) noexcept {
+            const auto group = deadline && item.traffic == ReplicationTraffic::Cosmetic ? ReplicationTraffic::State : item.traffic;
+            return std::tuple{group, item.eligibleSince, -item.priority, -item.relevance, item.bytes, item.workMicros, item.object};
+        }
+
+        /** @brief A required record cannot be coalesced away. Escalate from repair to closure only after a continuous miss. */
+        ReplicationRecovery Recovery(const ReplicationCandidate &item, const ReplicationSelection status, const std::uint64_t age,
+                                     const NetworkProjectProfileV1 &profile) noexcept {
+            if (status == ReplicationSelection::Selected)
+                return ReplicationRecovery::None;
+            const auto deadline = profile.maxEligibleStarvationTicks.value;
+            if (item.traffic <= ReplicationTraffic::Spawn && age >= deadline && age - deadline >= profile.saturationGraceTicks.value)
+                return ReplicationRecovery::Disconnect;
+            if (status == ReplicationSelection::Oversized || age >= deadline)
+                return ReplicationRecovery::Resync;
+            return item.traffic <= ReplicationTraffic::Spawn ? ReplicationRecovery::None : ReplicationRecovery::Coalesce;
         }
 
         /** @brief Compare by subtraction so invalid or extreme costs can never wrap a ledger. */
@@ -53,7 +67,7 @@ namespace Horo::Network {
     /** @copydoc ReplicationScheduler::ReplicationScheduler */
     ReplicationScheduler::ReplicationScheduler(ReplicationScheduler &&other) noexcept
         : profile_(other.profile_), cut_(std::exchange(other.cut_, {})), allowance_(other.allowance_), tokens_(other.tokens_),
-          remainder_(other.remainder_), started_(other.started_) {}
+          remainder_(other.remainder_), started_(other.started_), retired_(other.retired_) {}
 
     /** @copydoc ReplicationScheduler::Accrue */
     void ReplicationScheduler::Accrue(const std::uint64_t elapsed) noexcept {
@@ -78,17 +92,20 @@ namespace Horo::Network {
         using Outcome = Result<ReplicationSchedule>;
         auto expected = cut_;
         expected.tick = cut.tick;
-        if (!cut.generation || cut != expected || cut.tick < cut_.tick || (started_ && cut.tick == cut_.tick))
+        if (retired_ || !cut.generation || cut != expected || cut.tick < cut_.tick || (started_ && cut.tick == cut_.tick))
             return Outcome::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         if (records.size() > profile_.maxRelevantObjectsPerConnection.value || output.size() < records.size())
             return Outcome::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
         if (!Valid(cut, records))
             return Outcome::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
         output = output.first(records.size());
-        for (std::size_t i = 0; i < records.size(); ++i)
+        const auto deadline = profile_.maxEligibleStarvationTicks.value;
+        for (std::size_t i = 0; i < records.size(); ++i) {
             output[i] = {records[i].object, i};
+            output[i].age = static_cast<std::uint32_t>(std::min<std::uint64_t>(deadline, cut.tick - records[i].eligibleSince));
+        }
         std::ranges::sort(output, {}, [&](const ReplicationDecision &item) {
-            return Rank(records[item.sourceIndex]);
+            return Rank(records[item.sourceIndex], item.age == deadline);
         });
 
         Accrue(cut.tick - cut_.tick);
@@ -104,7 +121,7 @@ namespace Horo::Network {
             } else if (reserve || !Fits(item, allowance_, used) || item.bytes > tokens_) {
                 ++used.deferred;
                 // Do not drain a partially replenished bucket ahead of the oldest required record.
-                if (item.traffic <= ReplicationTraffic::Spawn && item.bytes > tokens_)
+                if ((item.traffic <= ReplicationTraffic::Spawn || decision.age == deadline) && item.bytes > tokens_)
                     reserve = true;
             } else {
                 decision.status = ReplicationSelection::Selected;
@@ -114,7 +131,12 @@ namespace Horo::Network {
                 used.workMicros += item.workMicros;
                 tokens_ -= item.bytes;
             }
+            decision.recovery = Recovery(item, decision.status, cut.tick - item.eligibleSince, profile_);
+            used.recovery = std::max(used.recovery, decision.recovery);
+            if (decision.status != ReplicationSelection::Selected && decision.age == deadline)
+                ++used.missedDeadlines;
         }
+        retired_ = used.recovery == ReplicationRecovery::Disconnect;
         used.tokensRemaining = tokens_;
         return Outcome::Success(used);
     }

@@ -43,11 +43,21 @@ namespace Horo::Network {
         Oversized
     };
 
+    /** @brief Strongest host action for this cut. Disconnect retires the ledger after required work cannot progress. */
+    enum class ReplicationRecovery : std::uint8_t {
+        None,
+        Coalesce,
+        Resync,
+        Disconnect
+    };
+
     /** @brief One decision in deterministic dispatch order. */
     struct ReplicationDecision final {
         NetworkObjectId object;
         std::size_t sourceIndex{};
         ReplicationSelection status{};
+        std::uint32_t age{}; /**< Continuous eligibility in ticks, capped at the configured service deadline. */
+        ReplicationRecovery recovery{};
     };
 
     /** @brief Accepted cost and bounded overload evidence for one committed cut. */
@@ -59,6 +69,8 @@ namespace Horo::Network {
         std::uint32_t fields{};
         std::uint64_t workMicros{};
         std::uint64_t tokensRemaining{};
+        std::uint32_t missedDeadlines{}; /**< Still unserved at the deadline, including unserviceable records. */
+        ReplicationRecovery recovery{};
     };
 
     /** @brief Owner-lane ledger. Recreate on reconnect, scene replacement or profile revision. No payloads are retained. */
@@ -97,5 +109,6 @@ namespace Horo::Network {
         std::uint64_t tokens_{};
         std::uint64_t remainder_{};
         bool started_{};
+        bool retired_{};
     };
 }  // namespace Horo::Network
