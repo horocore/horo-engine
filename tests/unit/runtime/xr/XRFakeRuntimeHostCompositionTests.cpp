@@ -249,6 +249,36 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(host.Devices().front().id == previous.id);
     }
 
+    TEST_CASE("An unfocused fake sample can only disconnect an existing device without changing its identity", "[xr][fake][hands]") {
+        XRFakeRuntimeHostComposition host;
+        const auto session = Activate(host);
+        Focus(host, session);
+        PublishHand(host, session);
+        const auto prior = host.Devices().front();
+        REQUIRE(host.Step(session, Event(XRSessionEvent::FocusLost)).Value().status == XRFrameStatus::Ok);
+        REQUIRE(host.Step(session, Frame(session, 200)).Value().status == XRFrameStatus::Ok);
+        const auto retired = host.ObserveDevice(session, prior.role, XRTrackedDeviceState::Disconnected, prior.capabilities);
+        REQUIRE(retired.HasValue());
+        CHECK(retired.Value() == prior.id);
+
+        for (const auto state : {XRTrackedDeviceState::Tracked, XRTrackedDeviceState::TrackingLost})
+            CHECK(ErrorIs(host.ObserveDevice(session, prior.role, state, prior.capabilities), XRErrors::OperationUnavailable));
+        auto changed = prior.capabilities;
+        changed.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = false;
+        CHECK(ErrorIs(host.ObserveDevice(session, prior.role, XRTrackedDeviceState::Disconnected, changed), XRErrors::IdentityStale));
+        const auto unknown = host.ObserveDevice(session, XRTrackedDeviceRole::RightHand, XRTrackedDeviceState::Disconnected,
+                                                prior.capabilities);
+        CHECK(ErrorIs(unknown, XRErrors::IdentityStale));
+        REQUIRE(host.Devices().size() == 1);
+        CHECK(host.Devices().front().id == prior.id);
+        CHECK(host.Devices().front().state == XRTrackedDeviceState::Disconnected);
+        CHECK_FALSE(host.Current());
+
+        REQUIRE(host.Step(session, Event(XRSessionEvent::BecameFocused)).Value().status == XRFrameStatus::Ok);
+        PublishHand(host, session, 300);
+        CHECK(host.Devices().front().id.slot.generation == prior.id.slot.generation + 1);
+    }
+
     TEST_CASE("Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence", "[xr][fake][hands]") {
         XRFakeRuntimeHostComposition host;
         const auto session = Activate(host);

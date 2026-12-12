@@ -1,5 +1,7 @@
 #include "host/XRFakeRuntimeHostComposition.h"
 
+#include <algorithm>
+
 namespace Horo::XR::RuntimeInternal {
     XRFakeRuntimeHostComposition::XRFakeRuntimeHostComposition(IXRSessionResources *children) noexcept : children_(children) {
         fake_.resources_.composition = this;
@@ -137,11 +139,18 @@ namespace Horo::XR::RuntimeInternal {
         return active_.tracking->Publish(request);
     }
 
+    /** @copydoc XRFakeRuntimeHostComposition::ObserveDevice */
     Result<XRDeviceId> XRFakeRuntimeHostComposition::ObserveDevice(const XRSessionId &session, const XRTrackedDeviceRole role,
                                                                    const XRTrackedDeviceState state,
                                                                    const XRTrackedDeviceCapabilities capabilities) {
         if (auto admitted = AdmitSample(session); admitted.HasError())
             return Result<XRDeviceId>::Failure(admitted.ErrorValue());
+        if (state != XRTrackedDeviceState::Disconnected)
+            return Result<XRDeviceId>::Failure(MakeError(XRErrors::OperationUnavailable));
+        const auto devices = active_.tracking->Devices();
+        const auto found = std::ranges::find(devices, role, &XRTrackedDeviceRecord::role);
+        if (found == devices.end() || found->capabilities != capabilities)
+            return Result<XRDeviceId>::Failure(MakeError(XRErrors::IdentityStale));
         return active_.tracking->ObserveDevice(role, state, capabilities);
     }
 

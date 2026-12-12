@@ -38,8 +38,8 @@ namespace Horo::XR::RuntimeInternal {
         [[nodiscard]] Result<void> Publish(const XRSessionId &session, const TrackingPublicationRequest &request);
         /** @brief Applies an explicit observed source disconnection through the existing canonical device issuer.
          * @param session Exact current sampled owner. @param role Known hand/controller/head role.
-         * @param state Explicit observed state. @param capabilities Existing exact prepared source capabilities.
-         * @return Original typed device transition result; no synthetic replacement identity is guessed.
+         * @param state Only Disconnected is admitted. @param capabilities Existing exact prepared source capabilities.
+         * @return Existing device identity, OperationUnavailable for other states, or IdentityStale for unmatched devices.
          */
         [[nodiscard]] Result<XRDeviceId> ObserveDevice(const XRSessionId &session, XRTrackedDeviceRole role, XRTrackedDeviceState state,
                                                        XRTrackedDeviceCapabilities capabilities);
