@@ -51,7 +51,7 @@ namespace Horo::XR::OpenXRInternal {
         XRRenderPredictionTime predictedDisplayTime;
         std::int64_t predictedPeriodNanoseconds{};
         std::int64_t cpuSubmissionDeadlineNanoseconds{};
-        std::int64_t remainingNanoseconds{};
+        std::int64_t remainingNanoseconds{}; /**< Signed deadline distance, saturated at the minimum representable value. */
         NativeFrameDeadline deadline{NativeFrameDeadline::WithinBudget};
         std::uint32_t framesInFlight{};
     };

@@ -258,16 +258,19 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(valid.ErrorValue());
         const auto prediction = frames_->Snapshot().predictedDisplayTime;
         const auto reserve = policy_.gpuBudgetNanoseconds + policy_.compositorMarginNanoseconds;
-        if (!now.IsValid() || !prediction.IsValid() || period_ <= 0 || reserve >= period_ || prediction.Nanoseconds() <= reserve)
+        if (!now.IsValid() || !prediction.IsValid() || period_ <= 0 || reserve >= period_)
             return Outcome::Failure(
                 MakeError(XRErrors::TimeDomainIncompatible, "XR prediction period or converted clock cannot satisfy admitted budgets."));
         const auto deadline = prediction.Nanoseconds() - reserve;
+        const auto nowNanoseconds = now.Nanoseconds();
+        constexpr auto Minimum = std::numeric_limits<std::int64_t>::min();
+        const auto remaining = deadline < Minimum + nowNanoseconds ? Minimum : deadline - nowNanoseconds;
         NativeFrameDeadline status = WithinBudget;
         if (now >= prediction)
             status = DisplayMissed;
-        else if (now.Nanoseconds() > deadline)
+        else if (nowNanoseconds > deadline)
             status = CpuSubmissionMissed;
-        return Outcome::Success({frame, prediction, period_, deadline, deadline - now.Nanoseconds(), status, 1});
+        return Outcome::Success({frame, prediction, period_, deadline, remaining, status, 1});
     }
 
     std::uint32_t NativeProjectionResolution::BeginFrame(const XRFrameId &frame, const bool adaptive, const std::uint64_t deviceIncarnation,

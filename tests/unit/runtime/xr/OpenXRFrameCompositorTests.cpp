@@ -1,6 +1,8 @@
 #include "OpenXRFrameCompositorTestFixture.h"
 #include "support/OpenXREventScriptTestSupport.h"
 
+#include <limits>
+
 namespace Horo::Tests::OpenXR {
     namespace {
         constexpr NativePassthroughAuthorization ApprovedPassthrough{nullptr, [](void *, const XRPassthroughScope &) {
@@ -1125,6 +1127,25 @@ namespace Horo::Tests::OpenXR {
             f.Empty(frame);
             CHECK(f.script.layers == 0);
             REQUIRE_FALSE(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasValue());
+        }
+
+        TEST_CASE("Native XR pacing reports a deadline at or before the clock origin", "[unit][xr][compositor][pacing]") {
+            CompositorFixture f;
+            f.Bind();
+            f.script.prediction = GENERATE(XrTime{1'500'000}, XrTime{1'000'000});
+            const auto frame = f.Begin();
+            const auto deadline = f.script.prediction - 1'500'000;
+            const auto early = f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1));
+            const auto late = f.compositor.ObservePacing(frame, XRRenderPredictionTime::Create(std::numeric_limits<XrTime>::max()).Value());
+            f.Empty(frame);
+            REQUIRE(early.HasValue());
+            CHECK(early.Value().deadline == NativeFrameDeadline::CpuSubmissionMissed);
+            CHECK(early.Value().cpuSubmissionDeadlineNanoseconds == deadline);
+            CHECK(early.Value().remainingNanoseconds == deadline - 1);
+            REQUIRE(late.HasValue());
+            CHECK(late.Value().deadline == NativeFrameDeadline::DisplayMissed);
+            CHECK(late.Value().remainingNanoseconds ==
+                  (deadline == 0 ? -std::numeric_limits<XrTime>::max() : std::numeric_limits<XrTime>::min()));
         }
 
         TEST_CASE("Native XR compositor submits complete released array views and fences reacquisition", "[unit][xr][compositor]") {
