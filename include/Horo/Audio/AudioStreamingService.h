@@ -315,12 +315,15 @@ namespace Horo::Audio {
          * eligible. Existing ports keep their media. The voice owner explicitly publishes a new port.
          */
         [[nodiscard]] Result<void> CommitReplacement(AudioStreamHandle previous, AudioStreamHandle candidate);
-        /** @brief Borrows the sole callback endpoint. @param handle Live stream identity. @return Port or stale/duplicate error. */
+        /** @brief Borrows the sole callback endpoint. @param handle Live stream identity.
+         * @return Port or typed stale/closed failure. Stopped live PCM cannot acquire a new port.
+         */
         [[nodiscard]] Result<AudioStreamRenderPort> RenderPort(AudioStreamHandle handle);
         /** @brief Borrow the sole port with a control-owned retirement pin.
          * @param handle Live exact stream generation.
-         * @return Port or typed stale/duplicate failure. Retire/Shutdown retain storage while this port exists.
-         * @details The service must outlive the port. Move/destruction occur only on detached control;
+         * @return Port or typed stale/closed failure. Stopped live PCM cannot acquire a new retirement pin.
+         * @details Retire/Shutdown retain storage while this port exists. The service must outlive the port.
+         * Move/destruction occur only on detached control;
          * destruction releases the pin without joining jobs or freeing ring storage. The host may then Retire.
          * Existing RenderPort callers retain their explicit host-detachment contract.
          */

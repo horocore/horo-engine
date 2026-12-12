@@ -389,7 +389,8 @@ namespace Horo::Audio {
         auto *state = Find(handle);
         if (state == nullptr)
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::HandleStale));
-        if (state->portIssued || state->staged)
+        // A delayed attachment must not acquire a new retirement pin after live playback has been revoked.
+        if (state->portIssued || state->staged || (state->IsLivePcm() && state->stopped.load()))
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::VoiceAdmissionClosed));
         state->portIssued = true;
         state->retainedPort = retained;

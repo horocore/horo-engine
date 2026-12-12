@@ -95,6 +95,33 @@ namespace Horo::Audio::StreamingTests {
         CHECK(service->Snapshot(replacement.Value()).Value().liveCapacityRejectedFrames == 0);
     }
 
+    TEST_CASE("Live PCM muted before first attachment cannot gain a new playback or retirement pin", "[unit][audio][streaming][live-pcm]") {
+        JobSystem jobs({.workerCount = 1});
+        auto created = AudioStreamingService::CreateLive(jobs, {.maximumStreams = 1, .maximumConcurrentFills = 1, .maximumBytes = 32});
+        REQUIRE(created.HasValue());
+        auto service = std::move(created).Value();
+        const AudioLivePcmRequest request{Request().decoder.outputFormat, 4};
+        const auto admitted = service->AdmitLivePcm(request);
+        REQUIRE(admitted.HasValue());
+        const auto handle = admitted.Value();
+        REQUIRE(service->SubmitLivePcm(handle, std::array{1.0F, -1.0F}).HasValue());
+        bool retained{};
+        SECTION("host stops before delayed attachment") { REQUIRE(service->Stop(handle).HasValue()); }
+        SECTION("revocation before delayed voice preparation") {
+            REQUIRE(service->RevokeLivePcm(handle));
+            retained = true;
+        }
+        const auto port = retained ? service->RetainedRenderPort(handle) : service->RenderPort(handle);
+        REQUIRE(port.HasError());
+        CHECK(port.ErrorValue().code.Value() == AudioErrors::VoiceAdmissionClosed.code.Value());
+        REQUIRE(service->Retire(handle).HasValue());
+        const auto replacement = service->AdmitLivePcm(request);
+        REQUIRE(replacement.HasValue());
+        CHECK(replacement.Value() != handle);
+        CHECK(service->RetainedRenderPort(handle).HasError());
+        CHECK(service->RetainedRenderPort(replacement.Value()).HasValue());
+    }
+
     TEST_CASE("Streaming service fills from a package worker and callback consumes a bounded wraparound ring", "[unit][audio][streaming]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;

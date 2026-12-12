@@ -3639,6 +3639,8 @@ while the replacement output continues rendering. `HoroAudioOfflineTests`
 covers background WAV publication, cancellation, and a retry after running out
 of staging space. `HoroAudioApiTests` verifies that a revoked live PCM stream
 reports zero playable frames while keeping its reservation until retirement.
+Stop and revocation also prevent a delayed first attachment from creating
+a new render port or retirement pin. Existing ports still require detachment.
 
 Core Audio discovery and permission observation can run without opening a
 microphone. The supported-platform matrix also requires physical-device evidence
