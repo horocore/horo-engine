@@ -12,6 +12,7 @@
 #include "Horo/Runtime/RuntimeDispatchEvidence.h"
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
@@ -126,6 +127,8 @@ namespace Horo::Gameplay {
                               const Network::NetworkModeComposition &host,
                               const CapturedAuthority &authority, const AI::PerceptionDescriptorRegistry &registry,
                               const AI::PerceptionSpatialBroadphase &filtering, std::span<const CommittedPerceptionDelivery> deliveries);
+        /** @brief Indexes the newest audible emission for each exact listener, source and tick before any delivery. */
+        void CoalesceHearing();
         /** @brief Rejects retained windows after authority revocation, travel, AI replacement or source closure. */
         [[nodiscard]] Result<void> ValidateCurrent() const;
         /** @brief Binds a declared recipient to the current active AI owner and exact memory. */
@@ -146,6 +149,7 @@ namespace Horo::Gameplay {
         const AI::PerceptionSpatialBroadphase *filtering_;
         std::shared_ptr<const AI::PerceptionSpatialSnapshot> filterSnapshot_;
         std::vector<CommittedPerceptionDelivery> deliveries_;
+        std::array<std::uint8_t, MaximumDeliveries> selected_{}; /**< Winning producer index, or the original index outside a burst. */
         bool closed_{};
     };
 

@@ -759,6 +759,46 @@ namespace Horo::AI {
             CHECK(memory.StoredCount() == 1);
         }
 
+        TEST_CASE("Interleaved hearing bursts keep separate winners by recipient, source and tick", "[unit][ai][perception][hearing]") {
+            Fixture fixture;
+            auto first = fixture.Memory(fixture.recipient);
+            auto second = fixture.Memory(fixture.other);
+            std::array<CommittedPerceptionDelivery, PerceptionEventSource::MaximumDeliveries> records;
+            records.fill(fixture.Sound());
+            for (std::size_t index = 0; index < records.size(); ++index) {
+                auto &delivery = records[index].delivery;
+                auto &sound = std::get<HearingPerceptionEvent>(delivery.event);
+                sound.location = Math::WorldCoordinate64::FromMillimeters(index, 0, 0);
+                switch (index % 4) {
+                    case 1:
+                        delivery.recipient = fixture.other;
+                        break;
+                    case 2:
+                        sound.source = fixture.Source(3);
+                        break;
+                    case 3:
+                        delivery.simulationTick = 5;
+                        sound.emittedTick = 5;
+                        break;
+                }
+            }
+            const auto source = fixture.Capture(records);
+            const auto liveness = PerceptionSceneLiveness(*fixture.scene);
+            const auto winner = [&](const std::size_t group) {
+                return std::get<HearingPerceptionEvent>(records[records.size() - 4 + group].delivery.event).location;
+            };
+            REQUIRE(source.Deliver(1, second).HasValue());
+            REQUIRE(source.Deliver(2, first).HasValue());
+            REQUIRE(source.Deliver(0, first).HasValue());
+            const auto observed = first.Snapshot(4, liveness).Value();
+            REQUIRE(observed.count == 2);
+            CHECK(observed.entries[0].lastKnownPosition == winner(2));
+            CHECK(observed.entries[1].lastKnownPosition == winner(0));
+            CHECK(second.Snapshot(4, liveness).Value().entries[0].lastKnownPosition == winner(1));
+            REQUIRE(source.Deliver(3, first).HasValue());
+            CHECK(first.Snapshot(5, liveness).Value().entries[1].lastKnownPosition == winner(3));
+        }
+
         TEST_CASE("Hearing coalesces by emission tick before producer order and only among admitted sounds",
                   "[unit][ai][perception][events][hearing]") {
             Fixture fixture;
