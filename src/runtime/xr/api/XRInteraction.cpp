@@ -72,6 +72,16 @@ namespace Horo::XR {
             return Result<XRPoseSample>::Success(*joint.Value().sample);
         }
 
+        /** @brief Tracks the one live meaning of a space slot within the already validated session and origin. */
+        struct InteractionSpace final {
+            Horo::Handle<XRSpaceSlotTag> slot;
+            XRSpaceKind kind;
+
+            bool ConflictsWith(const XRCoordinateSpace &space) const noexcept {
+                return slot.index == space.id.slot.index && (slot.generation != space.id.slot.generation || kind != space.kind);
+            }
+        };
+
         /** @brief Checks explicit bounds and the required position/orientation of a live sample. */
         Result<XRInteractionShape> MakeGeometry(const XRPoseSample &sample, const XRInteractionProbe &probe) {
             const auto &components = sample.Components();
@@ -164,6 +174,7 @@ namespace Horo::XR {
         XRInteractionCandidates result;
         result.cutoff_ = cutoff;
         XRSimulationTime simulation;
+        std::array<InteractionSpace, XRInteractionCandidates::MaximumProbes> sources{};
         for (const auto &probe : probes) {
             const auto sample = ResolvePose(snapshot, cutoff, probe);
             if (sample.HasError())
@@ -172,6 +183,14 @@ namespace Horo::XR {
                 return Reject<XRInteractionCandidates>(XRErrors::OperationUnsupported);
             if (result.count_ != 0 && sample.Value().Target() != result.values_.front().space)
                 return Reject<XRInteractionCandidates>(XRErrors::CoordinateSpaceIncompatible);
+            const auto &source = sample.Value().Source();
+            const InteractionSpace candidate{source.id.slot, source.kind};
+            const auto conflicts = [&source](const InteractionSpace &prior) {
+                return prior.ConflictsWith(source);
+            };
+            if (candidate.ConflictsWith(sample.Value().Target()) || std::ranges::any_of(std::span{sources}.first(result.count_), conflicts))
+                return Reject<XRInteractionCandidates>(XRErrors::CoordinateSpaceIncompatible);
+            sources[result.count_] = candidate;
             const auto time = *sample.Value().Time().simulation;
             if (result.count_ != 0 && time != simulation)
                 return Reject<XRInteractionCandidates>(XRErrors::TimeDomainIncompatible);

@@ -364,6 +364,20 @@ namespace Horo::XR {
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), stale, probes), XRErrors::TrackingSnapshotStale));
     }
 
+    TEST_CASE("An interaction probe cannot use a retired generation of its World slot as its source", "[xr][interaction]") {
+        HandFixture fixture;
+        auto pose = Pose(fixture.session);
+        pose.target.kind = XRSpaceKind::World;
+        pose.target.id.slot = {pose.source.id.slot.index, pose.source.id.slot.generation + 1};
+        fixture.joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        const auto snapshot = XRTrackingSnapshot::Create(fixture.Descriptor(), fixture.session, Origin());
+        REQUIRE(snapshot.HasValue());
+        const auto cutoff = DescribeXRInteractionCutoff(snapshot.Value());
+        const std::array probes{
+            XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{}, XRTrackingConfidence::High}};
+        CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::CoordinateSpaceIncompatible));
+    }
+
     TEST_CASE("One interaction batch requires a common World space and simulation time across hands", "[xr][interaction]") {
         HandFixture fixture;
         auto right = fixture.device;
@@ -376,6 +390,17 @@ namespace Horo::XR {
         joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
         const ErrorCodeDescriptor *expected{};
         SECTION("both hands share the same cutoff") {}
+        SECTION("distinct source slots can have independent generations") {
+            pose.source.id.slot = {4, 2};
+        }
+        SECTION("one source slot cannot represent two hand space generations") {
+            ++pose.source.id.slot.generation;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
+        }
+        SECTION("one source slot cannot represent both an action and a reference space") {
+            pose.source.kind = XRSpaceKind::Local;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
+        }
         SECTION("separate World spaces") {
             ++pose.target.id.slot.index;
             expected = &XRErrors::CoordinateSpaceIncompatible;
