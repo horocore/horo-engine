@@ -108,7 +108,12 @@ namespace Horo::Prefab {
             if (resolved.HasError())
                 return Result<void>::Failure(resolved.ErrorValue());
             auto value = std::move(resolved).Value();
-            state.unresolved = !value.effective.has_value();
+            // A base change can turn valid records into larger conflict and orphan evidence.
+            if (!value.effective) {
+                if (auto valid = ValidatePrefabValueOverrideSet(value.rebased, state.limits); valid.HasError())
+                    return FailSourceExpansion(state, std::move(valid).ErrorValue(), source.document.Data().assetId);
+                state.unresolved = true;
+            }
             state.layers.emplace_back(owner, placement, state.originChain, std::move(value.rebased));
             return state.unresolved ? Result<void>::Success() : RestoreSlice(state, begin, *value.effective);
         }

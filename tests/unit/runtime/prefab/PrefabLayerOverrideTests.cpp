@@ -202,6 +202,57 @@ TEST_CASE("Authoring stale source capture preserves conflict evidence but strict
     CHECK(accepted.Revision() == oldRevision);
 }
 
+TEST_CASE("Variant base replacement bounds the combined conflict and orphan evidence before publication",
+          "[prefab][override][revision][budget]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    const auto source = graph.Resolve(Asset());
+    const auto assigned = graph.Assign(Asset(), Property(), 3.0);
+    const PrefabValueEdit moved{PrefabValueEditKind::Assign, Object(), Math::Transform{{1, 2, 3}}};
+    const auto layer = Take(PreparePrefabValueEdit(source, assigned, moved, graph.schemas.get(), Limits())).rebased;
+    graph.AddVariant(92, 91, Revision(1), layer);
+    const auto accepted = graph.Resolve(Id(92));
+
+    auto replacement = graph.sources.front().document.Data();
+    replacement.objects.front().components.clear();
+    replacement.objects.front().localTransform.translation.x = 4;
+    graph.sources.front() = {Take(PrefabDocument::Create(std::move(replacement), Limits())), Revision(2)};
+    const auto snapshot = graph.Snapshot(PrefabSourceRevisionPolicy::PreserveLayerRebase);
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto exact = Take(PrefabLimitProfile::Create({.maximumConflictAndOrphanRecords = 2}));
+    const auto result = Take(snapshot.ResolveOverrides(Id(92), instance, exact));
+    CHECK_FALSE(result.effective);
+    REQUIRE(result.layers.size() == 1);
+    const auto &rebased = result.layers.front().rebased;
+    REQUIRE(rebased.conflicts.size() == 1);
+    REQUIRE(rebased.orphans.size() == 1);
+    CHECK(rebased.orphans.front().reason == PrefabValueOverrideIssue::TargetRemoved);
+    CHECK(rebased.orphans.front().original == assigned.records.front());
+    const auto bytes = Take(SerializePrefabValueOverrides(rebased, exact));
+    CHECK(Take(ParsePrefabValueOverrides(bytes, exact)) == rebased);
+
+    auto policy = exact.Policy();
+    SECTION("The combined issue count exceeds the profile") {
+        policy.maximumConflictAndOrphanRecords = 1;
+    }
+    SECTION("The preserved evidence exceeds the byte limit by one") {
+        policy.maximumOverrideSetBytes = bytes.size() - 1;
+        policy.maximumOverrideValueBytes = policy.maximumOverrideSetBytes;
+    }
+    const auto lowered = Take(PrefabLimitProfile::Create(policy));
+    REQUIRE(ValidatePrefabValueOverrideSet(layer, lowered).HasValue());
+    const auto rejected = snapshot.ResolveOverrides(Id(92), instance, lowered);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+    REQUIRE(rejected.ErrorValue().diagnostics.size() == 1);
+    CHECK(rejected.ErrorValue().diagnostics.front().message == "VariantParent " + Id(92).ToString() + " -> " + Asset().ToString());
+    CHECK(Speed(accepted, Object()) == 3.0);
+    const auto &variant = snapshot.Sources().back().document.Data().composition;
+    REQUIRE(variant);
+    CHECK(variant->variantOverrides == layer);
+}
+
 TEST_CASE("Missing exact schemas retain layer intent as orphans and reject runtime candidates", "[prefab][override][schema]") {
     using namespace Horo::Prefab;
     using namespace LayerTest;
