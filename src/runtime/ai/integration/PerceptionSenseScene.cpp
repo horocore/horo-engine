@@ -134,10 +134,13 @@ namespace Horo::AI {
                                          std::span{facts}.first(gathered.Value().count),
                                          {}};
         auto result = instance.Evaluate(input, budget.agent, budget.global);
-        if (!CurrentWindow(scene, spatial, snapshot, query, gathered.Value()))
+        if (!CurrentWindow(scene, spatial, snapshot, query, gathered.Value()) || !MatchesBinding(binding, contract, query, memory))
             return Output::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (result.HasError())
             return Output::Success({.providerFailure = std::move(result).ErrorValue()});
+        // Empty scans can age remembered facts without a candidate to validate the listener's lifetime.
+        if (gathered.Value().count == 0 && snapshot->ListenerPosition(query.listener).HasError())
+            return Output::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (const auto staged = Stage(memory, binding, contract, input, result.Value()); staged.HasError())
             return Output::Failure(staged.ErrorValue());
         return Output::Success({{gathered.Value().count, result.Value().count, gathered.Value().truncated}, std::nullopt});

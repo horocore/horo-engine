@@ -448,6 +448,15 @@ namespace Horo::AI {
                     fixture.Publish(2);
                 };
             }
+            SECTION("the memory slot is reused for another agent generation") {
+                auto replacement = fixture.binding.agent;
+                ++replacement.slot.generation;
+                const auto next = AIPerceptionMemory::Create(fixture.memory->SceneIncarnation(), replacement);
+                REQUIRE(next.HasValue());
+                fixture.state->callback = [&, memory = next.Value()] {
+                    *fixture.memory = memory;
+                };
+            }
             SECTION("source despawn") {
                 fixture.state->callback = [&] {
                     Runtime::SceneCommandBuffer commands;
@@ -467,6 +476,34 @@ namespace Horo::AI {
             ExpectError(fixture.Run(1, budget), AIErrors::PerceptionSpatialStale);
             CHECK(fixture.state->calls == 1);
             CHECK(fixture.memory->StoredCount() == 0);
+        }
+
+        TEST_CASE("An empty custom sense poll cannot age memory after the listener owner retires", "[unit][ai][sense-scene]") {
+            Fixture fixture;
+            AiWorkBudget budget{100};
+            REQUIRE(fixture.Run(1, budget).HasValue());
+            REQUIRE(fixture.memory->StoredCount() == 2);
+
+            CancellationSource listener;
+            fixture.spatialListener.ownerCancellation = listener.Token();
+            fixture.Publish(2);
+            fixture.query.visibleLayers = 2;
+            fixture.state->callback = [&] {
+                listener.RequestCancellation();
+            };
+            ExpectError(fixture.Run(10000, budget), AIErrors::PerceptionSpatialStale);
+            CHECK(fixture.state->calls == 2);
+            const auto prior = fixture.memory->Snapshot(1, PerceptionSceneLiveness(*fixture.scene));
+            REQUIRE(prior.HasValue());
+            CHECK(prior.Value().count == 2);
+
+            fixture.state->callback = {};
+            fixture.spatialListener.ownerCancellation = {};
+            fixture.query.visibleLayers = 1;
+            fixture.Publish(3);
+            const auto reacquired = fixture.Run(10001, budget);
+            REQUIRE(reacquired.HasValue());
+            CHECK(reacquired.Value().samples == 2);
         }
 
         TEST_CASE("Custom spatial sense callback failure leaves previous memory intact", "[unit][ai][sense-scene]") {
