@@ -24,6 +24,39 @@ namespace Horo::Runtime::Ui {
         REQUIRE_FALSE(initial.Value().Enabled());
     }
 
+    TEST_CASE("Unsupported screen readers preserve focus on read-only controls after reload", "[runtime_ui][accessibility][platform]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        auto publisher = MakePublisher(tree);
+        ProjectionFixture fixture;
+        const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        REQUIRE(publisher.Publish(first).HasValue());
+        Platform::NullPlatformAccessibilityBridge bridge;
+        REQUIRE(bridge.Submit(first, publisher, {}) == Platform::AccessibilityEnqueueResult::Unsupported);
+
+        const auto &source = first.Descriptor();
+        UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
+                                             source.treeRevision, source.interactionRevision, source.semanticRevision,
+                                             first.Nodes()[2].id, Action(1), {}};
+        REQUIRE(ValidateUiAccessibilityActionRequest(first, request).HasValue());
+
+        fixture.nodes[2].state = UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::ReadOnly;
+        fixture.sliderActions[1] = {Action(2), UiAccessibilityActionKind::Focus, UiAccessibilityActionValueKind::None, {"Focus", {}}};
+        auto replacement = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+        REQUIRE(publisher.Publish(replacement).HasValue());
+        bridge.Shutdown();
+        REQUIRE(bridge.Submit(replacement, publisher, {}) == Platform::AccessibilityEnqueueResult::ShuttingDown);
+        RequireError(ValidateUiAccessibilityActionRequest(replacement, request), UiErrors::AccessibilityActionStale);
+        request.semanticRevision = replacement.Descriptor().semanticRevision;
+        request.node = replacement.Nodes()[2].id;
+        RequireError(ValidateUiAccessibilityActionRequest(replacement, request), UiErrors::AccessibilityActionRejected);
+        request.action = Action(2);
+        REQUIRE(ValidateUiAccessibilityActionRequest(replacement, request).HasValue());
+        const auto retained = std::move(replacement);
+        RequireError(ValidateUiAccessibilityActionRequest(replacement, request), UiErrors::AccessibilityActionStale);
+        REQUIRE(ValidateUiAccessibilityActionRequest(retained, request).HasValue());
+    }
+
     TEST_CASE("Null accessibility bridge is unsupported, has no output or allocation, and closes admission idempotently",
               "[runtime_ui][accessibility][platform][null]") {
         auto tree = MakeTree();

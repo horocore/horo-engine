@@ -484,6 +484,8 @@ namespace Horo::Runtime::Ui {
     /** @copydoc ValidateUiAccessibilityActionRequest */
     Result<void> ValidateUiAccessibilityActionRequest(const UiAccessibilitySnapshot &snapshot,
                                                       const UiAccessibilityActionRequest &request) {
+        if (!snapshot.IsValid())
+            return Failure<void>(UiErrors::AccessibilityActionStale);
         const auto &descriptor = snapshot.Descriptor();
         if (request.instance != descriptor.instance || request.canvas != descriptor.canvas || request.document != descriptor.document ||
             request.documentRevision != descriptor.documentRevision || request.treeRevision != descriptor.treeRevision ||
@@ -504,6 +506,9 @@ namespace Horo::Runtime::Ui {
         });
         if (found == actions.end())
             return Failure<void>(UiErrors::AccessibilityActionStale);
+        // For read-only value controls, focus is the only declared action that does not edit the value.
+        if (node.state.Has(UiAccessibilityStateFlag::ReadOnly) && found->kind != UiAccessibilityActionKind::Focus)
+            return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (ActionArgumentKind(request.argument.kind) != found->argumentKind)
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (const auto value = ValidateValue(request.argument); value.HasError())
