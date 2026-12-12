@@ -426,6 +426,9 @@ namespace Horo::AI {
 
         /** @brief Reports a nearby point and accepts paths only in provider-local meters. */
         struct LocalQueryBackend final : INavigationQueryBackend {
+            const CancellationSource *cancelDuringPath{};
+            mutable unsigned pathCalls{};
+
             NavigationProviderCapabilities Capabilities() const noexcept override {
                 return MakeAvailableGroundedQueryCapabilities(1, Request().requirement.limits, 1);
             }
@@ -439,6 +442,9 @@ namespace Horo::AI {
             }
 
             Result<NavigationPath> FindPath(const NavigationPathRequest &request, const CancellationToken &) const override {
+                ++pathCalls;
+                if (cancelDuringPath)
+                    cancelDuringPath->RequestCancellation();
                 if (request.start != Math::Vec3{1, 2, -3} || request.destination != Math::Vec3{2, 2, -3})
                     return Result<NavigationPath>::Failure(MakeError(NavigationErrors::NoNavigationData));
                 NavigationPath path;
@@ -448,6 +454,28 @@ namespace Horo::AI {
                 return Result<NavigationPath>::Success(std::move(path));
             }
         };
+
+        TEST_CASE("EQS detached navigation rejects cancellation before dispatch and during path evaluation", "[unit][ai][navigation][eqs]") {
+            LocalQueryBackend backend;
+            CancellationSource caller;
+            const bool beforeDispatch = GENERATE(false, true);
+            if (beforeDispatch)
+                caller.RequestCancellation();
+            else
+                backend.cancelDuringPath = &caller;
+
+            const auto stage = QueryStageId::Create(1).Value();
+            const auto start = Math::WorldCoordinate64::FromMillimeters(1000, 2000, -3000);
+            const auto destination = Math::WorldCoordinate64::FromMillimeters(2000, 2000, -3000);
+            QueryTestSupport::ExpectError(EvaluateBuiltinPointNavigationPath(backend, Request(), stage, start, destination, caller.Token()),
+                                          NavigationErrors::QueryCancelled);
+            CHECK(backend.pathCalls == (beforeDispatch ? 0U : 1U));
+
+            backend.cancelDuringPath = nullptr;
+            const auto independent = EvaluateBuiltinPointNavigationPath(backend, Request(), stage, start, destination, {});
+            REQUIRE(independent.HasValue());
+            CHECK(independent.Value().filter == true);
+        }
 
         /** @brief Exposes one controllable frame over the real path coordinator. */
         struct LocalQueryOwner final : IQueryNavigationOwner {

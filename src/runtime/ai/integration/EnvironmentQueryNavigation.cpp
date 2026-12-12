@@ -523,6 +523,8 @@ namespace Horo::AI {
                                                                Navigation::NavigationPathRequest request, QueryStageId stage,
                                                                Math::WorldCoordinate64 start, Math::WorldCoordinate64 destination,
                                                                const CancellationToken &cancellation) {
+        if (cancellation.IsCancellationRequested())
+            return Result<QueryTestSample>::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
         const auto localStart = NavigationPoint(start, {});
         const auto localDestination = NavigationPoint(destination, {});
         if (localStart.HasError() || localDestination.HasError())
@@ -530,6 +532,9 @@ namespace Horo::AI {
         request.start = localStart.Value();
         request.destination = localDestination.Value();
         const auto path = backend.FindPath(request, cancellation);
+        // The caller can retire after the provider's last cancellation check.
+        if (cancellation.IsCancellationRequested())
+            return Result<QueryTestSample>::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
         return path.HasValue() ? TranslatePath(path.Value(), stage, request.topology) : Result<QueryTestSample>::Failure(path.ErrorValue());
     }
 }  // namespace Horo::AI
