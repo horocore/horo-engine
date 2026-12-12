@@ -11,7 +11,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 
 namespace Horo::Runtime::RestoreTest {
@@ -489,8 +488,8 @@ namespace Horo::Runtime::RestoreTest {
         }
     };
 
-    inline void PrepareCookedScene(RuntimeSceneService &service, const CancellationToken &cancellation, const Assets::AssetId asset,
-                                   const Assets::AssetTypeId &type) {
+    inline void PrepareCookedScene(RuntimeSceneService &service, JobSystem &jobs, const CancellationToken &cancellation,
+                                   const Assets::AssetId asset, const Assets::AssetTypeId &type) {
         REQUIRE(service.Startup(cancellation).HasValue());
         SceneDefinitionBuilder builder{SceneDefinitionId{7}, SceneDefinitionRevision{1}};
         RuntimeEntityDefinition entity;
@@ -499,11 +498,11 @@ namespace Horo::Runtime::RestoreTest {
         REQUIRE(builder.RequireAsset({asset, type}).HasValue());
         REQUIRE(service.QueuePreparation(std::move(builder).Build().Value()).HasValue());
         const FrameContext frame{1, {}, 0.0, 0, {}, false, cancellation};
-        for (unsigned attempt = 0; !service.ActiveScene() && attempt < 10'000; ++attempt) {
-            REQUIRE(service.OnPhase(RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
-            std::this_thread::yield();
-        }
-        REQUIRE(service.ActiveScene());
+        // This fixture owns one in-memory dependency with no further discovery.
+        // Drain it before the owner phase, including on the zero-worker scheduler.
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(service.OnPhase(RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         REQUIRE_FALSE(service.TakeOperationError());
+        REQUIRE(service.ActiveScene());
     }
 }  // namespace Horo::Runtime::RestoreTest

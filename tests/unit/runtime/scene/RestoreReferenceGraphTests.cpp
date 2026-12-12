@@ -1,5 +1,7 @@
-#include "SceneRestoreBundleTestHelpers.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "SceneRestoreBundleTestHelpers.h"
+
+#include <catch2/generators/catch_generators.hpp>
 
 namespace Horo::Runtime {
     namespace {
@@ -49,10 +51,12 @@ namespace Horo::Runtime {
             REQUIRE(registry.Publish({{asset, type, path, metadata}}).status == Assets::AssetRegistryBuildStatus::Complete);
             Assets::MemoryAssetProvider provider;
             provider.Insert(asset, {1, 2, 3});
-            JobSystem jobs{JobSystemConfig{1, 4}};
+            const auto workers = GENERATE(0U, 1U);
+            CAPTURE(workers);
+            JobSystem jobs{JobSystemConfig{workers, 4}};
             Assets::AssetLoadService loads{jobs, provider};
             RuntimeSceneService service{registry, loads};
-            PrepareCookedScene(service, owners.cancellation.Token(), asset, type);
+            PrepareCookedScene(service, jobs, owners.cancellation.Token(), asset, type);
             const auto scene = *service.ActiveScene();
             const std::array records{Entity(1)};
             const std::array bindings{PersistentEntityRuntimeBinding{Id<PersistentEntityId>(1), {1}, *scene.Find(SceneObjectId{1})}};
@@ -78,7 +82,6 @@ namespace Horo::Runtime {
             CHECK(PreparedRestoreReferenceGraph::Create(authorities, nodes, std::span{&reference, 1}).HasError());
             service.Shutdown();
             loads.Shutdown();
-            jobs.Shutdown(ShutdownPolicy::Drain);
         }
 
         TEST_CASE("Stable graph ordering is independent of input order and only allocation cycles fail",
