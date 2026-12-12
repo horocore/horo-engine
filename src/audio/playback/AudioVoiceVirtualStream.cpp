@@ -47,11 +47,14 @@ namespace Horo::Audio {
     const ErrorCodeDescriptor *AudioVoiceRenderRuntime::State::RealizeStream() noexcept {
         if (callback.streamState != AudioVoiceState::Virtual || streamPlayback.realizing)
             return &AudioErrors::VoiceInvalidTransition;
-        if (!stream->RequestPosition(streamPlayback.cursor.frame, streamPlayback.loop))
+        // Virtualization may have suspended an earlier seek before its fill. Resume that work, then
+        // force the existing catch-up reseek before consuming any PCM or EOF from the stale position.
+        const bool pending = !stream->PositionReady();
+        if (stream->IsStopped() || (!pending && !stream->RequestPosition(streamPlayback.cursor.frame, streamPlayback.loop)))
             return &AudioErrors::VoiceAdmissionClosed;
         stream->SuspendFills(false);
         streamPlayback.realizing = true;
-        streamPlayback.catchupFrames = 0;
+        streamPlayback.catchupFrames = pending ? std::numeric_limits<std::uint64_t>::max() : 0;
         callback.buffered = 0;
         callback.sourceEnded = false;
         spatial->Reset();

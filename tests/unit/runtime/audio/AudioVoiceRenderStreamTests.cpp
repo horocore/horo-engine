@@ -178,6 +178,49 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime);
     }
 
+    TEST_CASE("Realization supersedes a seek suspended before its worker fill", "[audio][virtualization][stream][gapless]") {
+        for (const bool pendingEnd : {false, true}) {
+            CAPTURE(pendingEnd);
+            StreamRig rig{true};
+            auto plan = Plan(Asset());
+            auto staging = Staging();
+            auto runtime = rig.Create();
+            StreamRig::Publish(*runtime, *plan, staging);
+            const auto apply = [&](const AudioVoiceControlRequest &request) {
+                REQUIRE(staging.Submit({Scope, request}).status == AudioCommandStagingStatus::Ok);
+                REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+            };
+            if (!pendingEnd)
+                StreamRig::Start(*runtime, staging);
+            apply({.voice = runtime->Voice(), .control = AudioVoiceControl::Seek, .seekFrame = pendingEnd ? 8U : 2U});
+            StreamRig::Control(*runtime, staging, pendingEnd ? AudioVoiceControl::StartVirtual : AudioVoiceControl::Virtualize);
+            // The same frame with different loop bounds also needs a fresh worker position.
+            apply({.voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 2, 4}});
+            StreamRig::Control(*runtime, staging, AudioVoiceControl::Realize);
+            if (pendingEnd) {
+                REQUIRE(Audio::StreamingTests::Until([&] {
+                    rig.service->Pump();
+                    return rig.service->Snapshot(rig.stream).Value().sourceEnded;
+                }));
+            } else {
+                REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+            }
+            const auto waiting = runtime->Render(1);
+            REQUIRE(waiting.error == nullptr);
+            CHECK_FALSE(waiting.terminal);
+            CHECK(waiting.input.samples.planes[0][0] == 0.0F);
+            CHECK(runtime->Cursor().frame == 3);
+            REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+            const auto realized = runtime->Render(2);
+            REQUIRE(realized.error == nullptr);
+            CHECK_FALSE(realized.terminal);
+            CHECK(realized.input.samples.planes[0][0] == 4.0F);
+            CHECK(realized.input.samples.planes[0][1] == 3.0F);
+            CHECK(runtime->Cursor().frame == 3);
+            rig.Finish(*runtime);
+        }
+    }
+
     TEST_CASE("Virtual stream realization positions the worker at the logical cursor", "[audio][virtualization][stream]") {
         StreamRig rig{true};
         auto plan = Plan(Asset());
