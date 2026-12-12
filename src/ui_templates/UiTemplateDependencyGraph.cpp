@@ -31,9 +31,31 @@ namespace Horo::UiTemplates {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] bool ValidPackageRange(const Packages::PackageVersionRange &range) noexcept {
+        /** @brief Bound the public prerelease string before copying it, then use Packages' canonical parser for its grammar. */
+        [[nodiscard]] bool ValidPackageVersion(const Packages::PackageVersion &version) {
+            if (version.prerelease.empty())
+                return true;
+            constexpr std::size_t MaximumPrereleaseBytes = 64;
+            return version.prerelease.size() <= MaximumPrereleaseBytes && Packages::PackageVersion::Parse(version.ToString()).HasValue();
+        }
+
+        /** @brief Check both manifest requirements and lock entries before owning their variable-sized data. */
+        [[nodiscard]] Result<void> ValidatePackageVersions(const std::span<const UiTemplateDependencyDescriptor> descriptors,
+                                                           const std::span<const Packages::LockedPackageReference> packages) {
             using enum Packages::PackageVersionRange::Kind;
-            return range.kind == Any || range.kind == Exact || range.kind == Caret;
+            for (const auto &descriptor : descriptors) {
+                for (const auto &requirement : descriptor.packages) {
+                    const auto kind = requirement.versions.kind;
+                    if ((kind != Any && kind != Exact && kind != Caret) || !ValidPackageVersion(requirement.versions.version))
+                        return Result<void>::Failure(
+                            MakeError(UiErrors::TemplateGraphInvalid, "Invalid package range for " + requirement.package.Value()));
+                }
+            }
+            for (const auto &pin : packages)
+                if (!ValidPackageVersion(pin.version))
+                    return Result<void>::Failure(
+                        MakeError(UiErrors::TemplateGraphInvalid, "Invalid package pin for " + pin.package.Value()));
+            return Result<void>::Success();
         }
 
         [[nodiscard]] bool Compatible(const UiTemplateInterfaceVersion available, const UiTemplateInterfaceVersion minimum) noexcept {
@@ -66,10 +88,6 @@ namespace Horo::UiTemplates {
                 return Failure(UiErrors::TemplateVersionIncompatible);
             for (const auto &nested : descriptor.nested) {
                 if (!ValidReference(nested))
-                    return Failure(UiErrors::TemplateGraphInvalid);
-            }
-            for (const auto &package : descriptor.packages) {
-                if (!ValidPackageRange(package.versions))
                     return Failure(UiErrors::TemplateGraphInvalid);
             }
             std::ranges::sort(descriptor.nested, {}, &UiTemplateReference::asset);
@@ -184,6 +202,9 @@ namespace Horo::UiTemplates {
                 return Failure<UiTemplateDependencyGraph>(UiErrors::TemplateGraphBudgetExceeded);
             admittedEdges += descriptor.packages.size();
         }
+
+        if (const auto validation = ValidatePackageVersions(descriptors, packages); validation.HasError())
+            return Result<UiTemplateDependencyGraph>::Failure(validation.ErrorValue());
 
         std::vector<UiTemplateDependencyDescriptor> ownedDescriptors{descriptors.begin(), descriptors.end()};
         std::vector<Packages::LockedPackageReference> ownedPackages{packages.begin(), packages.end()};
