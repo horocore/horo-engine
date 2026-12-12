@@ -171,13 +171,14 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRErrors::CapacityExceeded));
 
         // A failed private candidate is never reissued, even if its adapter leaked an observation.
+        const auto admittedPlan = plan;
         const ResourceTransition transition{*this};
-        const XRSessionId candidate = CandidateSession(capabilities.System(), ++lastSessionGeneration_);
+        const XRSessionId candidate = CandidateSession(admittedPlan.System(), ++lastSessionGeneration_);
         PreparedSession rollback{*resources_, candidate};
         for (const auto &step : PreparationOrder) {
             auto prepared = Result<void>::Success();
             try {
-                prepared = resources_->Prepare(step.stage, candidate, plan);
+                prepared = resources_->Prepare(step.stage, candidate, admittedPlan);
             } catch (...) {
                 return Result<XRSessionId>::Failure(
                     MakeError(XRSessionErrors::ActivationFailed, std::string{"XR session adapter threw during "} + std::string{step.name}));
@@ -199,8 +200,8 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         ownedSession_ = candidate;
         snapshot_.session = candidate;
-        snapshot_.capabilityRevision = capabilities.Revision();
-        acceptedPlan_ = plan;
+        snapshot_.capabilityRevision = admittedPlan.Revision();
+        acceptedPlan_ = admittedPlan;
         PublishState(XRSessionState::Ready);
         trackingContinuity_ = 1;
         rollback.Commit();

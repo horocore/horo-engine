@@ -316,6 +316,28 @@ namespace Horo::XR {
             CHECK(Activate(lifecycle, next).slot.generation > failed.slot.generation);
         }
 
+        TEST_CASE("XR session preparation retains the plan and revision it admitted", "[unit][xr][lifecycle]") {
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            auto evidence = Capabilities();
+            auto plan = PlanFor(evidence);
+            const auto admitted = plan;
+            const auto replacement = Capabilities(2);
+            resources.onPrepare = [&](const XRSessionPreparation stage) {
+                if (stage == XRSessionPreparation::PlatformLoader) {
+                    evidence = replacement;
+                    plan = PlanFor(replacement);
+                }
+            };
+            const auto activated = lifecycle.Activate(evidence, admitted.System(), admitted.Revision(), plan);
+            REQUIRE(activated.HasValue());
+            CHECK(activated.Value().system == admitted.System());
+            CHECK(lifecycle.Snapshot().capabilityRevision == admitted.Revision());
+            REQUIRE(lifecycle.AcceptedPlan());
+            CHECK(lifecycle.AcceptedPlan()->System() == admitted.System());
+            CHECK(lifecycle.AcceptedPlan()->Revision() == admitted.Revision());
+        }
+
         TEST_CASE("XR release callbacks observe a withdrawn generation before replacement or host retirement",
                   "[unit][xr][lifecycle][host]") {
             using RuntimeInternal::XRSessionHostControl;
