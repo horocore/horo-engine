@@ -798,6 +798,36 @@ TEST_CASE("Workspace plans reject ambiguous evidence and conflicting destination
     }
 }
 
+TEST_CASE("Workspace plans protect a removed directory needed by an open draft outside the proposal", "[editor][proposal][plan]") {
+    Workspace workspace;
+    const auto &root = workspace.project.directory;
+    const auto directory = root / "src/generated.cpp";
+    REQUIRE(std::filesystem::create_directory(directory));
+    const auto identity = workspace.project.Identity("src/generated.cpp/user.cpp", 2);
+    const auto draft = workspace.documents.StageNew(identity, directory / "user.cpp", "unsaved");
+    REQUIRE(draft.HasValue());
+    REQUIRE(std::filesystem::remove(directory));
+
+    const auto destination = Path("src/generated.cpp");
+    const auto sibling = Path("src/generated.cpp.bak");
+    const NativeDurableFileSystem files;
+    const auto absent = ObserveSourceDestination(destination, root, files);
+    REQUIRE(absent == SourcePathState::Absent);
+    const std::array observations{SourcePathObservation{identity.key.source, draft.Value()}, SourcePathObservation{destination, absent},
+                                  SourcePathObservation{sibling, ObserveSourceDestination(sibling, root, files)}};
+    const auto proposal = workspace.Build({CreateFile{destination, "replacement"}, CreateFile{sibling, "sibling"}});
+    for (const auto planner : {PlanWorkspaceEdits, PlanRecoveredWorkspaceEdits}) {
+        const auto plan = planner(proposal, workspace.policy, observations, {});
+        REQUIRE(plan.HasValue());
+        const auto &conflict = std::get<PlanConflict>(plan.Value().entries.at(0));
+        CHECK(conflict.reason == PlanConflictReason::OverlappingPaths);
+        CHECK(conflict.path == destination);
+        CHECK(std::get<FilePreview>(plan.Value().entries.at(1)).after == "sibling");
+    }
+    CHECK(workspace.documents.Snapshot(identity.instance).Value().SharesStateWith(draft.Value()));
+    CHECK_FALSE(std::filesystem::exists(directory));
+}
+
 TEST_CASE("Workspace plans enforce aggregate source and preview reservations", "[editor][proposal][plan]") {
     Workspace workspace;
     const std::array paths{Path("src/a.cpp"), Path("src/b.cpp")};

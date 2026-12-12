@@ -128,6 +128,13 @@ namespace Horo::Editor::Proposals {
             return PlanConflict{path, PlanConflictReason::SourceUnavailable};
         }
 
+        /** @brief Detects a file that would also have to be a directory, using folded path components. */
+        bool PathsOverlap(const std::string_view left, const std::string_view right) {
+            const auto shorter = left.size() < right.size() ? left : right;
+            const auto longer = left.size() < right.size() ? right : left;
+            return longer.size() > shorter.size() && longer.starts_with(shorter) && longer[shorter.size()] == '/';
+        }
+
         /** @brief Requires affirmative absence evidence for creates and rename destinations. */
         std::optional<PlanConflict> Destination(const ObservationIndex &index, const SourceDocumentId &path) {
             const auto *observation = Find(index, path);
@@ -138,8 +145,16 @@ namespace Horo::Editor::Proposals {
             if (!state || *state == SourcePathState::Occupied)
                 return PlanConflict{path, observation->path == path ? DestinationOccupied : DestinationAlias};
             switch (*state) {
-                case SourcePathState::Absent:
-                    return observation->path == path ? std::nullopt : std::optional{PlanConflict{path, Unobserved}};
+                case SourcePathState::Absent: {
+                    if (observation->path != path)
+                        return PlanConflict{path, Unobserved};
+                    // Disk absence does not release a path needed by an open draft outside the proposal.
+                    const auto key = PatchDetail::Fold(path.Value());
+                    for (const auto &[candidate, entry] : index)
+                        if (std::holds_alternative<SourceDocumentSnapshot>(entry->evidence) && PathsOverlap(key, candidate))
+                            return PlanConflict{path, OverlappingPaths};
+                    return {};
+                }
                 case SourcePathState::ParentMissing:
                     return PlanConflict{path, DestinationParentMissing};
                 case SourcePathState::Redirect:
@@ -156,11 +171,8 @@ namespace Horo::Editor::Proposals {
         /** @brief Checks path ancestry at segment boundaries across the finite proposal. */
         std::optional<PlanConflict> Overlap(const SourceDocumentId &path, const std::vector<std::string> &paths) {
             const auto key = PatchDetail::Fold(path.Value());
-            const auto ancestor = [](const std::string_view prefix, const std::string_view nested) {
-                return nested.size() > prefix.size() && nested.starts_with(prefix) && nested[prefix.size()] == '/';
-            };
             if (std::ranges::any_of(paths, [&](const auto &candidate) {
-                return ancestor(key, candidate) || ancestor(candidate, key);
+                return PathsOverlap(key, candidate);
             }))
                 return PlanConflict{path, PlanConflictReason::OverlappingPaths};
             return {};
