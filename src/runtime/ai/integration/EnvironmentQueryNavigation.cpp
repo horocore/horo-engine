@@ -384,6 +384,7 @@ namespace Horo::AI {
             return Result<bool>::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
         const auto source = submission.source;
         const auto caller = submission.caller;
+        const auto cancellation = submission.cancellation;
         const auto lease = world.Acquire(submission.request.world);
         if (lease.HasError())
             return Result<bool>::Failure(lease.ErrorValue());
@@ -397,6 +398,7 @@ namespace Horo::AI {
         pending_ = accepted.Value();
         activation_ = lease.Value().Descriptor();
         worldCancellation_ = lease.Value().Cancellation();
+        callerCancellation_ = cancellation;
         source_ = source;
         caller_ = caller;
         stage_ = stage;
@@ -408,6 +410,11 @@ namespace Horo::AI {
         using Sample = Result<std::optional<QueryTestSample>>;
         if (!pending_.IsValid())
             return Sample::Success(std::nullopt);
+        // The coordinator checks cancellation at publication. The caller can still retire before BlackboardSync.
+        if (callerCancellation_.IsCancellationRequested()) {
+            Cancel();
+            return Sample::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
+        }
         if (!IsCurrent(current)) {
             Cancel();
             return Sample::Failure(MakeError(Navigation::NavigationErrors::StaleSnapshot));
@@ -422,6 +429,7 @@ namespace Horo::AI {
             return Sample::Success(std::nullopt);
         const auto expected = std::exchange(pending_, {});
         worldCancellation_ = {};
+        callerCancellation_ = {};
         if (completed->handle != expected || completed->caller != caller_ || completed->activation != activation_ ||
             !SameRoot(completed->source, source_) || completed->source.completionTick > current.tick)
             return Sample::Failure(MakeError(Navigation::NavigationErrors::StaleSnapshot));
@@ -442,6 +450,7 @@ namespace Horo::AI {
         if (pending_.IsValid())
             requests_.Abandon(std::exchange(pending_, {}));
         worldCancellation_ = {};
+        callerCancellation_ = {};
     }
 
     /** @copydoc AdmitBuiltinPointNavigationQuery */

@@ -13,6 +13,7 @@
 #include "PerceptionSightTestSupport.h"
 #endif
 
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <thread>
 
@@ -554,6 +555,36 @@ namespace Horo::AI {
                 input.request.coveragePolicy = NavigationPathCoveragePolicy::AllowPartial;
                 REQUIRE(probe.Start(owner.world, stage, input, 0).Value());
             }
+            owner.coordinator.CollectRetiredAtSafePoint();
+            CHECK(owner.coordinator.IsDrained());
+        }
+
+        TEST_CASE("EQS Navigation releases an unconsumed path when its caller cancels", "[unit][ai][navigation][eqs][qualification]") {
+            ProbeOwner owner{std::make_unique<ControlledBackend>()};
+            QueryNavigationProbe probe{owner.coordinator};
+            CancellationSource caller;
+            auto input = Input();
+            input.cancellation = caller.Token();
+            const std::array callers{input.caller};
+            const auto stage = QueryStageId::Create(1).Value();
+            REQUIRE(probe.Start(owner.world, stage, input, 0).Value());
+
+            QueryNavigationProbe independent{owner.coordinator};
+            REQUIRE(independent.Start(owner.world, stage, Input(), 0).Value());
+            const bool published = GENERATE(false, true);
+            if (published)
+                owner.Complete(callers, 2);
+            caller.RequestCancellation();
+            const auto cancelled = probe.Poll(Current(callers));
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == NavigationErrors::QueryCancelled.code.Value());
+            CHECK_FALSE(probe.Poll(Current(callers)).Value().has_value());
+            if (!published)
+                owner.Complete(callers, 1);
+            const auto result = independent.Poll(Current(callers));
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value());
+            CHECK(result.Value()->filter == true);
             owner.coordinator.CollectRetiredAtSafePoint();
             CHECK(owner.coordinator.IsDrained());
         }

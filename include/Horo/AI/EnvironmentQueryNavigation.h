@@ -62,7 +62,8 @@ namespace Horo::AI {
         /** @brief Reads one already owner-published result at BlackboardSync.
          * @param current Host-authorized current Navigation publication.
          * @return Empty while idle or pending, one reachability/cost sample, or an exact typed error.
-         * @details Partial/budget-limited paths are incomparable. A proven unreachable path is false.
+         * @details Submission cancellation before consumption discards even a published path and reports QueryCancelled.
+         * Partial/budget-limited paths are incomparable. A proven unreachable path is false.
          * A reachable path supplies true and its finite non-negative traversal cost.
          */
         [[nodiscard]] Result<std::optional<QueryTestSample>> Poll(const Navigation::NavigationPathPublication &current);
@@ -74,6 +75,7 @@ namespace Horo::AI {
         [[nodiscard]] bool IsCurrent(const Navigation::NavigationPathPublication &current) const noexcept;
         Navigation::NavigationCoordinator::PathRequests requests_;
         CancellationToken worldCancellation_;
+        CancellationToken callerCancellation_;
         Navigation::NavigationWorldActivationDescriptor activation_;
         Navigation::NavigationOutcomeProvenance source_;
         Navigation::NavigationPathCaller caller_;
