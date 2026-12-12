@@ -46,7 +46,7 @@ namespace Horo::Editor {
         IEditorXrSetup *setup_;
         EditorXrSetupTestId request_;
         EditorXrHapticPreviewId previewRequest_;
-        bool previewRejected_{};
+        EditorXrSetupIssue previewRequestIssue_{EditorXrSetupIssue::None};
         bool planesRejected_{};
         bool spatialAnchorRejected_{};
         bool anchorStorageRejected_{};

@@ -60,7 +60,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Preserves actionable admission errors without displaying provider diagnostics. */
-        EditorXrSetupIssue TestRequestIssue(const Error &error) noexcept {
+        EditorXrSetupIssue RequestIssue(const Error &error) noexcept {
             using enum EditorXrSetupIssue;
             const auto hasError = [&error](const ErrorCodeDescriptor &descriptor) {
                 return ErrorChainContains(error, descriptor.domain, descriptor.code);
@@ -81,6 +81,25 @@ namespace Horo::Editor {
             if (hasError(XR::XRErrors::OperationInvalid))
                 return Invalid;
             return Unavailable;
+        }
+
+        /** @brief Keeps preview recovery specific to the current controller, independent of session test guidance. */
+        const char *HapticIssueKey(const EditorXrSetupIssue issue) noexcept {
+            using enum EditorXrSetupIssue;
+            switch (issue) {
+                case Unsupported:
+                    return "haptic_unsupported";
+                case Stale:
+                    return "haptic_stale";
+                case Capacity:
+                    return "haptic_capacity";
+                case Invalid:
+                    return "haptic_invalid";
+                case Unavailable:
+                    return "haptic_unavailable";
+                default:
+                    return "haptic_rejected";
+            }
         }
 
         /** @brief Displays requested project policy without inferring effective capability admission. */
@@ -117,6 +136,8 @@ namespace Horo::Editor {
     }
 
     Result<void> XrSetupModal::OnOpen(EditorModalContext &) {
+        previewRequest_ = {};
+        previewRequestIssue_ = EditorXrSetupIssue::None;
         gazeRejected_ = false;
         passthroughRejected_ = false;
         testRequestIssue_ = EditorXrSetupIssue::None;
@@ -132,7 +153,7 @@ namespace Horo::Editor {
     void XrSetupModal::OnClose(ModalCloseReason) {
         if (setup_) {
             setup_->CancelSetupTest(request_);
-            if (auto *preview = setup_->HapticPreview())
+            if (auto *preview = setup_->HapticPreview(); preview && previewRequest_.value)
                 preview->CancelHapticPreview(previewRequest_);
         }
     }
@@ -156,13 +177,22 @@ namespace Horo::Editor {
                              .style = {.width = Ui::StyleWidth::FillAvailable}}))
                 continue;
             const auto result = preview.QueueHapticPreview({hand, PreviewAmplitude, PreviewDuration});
-            previewRejected_ = result.HasError();
-            if (result.HasValue())
+            if (result.HasValue()) {
                 previewRequest_ = result.Value();
+                previewRequestIssue_ = EditorXrSetupIssue::None;
+            } else {
+                previewRequestIssue_ = RequestIssue(result.ErrorValue());
+            }
         }
 
+        if (previewRequestIssue_ != EditorXrSetupIssue::None) {
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(HapticIssueKey(previewRequestIssue_)), Theme::Muted(), fonts);
+            return;
+        }
+        if (!previewRequest_.value)
+            return;
         constexpr std::array keys{"", "haptic_queued", "haptic_submitted", "haptic_unsupported", "haptic_rejected", "haptic_cancelled"};
-        const auto state = previewRejected_ ? Rejected : preview.ReadHapticPreview(previewRequest_);
+        const auto state = preview.ReadHapticPreview(previewRequest_);
         const auto index = static_cast<std::size_t>(state);
         if (state != Unknown && index < keys.size())
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keys[index]), Theme::Muted(), fonts);
@@ -367,7 +397,7 @@ namespace Horo::Editor {
                 request_ = queued.Value();
                 testRequestIssue_ = EditorXrSetupIssue::None;
             } else {
-                testRequestIssue_ = TestRequestIssue(queued.ErrorValue());
+                testRequestIssue_ = RequestIssue(queued.ErrorValue());
             }
         }
         const bool close = Ui::Button({.label = Text("close").c_str(),

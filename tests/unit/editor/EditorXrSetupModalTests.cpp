@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <imgui_internal.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -51,6 +52,32 @@ namespace {
         }
     };
 
+    /** @brief Simulates a controller route changing between the availability check and preview admission. */
+    struct HapticPort final : IEditorXrHapticPreview {
+        const ErrorCodeDescriptor *rejection{};
+        std::optional<EditorXrHapticPreviewId> cancelled;
+        std::uint64_t requests{};
+
+        bool CanPreviewHaptic(EditorXrHapticHand hand) const noexcept override {
+            return hand == EditorXrHapticHand::Right;
+        }
+
+        Result<EditorXrHapticPreviewId> QueueHapticPreview(EditorXrHapticIntent intent) override {
+            REQUIRE(intent.hand == EditorXrHapticHand::Right);
+            if (rejection)
+                return Result<EditorXrHapticPreviewId>::Failure(MakeError(*rejection, "private controller detail"));
+            return Result<EditorXrHapticPreviewId>::Success({++requests});
+        }
+
+        EditorXrHapticPreviewState ReadHapticPreview(EditorXrHapticPreviewId receipt) const noexcept override {
+            return receipt.value && receipt.value == requests ? EditorXrHapticPreviewState::Queued : EditorXrHapticPreviewState::Unknown;
+        }
+
+        void CancelHapticPreview(EditorXrHapticPreviewId receipt) noexcept override {
+            cancelled = receipt;
+        }
+    };
+
     /** @brief Records the cold commands submitted through the production modal's setup port. */
     struct SetupPort final : IEditorXrSetup {
         EditorXrSetupReport report;
@@ -61,6 +88,11 @@ namespace {
         unsigned requests{};
 
         AnchorConsent anchors;
+        HapticPort *haptics{};
+
+        IEditorXrHapticPreview *HapticPreview() noexcept override {
+            return haptics;
+        }
 
         IEditorXrSpatialAnchorPreview *SpatialAnchorPreview() noexcept override {
             return &anchors;
@@ -125,18 +157,75 @@ namespace {
             return gui.localization.Get("editor", std::string{"workspace.xr_setup."}.append(key));
         }
 
-        void PressSessionTest() {
+        void PressControl(const std::string_view child, const std::string_view label) {
             const auto *modal = ImGui::FindWindowByName("XrSetup");
             REQUIRE(modal);
             const auto &windows = ImGui::GetCurrentContext()->Windows;
-            const auto footer = std::ranges::find_if(windows, [modal](const ImGuiWindow *window) {
-                return window->ParentWindow == modal && std::string_view{window->Name}.find("##ModalFooter") != std::string_view::npos;
+            const auto window = std::ranges::find_if(windows, [modal, child](const ImGuiWindow *candidate) {
+                return candidate->ParentWindow == modal && std::string_view{candidate->Name}.find(child) != std::string_view::npos;
             });
-            REQUIRE(footer != windows.end());
-            ImGui::ActivateItemByID((*footer)->GetID(Label("run_test").c_str()));
+            REQUIRE(window != windows.end());
+            ImGui::ActivateItemByID((*window)->GetID(Label(label).c_str()));
             static_cast<void>(Draw());
         }
+
+        void PressSessionTest() {
+            PressControl("##ModalFooter", "run_test");
+        }
     };
+
+    TEST_CASE("XR Setup does not cancel vibration without a receipt", "[editor][xr][setup][haptics]") {
+        HapticPort preview;
+        SetupFixture fixture;
+        fixture.setup.haptics = &preview;
+        preview.rejection = &XR::XRErrors::OperationUnsupported;
+        static_cast<void>(fixture.Draw());
+        fixture.PressControl("##XrSetupBody", "haptic_right");
+        REQUIRE(fixture.Draw().find(fixture.Label("haptic_unsupported")) != std::string::npos);
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        CHECK_FALSE(preview.cancelled);
+    }
+
+    TEST_CASE("XR Setup distinguishes vibration admission failures and retains only accepted receipts", "[editor][xr][setup][haptics]") {
+        HapticPort preview;
+        SetupFixture fixture;
+        fixture.setup.haptics = &preview;
+        REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(fixture.gui.localization.ActivatePrepared());
+        static_cast<void>(fixture.Draw());
+        const auto press = [&] { fixture.PressControl("##XrSetupBody", "haptic_right"); };
+        press();
+        REQUIRE(preview.requests == 1);
+        REQUIRE(fixture.Draw().find(fixture.Label("haptic_queued")) != std::string::npos);
+
+        const auto reject = [&](const ErrorCodeDescriptor &error, const char *key) {
+            preview.rejection = &error;
+            press();
+            const auto text = fixture.Draw();
+            INFO(text);
+            CHECK(text.find(fixture.Label(key)) != std::string::npos);
+            CHECK(text.find(fixture.Label("haptic_queued")) == std::string::npos);
+            CHECK(text.find("private controller detail") == std::string::npos);
+        };
+        reject(XR::XRErrors::OperationUnsupported, "haptic_unsupported");
+        reject(XR::XRErrors::IdentityStale, "haptic_stale");
+        reject(XR::XRErrors::OperationUnavailable, "haptic_unavailable");
+        reject(XR::XRErrors::OperationInvalid, "haptic_invalid");
+        reject(XR::XRErrors::CapacityExceeded, "haptic_capacity");
+        SECTION("Closing after rejection still revokes the last accepted preview") {}
+        SECTION("Retry clears guidance and replaces the exact receipt") {
+            preview.rejection = nullptr;
+            press();
+            REQUIRE(preview.requests == 2);
+            const auto retried = fixture.Draw();
+            CHECK(retried.find(fixture.Label("haptic_queued")) != std::string::npos);
+            CHECK(retried.find(fixture.Label("haptic_capacity")) == std::string::npos);
+        }
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        CHECK(preview.cancelled == EditorXrHapticPreviewId{preview.requests});
+    }
 
     TEST_CASE("XR Setup withholds anchor controls until the host supplies valid permission states", "[editor][xr][setup]") {
         SetupFixture fixture;
