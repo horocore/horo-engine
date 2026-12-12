@@ -3,6 +3,7 @@
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "Horo/Mcp/McpErrors.h"
+#include "ImmersiveSpeechTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -66,6 +67,47 @@ namespace Horo::Editor {
                     0,
                     true,
                     true};
+        }
+
+        TEST_CASE("Immersive input cannot combine a retired controller with its replacement", "[agent][immersive][input]") {
+            using namespace Tests::ImmersiveSpeech;
+            SpeechFixture fixture;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            const auto first = SpatialObservation(context, 1, 1'001'000, 1'002'000);
+            auto next = SpatialObservation(context, 2, 1'005'000, 1'006'000);
+            ++next.candidate.device.slot.generation;
+            const ImmersiveControllerPress outside{Transcript().end, Transcript().end};
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            using Record = ImmersiveSpatialCaptureStatus;
+            SECTION("one tracking publication cannot assign a slot twice") {
+                auto other = first;
+                other.candidate.device = next.candidate.device;
+                REQUIRE(capture.Record(context, std::array{first, other}) == Record::Recorded);
+            }
+            SECTION("a timing-only replacement outside the phrase retires the recorded pose") {
+                REQUIRE(capture.Record(context, std::span{&first, 1}) == Record::Recorded);
+                REQUIRE(capture.RecordUnlocatedPress(next.cutoff, next.candidate.device, outside) == Record::Recorded);
+            }
+            SECTION("timing-only records also identify retired controllers") {
+                REQUIRE(capture.RecordUnlocatedPress(first.cutoff, first.candidate.device, outside) == Record::Recorded);
+                REQUIRE(capture.RecordUnlocatedPress(next.cutoff, next.candidate.device, outside) == Record::Recorded);
+            }
+            SECTION("different controller slots have independent generations") {
+                ++next.candidate.device.slot.index;
+                REQUIRE(capture.Record(context, std::array{first, next}) == Record::Recorded);
+                capture.Seal();
+                const auto aligned = capture.Assemble(speech, next.cutoff);
+                REQUIRE(aligned.status == ImmersiveCommandStatus::Aligned);
+                REQUIRE(aligned.envelope);
+                CHECK(aligned.envelope->Spatial().size() == 2);
+                return;
+            }
+            capture.Seal();
+            const auto rejected = capture.Assemble(speech, next.cutoff);
+            CHECK(rejected.status == ImmersiveCommandStatus::StaleEvidence);
+            CHECK_FALSE(rejected.envelope);
         }
 
         TEST_CASE("Immersive planning captures a bounded owned selection", "[agent][immersive]") {

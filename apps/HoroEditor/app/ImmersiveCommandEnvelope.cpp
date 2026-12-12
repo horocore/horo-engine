@@ -148,6 +148,29 @@ namespace Horo::Editor {
             return !surfaces || ValidSurfaceReceipt(sample, *surfaces, world);
         }
 
+        /** @brief A replacement retires the old source even when the new press has no pose. */
+        bool ConsistentDeviceSources(const ImmersiveSpatialHistoryView &history) noexcept {
+            std::array<XR::XRDeviceId, ImmersiveCommandEnvelope::MaximumObservations> devices{};
+            std::size_t count{};
+            const auto admit = [&](const XR::XRDeviceId &device) {
+                const auto known = std::span{devices}.first(count);
+                const auto found = std::ranges::find_if(known, [&](const auto &prior) {
+                    return prior.slot.index == device.slot.index;
+                });
+                if (found != known.end())
+                    return *found == device;
+                devices[count++] = device;
+                return true;
+            };
+            for (const auto &sample : history.observations)
+                if (!admit(sample.candidate.device))
+                    return false;
+            for (const auto &press : history.unlocatedPresses)
+                if (!admit(press.device))
+                    return false;
+            return true;
+        }
+
         /** @brief Tracking publications share one timeline even when different controllers supplied their evidence. */
         bool OrderedCutoffs(const XR::XRInteractionCutoff &prior, const XR::XRInteractionCutoff &next) noexcept {
             return prior == next || (prior.tracking < next.tracking && prior.sampledAt < next.sampledAt);
@@ -435,6 +458,8 @@ namespace Horo::Editor {
         }
         if (const auto status = CheckUnlocatedPresses(history, phrase.start.clockDomain); status != Aligned)
             return status;
+        if (!ConsistentDeviceSources(history))
+            return StaleEvidence;
         for (const auto &press : history.unlocatedPresses) {
             if (Overlap(press.interval.earliest, press.interval.latest, phrase) != SpeechOnly)
                 return AmbiguousTiming;
