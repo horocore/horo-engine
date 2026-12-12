@@ -1707,7 +1707,7 @@ namespace Horo::Application::Internal {
         auto &scheduler = composition->Scheduler();
         const Runtime::SceneCellAttachmentRequest request{.runtime = cell.address.parent,
                                                           .fence = cell.fence,
-                                                          .registry = parent.AssetRegistryRevision(),
+                                                          .registry = scene.StructuralRegistryRevision(),
                                                           .limits = {1, live->limits.maximumCellEntities, 1},
                                                           .expectedRevision = cell.identity.revision,
                                                           .publication = std::move(navigation).Value().publication};

@@ -71,11 +71,6 @@ namespace Horo::Runtime {
             return error;
         }
 
-        /** @brief Reads the same actual registry revision for ordinary structural admission without adding another validator. */
-        Assets::AssetRegistryRevision StructuralRegistryRevision(const Assets::AssetRegistry *registry) {
-            return registry ? registry->Snapshot().Revision() : Assets::AssetRegistryRevision{};
-        }
-
         [[nodiscard]] Result<void> ValidateRuntimeIdentity(const std::uint64_t nextRuntimeId) {
             if (nextRuntimeId == 0)
                 return Result<void>::Failure(MakeError(SceneErrors::InvalidCandidate, "Runtime scene identity space is exhausted."));
@@ -395,6 +390,12 @@ namespace Horo::Runtime {
         return Result<void>::Success();
     }
 
+    /** @copydoc RuntimeSceneService::StructuralRegistryRevision */
+    Assets::AssetRegistryRevision RuntimeSceneService::StructuralRegistryRevision() const noexcept {
+        const auto *registry = assetPreparationServices_.registry;
+        return registry ? registry->Snapshot().Revision() : Assets::AssetRegistryRevision{};
+    }
+
     /** @copydoc RuntimeSceneService::QueueStructuralCommands */
     Result<void> RuntimeSceneService::QueueStructuralCommands(SceneCommandBuffer commands) {
         if (shutdown_)
@@ -404,7 +405,7 @@ namespace Horo::Runtime {
         if (!CanQueueStructuralCommands())
             return Result<void>::Failure(MakeError(SceneErrors::OperationInProgress));
         const LifecycleMutation mutation{*this};
-        const auto revision = StructuralRegistryRevision(assetPreparationServices_.registry);
+        const auto revision = StructuralRegistryRevision();
         if (commands.HasRestoreGroups())
             return Result<void>::Failure(MakeError(SceneErrors::InvalidCandidate, "Private restore groups cannot enter ordinary commit."));
         if (auto admission = commands.ValidateAdmission(active_.scene->View().RuntimeId(), revision); admission.HasError())
@@ -881,7 +882,7 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         if (cancellation.IsCancellationRequested())
             return JobCancelled();
-        return initialStreamedCommands_->ValidateAdmission(runtime, StructuralRegistryRevision(assetPreparationServices_.registry));
+        return initialStreamedCommands_->ValidateAdmission(runtime, StructuralRegistryRevision());
     }
 
     /** @copydoc RuntimeSceneService::StageCandidate */

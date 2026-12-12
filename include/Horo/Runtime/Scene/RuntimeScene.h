@@ -774,6 +774,11 @@ namespace Horo::Runtime {
          * TakeOperationError(). Forced Shutdown revokes directly and never depends on fallible retirement preparation.
          */
         [[nodiscard]] Result<void> QueueUnload();
+        /** @brief Reads the current catalog revision checked at structural admission and publication.
+         * @return The configured registry's current revision, or the empty revision without asset services.
+         * @details Use for owner-lane removal of an existing baseline. Prepared resources must keep their original revision.
+         */
+        [[nodiscard]] Assets::AssetRegistryRevision StructuralRegistryRevision() const noexcept;
         /** @brief Queues one structural batch against the current active scene. @param commands Batch consumed on success.
          * @return Success or a typed state/pending-operation error. */
         [[nodiscard]] Result<void> QueueStructuralCommands(SceneCommandBuffer commands);

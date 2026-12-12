@@ -1283,6 +1283,7 @@ namespace Horo::WorldCook {
         MountedWorldLiveLimits limits{20'000'000, 1'000'000, 4, 1, bytes, 2};
         bool expectCapacity{};
         bool retainReader{};
+        bool replaceRegistry{};
         SECTION("One byte less than the exact envelope never publishes resources or native bodies") {
             --limits.maximumCellAssetBytes;
             expectCapacity = true;
@@ -1292,6 +1293,9 @@ namespace Horo::WorldCook {
         }
         SECTION("A remaining payload pin delays budget credit after the last native detach") {
             retainReader = true;
+        }
+        SECTION("Registry replacement cannot block retirement of the previously admitted allocation") {
+            replaceRegistry = true;
         }
         const CommittedWorldSelection selection{release.targetRoot,
                                                 release.target,
@@ -1414,6 +1418,10 @@ namespace Horo::WorldCook {
                 reader = second->resources.front().artifact;
         }
         frame();
+        if (replaceRegistry) {
+            REQUIRE(registry.Publish(std::vector<A::AssetRecord>{}).status == A::AssetRegistryBuildStatus::Complete);
+            REQUIRE(registry.Snapshot().Revision() != scene.ActiveScene()->AssetRegistryRevision());
+        }
         REQUIRE(mount->WithdrawLiveCell(request.occurrence).HasValue());
         frame();
         CHECK_FALSE(attached());
