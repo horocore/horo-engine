@@ -327,7 +327,7 @@ target_include_directories(HoroThirdPartyUfbx
         ${ufbx_SOURCE_DIR}
 )
 
-if(HORO_BUILD_EDITOR_GUI OR BUILD_TESTING)
+if(HORO_BUILD_EDITOR_GUI OR BUILD_TESTING OR HORO_BUILD_SAVE_REPOSITORY_STORAGE)
     FetchContent_Declare(horo_sqlite
         BINARY_DIR "${CMAKE_BINARY_DIR}/_deps/horo_sqlite-build"
         URL https://sqlite.org/2026/sqlite-amalgamation-3540100.zip

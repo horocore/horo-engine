@@ -612,6 +612,13 @@ add_library(HoroEngine::SaveRepository ALIAS HoroSaveRepository)
 target_compile_features(HoroSaveRepository PUBLIC cxx_std_20)
 target_link_libraries(HoroSaveRepository PUBLIC HoroEngine::SaveApi)
 
+if(HORO_BUILD_SAVE_REPOSITORY_STORAGE OR BUILD_TESTING)
+    add_library(HoroSaveRepositoryStorage STATIC EXCLUDE_FROM_ALL application/save_repository/SaveRepositoryStorage.cpp)
+    add_library(HoroEngine::SaveRepositoryStorage ALIAS HoroSaveRepositoryStorage)
+    target_compile_features(HoroSaveRepositoryStorage PUBLIC cxx_std_20)
+    target_link_libraries(HoroSaveRepositoryStorage PUBLIC HoroEngine::SaveRepository PRIVATE HoroThirdParty::SQLite)
+endif()
+
 add_library(HoroSaveTestCompositions STATIC runtime/save/SaveTestCompositions.cpp)
 add_library(HoroEngine::SaveTestCompositions ALIAS HoroSaveTestCompositions)
 target_compile_features(HoroSaveTestCompositions PUBLIC cxx_std_20)

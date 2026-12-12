@@ -1,6 +1,6 @@
 #include "Horo/Runtime/Save/SaveRepository.h"
 
-#include "Horo/Foundation/Sha256.h"
+#include "SaveRepositoryJournal.h"
 
 #include <algorithm>
 #include <array>
@@ -54,9 +54,19 @@ namespace Horo::Runtime {
             return true;
         }
 
-        /** @brief Frame kind, fixed ID, schema, length and canonical bytes explicitly. Head and mutation ID are compared separately. */
-        Sha256Digest BatchDigest(const SaveRepositoryTransaction &transaction) noexcept {
+        /** @brief Bind canonical rows to their mutation and original authority, including writer handoff boundaries. */
+        Sha256Digest BatchDigest(const SaveRepositoryHead &prior, const SaveRepositoryTransaction &transaction) noexcept {
             Sha256Builder hash;
+            const auto &scope = prior.scope;
+            for (const auto &id : {scope.product.Bytes(), scope.environment.Bytes(), scope.owner.Bytes(), scope.world.Bytes(),
+                                   scope.partition.Bytes(), scope.timeline.Bytes(), transaction.mutation.Bytes()})
+                (void)hash.Update(std::as_bytes(std::span{id}));
+            std::array<std::byte, 16> version{};
+            for (unsigned i = 0; i < 8; ++i) {
+                version[i] = static_cast<std::byte>(prior.epoch >> (8 * i));
+                version[i + 8] = static_cast<std::byte>(prior.revision >> (8 * i));
+            }
+            (void)hash.Update(version);
             for (const auto &row : transaction.records) {
                 const auto size = static_cast<std::uint32_t>(row.bytes.size());
                 std::array<std::byte, 9> fields{static_cast<std::byte>(row.key.kind)};
@@ -92,14 +102,42 @@ namespace Horo::Runtime {
         };
 
         /** @brief Single writer. Only the reference adapter performs work during AdvanceOne. */
-        class MemoryRepository final : public ISaveRepository {
+        class ReferenceRepository final : public ISaveRepository {
         public:
-            MemoryRepository(SaveRepositoryScope scope, SaveRepositoryLimits limits) : limits_(limits), head_{scope, 1, 1} {
+            ReferenceRepository(SaveRepositoryScope scope, SaveRepositoryLimits limits) : limits_(limits), head_{scope, 1, 1} {
                 queue_.reserve(limits.operations);
             }
 
+            bool Recover(std::unique_ptr<RepositoryDetail::Journal> journal) {
+                auto target = head_;
+                if (!journal->Open(target, limits_) || !target.IsValid() || target.scope != head_.scope ||
+                    target.revision - 1 > limits_.receipts)
+                    return false;
+                while (head_.revision < target.revision) {
+                    auto prior = head_;
+                    SaveRepositoryRequest request{SaveRepositoryTransaction{}};
+                    auto &batch = std::get<SaveRepositoryTransaction>(request);
+                    Sha256Digest digest;
+                    if (!journal->Read(prior, batch, digest) || prior.scope != head_.scope || prior.revision != head_.revision ||
+                        prior.epoch < head_.epoch || prior.epoch > target.epoch || !ValidRequest(request, prior, limits_) ||
+                        receipts_.contains(batch.mutation) || BatchDigest(prior, batch) != digest)
+                        return false;
+                    head_ = prior;
+                    if (Publish(batch, {}).status != Status::Published)
+                        return false;
+                }
+                head_ = target;
+                journal_ = std::move(journal);
+                return true;
+            }
+
             SaveRepositoryHealth Health() const noexcept override {
-                return {SaveRepositoryCapability::Volatile, !closed_, head_, queue_.size(), receipts_.size(), payloadBytes_};
+                return {journal_ ? SaveRepositoryCapability::Durable : SaveRepositoryCapability::Volatile,
+                        !closed_,
+                        head_,
+                        queue_.size(),
+                        receipts_.size(),
+                        payloadBytes_};
             }
 
             Admission Submit(const SaveRepositoryHead &expected, const SaveRepositoryRequest &request, CancellationToken stop) override {
@@ -152,6 +190,10 @@ namespace Horo::Runtime {
                     return Fenced::Failure(MakeError(SaveErrors::LifecycleUnavailable));
                 if (expected != head_)
                     return Fenced::Failure(MakeError(SaveErrors::GenerationStale));
+                if (journal_ && !journal_->Fence(head_)) {
+                    closed_ = true;
+                    return Fenced::Failure(MakeError(SaveErrors::LifecycleUnavailable));
+                }
                 ++head_.epoch;
                 return Fenced::Success(head_);
             }
@@ -173,7 +215,7 @@ namespace Horo::Runtime {
                     const auto prior = receipts_.find(write->mutation);
                     if (prior != receipts_.end()) {
                         const auto &receipt = prior->second;
-                        if (job.expected != receipt.prior || BatchDigest(*write) != receipt.digest)
+                        if (job.expected != receipt.prior || BatchDigest(job.expected, *write) != receipt.digest)
                             return Rejected(Status::MutationMismatch);
                         return receipt.Published();
                     }
@@ -227,10 +269,24 @@ namespace Horo::Runtime {
                     bytes += row.bytes.size();
                     staged.emplace(row.key, row);
                 }
-                const Receipt receipt{head_, BatchDigest(write)};
+                const Receipt receipt{head_, BatchDigest(head_, write)};
                 if (stop.IsCancellationRequested())
                     return Rejected(Status::Cancelled);
-                receipts_.emplace(write.mutation, receipt);
+                auto inserted = receipts_.emplace(write.mutation, receipt).first;
+                if (journal_) {
+                    using Outcome = RepositoryDetail::WriteOutcome;
+                    const auto outcome = journal_->Append(head_, write, receipt.digest, stop);
+                    if (outcome != Outcome::Committed) {
+                        receipts_.erase(inserted);
+                        if (outcome == Outcome::Capacity)
+                            return Rejected(Status::Capacity);
+                        if (outcome == Outcome::Cancelled)
+                            return Rejected(Status::Cancelled);
+                        // Reopen and reconcile before using the cache after any storage failure.
+                        closed_ = true;
+                        return {Status::StorageFailed, outcome == Outcome::Unknown ? Commit::Unknown : Commit::NotCommitted, head_};
+                    }
+                }
                 // Identical allocators transfer new nodes without copying dormant payloads. Keys already
                 // present remain in staged. Their replacements own all bytes and need only a no-throw swap.
                 static_assert(std::is_nothrow_swappable_v<SaveRepositoryRecord>);
@@ -243,6 +299,7 @@ namespace Horo::Runtime {
             }
 
             std::shared_ptr<const SaveRepositoryIssuer> issuer_{std::make_shared<SaveRepositoryIssuer>()};
+            std::unique_ptr<RepositoryDetail::Journal> journal_;
             SaveRepositoryLimits limits_;
             SaveRepositoryHead head_;
             std::vector<Work> queue_;
@@ -287,12 +344,26 @@ namespace Horo::Runtime {
         }
     }
 
+    Result<std::unique_ptr<ISaveRepository>> RepositoryDetail::Open(SaveRepositoryScope scope, SaveRepositoryLimits limits,
+                                                                    std::unique_ptr<Journal> journal) {
+        if (!scope.IsValid() || !ValidLimits(limits) || !journal)
+            return OpenResult::Failure(MakeError(SaveErrors::CompositionInvalid));
+        try {
+            auto store = std::make_unique<ReferenceRepository>(scope, limits);
+            if (!store->Recover(std::move(journal)))
+                return OpenResult::Failure(MakeError(SaveErrors::CompositionInvalid));
+            return OpenResult::Success(std::move(store));
+        } catch (const std::bad_alloc &) {
+            return OpenResult::Failure(MakeError(SaveErrors::OperationAllocationFailed));
+        }
+    }
+
     /** @copydoc CreateMemorySaveRepository */
     Result<std::unique_ptr<ISaveRepository>> CreateMemorySaveRepository(SaveRepositoryScope scope, SaveRepositoryLimits limits) {
         if (!scope.IsValid() || !ValidLimits(limits))
             return OpenResult::Failure(MakeError(SaveErrors::CompositionInvalid));
         try {
-            return OpenResult::Success(std::make_unique<MemoryRepository>(scope, limits));
+            return OpenResult::Success(std::make_unique<ReferenceRepository>(scope, limits));
         } catch (const std::bad_alloc &) {
             return OpenResult::Failure(MakeError(SaveErrors::OperationAllocationFailed));
         }

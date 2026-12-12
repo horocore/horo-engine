@@ -2303,3 +2303,38 @@ Timing depends on machine load. The gate checks outcomes, accounting and
 state equality. Its recovery measurements describe lost responses in one
 instance. Physical storage and failover need their own outage and recovery
 tests.
+
+### Local reference storage
+
+Enable `HORO_BUILD_SAVE_REPOSITORY_STORAGE` and link
+`HoroEngine::SaveRepositoryStorage` on a dedicated host worker. The test
+configuration also exposes the target. Core save targets have no SQLite
+dependency. The host supplies an absolute path on a private local volume
+and the exact server scope. Use a separate database per scope and layout.
+The public API accepts no credentials, provider handles or connection
+strings. The path stays out of stored records and returned errors.
+
+One worker owns one exclusive SQLite connection until adapter destruction.
+There is no pool. Open, advance, fence and destroy on that worker. The host
+must drain accepted tickets, reconcile uncertain receipts and fence a
+successor before accepting its work. A commit error reports an unknown
+outcome and stops admission. Reopen and query the original mutation ID.
+The reference guarantee covers a local process restart on a volume that
+honors SQLite locking and full synchronization.
+
+Version zero initializes only an empty database. Schema one indexes
+receipts by prior revision and unique mutation ID and rows by revision,
+kind and canonical identity. Transactional records store bytes inline.
+Immutable storage inserts content once under its SHA-256 digest and
+publishes an indexed manifest in the same transaction. Both layouts
+advance the fenced head and receipt atomically. Reopen checks the head,
+ordered history and all referenced content before exposing any records.
+Checksums detect corruption and convey no authority.
+
+History is append-only. Logical payload bytes count on every mutation,
+even when two records reference one object. Keep limits compatible with
+all retained batches. Exhaustion refuses further writes. Unknown versions
+and mismatched layouts fail closed. For future migrations, create and
+verify a separate copy with a version-specific reader, rebuild indexes
+and retain the old store through cutover. No automatic compaction,
+distributed failover or in-place schema upgrade is provided.

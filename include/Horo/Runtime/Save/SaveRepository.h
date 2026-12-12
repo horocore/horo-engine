@@ -69,7 +69,8 @@ namespace Horo::Runtime {
         MarkerExists,
         Capacity,
         Cancelled,
-        AllocationFailed
+        AllocationFailed,
+        StorageFailed
     };
 
     /** @brief Detached, single-consumer terminal result. A receipt reports the original head even after later commits. */
