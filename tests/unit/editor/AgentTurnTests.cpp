@@ -364,16 +364,31 @@ namespace Horo::Agent {
         }
     }
 
+    TEST_CASE("Editor Agent keeps argument names scoped to their containing object", "[agent][turn][plan]") {
+        Tools tools;
+        const AgentTurnMcp bridge{tools.adapter};
+        CHECK(bridge.ValidArguments(R"({"edits":[{"object":17},{"object":42}]})"));
+        CHECK_FALSE(bridge.ValidArguments(R"({"edits":[{"object":17,"object":42}]})"));
+        CHECK(bridge.ValidArguments(R"({"a":)" + std::string(31, '[') + "0" + std::string(31, ']') + "}"));
+        CHECK_FALSE(bridge.ValidArguments(R"({"a":)" + std::string(32, '[') + "0" + std::string(32, ']') + "}"));
+    }
+
     TEST_CASE("Editor Agent discards malformed sibling intents before making any tool visible", "[agent][turn]") {
         Tools tools;
         Model model;
-        bool repeatedId = false;
+        auto sibling = Intent("second", "[]");
+        SECTION("non-object arguments") {}
         SECTION("duplicate ID") {
-            repeatedId = true;
+            sibling = Intent("first");
         }
-        model.action = [repeatedId](std::size_t, const ModelEventSink &sink, std::stop_token) {
-            return Emit(sink,
-                        {Intent("first"), repeatedId ? Intent("first") : Intent("second", "[]"), {.kind = ModelEventKind::Completed}});
+        SECTION("two spellings of the same target") {
+            sibling.tool.argumentsJson = R"({"object":17,"\u006fbject":42})";
+        }
+        SECTION("ambiguous nested fields") {
+            sibling.tool.argumentsJson = R"({"edits":[{"name":"first","name":"second"}]})";
+        }
+        model.action = [&](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {Intent("first"), sibling, {.kind = ModelEventKind::Completed}});
         };
         const auto result = tools.Run(model, Request(true));
         CHECK(result.status == AgentTurnStatus::InvalidModelResponse);

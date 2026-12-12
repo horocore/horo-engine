@@ -143,7 +143,7 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/agent/AgentTurnMcp
 target_include_directories(HoroMcpEditorAgentToolsInternal INTERFACE "${_horo_agent_turn_headers}")
 target_link_libraries(HoroMcpEditorAgentToolsInternal
     PUBLIC HoroEditorAgentTurnInternal HoroEngine::McpSession
-    PRIVATE HoroEngine::McpController HoroEngine::McpProjectCodeQuery)
+    PRIVATE HoroEngine::McpController HoroEngine::McpProjectCodeQuery HoroFoundationJsonInternal)
 
 add_library(HoroModelProviderAdapters STATIC editor/agent/ReferenceModelProviders.cpp editor/agent/ReferenceModelStream.cpp)
 add_library(HoroEngine::ModelProviderAdapters ALIAS HoroModelProviderAdapters)

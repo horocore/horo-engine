@@ -2,6 +2,7 @@
 
 #include "Horo/Mcp/McpErrors.h"
 #include "Horo/Mcp/McpToolRegistry.h"
+#include "JsonUtils.h"
 
 #include <algorithm>
 #include <thread>
@@ -13,21 +14,15 @@ namespace Horo::Agent {
         using Json = nlohmann::json;
         using Clock = std::chrono::steady_clock;
 
-        struct ArgumentDepthExceeded final {};
-
-        /** @brief Decodes one bounded object without retaining unbounded recursive input. */
+        /** @brief Requires a single interpretation of every field before planning or dispatching a tool. */
         Json DecodeArguments(const std::string_view arguments) {
             if (arguments.size() > ModelToolIntent::MaximumArgumentBytes)
                 return nullptr;
-            try {
-                return Json::parse(arguments, [](const int depth, Json::parse_event_t, const Json &) {
-                    if (depth > 32)
-                        throw ArgumentDepthExceeded{};
-                    return true;
-                }, false);
-            } catch (const ArgumentDepthExceeded &) {
+            // Events at depths zero through 32 are admitted.
+            Foundation::JsonParseGuard guard{33};
+            if (!guard.Validate(arguments.begin(), arguments.end()))
                 return nullptr;
-            }
+            return Json::parse(arguments, nullptr, false);
         }
 
         /** @brief Projects stable MCP failure codes onto the editor's terminal outcomes. */
