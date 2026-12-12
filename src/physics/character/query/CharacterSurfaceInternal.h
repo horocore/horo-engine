@@ -65,9 +65,9 @@ namespace Horo::Character::Detail {
             descriptor.defaultSurface ? CharacterSurfaceAvailability::Available : CharacterSurfaceAvailability::Unavailable;
         if (!movement.grounded)
             return;
+        // Preserve the resolver's validated query or descriptor-default provenance.
         if (movement.groundSurface) {
             movement.surfaceAvailability = CharacterSurfaceAvailability::Available;
-            movement.groundSurfaceSource = CharacterSemanticSurfaceSource::Query;
             return;
         }
         if (descriptor.defaultSurface) {
