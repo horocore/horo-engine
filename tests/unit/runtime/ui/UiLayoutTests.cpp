@@ -1328,6 +1328,59 @@ namespace Horo::Runtime::Ui {
             REQUIRE(snapshot.Value().Get(second).Value().arrangement.contentBox == UiLogicalRect{{50'000'000, 0}, {50'000'000, 20}});
         }
 
+        TEST_CASE("Grid preserves a minimum control target across bounded responsive tracks",
+                  "[runtime_ui][layout][containers][grid][accessibility]") {
+            constexpr auto dip = UiScalarUnitsPerDip;
+            auto tree = FlatTree();
+            const auto first = tree.Find(Stable<UiElementId>(2)).Value();
+            UiLayoutStyle rootStyle;
+            auto &grid = rootStyle.container;
+            grid.kind = UiLayoutContainerKind::Grid;
+            grid.columnCount = 2;
+            grid.gap = 2 * dip;
+            UiLayoutStyle control;
+            control.grid.columnSpan = control.grid.rowSpan = 2;
+            control.width = control.height = UiLength::Dip(4 * dip);
+            control.margin.left = control.margin.bottom = 2 * dip;
+            UiScalar expected = 24 * dip;
+            UiScalar floor = 24 * dip;
+            SECTION("the remaining auto track can satisfy the floor") {
+                grid.columns[0].maximum = UiLength::Percent(dip / 8);
+                grid.rows[1].maximum = UiLength::Dip(8 * dip);
+            }
+            SECTION("a sibling lane leaves only partial room for recovery") {
+                grid.columnCount = grid.rowCount = 3;
+                grid.columns[0].maximum = grid.rows[1].maximum = UiLength::Dip(8 * dip);
+                grid.columns[2] = grid.rows[2] = UiGridTrack::Dip(38 * dip);
+                expected = 22 * dip;
+            }
+            SECTION("disabled target policy preserves the authored extent") {
+                floor = 0;
+                expected = 4 * dip;
+            }
+            SECTION("fixed lanes can still restrict the target") {
+                grid.columns[0].maximum = grid.rows[1].maximum = UiLength::Dip(8 * dip);
+                grid.columns[1] = UiGridTrack::Dip(8 * dip);
+                grid.rows[0] = UiGridTrack::Dip(8 * dip);
+                expected = 16 * dip;
+            }
+            std::array descriptors{Descriptor(tree.Root().Value().handle, rootStyle), Descriptor(first, control),
+                                   Descriptor(tree.Find(Stable<UiElementId>(3)).Value(), {}),
+                                   Descriptor(tree.Find(Stable<UiElementId>(4)).Value(), {})};
+            descriptors[1].minimumInteractiveExtent = floor;
+            auto evaluator = UiDeclarativeLayoutEvaluator::Create(descriptors);
+            REQUIRE(evaluator.HasValue());
+            auto request = Request(evaluator.Value());
+            request.rootConstraints.maximum = {64 * dip, 64 * dip};
+            request.rootContent.extent = request.rootConstraints.maximum;
+            auto snapshot = Engine().Update(tree, request);
+            REQUIRE(snapshot.HasValue());
+            const auto arrangement = snapshot.Value().Get(first).Value().arrangement;
+            CHECK(arrangement.borderBox.extent.width == expected);
+            CHECK(arrangement.borderBox.extent.height == expected);
+            CHECK(arrangement.hitTest == arrangement.borderBox);
+        }
+
         TEST_CASE("Declarative grid resolves fractional columns, auto rows, gaps and authored placement",
                   "[runtime_ui][layout][containers][grid]") {
             auto tree = FlatTree();
