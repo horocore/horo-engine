@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <concepts>
 #include <limits>
 #include <new>
@@ -89,12 +88,21 @@ namespace Horo::Network {
             return true;
         }
 
+        constexpr std::uint32_t NegativeZero = 0x80000000U;
+
+        /** @brief Classify binary32 without arithmetic affected by the host denormal mode. */
+        constexpr bool FiniteAxis(const std::uint32_t bits) noexcept {
+            constexpr std::uint32_t exponent = 0x7f800000U;
+            return (bits & exponent) != exponent;
+        }
+
         /** @brief Finite binary32 axes use a single zero encoding. */
         bool Canonicalize(GameplayInputFrame &frame) noexcept {
             for (float *axis : {&frame.moveX, &frame.moveY, &frame.lookX, &frame.lookY}) {
-                if (!std::isfinite(*axis))
+                const auto bits = std::bit_cast<std::uint32_t>(*axis);
+                if (!FiniteAxis(bits))
                     return false;
-                if (*axis == 0.0F)
+                if (bits == NegativeZero)
                     *axis = 0.0F;
             }
             return true;
@@ -108,11 +116,19 @@ namespace Horo::Network {
                                        (frame.moveReleased << 4));
         }
 
+        /** @brief Compare canonical wire bytes because floating-point equality may treat subnormals as zero. */
+        bool MatchesRow(const GameplayInputFrame &slot, const std::span<const std::byte, FrameBytes> row) noexcept {
+            std::array<std::byte, FrameBytes> bytes;
+            std::span<std::byte> out{bytes};
+            WriteFrame(out, slot);
+            return std::ranges::equal(bytes, row);
+        }
+
         /** @brief Decodes exactly one row. Reserved flag bits and non-canonical axes are rejected. */
         bool ReadFrame(std::span<const std::byte> &in, GameplayInputFrame &frame) noexcept {
             for (float *axis : {&frame.moveX, &frame.moveY, &frame.lookX, &frame.lookY}) {
                 const auto bits = Take<std::uint32_t>(in);
-                if (bits == 0x80000000U || (bits & 0x7f800000U) == 0x7f800000U)
+                if (bits == NegativeZero || !FiniteAxis(bits))
                     return false;
                 *axis = std::bit_cast<float>(bits);
             }
@@ -240,6 +256,7 @@ namespace Horo::Network {
         std::array<GameplayInputFrame, MaximumNetworkInputBatch> staged{};
         std::size_t admitted{};
         for (std::size_t i = 0; i < count; ++i) {
+            const auto row = payload.first<FrameBytes>();
             GameplayInputFrame frame{first + i};
             if (!ReadFrame(payload, frame))
                 return Reject<std::size_t>(NetworkErrors::MessageEnvelopeInvalid);
@@ -248,7 +265,7 @@ namespace Horo::Network {
             const auto &slot = frames_[Index(frame.tick)];
             if (!slot.tick)
                 staged[admitted++] = frame;
-            else if (slot != frame)
+            else if (slot.tick != frame.tick || !MatchesRow(slot, row))
                 return Reject<std::size_t>(NetworkErrors::MessageDeliveryDuplicate);
         }
         for (std::size_t i = 0; i < admitted; ++i)

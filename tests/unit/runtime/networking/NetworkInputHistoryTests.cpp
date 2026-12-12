@@ -2,6 +2,7 @@
 #include "NetworkTestUtils.h"
 
 #include <array>
+#include <bit>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <thread>
@@ -295,6 +296,30 @@ namespace Horo::Network {
         const auto finalAck = client.Acknowledge(local, std::span{bytes}.first(count)).Value();
         REQUIRE(finalAck.throughTick == last);
         REQUIRE(finalAck.AcceptedFor(local, 0));
+    }
+
+    TEST_CASE("Network input preserves finite subnormals and detects conflicting retransmissions bit for bit", "[network][input]") {
+        Link link;
+        auto frame = Frame(41);
+        frame.moveX = std::bit_cast<float>(0x00000001U);
+        frame.moveY = std::bit_cast<float>(0x807fffffU);
+        frame.lookX = std::bit_cast<float>(0x007fffffU);
+        frame.lookY = std::bit_cast<float>(0x80000001U);
+        REQUIRE(link.client.Record(link.local, frame).HasValue());
+        const auto packet = link.Send(41);
+        REQUIRE(link.server.ReceiveBatch(link.remote, packet).Value() == 1);
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(41)).Value() == 0);
+
+        auto changed = packet;
+        changed[84] = std::byte{2};  // Another positive subnormal in moveX.
+        RequireError(link.server.ReceiveBatch(link.remote, changed), NetworkErrors::MessageDeliveryDuplicate);
+        changed[84] = std::byte{0};  // Positive zero is also distinct.
+        RequireError(link.server.ReceiveBatch(link.remote, changed), NetworkErrors::MessageDeliveryDuplicate);
+        const auto decision = link.server.Consume(link.remote, 41).Value();
+        CHECK(std::bit_cast<std::uint32_t>(decision.frame.moveX) == 0x00000001U);
+        CHECK(std::bit_cast<std::uint32_t>(decision.frame.moveY) == 0x807fffffU);
+        CHECK(std::bit_cast<std::uint32_t>(decision.frame.lookX) == 0x007fffffU);
+        CHECK(std::bit_cast<std::uint32_t>(decision.frame.lookY) == 0x80000001U);
     }
 
     TEST_CASE("Network input v1 uses canonical binary32 rows and checks the full lookahead window", "[network][input]") {
