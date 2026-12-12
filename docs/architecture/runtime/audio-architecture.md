@@ -2516,6 +2516,15 @@ backends. SDL3Audio is an explicit portability/reference peer and NullAudio is t
 headless/test peer. SDL3Audio is not the base or silent fallback for a native
 backend merely because the host also uses SDL3 for windowing.
 
+`PlanAudioOutputs` checks negotiated endpoints, individual epochs, independent
+runtime and host endpoint IDs, explicit pair support, total float-block bytes
+and signal throughput. Only an explicit fallback request can disable preview
+when a pair is unsupported. Native aggregate requires a confirmed single
+aggregate and backend evidence. Software mirroring is unsupported.
+`EstimateAudioOutputDriftPpm` compares rate-normalized cursor deltas over
+matched producer anchors. Stale, paused and unrelated windows yield no
+estimate. This control policy opens no device and performs no clock correction.
+
 The implemented SDL3 reference adapter is a separate optional `HoroAudioSdl3`
 target. SDL headers and linkage remain private. Construction is inert; explicit
 control operations initialize/probe SDL, publish an owned catalog with a stable

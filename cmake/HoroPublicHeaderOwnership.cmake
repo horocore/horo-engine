@@ -973,6 +973,7 @@ horo_configure_target_header_boundary(HoroAudioMixer PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroAudioCommands PUBLIC_HEADERS
     Horo/Audio/AudioClock.h
     Horo/Audio/AudioParameterAutomation.h
+    Horo/Audio/AudioOutputPolicy.h
     Horo/Audio/AdaptiveMusicDefinition.h
     Horo/Audio/AdaptiveMusicCheckpoint.h
     Horo/Audio/AdaptiveMusicRemix.h
