@@ -449,15 +449,31 @@ namespace Horo::Input {
             return reach.x != 0.0F || reach.y != 0.0F;
         }
 
+        /** @brief Accounts for the wheel's one-impulse ledger and the profile's binding order. */
+        bool HasDigitalActivation(const std::span<const InputBinding> bindings) noexcept {
+            using enum BindingControlKind;
+            for (std::size_t index = 0; index < bindings.size(); ++index) {
+                const auto &binding = bindings[index];
+                if (binding.kind != PointerWheelX && binding.kind != PointerWheelY)
+                    return true;
+                // Every wheel impulse starts a fresh press. A timed hold consumes it but cannot complete.
+                if (binding.accessibility.digital.holdMicroseconds != 0 || !HasValidChordSize(binding))
+                    continue;
+                const bool consumed = std::ranges::any_of(bindings.first(index), [&](const InputBinding &earlier) {
+                    return earlier.kind == binding.kind && earlier.requiredModifiers == binding.requiredModifiers &&
+                           earlier.accessibility.stickyModifiers == binding.accessibility.stickyModifiers &&
+                           HasValidChordSize(earlier) && ContainsChord(binding, earlier);
+                });
+                if (!consumed)
+                    return true;
+            }
+            return false;
+        }
+
         /** @brief Rejects only proven silent mappings. A diagonal requires simultaneously eligible components. */
         bool HasEffectiveBinding(const ActionValueType type, const std::span<const InputBinding> bindings) noexcept {
             if (type == ActionValueType::Digital)
-                return std::ranges::any_of(bindings, [](const InputBinding &binding) {
-                    // Every wheel impulse starts a fresh press, so it cannot satisfy a positive hold duration.
-                    using enum BindingControlKind;
-                    const bool wheel = binding.kind == PointerWheelX || binding.kind == PointerWheelY;
-                    return !wheel || binding.accessibility.digital.holdMicroseconds == 0;
-                });
+                return HasDigitalActivation(bindings);
             for (const auto &binding : bindings) {
                 if (binding.scale == 0.0F)
                     continue;

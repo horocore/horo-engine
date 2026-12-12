@@ -1489,6 +1489,58 @@ namespace {
         CHECK(sample(6, true).pressed);
     }
 
+    TEST_CASE("An earlier wheel hold can consume every impulse of a required immediate chord",
+              "[unit][runtime][input][accessibility]") {
+        const auto kind = GENERATE(BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
+        const bool sticky = GENERATE(false, true);
+        CAPTURE(kind, sticky);
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        const std::array actions{ActionDescriptor{jump, ActionValueType::Digital, play, true, {KeyBinding(Key::K)}}};
+        InputBinding hold{.kind = kind, .requiredModifiers = {.control = sticky}};
+        hold.accessibility = {.digital = {.holdMicroseconds = 10}, .stickyModifiers = sticky};
+        auto instant = hold;
+        instant.chord[0] = Key::J;
+        instant.chordSize = 1;
+        instant.accessibility.digital.holdMicroseconds = 0;
+        const auto check = [&](const InputBinding &first, const InputBinding &second, const bool reachable) {
+            InputService input;
+            auto &router = input.Router();
+            REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, false, {first, second}}}).HasValue());
+            auto context = router.PushContext(play, InputContextKind::Gameplay);
+            input.BeginFrame(1, InputSampleTime{0});
+            static_cast<void>(input.CommitFrame());
+            REQUIRE_FALSE(router.ReadAction(context, jump).pressed);
+            input.BeginFrame(2, InputSampleTime{10});
+            input.Collector().SetModifiers({.control = sticky});
+            static_cast<void>(input.CommitFrame());
+            input.BeginFrame(3, InputSampleTime{20});
+            input.Collector().SetModifiers({});
+            input.Collector().SetKey(Key::J, true);
+            input.Collector().AddPointerWheel(1.0F, 1.0F);
+            static_cast<void>(input.CommitFrame());
+            REQUIRE(router.ReadAction(context, jump).pressed == reachable);
+            const auto report = ValidateBindingProfile(actions, {.overrides = {{jump, {first, second}}}});
+            CHECK(report.IsValid() == reachable);
+            if (!report.IsValid())
+                CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+        };
+        check(hold, instant, false);
+        check(instant, hold, true);
+        auto independent = hold;
+        independent.kind =
+            kind == BindingControlKind::PointerWheelX ? BindingControlKind::PointerWheelY : BindingControlKind::PointerWheelX;
+        check(independent, instant, true);
+        if (sticky) {
+            auto physical = hold;
+            physical.accessibility.stickyModifiers = false;
+            check(physical, instant, true);
+        }
+        hold.chord[0] = Key::L;
+        hold.chordSize = 1;
+        check(hold, instant, true);
+    }
+
     TEST_CASE("A zero scale preserves the press edge of a required digital action", "[unit][runtime][input]") {
         const InputContextId contextId{"gameplay"};
         const ActionId action{"jump"};
