@@ -992,7 +992,7 @@ namespace Horo::Character {
             REQUIRE((world->PublishedTick() == CharacterPublishedTick{1, 1, 1}));
         }
 
-        TEST_CASE("Character command admission rejects duplicates and preserves an over-budget tick",
+        TEST_CASE("Character admission leaves every accepted tick drainable under command pressure",
                   "[physics][character][world][command][capacity]") {
             CharacterWorldSettingsDescriptor values;
             values.capacities.maximumControllers = 2;
@@ -1009,17 +1009,62 @@ namespace Horo::Character {
 
             REQUIRE(world->QueueMovementCommand(Movement(first, 1, 1)).HasValue());
             RequireError(world->QueueMovementCommand(Movement(first, 1, 1)), CharacterErrors::CommandOrderInvalid);
-            REQUIRE(world->QueueMovementCommand(Movement(second, 1, 1)).HasValue());
-            REQUIRE(world->QueueMovementCommand(Movement(first, 2, 2)).Value().status == CharacterCommandAdmissionStatus::RejectedFull);
-            REQUIRE(world->TickStatistics().commandOverflowCount == 1);
-            RequireError(world->AdvanceFixedTick(FixedTick(1)), CharacterErrors::CapacityExceeded);
-            REQUIRE((world->PublishedTick() == CharacterPublishedTick{}));
+            const auto overflow = world->QueueMovementCommand(Movement(second, 1, 1));
+            REQUIRE(overflow.HasValue());
+            REQUIRE(overflow.Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+            CHECK(overflow.Value().pendingCommands == 1);
+            // The rejected sequence remains available for a future frame.
+            REQUIRE(world->QueueMovementCommand(Movement(second, 2, 1)).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(world->QueueMovementCommand(Movement(first, 3, 2)).Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+            CHECK(world->TickStatistics().commandOverflowCount == 2);
             REQUIRE(world->TickStatistics().pendingCommands == 2);
-
             RequireError(world->AdvanceFixedTick(FixedTick(2)), CharacterErrors::CommandOrderInvalid);
             auto invalid = FixedTick(1);
             invalid.fixedDelta = {};
             RequireError(world->AdvanceFixedTick(invalid), CharacterErrors::CommandOrderInvalid);
+            REQUIRE((world->PublishedTick() == CharacterPublishedTick{}));
+            REQUIRE(world->AdvanceFixedTick(FixedTick(1)).HasValue());
+            CHECK(world->PublishedTick().appliedCommands == 1);
+            REQUIRE(world->AdvanceFixedTick(FixedTick(2)).HasValue());
+            CHECK(world->PublishedTick().appliedCommands == 1);
+            CHECK(world->TickStatistics().pendingCommands == 0);
+        }
+
+        TEST_CASE("Per-tick reservations count replacements and release revoked slots before the queue is full",
+                  "[physics][character][world][command][capacity]") {
+            CharacterWorldSettingsDescriptor values;
+            values.capacities.maximumControllers = 1;
+            values.capacities.maximumQueuedCommands = 8;
+            values.work.maximumCommandsPerTick = 2;
+            auto world = CharacterWorld::Prepare(WorldDescriptor(), CharacterWorldSettings::Capture(values).Value()).Value();
+            const auto handle = world->CreateController(ControllerDescriptor(world->Descriptor())).Value();
+            REQUIRE(world->Activate().HasValue());
+            auto grant = world->IssueCapability().Value();
+            auto first = Movement(handle, 1, 1);
+            auto second = Movement(handle, 1, 2);
+            auto final = Movement(handle, 1, 3);
+            const auto before = Tests::AllocationProbe::Count();
+            const auto original = world->QueueMovementCommand(first);
+            const auto replacement = grant.QueueMovementCommand(second);
+            const auto full = world->QueueMovementCommand(final);
+            grant.Revoke();
+            const auto retry = world->QueueMovementCommand(final);
+            const auto after = Tests::AllocationProbe::Count();
+            REQUIRE(original.HasValue());
+            REQUIRE(replacement.HasValue());
+            REQUIRE(full.HasValue());
+            REQUIRE(retry.HasValue());
+            REQUIRE(original.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(replacement.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            CHECK(full.Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+            CHECK(retry.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            CHECK(after == before);
+            CommandTrace trace;
+            REQUIRE(world->AdvanceFixedTick(FixedTick(1, trace.Observer())).HasValue());
+            REQUIRE(trace.movementCount == 1);
+            CHECK(trace.movements[0].sequence == 3);
+            CHECK(world->TickStatistics().commandOverflowCount == 1);
+            CHECK(world->TickStatistics().pendingCommands == 0);
         }
 
         struct ReentrantProducer final {

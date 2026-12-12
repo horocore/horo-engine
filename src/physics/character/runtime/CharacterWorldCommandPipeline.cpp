@@ -208,9 +208,15 @@ namespace Horo::Character {
                     return Result<CharacterCommandAdmission>::Failure(valid.ErrorValue());
                 }
                 const auto capacity = impl_->settings.Values().capacities.maximumQueuedCommands;
-                if (impl_->fastPath.Commands().size() >= capacity)
+                const auto perTick = impl_->settings.Values().work.maximumCommandsPerTick;
+                const auto &commands = impl_->fastPath.Commands();
+                if (commands.size() >= capacity)
                     Detail::DiscardRevokedCommands(*impl_);
-                if (impl_->fastPath.Commands().size() >= capacity) {
+                // Each replacement consumes one frozen slot. An overbooked tick cannot drain by retrying it.
+                const bool tickFull = commands.size() >= perTick && std::ranges::count_if(commands, [&](const auto &queued) {
+                    return queued.request.tick == request.tick && !queued.revocation.IsCancellationRequested();
+                }) >= perTick;
+                if (commands.size() >= capacity || tickFull) {
                     impl_->commandOverflowCount.fetch_add(1);
                     return rejected(CharacterCommandAdmissionStatus::RejectedFull);
                 }

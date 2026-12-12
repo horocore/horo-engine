@@ -438,7 +438,12 @@ and heading, jump intent and typed stance intent. It contains no caller delta ti
 `CharacterWorld::QueueMovementCommand` copies requests into storage reserved by the
 immutable world settings. Producers use non-blocking admission: contention returns
 `RejectedBusy`, exhaustion returns `RejectedFull`, and neither path mutates controller
-state. Exact duplicate controller/tick/sequence positions, stale producer sequences,
+state. Admission reserves both a queue slot and a slot in the requested tick's
+command scratch. Replacements each occupy a slot until freeze. Revoked requests
+release their reservation before a producer retries. A full tick can refuse
+a command while a later tick still admits work. The producer retains a
+refused request and its sequence.
+Exact duplicate controller/tick/sequence positions, stale producer sequences,
 and commands for a closed tick fail during admission with
 `character.command.order_invalid`. Queued sequences for one controller must increase
 across future ticks, independent of producer arrival order. Before movement, the owner
