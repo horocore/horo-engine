@@ -938,6 +938,7 @@ horo_configure_target_header_boundary(HoroAudioPlayback PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroAudioVoiceRender PUBLIC_HEADERS
     Horo/Audio/AudioVoiceRenderRuntime.h
     Horo/Audio/AudioDialogue.h
+    Horo/Audio/AudioLocalizedVoiceTiming.h
 )
 
 horo_configure_target_header_boundary(HoroAudioFrontend PUBLIC_HEADERS

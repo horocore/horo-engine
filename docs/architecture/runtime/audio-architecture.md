@@ -1147,6 +1147,16 @@ Actual starts, ordered phonemes and terminal observations carry the producer's
 cue ID and sample clock. Semantic caption delivery stays independent. No
 serialized format or existing command layout changes.
 
+`AudioLocalizedVoiceTiming` in HoroAudioVoiceRender binds the resolved asset
+and locale/content revisions to one prepared dialogue line. The host supplies
+up to 32 ordered markers with existing semantic cue IDs and projects each
+confirmed start or phoneme observation onto its simulation tick. The handoff
+returns bounded `CaptionTimingObservation` values and optional numeric visual
+cue hooks. It reports skipped markers and discards stale or duplicate evidence.
+Terminal reconciliation closes the track even before playback starts. Caption
+delivery remains independent of playback, mute and the existing dialogue
+clarity controls. No command, asset or caption transport layout changes.
+
 ### AUD-003.8 immutable callback voice state
 
 `HoroEngine::AudioVoiceRender` owns the host-composed `AudioVoiceRenderRuntime`
