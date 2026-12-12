@@ -3,6 +3,7 @@
 #include "AllocationProbe.h"
 #include "DecisionGraphCompilerTestSupport.h"
 #include "Horo/AI/AIReplayEvidence.h"
+#include "Horo/AI/AIScenePerceptionSource.h"
 #include "Horo/AI/DecisionQueryTask.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -1107,6 +1108,36 @@ namespace Horo::AI {
                 REQUIRE(runtime.SetCookedPerceptionWatchesAtSafePoint(agent, {}).HasValue());
                 primary.sees = true;
                 CHECK(evaluate(5) == 0);
+            }
+            SECTION("a failing provider cannot export mixed observations before quarantine") {
+                const auto recipient = *view.Find(Runtime::SceneObjectId{1});
+                const auto before = runtime.ReadPerceptionAtSafePoint(view, recipient);
+                REQUIRE(before.HasValue());
+                REQUIRE(before.Value().count == 2);
+                primary.sees = true;
+                secondary.fails = true;
+                bool inspected{};
+                secondary.onEvaluate = [&] {
+                    if (inspected)
+                        return;
+                    inspected = true;
+                    TestSupport::ExpectError(runtime.ReadPerceptionAtSafePoint(view, recipient), AIErrors::SchedulerPhaseInvalid);
+                    TestSupport::ExpectError(runtime.CaptureQueryPerceptionAtSafePoint(view, agent), AIErrors::SchedulerPhaseInvalid);
+                    const auto duringPoll = runtime.CaptureAgentInspectionAtSafePoint(view, agent, {});
+                    REQUIRE(duringPoll.HasValue());
+                    CHECK(duringPoll.Value().stimuli.empty());
+                    REQUIRE(duringPoll.Value().perceptionFailure);
+                    CHECK(duringPoll.Value().perceptionFailure->code.Value() == AIErrors::SchedulerPhaseInvalid.code.Value());
+                };
+                CHECK(evaluate(5) == 1);
+                secondary.onEvaluate = {};
+                REQUIRE(inspected);
+                const auto committed = runtime.CaptureQueryPerceptionAtSafePoint(view, agent);
+                REQUIRE(committed.HasValue());
+                const auto &memory = committed.Value().memory;
+                REQUIRE(memory.count == 1);
+                CHECK(memory.entries[0].key.listener == listener);
+                CHECK(memory.entries[0].lastSensedTick == 5);
             }
             SECTION("typed provider failure withdraws only its lane and wakes the watching decision") {
                 const auto recipient = *view.Find(Runtime::SceneObjectId{1});

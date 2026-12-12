@@ -146,7 +146,8 @@ namespace Horo::AI::Detail {
         bool replacingDecision{};                   /**< Owner-lane fence across replacement provider callbacks. */
         bool closed{};
         bool activatingPerception{}; /**< Owner-lane fence across deferred Perception factory callbacks. */
-        bool processingPerception{}; /**< Sensing and Blackboard projection cannot reenter one another through callbacks. */
+        bool pollingPerception{};    /**< Memory is private until all sense callbacks finish and failures are resolved. */
+        bool projectingPerception{}; /**< Blackboard observers can read committed memory but cannot start another publication. */
     };
 
     /** @brief Resolves node declarations to unique admitted listener identities. */

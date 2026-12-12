@@ -666,7 +666,7 @@ namespace Horo::AI {
         using Admission = Result<bool>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Admission::Failure(owner.ErrorValue());
-        if (active_->processingPerception)
+        if (active_->pollingPerception || active_->projectingPerception)
             return Admission::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         const auto &policy = active_->perceptionExecution;
         if (!policy || !policy->generation->CanAdmit())
@@ -691,7 +691,7 @@ namespace Horo::AI {
         if (!admission.Value())
             return Result<void>::Success();
         const auto state = active_;
-        const PerceptionCallbackScope polling{state->processingPerception};
+        const PerceptionCallbackScope polling{state->pollingPerception};
         const auto &policy = state->perceptionExecution;
         active_->lastPerceptionTick = tick;
         active_->perceptionPollFailure.reset();
@@ -712,9 +712,9 @@ namespace Horo::AI {
         if (const auto owner = capability.ValidateAtSafePoint(); owner.HasError())
             return owner;
         const auto state = active_;
-        if (state->processingPerception)
+        if (state->pollingPerception || state->projectingPerception)
             return Result<void>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
-        const PerceptionCallbackScope projecting{state->processingPerception};
+        const PerceptionCallbackScope projecting{state->projectingPerception};
         const auto first = std::ranges::find_if(state->agents, [](const auto &agent) {
             return agent.sensing && agent.sensing->projectionCapacity != 0;
         });
@@ -763,6 +763,8 @@ namespace Horo::AI {
         using Snapshot = Result<PerceptionMemorySnapshot>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Snapshot::Failure(owner.ErrorValue());
+        if (active_->pollingPerception)
+            return Snapshot::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         const auto filtering = active_->perceptionSpatial ? active_->perceptionSpatial->CurrentFor(scene) : nullptr;
         if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene ||
             (active_->perceptionSpatial && (!filtering || !filtering->ReadAuthorization()->IsCurrent())) ||
@@ -805,6 +807,8 @@ namespace Horo::AI {
         using Captured = Result<PerceptionQueryInput>;
         if (const auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Captured::Failure(owner.ErrorValue());
+        if (active_->pollingPerception)
+            return Captured::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene)
             return Captured::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         const auto *agent = Detail::FindAgent(*active_, handle);
