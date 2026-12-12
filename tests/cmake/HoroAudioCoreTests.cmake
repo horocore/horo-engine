@@ -146,6 +146,8 @@ add_executable(HoroCoreAudioDspTests
     unit/runtime/audio/CoreAudioDSPNodeTests.cpp
     unit/runtime/audio/SidechainDuckNodeTests.cpp
     unit/runtime/audio/AdvancedAudioDSPNodeTests.cpp
+    unit/runtime/audio/OfflineTimeStretchTests.cpp
+    unit/runtime/audio/ConvolutionReverbNodeTests.cpp
     unit/runtime/audio/AmbisonicDecoderTests.cpp
     unit/runtime/audio/AcousticReflectionRendererTests.cpp
     unit/runtime/audio/SpatialVoiceProviderTests.cpp
@@ -159,7 +161,7 @@ add_executable(HoroCoreAudioDspTests
 )
 target_include_directories(HoroCoreAudioDspTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroCoreAudioDspTests PRIVATE cxx_std_20)
-target_link_libraries(HoroCoreAudioDspTests PRIVATE HoroEngine::AudioDsp)
+target_link_libraries(HoroCoreAudioDspTests PRIVATE HoroEngine::AudioDsp HoroAudioSafetyHooks)
 horo_register_catch_test(HoroCoreAudioDspTests LABELS "unit;audio;headless")
 target_sources(HoroAudioMixerPublicHeaderConsumer PRIVATE support/MixerSnapshotPublicContract.cpp)
 add_executable(HoroAudioMixerTests

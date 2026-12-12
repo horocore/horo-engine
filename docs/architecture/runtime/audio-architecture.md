@@ -1048,6 +1048,14 @@ that do not match the real-time-safe contract. Static verification is preferred
 where possible, but the minimum requirement is explicit declaration and
 runtime rejection before the node reaches the audio callback.
 
+For AUD-004.14, `ConvolutionReverbNode` copies a same-rate mono impulse of 1–256 finite taps on
+control. Direct FIR processing preserves each admitted channel independently and adds zero algorithmic
+latency. Leading silence belongs to the response. The final normal nonzero tap index T bounds the tail.
+The host supplies T binary32 history samples per channel and one shared scratch window of T plus the
+maximum block frames. Preparation rejects insufficient scalar work or storage. Parameter 1 ramps the
+wet fraction from 0 to 1. Bypass freezes history. Numeric faults silence the requested block and clear
+the tail. This prepared insert performs no asset I/O or sample-rate conversion.
+
 Advanced effects such as convolution reverb, granular synthesis, procedural
 node audio, platform-specific spatial audio, and middleware DSP are package or
 extension features. The real-time callback may execute prevalidated DSP state,
@@ -1308,7 +1316,7 @@ PCM and controls through the production SPSC buffer.
 | Seek | Ready, Playing or Paused; source integer frame in `[0, sourceFrames]`, or strictly below enabled loop end. After fade-out, commits the target and resets history, look-ahead, end marker and fractional phase. |
 | SetLoop | Same states; disabled intervals have zero endpoints, enabled intervals satisfy `begin < end <= sourceFrames`. After fade-out, resets DSP; a cursor at/after the new end moves to begin. |
 | Pitch | A fresh ClipToMix resampler is prepared off-callback with the same input/output rates, channels, quality and block bound. At the boundary SwapPitch exchanges retained banks without freeing, then performs the seek-style reset at the integer cursor. Control retires the old bank after acknowledgement/detachment. |
-| Playback speed | Unity is a no-op in a controllable state. Every other value, including non-finite/negative/zero, returns `audio.operation.unsupported`: no time-stretch provider is implemented or implicitly substituted. |
+| Playback speed | Unity is a no-op in a controllable state. Every other value, including non-finite/negative/zero, returns `audio.operation.unsupported`: no live time-stretch provider is enabled. The [offline stretch provider](../../guides/audio-offline-time-stretch.md) operates only on complete clips. |
 | Cancel | Any nonterminal voice; publishes Cancelled immediately, suppresses queued ramps and retains memory until detached control reclamation. |
 
 Every ramp has an explicit positive output-frame length of at most 16,384 frames.
