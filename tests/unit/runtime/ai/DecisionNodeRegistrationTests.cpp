@@ -274,6 +274,27 @@ namespace Horo::AI {
             CHECK(fixture.probe->destroyed == 0);
         }
 
+        TEST_CASE("Decision node registration cannot transfer an existing provider to a foreign owner thread", "[ai][decision-node]") {
+            Fixture fixture({Node(1, BehaviorTreeOperation::Task)});
+            const auto registration = Registration(fixture.probe);
+            auto admission = std::make_shared<std::atomic_bool>(true);
+            const auto provider = DecisionNodeGeneration::Capture({&registration, 1}, admission);
+            REQUIRE(provider.HasValue());
+            const auto local = DecisionNodeGeneration::Capture({&registration, 1}, admission, provider.Value());
+            REQUIRE(local.HasValue());
+            CHECK(local.Value()->CanAdmit());
+
+            bool rejected{};
+            std::jthread worker{[&] {
+                const auto foreign = DecisionNodeGeneration::Capture({&registration, 1}, admission, provider.Value());
+                rejected = foreign.HasError() && foreign.ErrorValue().code.Value() == AIErrors::RuntimeUnavailable.code.Value();
+            }};
+            worker.join();
+            CHECK(rejected);
+            CHECK(provider.Value()->CanAdmit());
+            CHECK(fixture.probe->destroyed == 0);
+        }
+
         TEST_CASE("Decision node authored properties are typed defaulted and checked before factories", "[ai][decision-node]") {
             Fixture fixture({Node(1, BehaviorTreeOperation::Task)});
             auto registration = Registration(fixture.probe);
