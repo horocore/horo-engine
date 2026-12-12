@@ -4081,7 +4081,9 @@ decision tick for the published authority world.
   Character and Physics tick. An idle controller contributes zero movement for
   that tick. An unavailable sample rejects the publication.
   These fields affect the client's selected graph inputs without writing
-  Physics state.
+  Physics state. Updates carrying only velocity or action tags validate the
+  same Scene safe point and cancellation tokens as pose updates. They leave
+  the Scene revision and any Character presentation pose untouched.
   Existing transform-only declarations use the same field identifiers and
   values. Rebuild native consumers of the observed Scene capture factory.
   A schema can also declare a signed AnimationActionTag field and select one
