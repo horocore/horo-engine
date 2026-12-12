@@ -248,6 +248,50 @@ namespace Horo::Network {
         REQUIRE(debugger.Snapshot().capture.records.front().sequence == 3);
     }
 
+    TEST_CASE("A retained receipt has one retired interval and gap across all compared fields", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        InputLink link;
+        NetworkPredictionDiagnostics producer{debugger, link.local};
+        link.Advance(41, true);
+        link.Advance(42);
+        link.Advance(43);
+        const auto ack = link.Receipt();
+        REQUIRE(producer.Observe(link.local, 0, ack, Comparison(43)));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto original = debugger.Snapshot().divergence.records.front();
+
+        // Each candidate is individually well formed but contradicts the same accepted receipt.
+        auto prefix = original;
+        prefix.comparison.field = FieldId::Create(24).Value();
+        ++prefix.firstSequence;
+        CHECK_FALSE(debugger.Observe(Source, prefix));
+        auto suffix = original;
+        suffix.comparison.category = NetworkPredictionCategory::Scene;
+        ++suffix.lastSequence;
+        CHECK_FALSE(debugger.Observe(Source, suffix));
+        auto gap = original;
+        gap.comparison.field = FieldId::Create(25).Value();
+        gap.latestMissingTick = 0;
+        CHECK_FALSE(debugger.Observe(Source, gap));
+
+        REQUIRE(producer.Observe(link.local, 0, ack, prefix.comparison));
+        REQUIRE(producer.Observe(link.local, 0, ack, suffix.comparison));
+        REQUIRE(producer.Observe(link.local, 0, ack, gap.comparison));
+        ++gap.inputStream;
+        REQUIRE(debugger.Observe(Source, gap));
+        REQUIRE(debugger.Publish(Source, 2));
+        const auto saved = debugger.Snapshot();
+        REQUIRE(saved.divergence.size == 5);
+        REQUIRE(saved.divergence.records.front() == original);
+        REQUIRE(saved.capture.size == 5);
+        REQUIRE(saved.capture.records[4].sequence == 5);
+
+        REQUIRE(debugger.Request(Source, saved.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Publish(Source, 3));
+        REQUIRE(debugger.Observe(Source, prefix));
+    }
+
     TEST_CASE("Direct divergence observations cannot retire more than one input window", "[network][debugger][prediction]") {
         NetworkDebugger debugger;
         REQUIRE(debugger.Begin(Source, true));

@@ -49,6 +49,8 @@ and version, input stream, tick, field and category. A repeated observation
 returns false even when the submitted hashes, correction or receipt details
 disagree. It cannot evict evidence, consume a capture entry or advance the
 capture sequence.
+Additional fields or categories for the same retained receipt must agree on both
+sequence endpoints and the latest neutral tick. Contradictions consume no entry.
 Eviction, clear or source replacement removes the corresponding duplicate
 check. The debugger retains no separate index of past simulation ticks.
 
