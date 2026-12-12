@@ -169,7 +169,10 @@ namespace Horo::Character {
                     impl_->rejectedCommands.fetch_add(1);
                     return Result<CharacterCommandAdmission>::Failure(valid.ErrorValue());
                 }
-                if (impl_->fastPath.Commands().size() >= impl_->settings.Values().capacities.maximumQueuedCommands) {
+                const auto capacity = impl_->settings.Values().capacities.maximumQueuedCommands;
+                if (impl_->fastPath.Commands().size() >= capacity)
+                    Detail::DiscardRevokedCommands(*impl_);
+                if (impl_->fastPath.Commands().size() >= capacity) {
                     impl_->commandOverflowCount.fetch_add(1);
                     return rejected(CharacterCommandAdmissionStatus::RejectedFull);
                 }

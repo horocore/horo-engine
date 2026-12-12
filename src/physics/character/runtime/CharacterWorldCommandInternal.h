@@ -169,15 +169,21 @@ namespace Horo::Character::Detail {
         impl.closedTick.store(tick);
     }
 
+    /** @brief Reclaims cancelled intents under the queue lock without changing a retained Scene frame. */
+    void DiscardRevokedCommands(auto &impl) noexcept {
+        const auto frozen = impl.frozenSceneTick.load();
+        std::erase_if(impl.fastPath.Commands(), [frozen](const CharacterQueuedMovement &queued) {
+            return queued.request.tick != frozen && queued.revocation.IsCancellationRequested();
+        });
+        impl.pendingCommands.store(static_cast<std::uint32_t>(impl.fastPath.Commands().size()));
+    }
+
     /** @brief Canonicalizes the eligible frame and freezes it to producers under the queue lock. */
     [[nodiscard]] Result<void> FreezeCommandFrame(auto &impl, const CharacterFixedTickInput &input, const bool retainForScene = false) {
         if (const auto targets = ValidatePlatformTargets(impl, input); targets.HasError())
             return targets;
         const auto queueLock = impl.synchronization.LockCommands();
-        std::erase_if(impl.fastPath.Commands(), [](const CharacterQueuedMovement &queued) {
-            return queued.revocation.IsCancellationRequested();
-        });
-        impl.pendingCommands.store(static_cast<std::uint32_t>(impl.fastPath.Commands().size()));
+        DiscardRevokedCommands(impl);
         if (std::ranges::any_of(impl.fastPath.Commands(), [&input](const CharacterQueuedMovement &queued) {
             return queued.request.tick < input.tick;
         }))
