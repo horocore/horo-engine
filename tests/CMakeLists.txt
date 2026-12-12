@@ -6869,6 +6869,13 @@ target_link_libraries(HoroNavigationHostErrorTests PRIVATE HoroEngine::ProjectMu
 target_link_libraries(HoroNavigationHostErrorTests PRIVATE HoroEngine::ProjectSurfaceSettings HoroEngine::PrefabCookHost HoroNativePrefabCookHost)
 horo_register_catch_test(HoroNavigationHostErrorTests LABELS "unit;navigation;cli;headless;ci-windows;sonar-coverage")
 
+add_executable(HoroSaveCliWorkflowTests integration/SaveCliWorkflowTests.cpp)
+target_compile_features(HoroSaveCliWorkflowTests PRIVATE cxx_std_20)
+target_link_libraries(HoroSaveCliWorkflowTests PRIVATE HoroSaveArchiveInspection HoroEngine::Platform nlohmann_json::nlohmann_json)
+target_compile_definitions(HoroSaveCliWorkflowTests PRIVATE HORO_TEST_ENGINE_EXECUTABLE="$<TARGET_FILE:horo-engine>")
+add_dependencies(HoroSaveCliWorkflowTests horo-engine)
+horo_register_catch_test(HoroSaveCliWorkflowTests LABELS "save;cli;integration;headless;ci-windows;sonar-coverage")
+
 add_executable(HoroCliProductionOutputContract integration/CliProductionOutputContract.cpp)
 target_compile_features(HoroCliProductionOutputContract PRIVATE cxx_std_20)
 target_link_libraries(HoroCliProductionOutputContract PRIVATE HoroEngine::Platform nlohmann_json::nlohmann_json miniz)
@@ -7277,7 +7284,7 @@ target_include_directories(HoroFoundationJsonTests PRIVATE "${PROJECT_SOURCE_DIR
 # Genuine two-VM module operations in both actual product owners.
 include(HoroScriptModuleTests)
 
-foreach(target IN ITEMS HoroCliProductionOutputContract HoroNavigationNativeCliTests HoroPackageApplicationTests
+foreach(target IN ITEMS HoroCliProductionOutputContract HoroSaveCliWorkflowTests HoroNavigationNativeCliTests HoroPackageApplicationTests
         HoroReferenceExtensionCliTests HoroModuleScriptCliTests)
     if(TARGET ${target})
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
