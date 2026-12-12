@@ -20,7 +20,7 @@ namespace Horo::XR::RuntimeInternal {
         if (sessions.ownedSession_ != session)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (const auto state = sessions.snapshot_.state; state == XRSessionState::Running || state == XRSessionState::Visible ||
-                                                         state == XRSessionState::Focused || frames.current_.phase != XRFramePhase::Idle)
+                                                         state == XRSessionState::Focused || sessions.outstandingFrameSequence_ != 0)
             return Result<void>::Failure(MakeError(XRSessionErrors::TransitionInvalid));
         const XRSessionLifecycle::ResourceTransition transition{sessions};
         auto completed = Result<bool>::Success(false);

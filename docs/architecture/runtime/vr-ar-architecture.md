@@ -359,8 +359,11 @@ exact frame identity: the host must begin/end that native frame with zero layers
 discard the typed non-Ok render status. The coordinator records later completed steps
 as typed state transitions and never invokes native code, blocks for an image, waits for GPU
 completion, or chooses frame pacing. Each frame ID captures session, configuration,
-capability revision and a non-reused sequence; the wait result preserves the runtime
-prediction and `shouldRender`. Non-rendering frames still begin/end with zero layers.
+capability revision and a non-reused sequence. The session coordinator issues
+sequences across gate replacement. A second gate cannot reserve another frame,
+clear the first gate's pending wait or retire that session while a transaction
+is open. The wait result preserves the runtime prediction and `shouldRender`.
+Non-rendering frames still begin/end with zero layers.
 Rendering frames require complete view location, bounded unique image acquisition,
 complete Renderer submission, and exact image release before a positive-layer end.
 An explicit backend-confirmed abort keeps release obligations and permits zero-layer

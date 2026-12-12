@@ -106,6 +106,9 @@ namespace Horo::XR {
      * XRSessionLifecycle and the selected backend/Renderer owner outlive this gate. The gate uses the exact session
      * control thread for binding, admission, completion and teardown. Methods cannot be re-entered.
      * Calls outside the control thread fail with WrongThread, or return empty/do nothing for queries without status.
+     * Gates sharing a session coordinator share one sequence issuer and one outstanding transaction. Only the
+     * reserving gate can discharge it. Destroying a gate does not prove quiescence. Before destroying that gate,
+     * complete its transaction or explicitly reset it after proving quiescence.
      * The host reserves a frame before native wait, cancels that reservation only when native wait fails, and records
      * every successful native wait even if its prediction or render intent is unusable. Such a completed wait still
      * returns a valid frame to begin/end with zero layers while the native session remains live; the host must never
@@ -352,7 +355,6 @@ namespace Horo::XR {
         std::array<std::optional<XRReprojectionImage>, XRFrameHardLimits::MaximumImages> reprojectionImages_{};
         std::array<XRSwapchainImageId, XRFrameHardLimits::MaximumImages> images_{};
         std::array<bool, XRFrameHardLimits::MaximumImages> released_{};
-        std::uint64_t nextSequence_{1};
         bool aborted_{};
         bool submitted_{};
         bool shutdown_{};

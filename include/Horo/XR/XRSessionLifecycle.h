@@ -192,6 +192,8 @@ namespace Horo::XR {
         std::optional<XRFeaturePlan> acceptedPlan_;
         std::uint64_t frameContinuity_{};  // A retained session begins another frame lifetime after Idle.
         std::uint64_t trackingContinuity_{};  // Owner lane; zero means no further cutoffs for this session.
+        std::uint64_t nextFrameSequence_{1};  // Shared across gates. Zero permanently fences exhausted sequences.
+        std::uint64_t outstandingFrameSequence_{};  // Zero only when no gate owns a reservation or completed frame.
         std::uint32_t lastSessionGeneration_{};
         bool destroyed_{};
         bool resourceTransition_{};

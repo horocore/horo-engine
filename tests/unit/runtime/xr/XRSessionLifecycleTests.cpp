@@ -220,6 +220,83 @@ namespace Horo::XR {
             RequireRetiredAndNextGeneration(resources, lifecycle, frames, session, capabilities, prepared);
         }
 
+        TEST_CASE("XR frame reservations and retirement share the session's outstanding transaction",
+                  "[unit][xr][lifecycle][host][reservation]") {
+            using RuntimeInternal::XRSessionHostControl;
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            XRFrameLifecycle gate{lifecycle};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(lifecycle, capabilities);
+            REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::Started).HasValue());
+            const XRViewConfigurationId configuration{session, {0, 1}};
+            constexpr XRFrameLimits limits{2, 2, 1};
+            REQUIRE(gate.BindConfiguration(configuration, capabilities, limits) == XRFrameStatus::Ok);
+            const auto reservation = gate.ReserveWait(session);
+            REQUIRE(reservation.status == XRFrameStatus::Ok);
+
+            SECTION("An idle gate cannot retire another gate's wait") {
+                XRFrameLifecycle other{lifecycle};
+                resources.retiring = session;
+                resources.drained = true;
+                REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::Stopping).HasValue());
+                RequireFailureIdentity(XRSessionHostControl::Retire(lifecycle, other, resources, session),
+                                       XRSessionErrors::TransitionInvalid);
+                CHECK(resources.observations == 0);
+                CHECK(lifecycle.Snapshot().session == session);
+                REQUIRE(gate.CancelWait() == XRFrameStatus::Ok);
+                REQUIRE(XRSessionHostControl::Retire(lifecycle, gate, resources, session).HasValue());
+            }
+            SECTION("An idle gate cannot clear a pending wait on shutdown") {
+                {
+                    XRFrameLifecycle other{lifecycle};
+                    REQUIRE(other.BindConfiguration(configuration, capabilities, limits) == XRFrameStatus::Ok);
+                    CHECK(other.ReserveWait(session).status == XRFrameStatus::Duplicate);
+                    other.Shutdown();
+                }
+                XRFrameLifecycle replacement{lifecycle};
+                REQUIRE(replacement.BindConfiguration(configuration, capabilities, limits) == XRFrameStatus::Ok);
+                CHECK(replacement.ReserveWait(session).status == XRFrameStatus::Duplicate);
+                REQUIRE(gate.CancelWait() == XRFrameStatus::Ok);
+                const auto next = replacement.ReserveWait(session);
+                REQUIRE(next.status == XRFrameStatus::Ok);
+                CHECK(next.frame.sequence > reservation.frame.sequence);
+                REQUIRE(replacement.CancelWait() == XRFrameStatus::Ok);
+            }
+            SECTION("Gate destruction cannot recycle a retired frame identity") {
+                REQUIRE(gate.CancelWait() == XRFrameStatus::Ok);
+                XRFrameId prior;
+                {
+                    XRFrameLifecycle temporary{lifecycle};
+                    REQUIRE(temporary.BindConfiguration(configuration, capabilities, limits) == XRFrameStatus::Ok);
+                    const auto next = temporary.ReserveWait(session);
+                    REQUIRE(next.status == XRFrameStatus::Ok);
+                    prior = next.frame;
+                    REQUIRE(temporary.CancelWait() == XRFrameStatus::Ok);
+                }
+                XRFrameLifecycle replacement{lifecycle};
+                REQUIRE(replacement.BindConfiguration(configuration, capabilities, limits) == XRFrameStatus::Ok);
+                const auto next = replacement.ReserveWait(session);
+                REQUIRE(next.status == XRFrameStatus::Ok);
+                CHECK(next.frame.sequence > prior.sequence);
+                CHECK(replacement.ValidateCurrent(prior) == XRFrameStatus::StaleFrame);
+                REQUIRE(replacement.CancelWait() == XRFrameStatus::Ok);
+            }
+            SECTION("A new session cannot bypass the old gate's completed wait") {
+                const auto next = Activate(lifecycle, capabilities);
+                REQUIRE(lifecycle.ApplyEvent(next, XRSessionEvent::Started).HasValue());
+                REQUIRE(gate.RecordWait(XRRenderPredictionTime::Create(100).Value(), false).status == XRFrameStatus::Ok);
+                XRFrameLifecycle replacement{lifecycle};
+                REQUIRE(replacement.BindConfiguration({next, {0, 1}}, capabilities, limits) == XRFrameStatus::Ok);
+                CHECK(replacement.ReserveWait(next).status == XRFrameStatus::Duplicate);
+                gate.ResetAfterQuiescence();
+                const auto frame = replacement.ReserveWait(next);
+                REQUIRE(frame.status == XRFrameStatus::Ok);
+                CHECK(frame.frame.sequence > reservation.frame.sequence);
+                REQUIRE(replacement.CancelWait() == XRFrameStatus::Ok);
+            }
+        }
+
         TEST_CASE("XRRuntime contributes unique actionable session errors", "[unit][xr][lifecycle]") {
             const auto descriptors = XRSessionErrors::Descriptors();
             REQUIRE(descriptors.size() == 5);

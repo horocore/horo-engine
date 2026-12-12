@@ -67,16 +67,16 @@ namespace Horo::XR {
             return {XRFrameStatus::StalePlan, {}};
         if (!active.admitsFrames)
             return {XRFrameStatus::Unavailable, {}};
-        if (current_.phase != XRFramePhase::Idle)
+        if (sessions_->outstandingFrameSequence_ != 0)
             return {XRFrameStatus::Duplicate, {}};
-        if (nextSequence_ == 0 || sessions_->frameContinuity_ == 0)
+        if (sessions_->nextFrameSequence_ == 0 || sessions_->frameContinuity_ == 0)
             return {XRFrameStatus::SequenceExhausted, {}};
 
         if (frameContinuity_ != sessions_->frameContinuity_)
             previousProjection_.reset();
         frameContinuity_ = sessions_->frameContinuity_;
-        const XRFrameId frame{session, configuration_, revision_, nextSequence_};
-        ++nextSequence_;  // Zero after the maximum sequence permanently prevents reuse.
+        const XRFrameId frame{session, configuration_, revision_, sessions_->nextFrameSequence_++};
+        sessions_->outstandingFrameSequence_ = frame.sequence;
         current_.frame = frame;
         current_.phase = XRFramePhase::WaitReserved;
         return {XRFrameStatus::Ok, frame};
@@ -354,6 +354,8 @@ namespace Horo::XR {
 
     /** @copydoc XRFrameLifecycle::ClearFrame */
     void XRFrameLifecycle::ClearFrame() noexcept {
+        if (current_.frame.sequence == sessions_->outstandingFrameSequence_)
+            sessions_->outstandingFrameSequence_ = 0;
         current_ = {};
         currentPeriod_ = {};
         currentReference_.reset();
