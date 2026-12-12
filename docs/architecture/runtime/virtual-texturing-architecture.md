@@ -194,6 +194,26 @@ delivery. A queued callback holds only a weak reference, and a running worker
 pins the generation until it returns. The host owns scheduler shutdown and
 any subsequent upload or transcode.
 
+### Choosing a pending CPU read
+
+For one host-granted read, decode and completion slot, call
+`DispatchPageRead` with a bounded queue of coalesced pages from the same
+opening and reservation. Keep the queue in ascending mip, row and column
+order. Keep the initial enqueue tick on retry and supply one eligible
+consumer per page. Recompute the leading consumer if it cancels.
+
+The owner checks the complete queue before submitting work. Cancelled
+demand and pages exceeding the remaining decoded allowance are ineligible.
+Among eligible entries, required content wins. Each full aging interval adds
+one priority point up to 255. Older entries win equal priorities, followed
+by canonical page order. Aging never changes criticality. An empty successful
+selection means no live demand. A capacity failure leaves work pending.
+
+Only a successful dispatch transfers the selected index and a live read
+group. Remove that entry, join its other consumers and charge the read to
+the original allowance. All other entries retain their age. The host owns
+accounting and retirement. A retry must supply the current grant and epoch.
+
 ### Sharing a CPU decode
 
 The VTX owner can use `HoroEngine::VirtualTextureDemand` to hold one
