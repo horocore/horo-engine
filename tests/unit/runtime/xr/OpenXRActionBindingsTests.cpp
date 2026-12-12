@@ -460,6 +460,40 @@ namespace {
         CHECK(fixture.script.liveActions == 0);
     }
 
+    TEST_CASE("OpenXR retires an active pulse when its controller binding disappears", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        SECTION("controller profile removed") {
+            fixture.script.currentProfiles[0] = XR_NULL_PATH;
+        }
+        SECTION("controller output unbound") {
+            native.boundCount = 0;
+        }
+        const auto lost = fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse);
+        REQUIRE(lost.HasError());
+        CHECK(lost.ErrorValue().code.Value() == XRErrors::OperationUnsupported.code.Value());
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == 2);
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(native.stops == 1);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR native haptic focus refusal fences both pending effects before the lifecycle event", "[xr][openxr][haptics]") {
         std::vector<XrPath> attempted;
         ActionFixture fixture;

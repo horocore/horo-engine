@@ -178,8 +178,11 @@ namespace Horo::XR::OpenXRInternal {
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Previous vibration cancellation is pending."));
         const Operation submission{action.submitting};
-        if (auto available = ValidateHapticSource(*hand); available.HasError())
+        if (auto available = ValidateHapticSource(*hand); available.HasError()) {
+            // A lost binding can precede the device event. Retire the old effect before accepting a rebound source.
+            action.stopRequested |= action.submitted;
             return available;
+        }
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Vibration admission was revoked."));
         const XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO, nullptr, action.native, hands_[*hand]};
