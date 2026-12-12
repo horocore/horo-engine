@@ -314,7 +314,12 @@ namespace Horo::AI {
                                                           const BlackboardSnapshot &blackboard,
                                                           std::span<const StateMachineEventId> events = {},
                                                           StateMachineActions *actions = nullptr);
-        /** @brief Cancels without invoking further actions. @param reason Shared cancellation cause. @return Shared disposition. */
+        /**
+         * @brief Cancels the active path without running authored actions.
+         * @param reason Shared cancellation cause.
+         * @param actions Call-scoped adapter required when the active path owns a subplan.
+         * @return Shared disposition, or a typed failure if the subplan cannot be cancelled.
+         */
         [[nodiscard]] Result<AiTaskTransitionDisposition> Cancel(AiTaskCancellationReason reason, StateMachineActions *actions = nullptr);
         /** @brief Reuses bounded storage after cancellation, with an owner-issued fresh task handle. */
         [[nodiscard]] Result<void> Restart(AiTaskOperationContext operation);

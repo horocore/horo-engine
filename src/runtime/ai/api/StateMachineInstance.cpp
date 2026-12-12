@@ -111,7 +111,11 @@ namespace Horo::AI {
     Result<AiTaskTransitionDisposition> StateMachineInstance::Cancel(const AiTaskCancellationReason reason, StateMachineActions *actions) {
         if (evaluating_)
             return Result<AiTaskTransitionDisposition>::Failure(MakeError(StateMachineErrors::StepInvalid));
-        if (depth_ != 0 && !HasRequiredActions(actions))
+        EvaluationFence fence(evaluating_, actions_, actions);
+        const bool activeCall = std::ranges::any_of(std::span{path_}.first(depth_), [this](const std::size_t index) {
+            return plan_->source_.states[index].call.has_value();
+        });
+        if (activeCall && (!actions || !actions->SupportsSubplans()))
             return Result<AiTaskTransitionDisposition>::Failure(MakeError(AIErrors::TaskContextInvalid));
         auto result = lifecycle_.RequestCancellation(reason);
         if (result.HasValue()) {
