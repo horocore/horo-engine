@@ -2163,9 +2163,11 @@ if(HORO_BUILD_EDITOR_GUI)
 endif()
 target_sources(HoroTerrainAuthoringPublicHeaderConsumer PRIVATE support/TerrainAuthoringPublicHeaderConsumer.cpp)
 add_executable(HoroTerrainAsyncJobsTests
+        support/AllocationProbe.cpp
         unit/runtime/terrain/TerrainAsyncJobsTests.cpp
 )
 target_compile_features(HoroTerrainAsyncJobsTests PRIVATE cxx_std_20)
+target_include_directories(HoroTerrainAsyncJobsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroTerrainAsyncJobsTests PRIVATE HoroEngine::TerrainRuntime Threads::Threads)
 horo_register_catch_test(HoroTerrainAsyncJobsTests LABELS "unit;terrain;headless")
 

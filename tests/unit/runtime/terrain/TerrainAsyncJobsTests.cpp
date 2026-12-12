@@ -1,4 +1,5 @@
 #include "Horo/Terrain/TerrainAsyncJobs.h"
+#include "support/AllocationProbe.h"
 
 #include <array>
 #include <atomic>
@@ -151,6 +152,63 @@ namespace Horo::Terrain {
             REQUIRE(AdvanceUntilTerminal(*jobs, accepted.Value()).state == TerrainAsyncWorkState::Succeeded);
             REQUIRE(jobs->Forget(accepted.Value()).HasValue());
             REQUIRE(jobs->SubmitCook(Request(normal, publish)).HasValue());
+        }
+
+        TEST_CASE("Terrain tracking allocation failure rejects creation before any worker exists", "[unit][terrain][jobs]") {
+            JobSystem scheduler({.workerCount = 0, .maxQueuedJobs = 1});
+            const auto fence = Fence();
+            const auto available = Capabilities();
+            for (std::size_t failAt = 0; failAt < 32; ++failAt) {
+                CAPTURE(failAt);
+                const auto created = [&] {
+                    Tests::AllocationProbe::ScopedFailure failure(failAt);
+                    return TerrainAsyncJobs::Create(scheduler, fence, available);
+                }();
+                if (created.HasValue()) {
+                    CHECK(failAt > 0);
+                    CHECK(created.Value()->IsDrained());
+                    return;
+                }
+                CHECK(created.ErrorValue().code.Value() == TerrainErrors::CapacityExceeded.code.Value());
+            }
+            FAIL("Terrain owner creation did not succeed within the bounded allocation sweep");
+        }
+
+        TEST_CASE("Terrain load allocation failures cannot leave an untracked worker behind", "[unit][terrain][jobs]") {
+            // Sweep owner-thread allocations through the first successful dispatch. Zero workers keep any orphan observable.
+            for (std::size_t failAt = 0; failAt < 128; ++failAt) {
+                CAPTURE(failAt);
+                bool ran{};
+                JobSystem scheduler({.workerCount = 0, .maxQueuedJobs = 1});
+                auto jobs = std::move(TerrainAsyncJobs::Create(scheduler, Fence(), Capabilities(), {.maximumTracked = 1})).Value();
+                auto request = Request([&](const JobExecutionContext &) {
+                    ran = true;
+                    return Result<void>::Success();
+                }, [](const CancellationToken &) {
+                    return Result<void>::Success();
+                });
+                const auto submitted = [&] {
+                    Tests::AllocationProbe::ScopedFailure failure(failAt);
+                    return jobs->SubmitLoad(std::move(request));
+                }();
+                if (submitted.HasError()) {
+                    CHECK(submitted.ErrorValue().code.Value() == TerrainErrors::CapacityExceeded.code.Value());
+                    CHECK(jobs->IsDrained());
+                    CHECK(scheduler.AdmissionSnapshot().queued[static_cast<std::size_t>(JobPriority::Normal)] == 0);
+                } else {
+                    CHECK_FALSE(jobs->IsDrained());
+                }
+                jobs->BeginShutdown();
+                scheduler.Shutdown(ShutdownPolicy::Drain);
+                CHECK_FALSE(ran);
+                CHECK(jobs->IsDrained());
+                if (submitted.HasValue()) {
+                    REQUIRE(jobs->Advance(submitted.Value()).Value().state == TerrainAsyncWorkState::Cancelled);
+                    REQUIRE(jobs->Forget(submitted.Value()).HasValue());
+                    return;
+                }
+            }
+            FAIL("Terrain load did not reach successful dispatch within the bounded allocation sweep");
         }
 
         TEST_CASE("Terrain worker failure retains its typed error and never publishes", "[unit][terrain][jobs]") {
