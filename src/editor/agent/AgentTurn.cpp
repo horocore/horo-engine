@@ -242,6 +242,8 @@ namespace Horo::Agent {
                         if (CheckTurnAdmission(stop, context) != Completed)
                             return false;
                         observeText(event.text);
+                        // A synchronous observer can retire the workspace before the provider waits for more data.
+                        return CheckTurnAdmission(stop, context) == Completed;
                     }
                     return true;
                 }, stop.Token());

@@ -283,6 +283,40 @@ namespace Horo::Agent {
         CHECK(deltas == 0);
     }
 
+    TEST_CASE("Editor Agent stops a provider immediately when text delivery retires the turn", "[agent][turn][background]") {
+        Model model;
+        bool continued{};
+        model.action = [&](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            continued = sink({.kind = ModelEventKind::TextDelta, .text = "Draft"});
+            if (!continued)
+                return ModelOutcome{ModelError{ModelErrorCode::Cancelled, "Stream stopped", std::nullopt}};
+            return Emit(sink, {{.kind = ModelEventKind::Completed}});
+        };
+
+        std::stop_source stop;
+        bool current = true;
+        auto expected = AgentTurnStatus::ContextDenied;
+        SECTION("the workspace is replaced") {}
+        SECTION("the editor is shutting down") {
+            expected = AgentTurnStatus::Cancelled;
+        }
+        AgentTurnRuntime runtime{[&] {
+            return current;
+        }};
+        unsigned delivered{};
+        const auto result = runtime.Run(model, nullptr, 1, Request(), {}, stop.get_token(), nullptr, [&](std::string_view) {
+            ++delivered;
+            if (expected == AgentTurnStatus::Cancelled)
+                stop.request_stop();
+            else
+                current = false;
+        });
+        CHECK(delivered == 1);
+        CHECK_FALSE(continued);
+        CHECK(result.status == expected);
+        CHECK(result.messages.empty());
+    }
+
     TEST_CASE("Editor Agent reports cancellation from the final context check", "[agent][turn]") {
         using enum AgentTurnStatus;
         std::stop_source stop;
