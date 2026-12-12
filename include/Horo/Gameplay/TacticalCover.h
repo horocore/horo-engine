@@ -98,6 +98,18 @@ namespace Horo::Gameplay {
                                                                        AI::QueryTestSample reachability,
                                                                        AI::QueryTestSample threatVisibility,
                                                                        AI::QueryStageId contentionStage) const;
+        /** @brief Scores contention relative to a requester without acquiring or releasing any point.
+         * @param scene Fresh Scene view. @param cover Exact candidate sampled by both adapters.
+         * @param reachability Navigation sample. @param threatVisibility Physics clear/blocked sample.
+         * @param contentionStage Authored contention stage.
+         * @param requester Live entity allowed to reuse its own reservation. Pass nullopt for anonymous scoring.
+         * @return Stage-ordered facts as in Score, or a typed failure including stale requester identity.
+         */
+        [[nodiscard]] Result<std::array<AI::QueryTestSample, 3>> ScoreFor(const Runtime::RuntimeSceneView &scene, TacticalCoverHandle cover,
+                                                                          AI::QueryTestSample reachability,
+                                                                          AI::QueryTestSample threatVisibility,
+                                                                          AI::QueryStageId contentionStage,
+                                                                          std::optional<Runtime::EntityRef> requester) const;
         /** @brief Requests occupancy explicitly after a query has selected cover.
          * @param scene Fresh Scene view. @param cover Exact current selection. @param occupant Live requesting entity.
          * @return Receipt, an empty result on contention, or a typed stale/invalid failure.

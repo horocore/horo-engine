@@ -37,14 +37,15 @@ namespace Horo::Examples {
         Math::WorldCoordinate64 destination;
     };
 
-    /** @brief Selects the lowest-cost reachable, occluded and unoccupied candidate and reserves it.
+    /** @brief Selects the lowest-cost reachable, occluded candidate available to this guard and reserves it.
      * @param cover Scene-owned cover inventory.
      * @param scene Current Scene publication on the owner lane.
      * @param guard Exact live guard that will own the reservation.
      * @param observations Current provider evidence with at most one observation per authored cover point.
      * @param contentionStage Distinct scoring stage reserved for cover contention.
      * @return The reserved destination, empty when no candidate qualifies, or a typed stale/invalid result.
-     * @details Equal Navigation costs prefer the lower authored cover ID. The caller releases the exact receipt
+     * @details Equal Navigation costs prefer the lower authored cover ID. Reselecting the same point reuses its receipt.
+     * The caller releases the exact receipt
      * after movement failure, cancellation or departure. No layout or provider is discovered here.
      */
     [[nodiscard]] Result<std::optional<GuardCoverSelection>> TrySelectGuardCover(Gameplay::TacticalCoverRegistry &cover,

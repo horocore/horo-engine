@@ -2078,6 +2078,12 @@ changes and checks live anchors and occupants on each query or reservation. A
 replacement Scene needs a new registry even when it reuses runtime and entity IDs.
 Native consumers should rebuild with the updated registry layout.
 
+Anonymous `Score` treats every live reservation as contested. `ScoreFor` lets a
+live requester rank its own reserved point alongside free points. Both operations
+are read-only. When the same point wins again, the guard example receives its
+existing receipt from `TryReserve`. A caller switching points remains responsible
+for releasing the old receipt.
+
 ### EQS Asset, Context And Extension Contracts
 
 `Horo/AI/EnvironmentQuerySchema.h` implements the Foundation-only authoring schema

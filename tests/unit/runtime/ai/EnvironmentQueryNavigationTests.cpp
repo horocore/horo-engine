@@ -252,6 +252,10 @@ namespace Horo::AI {
             REQUIRE(winner.HasValue());
             REQUIRE(winner.Value());
             CHECK(winner.Value()->destination == near.position);
+            const auto repeated = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
+            REQUIRE(repeated.HasValue());
+            REQUIRE(repeated.Value());
+            CHECK(repeated.Value()->reservation == winner.Value()->reservation);
             const auto alternate = Examples::TrySelectGuardCover(cover, view, second, evidence, contention);
             REQUIRE(alternate.HasValue());
             REQUIRE(alternate.Value());
@@ -289,6 +293,10 @@ namespace Horo::AI {
             const auto retired = Examples::TrySelectGuardCover(cover, current, guard, exposed, contention);
             REQUIRE(retired.HasError());
             CHECK(retired.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value());
+            const auto stale =
+                cover.ScoreFor(current, exposed.front().cover, exposed.front().reachability, exposed.front().visibility, contention, guard);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value());
             CHECK_FALSE(Examples::TrySelectGuardCover(cover, current, anchor, exposed, contention).Value());
             CHECK(cover.TryReserve(current, handle, anchor).Value().has_value());
         }

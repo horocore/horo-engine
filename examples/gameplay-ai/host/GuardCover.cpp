@@ -76,7 +76,8 @@ namespace Horo::Examples {
         const GuardCoverObservation *best{};
         double bestCost{};
         for (const auto &observation : observations) {
-            const auto scored = cover.Score(scene, observation.cover, observation.reachability, observation.visibility, contentionStage);
+            const auto scored =
+                cover.ScoreFor(scene, observation.cover, observation.reachability, observation.visibility, contentionStage, guard);
             if (scored.HasError())
                 return Selection::Failure(scored.ErrorValue());
             const auto cost = observation.reachability.metric;
