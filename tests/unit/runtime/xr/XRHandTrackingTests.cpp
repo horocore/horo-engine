@@ -238,6 +238,36 @@ namespace Horo::XR {
         CHECK_FALSE(contact.Classify(std::array{thumb, index}).has_value());
     }
 
+    TEST_CASE("XR contact policy preserves pinch geometry across finite coordinate scales", "[xr][hands][gesture]") {
+        HandFixture fixture;
+        float radius = 1e-25F;
+        float separation = 4e-25F;
+        bool expected = false;
+        SECTION("separated tiny tips do not round into contact") {}
+        SECTION("touching large tips remain comparable") {
+            radius = 1e25F;
+            separation = 2e25F;
+            expected = true;
+        }
+        auto thumb = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip);
+        auto index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip);
+        auto pose = Pose(fixture.session);
+        pose.components.positionMeters.value = Math::Vec3{};
+        thumb.sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        pose.components.positionMeters.value = Math::Vec3{separation, 0, 0};
+        index.sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        thumb.radiusMeters = index.radiusMeters = radius;
+        auto descriptor = fixture.Descriptor();
+        const std::array joints{thumb, index};
+        descriptor.handJoints = joints;
+        const auto snapshot = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
+        REQUIRE(snapshot.HasValue());
+        const auto gestures =
+            DeriveXRHandGestures(snapshot.Value(), fixture.session, descriptor.revision, Origin(), XRContactPinchGesturePolicy{});
+        REQUIRE(gestures.HasValue());
+        CHECK(gestures.Value().Candidates().size() == (expected ? 1 : 0));
+    }
+
     TEST_CASE("Legacy native XR snapshots default to no hands and preserve existing enum ordinals", "[xr][hands]") {
         static_assert(static_cast<int>(XRTrackedDeviceRole::GenericTracker) == 3);
         static_assert(static_cast<int>(XRTrackedDeviceCapability::Haptics) == 5);
@@ -355,9 +385,10 @@ namespace Horo::XR {
         const auto snapshot = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
         REQUIRE(snapshot.HasValue());
         const auto cutoff = DescribeXRInteractionCutoff(snapshot.Value());
-        const std::array probes{
-            XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{}, XRTrackingConfidence::High},
-            XRInteractionProbe{right.id, XRHandJoint::IndexTip, XRInteractionProximityProbe{0.25F}, XRTrackingConfidence::High}};
+        const std::array probes{XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{},
+                                                   XRTrackingConfidence::High},
+                                XRInteractionProbe{right.id, XRHandJoint::IndexTip, XRInteractionProximityProbe{0.25F},
+                                                   XRTrackingConfidence::High}};
         CHECK(BuildXRInteractionCandidates(snapshot.Value(), cutoff, std::span{probes}.first(1)).HasValue());
         CHECK(BuildXRInteractionCandidates(snapshot.Value(), cutoff, std::span{probes}.last(1)).HasValue());
         CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::CoordinateSpaceIncompatible));

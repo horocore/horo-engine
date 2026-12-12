@@ -50,10 +50,15 @@ namespace Horo::XR {
         if (thumb->device != index->device || thumb->hand != index->hand || thumb->sample->Target() != index->sample->Target() ||
             thumb->sample->Time() != index->sample->Time())
             return std::nullopt;
-        const auto separation = *thumb->sample->Components().positionMeters.value - *index->sample->Components().positionMeters.value;
-        const float contact = *thumb->radiusMeters + *index->radiusMeters;
-        const float contactSquared = contact * contact;
-        const float distanceSquared = Math::LengthSquared(separation);
+        const auto &thumbPosition = *thumb->sample->Components().positionMeters.value;
+        const auto &indexPosition = *index->sample->Components().positionMeters.value;
+        // Widen before subtracting and squaring so finite tip geometry cannot underflow or overflow here.
+        const double x = static_cast<double>(thumbPosition.x) - indexPosition.x;
+        const double y = static_cast<double>(thumbPosition.y) - indexPosition.y;
+        const double z = static_cast<double>(thumbPosition.z) - indexPosition.z;
+        const double contact = static_cast<double>(*thumb->radiusMeters) + *index->radiusMeters;
+        const double contactSquared = contact * contact;
+        const double distanceSquared = x * x + y * y + z * z;
         if (!std::isfinite(contactSquared) || !std::isfinite(distanceSquared) || distanceSquared > contactSquared)
             return std::nullopt;
         return std::pair{XRHandGestureKind::Pinch, XRTrackingConfidence::High};
