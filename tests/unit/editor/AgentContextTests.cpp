@@ -201,6 +201,50 @@ namespace Horo::Agent {
         CHECK_FALSE(capture.Value().InsertBeforeDispatch(policy, project, readers.isCurrent, Local, 42, request).Allowed());
     }
 
+    TEST_CASE("Agent context rejects query evidence outside the selected file or page", "[agent][context][mcp]") {
+        const auto project = Project();
+        auto readers = Readers();
+        CodeQueryRequest query{.kind = CodeQueryKind::Diagnostics, .path = "src/main.cpp", .offset = 4, .limit = 2};
+        CodeQueryPage page{.revision = "r1",
+                           .projectGeneration = project.projectGeneration,
+                           .records = {{CodeQueryRecordKind::Diagnostic, query.path, "first", 2, 1},
+                                       {CodeQueryRecordKind::Diagnostic, query.path, "second", 3, 1}},
+                           .nextOffset = 6};
+        unsigned expectedReads = 1;
+        SECTION("another file shares the same project and revision") {
+            page.records.back().path = "src/other.cpp";
+        }
+        SECTION("a project-wide diagnostic has no selected file") {
+            page.records.back().path.clear();
+        }
+        SECTION("the continuation skips a row") {
+            page.nextOffset = 7;
+        }
+        SECTION("the continuation repeats a row") {
+            page.nextOffset = 5;
+        }
+        SECTION("a project-wide build cannot be presented as a file query") {
+            query.kind = CodeQueryKind::BuildStatus;
+            expectedReads = 0;
+        }
+        unsigned reads{};
+        readers.readOnlyQuery = [&](const auto &, const auto &) {
+            ++reads;
+            return Result<CodeQueryPage>::Success(page);
+        };
+        unsigned redactions{};
+        readers.redact = [&](const auto &, std::string_view text) {
+            ++redactions;
+            return Result<std::string>::Success(std::string{text});
+        };
+        const AgentContextSelection selected = AgentContextQueryRequest{"r1", query};
+        const auto preview = AgentContextPreview::Capture(std::span{&selected, 1}, readers, project, AgentProviderResidence::Local, 31, 4);
+        REQUIRE(preview.HasError());
+        CHECK(preview.ErrorValue().code.Value() == CodeQueryErrors::Invalid.code.Value());
+        CHECK(reads == expectedReads);
+        CHECK(redactions == 0);
+    }
+
     TEST_CASE("Agent context dynamic diagnostics use the authenticated read-only MCP query", "[agent][context][mcp]") {
         using namespace std::chrono_literals;
         constexpr std::uint64_t generation = 3;

@@ -119,8 +119,9 @@ namespace Horo::Agent {
             const auto &query = request.query;
             const bool diagnostic = query.kind == CodeQueryKind::Diagnostics;
             if ((!diagnostic && query.kind != CodeQueryKind::BuildStatus) || !query.pattern.empty() || !IsLabel(request.revision) ||
-                (!query.path.empty() && (!IsLabel(query.path) || !Platform::IsSafeProjectReadPath(query.path))) || query.limit == 0 ||
-                query.limit > MaximumQueryRows || (query.expectedRevision && *query.expectedRevision != request.revision))
+                (!query.path.empty() && (!diagnostic || !IsLabel(query.path) || !Platform::IsSafeProjectReadPath(query.path))) ||
+                query.limit == 0 || query.limit > MaximumQueryRows ||
+                (query.expectedRevision && *query.expectedRevision != request.revision))
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
             if (!readers.readOnlyQuery)
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Unavailable));
@@ -132,11 +133,13 @@ namespace Horo::Agent {
             const auto &page = result.Value();
             if (page.projectGeneration != context.projectGeneration || page.revision != request.revision)
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Stale));
-            if (page.records.size() > query.limit || !page.text.empty() || (page.nextOffset && *page.nextOffset <= query.offset))
+            if (page.records.size() > query.limit || !page.text.empty() ||
+                (page.nextOffset && (*page.nextOffset <= query.offset || *page.nextOffset - query.offset != page.records.size())))
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
             std::string text;
             for (const auto &row : page.records) {
-                if (row.kind != (diagnostic ? CodeQueryRecordKind::Diagnostic : CodeQueryRecordKind::Build) || !IsText(row.label) ||
+                if (row.kind != (diagnostic ? CodeQueryRecordKind::Diagnostic : CodeQueryRecordKind::Build) ||
+                    (!query.path.empty() && row.path != query.path) || !IsText(row.label) ||
                     (!row.path.empty() && (!IsLabel(row.path) || !Platform::IsSafeProjectReadPath(row.path))))
                     return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
                 if (row.label.size() > ContextLimits.maximumItemBytes)
