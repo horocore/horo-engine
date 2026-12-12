@@ -114,7 +114,8 @@ namespace Horo::AI {
                                   const QueryNavigationAccess &access)
                 : plan_(plan), scene_(scene), querier_(querier), start_(start), deadline_(deadline), owner_(owner),
                   activation_(access.publication.activation), root_(access.publication.source), origin_(access.origin),
-                  caller_(access.caller), filter_(access.filter), probe_(access.requests) {}
+                  caller_(access.caller), filter_(access.filter), requirement_(access.requirement), deadlineTicks_(access.deadlineTicks),
+                  probe_(access.requests) {}
 
             bool IsCurrent(const QueryExecutionInputs &inputs) const noexcept override {
                 return inputs.contexts->MatchesScene(scene_) && plan_.candidates.IsCurrent(scene_) && CurrentAccess().has_value();
@@ -137,14 +138,14 @@ namespace Horo::AI {
                 const auto destination = NavigationPoint(*point, origin_);
                 if (destination.HasError())
                     return Result<bool>::Failure(destination.ErrorValue());
-                const auto deadline = tick + std::min(current->deadlineTicks, deadline_ - tick);
+                const auto deadline = tick + std::min(deadlineTicks_, deadline_ - tick);
                 Navigation::NavigationPathSubmission submission{.caller = caller_,
                                                                 .request = {.world = root_.world,
                                                                             .topology = root_.topology,
                                                                             .start = start_,
                                                                             .destination = destination.Value(),
-                                                                            .filter = current->filter,
-                                                                            .requirement = current->requirement},
+                                                                            .filter = filter_,
+                                                                            .requirement = requirement_},
                                                                 .source = root_,
                                                                 .capabilityRevision = root_.profileRevision,
                                                                 .targetTick = tick + 1,
@@ -179,10 +180,17 @@ namespace Horo::AI {
             }
 
         private:
+            /** @brief Keeps path evidence comparable across candidates even under an unchanged world revision. */
+            bool MatchesPathPolicy(const QueryNavigationAccess &access) const noexcept {
+                return access.filter == filter_ && access.requirement.query == requirement_.query &&
+                       access.requirement.quality == requirement_.quality && access.requirement.limits == requirement_.limits &&
+                       access.deadlineTicks == deadlineTicks_;
+            }
+
             std::optional<QueryNavigationAccess> CurrentAccess() const noexcept {
                 const auto access = owner_.ReadQueryNavigation(scene_, querier_);
                 if (!access || access->publication.activation != activation_ || !SameRoot(access->publication.source, root_) ||
-                    access->origin != origin_ || access->caller != caller_ || access->filter != filter_)
+                    access->origin != origin_ || access->caller != caller_ || !MatchesPathPolicy(*access))
                     return std::nullopt;
                 return access;
             }
@@ -198,6 +206,8 @@ namespace Horo::AI {
             Math::WorldCoordinate64 origin_;
             Navigation::NavigationPathCaller caller_;
             Navigation::NavigationFilterId filter_;
+            Navigation::NavigationQueryRequirement requirement_;
+            std::uint64_t deadlineTicks_;
             QueryNavigationProbe probe_;
         };
     }  // namespace

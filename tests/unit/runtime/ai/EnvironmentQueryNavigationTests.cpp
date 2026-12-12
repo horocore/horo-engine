@@ -482,18 +482,16 @@ namespace Horo::AI {
             ProbeOwner provider{std::make_unique<LocalQueryBackend>()};
             std::array<NavigationPathCaller, 1> callers{Caller()};
             Math::WorldCoordinate64 origin;
+            NavigationQueryRequirement requirement{Request().requirement};
+            std::uint64_t deadlineTicks{20};
             std::uint64_t tick{};
 
             std::optional<QueryNavigationAccess> ReadQueryNavigation(const Runtime::RuntimeSceneView &,
                                                                      Runtime::EntityRef) const noexcept override {
-                return QueryNavigationAccess{provider.world,
-                                             provider.coordinator.ObservePathRequests(),
-                                             Current(callers, tick),
-                                             callers.front(),
-                                             Request().filter,
-                                             Request().requirement,
-                                             20,
-                                             origin};
+                return QueryNavigationAccess{provider.world,         provider.coordinator.ObservePathRequests(),
+                                             Current(callers, tick), callers.front(),
+                                             Request().filter,       requirement,
+                                             deadlineTicks,          origin};
             }
         };
 
@@ -547,6 +545,25 @@ namespace Horo::AI {
                 REQUIRE(result.HasValue());
                 REQUIRE(result.Value());
                 CHECK(result.Value()->filter == true);
+            }
+            SECTION("a changed path grant retires completed work even when the world stays current") {
+                SECTION("search budget") {
+                    owner.requirement.limits.maximumNodeExpansions = 8;
+                }
+                SECTION("quality") {
+                    owner.requirement.quality = NavigationQualityLevel::Low;
+                }
+                SECTION("query kind") {
+                    owner.requirement.query = NavigationQueryKind::SamplePosition;
+                }
+                SECTION("deadline") {
+                    owner.deadlineTicks = 2;
+                }
+                CHECK_FALSE(source.IsCurrent(inputs));
+                QueryTestSupport::ExpectError(source.PollTest(), NavigationErrors::StaleSnapshot);
+                owner.provider.coordinator.CollectRetiredAtSafePoint();
+                CHECK(owner.provider.coordinator.IsDrained());
+                QueryTestSupport::ExpectError(source.StartTest(inputs, stage, items[0]), NavigationErrors::StaleSnapshot);
             }
             SECTION("changing the offset without advancing the revision cannot alias retained work") {
                 owner.origin = {};
