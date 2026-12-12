@@ -80,6 +80,11 @@ namespace Horo::Physics::StateTest {
             SECTION("Origin generation") {
                 ++descriptor.originGeneration;
             }
+            SECTION("Query revision beyond the initial unpublished scene") {
+                REQUIRE(fixture.World().PublishedTick().publicationRevision == 0);
+                REQUIRE(descriptor.physicsSnapshotRevision == 1);
+                ++descriptor.physicsSnapshotRevision;
+            }
             auto peer = Take(Character::CharacterWorld::Prepare({descriptor.sceneGeneration, descriptor.physicsWorld,
                                                                  descriptor.collisionFilterGeneration, descriptor.originGeneration,
                                                                  descriptor.physicsSnapshotRevision},
@@ -115,6 +120,32 @@ namespace Horo::Physics::StateTest {
             CHECK(ready.HasError());
             Test::RequireError(captured, PhysicsErrors::QuerySnapshotStale);
             Test::RequireError(ready, PhysicsErrors::QuerySnapshotStale);
+            CHECK(SamePublication(pair.physics.PublishedTick(), physicsTick));
+        }
+
+        TEST_CASE("An empty Character peer cannot expose a future Physics query revision at the same completed tick",
+                  "[physics][native][state][scene][character][paired-state]") {
+            auto runtime = Take(PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical));
+            Check(runtime->BindStateSnapshotBuild(ActualStaticBinding(), StateRuntimeBudget()));
+            SceneOwnerFixture source{*runtime, 41};
+            source.Publish();
+            source.Advance(3);
+            const auto target = Take(source.host.PublishedStateTarget());
+            auto pair = Take(source.host.Borrow());
+            const auto physicsTick = pair.physics.PublishedTick();
+            const auto characterTick = pair.character.PublishedTick();
+            REQUIRE(characterTick.completedTick == physicsTick.completedTick);
+            REQUIRE(pair.character.Descriptor().physicsSnapshotRevision < physicsTick.publicationRevision);
+            REQUIRE(Take(target.CaptureReady()));
+            auto capture = source.PrepareCapture();
+            Check(pair.character.RefreshPhysicsSnapshot(pair.physics.Identity(), physicsTick.publicationRevision));
+            REQUIRE(capture->Capture().HasValue());
+
+            // Simulate a host submitting a revision one publication ahead of its paired Physics owner.
+            Check(pair.character.RefreshPhysicsSnapshot(pair.physics.Identity(), physicsTick.publicationRevision + 1));
+            Test::RequireError(target.CaptureReady(), PhysicsErrors::QuerySnapshotStale);
+            Test::RequireError(capture->Capture(), PhysicsErrors::QuerySnapshotStale);
+            CHECK(pair.character.PublishedTick() == characterTick);
             CHECK(SamePublication(pair.physics.PublishedTick(), physicsTick));
         }
 

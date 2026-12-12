@@ -44,10 +44,15 @@ namespace Horo::Physics::Detail {
                 MakeError(PhysicsErrors::OperationUnsupported, "Canonical Physics Save does not yet own Character continuation."));
         const auto &peer = candidate_->character_->Descriptor();
         const auto &activation = candidate_->evidence_;
+        const auto publication = candidate_->physics_->PublishedTick();
+        // Empty peers may retain an older query view. Before the first Physics publication they use the preparation default.
+        const auto latestQueryRevision = publication.publicationRevision
+                                             ? publication.publicationRevision
+                                             : Character::CharacterWorldPreparationDescriptor{}.physicsSnapshotRevision;
         if (peer.sceneGeneration != scene_.value || peer.physicsWorld != candidate_->physics_->Identity() ||
             peer.collisionFilterGeneration != activation.collisionFilterGeneration ||
-            peer.originGeneration != activation.originGeneration ||
-            candidate_->character_->PublishedTick().completedTick != candidate_->physics_->PublishedTick().completedTick)
+            peer.originGeneration != activation.originGeneration || peer.physicsSnapshotRevision > latestQueryRevision ||
+            candidate_->character_->PublishedTick().completedTick != publication.completedTick)
             return Result<void>::Failure(MakeError(PhysicsErrors::QuerySnapshotStale));
         return Result<void>::Success();
     }
