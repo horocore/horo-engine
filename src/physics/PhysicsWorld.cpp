@@ -220,7 +220,8 @@ namespace Horo::Physics {
             impl.DiscardCommands(remainingFrame.Value());
             impl.querySceneGeneration = input.sceneGeneration;
             Detail::CommitPublishedTick(impl, input.simulationTick, applied, eventResult.Value());
-            impl.statistics.completedTicks = input.simulationTick;
+            // Restore can rewind simulation time, but the publication counter includes every successful restore and step.
+            ++impl.statistics.completedTicks;
             Detail::ObservePhase(input, PublishCompletedTick);
             return Result<void>::Success();
         }

@@ -5,6 +5,38 @@
 #include <optional>
 
 namespace Horo::Physics::StateTest {
+    TEST_CASE("Physics publication statistics remain cumulative across repeated rollback and fixed-step continuation",
+              "[physics][native][state][rollback][qualification]") {
+        WorldFixture fixture;
+        static_cast<void>(fixture.Configure());
+        const auto checkpoint = fixture.Capture();
+        fixture.Advance();
+        const auto continuation = fixture.Capture();
+        fixture.Advance(2);
+        auto &world = *fixture.world;
+        auto publications = world.TickStatistics().completedTicks;
+        REQUIRE(publications == checkpoint->World().completedTick + 3);
+
+        for (unsigned attempt = 0; attempt < 8; ++attempt) {
+            CAPTURE(attempt);
+            const auto priorRevision = world.PublishedTick().publicationRevision;
+            auto restore = Take(world.PrepareStateRestore(checkpoint));
+            Check(restore.ValidatePublication());
+            REQUIRE(world.TickStatistics().completedTicks == publications);
+            restore.Publish();
+            ++publications;
+            REQUIRE(world.TickStatistics().completedTicks == publications);
+            REQUIRE(world.PublishedTick().completedTick == checkpoint->World().completedTick);
+            REQUIRE(world.PublishedTick().publicationRevision == priorRevision + 1);
+            fixture.Advance();
+            ++publications;
+            REQUIRE(world.TickStatistics().completedTicks == publications);
+            REQUIRE(world.PublishedTick().completedTick == continuation->World().completedTick);
+            const auto actual = fixture.Capture();
+            REQUIRE(std::ranges::equal(actual->Bytes(), continuation->Bytes()));
+        }
+    }
+
     TEST_CASE("Real public Physics snapshot preserves inverse-ID pending event transcript and future continuation",
               "[physics][native][state][world][events]") {
         WorldFixture fixture;
