@@ -2,11 +2,12 @@
 
 namespace Horo::Runtime::Ui {
     namespace {
-        UiFocusGraph Focus(const UiElementTree &tree, const std::uint32_t layer = 3) {
+        UiFocusGraph Focus(const UiElementTree &tree, const std::uint32_t layer = 3,
+                           const std::optional<UiFocusPlayerId> player = {}) {
             const auto semantic = Descriptor(tree);
             const UiFocusOwnerContext owner{semantic.instance,         semantic.canvas,       semantic.document,
                                             semantic.documentRevision, semantic.treeRevision, semantic.interactionRevision,
-                                            {{}, {Owner(), layer, 1}}};
+                                            {player, {Owner(), layer, 1}}};
             std::array<UiFocusNodeDescriptor, 5> nodes{};
             const std::array<std::uint8_t, 5> order{1, 5, 4, 3, 2};
             for (std::size_t index = 0; index < order.size(); ++index) {
@@ -72,6 +73,51 @@ namespace Horo::Runtime::Ui {
             REQUIRE(first.ReadingOrder().size() == 4);
             REQUIRE(first.FocusOrder().size() == 2);
             REQUIRE(covered.ReadingOrder().size() == 1);
+        }
+
+        TEST_CASE("Accessibility actions retain the presented player and layer across identical tree revisions",
+                  "[runtime_ui][accessibility][platform][focus]") {
+            auto tree = MakeTree();
+            auto graph = Focus(tree);
+            auto first = MakeExtractor(tree);
+            auto second = MakeExtractor(tree);
+            ProjectionFixture fixture;
+            const auto source = Descriptor(tree);
+            const auto snapshot = first.Extract(tree, source, fixture.View(), graph).Value();
+            const auto target = snapshot.Find(Stable<UiElementId>(3)).Value();
+            UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
+                                                 source.treeRevision, source.interactionRevision, source.semanticRevision,
+                                                 target, Action(1), {}, graph.Owner().scope};
+            const auto before = accessibilityAllocations.load();
+            const auto accepted = ValidateUiAccessibilityActionRequest(snapshot, request);
+            const auto after = accessibilityAllocations.load();
+            REQUIRE(accepted.HasValue());
+            CHECK(after == before);
+
+            SECTION("another presentation layer has the same element and semantic revision") {
+                auto other = Focus(tree, 4);
+                const auto alternate = second.Extract(tree, source, fixture.View(), other).Value();
+                RequireError(ValidateUiAccessibilityActionRequest(alternate, request), UiErrors::AccessibilityActionStale);
+                request.audience = alternate.FocusOwner()->scope;
+                REQUIRE(ValidateUiAccessibilityActionRequest(alternate, request).HasValue());
+            }
+            SECTION("the shared layer cannot act for an individual player") {
+                auto personal = Focus(tree, 3, UiFocusPlayerId{Owner(), 2, 1});
+                const auto alternate = second.Extract(tree, source, fixture.View(), personal).Value();
+                RequireError(ValidateUiAccessibilityActionRequest(alternate, request), UiErrors::AccessibilityActionStale);
+                request.audience = personal.Owner().scope;
+                REQUIRE(ValidateUiAccessibilityActionRequest(alternate, request).HasValue());
+                RequireError(ValidateUiAccessibilityActionRequest(snapshot, request), UiErrors::AccessibilityActionStale);
+                request.audience->player = UiFocusPlayerId{Owner(), 2, 2};
+                RequireError(ValidateUiAccessibilityActionRequest(alternate, request), UiErrors::AccessibilityActionStale);
+            }
+            SECTION("graph scope cannot be omitted or carried into a graphless publication") {
+                const auto plain = second.Extract(tree, source, fixture.View()).Value();
+                RequireError(ValidateUiAccessibilityActionRequest(plain, request), UiErrors::AccessibilityActionStale);
+                request.audience.reset();
+                RequireError(ValidateUiAccessibilityActionRequest(snapshot, request), UiErrors::AccessibilityActionStale);
+                REQUIRE(ValidateUiAccessibilityActionRequest(plain, request).HasValue());
+            }
         }
 
         TEST_CASE("Accessibility rejects stale audience and contradictory focus candidates before publication",

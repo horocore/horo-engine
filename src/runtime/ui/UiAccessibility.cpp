@@ -523,6 +523,9 @@ namespace Horo::Runtime::Ui {
             request.documentRevision != descriptor.documentRevision || request.treeRevision != descriptor.treeRevision ||
             request.interactionRevision != descriptor.interactionRevision || request.semanticRevision != descriptor.semanticRevision)
             return Failure<void>(UiErrors::AccessibilityActionStale);
+        const auto *owner = snapshot.FocusOwner();
+        if (owner ? request.audience != owner->scope : request.audience.has_value())
+            return Failure<void>(UiErrors::AccessibilityActionStale);
         if (!request.action.IsValid())
             return Failure<void>(UiErrors::AccessibilityActionInvalid);
         const auto nodeResult = snapshot.Get(request.node);
