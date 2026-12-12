@@ -331,25 +331,11 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Checks one post-tick position against the fixed Character movement envelope. */
-    [[nodiscard]] Result<void> ValidateMovementPosition(const auto &impl, const Math::Vec3 previous, const Math::Vec3 candidate) {
-        if (!Math::IsFinite(candidate) || std::abs(candidate.x) > Physics::MaximumPhysicsLocalHalfExtentMeters ||
-            std::abs(candidate.y) > Physics::MaximumPhysicsLocalHalfExtentMeters ||
-            std::abs(candidate.z) > Physics::MaximumPhysicsLocalHalfExtentMeters)
-            return Result<void>::Failure(
-                MakeError(CharacterErrors::PlacementInvalid, "Character movement result is outside the Physics local-origin envelope."));
-        const auto squared = static_cast<double>(Math::LengthSquared(candidate - previous));
-        if (const auto maximum = static_cast<double>(impl.settings.Values().work.maximumDisplacementMetersPerTick);
-            !std::isfinite(squared) || squared > maximum * maximum)
-            return Result<void>::Failure(
-                MakeError(CharacterErrors::PlacementInvalid, "Character movement result exceeds its fixed-tick displacement bound."));
-        return Result<void>::Success();
-    }
-
     /** @brief Validates and owns one completed movement result after its resolver-specific checks. */
     [[nodiscard]] Result<CharacterMovementResult> FinalizeMovementResult(const auto &impl, CharacterMovementResult result,
                                                                          const Math::Vec3 previousPosition) {
-        if (const auto valid = ValidateMovementPosition(impl, previousPosition, result.finalPosition); valid.HasError())
+        const auto maximum = impl.settings.Values().work.maximumDisplacementMetersPerTick;
+        if (const auto valid = ValidatePlacementDisplacement(previousPosition, result.finalPosition, maximum); valid.HasError())
             return Result<CharacterMovementResult>::Failure(valid.ErrorValue());
         return Result<CharacterMovementResult>::Success(std::move(result));
     }

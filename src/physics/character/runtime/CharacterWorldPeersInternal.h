@@ -76,8 +76,8 @@ namespace Horo::Character::Detail {
                 member->command = &command;
                 member->velocity = velocity;
                 member->travel = velocity * seconds;
-                if (!Math::IsFinite(member->travel) || Math::Length(member->travel) > distanceLimit)
-                    return Result<void>::Failure(MakeError(CharacterErrors::PlacementInvalid));
+                if (const auto valid = ValidatePlacementDisplacement({}, member->travel, distanceLimit); valid.HasError())
+                    return valid;
             }
             return Result<void>::Success();
         }
