@@ -401,7 +401,7 @@ namespace Horo::AI {
             if (prepared.HasError())
                 return Result<void>::Failure(prepared.ErrorValue());
             if (input.execution) {
-                auto admitted = Detail::PreparePerceptionSenses(*input.execution, {}, state_->agents);
+                auto admitted = Detail::PreparePerceptionSenses(*state_, *input.execution, {}, state_->agents);
                 if (admitted.HasError())
                     return admitted;
                 state_->perceptionExecution = input.execution;

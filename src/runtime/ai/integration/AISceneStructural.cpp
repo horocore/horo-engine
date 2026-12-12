@@ -358,7 +358,8 @@ namespace Horo::AI::Detail {
                 if (!perception_ || &perception_->spatial != state.perceptionSpatial)
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(
                         MakeError(AIErrors::PerceptionDependencyMissing));
-                auto senses = PreparePerceptionSenses(*state.perceptionExecution, state.agents, candidate->additions, candidate->removals);
+                auto senses =
+                    PreparePerceptionSenses(state, *state.perceptionExecution, state.agents, candidate->additions, candidate->removals);
                 if (senses.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(senses.ErrorValue());
             }

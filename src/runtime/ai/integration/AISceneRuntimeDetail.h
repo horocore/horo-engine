@@ -145,7 +145,7 @@ namespace Horo::AI::Detail {
         std::optional<Error> perceptionPollFailure; /**< Same-tick retries cannot replay native callbacks. */
         bool replacingDecision{};                   /**< Owner-lane fence across replacement provider callbacks. */
         bool closed{};
-        bool activatingPerception{}; /**< Owner-lane fence across deferred Perception factory callbacks. */
+        bool activatingPerception{}; /**< Owner-lane fence across Perception factory callbacks. */
         bool pollingPerception{};    /**< Memory is private until all sense callbacks finish and failures are resolved. */
         bool projectingPerception{}; /**< Blackboard observers can read committed memory but cannot start another publication. */
     };
@@ -182,7 +182,7 @@ namespace Horo::AI::Detail {
                                                     const AiSceneRuntimeSettings &settings);
 
     /** @brief Stages native factories and aggregate maximum work for exactly the next resident population. */
-    [[nodiscard]] Result<void> PreparePerceptionSenses(const AiScenePerceptionExecution &policy,
+    [[nodiscard]] Result<void> PreparePerceptionSenses(AiSceneRuntimeState &state, const AiScenePerceptionExecution &policy,
                                                        std::span<const AgentRuntimeState> residents, std::span<AgentRuntimeState> additions,
                                                        std::span<const std::size_t> removals = {});
 

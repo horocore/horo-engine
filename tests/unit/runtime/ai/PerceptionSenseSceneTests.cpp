@@ -212,6 +212,7 @@ namespace Horo::AI {
                 Shutdown,
                 PollShutdown,
                 PollNested,
+                BlackboardWrite,
                 ForeignRefresh,
                 ForeignActivation,
                 ForeignPoll
@@ -232,6 +233,9 @@ namespace Horo::AI {
             }
             SECTION("nested sensing cannot advance the Scene tick while polling a provider") {
                 admission = Admission::PollNested;
+            }
+            SECTION("native sense factories and evaluation cannot publish a previously staged blackboard write") {
+                admission = Admission::BlackboardWrite;
             }
             SECTION("a same-ID Scene cannot replace the linked spatial publication") {
                 admission = Admission::ForeignRefresh;
@@ -316,6 +320,53 @@ namespace Horo::AI {
                     ExpectError(runtime.ReadPerceptionAtSafePoint(foreign, *entity), AIErrors::PerceptionSpatialStale);
                     REQUIRE(runtime.ReadPerceptionAtSafePoint(view, *entity).HasValue());
                 }
+                return;
+            }
+            if (admission == Admission::BlackboardWrite) {
+                const auto capability = runtime.CapabilityAtSafePoint();
+                const auto key = controller.schema->Keys().front().key;
+                const auto stage = [&] {
+                    auto opened = capability.BeginBlackboardWrite(agent.Value());
+                    REQUIRE(opened.HasValue());
+                    auto batch = std::move(opened).Value();
+                    REQUIRE(batch.Stage({key, BlackboardValue{BlackboardScalarValue{true}}}).HasValue());
+                    return batch;
+                };
+                auto pending = stage();
+                unsigned rejected{};
+                const auto attempt = [&] {
+                    const auto result = capability.CommitBlackboardWrite(agent.Value(), std::move(pending));
+                    if (result.HasError() && result.ErrorValue().code.Value() == AIErrors::SchedulerPhaseInvalid.code.Value())
+                        ++rejected;
+                };
+                fixture.state->factoryCallback = attempt;
+                REQUIRE(activate().HasValue());
+                CHECK(rejected == 1);
+
+                pending = stage();
+                fixture.state->callback = attempt;
+                const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum).HasValue());
+                CHECK(rejected == 2);
+
+                pending = stage();
+                const auto positions = [](const Runtime::RuntimeSceneView &, std::span<const Runtime::RuntimeEntityView> additions) {
+                    return Result<std::vector<AiScenePerceptionPosition>>::Success({{additions.front().entity, {}}});
+                };
+                auto structural = runtime.MakeStructuralParticipant(descriptors, AiScenePerceptionGroupInput{spatial, {}, positions});
+                REQUIRE(structural);
+                const AiAgentComponent added{.agent = MakeIdentity<AgentId>(2)};
+                const Runtime::RuntimeComponentSet components{.aiAgent = added, .aiController = controller.agent.controller};
+                const Runtime::RuntimeEntityView addition{.entity = {view.RuntimeId(), {1, 1}}, .components = &components};
+                const auto candidate = structural->Prepare(view, std::array{addition}, {});
+                REQUIRE(candidate.HasValue());
+                REQUIRE(candidate.Value()->ValidatePublication().HasValue());
+                CHECK(rejected == 3);
+                fixture.state->factoryCallback = {};
+                fixture.state->callback = {};
+                const auto committed = capability.CommitBlackboardWrite(agent.Value(), stage());
+                REQUIRE(committed.HasValue());
+                CHECK(committed.Value().changedKeyCount == 1);
                 return;
             }
             if (admission == Admission::Nested) {

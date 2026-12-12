@@ -248,6 +248,9 @@ namespace Horo::AI {
         auto state = Lock();
         if (state.HasError())
             return Result<BlackboardCommitResult>::Failure(state.ErrorValue());
+        // A native sense can retain a host capability and a batch prepared before its callback.
+        if (state.Value()->activatingPerception || state.Value()->pollingPerception)
+            return Result<BlackboardCommitResult>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         auto slot = RequireAgent(*state.Value(), agent);
         if (slot.HasError())
             return Result<BlackboardCommitResult>::Failure(slot.ErrorValue());

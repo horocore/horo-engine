@@ -437,10 +437,13 @@ namespace Horo::AI {
     }
 
     /** @copydoc Detail::PreparePerceptionSenses */
-    Result<void> Detail::PreparePerceptionSenses(const AiScenePerceptionExecution &policy,
+    Result<void> Detail::PreparePerceptionSenses(AiSceneRuntimeState &state, const AiScenePerceptionExecution &policy,
                                                  const std::span<const AgentRuntimeState> residents,
                                                  const std::span<AgentRuntimeState> additions,
                                                  const std::span<const std::size_t> removals) {
+        if (state.activatingPerception)
+            return Result<void>::Failure(MakeError(AIErrors::PerceptionDescriptorConflict));
+        const PerceptionCallbackScope activating{state.activatingPerception};
         if (auto validated = ValidatePerceptionExecution(policy); validated.HasError())
             return validated;
         auto remaining = policy.workUnitsPerTick;
