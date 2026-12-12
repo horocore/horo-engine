@@ -46,6 +46,7 @@ namespace Horo::Editor {
         EditorWorkspaceViewportPublication(const SceneDocument &document, EditorDataBus &events);
 
         EditorViewportModel model;
+        bool retiringAgentViewport{}; /**< Blocks numeric recapture from synchronous image retirement callbacks. */
         Runtime::PrimitiveMeshCache primitiveMeshes;
         EditorAssetMeshCache assetMeshes;
         EditorXrSceneSourceOwner xrSource; /**< Revokes before either cache is destroyed. */

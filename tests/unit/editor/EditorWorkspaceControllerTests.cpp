@@ -1,46 +1,46 @@
 #include "DecisionGraphCompilerTestSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "EditorPlaySceneHost.h"
-#include "EditorWorkspaceControllerFilesystemTestSupport.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "EditorPlayState.h"
-#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
-#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
-#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
+#include "EditorPlayXrHost.h"
+#include "EditorWorkspaceControllerFilesystemTestSupport.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/MeshEditorPayload.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SceneTransactionTypes.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/BuildOutputStore.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Runtime/Render/RenderGraphWorkload.h"
+#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
 #include "ProjectReplicationTestSupport.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/project_model/EditorModelErrors.h"
 #include "editor/core/project_model/EditorViewportAxisView.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
+#include "editor/project_model/EditorTransformTool.h"
+#include "editor/project_model/EditorViewportModel.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "editor/project_model/EditorViewportModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
 #include "editor/screens/workspace/docking/GlobalDockWorkspaceView.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
-
-#include "EditorPlayXrHost.h"
-#include "Horo/Runtime/Scene/SceneActivationParticipant.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
 #include <algorithm>
 #include <array>
@@ -1425,6 +1425,31 @@ namespace {
             CHECK_FALSE(admittedDuringCancellation);
             CHECK(viewport.cancelledId == 1);
             CHECK_FALSE(endpoint->readImageSource());
+        }
+        SECTION("numeric viewport capture cannot retain the previous tool during image retirement") {
+            const auto before = workspace.CaptureAgentViewport(AgentViewportComponents::None);
+            REQUIRE(before);
+            REQUIRE(before->viewport);
+            REQUIRE(before->viewport->tool == AgentViewportTool::Select);
+
+            bool recaptured = true;
+            viewport.onCancel = [&] {
+                recaptured = workspace.CaptureAgentViewport(AgentViewportComponents::None).has_value();
+            };
+            EditorWorkspaceViewCommandData change;
+            change.command = EditorWorkspaceViewCommand::ChangeTransformTool;
+            change.transformToolPayload = EditorTransformTool::Rotate;
+            controller.ProcessCommand(change);
+            CHECK(viewport.cancelledId == 1);
+            CHECK(before->lifetime.IsCancellationRequested());
+            CHECK_FALSE(recaptured);
+            const auto after = workspace.CaptureAgentViewport(AgentViewportComponents::None);
+            REQUIRE(after);
+            REQUIRE(after->viewport);
+            CHECK(after->viewport->tool == AgentViewportTool::Rotate);
+            CHECK(after->viewport->revision > before->viewport->revision);
+            CHECK_FALSE(after->lifetime.IsCancellationRequested());
+            return;
         }
         CHECK_FALSE(viewport.current());
         CHECK(endpoint->startImage(*source, region, allowed).HasError());

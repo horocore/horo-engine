@@ -929,7 +929,8 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::CaptureAgentViewport */
     std::optional<AgentSceneSelectionSnapshot> EditorWorkspaceController::CaptureAgentViewport(const AgentViewportComponents components) {
         const auto &camera = m_viewport.Current().camera;
-        if (!InspectSceneRevision().HasValue() || m_cameraPreview || m_activePrefabDocument || m_activeTerrainDocument || !camera.IsValid())
+        if (m_viewportPublication->retiringAgentViewport || !InspectSceneRevision().HasValue() || m_cameraPreview ||
+            m_activePrefabDocument || m_activeTerrainDocument || !camera.IsValid())
             return std::nullopt;
         if (!m_agentViewportLifetime) {
             m_agentViewportLifetime.emplace();
@@ -1371,8 +1372,12 @@ namespace Horo::Editor {
             m_agentViewportLifetime.reset();
         }
         const auto endpoint = m_debugCaptureEndpoint;
-        if (endpoint && endpoint->retireImage)
+        if (endpoint && endpoint->retireImage) {
+            // The new camera, tool or document may not be published until this callback returns.
+            const auto retiring = std::exchange(m_viewportPublication->retiringAgentViewport, true);
             endpoint->retireImage();
+            m_viewportPublication->retiringAgentViewport = retiring;
+        }
     }
 
     /** @copydoc EditorWorkspaceController::AdvanceViewportSceneRevision */
