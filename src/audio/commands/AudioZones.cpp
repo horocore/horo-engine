@@ -171,7 +171,8 @@ namespace Horo::Audio {
     }  // namespace
 
     /** @copydoc PrepareAudioZoneTransition */
-    AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition, ScheduledAudioCommandBatch &batch) noexcept {
+    AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition, ScheduledAudioCommandBatch &batch,
+                                               AudioZoneReport *report) noexcept {
         using enum AudioZoneStatus;
         if (transition.bindings.size() > MaximumScheduledAudioCommands || transition.zones.size() > MaximumAudioZones)
             return Capacity;
@@ -193,6 +194,19 @@ namespace Horo::Audio {
         for (const auto &layer : layers)
             if (!Blend(layer, lanes))
                 return InvalidBinding;
-        return PrepareRamps(transition, lanes, validation, batch);
+        const auto result = PrepareRamps(transition, lanes, validation, batch);
+        if (result != Ok || !report)
+            return result;
+        *report = {};
+        report->scene = transition.scene;
+        report->controlUpdate = transition.controlUpdate;
+        report->graphGeneration = transition.graphGeneration;
+        for (const auto &layer : layers) {
+            const auto &region = *layer.region;
+            report->layers[report->layerCount++] = {region.id, region.shape, region.subject, layer.depth, layer.coverage};
+        }
+        for (const auto &lane : lanes)
+            report->targets[report->targetCount++] = {lane.binding->address, static_cast<float>(lane.value)};
+        return Ok;
     }
 }  // namespace Horo::Audio

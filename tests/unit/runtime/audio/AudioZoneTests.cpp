@@ -103,6 +103,37 @@ namespace Horo::Audio {
             REQUIRE(f.Ramp(0).targetValue == 0.25F);
         }
 
+        TEST_CASE("Zone overlay reports admitted layers and send targets without retaining observations", "[audio][zones]") {
+            ZoneFixture f;
+            AudioZoneReport report;
+            f.samples[1].region.parent = f.samples[0].region.id;
+            f.samples[0].region.blendMetres = 4;
+            f.samples[0].signedDistanceMetres = 2;
+            const auto before = Test::allocationCount;
+            const auto status = PrepareAudioZoneTransition(f.transition, f.batch, &report);
+            const auto after = Test::allocationCount;
+            REQUIRE(status == AudioZoneStatus::Ok);
+            REQUIRE(after == before);
+            REQUIRE(report.layerCount == 3);
+            REQUIRE(report.targetCount == 2);
+            REQUIRE(report.layers[2].zone == f.samples[1].region.id);
+            REQUIRE(report.layers[2].depth == 1);
+            REQUIRE(report.layers[2].coverage == 0.5);
+            REQUIRE(report.targets[0].value == f.Ramp(0).targetValue);
+            REQUIRE(report.targets[0].value == 0.5625F);
+            REQUIRE(report.scene == f.scene);
+            f.transition.controlUpdate += 5;
+            f.samples[1].region.id = {};
+            REQUIRE(PrepareAudioZoneTransition(f.transition, f.batch, &report) != AudioZoneStatus::Ok);
+            REQUIRE(report.controlUpdate == 20);
+            REQUIRE(report.layers[2].zone.IsValid());
+            f.transition.zones = {};
+            REQUIRE(PrepareAudioZoneTransition(f.transition, f.batch, &report) == AudioZoneStatus::Ok);
+            REQUIRE(report.layerCount == 0);
+            REQUIRE_FALSE(report.layers[2].zone.IsValid());
+            REQUIRE(report.controlUpdate == 25);
+        }
+
         TEST_CASE("Nested environments clip child coverage to the complete ancestor chain", "[audio][zones]") {
             ZoneFixture f;
             auto &parent = f.samples[0];

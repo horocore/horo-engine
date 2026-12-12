@@ -23,7 +23,8 @@ namespace Horo::Audio {
             std::size_t count{};
             std::size_t calls{};
 
-            bool IsCurrent(const AudioAcousticProviderId id, const std::uint64_t generation, const std::uint64_t tick) const noexcept override {
+            bool IsCurrent(const AudioAcousticProviderId id, const std::uint64_t generation,
+                           const std::uint64_t tick) const noexcept override {
                 return open && id == provider && generation == 1 && update == tick;
             }
 
@@ -172,6 +173,34 @@ namespace Horo::Audio {
             CHECK(room.Read().remainingUpdates == 1);
         }
 
+        TEST_CASE("Skipped updates and repeated clear targets respect the shorter neutral recovery bound",
+                  "[audio][acoustic][raycast]") {
+            Room room;
+            std::array candidates{room.Source(1, 3)};
+            room.Tick(1, candidates);
+            REQUIRE(room.control.QueryPhysics(room.wall) == Status::Ok);
+            candidates[0].input.smoothingUpdates = 8;
+            candidates[0].input.sourcePosition.x = 1;
+            room.Tick(2, candidates);
+            REQUIRE(room.control.QueryPhysics(room.wall) == Status::Ok);
+            CHECK(room.Read().gain == Catch::Approx(0.6F));
+            SECTION("An expired blocked ramp does not deepen before release") {
+                room.Tick(6);
+                CHECK(room.report.deadlineMisses == 1);
+                CHECK(room.Read().gain == 1);
+            }
+            SECTION("A miss shortens the existing clear ramp") {
+                room.Tick(3, candidates);
+                CHECK(room.Read().remainingUpdates == 7);
+                CHECK(room.Read().gain == Catch::Approx(0.65F));
+                room.Tick(4);
+                CHECK(room.Read().remainingUpdates == 1);
+                CHECK(room.Read().gain == Catch::Approx(0.825F));
+                room.Tick(5);
+                CHECK(room.Read().gain == 1);
+            }
+        }
+
         TEST_CASE("Coincident endpoints, retired sources and replaced listeners cannot leak occlusion across generations",
                   "[audio][acoustic][raycast]") {
             Room room;
@@ -198,6 +227,26 @@ namespace Horo::Audio {
             CHECK(room.report.deadlineMisses == 0);
         }
 
+        TEST_CASE("Occlusion overlay ages a copied segment until neutral recovery", "[audio][acoustic][raycast]") {
+            Room room;
+            std::array candidates{room.Source(1, 3)};
+            room.Tick(1, candidates);
+            REQUIRE(room.control.QueryPhysics(room.wall) == Status::Ok);
+            candidates[0].input.sourcePosition.x = 0;
+            room.Tick(2);
+            const auto value = room.Read();
+            CHECK(value.ray.id == value.hit.query);
+            CHECK(value.ray.input.sourcePosition.x == 3);
+            CHECK(value.ageUpdates == 1);
+            CHECK(value.reason == Status::Ok);
+            room.Tick(4);
+            CHECK(room.Read().ageUpdates == 3);
+            room.Tick(5);
+            CHECK_FALSE(room.Read().ray.id.IsValid());
+            CHECK(room.Read().ageUpdates == 0);
+            CHECK(room.Read().reason == Status::ValueExpired);
+        }
+
         TEST_CASE("Raycast rejections preserve prior evidence and provider replacement invalidates pending queries",
                   "[audio][acoustic][raycast]") {
             Room room;
@@ -214,6 +263,8 @@ namespace Horo::Audio {
             REQUIRE(room.control.ConfigureProvider(room.capabilities) == Status::Ok);
             CHECK(room.control.QueryPhysics(room.wall) == Status::QueryStale);
             CHECK_FALSE(room.Read().hit.material);
+            CHECK_FALSE(room.Read().ray.id.IsValid());
+            CHECK(room.Read().reason == Status::ProviderStale);
             room.Tick(3);
             REQUIRE(room.report.fallbackCount == 1);
             CHECK(room.report.fallbacks[0].reason == Status::ProviderStale);

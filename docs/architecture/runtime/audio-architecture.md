@@ -1700,6 +1700,19 @@ not from untrusted provider output. The ledger is single-control-owner state and
 has no provider function pointer, callback access, Physics dependency, or native
 API types.
 
+For environmental diagnostics, `Current` copies the accepted ray, hit and age
+in control updates. Neutral recovery clears the segment and reports the cause.
+Expired targets cannot deepen an obstruction during skipped ticks. Recovery can
+shorten an existing clear ramp. The optional `AudioZoneReport` publishes layer
+order, ancestor-limited coverage and resolved send and filter targets only on
+successful preparation. Compare targets with the corresponding live automation
+values to inspect smoothing. Keep observations scoped to their scene and graph.
+
+The headless qualification scene uses 25% energy transmission in every band to
+select 0.5 blocked amplitude gain. It exercises missing and late queries, three
+synchronized lanes, stereo continuity before the first delayed reflection,
+callback allocation counters, scene unload and generation reuse.
+
 `PrepareAudioZoneTransition` in HoroAudioCommands consumes up to 64 exact shape
 and subject observations sampled together this update or the previous one.
 Exterior coverage falls linearly and is capped by all ancestors. Layers blend

@@ -46,9 +46,11 @@ namespace Horo::Audio {
         /** @brief Resolve a preset transition through the normal zone and automation validators on control.
          * @param transition Observations and exact frame. The host checks live identities and maps acoustic to spatial slots.
          * @param batch Receives both commands only on success. Use ApplyBatch at the selected boundary.
+         * @param report Optional overlay published with the admitted batch.
          * @return Typed zone admission status.
          */
-        [[nodiscard]] AudioZoneStatus Prepare(const EnvironmentTransition &transition, ScheduledAudioCommandBatch &batch) const noexcept;
+        [[nodiscard]] AudioZoneStatus Prepare(const EnvironmentTransition &transition, ScheduledAudioCommandBatch &batch,
+                                              AudioZoneReport *report = nullptr) const noexcept;
     };
 
     /** @brief Compile one ordinary mixer plan with a dedicated environment path.

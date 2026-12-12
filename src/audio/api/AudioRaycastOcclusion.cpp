@@ -38,8 +38,12 @@ namespace Horo::Audio {
         const auto status = ledger_.ConfigureProvider(capabilities);
         if (status == Ok && provider_ != capabilities) {
             provider_ = capabilities;
-            for (auto &ramp : ramps_)
+            for (auto &ramp : ramps_) {
                 ramp.value.hit = {};
+                ramp.value.ray = {};
+                ramp.value.ageUpdates = 0;
+                ramp.value.reason = ProviderStale;
+            }
             dispatched_ = true;
             count_ = 0;
         }
@@ -102,7 +106,7 @@ namespace Horo::Audio {
     void AudioRaycastOcclusion::Ramp::Set(const AudioAcousticAppliedValue &applied, const AudioRaycastHit &hit) noexcept {
         source = applied.source;
         value.hit = hit;
-        if (target != applied.value) {
+        if (target != applied.value || applied.smoothingUpdates < value.remainingUpdates) {
             target = applied.value;
             value.remainingUpdates = applied.smoothingUpdates;
             if (value.remainingUpdates == 0)
@@ -112,17 +116,28 @@ namespace Horo::Audio {
 
     /** @copydoc AudioRaycastOcclusion::Smooth */
     void AudioRaycastOcclusion::Smooth(const AudioAcousticReport &report, const std::uint64_t elapsed) noexcept {
+        // A missing update may retire a partially applied target. Never catch up toward an expired obstruction.
+        for (const auto &fallback : std::span(report.fallbacks).first(report.fallbackCount)) {
+            auto &ramp = ramps_[fallback.target.source.slot - 1];
+            ramp.Set(fallback.target, {});
+            ramp.value.ray = {};
+            ramp.value.reason = fallback.reason;
+        }
         for (auto &ramp : ramps_)
             ramp.Step(elapsed - 1);
         for (std::size_t i = 0; i < count_; ++i) {
             const auto &outcome = report.results[i];
-            if (outcome.status == AudioAcousticStatus::Ok)
-                ramps_[outcome.applied.source.slot - 1].Set(outcome.applied, hits_[i]);
+            if (outcome.status == AudioAcousticStatus::Ok) {
+                auto &ramp = ramps_[outcome.applied.source.slot - 1];
+                ramp.Set(outcome.applied, hits_[i]);
+                ramp.value.ray = rays_[i];
+                ramp.value.reason = AudioAcousticStatus::Ok;
+            }
         }
-        for (const auto &fallback : std::span(report.fallbacks).first(report.fallbackCount))
-            ramps_[fallback.target.source.slot - 1].Set(fallback.target, {});
         for (auto &ramp : ramps_) {
             ramp.Step(1);
+            const auto &ray = ramp.value.ray;
+            ramp.value.ageUpdates = ray.id.IsValid() ? update_ + elapsed - ray.input.controlUpdate : 0;
             ramp.value.gain = std::lerp(1.0F, blockedGain_, ramp.value.occlusion);
         }
     }

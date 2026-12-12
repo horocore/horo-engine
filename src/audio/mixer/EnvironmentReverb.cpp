@@ -127,7 +127,8 @@ namespace Horo::Audio {
     }
 
     /** @copydoc EnvironmentReverb::Prepare */
-    AudioZoneStatus EnvironmentReverb::Prepare(const EnvironmentTransition &t, ScheduledAudioCommandBatch &batch) const noexcept {
+    AudioZoneStatus EnvironmentReverb::Prepare(const EnvironmentTransition &t, ScheduledAudioCommandBatch &batch,
+                                                 AudioZoneReport *report) const noexcept {
         using enum AudioZoneStatus;
         if (t.regions.size() > MaximumAudioZones)
             return Capacity;
@@ -154,6 +155,6 @@ namespace Horo::Audio {
         }
         return PrepareAudioZoneTransition({t.clock, t.scene, t.source, t.listener, identity.generation, t.controlUpdate,
                                            std::span(samples).first(t.regions.size()), lanes, t.firstRequestId, t.durationFrames, t.curve},
-                                          batch);
+                                          batch, report);
     }
 }  // namespace Horo::Audio

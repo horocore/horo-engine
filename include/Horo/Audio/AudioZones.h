@@ -7,6 +7,7 @@
 #include "Horo/Audio/AudioSpatialModel.h"
 #include "Horo/Audio/ScheduledAudioCommandBatch.h"
 
+#include <array>
 #include <span>
 
 namespace Horo::Audio {
@@ -64,6 +65,24 @@ namespace Horo::Audio {
         AudioAutomationCurve curve{AudioAutomationCurve::Immediate};
     };
 
+    /** @brief Scalar evidence copied in the exact compositing order used by control. */
+    struct AudioZoneLayer final {
+        AudioZoneId zone;
+        AudioZoneShapeHandle shape;
+        AudioZoneSubject subject{};
+        std::size_t depth{};
+        double coverage{};
+    };
+
+    /** @brief Control-only overlay. Prefixes contain effective layers and resolved targets before smoothing. */
+    struct AudioZoneReport final {
+        AudioSceneContextHandle scene;
+        std::uint64_t controlUpdate{}, graphGeneration{};
+        std::array<AudioZoneLayer, MaximumAudioZones> layers{};
+        std::array<AudioZoneTarget, MaximumScheduledAudioCommands> targets{};
+        std::size_t layerCount{}, targetCount{};
+    };
+
     /** @brief Rejections leave caller storage and live automation untouched. */
     enum class AudioZoneStatus : std::uint8_t {
         Ok,
@@ -79,6 +98,7 @@ namespace Horo::Audio {
      * @brief Resolve one complete set of zone samples outside the audio callback.
      * @param transition Borrowed observations, admitted bindings and sample-clock authority.
      * @param batch Owned exact-frame automation commands, assigned only on success.
+     * @param report Optional copied overlay, replaced only on successful preparation.
      * @return Typed preparation status. The host validates live handles and applies the retained batch
      * through AudioParameterAutomation::ApplyBatch at dispatch. Queue and runtime admission remain separate.
      * @details Samples must share the current or immediately preceding update. Coverage falls linearly
@@ -87,5 +107,6 @@ namespace Horo::Audio {
      * Every binding receives one command in canonical address order, restoring the outside mix on exit.
      */
     [[nodiscard]] AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition,
-                                                             ScheduledAudioCommandBatch &batch) noexcept;
+                                                             ScheduledAudioCommandBatch &batch,
+                                                             AudioZoneReport *report = nullptr) noexcept;
 }  // namespace Horo::Audio

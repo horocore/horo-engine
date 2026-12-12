@@ -52,6 +52,9 @@ namespace Horo::Audio {
         float gain{1.0F};
         std::uint32_t remainingUpdates{};
         AudioRaycastHit hit; /**< Latest accepted observation. Cleared immediately when fallback starts. */
+        AudioAcousticQuery ray; /**< Exact accepted segment for overlays. Invalid during neutral recovery. */
+        std::uint64_t ageUpdates{}; /**< Control ticks since sampling. Zero when no segment is retained. */
+        AudioAcousticStatus reason{AudioAcousticStatus::Ok}; /**< Ok for retained evidence, otherwise the neutral recovery cause. */
     };
 
     /** @brief Single control owner. No provider, world or callback borrow is retained across calls. */
