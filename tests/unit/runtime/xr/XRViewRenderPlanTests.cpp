@@ -706,6 +706,24 @@ namespace Horo::XR {
             RequireFailureIdentity(scene.Value().ProjectWorldCanvas(canvas, active), XRErrors::OriginRevisionStale);
         }
 
+        TEST_CASE("Bounded mono canvas plans require a primary view", "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture{1};
+            constexpr XRViewAdmissionPolicy bounded{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            fixture.views[0].role = GENERATE(XRViewRole::Auxiliary, XRViewRole::PrimaryLeft, XRViewRole::FoveatedInsetRight);
+            RequireFailureIdentity(fixture.TryCreate(bounded), XRErrors::OperationIncompatible);
+
+            SECTION("Restoring the primary role admits the same canvas target") {
+                fixture.views[0].role = XRViewRole::Primary;
+                const auto plan = fixture.Create(bounded);
+                CHECK(plan.Targets().front().view == fixture.views[0].id);
+            }
+            SECTION("Other configurations keep runtime-defined roles") {
+                fixture.configuration.type = XRViewConfigurationType::Other;
+                const auto plan = fixture.Create(bounded);
+                CHECK(plan.Views().front().role == fixture.views[0].role);
+            }
+        }
+
         TEST_CASE("Bounded stereo canvas plans require both primary eyes and preserve runtime routing",
                   "[unit][xr][multiview][world-canvas]") {
             PlanFixture fixture;

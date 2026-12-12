@@ -114,7 +114,7 @@ namespace Horo::XR {
         [[nodiscard]] bool RolesMatchAdmission(const XRViewRenderPlanDescriptor &descriptor, const XRViewAdmissionMode mode) noexcept {
             const auto views = descriptor.views;
             using enum XRViewAdmissionMode;
-            if (mode == SimulatorSingleView)
+            if (descriptor.configuration.type == XRViewConfigurationType::PrimaryMono)
                 return views.front().role == XRViewRole::Primary;
             if (mode == PrimaryStereo)
                 return views[0].role == XRViewRole::PrimaryLeft && views[1].role == XRViewRole::PrimaryRight;
