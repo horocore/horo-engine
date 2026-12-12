@@ -19,7 +19,8 @@ add_executable(HoroCookCatalogTests unit/runtime/assets/CookCatalogTests.cpp)
 target_link_libraries(HoroCookCatalogTests PRIVATE HoroEngine::AssetCatalog)
 horo_register_catch_test(HoroCookCatalogTests LABELS "native")
 
-add_executable(HoroAssetChunkPlanTests unit/runtime/assets/AssetChunkPlanTests.cpp)
+add_executable(HoroAssetChunkPlanTests unit/runtime/assets/AssetChunkPlanTests.cpp support/AllocationProbe.cpp)
+target_include_directories(HoroAssetChunkPlanTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(HoroAssetChunkPlanTests PRIVATE HoroEngine::AssetRuntime)
 horo_register_catch_test(HoroAssetChunkPlanTests LABELS "assets;release;headless")
 
