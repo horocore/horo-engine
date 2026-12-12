@@ -2,19 +2,43 @@
 
 /**
  * @file UiAssetDependencyInternal.h
- * @brief Target-private ordered dependency merge support for Runtime UI models.
+ * @brief Target-private dependency merge and localized asset selection for Runtime UI models.
  */
 
 #include "Horo/Runtime/Ui/UiAssetDependency.h"
+#include "Horo/Runtime/Ui/UiErrors.h"
+#include "Horo/Runtime/Ui/UiLocalization.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace Horo::Runtime::Ui::Internal {
+    /** @brief Applies the declared fallback policy to an already validated locale chain and available asset set. */
+    template <typename Available>
+    [[nodiscard]] Result<std::optional<UiLocalizedAssetSelection>> SelectLocalizedAsset(
+        const UiLocalizedAssetReference &reference, const std::span<const UiLocaleTag> chain, Available available) {
+        using Selection = Result<std::optional<UiLocalizedAssetSelection>>;
+        const auto variants = reference.Variants();
+        for (const UiLocaleTag &locale : chain) {
+            const auto found = std::ranges::lower_bound(variants, locale, {}, &UiLocalizedAssetVariant::locale);
+            if (found != variants.end() && found->locale == locale && available(found->asset))
+                return Selection::Success(UiLocalizedAssetSelection{found->asset, found->locale.Value(), false});
+        }
+        using enum UiLocalizedAssetFallbackPolicy;
+        const auto neutral = reference.NeutralAsset();
+        if (reference.FallbackPolicy() == UseNeutral && neutral && available(*neutral))
+            return Selection::Success(UiLocalizedAssetSelection{*neutral, {}, true});
+        if (reference.FallbackPolicy() == Omit)
+            return Selection::Success(std::nullopt);
+        return Selection::Failure(MakeError(UiErrors::LocalizedAssetUnavailable));
+    }
+
     /** @brief Result of merging one validated-or-unvalidated dependency into an ordered manifest. */
     enum class UiAssetDependencyMergeResult : std::uint8_t {
         Inserted,

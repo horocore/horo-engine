@@ -460,19 +460,7 @@ namespace Horo::Runtime::Ui {
                 if (localeChain[previous] == localeChain[index])
                     return Failure<std::optional<UiLocalizedAssetSelection>>(UiErrors::LocaleFallbackChainInvalid);
 
-        for (const UiLocaleTag &locale : localeChain) {
-            const auto found = std::ranges::lower_bound(variants_, locale, {}, &UiLocalizedAssetVariant::locale);
-            if (found != variants_.end() && found->locale == locale)
-                return Result<std::optional<UiLocalizedAssetSelection>>::Success(
-                    UiLocalizedAssetSelection{found->asset, found->locale.Value(), false});
-        }
-
-        using enum UiLocalizedAssetFallbackPolicy;
-        if (fallbackPolicy_ == UseNeutral && neutralAsset_.has_value())
-            return Result<std::optional<UiLocalizedAssetSelection>>::Success(UiLocalizedAssetSelection{neutralAsset_.value(), {}, true});
-        if (fallbackPolicy_ == Omit)
-            return Result<std::optional<UiLocalizedAssetSelection>>::Success(std::nullopt);
-        return Failure<std::optional<UiLocalizedAssetSelection>>(UiErrors::LocalizedAssetUnavailable);
+        return Internal::SelectLocalizedAsset(*this, localeChain, [](Assets::AssetId) { return true; });
     }
 
     /** @copydoc UiLocalizedAssetReference::Resolve */

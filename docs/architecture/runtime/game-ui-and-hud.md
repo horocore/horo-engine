@@ -973,6 +973,13 @@ owns these immutable bindings alongside its asset leases until shutdown.
 Versions 1 through 4 have no binding table. Recook the authored document to
 recover mappings that older writers discarded.
 
+For a prepared or active instance, `ResolveUiLocalizedAssets` checks the
+ordered locale chain against the leases held by that generation. Missing
+optional variants fall through to the next resident match, then to the
+declared neutral or omission policy. The owner supplies one output slot per
+binding. A failure leaves every slot unchanged. Selections must be resolved
+again for a replacement instance before publishing the new presentation.
+
 ## Runtime Text And Font Contract
 
 Runtime text/style documents reference stable `FontFamilyAssetId` or typed semantic

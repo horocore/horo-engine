@@ -1,8 +1,10 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "UiAssetDependencyInternal.h"
 #include "UiAssetLoadingInternals.h"
 
 #include <algorithm>
+#include <array>
 #include <new>
 #include <thread>
 #include <utility>
@@ -17,6 +19,33 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiRuntimeAssetLoadResult::CreateInstance */
     Result<UiRuntimeInstance> UiRuntimeAssetLoadResult::CreateInstance(const RuntimeUiInstanceId instance) && {
         return UiRuntimeInstance::Create(std::move(document), instance, std::move(assets));
+    }
+
+    /** @copydoc ResolveUiLocalizedAssets */
+    Result<void> ResolveUiLocalizedAssets(const UiRuntimeInstance &instance, const UiLocaleFallbackChain &chain,
+                                          const std::span<std::optional<Assets::AssetId>> selections) {
+        if (instance.State() != UiRuntimeInstanceState::Prepared && instance.State() != UiRuntimeInstanceState::Active)
+            return Failure<void>(UiErrors::InstanceStateInvalid);
+        if (chain.Locales().empty())
+            return Failure<void>(UiErrors::LocaleFallbackChainInvalid);
+        const auto bindings = instance.LocalizedAssets();
+        if (selections.size() != bindings.size())
+            return Failure<void>(UiErrors::CapacityExceeded);
+
+        // Only stage pointers during this owner-thread call. No lease escapes and no output changes on failure.
+        std::array<const UiRuntimeAsset *, MaximumUiDocumentLocalizedAssets> staged{};
+        for (std::size_t index = 0; index < bindings.size(); ++index) {
+            auto &asset = staged[index];
+            const auto selected = Internal::SelectLocalizedAsset(bindings[index], chain.Locales(), [&](const Assets::AssetId id) {
+                asset = instance.FindAsset(id);
+                return asset != nullptr;
+            });
+            if (selected.HasError())
+                return Result<void>::Failure(selected.ErrorValue());
+        }
+        for (std::size_t index = 0; index < bindings.size(); ++index)
+            selections[index] = staged[index] ? std::optional{staged[index]->dependency.asset} : std::nullopt;
+        return Result<void>::Success();
     }
 
     /** @copydoc UiRuntimeAssetLoadHandle::State */

@@ -8,6 +8,8 @@
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -178,6 +180,49 @@ namespace Horo::Runtime::Ui {
             const auto rejected = CookedUiDocument::Decode(changed);
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == UiErrors::CookedPayloadMalformed.code.Value());
+        }
+
+        TEST_CASE("Locale switches publish only complete sets of resident assets", "[runtime_ui][asset_loading][localization]") {
+            UiDocumentBuilder builder{UiId<UiDocumentId>(1), Revision(3)};
+            REQUIRE(builder.AddCanvas({UiId<UiCanvasId>(2), UiId<UiElementId>(3)}).HasValue());
+            const auto type = Type("core.texture");
+            const auto fr = UiLocaleTag::Parse("fr").Value();
+            const auto ca = UiLocaleTag::Parse("fr-CA").Value();
+            const auto de = UiLocaleTag::Parse("de").Value();
+            using enum UiLocalizedAssetFallbackPolicy;
+            REQUIRE(builder.AddLocalizedAsset(UiLocalizedAssetReference::Create(type, UseNeutral, {{ca, Asset(6)}, {fr, Asset(7)}},
+                                                                                 Asset(8)).Value()).HasValue());
+            REQUIRE(builder.AddLocalizedAsset(UiLocalizedAssetReference::Create(type, Omit, {{ca, Asset(6)}}).Value()).HasValue());
+            REQUIRE(builder.AddLocalizedAsset(UiLocalizedAssetReference::Create(type, Required, {{fr, Asset(9)}}).Value()).HasValue());
+
+            auto cooked = CookedUiDocument::Cook(std::move(builder).Build().Value()).Value();
+            std::vector<UiRuntimeAsset> assets;
+            for (const auto &dependency : cooked.Dependencies())
+                if (dependency.asset != Asset(6))
+                    assets.push_back({dependency, std::make_shared<const std::vector<std::uint8_t>>(1, 42)});
+            auto created = UiRuntimeInstance::Create(std::move(cooked), {UiOwnershipGeneration::Create(1).Value(), 1, 1}, std::move(assets));
+            REQUIRE(created.HasValue());
+            auto instance = std::move(created).Value();
+            std::array<std::optional<Assets::AssetId>, 3> slots{Asset(1), Asset(2), Asset(3)};
+            const auto first = UiLocaleFallbackChain::Create({ca, fr}).Value();
+            REQUIRE(ResolveUiLocalizedAssets(instance, first, slots).HasValue());
+            CHECK(slots[0] == Asset(7));
+            CHECK_FALSE(slots[1].has_value());
+            CHECK(slots[2] == Asset(9));
+            REQUIRE(instance.Activate().HasValue());
+            const auto saved = slots;
+            const auto second = UiLocaleFallbackChain::Create({de}).Value();
+            const auto failed = ResolveUiLocalizedAssets(instance, second, slots);
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == UiErrors::LocalizedAssetUnavailable.code.Value());
+            CHECK(slots == saved);
+            CHECK(ResolveUiLocalizedAssets(instance, second, std::span{slots}.first(2)).HasError());
+            CHECK(slots == saved);
+            REQUIRE(instance.BeginRetirement().HasValue());
+            CHECK(ResolveUiLocalizedAssets(instance, first, slots).HasError());
+            instance.Shutdown();
+            CHECK(ResolveUiLocalizedAssets(instance, first, slots).HasError());
+            CHECK(slots == saved);
         }
 
         TEST_CASE("Runtime UI cooking is deterministic and decodes immutable runtime data", "[runtime_ui][cook]") {

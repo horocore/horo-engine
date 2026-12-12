@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Horo::Assets {
@@ -60,6 +61,17 @@ namespace Horo::Runtime::Ui {
          */
         [[nodiscard]] Result<UiRuntimeInstance> CreateInstance(RuntimeUiInstanceId instance) &&;
     };
+
+    /**
+     * @brief Resolves a complete locale switch against the instance's resident asset leases without I/O.
+     * @param instance Prepared or active generation owned by the caller throughout selection.
+     * @param chain Ordered locale evidence for the candidate switch.
+     * @param selections Exactly one slot per authored binding. Omitted assets receive an empty slot.
+     * @return Success after replacing all slots, or a typed error leaving every previous selection intact.
+     * @pre Call on the instance owner thread. Recompute the selections when replacing the generation.
+     */
+    [[nodiscard]] Result<void> ResolveUiLocalizedAssets(const UiRuntimeInstance &instance, const UiLocaleFallbackChain &chain,
+                                                        std::span<std::optional<Assets::AssetId>> selections);
 
     /** @brief Observable lifecycle state of one Runtime UI asset preparation. */
     enum class UiRuntimeAssetLoadState : std::uint8_t {
