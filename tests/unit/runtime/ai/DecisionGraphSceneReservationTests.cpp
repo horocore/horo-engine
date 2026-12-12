@@ -859,11 +859,12 @@ namespace Horo::AI {
             enum class BudgetScenario {
                 Full,
                 Rotate,
+                Interrupted,
                 ExpireWhileWaiting,
                 MixedCosts
             };
-            const auto budgetScenario =
-                GENERATE(BudgetScenario::Full, BudgetScenario::Rotate, BudgetScenario::ExpireWhileWaiting, BudgetScenario::MixedCosts);
+            const auto budgetScenario = GENERATE(BudgetScenario::Full, BudgetScenario::Rotate, BudgetScenario::Interrupted,
+                                                 BudgetScenario::ExpireWhileWaiting, BudgetScenario::MixedCosts);
             const PerceptionSenseTestSupport::InputFixture native;
             const auto listener = native.binding.listenerType;
             const auto otherListener = MakeIdentity<PerceptionListenerTypeId>(41);
@@ -975,6 +976,32 @@ namespace Horo::AI {
                 REQUIRE(scheduler->CommitAtIntentDispatch(tick).HasValue());
                 return decision.Value().evaluated;
             };
+            if (budgetScenario == BudgetScenario::Interrupted) {
+                const auto step = Duration::FromNanoseconds(sensing.execution->memory.fixedStep.count());
+                primary.onEvaluate = [&] {
+                    const auto previous = spatial.Current();
+                    const auto inputs = previous->Inputs();
+                    REQUIRE(spatial.Publish(view, previous->Revision() + 1, inputs.listeners, inputs.sources, inputs.filtering).HasValue());
+                };
+                for (int attempt = 0; attempt < 2; ++attempt)
+                    TestSupport::ExpectError(runtime.PollPerceptionAtSensePoll(view, spatial, 1, step), AIErrors::PerceptionSpatialStale);
+                CHECK(primary.evaluations == 1);
+                primary.onEvaluate = {};
+                // The failed tick spent the first agent's primary turn. Service its peer, then its secondary listener.
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 2, step).HasValue());
+                const auto peer = runtime.ReadPerceptionAtSafePoint(view, *view.Find(Runtime::SceneObjectId{2}));
+                REQUIRE(peer.HasValue());
+                REQUIRE(peer.Value().count == 1);
+                CHECK(peer.Value().entries[0].key.listener == listener);
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 3, step).HasValue());
+                const auto recovered = runtime.ReadPerceptionAtSafePoint(view, *view.Find(Runtime::SceneObjectId{1}));
+                REQUIRE(recovered.HasValue());
+                REQUIRE(recovered.Value().count == 1);
+                CHECK(recovered.Value().entries[0].key.listener == otherListener);
+                CHECK(primary.evaluations == 2);
+                CHECK(secondary.evaluations == 1);
+                return;
+            }
             if (budgetScenario == BudgetScenario::ExpireWhileWaiting) {
                 CHECK(evaluate(1) == 2);
                 CHECK(evaluate(2) == 1);

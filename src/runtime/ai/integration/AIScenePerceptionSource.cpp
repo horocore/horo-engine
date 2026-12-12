@@ -128,14 +128,16 @@ namespace Horo::AI {
             bool spent = false;
             for (std::size_t visited = 0; visited < count; ++visited) {
                 const auto before = global.Remaining();
-                if (auto result = visit(index); result.HasError())
-                    return result;
+                auto result = visit(index);
+                // A provider can invalidate the spatial publication after spending its turn.
                 if (++index == count)
                     index = 0;
                 if (rotating && !spent && global.Remaining() < before) {
                     cursor = index;
                     spent = true;
                 }
+                if (result.HasError())
+                    return result;
             }
             return Result<void>::Success();
         }
@@ -181,10 +183,11 @@ namespace Horo::AI {
                     firstFault = std::move(fault);
                 return Result<void>::Success();
             };
-            if (auto result = PollBudgetOrder(sensing.senses.size(), sensing.nextSense, rotating, global, poll); result.HasError())
-                return result;
+            auto result = PollBudgetOrder(sensing.senses.size(), sensing.nextSense, rotating, global, poll);
             if (firstDeferred)
                 sensing.nextSense = *firstDeferred;
+            if (result.HasError())
+                return result;
             if (!hasActiveListener)
                 sensing.suspension = firstFault ? std::move(*firstFault) : MakeError(AIErrors::RuntimeUnavailable);
             auto advanced = sensing.memory.AdvanceTo(tick);
