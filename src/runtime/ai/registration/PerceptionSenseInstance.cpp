@@ -180,6 +180,8 @@ namespace Horo::AI {
         lastSpatialRevision_ = input.spatialRevision;
         AiWorkBudget local{contract.workUnits};
         PerceptionSenseResult result;
+        // Only the first sample may legally name candidate zero. An unwritten prefix must not imply a sighting.
+        result.samples.front().candidate = PerceptionSenseResult::MaximumCandidates;
         auto captured = input;
         captured.cancellation = binding_.cancellation;
         auto evaluated = RunProvider(captured, std::span{result.samples}.first(contract.maximumCandidates), local);

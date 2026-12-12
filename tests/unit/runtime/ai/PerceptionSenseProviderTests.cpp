@@ -16,6 +16,7 @@ namespace Horo::AI {
             None,
             Throw,
             Typed,
+            Unwritten,
             Duplicate,
             OutOfRange,
             OutOfOrder,
@@ -55,6 +56,8 @@ namespace Horo::AI {
                     throw std::runtime_error("custom sense failed");
                 if (owner_.fault == Fault::Typed)
                     return Result<std::size_t>::Failure(MakeError(AIErrors::PerceptionCapabilityUnavailable));
+                if (owner_.fault == Fault::Unwritten)
+                    return Result<std::size_t>::Success(1);
                 for (std::size_t index = 0; index < input.candidates.size(); ++index) {
                     if (!budget.Consume())
                         return Result<std::size_t>::Failure(MakeError(AIErrors::SchedulerBudgetExhausted));
@@ -298,7 +301,8 @@ namespace Horo::AI {
 
         TEST_CASE("Custom perception isolates malformed output exceptions and overrun from another instance",
                   "[unit][ai][sense-provider]") {
-            for (const auto fault : {Fault::Throw, Fault::Typed, Fault::Duplicate, Fault::OutOfRange, Fault::OutOfOrder, Fault::Overrun}) {
+            for (const auto fault :
+                 {Fault::Throw, Fault::Typed, Fault::Unwritten, Fault::Duplicate, Fault::OutOfRange, Fault::OutOfOrder, Fault::Overrun}) {
                 Fixture fixture;
                 auto generation = fixture.Generation();
                 auto instance = fixture.Instance(generation);
