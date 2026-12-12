@@ -252,6 +252,7 @@ namespace Horo::Editor {
             Ui::SliderIntControl(scaleLabel, "##preview_user_scale", &state.userScalePercent, UiCanvasPreviewState::MinimumScalePercent,
                                  UiCanvasPreviewState::MaximumScalePercent, Ui::SliderValueFormat::Percent, context.theme.fonts, 5);
             changed |= previousScale != state.userScalePercent;
+            changed |= Ui::CheckboxControl(label("workspace.ui_canvas.preview.high_contrast"), &state.highContrast, context.theme.fonts);
             changed |= Ui::CheckboxControl(label("workspace.ui_canvas.preview.rotate"), &state.rotated, context.theme.fonts);
             auto tools = std::array{label("workspace.ui_canvas.preview.select"), label("workspace.ui_canvas.preview.move"),
                                     label("workspace.ui_canvas.preview.resize"), label("workspace.ui_canvas.preview.anchors")};

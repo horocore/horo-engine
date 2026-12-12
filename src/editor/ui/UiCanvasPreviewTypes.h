@@ -7,6 +7,7 @@
 #include "Horo/Runtime/Ui/UiCanvasSpace.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
 #include "Horo/Runtime/Ui/UiLocalization.h"
+#include "Horo/Runtime/Ui/UiPaintSnapshot.h"
 #include "Horo/Runtime/Ui/UiPresentationProfiles.h"
 
 #include <array>
@@ -52,6 +53,7 @@ namespace Horo::Editor {
 
         /** @brief Optional immutable simulation supplied by the session, independent of the editor display language. */
         std::shared_ptr<const Runtime::Ui::UiLocaleFallbackChain> assetLocales;
+        bool highContrast{}; /**< Requests the shared accessibility style layer for this virtual viewport. */
 
         /** @brief Resolves the virtual input devices independently of the physical editor host.
          * @return Explicit capability set (including None), or the selected preview preset.
@@ -73,11 +75,18 @@ namespace Horo::Editor {
         [[nodiscard]] bool operator==(const UiCanvasPreviewState &) const noexcept = default;
     };
 
+    /** @brief Projected surface properties before compositing, copied on preview refresh. */
+    struct UiCanvasPreviewSurface final {
+        Runtime::Ui::UiLinearColor fill;
+        float opacity{};
+    };
+
     /** @brief Evaluated geometry and measurement for one stable authored element. */
     struct UiCanvasPreviewBox final {
         Runtime::Ui::UiElementId element;
         Runtime::Ui::UiLogicalRect bounds;
         Runtime::Ui::UiLayoutMeasurement measurement;
+        std::optional<UiCanvasPreviewSurface> surface;
     };
 
     struct UiCanvasSpatialPreview;

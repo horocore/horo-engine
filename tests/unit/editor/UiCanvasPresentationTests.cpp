@@ -496,3 +496,28 @@ TEST_CASE("Keyboard preview scaling publishes a workspace update without changin
     io.AddKeyEvent(ImGuiKey_RightArrow, false);
     CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
 }
+
+TEST_CASE("High contrast toggles the virtual canvas without altering the input preset", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    source.preview.state.device = UiCanvasPreviewDevice::Tablet;
+    UiCanvasDocumentView view{harness.context};
+    for (int frame = 0; frame < 3; ++frame)
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    auto *window = ImGui::FindWindowByName("UiCanvasDocumentHost");
+    REQUIRE(window);
+    const auto owner = window->GetID(static_cast<int>(source.identity.instance.Value()));
+    const auto &label = harness.localization.Get("editor", "workspace.ui_canvas.preview.high_contrast");
+    for (const bool contrast : {true, false}) {
+        ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, owner));
+        const auto action = DrawCanvas(view, source);
+        REQUIRE(action.kind == UiCanvasActionKind::UpdatePreview);
+        REQUIRE(action.preview);
+        auto expected = source.preview.state;
+        expected.highContrast = contrast;
+        CHECK(*action.preview == expected);
+        source.preview.state = *action.preview;
+        CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    }
+}

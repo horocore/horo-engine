@@ -22,6 +22,16 @@ namespace Horo::Editor {
             return UiCanvasInspectorPanel::kTextScope.Text(context.localization, key).c_str();
         }
 
+        /** @brief Read the selected theme projection without retaining a registry or converting to display space. */
+        void DrawPreviewSurface(const EditorGuiContext &context, const UiCanvasPreviewSurface &surface) {
+            std::array<char, 64> text{};
+            const auto &fill = surface.fill;
+            std::snprintf(text.data(), text.size(), "%.3f  %.3f  %.3f  %.3f  /  %.3f", fill.red, fill.green, fill.blue, fill.alpha,
+                          surface.opacity);
+            Ui::FieldLabel(Label(context, "preview_surface"), context.theme.fonts);
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, text.data(), Theme::Muted(), context.theme.fonts);
+        }
+
         /** @brief Show a logical extent from the last accepted layout evaluation. */
         void DrawEvaluatedExtent(const EditorGuiContext &context, const char *key, const UiLogicalExtent extent) {
             std::array<char, 64> text{};
@@ -511,6 +521,8 @@ namespace Horo::Editor {
         if (const auto &layout = source.preview.selectedLayout; layout && layout->element == current.element) {
             DrawEvaluatedExtent(context, "layout_measured_dip", layout->measurement.desired);
             DrawEvaluatedExtent(context, "layout_content_dip", layout->bounds.extent);
+            if (layout->surface)
+                DrawPreviewSurface(context, *layout->surface);
             const auto neighbor = DrawFocusOrder(context, source, !dirty_ && output.kind == UiCanvasActionKind::None);
             if (neighbor.IsValid()) {
                 output.kind = UiCanvasActionKind::Select;

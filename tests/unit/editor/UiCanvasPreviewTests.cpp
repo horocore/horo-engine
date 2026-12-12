@@ -631,3 +631,41 @@ TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", 
         CHECK(preview.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
     }
 }
+
+TEST_CASE("Canvas high contrast composes with authored availability without changing the document", "[ui_canvas][preview][styles]") {
+    UiElementPresentation presentation;
+    presentation.state.enabled = false;
+    presentation.state.visible = GENERATE(true, false);
+    const auto source = Document(false, &presentation);
+    const auto before = SerializeUiDocument(source).Value();
+    UiStyleAssetDocument style{UiStyleContentRevision::Create(1).Value(), {.id = Id<RuntimeStyleAssetId>(8)}, {}, {}};
+    const auto fill = CoreUiStylePropertyId(UiCoreStyleProperty::Fill);
+    const auto width = CoreUiStylePropertyId(UiCoreStyleProperty::Width);
+    style.style.assignments = {{fill, UiStyleValueSource::Literal(UiStyleColor{0.25F, 0, 0, 1}), false},
+                               {width, UiStyleValueSource::Literal(UiStyleDimension{42 * 64}), false}};
+    style.style.states.push_back({UiVisualState::HighContrast | UiVisualState::Disabled,
+                                  {},
+                                  UiStateLayer::Availability,
+                                  {{fill, UiStyleValueSource::Literal(UiStyleColor{1, 1, 1, 1}), false},
+                                   {width, UiStyleValueSource::Literal(UiStyleDimension{72 * 64}), false}}});
+    auto resources = Resources(style);
+    UiCanvasPreviewState state;
+    for (const bool contrast : {false, true, false}) {
+        state.highContrast = contrast;
+        const auto result = BuildUiCanvasPreview(source, state, Instance(), &resources);
+        REQUIRE(result.HasValue());
+        const auto &panel = result.Value().boxes.back();
+        REQUIRE(panel.surface);
+        const UiLinearColor expected = contrast ? UiLinearColor{1, 1, 1, 1} : UiLinearColor{0.25F, 0, 0, 1};
+        CHECK(panel.surface->fill == expected);
+        CHECK(panel.surface->opacity == (presentation.state.visible ? 1.0F : 0.0F));
+        CHECK(panel.bounds.extent.width == (contrast ? 72 : 42) * 64);
+    }
+    state.highContrast = true;
+    resources.theme = Id<RuntimeStyleAssetId>(9);
+    CHECK(BuildUiCanvasPreview(source, state, Instance(), &resources).HasError());
+    const auto unstyled = BuildUiCanvasPreview(source, state, Instance());
+    REQUIRE(unstyled.HasValue());
+    CHECK_FALSE(unstyled.Value().boxes.back().surface);
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
