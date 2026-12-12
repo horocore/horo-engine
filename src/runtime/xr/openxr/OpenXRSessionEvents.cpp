@@ -263,13 +263,14 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRSessionEvents::ProcessEvent */
     Result<void> OpenXRSessionEvents::ProcessEvent(const XrEventDataBuffer &buffer, const XrSession_T *session,
                                                    NativeSessionEventObservation &observation) {
+        // A successful poll must replace the input buffer with an event. Missing evidence can hide a focus or loss transition.
+        if (buffer.type == XR_TYPE_EVENT_DATA_BUFFER || buffer.type == XR_TYPE_UNKNOWN || buffer.type == XR_STRUCTURE_TYPE_MAX_ENUM)
+            return RecordLoss(NativeSessionEventLoss::EventHistory);
         if (buffer.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             XrEventDataSessionStateChanged state;
             std::memcpy(&state, &buffer, sizeof(state));
-            const bool admitted = sessions_->Snapshot().admitsActions;
             if (auto changed = StateChanged(state, session); changed.HasError())
                 return Result<void>::Failure(changed.ErrorValue());
-            observation.actionsInterrupted |= admitted && !sessions_->Snapshot().admitsActions;
             observation.exitRequested |= state.session == session && state.state == XR_SESSION_STATE_EXITING;
         } else if (buffer.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             return RecordLoss(NativeSessionEventLoss::Instance);
@@ -328,6 +329,7 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(current.ErrorValue());
         NativeSessionEventObservation observation;
         for (std::uint32_t index = 0; index < MaximumEventsPerPoll; ++index) {
+            const bool admitted = sessions_->Snapshot().admitsActions;
             const auto received = ReadEvent(current.Value(), observation);
             if (received.HasError())
                 return Outcome::Failure(received.ErrorValue());
@@ -341,6 +343,8 @@ namespace Horo::XR::OpenXRInternal {
                 if (auto progressed = Progress(wantsPlay); progressed.HasError())
                     return Outcome::Failure(progressed.ErrorValue());
             }
+            // Loss can be reported by an event or by a native progress call in the same iteration.
+            observation.actionsInterrupted |= admitted && !sessions_->Snapshot().admitsActions;
             observation.loss = loss_;
             if (!received.Value() || loss_ != NativeSessionEventLoss::None || observation.exitRequested)
                 return Outcome::Success(observation);

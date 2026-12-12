@@ -260,6 +260,50 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(quiet.Value().actionsInterrupted);
         }
 
+        TEST_CASE("OpenXR terminal event loss interrupts focused input exactly once", "[xr][native][events]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+
+            auto reason = NativeSessionEventLoss::EventHistory;
+            bool wantsPlay = true;
+            SECTION("a successful poll leaves the event buffer untouched") {
+                f.script.emptySuccess = true;
+            }
+            SECTION("the runtime loses event history") {
+                f.script.loseEvents = true;
+            }
+            SECTION("the instance is lost") {
+                f.script.loseInstance = true;
+                reason = NativeSessionEventLoss::Instance;
+            }
+            SECTION("the native exit request reports pending session loss") {
+                f.script.exitResult = XR_SESSION_LOSS_PENDING;
+                reason = NativeSessionEventLoss::Session;
+                wantsPlay = false;
+            }
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            const auto lost = f.events.Poll(wantsPlay);
+            REQUIRE(lost.HasValue());
+            CHECK(lost.Value().loss == reason);
+            CHECK(lost.Value().actionsInterrupted);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            CHECK(f.events.Running());
+            CHECK(f.script.ends == 0);
+            const auto polls = f.script.polls;
+            const auto retained = f.events.Poll(true);
+            REQUIRE(retained.HasValue());
+            CHECK(retained.Value().loss == reason);
+            CHECK_FALSE(retained.Value().actionsInterrupted);
+            CHECK(f.script.polls == polls);
+            REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+        }
+
         TEST_CASE("OpenXR native end waits for the canonical frame obligation and rejects reentry", "[xr][native][events]") {
             EventFixture f;
             f.script.Push(XR_SESSION_STATE_READY);
