@@ -295,6 +295,54 @@ namespace Horo::Runtime::Ui {
         REQUIRE(replay.Reset(1).HasError());
     }
 
+    TEST_CASE("An early caption drain preserves the next session's localized cues until activation", "[runtime_ui][captions]") {
+        constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+        CaptionTimeline timeline;
+        REQUIRE(timeline.Reset(last - 1).HasValue());
+        auto previous = Queue(last - 1);
+        auto cue = Cue(1, 0);
+        cue.id.session = previous->Session();
+        REQUIRE(previous->TryEnqueue(cue) == CaptionAdmission::Accepted);
+        REQUIRE(timeline.Drain(*previous) == 0);
+        timeline.BeginFrame(1);
+
+        auto next = Queue(timeline.NextSessionId());
+        const std::weak_ptr catalog{next->Catalog()};
+        cue.id = {next->Session(), 2};
+        cue.startTick = last - 1;
+        cue.durationTicks = 1;
+        REQUIRE(next->TryEnqueue(cue) == CaptionAdmission::Accepted);
+        SECTION("the prior session is still active") {}
+        SECTION("backward time cancelled the prior session") {
+            timeline.BeginFrame(0);
+        }
+        SECTION("the prior session was explicitly cancelled") {
+            REQUIRE(timeline.Reset(0).HasValue());
+        }
+        const auto count = timeline.Cues().size();
+        REQUIRE(timeline.Drain(*next) == 0);
+        CHECK(timeline.Cues().size() == count);
+        CHECK(timeline.NextSessionId() == last);
+
+        REQUIRE(timeline.Reset(last).HasValue());
+        CHECK(timeline.NextSessionId() == 0);
+        auto stale = cue;
+        stale.id.session = previous->Session();
+        REQUIRE(previous->TryEnqueue(stale) == CaptionAdmission::Accepted);
+        REQUIRE(timeline.Drain(*previous) == 0);
+        CHECK_FALSE(previous->TryDequeue(stale));
+        timeline.BeginFrame(last - 1);
+        REQUIRE(timeline.Drain(*next) == 0);
+        next.reset();
+        REQUIRE(timeline.Cues().size() == 1);
+        CHECK(timeline.Cues().front().cue.id == cue.id);
+        CHECK(timeline.Cues().front().catalog == catalog.lock());
+        timeline.BeginFrame(last);
+        CHECK(timeline.Cues().empty());
+        CHECK(catalog.expired());
+        CHECK(timeline.Reset(1).HasError());
+    }
+
     TEST_CASE("Caption SPSC transport preserves complete payloads across callback and UI threads", "[runtime_ui][captions][threading]") {
         auto queue = Queue();
         constexpr std::uint64_t total = 10000;

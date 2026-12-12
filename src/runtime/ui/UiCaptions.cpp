@@ -289,6 +289,8 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc CaptionTimeline::Drain */
     std::size_t CaptionTimeline::Drain(CaptionCueQueue &queue) noexcept {
+        if (queue.Session() > lastSession_)
+            return 0;
         std::size_t dropped = 0;
         CaptionCue cue;
         for (std::size_t i = 0; i < MaximumCaptionCues && queue.TryDequeue(cue); ++i) {
