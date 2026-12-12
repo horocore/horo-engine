@@ -31,10 +31,14 @@ namespace Horo::Runtime::Ui::AnimationInternal {
         Result<void> ValidateAnimation(const UiAnimationDefinition &animation, const UiElementTree &tree,
                                        const RuntimeStyleRegistry &registry, const UiAnimationLimits &limits) {
             if (!animation.id.IsValid() || animation.schemaVersion != 1 || animation.tracks.empty() ||
-                animation.tracks.size() > limits.propertiesPerTimeline || animation.markers.size() > limits.markersPerTimeline ||
-                animation.motionIntent > UiAnimationMotionIntent::Decorative ||
-                (animation.motionIntent == UiAnimationMotionIntent::Decorative && !animation.markers.empty()))
+                animation.tracks.size() > limits.propertiesPerTimeline || animation.markers.size() > limits.markersPerTimeline)
                 return Result<void>::Failure(MakeError(UiErrors::AnimationPolicyInvalid));
+            if (animation.motionIntent > UiAnimationMotionIntent::Decorative)
+                return Result<void>::Failure(
+                    MakeError(UiErrors::AnimationPolicyInvalid, "Unknown motion intent. Choose Essential or Decorative."));
+            if (animation.motionIntent == UiAnimationMotionIntent::Decorative && !animation.markers.empty())
+                return Result<void>::Failure(
+                    MakeError(UiErrors::AnimationPolicyInvalid, "Use Essential motion for semantic markers or remove the markers."));
             if (const auto time = ValidatePlaybackPolicy(animation.time); time.HasError())
                 return time;
             for (std::size_t index = 0; index < animation.tracks.size(); ++index) {

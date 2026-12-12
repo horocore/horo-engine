@@ -1,5 +1,8 @@
 #include "UiAnimationOwnerIntegrationFixture.h"
 
+#include <string>
+#include <string_view>
+
 namespace {
     using namespace Horo;
     using namespace Horo::Runtime;
@@ -164,6 +167,57 @@ TEST_CASE("Rejected and cancelled real animation reloads preserve the existing f
     fixture.clock.Advance(Duration::FromMilliseconds(100));
     REQUIRE(fixture.host->RunFrame().HasValue());
     CHECK(Frame(participant).Timelines().front().playback.outcome == UiAnimationOutcome::Completed);
+}
+
+TEST_CASE("Invalid motion intent on reload preserves the pending accessibility update and the running animation",
+          "[runtime_ui][animation][integration][reload][accessibility][rollback]") {
+    auto allocator = UiElementSlotAllocator::Create(ReloadTests::Owner()).Value();
+    HostFixture fixture{{.allocator = &allocator, .decorativeMotion = true, .contrastVariants = true}};
+    auto &participant = *fixture.participant;
+    const auto timeline = participant.Start(Stable<UiAnimationId>(1));
+    REQUIRE(timeline.HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto retained = Frame(participant);
+    REQUIRE(retained.Timelines().size() == 1);
+    REQUIRE(participant.SetVisualAccessibility({1, true, true}).HasValue());
+
+    auto replacement = Generation(allocator, 100);
+    auto resources = Resources(replacement.Canvases().front());
+    auto &motion = resources.definition.animations.front();
+    std::string_view diagnostic;
+    SECTION("unknown intent") {
+        motion.motionIntent = static_cast<UiAnimationMotionIntent>(255);
+        diagnostic = "motion intent";
+    }
+    SECTION("semantic marker would be skipped by reduced motion") {
+        motion.motionIntent = UiAnimationMotionIntent::Decorative;
+        motion.markers.push_back({Stable<UiAnimationMarkerId>(1), 0});
+        diagnostic = "semantic markers";
+    }
+    const auto rejected = participant.Reload(std::move(replacement), allocator, std::move(resources.registry), std::move(resources.styles),
+                                              std::move(resources.definition),
+                                              {UiAnimationReloadPolicy::Restart, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands});
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == UiErrors::AnimationPolicyInvalid.code.Value());
+    INFO(rejected.ErrorValue().message);
+    CHECK(rejected.ErrorValue().message.find(diagnostic) != std::string::npos);
+    CHECK(Frame(participant).Clocks().updateSequence == retained.Clocks().updateSequence);
+
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto current = Frame(participant);
+    REQUIRE(current.Timelines().size() == 1);
+    CHECK(current.Timelines().front().timeline == timeline.Value());
+    const auto &playback = current.Timelines().front().playback;
+    CHECK(playback.newTerminalOutcome);
+    CHECK(playback.outcome == UiAnimationOutcome::Completed);
+    CHECK(playback.elapsed == retained.Timelines().front().playback.elapsed);
+    CHECK(current.Markers().empty());
+    const auto style = current.Styles().Get(current.Controls().front().source.element);
+    REQUIRE(style.HasValue());
+    CHECK(style.Value().state.Contains(UiVisualStateMask{UiVisualState::HighContrast}));
+    CheckGeometry(current, 50);
+    CHECK(retained.Timelines().front().playback.outcome == UiAnimationOutcome::None);
+    CheckGeometry(retained, 200);
 }
 
 TEST_CASE("Explicit real reload restart closes the old instance once and starts a fresh cursor",
