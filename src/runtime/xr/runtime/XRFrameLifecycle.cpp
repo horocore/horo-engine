@@ -21,6 +21,10 @@ namespace Horo::XR {
             return XRFrameStatus::StaleSession;
         if (capabilities.Revision() != session.capabilityRevision)
             return XRFrameStatus::StalePlan;
+        // A delayed configuration can carry the current capability revision even after its slot was replaced.
+        if (configuration.session == configuration_.session && configuration.slot.index == configuration_.slot.index &&
+            configuration.slot.generation < configuration_.slot.generation)
+            return XRFrameStatus::StalePlan;
         const auto plan = sessions_->AcceptedPlan();
         if (limits.maximumViews > capabilities.Limits().maximumViews || (plan && limits.maximumViews > plan->Limits().maximumViews) ||
             limits.maximumImages > XRFrameHardLimits::MaximumImages || limits.maximumLayers > XRFrameHardLimits::MaximumLayers)

@@ -479,6 +479,42 @@ namespace Horo::XR {
             CHECK(frames.End(frame, 0) == XRFrameStatus::Ok);
         }
 
+        TEST_CASE("XR delayed view configuration cannot roll back a live frame binding", "[unit][xr][frame]") {
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(sessions, capabilities);
+            XRFrameLifecycle frames{sessions};
+            const auto retired = Configuration(session);
+            const auto current = Configuration(session, 2);
+            REQUIRE(frames.BindConfiguration(retired, capabilities, StereoLimits) == XRFrameStatus::Ok);
+            const auto prior = Wait(frames, session, false);
+            REQUIRE(frames.Begin(prior) == XRFrameStatus::Ok);
+            REQUIRE(frames.End(prior, 0) == XRFrameStatus::Ok);
+            REQUIRE(frames.BindConfiguration(current, capabilities, StereoLimits) == XRFrameStatus::Ok);
+
+            CHECK(frames.BindConfiguration(retired, capabilities, {}) == XRFrameStatus::StalePlan);
+            const auto frame = Wait(frames, session, true, 20'000);
+            CHECK(frame.configuration == current);
+            CHECK(frame.sequence > prior.sequence);
+            CHECK(frames.Begin(prior) == XRFrameStatus::StalePlan);
+            REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
+            REQUIRE(frames.LocateViews(frame, 2) == XRFrameStatus::Ok);
+            REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
+            REQUIRE(frames.End(frame, 0) == XRFrameStatus::Ok);
+
+            SECTION("an independent configuration slot starts its own generation sequence") {
+                auto independent = retired;
+                ++independent.slot.index;
+                CHECK(frames.BindConfiguration(independent, capabilities, StereoLimits) == XRFrameStatus::Ok);
+            }
+            SECTION("a replacement session may reuse the old slot number") {
+                const auto next = Activate(sessions, capabilities);
+                REQUIRE(next != session);
+                CHECK(frames.BindConfiguration(Configuration(next), capabilities, StereoLimits) == XRFrameStatus::Ok);
+            }
+        }
+
         TEST_CASE("XR frame contract completes a bounded predicted rendering transaction", "[unit][xr][frame]") {
             NoopResources resources;
             XRSessionLifecycle sessions{resources};
