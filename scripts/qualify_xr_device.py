@@ -188,7 +188,7 @@ def is_token(value: object) -> bool:
 
 def is_desktop_target_label(value: object) -> bool:
     """Match the native desktop probe's bounds on the exact UTF-8 target label bytes."""
-    if not isinstance(value, str) or not value or value.startswith("-"):
+    if not isinstance(value, str) or not value.strip() or value.startswith("-"):
         return False
     try:
         encoded = value.encode("utf-8")

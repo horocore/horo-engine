@@ -542,6 +542,7 @@ def test_desktop_preflight_cli_preserves_exact_native_target_labels(tmp_path, sm
 
 
 @pytest.mark.parametrize(("field", "label"), [
+    ("runtime", "   "), ("headsetModel", "\u2003"),
     ("runtime", "-runtime"), ("headsetModel", "HMD\x00Other"), ("runtime", "Runtime\x1fControl"),
     ("headsetModel", "HMD\x7fControl"), ("runtime", "é" * 128), ("headsetModel", "HMD \ud800"),
 ])
