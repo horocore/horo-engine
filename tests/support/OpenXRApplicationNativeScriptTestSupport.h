@@ -23,6 +23,7 @@ namespace Horo::Tests::OpenXRApplication {
         std::size_t locateLookups{};
         bool failLocateLookup{};
         bool failRight{};
+        bool aliasRightTracker{};
         bool malformed{};
         bool leftActive{true};
         std::uint32_t leftJointMask{AllJoints};
@@ -35,6 +36,10 @@ namespace Horo::Tests::OpenXRApplication {
             const std::size_t side = info->hand == XR_HAND_LEFT_EXT ? 0 : 1;
             if (side == 1 && active->failRight)
                 return XR_ERROR_PERMISSION_INSUFFICIENT;
+            if (side == 1 && active->aliasRightTracker) {
+                *tracker = OpenXR::NativeHandle<XrHandTrackerEXT>(1);
+                return XR_SUCCESS;
+            }
             REQUIRE_FALSE(active->live[side]);
             active->live[side] = true;
             *tracker = OpenXR::NativeHandle<XrHandTrackerEXT>(side + 1);

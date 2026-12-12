@@ -423,7 +423,7 @@ namespace Horo::Tests::OpenXRAction {
         }
     }
 
-    TEST_CASE("OpenXR hand sampling preserves native session loss when provider authority also expires", "[xr][native][hands]") {
+    TEST_CASE("OpenXR hand trackers require distinct identities and current session authority", "[xr][native][hands]") {
         OpenXRApplication::ApplicationNativeScript script;
         script.native.legacyVulkan = false;
         script.native.clockExtension = false;
@@ -447,6 +447,21 @@ namespace Horo::Tests::OpenXRAction {
                                        .extensions = extensions})
                     .HasValue());
         REQUIRE(native.PrepareSession(preparation).HasValue());
+        const bool duplicateTracker = GENERATE(false, true);
+        if (duplicateTracker) {
+            script.hands.aliasRightTracker = true;
+            const auto rejected = hands.Prepare(preparation);
+            REQUIRE(hands.Close().HasValue());
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::IdentityInvalid.code.Value());
+            CHECK_FALSE(script.hands.live[0]);
+            CHECK_FALSE(script.hands.live[1]);
+            script.hands.aliasRightTracker = false;
+            REQUIRE(hands.Prepare(preparation).HasValue());
+            REQUIRE(hands.Close().HasValue());
+            REQUIRE(native.Close().HasValue());
+            return;
+        }
         REQUIRE(hands.Prepare(preparation).HasValue());
         const auto capabilities = Capabilities();
         const auto plan = Plan(capabilities);
