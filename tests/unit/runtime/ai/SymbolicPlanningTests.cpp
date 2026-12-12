@@ -475,12 +475,14 @@ namespace Horo::AI {
             const std::array<SymbolicSubtask, 1> force{Id<SymbolicActionId>(30)};
             const bool canFinish = GENERATE(true, false);
             const std::array<SymbolicSubtask, 1> fallback{Id<SymbolicActionId>(canFinish ? 20 : 30)};
+            const bool rejectedTail = GENERATE(true, false);
             const std::array methods{SymbolicMethodSource{Id<SymbolicMethodId>(1), root, {}, groups},
                                      SymbolicMethodSource{Id<SymbolicMethodId>(2), group, {}, choices},
                                      SymbolicMethodSource{Id<SymbolicMethodId>(3), choice, {}, pick},
                                      SymbolicMethodSource{Id<SymbolicMethodId>(4), choice, input.unopened, force},
-                                     SymbolicMethodSource{Id<SymbolicMethodId>(5), finish, {}, force},
-                                     SymbolicMethodSource{Id<SymbolicMethodId>(6), finish, {}, fallback}};
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(5), finish, {}, rejectedTail ? fallback : force},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(6), finish, rejectedTail ? input.unopened : input.goal,
+                                                          fallback}};
             const auto hierarchy = SymbolicHierarchy::Capture(primitives, methods);
             REQUIRE(hierarchy.HasValue());
             // The door is already open, so force cannot run. The pick tasks satisfy the open task's guard.
@@ -491,7 +493,9 @@ namespace Horo::AI {
                 CHECK(plan.Steps().back().task == input.openTask);
                 CHECK(plan.Cost() == width * width + 2);
             } else {
-                CHECK(plan.Status() == SymbolicPlanStatus::BudgetExhausted);
+                // A failed guard alone does not truncate an applicable method.
+                const auto expected = rejectedTail ? SymbolicPlanStatus::NoPlan : SymbolicPlanStatus::BudgetExhausted;
+                CHECK(plan.Status() == expected);
                 CHECK(plan.Steps().empty());
                 CHECK(plan.Cost() == 0);
             }

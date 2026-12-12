@@ -370,20 +370,19 @@ namespace Horo::AI {
         /** @brief Keeps a backtracking frame while later methods may need the original task stack. */
         Outcome TryBranch(const Method &method, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
                           const std::size_t methodFrames) noexcept {
-            if (methodFrames == MaximumMethodFrames)
-                return Outcome::BranchBound;
             auto expanded = pending;
             if (const auto stopped = Schedule(method, expanded, depth))
                 return *stopped;
             return Solve(expanded, state, methodFrames + 1);
         }
 
-        /** @brief Expands the final alternative in place even when an earlier branch hit the frame limit. */
+        /** @brief Expands the final applicable alternative in place when no backtracking frame remains. */
         std::optional<Outcome> Compound(SymbolicCompoundId compound, Pending &pending, const std::uint64_t state, const std::uint8_t depth,
                                         const std::size_t methodFrames) noexcept {
             using enum Outcome;
             const auto methods = std::span{hierarchy.methods_}.first(hierarchy.methodCount_);
             const auto first = std::ranges::lower_bound(methods, compound, {}, &Method::compound);
+            const Method *fallback{};
             for (auto method = first; method != methods.end() && method->compound == compound; ++method) {
                 if (PlanningCancelled(cancellation, operation))
                     return Cancelled;
@@ -391,6 +390,13 @@ namespace Horo::AI {
                     return WorkExhausted;
                 if (!method->preconditions.Matches(state))
                     continue;
+                if (methodFrames == MaximumMethodFrames) {
+                    // A rejected guard needs no continuation. Only another applicable method displaces this branch.
+                    if (fallback)
+                        truncated = true;
+                    fallback = &*method;
+                    continue;
+                }
                 const auto next = method + 1;
                 if (next == methods.end() || next->compound != compound)
                     return Schedule(*method, pending, depth);
@@ -400,6 +406,8 @@ namespace Horo::AI {
                 else if (outcome != NoPlan)
                     return outcome;
             }
+            if (fallback)
+                return Schedule(*fallback, pending, depth);
             return NoPlan;
         }
     };
