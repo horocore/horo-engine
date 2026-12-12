@@ -12,10 +12,12 @@ if(TARGET HoroEditorSemanticHistory)
     add_library(HoroEditorAudioAuthoring STATIC
         editor/audio/AdaptiveMusicDocument.cpp
         editor/audio/AudioClipDocument.cpp
+        editor/audio/MixerPanelSession.cpp
         editor/audio/SoundGeneratorDocument.cpp)
     add_library(HoroEngine::EditorAudioAuthoring ALIAS HoroEditorAudioAuthoring)
     target_compile_features(HoroEditorAudioAuthoring PUBLIC cxx_std_20)
     target_link_libraries(HoroEditorAudioAuthoring
         PUBLIC HoroEngine::AudioCommands HoroEngine::AudioDsp HoroEngine::AudioImport HoroEngine::WorkspaceCommandContracts
+            HoroEngine::AudioFrontend HoroEngine::AudioMixer HoroEngine::EditorMixerDocument
         PRIVATE HoroEngine::EditorSemanticHistory)
 endif()

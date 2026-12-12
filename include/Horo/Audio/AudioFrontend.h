@@ -16,6 +16,8 @@
 
 namespace Horo::Audio {
     class CompiledSoundGenerator;
+    class MixerRenderPlan;
+    struct MixerPlanIdentity;
     namespace Internal {
         struct AudioFrontendComposition;
     }
@@ -80,6 +82,7 @@ namespace Horo::Audio {
         std::optional<AudioVoiceSnapshot>
             terminalVoice{}; /**< Stable voice outcome after detached retirement; independent of transport results. */
         AudioFrontendOutputTiming outputTiming;
+        std::uint64_t mixerGeneration{}; /**< Last reconciled graph while active, zero before the first rendered block. */
     };
 
     /**
@@ -154,6 +157,16 @@ namespace Horo::Audio {
          * @return Exact admission or explicit retry/rejection. Application occurs on the callback.
          */
         [[nodiscard]] Result<AudioCommandAdmission> Transport(const AudioVoiceControlRequest &control);
+
+        /** @brief Stage a compatible gain/mute revision on the active output without restarting playback.
+         * @param plan Compiled candidate. Ownership transfers only on successful admission.
+         * @param current Independently pinned document and runtime identity for the candidate.
+         * @param sourceGeneration Reconciled graph against which the edit was authored.
+         * @param fadeFrames Transition length in output frames.
+         * @return Staging disposition. Pump and inspect Snapshot().mixerGeneration for completed adoption.
+         */
+        [[nodiscard]] AudioCommandAdmission PublishMixerReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                               std::uint64_t sourceGeneration, std::uint32_t fadeFrames) noexcept;
         /** @brief Copies and acknowledges completed operations on control, without allocation.
          * @param output Caller storage; at most 64 results are copied per call.
          * @return Number of results copied. Results remain retained on saturation; native resources

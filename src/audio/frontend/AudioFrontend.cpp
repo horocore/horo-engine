@@ -80,6 +80,8 @@ namespace Horo::Audio {
             }
             if (std::holds_alternative<AudioSwapGraphCommand>(record.command.payload)) {
                 swap = record;
+                if (record.sequence == pendingGraph.sequence)
+                    renderedGraph = pendingGraph.generation;
             } else {
                 const ErrorCodeDescriptor *error{};
                 if (!Dispatch(record, invocation.sampleFrame, error))
@@ -89,6 +91,9 @@ namespace Horo::Audio {
         }
         const auto voice = owned.voice->Render(invocation.output.validFrames);
         std::array<MixerVoiceInput, 1> input{voice.input};
+        // PublishReload proves identical ordered bus IDs, layouts and routes. Only the original pinned voice may follow it.
+        if (input.front().graphGeneration == voiceGraph)
+            input.front().graphGeneration = renderedGraph;
         const std::span<const MixerVoiceInput> inputs =
             voice.input.voice.IsValid() ? std::span<const MixerVoiceInput>{input} : std::span<const MixerVoiceInput>{};
         const auto mixed = owned.mixer->Render(owned.scope, swap.has_value() ? &*swap : nullptr, inputs, invocation.output);
@@ -205,12 +210,24 @@ namespace Horo::Audio {
         }
         (void)resources->staging.Pump(64);
         (void)resources->voice->Reconcile();
-        (void)resources->mixer->Reconcile();
+        reconciledGraph = resources->mixer->Reconcile().generation;
         if (const auto *error =
                 callbackFailure.exchange(nullptr, std::memory_order_acq_rel))  // NOSONAR - Acquires the published static descriptor and
                                                                                // atomically clears the mailbox.
             return Failure(*error);
         return Result<void>::Success();
+    }
+
+    /** @copydoc AudioFrontend::PublishMixerReload */
+    AudioCommandAdmission AudioFrontend::PublishMixerReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                            const std::uint64_t sourceGeneration, const std::uint32_t fadeFrames) noexcept {
+        if (state_->phase != AudioFrontendPhase::Active || state_->closing)
+            return {AudioCommandStagingStatus::Inactive};
+        auto &owned = *state_->resources;
+        const auto admitted = owned.mixer->PublishReload(plan, current, owned.staging, sourceGeneration, fadeFrames);
+        if (admitted.status == AudioCommandStagingStatus::Ok)
+            state_->pendingGraph = {admitted.sequence, current.generation};
+        return admitted;
     }
 
     /** @copydoc AudioFrontend::Transport */
@@ -288,6 +305,8 @@ namespace Horo::Audio {
         const bool outputAdmitted = state_->phase == AudioFrontendPhase::Starting || state_->phase == AudioFrontendPhase::Active;
         AudioFrontendSnapshot snapshot{state_->phase, state_->resources->scope.owner, state_->voiceIdentity, open.plannedEpoch,
                                        state_->failure};
+        if (state_->phase == AudioFrontendPhase::Active)
+            snapshot.mixerGeneration = state_->reconciledGraph;
         snapshot.terminalVoice = state_->terminalVoice;
         snapshot.outputTiming = {open.latency,
                                  open.format.preferred.sampleRate,
@@ -329,6 +348,8 @@ namespace Horo::Audio {
             // make_unique is outside the friend factory and cannot access the private constructor.
             std::unique_ptr<AudioFrontend> owner{new AudioFrontend(std::move(state))};  // NOSONAR - Friend-only construction.
             owner->state_->maximumFrames = resources.plan->MaximumFrames();
+            owner->state_->voiceGraph = resources.plan->Identity().generation;
+            owner->state_->renderedGraph = owner->state_->voiceGraph;
             owner->state_->mixerDspLatency = {resources.plan->DspLatencyFrames(), resources.plan->SampleRate()};
             owner->state_->resamplerLookAhead = resources.voice->ResamplerLookAhead();
             owner->state_->voiceIdentity = resources.voice->Voice();

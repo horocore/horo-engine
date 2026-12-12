@@ -1,0 +1,72 @@
+#include "Horo/Editor/MixerPanelSession.h"
+
+#include "Horo/Audio/AudioErrors.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace Horo::Editor {
+    namespace {
+        /** @brief Collect the solo bus and its transitive inputs, including sends but excluding disabled routes. */
+        std::vector<Audio::AudioBusId> PreviewInputs(const Audio::MixerAssetSchema &asset, const MixerPanelSelection &selection) {
+            std::vector<Audio::AudioBusId> inputs;
+            inputs.reserve(asset.buses.size());
+            if (!selection.solo) {
+                for (const auto &bus : asset.buses)
+                    inputs.push_back(bus.id);
+                return inputs;
+            }
+            inputs.push_back(*selection.solo);
+            for (std::size_t next = 0; next < inputs.size(); ++next) {
+                for (const auto &route : asset.routes) {
+                    if (route.enabled && route.destination == inputs[next] && std::ranges::find(inputs, route.source) == inputs.end())
+                        inputs.push_back(route.source);
+                }
+            }
+            return inputs;
+        }
+    }  // namespace
+
+    /** @copydoc MixerPanelSession::Select */
+    bool MixerPanelSession::Select(const MixerDocumentSnapshot &source, const MixerPanelSelection selection) {
+        const auto &buses = source.Asset().buses;
+        const auto exists = [&](const Audio::AudioBusId id) {
+            return std::ranges::find(buses, id, &Audio::MixerBusDescriptor::id) != buses.end();
+        };
+        if (document_ != source.Identity() || !exists(selection.selected) || (selection.solo && !exists(*selection.solo)))
+            return false;
+        inputs_ = PreviewInputs(source.Asset(), selection);
+        selection_ = selection;
+        revision_ = source.Revision();
+        return true;
+    }
+
+    /** @copydoc MixerPanelSession::Selection */
+    const MixerPanelSelection *MixerPanelSession::Selection(const MixerDocumentSnapshot &source) const noexcept {
+        return selection_ && revision_ == source.Revision() && document_ == source.Identity() ? &*selection_ : nullptr;
+    }
+
+    /** @copydoc MixerPanelSession::Audition */
+    bool MixerPanelSession::Audition(const MixerDocumentSnapshot &source, const Audio::AudioBusId input) const noexcept {
+        return Selection(source) && std::ranges::find(inputs_, input) != inputs_.end();
+    }
+
+    /** @copydoc MixerPanelSession::Publish */
+    Result<Audio::AudioCommandAdmission> MixerPanelSession::Publish(const MixerAssetDocument &document, Audio::AudioFrontend &frontend,
+                                                                    const Audio::MixerPlanIdentity &identity,
+                                                                    const Audio::MixerCompileProfile &profile,
+                                                                    const std::uint64_t sourceGeneration, const std::uint32_t fadeFrames,
+                                                                    Audio::IMixerDSPFactory *factory) const {
+        using Admission = Result<Audio::AudioCommandAdmission>;
+        const auto source = document.Snapshot();
+        if (source.HasError())
+            return Admission::Failure(source.ErrorValue());
+        if (document_ != source.Value().Identity() || identity.assetRevision != source.Value().Revision())
+            return Admission::Failure(MakeError(Audio::AudioErrors::HandleStale));
+        auto plan = Audio::CompileMixerGraph(source.Value().Asset(), identity, profile, factory);
+        if (plan.HasError())
+            return Admission::Failure(plan.ErrorValue());
+        auto candidate = std::move(plan).Value();
+        return Admission::Success(frontend.PublishMixerReload(candidate, identity, sourceGeneration, fadeFrames));
+    }
+}  // namespace Horo::Editor

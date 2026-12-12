@@ -8,6 +8,69 @@ namespace Horo::Tests::VoiceRenderFixture {
                     Editor::DocumentInstanceId::Create(1).Value()};
         }
 
+        TEST_CASE("Frontend gain and mute edits follow the playing voice only after a compatible staged swap",
+                  "[audio][frontend][mixer]") {
+            using enum AudioCommandStagingStatus;
+            PreviewRig rig;
+            auto asset = Asset();
+            asset.buses[1].defaults.gainDb = -6.0206F;
+            auto gain = Plan(asset, 2);
+            auto &frontend = *rig.frontend;
+            CHECK(frontend.PublishMixerReload(gain, Identity(2), 1, 4).status == Inactive);
+            rig.Activate();
+            CHECK(frontend.Snapshot().mixerGeneration == 0);
+            rig.Control(AudioVoiceControl::Start);
+            const auto full = rig.output->left[8];
+            REQUIRE(full > 0);
+            const auto pump = [&] { REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue()); };
+            pump();
+            const auto voice = frontend.Snapshot().voice;
+            REQUIRE(frontend.Snapshot().mixerGeneration == 1);
+            REQUIRE(frontend.PublishMixerReload(gain, Identity(2), 1, 4).status == Ok);
+            REQUIRE_FALSE(gain);
+            REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+            CHECK(rig.output->left[8] == full);
+            asset.buses[1].defaults.muted = true;
+            auto mute = Plan(asset, 3);
+            pump();
+            REQUIRE(frontend.PublishMixerReload(mute, Identity(3), 2, 4).status == Busy);
+            REQUIRE(mute);
+            CHECK(frontend.Snapshot().mixerGeneration == 1);
+            const auto allocations = AllocationProbe::Count();
+            const auto frees = AllocationProbe::FreeCount();
+            const auto rendered = rig.output->null->AdvanceCallback();
+            const auto allocated = AllocationProbe::Count() - allocations;
+            const auto released = AllocationProbe::FreeCount() - frees;
+            REQUIRE(rendered.HasValue());
+            CHECK(allocated == 0);
+            CHECK(released == 0);
+            CHECK(std::abs(rig.output->left[8] - 0.5F * full) < 2e-6F);
+            CHECK(frontend.Snapshot().mixerGeneration == 1);
+            pump();
+            CHECK(frontend.Snapshot().mixerGeneration == 2);
+            CHECK(frontend.PublishMixerReload(mute, Identity(3), 1, 4).status == InvalidCommand);
+            CHECK(frontend.PublishMixerReload(mute, Identity(4), 2, 4).status == InvalidCommand);
+            REQUIRE(mute);
+            REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+            CHECK(std::abs(rig.output->left[8] - 0.5F * full) < 2e-6F);
+            REQUIRE(frontend.PublishMixerReload(mute, Identity(3), 2, 4).status == Ok);
+            pump();
+            REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+            CHECK(rig.output->left[0] > 0);
+            CHECK(rig.output->left[8] == 0);
+            pump();
+            CHECK(frontend.Snapshot().mixerGeneration == 3);
+            CHECK(frontend.Snapshot().voice == voice);
+            MixerFixture::Probe probe;
+            MixerFixture::Factory factory(probe);
+            auto incompatible = Plan(Asset(true), 4, &factory);
+            CHECK(frontend.PublishMixerReload(incompatible, Identity(4), 3, 4).status == InvalidCommand);
+            frontend.Close();
+            CHECK(frontend.PublishMixerReload(incompatible, Identity(4), 3, 4).status == Inactive);
+            CHECK(frontend.Snapshot().mixerGeneration == 0);
+            CHECK(incompatible);
+        }
+
         TEST_CASE("AudioFrontend closes partial startup without activating a hidden replacement", "[audio][frontend][rollback]") {
             PreviewRig rig;
             SECTION("never opened") {

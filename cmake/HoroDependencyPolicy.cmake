@@ -891,7 +891,8 @@ horo_allow_target_dependencies(TARGET HoroEditorBlackboardDocument
 horo_allow_target_dependencies(TARGET HoroEditorBlackboardSnapshotTypes
     DEPENDENCIES HoroAI HoroAssetIdentity HoroWorkspaceCommandContracts)
 horo_allow_target_dependencies(TARGET HoroEditorAudioAuthoring
-    DEPENDENCIES HoroAudioCommands HoroAudioDsp HoroAudioImport HoroWorkspaceCommandContracts HoroEditorSemanticHistory)
+    DEPENDENCIES HoroAudioFrontend HoroAudioMixer HoroEditorMixerDocument HoroAudioCommands HoroAudioDsp
+        HoroAudioImport HoroWorkspaceCommandContracts HoroEditorSemanticHistory)
 horo_allow_target_dependencies(TARGET HoroEditorMixerDocument
     DEPENDENCIES HoroAudioAuthoringModel HoroWorkspaceCommandContracts HoroEditorSemanticHistory)
 horo_allow_target_dependencies(TARGET HoroEditorAudioPreview

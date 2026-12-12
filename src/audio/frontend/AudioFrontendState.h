@@ -36,6 +36,14 @@ namespace Horo::Audio {
         std::optional<AudioVoiceSnapshot> terminalVoice;
         std::optional<AudioOpenedOutputTiming> outputTiming; /**< Control-owned admitted Open facts for this epoch. */
         AudioTimingFrames mixerDspLatency;
+        std::uint64_t voiceGraph{}; /**< Immutable routing generation pinned during voice preparation. */
+        std::uint64_t renderedGraph{}; /**< Callback-owned after startup. */
+        std::uint64_t reconciledGraph{}; /**< Control-owned completed generation. */
+        // Written before staging.Pump publishes the swap. Reconcile fences reuse until the callback has consumed it.
+        struct PendingGraph final {
+            std::uint64_t sequence{};
+            std::uint64_t generation{};
+        } pendingGraph;
         AudioTimingFrames resamplerLookAhead;
         std::atomic<const ErrorCodeDescriptor *> callbackFailure{};
         enum class OperationStatus : std::uint8_t {

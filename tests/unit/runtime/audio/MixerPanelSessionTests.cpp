@@ -1,0 +1,81 @@
+#include "AudioFrontendTestFixture.h"
+#include "Horo/Editor/MixerPanelSession.h"
+
+namespace Horo::Tests::VoiceRenderFixture {
+    namespace {
+        Editor::MixerAssetDocument MixerDocument(const std::uint64_t instance, const MixerAssetSchema &asset) {
+            Editor::DocumentIdentity id{{Editor::DocumentKind::Asset, Editor::SourceDocumentId::Parse("audio/editor.mixer").Value()},
+                                        Editor::DocumentInstanceId::Create(instance).Value()};
+            auto document = Editor::MixerAssetDocument::Open(id, asset);
+            REQUIRE(document.HasValue());
+            return std::move(document).Value();
+        }
+
+        TEST_CASE("Mixer panel auditions only upstream sources without editing authored mutes", "[audio][editor][mixer]") {
+            auto asset = Asset();
+            const auto group = asset.buses[1].id;
+            const auto child = asset.buses[2].id;
+            const auto other = asset.buses[3].id;
+            asset.routes[1].destination = group;
+            auto document = MixerDocument(1, asset);
+            const auto source = document.Snapshot().Value();
+            Editor::MixerPanelSession panel(source);
+            REQUIRE(panel.Select(source, {child, group, true}));
+            CHECK(panel.Audition(source, group));
+            CHECK(panel.Audition(source, child));
+            CHECK_FALSE(panel.Audition(source, other));
+            CHECK_FALSE(panel.Select(source, {child, IdOf<AudioBusId>(99), false}));
+            REQUIRE(panel.Selection(source));
+            CHECK(panel.Selection(source)->metersVisible);
+            CHECK(panel.Selection(source)->selected == child);
+            const auto reopened = MixerDocument(2, asset).Snapshot().Value();
+            CHECK_FALSE(panel.Audition(reopened, child));
+            CHECK_FALSE(panel.Select(reopened, {child, child, true}));
+            REQUIRE(panel.Select(source, {group, std::nullopt, false}));
+            CHECK(panel.Audition(source, other));
+            CHECK_FALSE(panel.Audition(source, IdOf<AudioBusId>(99)));
+            CHECK_FALSE(document.IsDirty());
+            CHECK(document.Snapshot().Value().Asset() == asset);
+        }
+
+        TEST_CASE("Mixer panel publishes the current gain revision and undo through the playing frontend", "[audio][editor][mixer]") {
+            PreviewRig rig;
+            rig.Activate();
+            rig.Control(AudioVoiceControl::Start);
+            const auto full = rig.output->left[8];
+            auto &frontend = *rig.frontend;
+            const auto pump = [&] {
+                REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue());
+            };
+            pump();
+            auto document = MixerDocument(1, Asset());
+            const auto original = document.Snapshot().Value();
+            Editor::MixerPanelSession panel(original);
+            const auto &music = original.Asset().buses[1];
+            // Solo a different bus in the editor. It must not be baked into the playback revision.
+            REQUIRE(panel.Select(original, {music.id, original.Asset().buses[2].id, true}));
+            CHECK_FALSE(panel.Audition(original, music.id));
+            const std::array<Editor::MixerDocumentCommand, 1> change{
+                Editor::EditMixerBus{music.id, music.displayName, music.layout, {.gainDb = -6.0206F}}};
+            REQUIRE(document.Execute(original.Revision(), change).HasValue());
+            CHECK_FALSE(panel.Selection(document.Snapshot().Value()));
+            const auto profile = MixerFixture::Profile();
+            CHECK(panel.Publish(document, frontend, Identity(1), profile, 1, 4).HasError());
+            CHECK(panel.Publish(MixerDocument(2, Asset()), frontend, Identity(1), profile, 1, 4).HasError());
+            const auto publish = [&](const std::uint64_t generation, const float target) {
+                const auto admitted = panel.Publish(document, frontend, Identity(generation), profile, generation - 1, 4);
+                REQUIRE(admitted.HasValue());
+                REQUIRE(admitted.Value().status == AudioCommandStagingStatus::Ok);
+                pump();
+                REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+                pump();
+                CHECK(frontend.Snapshot().mixerGeneration == generation);
+                CHECK(std::abs(rig.output->left[8] - target) < 2e-6F);
+            };
+            publish(2, 0.5F * full);
+            REQUIRE(document.Undo(document.Revision()).HasValue());
+            publish(3, full);
+            CHECK_FALSE(document.IsDirty());
+        }
+    }  // namespace
+}  // namespace Horo::Tests::VoiceRenderFixture
