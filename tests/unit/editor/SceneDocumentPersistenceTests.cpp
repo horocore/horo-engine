@@ -598,6 +598,35 @@ TEST_CASE("Scene recovery validates redacted approval evidence separately from t
     RequireSameSceneObject(recovered.Value()->objects.front(), authored.objects.front());
 }
 
+TEST_CASE("An invalid recovery revision cannot replace an approved Scene checkpoint", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto snapshot = AuthoredScene();
+    const SceneApprovalRecoveryReceipt original{41, {snapshot.revision.value - 1}, snapshot.state, 1, true};
+    REQUIRE(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, {}, {1}, mutations, files, original).HasValue());
+
+    auto replacement = original;
+    ++replacement.reviewId;
+    DocumentRevision saved{};
+    SECTION("the approval and snapshot both name an invalid state") {
+        snapshot.state = {};
+        replacement.committedState = {};
+    }
+    SECTION("the saved baseline has advanced beyond the approved edit") {
+        saved = {snapshot.revision.value + 1};
+    }
+    CHECK(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, saved, {1}, mutations, files, replacement).HasError());
+
+    const auto recovered = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(recovered.HasValue());
+    REQUIRE(recovered.Value());
+    CHECK(recovered.Value()->approval == original);
+    CHECK(recovered.Value()->recoveredState == original.committedState);
+    CHECK(recovered.Value()->recoveredRevision == snapshot.revision);
+}
+
 TEST_CASE("Scene recovery retains exact approval evidence after deleting the last object", "[unit][editor][persistence][recovery]") {
     TemporaryProject project;
     project.PrepareEmptyScene();

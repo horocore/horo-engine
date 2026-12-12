@@ -70,6 +70,12 @@ namespace Horo::Editor {
             });
         }
 
+        /** @brief Applies the same revision fence before replacing a checkpoint and when reading it back. */
+        [[nodiscard]] bool ValidRecoveryRevision(const DocumentRevision saved, const DocumentRevision recovered,
+                                                 const DocumentStateId state) noexcept {
+            return state.IsValid() && recovered >= saved;
+        }
+
         /** @brief Binds the redacted receipt to the exact committed scene and its authored revision. */
         [[nodiscard]] bool ValidApprovalReceipt(const SceneApprovalRecoveryReceipt &approval, const DocumentRevision revision,
                                                 const DocumentStateId state) {
@@ -152,7 +158,8 @@ namespace Horo::Editor {
                 .prefabInstances = std::move(parsed.prefabInstances),
                 .childScenes = std::move(parsed.childScenes),
             };
-            if (!result.savedState.IsValid() || !result.recoveredState.IsValid() || result.recoveredRevision < result.savedRevision)
+            if (!result.savedState.IsValid() ||
+                !ValidRecoveryRevision(result.savedRevision, result.recoveredRevision, result.recoveredState))
                 return Result<ProjectSceneRecoveryRecord>::Failure(
                     PersistenceError(SceneInvalid, "Recovery revision metadata is invalid."));
             result.approval = ReadApprovalReceipt(record, result);
@@ -443,6 +450,9 @@ namespace Horo::Editor {
             return Result<SceneFileFingerprint>::Failure(
                 PersistenceError(ScenePathInvalid, "Recovery destination must describe an absolute project scene."));
         }
+
+        if (!ValidRecoveryRevision(savedRevision, snapshot.revision, snapshot.state))
+            return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery revision metadata is invalid."));
 
         auto lease = mutations.TryAcquire(ProjectMutationRequest{
             .projectRoot = absoluteProjectRoot,
