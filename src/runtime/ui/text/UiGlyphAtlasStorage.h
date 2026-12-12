@@ -239,7 +239,7 @@ namespace Horo::Runtime::Ui {
             if (uploadIndex >= uploads.size())
                 return;
             const auto &upload = uploads[uploadIndex];
-            if (upload.occupied && upload.state == UiGlyphAtlasUploadState::Failed && upload.entrySlot == entry.uploadSlot)
+            if (upload.occupied && upload.state == UiGlyphAtlasUploadState::Failed && upload.descriptor.entry == entry.id)
                 static_cast<void>(FreeUpload(uploadIndex));
         }
 

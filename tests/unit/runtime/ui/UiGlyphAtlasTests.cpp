@@ -157,6 +157,42 @@ namespace Horo::Runtime::Ui {
             RequireError(atlas.State(failed.Value()), UiErrors::GlyphAtlasUploadStale);
         }
 
+        TEST_CASE("Recycling a failed glyph rejects stale discard after atlas entry reuse", "[runtime_ui][glyph_atlas][retry]") {
+            auto atlas = MakeAtlas();
+            std::array<std::byte, 16> bytes{};
+            const auto fallback = CompleteUpload(atlas, Key(0), bytes, 1);
+            const auto previous = CompleteUpload(atlas, Key(1), bytes, 2);
+            REQUIRE(atlas.Discard(previous).HasValue());
+            const auto failed = atlas.RequestUpload(Raster(Key(2), bytes));
+            REQUIRE(failed.HasValue());
+            const auto original = atlas.DescribeUpload(failed.Value());
+            REQUIRE(original.HasValue());
+            REQUIRE(original.Value().entry.slot != failed.Value().slot);
+            REQUIRE(atlas.Fail(failed.Value(), MakeError(UiErrors::GlyphAtlasUploadInvalid)).HasValue());
+
+            auto key = Key(2);
+            SECTION("same generation retry") {}
+            SECTION("new font revision after eviction") {
+                const auto eviction = atlas.Evict({1});
+                REQUIRE(eviction.HasValue());
+                REQUIRE(eviction.Value().evictedEntries == 1);
+                key.fontRevision = RevisionValue<UiFontFaceRevision>(2);
+            }
+
+            const auto replacement = CompleteUpload(atlas, key, bytes, 3);
+            const auto stale = atlas.Discard(failed.Value());
+            const auto frame = atlas.BeginFrame();
+            REQUIRE(frame.HasValue());
+            const auto lookup = atlas.Resolve(frame.Value(), key);
+            REQUIRE(lookup.HasValue());
+            CHECK(lookup.Value().resolved == key);
+            CHECK(lookup.Value().entry != original.Value().entry);
+            RequireError(stale, UiErrors::GlyphAtlasUploadStale);
+            REQUIRE(atlas.RetireFrame(frame.Value(), UiGlyphAtlasFrameOutcome::Presented).HasValue());
+            REQUIRE(atlas.Discard(replacement).HasValue());
+            REQUIRE(atlas.Discard(fallback).HasValue());
+        }
+
         TEST_CASE("Glyph atlas enforces upload, frame, and reset lifecycle ordering", "[runtime_ui][glyph_atlas][lifecycle]") {
             auto atlas = MakeAtlas();
             std::array<std::byte, 16> bytes{};
