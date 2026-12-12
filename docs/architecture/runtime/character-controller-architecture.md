@@ -278,6 +278,13 @@ The temporary world uses the captured world capacities and per-tick work
 limits. Cancellation or an invalid frame discards all candidate output.
 Only terminal observations keyed to the source roster leave the operation.
 
+Before replay, revalidate every controller in the original roster, including
+those without movement commands. A reserved teleport prevents a stable
+read. A committed teleport makes every prefix unsupported because the
+controller retains only the latest teleport tick. Earlier teleports may
+have changed an earlier prefix. A cancelled request or a failed clearance
+check leaves the committed movement history eligible.
+
 This profile evaluates recorded movement against one unchanged Physics view.
 The host supplies all motion through those commands. External teleports,
 changing Physics publications, independent platform targets, peer clipping,

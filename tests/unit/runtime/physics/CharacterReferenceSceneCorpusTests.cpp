@@ -484,6 +484,66 @@ namespace Horo::Character {
             CHECK(history->Size() == 4);
         }
 
+        TEST_CASE("Spawn replay rejects committed external teleports but preserves rejected placement eligibility",
+                  "[physics][native][character][spawn-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, false, 0, {2, 65536, 2});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            auto history = Access::PrepareSpawnReplay(world, 2, 0).Value();
+            const auto controller = scene.controllers[1];
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(Access::Record(world, *history, 1, input.fixedDelta, {}).HasValue());
+            const CharacterTeleportRequest teleport{controller, 1, {8, 0.77F, 0}};
+            bool committed = false;
+            SECTION("a committed placement on the second controller is absent from the movement journal") {
+                REQUIRE(world.TeleportController(teleport, input.query).HasValue());
+                committed = true;
+            }
+            SECTION("cancelled clearance releases the reservation without changing the source") {
+                auto cancelled = input.query;
+                cancelled.overlap = [](void *, const CharacterOverlapProbeRequest &) noexcept {
+                    return Result<CharacterOverlapProbeResult>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
+                };
+                RequireError(world.TeleportController(teleport, cancelled), Physics::PhysicsErrors::QueryCancelled);
+            }
+            SECTION("overlap rejection leaves the roster replayable") {
+                auto blocked = teleport;
+                blocked.targetPosition.y = 0;
+                RequireError(world.TeleportController(blocked, input.query), CharacterErrors::PlacementInvalid);
+            }
+
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto prior = world.PublishedTick();
+            const auto pose = world.ControllerTransform(controller).Value();
+            const auto result = Access::ReplayFromSpawn(world, physics, *history, 1);
+            if (committed) {
+                REQUIRE(pose.position == teleport.targetPosition);
+                if (result.HasValue() && !result.Value().empty())
+                    UNSCOPED_INFO("unexpected replay x=" << result.Value().back().position.x << ", source x=" << pose.position.x);
+                RequireError(result, CharacterErrors::OperationUnsupported);
+            } else {
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().size() == 2);
+                CHECK(result.Value().back().position == pose.position);
+            }
+            CHECK(world.PublishedTick() == prior);
+            CHECK(world.ControllerTransform(controller).Value().position == pose.position);
+            CHECK(history->Size() == 1);
+            if (committed) {
+                // A later placement overwrites the controller's last teleport tick, but the first frame remains incomplete.
+                REQUIRE(world.TeleportController({controller, 2, {9, 0.77F, 0}}, scene.Query(2)).HasValue());
+                RequireError(Access::ReplayFromSpawn(world, physics, *history, 1), CharacterErrors::OperationUnsupported);
+                CancellationSource cancelled;
+                cancelled.RequestCancellation();
+                RequireError(Access::ReplayFromSpawn(world, physics, *history, 1, cancelled.Token()),
+                             Physics::PhysicsErrors::QueryCancelled);
+            }
+        }
+
         TEST_CASE("Spawn replay honors explicit enablement, retained bytes and frame limits before reserving storage",
                   "[physics][native][character][spawn-replay]") {
             using Access = Detail::CharacterSceneFixedAccess;

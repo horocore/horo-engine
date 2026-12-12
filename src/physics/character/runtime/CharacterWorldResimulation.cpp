@@ -18,6 +18,25 @@ namespace Horo::Character::Detail {
             return Result<void>::Success();
         }
 
+        /** @brief Revalidate the whole spawn roster, including controllers without movement commands. */
+        Result<void> CheckReplayRoster(const auto &impl, const auto &roster, const CancellationToken &lifetime) {
+            const auto registryLock = impl.synchronization.LockRegistry();
+            for (const auto &spawn : roster) {
+                if (lifetime.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
+                const auto *record = impl.controllers.TryResolve(spawn.source);
+                if (!record)
+                    return Result<void>::Failure(MakeError(CharacterErrors::HandleStale));
+                if (!record->spawned || record->reservedTeleportTick)
+                    return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+                // Only the latest teleport tick survives. Earlier prefixes may contain another unrecorded placement.
+                if (record->lastTeleportTick)
+                    return Result<void>::Failure(
+                        MakeError(CharacterErrors::OperationUnsupported, "Spawn replay requires a movement history free of teleports."));
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Remap exact source handles into a disposable world and use its ordinary fixed-tick pipeline. */
         Result<void> RunPrefix(CharacterWorld &candidate, const CharacterWorldDescriptor &initial, const auto &roster,
                                std::span<const CharacterControllerHandle> handles, const auto frames,
@@ -126,8 +145,8 @@ namespace Horo::Character::Detail {
             return ReplayResult::Failure(MakeError(CharacterErrors::CapacityExceeded));
         if (!through || through > history.frames_.size() || through > impl.published.completedTick)
             return ReplayResult::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
-        if (lifetime.IsCancellationRequested())
-            return ReplayResult::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
+        if (auto roster = CheckReplayRoster(impl, history.roster_, lifetime); roster.HasError())
+            return ReplayResult::Failure(roster.ErrorValue());
 
         // Recreate authored spawn in a fresh generation. No live registry, callbacks or event streams are shared.
         auto prepared = CharacterWorld::Prepare({initial.sceneGeneration, initial.physicsWorld, initial.collisionFilterGeneration,
