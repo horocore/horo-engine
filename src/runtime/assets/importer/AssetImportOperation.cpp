@@ -149,6 +149,8 @@ namespace Horo::Assets {
         }
 
         void MarkCancelled(AssetImportSnapshot &snapshot, std::uint64_t &revision) {
+            if (snapshot.phase == AssetImportPhase::Cancelled)
+                return;
             snapshot.phase = AssetImportPhase::Cancelled;
             snapshot.canCancel = false;
             snapshot.canCommit = false;
@@ -162,9 +164,24 @@ namespace Horo::Assets {
             snapshot.revision = ++revision;
         }
 
-        [[nodiscard]] bool IsCurrentImport(const AssetImportSnapshot &snapshot, const std::string_view operationId,
-                                           const std::size_t index) {
-            return snapshot.operationId == operationId && index < snapshot.items.size();
+        /** @brief Never reuse progress or publication evidence across settings edits and provider retries. */
+        void ResetPreparation(AssetImportItem &item, const std::uint64_t revision) {
+            item.preparationRevision = revision;
+            item.result.reset();
+            item.resolvedType.reset();
+            item.diagnostics.clear();
+            item.sourceHash.clear();
+            item.sourceByteSize = 0;
+            item.sourceLastWriteTime = 0;
+            item.progressCompletedUnits = 0;
+            item.progressTotalUnits = 0;
+            item.progressMessage.clear();
+        }
+
+        void ReopenSelection(AssetImportSnapshot &snapshot) {
+            snapshot.phase = AssetImportPhase::Selecting;
+            snapshot.canCommit = false;
+            snapshot.canCancel = true;
         }
 
         struct PendingImport final {
@@ -173,8 +190,22 @@ namespace Horo::Assets {
             std::string sourceExtension;
             std::string displayName;
             std::string operationId;
+            std::uint64_t preparationRevision{};
             TransparentStringMap<std::string> settings;
         };
+
+        /** @brief Other items and progress may advance the snapshot revision without replacing this attempt. */
+        Result<void> CheckAttempt(AssetImportSnapshot &snapshot, std::uint64_t &revision, const PendingImport &pending,
+                                  const std::size_t index, const CancellationToken &cancellation) {
+            if (snapshot.operationId != pending.operationId || index >= snapshot.items.size() ||
+                snapshot.items[index].preparationRevision != pending.preparationRevision)
+                return Result<void>::Failure(MakeError(ImportErrors::Superseded));
+            if (snapshot.phase == AssetImportPhase::Cancelled || cancellation.IsCancellationRequested()) {
+                MarkCancelled(snapshot, revision);
+                return Result<void>::Failure(MakeError(ImportErrors::ImportCancelled));
+            }
+            return Result<void>::Success();
+        }
 
         [[nodiscard]] Result<void> ValidateImportAdmission(const std::shared_ptr<const AssetImporterCatalogSnapshot> &catalog,
                                                            const CancellationToken &cancellation) {
@@ -186,10 +217,10 @@ namespace Horo::Assets {
         }
 
         [[nodiscard]] Result<std::optional<PendingImport>> PrepareImportLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
-                                                                               const bool cancelled, const std::size_t index,
+                                                                               const std::size_t index,
                                                                                const CancellationToken &cancellation,
                                                                                const AssetImporterCatalogSnapshot &catalog) {
-            if (cancelled || cancellation.IsCancellationRequested()) {
+            if (snapshot.phase == AssetImportPhase::Cancelled || cancellation.IsCancellationRequested()) {
                 MarkCancelled(snapshot, revision);
                 return Result<std::optional<PendingImport>>::Failure(Error{CookErrors::Cancelled.code});
             }
@@ -199,6 +230,7 @@ namespace Horo::Assets {
             auto &item = snapshot.items[index];
             if (item.result.has_value())
                 return Result<std::optional<PendingImport>>::Success(std::nullopt);
+            ResetPreparation(item, ++revision);
             const auto *contribution = catalog.FindById(item.importerContributionId);
             if (contribution == nullptr || contribution->strategy == nullptr || !contribution->HandlesExtension(item.sourceExtension)) {
                 AppendMissingImporterDiagnostic(item);
@@ -212,11 +244,13 @@ namespace Horo::Assets {
                 .sourceExtension = item.sourceExtension,
                 .displayName = item.displayName,
                 .operationId = snapshot.operationId,
+                .preparationRevision = item.preparationRevision,
                 .settings = item.settings,
             };
             snapshot.phase = AssetImportPhase::Preparing;
+            snapshot.canCancel = true;
             snapshot.canCommit = false;
-            snapshot.revision = ++revision;
+            snapshot.revision = revision;
             return Result<std::optional<PendingImport>>::Success(std::move(pending));
         }
 
@@ -228,9 +262,10 @@ namespace Horo::Assets {
         [[nodiscard]] Result<AssetImportSnapshot> RecordImportFailureLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
                                                                             const PendingImport &pending, const std::size_t index,
                                                                             const Error &error,
-                                                                            const ImportFailureDisposition disposition) {
-            if (!IsCurrentImport(snapshot, pending.operationId, index))
-                return Result<AssetImportSnapshot>::Failure(Error{CookErrors::MalformedArtifact.code});
+                                                                            const ImportFailureDisposition disposition,
+                                                                            const CancellationToken &cancellation) {
+            if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
+                return Result<AssetImportSnapshot>::Failure(std::move(check).ErrorValue());
             if (disposition == ImportFailureDisposition::SourceRead) {
                 snapshot.items[index].diagnostics.push_back(ImportDiagnostic{
                     .severity = ImportDiagnostic::Severity::Error,
@@ -244,15 +279,11 @@ namespace Horo::Assets {
             return Result<AssetImportSnapshot>::Success(snapshot);
         }
 
-        [[nodiscard]] Result<void> StageSourceLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision, const bool cancelled,
+        [[nodiscard]] Result<void> StageSourceLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
                                                      const PendingImport &pending, const std::size_t index,
                                                      const std::span<const std::uint8_t> fileBytes, const CancellationToken &cancellation) {
-            if (!IsCurrentImport(snapshot, pending.operationId, index))
-                return Result<void>::Failure(Error{CookErrors::MalformedArtifact.code});
-            if (cancelled || cancellation.IsCancellationRequested()) {
-                MarkCancelled(snapshot, revision);
-                return Result<void>::Failure(Error{CookErrors::Cancelled.code});
-            }
+            if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
+                return Result<void>::Failure(std::move(check).ErrorValue());
             auto &item = snapshot.items[index];
             item.sourceHash = HashAssetImportSource(fileBytes);
             item.sourceByteSize = fileBytes.size();
@@ -262,15 +293,11 @@ namespace Horo::Assets {
         }
 
         [[nodiscard]] Result<AssetImportSnapshot> FinalizeImportLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
-                                                                       const bool cancelled, const PendingImport &pending,
+                                                                       const PendingImport &pending,
                                                                        const std::size_t index, Result<PreparedAssetImport> result,
                                                                        const CancellationToken &cancellation) {
-            if (!IsCurrentImport(snapshot, pending.operationId, index))
-                return Result<AssetImportSnapshot>::Failure(Error{CookErrors::MalformedArtifact.code});
-            if (cancelled || cancellation.IsCancellationRequested()) {
-                MarkCancelled(snapshot, revision);
-                return Result<AssetImportSnapshot>::Failure(Error{CookErrors::Cancelled.code});
-            }
+            if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
+                return Result<AssetImportSnapshot>::Failure(std::move(check).ErrorValue());
 
             auto &item = snapshot.items[index];
             if (result.HasError()) {
@@ -310,7 +337,6 @@ namespace Horo::Assets {
             return Result<AssetImportSnapshot>::Failure(admission.ErrorValue());
 
         const std::scoped_lock lock{mutex_};
-        cancelled_ = false;
         snapshot_ = AssetImportSnapshot{
             .operationId = std::format("import-{}", ++revision_),
             .revision = revision_,
@@ -334,6 +360,9 @@ namespace Horo::Assets {
             return Result<AssetImportSnapshot>::Failure(admission.ErrorValue());
 
         const std::scoped_lock lock{mutex_};
+        if (snapshot_.phase == AssetImportPhase::Cancelled)
+            return Result<AssetImportSnapshot>::Failure(MakeError(ImportErrors::ImportCancelled));
+        const auto count = snapshot_.items.size();
         const std::string destination = ProjectLayout::AssetRoot(projectRoot).filename().string();
         for (const auto &sourceFile : sourceFiles) {
             auto item = BuildImportItem(sourceFile, projectRoot, destination, *catalog_);
@@ -341,7 +370,10 @@ namespace Horo::Assets {
                 snapshot_.items.push_back(std::move(*item));
         }
 
-        snapshot_.revision = ++revision_;
+        if (snapshot_.items.size() != count) {
+            ReopenSelection(snapshot_);
+            snapshot_.revision = ++revision_;
+        }
         return Result<AssetImportSnapshot>::Success(snapshot_);
     }
 
@@ -349,7 +381,7 @@ namespace Horo::Assets {
         PendingImport pending;
         {
             const std::scoped_lock lock{mutex_};
-            auto prepared = PrepareImportLocked(snapshot_, revision_, cancelled_, index, cancellation, *catalog_);
+            auto prepared = PrepareImportLocked(snapshot_, revision_, index, cancellation, *catalog_);
             if (prepared.HasError())
                 return Result<AssetImportSnapshot>::Failure(prepared.ErrorValue());
             if (!prepared.Value().has_value())
@@ -361,12 +393,12 @@ namespace Horo::Assets {
         if (source.HasError()) {
             const std::scoped_lock lock{mutex_};
             return RecordImportFailureLocked(snapshot_, revision_, pending, index, source.ErrorValue(),
-                                             ImportFailureDisposition::SourceRead);
+                                             ImportFailureDisposition::SourceRead, cancellation);
         }
         std::vector<std::uint8_t> fileBytes = std::move(source).Value();
         {
             const std::scoped_lock lock{mutex_};
-            auto staged = StageSourceLocked(snapshot_, revision_, cancelled_, pending, index, fileBytes, cancellation);
+            auto staged = StageSourceLocked(snapshot_, revision_, pending, index, fileBytes, cancellation);
             if (staged.HasError())
                 return Result<AssetImportSnapshot>::Failure(staged.ErrorValue());
         }
@@ -375,10 +407,11 @@ namespace Horo::Assets {
         if (resolved.HasError()) {
             const std::scoped_lock lock{mutex_};
             return RecordImportFailureLocked(snapshot_, revision_, pending, index, resolved.ErrorValue(),
-                                             ImportFailureDisposition::Settings);
+                                             ImportFailureDisposition::Settings, cancellation);
         }
 
-        ProgressContext progressContext{.operation = this, .operationId = pending.operationId, .itemIndex = index};
+        ProgressContext progressContext{.operation = this, .operationId = pending.operationId, .itemIndex = index,
+                                        .preparationRevision = pending.preparationRevision};
 
         AssetImportInput input{
             .sourceBytes = fileBytes,
@@ -389,7 +422,7 @@ namespace Horo::Assets {
 
         auto result = InvokeImporter(*pending.contribution->strategy, input, cancellation);
         const std::scoped_lock lock{mutex_};
-        return FinalizeImportLocked(snapshot_, revision_, cancelled_, pending, index, std::move(result), cancellation);
+        return FinalizeImportLocked(snapshot_, revision_, pending, index, std::move(result), cancellation);
     }
 
     Result<AssetImportSnapshot> AssetImportOperation::SetItemSettings(const std::size_t index, TransparentStringMap<std::string> settings) {
@@ -397,8 +430,15 @@ namespace Horo::Assets {
         if (index >= snapshot_.items.size())
             return Result<AssetImportSnapshot>::Failure(Error{CookErrors::MalformedArtifact.code});
 
-        snapshot_.items[index].settings = std::move(settings);
-        snapshot_.revision = ++revision_;
+        if (snapshot_.phase == AssetImportPhase::Cancelled)
+            return Result<AssetImportSnapshot>::Failure(MakeError(ImportErrors::ImportCancelled));
+        auto &item = snapshot_.items[index];
+        if (item.settings != settings) {
+            item.settings = std::move(settings);
+            ResetPreparation(item, ++revision_);
+            ReopenSelection(snapshot_);
+            snapshot_.revision = revision_;
+        }
         return Result<AssetImportSnapshot>::Success(snapshot_);
     }
 
@@ -409,31 +449,30 @@ namespace Horo::Assets {
 
     void AssetImportOperation::Cancel() {
         const std::scoped_lock lock{mutex_};
-        cancelled_ = true;
-        snapshot_.phase = AssetImportPhase::Cancelled;
-        snapshot_.canCancel = false;
-        snapshot_.canCommit = false;
-        snapshot_.revision = ++revision_;
+        MarkCancelled(snapshot_, revision_);
     }
 
     /** @copydoc AssetImportOperation::ProjectProgress */
     void AssetImportOperation::ProjectProgress(void *context, const std::uint64_t completedUnits,  // NOSONAR(cpp:S5008) ABI sink.
                                                const std::uint64_t totalUnits, const std::string_view message) {
         auto &progress = *static_cast<ProgressContext *>(context);
-        progress.operation->ReportProgress(progress.operationId, progress.itemIndex, completedUnits, totalUnits, message);
+        progress.operation->ReportProgress(progress, completedUnits, totalUnits, message);
     }
 
     /** @copydoc AssetImportOperation::ReportProgress */
-    void AssetImportOperation::ReportProgress(const std::string_view operationId, const std::size_t index,
+    void AssetImportOperation::ReportProgress(const ProgressContext &progress,
                                               const std::uint64_t completedUnits, const std::uint64_t totalUnits,
                                               const std::string_view message) {
         if (totalUnits == 0 || completedUnits > totalUnits || message.size() > 4096)
             return;
 
         const std::scoped_lock lock{mutex_};
-        if (cancelled_ || snapshot_.operationId != operationId || index >= snapshot_.items.size())
+        if (snapshot_.phase == AssetImportPhase::Cancelled || snapshot_.operationId != progress.operationId ||
+            progress.itemIndex >= snapshot_.items.size())
             return;
-        auto &item = snapshot_.items[index];
+        auto &item = snapshot_.items[progress.itemIndex];
+        if (item.preparationRevision != progress.preparationRevision)
+            return;
         item.progressCompletedUnits = completedUnits;
         item.progressTotalUnits = totalUnits;
         item.progressMessage.assign(message);

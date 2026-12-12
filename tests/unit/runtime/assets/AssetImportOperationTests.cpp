@@ -104,6 +104,7 @@ namespace {
                     return released_;
                 });
             }
+            input.progress.Report(2, 2, "done");
             return Result<PreparedAssetImport>::Success(Tests::MakeBasicPreparedAssetImport(input));
         }
 
@@ -395,4 +396,105 @@ TEST_CASE("Importer exceptions fail the item without exposing provider text and 
     importer->fail = false;
     REQUIRE(operation.Start(request, {}).HasValue());
     CHECK(operation.ImportSingleItem(0, {}).Value().canCommit);
+}
+
+TEST_CASE("Settings replacement invalidates only the affected prepared item and its source evidence", "[native][assets][revision]") {
+    const ScopedTempDirectory temp{"asset-import-settings-replace"};
+    const auto first = temp.Path() / "a.obj";
+    const auto second = temp.Path() / "b.obj";
+    std::ofstream{first} << "first";
+    std::ofstream{second} << "second";
+    JobSystem jobs;
+    auto importer = std::make_shared<SettingsCapturingImporter>();
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(SettingsContribution(importer))};
+    REQUIRE(operation.Start({.projectRoot = temp.Path(), .sourceFiles = {first}}, {}).HasValue());
+    const auto prepared = operation.ImportSingleItem(0, {}).Value();
+    REQUIRE(prepared.canCommit);
+    const auto unchanged = operation.SetItemSettings(0, prepared.items.front().settings).Value();
+    CHECK(unchanged.canCommit);
+    CHECK(unchanged.revision == prepared.revision);
+    const auto appended = operation.AddFiles({second}, temp.Path(), {}).Value();
+    CHECK_FALSE(appended.canCommit);
+    CHECK(appended.canCancel);
+    CHECK(appended.phase == AssetImportPhase::Selecting);
+    REQUIRE(operation.ImportSingleItem(1, {}).Value().canCommit);
+    auto settings = prepared.items.front().settings;
+    settings["settings.quality"] = "9";
+    const auto changed = operation.SetItemSettings(0, settings).Value();
+    CHECK_FALSE(changed.canCommit);
+    CHECK(changed.canCancel);
+    CHECK(changed.phase == AssetImportPhase::Selecting);
+    CHECK_FALSE(changed.items.front().result);
+    CHECK_FALSE(changed.items.front().resolvedType);
+    CHECK(changed.items.front().sourceHash.empty());
+    CHECK(changed.items.front().sourceByteSize == 0);
+    CHECK(changed.items.back().result.has_value());
+    const auto fresh = operation.ImportSingleItem(0, {}).Value();
+    REQUIRE(fresh.canCommit);
+    CHECK(std::get<std::int64_t>(importer->receivedSettings.at(1)) == 9);
+}
+
+TEST_CASE("An in-flight importer cannot revive previous settings even after an ABA edit", "[native][assets][revision]") {
+    const ScopedTempDirectory temp{"asset-import-settings-pending"};
+    const auto source = temp.Path() / "test.obj";
+    std::ofstream{source} << "source";
+    auto importer = std::make_shared<BlockingReportingImporter>();
+    auto contribution = SettingsContribution(std::make_shared<SettingsCapturingImporter>());
+    contribution.strategy = importer;
+    JobSystem jobs;
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(std::move(contribution))};
+    const auto initial = operation.Start({.projectRoot = temp.Path(), .sourceFiles = {source}}, {}).Value();
+    auto settings = initial.items.front().settings;
+    settings["settings.quality"] = "9";
+    std::optional<Result<AssetImportSnapshot>> late;
+    std::thread worker{[&] { late = operation.ImportSingleItem(0, {}); }};
+    importer->WaitUntilProviderEntered();
+    const auto replaced = operation.SetItemSettings(0, settings);
+    const auto restored = operation.SetItemSettings(0, initial.items.front().settings);
+    importer->Release();
+    worker.join();
+    REQUIRE(replaced.HasValue());
+    REQUIRE(restored.HasValue());
+    REQUIRE(late->HasError());
+    CHECK(late->ErrorValue().code.Value() == "asset.import.superseded");
+    const auto snapshot = operation.Snapshot();
+    CHECK(snapshot.revision == restored.Value().revision);
+    CHECK(snapshot.items.front().progressMessage.empty());
+    CHECK_FALSE(snapshot.items.front().result);
+    CHECK_FALSE(snapshot.canCommit);
+    CHECK(operation.ImportSingleItem(0, {}).Value().canCommit);
+}
+
+TEST_CASE("Cancellation during a sibling import permanently revokes queued progress and results", "[native][assets][revision]") {
+    const ScopedTempDirectory temp{"asset-import-cancel-sibling"};
+    const auto source = temp.Path() / "item.obj";
+    std::ofstream{source} << "source";
+    auto importer = std::make_shared<BlockingReportingImporter>();
+    auto contribution = BasicContribution();
+    contribution.strategy = importer;
+    JobSystem jobs;
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(std::move(contribution))};
+    const AssetImportRequest request{.projectRoot = temp.Path(), .sourceFiles = {source, source}};
+    REQUIRE(operation.Start(request, {}).HasValue());
+    std::optional<Result<AssetImportSnapshot>> late;
+    std::thread worker{[&] { late = operation.ImportSingleItem(0, {}); }};
+    importer->WaitUntilProviderEntered();
+    CancellationSource stop;
+    stop.RequestCancellation();
+    const auto rejected = operation.ImportSingleItem(1, stop.Token());
+    const auto cancelled = operation.Snapshot();
+    importer->Release();
+    worker.join();
+    REQUIRE(rejected.HasError());
+    REQUIRE(late->HasError());
+    operation.Cancel();
+    CHECK(operation.AddFiles({source}, temp.Path(), {}).HasError());
+    CHECK(operation.SetItemSettings(0, {}).HasError());
+    const auto final = operation.Snapshot();
+    CHECK(final.phase == AssetImportPhase::Cancelled);
+    CHECK(final.revision == cancelled.revision);
+    CHECK_FALSE(final.items.front().result);
+    CHECK(final.items.front().progressMessage == "blocked");
+    REQUIRE(operation.Start(request, {}).HasValue());
+    CHECK(operation.ImportSingleItem(0, {}).Value().items.front().result.has_value());
 }
