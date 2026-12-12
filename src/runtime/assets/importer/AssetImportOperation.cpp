@@ -138,6 +138,16 @@ namespace Horo::Assets {
             return item;
         }
 
+        /** @brief Translate provider exceptions before the ordinary cancellation and freshness checks run. */
+        Result<PreparedAssetImport> InvokeImporter(const IAssetImporter &importer, const AssetImportInput &input,
+                                                   const CancellationToken &cancellation) {
+            try {
+                return importer.Import(input, cancellation);
+            } catch (...) {
+                return Result<PreparedAssetImport>::Failure(MakeError(ImportErrors::ProviderFailed));
+            }
+        }
+
         void MarkCancelled(AssetImportSnapshot &snapshot, std::uint64_t &revision) {
             snapshot.phase = AssetImportPhase::Cancelled;
             snapshot.canCancel = false;
@@ -377,7 +387,7 @@ namespace Horo::Assets {
         };
         input.progress = {.context = &progressContext, .report = ProjectProgress};
 
-        auto result = pending.contribution->strategy->Import(input, cancellation);
+        auto result = InvokeImporter(*pending.contribution->strategy, input, cancellation);
         const std::scoped_lock lock{mutex_};
         return FinalizeImportLocked(snapshot_, revision_, cancelled_, pending, index, std::move(result), cancellation);
     }

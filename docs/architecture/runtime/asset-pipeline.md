@@ -1888,7 +1888,11 @@ replace `current.json`, or relax digest and envelope verification on a later hit
 
 ## Errors And Diagnostics
 
-Import and cook errors are surfaced as structured diagnostics:
+Import and cook errors surface as structured diagnostics. When an importer
+or cooker throws, the owning operation reports `asset.import.provider_failed`
+or `asset.cook.cooker_failed` with source context. Raw exception text stays
+out of job results, import snapshots and build output. Providers should return
+typed errors with actionable diagnostics for expected failures.
 
 The current asset cook service also publishes typed `BuildOutputStore` records
 under one session and, when operation admission succeeds, one `OperationId`.

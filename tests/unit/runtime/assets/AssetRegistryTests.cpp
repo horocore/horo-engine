@@ -15,7 +15,8 @@
 TEST_CASE("Asset error registration still publishes identity diagnostics", "[unit][runtime][assets]") {
     const auto domain = Horo::Assets::AssetErrorDomain();
     CHECK(domain.id.Value() == "horo.asset");
-    for (const std::string_view code : {"asset.identity.invalid", "asset.type.invalid"}) {
+    for (const std::string_view code : {"asset.identity.invalid", "asset.type.invalid", "asset.import.provider_failed",
+                                        "asset.cook.cooker_failed"}) {
         const auto descriptor = std::ranges::find_if(domain.descriptors, [code](const auto *entry) {
             return entry->code.Value() == code;
         });

@@ -144,7 +144,7 @@ namespace Horo::Assets {
             return ValidateCachedSlot(request, catalog, slot, slot.cookedArtifact);
         }
 
-        /** @brief Retains source-scoped failures before the joined job boundary handles an unexpected exception. */
+        /** @brief Retains typed source failures and keeps provider exception text out of both job and build output. */
         Result<void> ExecuteCookWork(CookSlot &slot, const CookerCatalogSnapshot &catalog, const AssetCookRequest &request,
                                      const CancellationToken &jobCancellation) {
             if (jobCancellation.IsCancellationRequested()) {
@@ -160,12 +160,9 @@ namespace Horo::Assets {
                      (cooked.ErrorValue().code.Value() == CookErrors::Cancelled.code.Value() && jobCancellation.IsCancellationRequested())))
                     return JobCancelled(cooked.ErrorValue());
                 return cooked;
-            } catch (const std::exception &exception) {
-                slot.cookError = MakeError(CookErrors::CookerFailed, exception.what());
-                throw;
             } catch (...) {
                 slot.cookError = MakeError(CookErrors::CookerFailed);
-                throw;
+                return Result<void>::Failure(*slot.cookError);
             }
         }
 

@@ -56,6 +56,7 @@ namespace Horo::Assets::CookErrors {
 
 namespace Horo::Assets::ImportErrors {
     extern const ErrorCodeDescriptor NoImporter;
+    extern const ErrorCodeDescriptor ProviderFailed;
     extern const ErrorCodeDescriptor ObjNoVertices;
     extern const ErrorCodeDescriptor FbxMalformed;
     extern const ErrorCodeDescriptor ImportCancelled;

@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -356,4 +357,42 @@ TEST_CASE("AssetImportOperation publishes worker progress and cancellation witho
     worker.join();
     REQUIRE(importResult.has_value());
     CHECK(importResult->HasError());
+}
+
+TEST_CASE("Importer exceptions fail the item without exposing provider text and permit retry", "[native][assets][exception]") {
+    struct FaultingImporter final : IAssetImporter {
+        bool fail{true};
+        bool foreign{};
+        Result<PreparedAssetImport> Import(const AssetImportInput &input, const CancellationToken &) const override {
+            if (!fail)
+                return Result<PreparedAssetImport>::Success(Tests::MakeBasicPreparedAssetImport(input));
+            if (foreign)
+                throw 42;
+            throw std::runtime_error{"private-importer-detail"};
+        }
+    };
+    const ScopedTempDirectory temp{"asset-import-throw"};
+    const auto source = temp.Path() / "throw.obj";
+    std::ofstream{source} << "source";
+    auto importer = std::make_shared<FaultingImporter>();
+    SECTION("foreign exception") { importer->foreign = true; }
+    SECTION("standard exception") {}
+    auto contribution = BasicContribution();
+    contribution.strategy = importer;
+    JobSystem jobs;
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(std::move(contribution))};
+    const AssetImportRequest request{.projectRoot = temp.Path(), .sourceFiles = {source}};
+    REQUIRE(operation.Start(request, {}).HasValue());
+    const auto failed = operation.ImportSingleItem(0, {});
+    REQUIRE(failed.HasValue());
+    CHECK(failed.Value().phase == AssetImportPhase::Failed);
+    CHECK_FALSE(failed.Value().canCommit);
+    const auto &item = failed.Value().items.front();
+    CHECK_FALSE(item.result);
+    REQUIRE(item.diagnostics.size() == 1);
+    CHECK(item.diagnostics.front().code == "asset.import.provider_failed");
+    CHECK(item.diagnostics.front().message.find("private-importer-detail") == std::string::npos);
+    importer->fail = false;
+    REQUIRE(operation.Start(request, {}).HasValue());
+    CHECK(operation.ImportSingleItem(0, {}).Value().canCommit);
 }
