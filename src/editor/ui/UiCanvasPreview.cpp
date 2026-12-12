@@ -273,8 +273,7 @@ namespace Horo::Editor {
                                          .content = resolved.logicalExtent,
                                          .formFactor = state.device == UiCanvasPreviewDevice::Desktop ? UiPresentationFormFactor::Desktop
                                                                                                       : UiPresentationFormFactor::Handheld,
-                                         .available = state.device == UiCanvasPreviewDevice::Desktop ? UiPresentationCapabilities::Pointer
-                                                                                                     : UiPresentationCapabilities::Touch});
+                                         .available = state.AvailableInput()});
             if (selected.HasError())
                 return Result<std::optional<UiPresentationProfileId>>::Failure(selected.ErrorValue());
             if (const auto applied = profiles.Value().ApplyLayouts(tree, selected.Value(), descriptors); applied.HasError())

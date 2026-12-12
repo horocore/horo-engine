@@ -42,10 +42,23 @@ namespace Horo::Editor {
         std::uint8_t horizontalGuideCount{};
         std::uint8_t verticalGuideCount{};
 
+        std::optional<Runtime::Ui::UiPresentationCapabilities> inputCapabilities; /**< Absent uses the virtual device preset. */
+
+        /** @brief Resolves the virtual input devices independently of the physical editor host.
+         * @return Explicit capability set (including None), or the selected preview preset.
+         */
+        [[nodiscard]] Runtime::Ui::UiPresentationCapabilities AvailableInput() const noexcept {
+            using Capabilities = Runtime::Ui::UiPresentationCapabilities;
+            constexpr auto desktop = static_cast<Capabilities>(static_cast<unsigned>(Capabilities::Keyboard) |
+                                                               static_cast<unsigned>(Capabilities::Pointer));
+            return inputCapabilities.value_or(device == UiCanvasPreviewDevice::Desktop ? desktop : Capabilities::Touch);
+        }
+
         /** @brief Checks device, tool and bounded viewport controls. @return Whether preview input is valid. */
         [[nodiscard]] bool IsValid() const noexcept {
             return device < UiCanvasPreviewDevice::Count && tool < UiCanvasLayoutTool::Count && zoomPercent >= 10 && zoomPercent <= 800 &&
-                   grid > 0 && horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size();
+                   grid > 0 && horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size() &&
+                   Runtime::Ui::UiPresentationProfileSelector{.required = AvailableInput()}.IsValid();
         }
         [[nodiscard]] bool operator==(const UiCanvasPreviewState &) const noexcept = default;
     };

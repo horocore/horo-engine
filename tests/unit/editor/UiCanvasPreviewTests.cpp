@@ -17,7 +17,8 @@ namespace {
         return T::Create(bytes).Value();
     }
 
-    UiDocument Document(bool profiles = false, const UiElementPresentation *presentation = nullptr) {
+    UiDocument Document(bool profiles = false, const UiElementPresentation *presentation = nullptr,
+                        UiPresentationProfileSelector selector = {.formFactor = UiPresentationFormFactor::Handheld}) {
         UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(1).Value()};
         REQUIRE(builder
                     .AddCanvas({.id = Id<UiCanvasId>(2),
@@ -43,7 +44,7 @@ namespace {
                     .AddPresentationProfiles(
                         {Id<UiCanvasId>(2),
                          UiPresentationProfileRevision::Create(1).Value(),
-                         {{Id<UiPresentationProfileId>(5), 1, {.formFactor = UiPresentationFormFactor::Handheld}, {{panel.id, compact}}}}})
+                         {{Id<UiPresentationProfileId>(5), 1, selector, {{panel.id, compact}}}}})
                     .HasValue());
         }
         auto source = std::move(builder).Build();
@@ -114,6 +115,40 @@ TEST_CASE("Canvas preview evaluates real Runtime UI layout and device profiles w
     REQUIRE(rotated.HasValue());
     CHECK(rotated.Value().viewport.pixelExtent == UiCanvasPixelExtent{2532, 1170});
     CHECK(rotated.Value().viewport.safeAreaInsets.left == 102);
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
+TEST_CASE("Desktop preview supplies keyboard and pointer profile evidence together", "[ui_canvas][preview][input]") {
+    using enum UiPresentationCapabilities;
+    constexpr auto desktop = static_cast<UiPresentationCapabilities>(static_cast<unsigned>(Keyboard) | static_cast<unsigned>(Pointer));
+    const auto source = Document(true, nullptr, {.required = desktop});
+    const auto preview = BuildUiCanvasPreview(source, {}, Instance());
+    REQUIRE(preview.HasValue());
+    CHECK(preview.Value().profile == Id<UiPresentationProfileId>(5));
+    CHECK(preview.Value().boxes.back().bounds.extent.width == 40 * 64);
+}
+
+TEST_CASE("Virtual gamepad and touch capabilities select authored layouts independently of device", "[ui_canvas][preview][input]") {
+    using enum UiPresentationCapabilities;
+    constexpr auto both = static_cast<UiPresentationCapabilities>(static_cast<unsigned>(Touch) | static_cast<unsigned>(Gamepad));
+    const auto source = Document(true, nullptr, {.required = both});
+    const auto before = SerializeUiDocument(source).Value();
+    UiCanvasPreviewState state;
+    state.device = GENERATE(UiCanvasPreviewDevice::Desktop, UiCanvasPreviewDevice::Phone, UiCanvasPreviewDevice::Tablet);
+    const auto instance = Instance();
+    for (const auto input : {None, Touch, Gamepad, both}) {
+        state.inputCapabilities = input;
+        const auto preview = BuildUiCanvasPreview(source, state, instance);
+        REQUIRE(preview.HasValue());
+        CHECK(preview.Value().profile.has_value() == (input == both));
+        CHECK(preview.Value().boxes.back().bounds.extent.width == (input == both ? 40 : 100) * 64);
+    }
+    state.inputCapabilities = static_cast<UiPresentationCapabilities>(128);
+    CHECK(BuildUiCanvasPreview(source, state, instance).HasError());
+    state.inputCapabilities.reset();
+    const auto restored = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(restored.HasValue());
+    CHECK_FALSE(restored.Value().profile.has_value());
     CHECK(SerializeUiDocument(source).Value() == before);
 }
 
