@@ -1,4 +1,5 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "HeadlessAiTestSupport.h"
 #include "HeadlessCookedDecisionAdmission.h"
 #include "HeadlessNetworkServices.h"
 #include "Horo/AI/AIErrors.h"
@@ -369,7 +370,7 @@ namespace Horo::Application::PrefabAtomicTest {
             Assets::MemoryAssetProvider bytes;
             Assets::AssetLoadService loader{jobs, bytes};
             Assets::AssetRegistry registry;
-            const Internal::HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{3}};
+            const auto load = AiTestSupport::SceneLoad();
             Internal::HeadlessSceneActivationInput input{Physics::PhysicsRuntimeMode::Canonical, Physics::Settings(), registry, loader,
                                                          load};
             input.aiSettings.missingController = AI::AiMissingControllerPolicy::PreserveInactive;
@@ -400,7 +401,8 @@ namespace Horo::Application::PrefabAtomicTest {
                 {NetworkModeServiceKind::Scene, role, {}, world.kind, world.scene});
             REQUIRE(built.HasValue());
             CHECK_FALSE(health(world, 0));
-            REQUIRE(built.Value()->Prepare().HasValue());
+            const auto prepared = AiTestSupport::PrepareScene(*built.Value());
+            REQUIRE(prepared.HasValue());
             REQUIRE(built.Value()->Activate().HasValue());
             const auto report = health(world, 0);
             if (world.kind == NetworkModeWorldKind::Client) {
@@ -430,7 +432,7 @@ namespace Horo::Application::PrefabAtomicTest {
             Assets::MemoryAssetProvider bytes;
             Assets::AssetLoadService loader{jobs, bytes};
             Assets::AssetRegistry registry;
-            const Internal::HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{3}};
+            const auto load = AiTestSupport::SceneLoad();
             std::array catalog{controller.descriptor};
             Internal::HeadlessSceneActivationInput input{Physics::PhysicsRuntimeMode::Canonical,
                                                          Physics::Settings(),
@@ -477,7 +479,7 @@ namespace Horo::Application::PrefabAtomicTest {
                 {NetworkModeServiceKind::Scene, role, {}, world, {7}});
             REQUIRE(built.HasValue());
             auto &sceneService = *built.Value();
-            const auto prepared = sceneService.Prepare();
+            const auto prepared = AiTestSupport::PrepareScene(sceneService);
             if (admitted) {
                 REQUIRE(prepared.HasValue());
                 REQUIRE(sceneService.Activate().HasValue());
@@ -731,8 +733,7 @@ namespace Horo::Application::PrefabAtomicTest {
             Assets::AssetLoadService loader{jobs, bytes};
             Assets::AssetRegistry registry;
             CancellationSource cancellation;
-            const Internal::HeadlessSceneLoadBoundary load{cancellation.Token(),
-                                                           std::chrono::steady_clock::now() + std::chrono::seconds{3}};
+            const auto load = AiTestSupport::SceneLoad(cancellation.Token());
             std::array catalog{controller.descriptor};
             Internal::HeadlessSceneActivationInput input{Physics::PhysicsRuntimeMode::Canonical,
                                                          Physics::Settings(),
@@ -866,7 +867,7 @@ namespace Horo::Application::PrefabAtomicTest {
             };
             auto sceneService = service(NetworkModeServiceKind::Scene);
             REQUIRE(sceneService.HasValue());
-            const auto prepared = sceneService.Value()->Prepare();
+            const auto prepared = AiTestSupport::PrepareScene(*sceneService.Value());
             if (!seatsAdmitted) {
                 REQUIRE(prepared.HasError());
                 CHECK(prepared.ErrorValue().code.Value() == AI::AIErrors::SchedulerBudgetExhausted.code.Value());
@@ -2247,7 +2248,7 @@ namespace Horo::Application::PrefabAtomicTest {
             Assets::AssetLoadService loader{jobs, committed.Value()->SceneProvider()};
             Assets::AssetLoadService prefabLoader{jobs, committed.Value()->ArtifactProvider()};
             CancellationSource startup;
-            const Internal::HeadlessSceneLoadBoundary load{startup.Token(), std::chrono::steady_clock::now() + std::chrono::seconds{5}};
+            const auto load = AiTestSupport::SceneLoad(startup.Token());
             std::array catalog{controller.descriptor};
             if (capturePerceptionReplay)
                 catalog.front().perceptionEndpoints = PerceptionEndpoints();
@@ -2329,7 +2330,7 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto built = composed.Value().factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Scene)](
                 {NetworkModeServiceKind::Scene, role, {}, world, {7}});
             REQUIRE(built.HasValue());
-            const auto prepared = built.Value()->Prepare();
+            const auto prepared = AiTestSupport::PrepareScene(*built.Value());
             if (expected) {
                 REQUIRE(prepared.HasError());
                 CHECK(prepared.ErrorValue().code.Value() == expected->code.Value());
