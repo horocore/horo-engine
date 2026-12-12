@@ -2,6 +2,7 @@
 #include "Horo/Audio/AudioAcousticDebug.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <memory>
 #include <type_traits>
 
@@ -123,6 +124,22 @@ namespace Horo::Audio {
         CHECK(f.snapshot.omittedProbes == 1);
         CHECK_FALSE(f.snapshot.cost.workerCpuNanoseconds);
         CHECK_FALSE(f.snapshot.cost.residentBytes);
+    }
+
+    TEST_CASE("Acoustic capture enforces the delay ceiling on every admitted path", "[audio][acoustic][debug]") {
+        AcousticDebugFixture f;
+        f.Settle();
+        auto &arrivals = f.report.results[0].arrivals;
+        arrivals.count = 2;
+        arrivals.paths[1] = arrivals.paths[0];
+        auto &delay = arrivals.paths[1].delaySeconds;
+        delay = f.report.quality.maximumDelaySeconds;
+        REQUIRE(CaptureAudioAcousticDebug(f.geometry, f.input, f.snapshot) == AudioAcousticDebugStatus::Ok);
+        REQUIRE(f.snapshot.sources[0].arrivals.count == 2);
+
+        delay = std::nextafter(delay, MaximumAudioAcousticPathDelaySeconds);
+        CHECK(CaptureAudioAcousticDebug(f.geometry, f.input, f.snapshot) == AudioAcousticDebugStatus::InvalidReport);
+        CHECK(f.snapshot.sources[0].arrivals.paths[1].delaySeconds == f.report.quality.maximumDelaySeconds);
     }
 
     TEST_CASE("Stale acoustic evidence cannot overwrite the last captured frame", "[audio][acoustic][debug]") {

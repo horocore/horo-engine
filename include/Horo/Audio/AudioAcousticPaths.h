@@ -43,6 +43,12 @@ namespace Horo::Audio {
 
         /** @brief Check control and diagnostic limits. @return True for finite ceilings within the hard contract. */
         [[nodiscard]] bool IsValid() const noexcept;
+
+        /** @brief Apply the same admission rules to provider results and diagnostic evidence.
+         * @param arrivals Complete active prefix from a successful path solver.
+         * @return Ok, InvalidCapabilities, InvalidResult or BudgetExceeded. No partial arrivals are admitted.
+         */
+        [[nodiscard]] AudioAcousticStatus Classify(const AudioAcousticPathSet &arrivals) const noexcept;
     };
 
     /** @brief Optional path solver outcome, independent of the basic occlusion result. */

@@ -22,18 +22,13 @@ namespace Horo::Audio {
                 return {ProviderUnavailable, {}};
             if (result.state == AudioAcousticPathState::Failed)
                 return {ProviderFailed, {}};
-            if (result.state != AudioAcousticPathState::Ready || !ValidateAudioAcousticPathSet(result.arrivals))
+            if (result.state != AudioAcousticPathState::Ready)
                 return {InvalidResult, {}};
-            if (result.arrivals.count > quality.maximumPaths)
-                return {BudgetExceeded, {}};
+            if (const auto status = quality.Classify(result.arrivals); status != Ok)
+                return {status, {}};
 
             AudioAcousticPathOutcome outcome{Ok, {}};
-            for (std::size_t index = 0; index < result.arrivals.count; ++index) {
-                const auto &path = result.arrivals.paths[index];
-                if (path.delaySeconds > quality.maximumDelaySeconds)
-                    return {BudgetExceeded, {}};
-                outcome.arrivals.paths[index] = path;
-            }
+            std::copy_n(result.arrivals.paths.begin(), result.arrivals.count, outcome.arrivals.paths.begin());
             outcome.arrivals.count = result.arrivals.count;
             return outcome;
         }
@@ -58,6 +53,21 @@ namespace Horo::Audio {
     /** @copydoc AudioAcousticPathQuality::IsValid */
     bool AudioAcousticPathQuality::IsValid() const noexcept {
         return maximumPaths <= MaximumAudioAcousticPaths && Bounded(maximumDelaySeconds, MaximumAudioAcousticPathDelaySeconds);
+    }
+
+    /** @copydoc AudioAcousticPathQuality::Classify */
+    AudioAcousticStatus AudioAcousticPathQuality::Classify(const AudioAcousticPathSet &arrivals) const noexcept {
+        using enum AudioAcousticStatus;
+        if (!IsValid())
+            return InvalidCapabilities;
+        if (!ValidateAudioAcousticPathSet(arrivals))
+            return InvalidResult;
+        if (arrivals.count > maximumPaths)
+            return BudgetExceeded;
+        for (const auto &path : std::span{arrivals.paths}.first(arrivals.count))
+            if (path.delaySeconds > maximumDelaySeconds)
+                return BudgetExceeded;
+        return Ok;
     }
 
     /** @copydoc AdvanceAudioAcousticPaths */

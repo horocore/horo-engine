@@ -32,7 +32,7 @@ namespace Horo::Audio {
                     continue;
                 }
                 if (path.status == AudioAcousticStatus::Ok) {
-                    if (path.arrivals.count > report.quality.maximumPaths || !ValidateAudioAcousticPathSet(path.arrivals))
+                    if (report.quality.Classify(path.arrivals) != AudioAcousticStatus::Ok)
                         return false;
                 } else if (path.arrivals.count != 0) {
                     return false;
