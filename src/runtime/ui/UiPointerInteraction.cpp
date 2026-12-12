@@ -413,17 +413,12 @@ namespace Horo::Runtime::Ui {
         for (std::size_t index = 0; index < samples.size(); ++index) {
             const auto processed = ProcessSample(environment, resolved[index], samples[index], nextSequence, result);
             if (processed.HasError()) {
-                for (auto &contact : contacts_)
-                    contact = {};
-                accessibleDrag_.reset();
-                hovered_ = {};
+                CancelTransient();
                 return Result<UiPointerInteractionResult>::Failure(processed.ErrorValue());
             }
         }
         if (const auto ticked = Tick(environment, nextSequence, result); ticked.HasError()) {
-            for (auto &contact : contacts_)
-                contact = {};
-            hovered_ = {};
+            CancelTransient();
             return Result<UiPointerInteractionResult>::Failure(ticked.ErrorValue());
         }
         for (const auto &contact : contacts_)

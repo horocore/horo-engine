@@ -38,6 +38,8 @@ namespace Horo::Runtime::Ui {
                     return Result<UiEventResponse>::Success({});
                 const auto kind = event.gesture->kind;
                 ++counts[static_cast<std::size_t>(kind)];
+                if (kind == failure)
+                    return Result<UiEventResponse>::Failure(MakeError(UiErrors::EventDispatchRouteInvalidated));
                 if (interrupt == kind) {
                     if (shutdown)
                         interaction->Shutdown();
@@ -61,6 +63,7 @@ namespace Horo::Runtime::Ui {
             std::array<std::uint32_t, static_cast<std::size_t>(UiGestureKind::Count)> counts{};
             std::uint32_t defaults{};
             UiGestureKind prevented{UiGestureKind::Count};
+            UiGestureKind failure{UiGestureKind::Count};
             UiGestureKind interrupt{UiGestureKind::Count};
             UiPointerInteraction *interaction{};
             UiPointerCaptureStore *captures{};
@@ -162,6 +165,10 @@ namespace Horo::Runtime::Ui {
 
             Result<UiPointerInteractionResult> PumpWorld(std::span<const UiPointerSample> samples, const std::uint64_t time) {
                 return interaction->Pump({tree, hit, presented, captures, dispatcher, observer}, {}, samples, time, sequence);
+            }
+
+            Result<UiPointerInteractionResult> Accessible(const UiAccessibleGesture gesture) {
+                return interaction->Accessible({tree, hit, presented, captures, dispatcher, observer}, target, gesture, sequence);
             }
         };
 
@@ -306,10 +313,7 @@ namespace Horo::Runtime::Ui {
                 CHECK(fixture.observer.Count(UiGestureKind::LongPress) == 0);
             }
             SECTION("a retained focus target cannot activate through accessibility") {
-                const auto rejected =
-                    fixture.interaction->Accessible({fixture.tree, fixture.hit, fixture.presented, fixture.captures, fixture.dispatcher,
-                                                     fixture.observer},
-                                                    fixture.target, UiAccessibleGesture::Activate, fixture.sequence);
+                const auto rejected = fixture.Accessible(UiAccessibleGesture::Activate);
                 REQUIRE(rejected.HasError());
                 CHECK(rejected.ErrorValue().code.Value() == UiErrors::HitTestNotPresented.code.Value());
             }
@@ -327,6 +331,26 @@ namespace Horo::Runtime::Ui {
             REQUIRE(fixture.PumpWorld(press, 602).HasValue());
             REQUIRE(fixture.PumpWorld(release, 603).HasValue());
             CHECK(fixture.observer.Count(UiGestureKind::Tap) == 1);
+        }
+
+        TEST_CASE("World pointer timer failure retires an accessible drag before routing another default",
+                  "[runtime_ui][pointer][world][qualification]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            REQUIRE(fixture.Accessible(UiAccessibleGesture::PickUp).HasValue());
+            const std::array press{WorldSample(UiPointerEdge::Press)};
+            REQUIRE(fixture.PumpWorld(press, 1).Value().activePointers == 1);
+
+            fixture.observer.failure = UiGestureKind::LongPress;
+            const auto failed = fixture.PumpWorld({}, 601);
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == UiErrors::EventDispatchRouteInvalidated.code.Value());
+            CHECK(fixture.captures.IsDrained());
+            CHECK(fixture.Accessible(UiAccessibleGesture::Drop).HasError());
+            CHECK(fixture.observer.Count(UiGestureKind::Drop) == 0);
+
+            REQUIRE(fixture.Accessible(UiAccessibleGesture::PickUp).HasValue());
+            REQUIRE(fixture.Accessible(UiAccessibleGesture::Drop).HasValue());
+            CHECK(fixture.observer.Count(UiGestureKind::Drop) == 1);
         }
 
         TEST_CASE("A world ray cannot apply a default after its presented plane is replaced", "[runtime_ui][pointer][world]") {
