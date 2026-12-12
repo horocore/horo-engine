@@ -43,6 +43,7 @@ namespace Horo::Application {
             int reject{-1};
             bool throwOnLaunch{};
             bool revokeDuringPrepare{};
+            std::size_t revokeOnAdmission{entered.size()};
 
             auto Lease(PlayPreviewRun identity) {
                 return PlayPreviewWorkspace::Acquire(plan, project, user, caps, root, identity);
@@ -64,6 +65,8 @@ namespace Horo::Application {
             PlayPreviewAdmission Admission(PlayPreviewRun identity, std::size_t index) noexcept override {
                 if (identity != run || index >= entered.size())
                     return PlayPreviewAdmission::Rejected;
+                if (index == revokeOnAdmission)
+                    ++caps.generation;
                 return entered[index].load() ? readiness[index] : PlayPreviewAdmission::Pending;
             }
 
@@ -197,6 +200,41 @@ namespace Horo::Application {
         CHECK(failed.phase == PlayPreviewPhase::Failed);
         CHECK(failed.end == PlayPreviewEnd::Refused);
         CHECK(active == 0);
+    }
+
+    TEST_CASE_METHOD(PreviewOwner, "Preview admission cannot dispatch or publish readiness after the owner generation changes",
+                     "[network][preview_session][authority]") {
+        auto session = Start().Value();
+        REQUIRE(Wait([&] {
+            return entered[0].load();
+        }));
+        readiness[0] = PlayPreviewAdmission::Ready;
+        SECTION("listener admission revokes authority before clients are dispatched") {
+            revokeOnAdmission = 0;
+        }
+        SECTION("final client admission revokes authority before Running is published") {
+            REQUIRE(session->Pump(project, user, caps).phase == PlayPreviewPhase::StartingClients);
+            REQUIRE(Wait([&] {
+                return entered[1] && entered[2];
+            }));
+            readiness.fill(PlayPreviewAdmission::Ready);
+            revokeOnAdmission = 2;
+        }
+        const auto failed = session->Pump(project, user, caps);
+        CHECK(failed.phase == PlayPreviewPhase::Failed);
+        CHECK(failed.end == PlayPreviewEnd::Stale);
+        CHECK(active == 0);
+        for (std::size_t i = 0; i < failed.count; ++i) {
+            const bool dispatched = i <= revokeOnAdmission;
+            CHECK(failed.participants[i].launched == dispatched);
+            CHECK(failed.participants[i].finished == dispatched);
+            CHECK_FALSE(failed.participants[i].admitted);
+        }
+        CHECK(session->Pump(project, user, caps).end == PlayPreviewEnd::Stale);
+        --caps.generation;
+        auto replacement = Lease({4, 2});
+        REQUIRE(replacement.HasValue());
+        CHECK(replacement.Value()->Release({4, 2}).HasValue());
     }
 
     TEST_CASE_METHOD(PreviewOwner, "A foreign runner exception cannot attest process tree termination", "[network][preview_session]") {

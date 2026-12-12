@@ -1647,7 +1647,9 @@ ordinal, role and stream counts. Neither command lines nor raw child output
 enter presentation. The host pumps the owner independently of panel lifetime,
 including while admission is pending. Only independent readiness evidence
 from the exact listener run permits client launch. Every participant must
-be admitted before the group becomes running.
+be admitted before the group becomes running. Recheck the plan and startup
+deadline before each dispatch and after the last readiness callback. A host
+refresh during admission must cancel the old run before publishing readiness.
 
 Any exit requests group cancellation. Owner stop, startup timeout, refusal,
 changed preflight evidence and destruction drain all dispatched process trees

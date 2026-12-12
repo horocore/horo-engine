@@ -157,25 +157,30 @@ namespace Horo::Application {
             return Observe();
         }
 
-        /** @brief Revalidate host evidence for every dispatched participant, including while running. */
-        void Advance() {
+        /** @brief Poll dispatched participants and propose a phase. A host poll can supersede the authority for later launches. */
+        PlayPreviewPhase Advance(const auto &authorized) {
             bool allReady = true;
             for (std::size_t i = 0; i < snapshot.count && terminal.load() == PlayPreviewEnd::None; ++i) {
                 auto &row = snapshot.participants[i];
-                if (!row.launched)
+                if (!row.launched) {
+                    if (!authorized())
+                        return snapshot.phase;
                     Launch(i);
+                }
                 const auto admission = children[i].dispatched.load() ? host.Admission(snapshot.run, i) : PlayPreviewAdmission::Pending;
+                if (terminal.load() != PlayPreviewEnd::None)
+                    return snapshot.phase;
                 if (admission != PlayPreviewAdmission::Ready) {
                     if (admission != PlayPreviewAdmission::Pending || row.admitted)
                         Cancel(PlayPreviewEnd::Refused);
                     if (i == 0)
-                        return;
+                        return snapshot.phase;
                     allReady = false;
                 } else {
                     row.admitted = true;
                 }
             }
-            snapshot.phase = allReady ? PlayPreviewPhase::Running : PlayPreviewPhase::StartingClients;
+            return allReady ? PlayPreviewPhase::Running : PlayPreviewPhase::StartingClients;
         }
     };
 
@@ -221,12 +226,22 @@ namespace Horo::Application {
         auto &impl = *impl_;
         if (!impl.workspace)
             return impl.snapshot;
-        if (ValidatePlayTopologyPlan(impl.workspace->Plan(), catalog, user, capabilities).HasError())
-            return impl.Finish(PlayPreviewEnd::Stale);
-        if (impl.snapshot.phase != PlayPreviewPhase::Running && Clock::now() >= impl.deadline)
-            return impl.Finish(PlayPreviewEnd::Timeout);
+        const auto authorized = [&] {
+            if (impl.terminal.load() != PlayPreviewEnd::None)
+                return false;
+            if (ValidatePlayTopologyPlan(impl.workspace->Plan(), catalog, user, capabilities).HasError())
+                impl.Cancel(PlayPreviewEnd::Stale);
+            else if (impl.snapshot.phase != PlayPreviewPhase::Running && Clock::now() >= impl.deadline)
+                impl.Cancel(PlayPreviewEnd::Timeout);
+            return impl.terminal.load() == PlayPreviewEnd::None;
+        };
         try {
-            impl.Advance();
+            if (authorized()) {
+                const auto phase = impl.Advance(authorized);
+                // Keep the startup deadline in force through the last admission callback.
+                if (authorized())
+                    impl.snapshot.phase = phase;
+            }
         } catch (...) {
             return impl.Finish(PlayPreviewEnd::LaunchFailed);
         }
