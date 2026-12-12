@@ -368,3 +368,31 @@ TEST_CASE("Canvas preview input controls publish combined capabilities and resto
     CHECK(state.AvailableInput() == Input::Touch);
     CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
 }
+
+TEST_CASE("Keyboard preview scaling publishes a workspace update without changing zoom", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    source.preview.state.zoomPercent = 175;
+    UiCanvasDocumentView view{harness.context};
+    for (int frame = 0; frame < 3; ++frame)
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    auto *window = ImGui::FindWindowByName("UiCanvasDocumentHost");
+    REQUIRE(window);
+    const auto owner = window->GetID(static_cast<int>(source.identity.instance.Value()));
+    const auto slider = ImHashStr("slider", 0, ImHashStr("##preview_user_scale", 0, owner));
+    ImGui::SetFocusID(slider, window);
+    io.AddKeyEvent(ImGuiKey_RightArrow, true);
+    const auto action = DrawCanvas(view, source);
+    REQUIRE(action.kind == UiCanvasActionKind::UpdatePreview);
+    REQUIRE(action.preview);
+    CHECK(action.document == source.identity.instance);
+    CHECK(action.state == source.state);
+    CHECK(action.preview->userScalePercent == 105);
+    CHECK(action.preview->zoomPercent == 175);
+    source.preview.state = *action.preview;
+    io.AddKeyEvent(ImGuiKey_RightArrow, false);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+}

@@ -6003,6 +6003,7 @@
     "workspace.ui_canvas.preview.pointer": {"text": "Pointer"},
     "workspace.ui_canvas.preview.gamepad": {"text": "Gamepad"},
     "workspace.ui_canvas.preview.touch": {"text": "Touch"},
+    "workspace.ui_canvas.preview.user_scale": {"text": "Preview UI scale"},
     "workspace.ui_canvas.preview.reset_inputs": {"text": "Use device defaults"},
     "workspace.ui_canvas.preview.desktop": {"text": "Desktop 1920 x 1080, 1x"},
     "workspace.ui_canvas.preview.phone": {"text": "Phone 1170 x 2532, 3x"},

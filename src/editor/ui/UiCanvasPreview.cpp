@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <numeric>
 #include <set>
 
 namespace Horo::Editor {
@@ -50,6 +51,9 @@ namespace Horo::Editor {
                 case Count:
                     break;
             }
+            const auto percent = static_cast<std::uint32_t>(state.userScalePercent);
+            const auto divisor = std::gcd(percent, 100U);
+            result.userUiScale = {percent / divisor, 100U / divisor};
             if (state.rotated) {
                 std::swap(result.pixelExtent.width, result.pixelExtent.height);
                 const auto insets = result.safeAreaInsets;

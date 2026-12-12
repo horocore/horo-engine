@@ -246,6 +246,12 @@ namespace Horo::Editor {
                 Ui::ComboControl("preview_device", &device, devices.data(), static_cast<int>(devices.size()), context.theme.fonts);
             state.device = static_cast<UiCanvasPreviewDevice>(device);
             changed |= DrawPreviewInputs(context, state);
+            const auto *scaleLabel = label("workspace.ui_canvas.preview.user_scale");
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, scaleLabel, Theme::Muted(), context.theme.fonts);
+            const auto previousScale = state.userScalePercent;
+            Ui::SliderIntControl(scaleLabel, "##preview_user_scale", &state.userScalePercent, UiCanvasPreviewState::MinimumScalePercent,
+                                 UiCanvasPreviewState::MaximumScalePercent, Ui::SliderValueFormat::Percent, context.theme.fonts, 5);
+            changed |= previousScale != state.userScalePercent;
             changed |= Ui::CheckboxControl(label("workspace.ui_canvas.preview.rotate"), &state.rotated, context.theme.fonts);
             auto tools = std::array{label("workspace.ui_canvas.preview.select"), label("workspace.ui_canvas.preview.move"),
                                     label("workspace.ui_canvas.preview.resize"), label("workspace.ui_canvas.preview.anchors")};

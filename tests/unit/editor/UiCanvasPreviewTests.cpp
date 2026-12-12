@@ -186,6 +186,39 @@ TEST_CASE("Canvas focus preview uses authored participation and ancestor eligibi
     CHECK(SerializeUiDocument(source).Value() == before);
 }
 
+TEST_CASE("Preview user scale selects responsive layouts independently of canvas zoom", "[ui_canvas][preview][accessibility]") {
+    const auto source = Document(true, nullptr, {.width = {.maximum = 600 * 64}});
+    const auto before = SerializeUiDocument(source).Value();
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    const auto baseline = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(baseline.HasValue());
+    REQUIRE_FALSE(baseline.Value().profile);
+    state.zoomPercent = 200;
+    state.userScalePercent = 200;
+    const auto scaled = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(scaled.HasValue());
+    CHECK(scaled.Value().viewport.userUiScale == UiCanvasScaleFactor{2, 1});
+    CHECK(scaled.Value().canvas.userUiScale == UiCanvasScaleFactor{2, 1});
+    CHECK(scaled.Value().canvas.fontScale == baseline.Value().canvas.fontScale);
+    CHECK(scaled.Value().canvas.pixelExtent == baseline.Value().canvas.pixelExtent);
+    CHECK(scaled.Value().profile == Id<UiPresentationProfileId>(5));
+    CHECK(scaled.Value().boxes.back().bounds.extent.width == 40 * 64);
+    for (const int invalid : {49, 301}) {
+        state.userScalePercent = invalid;
+        CHECK(BuildUiCanvasPreview(source, state, instance).HasError());
+    }
+    for (const int percent : {50, 125, 300, 100}) {
+        state.userScalePercent = percent;
+        const auto preview = BuildUiCanvasPreview(source, state, instance);
+        REQUIRE(preview.HasValue());
+        const auto factor = preview.Value().canvas.userUiScale;
+        CHECK(factor.numerator * 100 == factor.denominator * percent);
+        CHECK(preview.Value().profile.has_value() == (percent == 300));
+    }
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
 TEST_CASE("Preview zoom does not alter logical layout and invalid evidence never mutates source", "[ui_canvas][preview]") {
     const auto source = Document();
     UiCanvasPreviewState state;

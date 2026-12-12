@@ -44,6 +44,10 @@ namespace Horo::Editor {
 
         std::optional<Runtime::Ui::UiPresentationCapabilities> inputCapabilities; /**< Absent uses the virtual device preset. */
 
+        static constexpr int MinimumScalePercent = 50;
+        static constexpr int MaximumScalePercent = 300;
+        int userScalePercent{100}; /**< Virtual Runtime UI user scale, independent of editor zoom. */
+
         /** @brief Resolves the virtual input devices independently of the physical editor host.
          * @return Explicit capability set (including None), or the selected preview preset.
          */
@@ -57,6 +61,7 @@ namespace Horo::Editor {
         /** @brief Checks device, tool and bounded viewport controls. @return Whether preview input is valid. */
         [[nodiscard]] bool IsValid() const noexcept {
             return device < UiCanvasPreviewDevice::Count && tool < UiCanvasLayoutTool::Count && zoomPercent >= 10 && zoomPercent <= 800 &&
+                   userScalePercent >= MinimumScalePercent && userScalePercent <= MaximumScalePercent &&
                    grid > 0 && horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size() &&
                    Runtime::Ui::UiPresentationProfileSelector{.required = AvailableInput()}.IsValid();
         }

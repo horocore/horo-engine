@@ -16,6 +16,7 @@ namespace {
         "workspace.ui_canvas.preview.pointer",
         "workspace.ui_canvas.preview.gamepad",
         "workspace.ui_canvas.preview.touch",
+        "workspace.ui_canvas.preview.user_scale",
         "workspace.ui_canvas.preview.reset_inputs",
         "workspace.ui_canvas.preview.desktop",
         "workspace.ui_canvas.preview.phone",

@@ -142,6 +142,7 @@ namespace Horo::Editor {
                 return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
             const bool resolve = projection.preview.state.device != action.preview->device ||
                                  projection.preview.state.rotated != action.preview->rotated ||
+                                 projection.preview.state.userScalePercent != action.preview->userScalePercent ||
                                  projection.preview.state.AvailableInput() != action.preview->AvailableInput();
             projection.preview.state = *action.preview;
             if (resolve)
