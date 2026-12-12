@@ -34,7 +34,9 @@ and retained observation. An unpresented hit snapshot has
 `runtime_ui.hit_test.not_presented`. A failed callback retains its bounded phase
 observation and cannot be reported as a successful default. Device replacement
 must preserve existing queued actions and reject held input until a neutral
-sample commits.
+sample commits. A simultaneous binding change must retire a disconnected
+controller's glyphs in the frame requesting rebind. A successful rebind also
+rechecks player assignment before publishing glyphs, even without a new frame.
 
 ## Running the matrix
 

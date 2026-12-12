@@ -470,6 +470,38 @@ namespace Horo::Runtime::Ui {
             CHECK(secondActions.QueuedCount() == 1);
         }
 
+        TEST_CASE("Binding replacement withdraws a lost gamepad before publishing navigation glyphs",
+                  "[runtime_ui][navigation][reload][glyph]") {
+            Fixture fixture;
+            REQUIRE(fixture.Begin().SetGamepadButton(fixture.pad, Input::GamepadButton::South, true));
+            const auto admitted = fixture.Commit(1);
+            REQUIRE(admitted.requests[0]);
+            REQUIRE(admitted.presentation.device == fixture.pad);
+
+            auto &router = fixture.input.Router();
+            REQUIRE(router.SetActionMap(DefaultUiNavigationActions(fixture.contextId)).HasValue());
+            SECTION("Disconnect on the first frame awaiting rebind") {
+                REQUIRE(fixture.Begin().DisconnectGamepad(fixture.pad));
+                const auto pending = fixture.Commit(2);
+                REQUIRE(pending.status == UiNavigationInputStatus::NeedsRebind);
+                CHECK_FALSE(pending.presentation.device);
+                CHECK(pending.presentation.modality == Input::InputModality::Unknown);
+            }
+            SECTION("Assignment withdrawn just before explicit rebind") {
+                fixture.Begin();
+                REQUIRE(fixture.Commit(2).status == UiNavigationInputStatus::NeedsRebind);
+                router.UnassignGamepad(fixture.pad);
+            }
+
+            REQUIRE(fixture.adapter->Rebind(router, fixture.context, fixture.graph, fixture.actions).HasValue());
+            const auto presentation = fixture.adapter->Presentation();
+            CHECK_FALSE(presentation.device);
+            CHECK(presentation.modality == Input::InputModality::Unknown);
+            CHECK(presentation.revision == admitted.presentation.revision + 1);
+            CHECK(fixture.actions.QueuedCount() == 1);
+            CHECK(fixture.FocusSlot() == 11);
+        }
+
         TEST_CASE("Published reload and profile changes require explicit rebind without touching old queued actions",
                   "[runtime_ui][navigation][reload]") {
             Fixture fixture;
