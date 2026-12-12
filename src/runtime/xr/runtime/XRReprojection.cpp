@@ -300,7 +300,8 @@ namespace Horo::XR {
             return std::nullopt;
         const auto &previous = *previousProjection_;
         const auto prediction = plan.PredictedDisplayTime();
-        if (prediction != current_.predictedDisplayTime || !CompatibleHistory(plan, previous.plan) ||
+        if (plan.Views().size() != current_.locatedViews || current_.locatedViews != reprojection_->viewCount ||
+            prediction != current_.predictedDisplayTime || !CompatibleHistory(plan, previous.plan) ||
             !UnchangedReference(plan, currentReference_, previous.plan, previous.reference))
             return std::nullopt;
         const auto interval = prediction.Nanoseconds() - previous.plan.PredictedDisplayTime().Nanoseconds();

@@ -140,9 +140,10 @@ namespace Horo::XR {
         }
 
         /** @brief Opens an actual projection transaction with the ordinary color allocation. */
-        void BeginProjection(XRFrameLifecycle &frames, const XRFrameId &frame, const XRSwapchainImageId &color) {
+        void BeginProjection(XRFrameLifecycle &frames, const XRFrameId &frame, const XRSwapchainImageId &color,
+                             const std::uint32_t viewCount = 2) {
             REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
-            REQUIRE(frames.LocateViews(frame, 2) == XRFrameStatus::Ok);
+            REQUIRE(frames.LocateViews(frame, viewCount) == XRFrameStatus::Ok);
             REQUIRE(frames.Acquire(frame, color) == XRFrameStatus::Ok);
         }
 
@@ -164,9 +165,12 @@ namespace Horo::XR {
             enum class Case {
                 PreviousImage,
                 AuxiliaryImage,
-                AbortedFrame
+                AbortedFrame,
+                MissingLocatedView,
+                SingleViewPolicy
             };
-            const auto mode = GENERATE(Case::PreviousImage, Case::AuxiliaryImage, Case::AbortedFrame);
+            const auto mode =
+                GENERATE(Case::PreviousImage, Case::AuxiliaryImage, Case::AbortedFrame, Case::MissingLocatedView, Case::SingleViewPolicy);
             const bool auxiliary = mode == Case::AuxiliaryImage;
             CAPTURE(mode);
             NoopResources resources;
@@ -174,10 +178,10 @@ namespace Horo::XR {
             const auto capabilities = Capabilities(1, 0, true);
             const auto session = Activate(sessions, capabilities, SynthesisRequest);
             XRFrameLifecycle frames{sessions};
-            constexpr XRReprojectionPolicy policy{.viewExtents = {{{64, 48}, {40, 64}}},
-                                                  .viewCount = 2,
-                                                  .motion = XRReprojectionMotionConvention::CurrentNdcMinusPreviousNdcXYZ,
-                                                  .cadence = XRReprojectionCadenceMode::ObservedNativePeriods};
+            const XRReprojectionPolicy policy{.viewExtents = {{{64, 48}, {40, 64}}},
+                                              .viewCount = mode == Case::SingleViewPolicy ? 1U : 2U,
+                                              .motion = XRReprojectionMotionConvention::CurrentNdcMinusPreviousNdcXYZ,
+                                              .cadence = XRReprojectionCadenceMode::ObservedNativePeriods};
             REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, {2, 3, 1}, policy) == XRFrameStatus::Ok);
             const auto period = Duration::FromNanoseconds(1'000);
             const auto first = Wait(frames, session, true, 10'000, period);
@@ -191,11 +195,12 @@ namespace Horo::XR {
 
             const auto second = Wait(frames, session, true, 10'500, period);
             const auto secondColor = Image(session, auxiliary ? 2U : 1U, 2);
-            BeginProjection(frames, second, secondColor);
+            BeginProjection(frames, second, secondColor, mode == Case::MissingLocatedView ? 1U : 2U);
             const auto current = Projection(frames, second, secondColor);
             RecordProjectionReference(frames, second, current);
-            CHECK(frames.ObserveReprojectionHistory(second, current).has_value() == !auxiliary);
-            if (mode == Case::AbortedFrame) {
+            const bool compatible = mode == Case::PreviousImage || mode == Case::AbortedFrame;
+            CHECK(frames.ObserveReprojectionHistory(second, current).has_value() == compatible);
+            if (mode == Case::AbortedFrame || mode == Case::MissingLocatedView) {
                 REQUIRE(frames.Abort(second) == XRFrameStatus::Ok);
                 CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
                 REQUIRE(frames.Release(second, secondColor) == XRFrameStatus::Ok);
