@@ -176,6 +176,76 @@ namespace Horo::VirtualTexture {
         CHECK(provider->BeginRead(original).HasValue());
     }
 
+    TEST_CASE("Concurrent producers share a hard limit through replacement and shutdown", "[vtx][provider][page-pressure]") {
+        ProviderFixture fixture;
+        fixture.limits.maximumOutstanding = 4;
+        Assets::MemoryAssetProvider selected;
+        fixture.Publish(selected);
+        const auto selection = fixture.Selection();
+        PageProviderSlot slot{selection.asset, fixture.limits, 2 * selection.maximumGenerationBytes};
+        const auto install = [&] {
+            auto candidate = slot.Begin(selection).Value();
+            REQUIRE(candidate.Prepare(selected).HasValue());
+            REQUIRE(slot.Commit(std::move(candidate), selection).HasValue());
+        };
+        install();
+        const auto previous = slot.Current();
+        fixture.request.generation = previous->Identity();
+        auto synchronous = previous->BeginRead(fixture.request).Value();
+        JobSystem jobs({.workerCount = 2});
+        constexpr std::size_t producers = 8;
+        std::array<std::optional<Result<PageReadJob>>, producers> submitted;
+        std::barrier start{producers};
+        {
+            std::array<std::jthread, producers> threads;
+            for (std::size_t i = 0; i < producers; ++i) {
+                threads[i] = std::jthread([&, i] {
+                    auto request = fixture.request;
+                    request.operation += i + 1;
+                    start.arrive_and_wait();
+                    submitted[i].emplace(previous->ReadAsync(jobs, request));
+                });
+            }
+        }
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        std::size_t accepted{};
+        for (const auto &result : submitted) {
+            REQUIRE(result);
+            if (result->HasValue()) {
+                ++accepted;
+                REQUIRE(result->Value().Snapshot()->state == JobState::Succeeded);
+            } else {
+                CHECK(result->ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+            }
+        }
+        CHECK(accepted == fixture.limits.maximumOutstanding - 1);
+        CHECK(previous->Load(selection.asset, {}).HasError());
+        install();
+        const auto current = slot.Current();
+        CHECK(slot.Begin(selection).HasError());
+        CHECK(synchronous.Complete().HasError());
+        CHECK(current->Load(selection.asset, {}).HasValue());
+        for (std::size_t i = 0; i < producers; ++i) {
+            if (submitted[i]->HasError())
+                continue;
+            auto expected = fixture.request;
+            expected.operation += i + 1;
+            auto job = std::move(*submitted[i]).Value();
+            const auto stale = job.Poll(*current, expected);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        CHECK(slot.Begin(selection).HasValue());
+        fixture.request.generation = current->Identity();
+        JobSystem next;
+        auto pending = current->ReadAsync(next, fixture.request).Value();
+        next.Shutdown(ShutdownPolicy::Drain);
+        slot.Shutdown();
+        CHECK_FALSE(slot.Drained());
+        pending.Cancel();
+        CHECK(slot.Drained());
+    }
+
     TEST_CASE("An owned page read decodes the exact range and echoes the worker identity", "[vtx][provider]") {
         ProviderFixture fixture;
         auto provider = fixture.Create();
