@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -253,6 +254,8 @@ namespace {
         REQUIRE((focusCapture.HasValue()));
         collector.BeginFrame(6);
         collector.SetWindowState({.focused = false, .pointerInside = true, .pointerDeviceAvailable = true});
+        if (GENERATE(false, true))
+            collector.SetWindowState({.focused = true, .pointerInside = true, .pointerDeviceAvailable = true});
         router.BeginFrame(collector.Commit());
         REQUIRE((owner.cancelled == CaptureCancellationReason::FocusLost && !router.HasCapture()));
 

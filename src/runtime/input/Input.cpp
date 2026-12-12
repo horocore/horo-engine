@@ -1116,7 +1116,8 @@ namespace Horo::Input {
                     impl_->previousPlayerDevices[*player] = pad.id;
         impl_->textFocus.served = false;
         impl_->textFocus.blockedFrame = false;
-        if (!snapshot.window.focused || snapshot.focusLostThisFrame) {
+        const bool focusLost = !snapshot.window.focused || snapshot.focusLostThisFrame;
+        if (focusLost) {
             impl_->textFocus.focusToken = 0;
             impl_->textFocus.minimumCompositionRevision = snapshot.compositionRevision + 1;
             impl_->textFocus.blockedFrame = true;
@@ -1132,14 +1133,18 @@ namespace Horo::Input {
         impl_->assignments.RetainConnected(snapshot.gamepads);
         const bool resetModifiers =
             impl_->accessibility.BeginFrame(snapshot, impl_->previousSnapshot, impl_->assignments, impl_->keyboardMousePlayer);
-        if (resetModifiers)
+        if (focusLost || resetModifiers)
             for (auto &context : impl_->contexts)
                 context.sticky.Reset();
-        impl_->CancelIneligibleAccessibility();
+        // Final context eligibility cannot detect a focus loss followed by recovery in this sample.
+        if (focusLost)
+            impl_->accessibility.CancelAll();
+        else
+            impl_->CancelIneligibleAccessibility();
         for (auto &context : impl_->contexts)
             if (impl_->ContextEligible(context.token, false))
                 context.sticky.Observe(snapshot.modifiers);
-        if (impl_->capture && !snapshot.window.focused)
+        if (impl_->capture && focusLost)
             CancelCapture(CaptureCancellationReason::FocusLost);
         else if (impl_->capture && !snapshot.window.pointerDeviceAvailable)
             CancelCapture(CaptureCancellationReason::DeviceDisconnected);

@@ -244,6 +244,57 @@ namespace Horo::Input {
         REQUIRE_FALSE(fixture.Read().value.down);
     }
 
+    TEST_CASE("Same-frame focus recovery retires gamepad toggles and sequential modifiers without losing assignment",
+              "[input][accessibility][router][lifecycle]") {
+        MappingFixture fixture{{.digital = {.toggle = true}}};
+        auto &router = fixture.input.Router();
+        auto &collector = fixture.input.Collector();
+        VirtualGamepad pad{collector};
+        InputBinding binding{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        binding.requiredModifiers.control = true;
+        binding.accessibility = {.digital = {.toggle = true, .holdMicroseconds = 10, .repeat = true, .repeatDelayMicroseconds = 20},
+                                 .stickyModifiers = true};
+        REQUIRE(router.SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
+        fixture.Begin(InputSampleTime{0});
+        const auto device = pad.Connect();
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(router.AssignGamepad(0, device));
+        const auto read = [&] { return router.ReadAction(fixture.context, fixture.action, 0); };
+        const auto sample = [&](const std::uint64_t time, const bool control, const bool down) {
+            fixture.Begin(InputSampleTime{time});
+            collector.SetModifiers({.control = control});
+            REQUIRE((down ? pad.Press(GamepadButton::South) : pad.Release(GamepadButton::South)));
+            static_cast<void>(fixture.input.CommitFrame());
+            return read();
+        };
+        REQUIRE_FALSE(read().down);
+        REQUIRE_FALSE(sample(0, false, false).down);
+        REQUIRE_FALSE(sample(1, true, false).down);
+        bool activated = false;
+        SECTION("a latched modifier cannot admit a later gamepad hold") {}
+        SECTION("a released physical button cannot keep a timed toggle repeating") {
+            REQUIRE_FALSE(sample(2, false, true).down);
+            REQUIRE(sample(12, false, true).pressed);
+            REQUIRE(sample(13, false, false).down);
+            activated = true;
+        }
+        fixture.Begin(InputSampleTime{32});
+        collector.SetWindowState({.focused = false});
+        collector.SetWindowState({.focused = true});
+        static_cast<void>(fixture.input.CommitFrame());
+        CHECK(router.PlayerForGamepad(device) == 0);
+        const auto recovered = read();
+        CHECK(recovered.released == activated);
+        CHECK_FALSE(recovered.down);
+        CHECK_FALSE(recovered.repeated);
+        CHECK_FALSE(read().released);
+        CHECK_FALSE(sample(33, false, true).down);
+        CHECK_FALSE(sample(43, false, true).down);
+        CHECK_FALSE(sample(44, true, false).down);
+        CHECK_FALSE(sample(45, false, true).down);
+        CHECK(sample(55, false, true).pressed);
+    }
+
     TEST_CASE("Retired action-name leases survive action-map replacement until their original context drains release",
               "[input][accessibility][router][lifetime]") {
         MappingFixture fixture{{.digital = {.toggle = true}}};
