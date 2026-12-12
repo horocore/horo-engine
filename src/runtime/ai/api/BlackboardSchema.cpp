@@ -254,6 +254,12 @@ namespace Horo::AI {
         return {keys_->data(), keyCount_};
     }
 
+    /** @copydoc BlackboardSchema::BlackboardSchema(BlackboardSchema &&) */
+    BlackboardSchema::BlackboardSchema(BlackboardSchema &&other) noexcept
+        : BlackboardSchema(std::exchange(other.identity_, {}), std::exchange(other.version_, 0),
+                           std::exchange(other.unknownValuePolicy_, BlackboardUnknownValuePolicy::Reject), std::move(other.keys_),
+                           std::exchange(other.keyCount_, 0)) {}
+
     /** @brief Initializes an already validated immutable schema value. */
     BlackboardSchema::BlackboardSchema(const BlackboardSchemaId identity, const std::uint32_t version,
                                        const BlackboardUnknownValuePolicy policy,

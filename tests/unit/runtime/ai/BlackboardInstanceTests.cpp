@@ -200,6 +200,25 @@ namespace Horo::AI {
         ExpectError(BlackboardInstance::Create(binding, valid), AIErrors::BlackboardInstanceInvalid);
     }
 
+    TEST_CASE("Moving a blackboard schema transfers its admission to the new owner", "[unit][ai][blackboard-instance]") {
+        const std::array keys{Key(1, BlackboardValueKind::Boolean)};
+        auto captured = BlackboardSchema::Capture({MakeIdentity<BlackboardSchemaId>(20), 1, BlackboardUnknownValuePolicy::Reject, keys});
+        REQUIRE(captured.HasValue());
+        auto source = std::make_shared<BlackboardSchema>(std::move(captured).Value());
+        const auto binding = Binding(source);
+        auto destination = std::make_shared<const BlackboardSchema>(std::move(*source));
+
+        CHECK_FALSE(source->Identity().IsValid());
+        CHECK(source->Version() == 0);
+        CHECK(source->Keys().empty());
+        ExpectError(BlackboardInstance::Create(binding, source), AIErrors::BlackboardInstanceInvalid);
+        const auto instance = BlackboardInstance::Create(binding, destination);
+        REQUIRE(instance.HasValue());
+        const auto snapshot = instance.Value()->Snapshot();
+        REQUIRE(snapshot.HasValue());
+        CHECK(snapshot.Value().Read(keys.front().key).Value() == keys.front().defaultValue);
+    }
+
     TEST_CASE("Blackboard batch commits atomically in deterministic key order", "[unit][ai][blackboard-instance]") {
         auto schema =
             Schema({Key(3, BlackboardValueKind::Boolean), Key(1, BlackboardValueKind::Boolean), Key(2, BlackboardValueKind::Boolean)});
