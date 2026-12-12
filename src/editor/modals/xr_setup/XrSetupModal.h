@@ -45,6 +45,8 @@ namespace Horo::Editor {
         const EditorGuiContext &context_;
         IEditorXrSetup *setup_;
         EditorXrSetupTestId request_;
+        // Identity only. All calls use the live port returned by the setup host.
+        const IEditorXrHapticPreview *previewOwner_{};
         EditorXrHapticPreviewId previewRequest_;
         EditorXrSetupIssue previewRequestIssue_{EditorXrSetupIssue::None};
         bool planesRejected_{};

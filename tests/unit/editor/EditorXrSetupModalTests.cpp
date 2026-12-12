@@ -277,6 +277,33 @@ namespace {
         CHECK(preview.state == EditorXrEyeGazeState::Ready);
     }
 
+    TEST_CASE("XR Setup never reads or cancels an equal vibration receipt from another port", "[editor][xr][setup][haptics]") {
+        HapticPort first;
+        HapticPort replacement;
+        SetupFixture fixture;
+        fixture.setup.haptics = &first;
+        static_cast<void>(fixture.Draw());
+        fixture.PressControl("##XrSetupBody", "haptic_right");
+        REQUIRE(first.requests == 1);
+        replacement.requests = first.requests;  // The replacement already owns an unrelated request with the same local ID.
+        fixture.setup.haptics = &replacement;
+        SECTION("Close before another frame") {}
+        SECTION("Drawing the replacement does not adopt its existing preview") {
+            CHECK(fixture.Draw().find(fixture.Label("haptic_queued")) == std::string::npos);
+        }
+        SECTION("A new explicit request belongs to the replacement") {
+            fixture.PressControl("##XrSetupBody", "haptic_right");
+            REQUIRE(replacement.requests == 2);
+            CHECK(fixture.Draw().find(fixture.Label("haptic_queued")) != std::string::npos);
+        }
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        if (replacement.requests == 2)
+            CHECK(replacement.cancelled == EditorXrHapticPreviewId{2});
+        else
+            CHECK_FALSE(replacement.cancelled);
+    }
+
     TEST_CASE("XR Setup does not cancel vibration without a receipt", "[editor][xr][setup][haptics]") {
         HapticPort preview;
         SetupFixture fixture;

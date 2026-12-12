@@ -136,6 +136,7 @@ namespace Horo::Editor {
     }
 
     Result<void> XrSetupModal::OnOpen(EditorModalContext &) {
+        previewOwner_ = nullptr;
         previewRequest_ = {};
         previewRequestIssue_ = EditorXrSetupIssue::None;
         gazeRejected_ = false;
@@ -153,7 +154,7 @@ namespace Horo::Editor {
     void XrSetupModal::OnClose(ModalCloseReason) {
         if (setup_) {
             setup_->CancelSetupTest(request_);
-            if (auto *preview = setup_->HapticPreview(); preview && previewRequest_.value)
+            if (auto *preview = setup_->HapticPreview(); preview && preview == previewOwner_ && previewRequest_.value)
                 preview->CancelHapticPreview(previewRequest_);
         }
     }
@@ -381,8 +382,14 @@ namespace Horo::Editor {
         if (report.comfort)
             DrawComfortObservation(*report.comfort);
         DrawInspection(setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{});
-        if (auto *preview = setup_ ? setup_->HapticPreview() : nullptr)
-            DrawHapticPreview(*preview);
+        auto *haptics = setup_ ? setup_->HapticPreview() : nullptr;
+        if (previewOwner_ != haptics) {
+            previewOwner_ = haptics;
+            previewRequest_ = {};
+            previewRequestIssue_ = EditorXrSetupIssue::None;
+        }
+        if (haptics)
+            DrawHapticPreview(*haptics);
         if (auto *preview = setup_ ? setup_->PlaneCapturePreview() : nullptr)
             DrawPlaneCapturePreview(*preview);
         if (auto *preview = setup_ ? setup_->SpatialAnchorPreview() : nullptr)
