@@ -69,3 +69,59 @@ TEST_CASE("Project CLI resources capture accepted prefab policy without retarget
     CHECK(Application::Internal::PrepareHeadlessProjectSceneResources(input).HasError());
     CHECK(first.Value()->prefabPolicy.maximumRuntimeSpawnDepth == 2);
 }
+
+TEST_CASE("Prefab cook rejects project limits replaced during compatibility inspection", "[prefab][settings][cook]") {
+    HostFixture fixture;
+    const auto previous = fixture.Cook();
+    REQUIRE(previous.HasValue());
+    const auto setLimit = [&](const std::int64_t count) {
+        auto values = Application::PrefabPolicyFieldValues({});
+        values[static_cast<std::size_t>(Application::PrefabLimitField::ObjectCount)] = count;
+        const auto settings = Application::PrefabProjectSettings::Create(values);
+        REQUIRE(settings.HasValue());
+        fixture.WriteText(".horo/prefab.json", settings.Value().Configuration().ToJson());
+    };
+    setLimit(2);
+
+    // A compatible newer patch invokes the verifier between policy selection and host capture.
+    fixture.WritePrefab(Application::ParseHoroVersion("0.0.2").Value(), 4);
+    fixture.WriteText(".horo/project.json",
+                      R"({"horoVersion":"0.0.2",
+                          "persistentContract":"sha256:0101010101010101010101010101010101010101010101010101010101010101",
+                          "projectId":"p1","name":"Test","projectVersion":"0.1.0","createdAt":"2026-07-18T00:00:00Z",
+                          "settings":{"renderBackend":"opengl"},"compatibilityProof":{"release":"0.0.2","contractBaseline":"0.0.1",
+                          "decisionHash":"sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                          "signature":"fixture"}})");
+    struct Verifier final : Application::ICompatibilityProofVerifier {
+        std::function<void()> inspect;
+
+        Result<void> Verify(const Application::CompatibilityProof &, const Application::PersistentContractHash &) const override {
+            inspect();
+            return Result<void>::Success();
+        }
+    } verifier;
+    bool replaced{};
+    verifier.inspect = [&] {
+        if (!replaced) {
+            setLimit(3);
+            replaced = true;
+        }
+    };
+    const Application::ProjectCompatibilityInspector inspector{fixture.compatibility, {fixture.version}, verifier};
+    auto host = fixture.MakeHost(inspector);
+    const auto stale = host.Cook(fixture.request);
+    REQUIRE(replaced);
+    REQUIRE(stale.HasError());
+    CHECK(stale.ErrorValue().code.Value() == Application::PrefabSceneCookErrors::Stale.code.Value());
+    fixture.AssertRetained(previous.Value().generation);
+
+    const auto retry = host.Cook(fixture.request);
+    REQUIRE(retry.HasValue());
+    fixture.request.prefabPolicy.maximumObjectCount = 2;
+    const auto bounded = host.Cook(fixture.request);
+    REQUIRE(bounded.HasValue());
+    CHECK(bounded.Value().generation.manifestDigest != retry.Value().generation.manifestDigest);
+    fixture.request.prefabPolicy.maximumObjectCount = 1;
+    CHECK(host.Cook(fixture.request).HasError());
+    fixture.AssertRetained(bounded.Value().generation);
+}
