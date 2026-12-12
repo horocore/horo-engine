@@ -320,6 +320,62 @@ namespace Horo::Prefab::MetricTest {
                   << " work_limit=" << limits.MaximumExpansionWorkItems() << " peak_cpp_bytes=" << measured.peakBytes << '\n';
     }
 
+    TEST_CASE("Prefab template cook observes cancellation during resolution and final encoding",
+              "[prefab][prefab-metrics][template-cook][cancellation]") {
+        Recorder recorder{Telemetry::MetricCollectionLevel::Core};
+        Sources sources{recorder.handles};
+        const auto resolver = sources.Resolver(recorder.handles);
+        const auto registry = sources.registry.Snapshot();
+        const auto target = AssetCookTargetId::Parse("linux-x64").Value();
+        const auto limits = Limits();
+        const auto cook = [&](const CancellationToken &token) {
+            return CookPrefabTemplate(resolver, registry, Test::Asset(2), {}, target, limits, {token});
+        };
+
+        const auto interrupt = [&](const std::size_t request) {
+            CancellationSource cancellation;
+            CancelAtAllocation state{&cancellation, request};
+            const auto rejected = [&] {
+                Tests::AllocationProbe::ScopedObserver observer{CancelAtAllocation::Observe, &state};
+                return cook(cancellation.Token());
+            }();
+            REQUIRE(state.fired);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+        };
+        SECTION("Source resolution receives the host token") {
+            interrupt(1);
+            recorder.Flush();
+            CHECK(recorder.sink->Attempts(PrefabMetricPhase::Resolve, PrefabMetricOutcome::Cancelled) == 1);
+            CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Cancelled) == 1);
+        }
+        SECTION("An interrupted encoder cannot return a successful template") {
+            Tests::AllocationProbe::Measurement baseline;
+            const auto accepted = [&] {
+                Tests::AllocationProbe::ScopedMeasurement measurement;
+                auto result = cook({});
+                baseline = measurement.Snapshot();
+                return result;
+            }();
+            REQUIRE(accepted.HasValue());
+            auto data = accepted.Value().Data();
+            Tests::AllocationProbe::Measurement encoding;
+            {
+                Tests::AllocationProbe::ScopedMeasurement measurement;
+                const auto encoded = CookedPrefab::Create(std::move(data), limits);
+                encoding = measurement.Snapshot();
+                REQUIRE(encoded.HasValue());
+            }
+            REQUIRE(encoding.requests > 1);
+            REQUIRE(baseline.requests > encoding.requests);
+            // Locate the middle of the final encoder pass without fixed allocation counts or timing races.
+            interrupt(baseline.requests - encoding.requests / 2);
+            const auto retry = cook({});
+            REQUIRE(retry.HasValue());
+            CHECK(std::ranges::equal(retry.Value().Bytes(), accepted.Value().Bytes()));
+        }
+    }
+
     TEST_CASE("Prefab in-flight cancellation bounds cold maximum-object resolution work",
               "[prefab][prefab-metrics][qualification][cancellation]") {
         Sources sources{PrefabMetricHandles{}};
