@@ -3490,6 +3490,16 @@ source replay and same-source counter rollback, and bounds simultaneously live
 memory sources to sixteen. Source generations are internal comparison facts,
 never metric labels.
 
+For AUD-009.7, `AudioMetrics::TryRefresh` reads the latest control projection into
+a frame owned by the consumer. Publication, retirement and owner-side `Snapshot`
+never take the reader mutex. External readers serialize only the bounded copy.
+Contention leaves the requesting frame untouched. A measurement is unavailable
+until observed, current only on a fresh live revision that sampled it, and stale
+on repeat, missed observation or closure. Retired profiler values retain the last
+measurement while OBS resets gauges to zero. First attachment reports lifetime
+loss totals. Subsequent reads distinguish event and extraction loss deltas from
+skipped control publications.
+
 ### AUD-010.2 callback extraction
 
 `Horo/Audio/AudioMetricExtraction.h` is the narrow additive callback-to-control
