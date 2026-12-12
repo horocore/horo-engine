@@ -57,18 +57,20 @@ namespace Horo::AI {
             });
         }
 
-        /** @brief Checks complete coverage and unique eligible winners before replacing any retained snapshot. */
+        /** @brief Rejects incomplete coverage and invalid shortlists before displacing a previously verified result. */
         bool CompleteShortlist(const QueryExecutionResult &result) noexcept {
             if (result.generated > EnvironmentQuerySchemaLimits::MaximumResults || result.evaluated != result.generated ||
-                result.winners.size() > result.evaluated)
+                result.winners.size() > result.evaluated || (!result.winners.empty() && result.failure))
                 return false;
             std::bitset<EnvironmentQuerySchemaLimits::MaximumResults> seen;
+            auto ceiling = QueryScoringPlan::ScoreKeyScale;
             for (const auto &winner : result.winners) {
                 const auto &score = winner.score;
-                if (score.itemIndex >= result.evaluated || score.status != QueryScoreStatus::Eligible ||
-                    score.scoreKey > QueryScoringPlan::ScoreKeyScale || seen.test(score.itemIndex))
+                if (score.status != QueryScoreStatus::Eligible || score.scoreKey > ceiling || score.itemIndex >= result.evaluated ||
+                    seen.test(score.itemIndex))
                     return false;
                 seen.set(score.itemIndex);
+                ceiling = score.scoreKey;
             }
             return true;
         }

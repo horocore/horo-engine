@@ -1542,6 +1542,13 @@ namespace Horo::AI {
                 SECTION("winner has an out-of-range normalized score") {
                     invalid.winners.front().score.scoreKey = QueryScoringPlan::ScoreKeyScale + 1;
                 }
+                SECTION("winners carry a no-result diagnostic") {
+                    invalid.failure.emplace();
+                }
+                SECTION("a lower score outranks a higher score") {
+                    invalid.winners.front().score.scoreKey = 0;
+                    invalid.winners.back().score.scoreKey = 1;
+                }
                 CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, invalid, tick).Value());
                 CHECK(cache.Lookup(scene->View(), inputs, authority, key, tick) == retained);
             }
