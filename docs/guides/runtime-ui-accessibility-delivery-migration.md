@@ -43,6 +43,21 @@ modal snapshot must supply the matching root target; obtain snapshots from the
 graph to preserve its invariants. `UiFocusGraph::Order` preflights output capacity
 and leaves the destination unchanged on failure.
 
+## Matching a presentation
+
+Apply the original presentation receipt to the host's view tracker before
+submitting semantics. Use `publisher.MatchesPresentation(snapshot, receipt, presented)`
+with that tracker and the same unmodified receipt. The check requires the
+exact adopted snapshot lease and the current successful receipt for the
+same view, canvas, render revision and interaction. A later failed or skipped
+frame invalidates the previous receipt even if the interaction did not change.
+The host owns view selection, delivery generation and callback retirement.
+Checking a receipt neither advances the view nor acknowledges speech.
+
+The test-only recording bridge copies a bounded prefix into owned storage
+and exposes completions only after an explicit dispatch step. Its unavailable
+capability keeps these tests separate from native assistive technology results.
+
 ## Delivery migration
 
 Consumers that previously spoke `Changes()` announcement previews must switch to

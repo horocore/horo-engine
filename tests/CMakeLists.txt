@@ -5209,6 +5209,7 @@ target_link_libraries(HoroRuntimeUiDiagnosticsTests PRIVATE HoroEngine::RuntimeU
 add_executable(HoroRuntimeUiAccessibilityTests
         unit/runtime/ui/UiVisualAccessibilityTests.cpp
         unit/runtime/ui/UiNullAccessibilityBridgeTests.cpp
+        unit/runtime/ui/UiRecordingAccessibilityBridgeTests.cpp
         unit/runtime/ui/UiAccessibilityReviewTests.cpp
         unit/runtime/ui/UiCaptionTests.cpp
         unit/runtime/ui/UiCaptionRendererTests.cpp

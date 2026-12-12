@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "Horo/Runtime/Ui/UiPresentationReceipt.h"
 #include "UiAccessibilityAnnouncementQueue.h"
 
 #include <algorithm>
@@ -447,6 +448,17 @@ namespace Horo::Runtime::Ui {
     bool UiAccessibilityChangePublisher::IsCurrentSnapshot(const UiAccessibilitySnapshot &snapshot) const noexcept {
         return storage_ && !storage_->retired && storage_->baseline && snapshot.IsValid() &&
                storage_->baseline->storage_ == snapshot.storage_;
+    }
+
+    /** @copydoc UiAccessibilityChangePublisher::MatchesPresentation */
+    bool UiAccessibilityChangePublisher::MatchesPresentation(const UiAccessibilitySnapshot &snapshot, const UiPresentationReceipt &receipt,
+                                                             const UiPresentedInteractionState &presented) const noexcept {
+        if (!IsCurrentSnapshot(snapshot) || !receipt.IsValid() || receipt.outcome != UiPresentationOutcome::Presented)
+            return false;
+        const auto &source = snapshot.Descriptor();
+        return receipt.view == presented.View() && receipt.canvas == presented.Canvas() && receipt.canvas == source.canvas &&
+               receipt.snapshotRevision == presented.LastObservedSnapshot() &&
+               receipt.interactionRevision == presented.LastPresentedInteraction() && receipt.interactionRevision == source.interactionRevision;
     }
 
     /** @copydoc UiAccessibilityChangePublisher::ReviewIdentity */
