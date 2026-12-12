@@ -97,6 +97,45 @@ namespace Horo::Prefab {
                 baseline.Value().snapshot->IsCurrent(CapturePrefabValueSnapshotRevision(source, {}, &alternateSchema, Limits()).Value()));
         }
 
+        TEST_CASE("Prefab preview revision rejects applied candidates and deltas from a replaced source", "[prefab][value-snapshot]") {
+            const auto source = Source();
+            const auto schemas = Schemas();
+            const auto edited = PreparePrefabValueEdit(source, {}, {PrefabValueEditKind::Assign, Property(), 7.0}, &schemas, Limits());
+            REQUIRE(edited.HasValue());
+            REQUIRE(edited.Value().effective);
+            const auto &delta = edited.Value().rebased;
+            const auto snapshot = PrefabValueSnapshot::Prepare(source, delta, &schemas, Limits());
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().snapshot);
+
+            SECTION("An effective result cannot masquerade as an unmodified source") {
+                const auto &applied = *edited.Value().effective;
+                REQUIRE(applied.Revision() == source.Revision());
+                const auto proof = CapturePrefabValueSnapshotRevision(applied, delta, &schemas, Limits());
+                REQUIRE(proof.HasError());
+                CHECK(proof.ErrorValue().code.Value() == PrefabErrors::OverrideSourceStale.code.Value());
+            }
+            SECTION("Replacing the asset with its variant cannot transfer the old asset's delta") {
+                const auto variant = ComposedSource(true);
+                REQUIRE(variant.RootAsset() != source.RootAsset());
+                const auto proof = CapturePrefabValueSnapshotRevision(variant, delta, &schemas, Limits());
+                REQUIRE(proof.HasError());
+                CHECK(proof.ErrorValue().code.Value() == PrefabErrors::OverrideSourceStale.code.Value());
+            }
+            SECTION("A new revision of the same asset retains conflict inspection and invalidates the old preview") {
+                const auto changed = Source("{\"speed\":4.0}", 2);
+                const auto proof = CapturePrefabValueSnapshotRevision(changed, delta, &schemas, Limits());
+                REQUIRE(proof.HasValue());
+                CHECK_FALSE(snapshot.Value().snapshot->IsCurrent(proof.Value()));
+                const auto inspected = PrefabValueSnapshot::Prepare(changed, delta, &schemas, Limits());
+                REQUIRE(inspected.HasValue());
+                REQUIRE(inspected.Value().snapshot);
+                CHECK(inspected.Value().snapshot->IsCurrent(proof.Value()));
+                REQUIRE(inspected.Value().snapshot->Conflicts().size() == 1);
+                CHECK(inspected.Value().snapshot->Conflicts().front().original == delta.records.front());
+            }
+        }
+
         TEST_CASE("Prefab value snapshots expose canonical variant nested and scene-instance origin chains", "[prefab][value-snapshot]") {
             const auto schemas = Schemas();
             const auto variant = ComposedSource(true);
