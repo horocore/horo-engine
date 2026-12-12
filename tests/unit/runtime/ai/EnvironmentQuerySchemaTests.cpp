@@ -1,4 +1,5 @@
 #include "AiTestSupport.h"
+#include "AllocationProbe.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
 #include "Horo/AI/EnvironmentQueryScoring.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -573,6 +574,40 @@ namespace Horo::AI {
             source.stages.back().unknownTypeId = 99;
             source.stages.back().opaquePayload.resize(EnvironmentQuerySchemaLimits::UnknownStageBytes + 1);
             ExpectError(EnvironmentQueryAsset::Capture(source), AIErrors::EnvironmentQueryLimitExceeded);
+        }
+
+        TEST_CASE("EQS rejects oversized nested descriptors before copying provider storage", "[unit][ai][eqs]") {
+            Fixture fixture;
+            constexpr std::size_t oversized = 4096;
+            const auto *expected = &AIErrors::EnvironmentQueryLimitExceeded;
+            SECTION("generator properties") {
+                fixture.generators.front().properties.resize(oversized);
+            }
+            SECTION("mandatory test contexts") {
+                fixture.tests.front().contexts.resize(oversized);
+            }
+            SECTION("selectable contexts") {
+                auto &generator = fixture.generators.front();
+                const auto selector = Identity<QueryPropertyId>(42);
+                generator.properties.push_back({selector, QueryPropertyKind::Unsigned64});
+                generator.contextChoice = QueryContextChoice{.property = selector};
+                generator.contextChoice->options.resize(oversized);
+            }
+            SECTION("context display name") {
+                fixture.contexts.front().displayName.assign(oversized, 'x');
+                expected = &AIErrors::EnvironmentQuerySchemaInvalid;
+            }
+
+            Tests::AllocationProbe::Measurement allocations;
+            const auto captured = [&] {
+                Tests::AllocationProbe::ScopedMeasurement measurement;
+                auto registry = fixture.Registry();
+                allocations = measurement.Snapshot();
+                return registry;
+            }();
+            ExpectError(captured, *expected);
+            // Typed diagnostics may allocate, but even the smallest oversized payload must stay borrowed.
+            CHECK(allocations.largestRequest < oversized);
         }
 
         TEST_CASE("EQS descriptor snapshot owns its metadata without activating providers", "[unit][ai][eqs]") {
