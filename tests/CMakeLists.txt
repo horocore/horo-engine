@@ -5636,6 +5636,7 @@ add_executable(HoroRuntimeSaveRepositoryTests
         unit/runtime/save/SaveRepositoryTests.cpp
         unit/runtime/save/SaveRepositoryTimelineTests.cpp
         unit/runtime/save/SaveRepositoryCellTests.cpp
+        unit/runtime/save/SaveRepositoryAccountTests.cpp
         unit/runtime/save/SavePersistentEntityTests.cpp)
 target_compile_features(HoroRuntimeSaveRepositoryTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveRepositoryTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
