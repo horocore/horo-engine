@@ -65,12 +65,16 @@ namespace Horo::Input::Detail {
                 return raw.State(key).down;
             });
             const bool modifiersHeld = cell.policy.stickyModifiers || raw.modifiers == cell.source.requiredModifiers;
-            if (!cell.policy.digital.toggle && cell.physicalHeld && (!physical.down || physical.pressed || !chordHeld || !modifiersHeld)) {
-                const auto cancelled = cell.processor->Cancel();
-                cell.pendingRelease = cell.pendingRelease || cancelled.button.released;
+            if (cell.physicalHeld && (!physical.down || physical.pressed || !chordHeld || !modifiersHeld)) {
                 cell.chordHeld = false;
-                cell.cached = {};
-                cell.serial = 0;
+                if (cell.policy.digital.toggle) {
+                    cell.holdInterrupted = true;
+                } else {
+                    const auto cancelled = cell.processor->Cancel();
+                    cell.pendingRelease = cell.pendingRelease || cancelled.button.released;
+                    cell.cached = {};
+                    cell.serial = 0;
+                }
             }
             cell.physicalHeld = physical.down;
         }
@@ -231,7 +235,10 @@ namespace Horo::Input::Detail {
             if (!physical.down)
                 cell.chordHeld = false;
             const bool timed = policy.digital.holdMicroseconds != 0 || policy.digital.repeat;
-            result = cell.processor->Update(admitted ? physical : ButtonState{}, timed && time ? time->microseconds : 0);
+            // A neutral sample disarms the interrupted hold without releasing the toggle or resetting repeat timing.
+            const bool continuous = !cell.holdInterrupted || physical.pressed;
+            result = cell.processor->Update(admitted && continuous ? physical : ButtonState{}, timed && time ? time->microseconds : 0);
+            cell.holdInterrupted = false;
         }
         cell.cached = result;
         cell.physicalHeld = physical.down;

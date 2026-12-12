@@ -54,6 +54,7 @@ namespace Horo::Input::Detail {
             std::optional<DigitalAffordance> processor;
             DigitalAffordanceValue cached;
             bool awaitingNeutral{true}, chordHeld{}, physicalHeld{}, retired{}, pendingRelease{}, ownerRemoved{};
+            bool holdInterrupted{}; /**< A toggle's pending hold lost continuity since its last committed read. */
             ActionReadStatus releaseStatus{ActionReadStatus::Resolved};
         };
 
