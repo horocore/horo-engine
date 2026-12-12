@@ -22,6 +22,62 @@ namespace Horo::Runtime {
             CHECK(state.pendingAge == Ns(10'000));
         }
 
+        /** @brief Sample the exact frame grid without charging test assertions to the scheduler's allocation budget. */
+        void SampleFrames(Fixture &fixture, const std::int64_t hz, const std::int64_t count, std::int64_t &frame) {
+            const Horo::Tests::AllocationProbe::ScopedMeasurement measurement;
+            for (std::int64_t tick = 0; tick < count; ++tick) {
+                fixture.clock.now = Ns(++frame * 1'000'000'000 / hz);
+                if (fixture.scheduler->Sample({fixture.generation, fixture.clock.now, fixture.clock.now}).HasError())
+                    FAIL("Valid autosave sample rejected at frame " << frame);
+            }
+            const auto allocations = measurement.Snapshot();
+            CHECK(allocations.requests == 0);
+        }
+
+        TEST_CASE("An hour of autosave sampling preserves cadence and capture limits at every frame rate", "[unit][save][autosave]") {
+            const std::int64_t hz = GENERATE(30, 60, 144);
+            constexpr std::int64_t intervalSeconds = 300;
+            constexpr OperationId intervals = 3600 / intervalSeconds;
+            const SaveAutosavePolicy policy{.interval = Duration::FromMilliseconds(intervalSeconds * 1000)};
+            const SaveCaptureBarrierPolicy barrierPolicy{};
+            Fixture fixture(policy, barrierPolicy);
+            auto captureTime = barrierPolicy.captureBudget;
+            fixture.callback = [&](const CanonicalCaptureContext &, ICanonicalCaptureSink &sink) {
+                fixture.clock.now += captureTime;
+                REQUIRE(sink.WriteCopied(Test::Id<SaveRecordId>(1), fixture.bytes).HasValue());
+                return Result<CanonicalCaptureDisposition>::Success(CanonicalCaptureDisposition::Captured);
+            };
+
+            std::int64_t frame{};
+            for (OperationId id = 1; id <= intervals; ++id) {
+                SampleFrames(fixture, hz, intervalSeconds * hz, frame);
+                const auto due = fixture.Snapshot();
+                REQUIRE(due.pending);
+                CHECK(due.triggers == id);
+                CHECK(due.coalescedTriggers == 0);
+                CHECK(due.untilNextTrigger == policy.interval);
+
+                if (id == intervals) {
+                    captureTime += Ns(1);
+                    const auto late = fixture.Poll(id);
+                    REQUIRE(late.HasError());
+                    CHECK(late.ErrorValue().code.Value() == SaveErrors::CaptureBudgetExceeded.code.Value());
+                    CHECK(fixture.Snapshot().blocked);
+                    CHECK(fixture.arbiter.Snapshot(id)->operation.state == SaveOperationState::Failed);
+                } else {
+                    fixture.Capture(id);
+                    fixture.Complete(id);
+                }
+                const auto settled = fixture.Snapshot();
+                REQUIRE(settled.lastBarrier);
+                CHECK(settled.lastBarrier->captureDuration == captureTime);
+                CHECK_FALSE(fixture.arbiter.ActiveOperation());
+                CHECK(fixture.arbiter.QueuedCount() == 0);
+                REQUIRE(fixture.arbiter.Acknowledge(id));
+            }
+            CHECK(fixture.captures == intervals);
+        }
+
         TEST_CASE("Autosave triggers at exact sub-millisecond boundaries without admission drift", "[unit][save][autosave]") {
             Fixture fixture({.interval = Ns(10), .cooldown = {}, .jitter = Ns(3), .jitterSeed = 7});
             fixture.Sample(12);

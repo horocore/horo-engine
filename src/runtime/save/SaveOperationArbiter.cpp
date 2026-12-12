@@ -141,15 +141,9 @@ namespace Horo::Runtime {
             return record.request.address == request.address;
         }
 
-        void CancelRecord(State &state, State::Record &record) {
-            const SaveOperationHandle handle = record.controller.Handle();
-            const SaveCancellationRequestResult requested = handle.RequestCancellation();
-            if (requested == SaveCancellationRequestResult::Requested || requested == SaveCancellationRequestResult::AlreadyRequested) {
-                record.state = SaveArbiterState::Cancelling;
-                ++record.revision;
-                static_cast<void>(record.controller.ObserveCancellation());
-                static_cast<void>(SynchronizeTerminal(state, record));
-            }
+        /** @brief StartNext transfers ownership before the producer publishes its first phase. */
+        [[nodiscard]] bool IsQueued(const State &state, const State::Record &record) {
+            return record.state == SaveArbiterState::Queued && state.active != record.request.operation.operation && !IsTerminal(record);
         }
 
         [[nodiscard]] Result<void> PublishCommitProgress(State::Record &record, const SaveOperationProgress progress) {
@@ -196,7 +190,7 @@ namespace Horo::Runtime {
 
         [[nodiscard]] RecordIterator FindQueuedEquivalent(State &state, const SaveArbiterRequest &request) {
             return std::ranges::find_if(state.records, [&](const State::Record &record) {
-                return record.state == SaveArbiterState::Queued && Equivalent(record, request) && !IsTerminal(record);
+                return IsQueued(state, record) && Equivalent(record, request);
             });
         }
 
@@ -221,14 +215,12 @@ namespace Horo::Runtime {
                 {.handle = equivalent->controller.Handle(), .disposition = SaveArbiterAdmissionDisposition::Coalesced});
         }
 
-        [[nodiscard]] std::optional<OperationId> ReplaceQueuedEquivalent(State &state, const SaveArbiterRequest &request) {
+        [[nodiscard]] std::optional<OperationId> FindReplacementTarget(State &state, const SaveArbiterRequest &request) {
             const RecordIterator equivalent =
                 FindQueuedEquivalentForPolicy(state, request, SaveArbiterConflictPolicy::ReplaceQueuedEquivalent);
             if (equivalent == state.records.end())
                 return std::nullopt;
-            const OperationId replaced = equivalent->request.operation.operation;
-            CancelRecord(state, *equivalent);
-            return replaced;
+            return equivalent->request.operation.operation;
         }
 
         [[nodiscard]] Result<SaveArbiterAdmission> AdmitNewRecord(State &state, SaveArbiterRequest request,
@@ -310,8 +302,12 @@ namespace Horo::Runtime {
 
             if (const auto resolved = ResolveExistingConflict(*state_, request); resolved.has_value())
                 return *resolved;
-            const std::optional<OperationId> replaced = ReplaceQueuedEquivalent(*state_, request);
-            return AdmitNewRecord(*state_, std::move(request), replaced);
+            const std::optional<OperationId> replaced = FindReplacementTarget(*state_, request);
+            auto result = AdmitNewRecord(*state_, std::move(request), replaced);
+            // Retain the original intent until its successor owns a bounded record and a valid controller.
+            if (result.HasValue() && replaced)
+                static_cast<void>(Cancel(*replaced));
+            return result;
         }();
         const SaveTelemetryEvidence evidence{.droppedWork = admitted.HasError() || admitted.Value().disposition ==
                                                                                        SaveArbiterAdmissionDisposition::ReplacedQueued
@@ -331,7 +327,7 @@ namespace Horo::Runtime {
             return std::nullopt;
         auto selected = state_->records.end();
         for (auto iterator = state_->records.begin(); iterator != state_->records.end(); ++iterator) {
-            if (iterator->state != SaveArbiterState::Queued || IsTerminal(*iterator))
+            if (!IsQueued(*state_, *iterator))
                 continue;
             if (selected == state_->records.end() || Precedes(*iterator, *selected))
                 selected = iterator;
@@ -474,8 +470,8 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::QueuedCount */
     std::size_t SaveOperationArbiter::QueuedCount() const noexcept {
-        return static_cast<std::size_t>(std::ranges::count_if(state_->records, [](const State::Record &record) {
-            return record.state == SaveArbiterState::Queued && !IsTerminal(record);
+        return static_cast<std::size_t>(std::ranges::count_if(state_->records, [this](const State::Record &record) {
+            return IsQueued(*state_, record);
         }));
     }
 
