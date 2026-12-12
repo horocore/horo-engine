@@ -361,6 +361,26 @@ leaves the old lease intact. Before publishing, the Assets host must match
 the lease revision and profile to its pending operation and consume that
 operation once. No lease changes an active publication.
 
+## Terrain Layer Masks
+
+`HoroEngine::TerrainVirtualTexture` exposes the worker operation
+`TerrainVirtualTexture::CaptureLayerMask`. Pass the current canonical source
+and layer-set bytes, their independent Assets digests, the dataset and revision,
+and a stable `TerrainLayerId`. The Terrain codec validates both files and the
+complete channel order. The selected layer must be exactly representable in
+the V1 R8 mask format. Each UNORM16 value must be divisible by 257. Other
+weights return `Unsupported` without rounding or changing Terrain blend rules.
+
+Use a separate derived texture asset and provide the current project, toolchain
+and material dependency fingerprint. Budget the bounded Terrain decode, a byte
+per sample for projection and the detached lease during capture. After a
+committed edit, capture again with a fresh operation. Use the resulting
+`Revision().dependencyFingerprint` in the cook options and supply the previous
+generation for verified page reuse. The source and layer-set digests cover the
+entire authored surface. Full recapture includes mip and border dependencies
+and preserves earlier leases. The host checks the current operation, revision,
+dependencies and profile again before publication.
+
 ## Producers, Packaging And Servers
 
 [ADR-169: VTX Producer, Terrain, World Streaming, Packaging and Server Ownership](../../adr/169-vtx-producer-terrain-world-streaming-packaging-and-server-ownership.md)

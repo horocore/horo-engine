@@ -1809,6 +1809,11 @@ include(runtime/terrain/AuthoringTargets.cmake)
 
 include(runtime/terrain/CookTargets.cmake)
 
+add_library(HoroTerrainVirtualTexture STATIC runtime/terrain/virtual_texture/LayerCookInput.cpp)
+add_library(HoroEngine::TerrainVirtualTexture ALIAS HoroTerrainVirtualTexture)
+target_compile_features(HoroTerrainVirtualTexture PUBLIC cxx_std_20)
+target_link_libraries(HoroTerrainVirtualTexture PUBLIC HoroEngine::TerrainImport HoroEngine::VirtualTextureArtifacts)
+
 # Explicit application bridge: source capture/native publication stays outside portable Terrain producers.
 add_library(HoroTerrainAuthoringApplication STATIC
         application/terrain/TerrainAuthoringCook.cpp

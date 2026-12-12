@@ -16,6 +16,12 @@ target_compile_features(HoroVirtualTextureArtifactTests PRIVATE cxx_std_20)
 target_link_libraries(HoroVirtualTextureArtifactTests PRIVATE HoroEngine::VirtualTextureArtifacts)
 horo_register_catch_test(HoroVirtualTextureArtifactTests LABELS "unit;assets;headless")
 
+add_executable(HoroTerrainVirtualTextureTests unit/runtime/virtual_texture/LayerCookInputTests.cpp)
+target_compile_features(HoroTerrainVirtualTextureTests PRIVATE cxx_std_20)
+target_include_directories(HoroTerrainVirtualTextureTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_link_libraries(HoroTerrainVirtualTextureTests PRIVATE HoroEngine::TerrainVirtualTexture)
+horo_register_catch_test(HoroTerrainVirtualTextureTests LABELS "unit;terrain;assets;headless")
+
 add_executable(HoroVirtualTexturePublicationTests unit/runtime/virtual_texture/PagePublicationTests.cpp)
 target_compile_features(HoroVirtualTexturePublicationTests PRIVATE cxx_std_20)
 target_include_directories(HoroVirtualTexturePublicationTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
