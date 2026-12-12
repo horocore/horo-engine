@@ -1146,6 +1146,7 @@ namespace Horo::Editor {
                 UndoDecision,
                 PreviousFilePage,
                 NextFilePage,
+                FindConflict,
                 Apply,
                 ConfirmMoves,
                 ConfirmDelete,
@@ -1370,8 +1371,9 @@ namespace Horo::Editor {
                     "source_patch_next_text_page",  "source_patch_hunks",          "source_patch_create_preview",
                     "source_patch_check_syntax",    "source_patch_check_cpp",      "source_patch_accept_all",
                     "source_patch_reject",          "source_patch_undo",           "source_patch_previous_file_page",
-                    "source_patch_next_file_page",  "source_patch_apply",          "source_patch_confirm_moves",
-                    "source_patch_confirm_delete",  "source_patch_confirm_rename", "source_patch_checkpoint_save",
+                    "source_patch_next_file_page",  "source_patch_find_conflict",  "source_patch_apply",
+                    "source_patch_confirm_moves",   "source_patch_confirm_delete", "source_patch_confirm_rename",
+                    "source_patch_checkpoint_save",
                 };
                 static_assert(keys.size() == static_cast<std::size_t>(SourceReviewAction::Count));
                 const auto index = static_cast<std::size_t>(action);
@@ -3165,21 +3167,41 @@ namespace Horo::Editor {
                 ImGui::EndDisabled();
             }
 
+            static constexpr std::size_t PatchFilesPerPage = 8;
+
+            /** @brief Finds the next off-page conflict in proposal order, wrapping once without retaining source leases. */
+            static std::optional<std::size_t> NextHiddenConflict(const EditorLocalAgentPatchReview &review) {
+                const auto count = review.files.size();
+                const auto first = review.displayedFilePage * PatchFilesPerPage;
+                const auto end = std::min(first + PatchFilesPerPage, count);
+                for (std::size_t offset = end; offset < count + first; ++offset) {
+                    const auto index = offset % count;
+                    if (PatchReviewConflict(review.plan->entries[index]))
+                        return index;
+                }
+                return std::nullopt;
+            }
+
             /** @brief Renders file summaries in proposal order and stages only the selected current operation. */
             void DrawPatchCards(EditorLocalAgentPatchReview &review, const ILocalizationService &locale, const Theme::Fonts &fonts,
                                 EditorWorkspaceViewCommandData &command) {
-                constexpr std::size_t FilesPerPage = 8;
+                std::optional<std::size_t> reveal;
                 const auto count = review.files.size();
                 auto &page = review.displayedFilePage;
-                if (count > FilesPerPage) {
+                if (count > PatchFilesPerPage) {
                     if (SourceReviewButton(locale, SourceReviewAction::PreviousFilePage, page > 0))
                         --page;
-                    if (SourceReviewButton(locale, SourceReviewAction::NextFilePage, (page + 1) * FilesPerPage < count))
+                    if (SourceReviewButton(locale, SourceReviewAction::NextFilePage, (page + 1) * PatchFilesPerPage < count))
                         ++page;
+                    if (const auto conflict = NextHiddenConflict(review);
+                        conflict && SourceReviewButton(locale, SourceReviewAction::FindConflict, true)) {
+                        page = *conflict / PatchFilesPerPage;
+                        reveal = conflict;
+                    }
                 }
-                const auto first = page * FilesPerPage;
-                const auto last = std::min(first + FilesPerPage, count);
-                if (count > FilesPerPage) {
+                const auto first = page * PatchFilesPerPage;
+                const auto last = std::min(first + PatchFilesPerPage, count);
+                if (count > PatchFilesPerPage) {
                     const auto range =
                         std::format("{} {}–{} / {}", LocalizedText(locale, "source_patch_file_page"), first + 1, last, count);
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, range, Theme::Muted(), fonts);
@@ -3187,6 +3209,8 @@ namespace Horo::Editor {
                 for (auto index = first; index < last; ++index) {
                     if (count > 1)
                         ImGui::PushID(static_cast<int>(index));
+                    if (reveal == index)
+                        ImGui::SetScrollFromPosY(ImGui::GetCursorPosY(), 0.0F);
                     DrawPatchCard(review, index, locale, fonts, command);
                     if (count > 1)
                         ImGui::PopID();

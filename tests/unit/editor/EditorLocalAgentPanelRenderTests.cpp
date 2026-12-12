@@ -4102,6 +4102,33 @@ namespace {
                 REQUIRE(disk.good());
                 CHECK(std::string(std::istreambuf_iterator<char>{disk}, {}) == "original");
             }
+
+            const auto &jump = locale.Get("editor", "workspace.local_agent.source_patch_find_conflict");
+            REQUIRE_FALSE(FindLoggedButton(firstPage, jump).empty());
+            const auto jumpToConflict = [&] {
+                auto *window = fixture.ChatWindow();
+                REQUIRE(window);
+                ImGui::FocusWindow(window);
+                ImGui::ActivateItemByID(window->GetID("###source_patch_find_conflict"));
+                static_cast<void>(fixture.DrawnText(350));
+            };
+            jumpToConflict();
+            const auto lastPage = fixture.DrawnText(350);
+            CHECK(lastPage.find(review.files.back().path.Value()) != std::string::npos);
+            CHECK(lastPage.find("The source changed after this request.") != std::string::npos);
+            CHECK(FindLoggedButton(lastPage, jump).empty());
+            CHECK_FALSE(selected);
+
+            const auto &first = offered.sources.front();
+            REQUIRE(documents.Edit(first.Identity().instance, {first.Revision(), 0, first.Text().size(), "second edit"}).HasValue());
+            REQUIRE_FALSE(FindLoggedButton(fixture.DrawnText(), jump).empty());
+            jumpToConflict();
+            const auto wrapped = fixture.DrawnText(350);
+            CHECK(wrapped.find(review.files.front().path.Value()) != std::string::npos);
+            CHECK(wrapped.find("Accepted") != std::string::npos);
+            CHECK_FALSE(selected);
+            CHECK(applyRequests == 0);
+            CHECK(fixture.command.command == EditorWorkspaceViewCommand::None);
             return;
         }
         for (std::size_t first = 0; first < count; first += PageSize) {
