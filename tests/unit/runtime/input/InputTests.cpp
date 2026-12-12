@@ -1393,6 +1393,62 @@ namespace {
         CHECK(ValidateBindingProfile(actions, mixed).IsValid());
     }
 
+    TEST_CASE("An unconditional radial deadzone applies to keyboard alternatives even without an assigned pad",
+              "[unit][runtime][input][accessibility]") {
+        const InputContextId play{"play"};
+        const ActionId move{"move"};
+        const auto key = KeyBinding(Key::W, 0.4F, 1);
+        const std::array actions{ActionDescriptor{move, ActionValueType::Axis2D, play, true, {key}}};
+        InputBinding axis{.kind = BindingControlKind::GamepadAxis, .scale = 0.0F, .deadzoneKind = DeadzoneKind::Radial, .deadzone = 0.5F};
+        const auto validate = [&](const InputBinding &alternative) {
+            return ValidateBindingProfile(actions, {.overrides = {{move, {axis, alternative}}}});
+        };
+        const auto read = [&](const InputBinding &alternative, const bool assigned) {
+            InputService input;
+            auto &router = input.Router();
+            REQUIRE(router.SetActionMap({{move, ActionValueType::Axis2D, play, false, {axis, alternative}}}).HasValue());
+            auto context = router.PushContext(play, InputContextKind::Gameplay);
+            input.BeginFrame(1);
+            const auto pad = input.Collector().ConnectGamepad("stick");
+            REQUIRE(input.Collector().SetGamepadAxis(pad, GamepadAxis::LeftX, 1.0F));
+            input.Collector().SetKey(Key::W, true);
+            input.Collector().AddPointerWheel(4.0F, 0.0F);
+            REQUIRE(input.Collector().SetSensorSample(SensorKind::Gyroscope, {SensorAvailability::Available, {100, 0, 0}, 0, 1}));
+            static_cast<void>(input.CommitFrame());
+            REQUIRE(router.AssignGamepad(assigned ? 0 : 1, pad));
+            return router.ReadAction(context, move, 0).y;
+        };
+        CHECK(read(key, false) == 0.0F);
+        CHECK(read(key, true) == 0.0F);
+        const auto muted = validate(key);
+        CHECK(muted.diagnostics.size() == 1);
+        if (!muted.diagnostics.empty())
+            CHECK(muted.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+
+        const InputBinding wheel{.kind = BindingControlKind::PointerWheelX, .scale = 0.2F, .component = 1};
+        CHECK(read(wheel, false) > 0.0F);
+        CHECK(validate(wheel).IsValid());
+        InputBinding gyro{.kind = BindingControlKind::GyroscopeAxis, .scale = 0.4F, .component = 1};
+        CHECK(read(gyro, false) == 0.0F);
+        CHECK_FALSE(validate(gyro).IsValid());
+        gyro.scale = 0.6F;
+        CHECK(read(gyro, false) > 0.0F);
+        CHECK(validate(gyro).IsValid());
+
+        axis.requiredModifiers.control = true;
+        CHECK(read(key, false) > 0.0F);
+        CHECK(validate(key).IsValid());
+        axis.requiredModifiers = {};
+        axis.chord[0] = Key::K;
+        axis.chordSize = 1;
+        CHECK(read(key, true) > 0.0F);
+        CHECK(validate(key).IsValid());
+        axis.chordSize = 0;
+        axis.scale = 0.4F;
+        CHECK(read(key, true) > 0.0F);
+        CHECK(validate(key).IsValid());
+    }
+
     TEST_CASE("An essential digital action cannot rely solely on wheel impulses with a hold threshold",
               "[unit][runtime][input][accessibility]") {
         const auto kind = GENERATE(BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);

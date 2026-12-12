@@ -416,9 +416,10 @@ namespace Horo::Input {
                    (binding.kind == BindingControlKind::GamepadAxis || binding.kind == BindingControlKind::RawGamepadAxis);
         }
 
-        /** @brief Bounds a vector whose strictest contributing axis is the candidate.
-         * A stricter axis cannot add deflection without also raising the threshold. Matching chord subsets
-         * are always active with the candidate and impose their thresholds even at zero scale.
+        /** @brief Bounds a vector whose strictest contributing binding is the candidate.
+         * A radial gamepad axis with matching modifiers and a subset of the candidate's chord always
+         * enables radial filtering, even at zero scale or without an assigned pad. A stricter binding
+         * cannot add deflection without raising the threshold.
          */
         bool CanReachRadialThreshold(const InputBinding &candidate, const std::span<const InputBinding> bindings) noexcept {
             if (!HasValidChordSize(candidate))
@@ -426,17 +427,21 @@ namespace Horo::Input {
             double maximumX{};
             double maximumY{};
             float threshold = candidate.deadzone;
+            bool radialRequired = false;
             for (const auto &binding : bindings) {
-                if (binding.requiredModifiers != candidate.requiredModifiers || !IsRadialGamepadAxis(binding))
+                if (binding.requiredModifiers != candidate.requiredModifiers)
                     continue;
-                if (binding.deadzone > candidate.deadzone) {
-                    if (HasValidChordSize(binding) && ContainsChord(candidate, binding))
-                        threshold = std::max(threshold, binding.deadzone);
-                    continue;
+                if (IsRadialGamepadAxis(binding) && HasValidChordSize(binding) && ContainsChord(candidate, binding)) {
+                    radialRequired = true;
+                    threshold = std::max(threshold, binding.deadzone);
                 }
+                if (binding.deadzone > candidate.deadzone)
+                    continue;
                 auto &limit = binding.component == 0 ? maximumX : maximumY;
                 limit = std::min(1.0, limit + std::abs(binding.scale));
             }
+            if (!radialRequired)
+                return true;
             ActionValue reach{};
             reach.x = static_cast<float>(maximumX);
             reach.y = static_cast<float>(maximumY);
@@ -456,7 +461,10 @@ namespace Horo::Input {
             for (const auto &binding : bindings) {
                 if (binding.scale == 0.0F)
                     continue;
-                if (type != ActionValueType::Axis2D || !IsRadialGamepadAxis(binding) || CanReachRadialThreshold(binding, bindings))
+                // Only wheel deltas can exceed one. Gyroscope rates saturate at the calibrated full scale.
+                using enum BindingControlKind;
+                if (type != ActionValueType::Axis2D || binding.kind == PointerWheelX || binding.kind == PointerWheelY ||
+                    CanReachRadialThreshold(binding, bindings))
                     return true;
             }
             return false;

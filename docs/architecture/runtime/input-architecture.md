@@ -784,9 +784,12 @@ Input Mapping offers a read-only validation of saved profile layers. The check u
 same layer precedence and registered action projection as reload. An explicit
 empty override of a required action appears as a missing binding in the check.
 A required axis needs at least one binding with a nonzero scale. For a 2D
-axis driven entirely by radial gamepad axes, validation also checks that the
-combined deflection can exceed the radial deadzone for at least one exact
-modifier combination. Axes requiring different modifiers cannot form a
+axis with radial gamepad filtering, validation also checks that the combined
+deflection of keys, buttons and normalized axes can exceed the deadzone for
+at least one exact modifier combination. A mandatory radial filter applies
+even to keyboard alternatives when no pad is assigned. Gyroscope rates saturate at
+their calibrated full scale. Wheel deltas can exceed one, so a nonzero
+wheel binding skips this bound. Axes requiring different modifiers cannot form a
 diagonal. A chord-gated axis can contribute only when its own deadzone
 also applies. Axes requiring a subset of the same keys, including no
 keys, impose their deadzones even at zero scale. Digital actions still
