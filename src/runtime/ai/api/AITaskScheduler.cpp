@@ -101,7 +101,7 @@ namespace Horo::AI {
         std::size_t commands{};
         bool intents{};
         bool blackboardWakeQueued{};
-        bool exhaustedSlice{}; /**< Unfinished work retained until dispatch succeeds or the slice is discarded. */
+        bool resumeSlice{}; /**< Unfinished work retained until dispatch succeeds or the slice is discarded. */
         std::optional<std::vector<PerceptionListenerTypeId>> perceptionWatches;
         InspectionFailure inspectionFailure;
     };
@@ -709,7 +709,7 @@ namespace Horo::AI {
         entry.nextTick = interval == 0 ? 0 : Next(entry.evaluatedTick, interval);
         if (tier == AiSimulationTier::Suspended) {
             entry.pending = {};
-            entry.exhaustedSlice = false;
+            entry.resumeSlice = false;
             entry.intents = false;
             entry.context = {};
             jobs_->DiscardAgentWork(entry.agent);
@@ -823,7 +823,7 @@ namespace Horo::AI {
     /** @copydoc AiTaskScheduler::AdmitReactiveWakes */
     void AiTaskScheduler::AdmitReactiveWakes(Entry &entry) noexcept {
         // Only resume a dispatched slice. Failed dispatch cancels the work without consuming independent wakes.
-        if (entry.exhaustedSlice && !entry.intents && !entry.pending.Any()) {
+        if (entry.resumeSlice && !entry.intents && !entry.pending.Any()) {
             entry.pending.explicitRequest = true;
             entry.waitingSince = entry.evaluatedTick;
         }
@@ -873,7 +873,7 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::DiscardFailedSlice */
     void AiTaskScheduler::DiscardFailedSlice(Entry &entry) noexcept {
-        entry.exhaustedSlice = false;
+        entry.resumeSlice = false;
         entry.intents = false;
         // Already completed workers can still publish into the next evaluation through the owner pump.
         if (settings_.mode == AiSchedulingMode::BestEffort)
@@ -940,16 +940,12 @@ namespace Horo::AI {
         entry.intentSince = tick;
         const auto outcome = evaluated.Value();
         const bool exhausted = budget.Exhausted() || outcome == AiSliceOutcome::BudgetExhausted;
-        entry.exhaustedSlice = exhausted;
+        // Periodic agents without a relevance profile also resume cooperative yields ahead of cadence.
+        entry.resumeSlice = exhausted || (outcome == AiSliceOutcome::Yielded && interval != 0 && !settings_.simulationProfile);
         if (exhausted)
             ++report_.exhausted;
-        if (outcome != AiSliceOutcome::Complete || exhausted) {
+        if (outcome != AiSliceOutcome::Complete || exhausted)
             ++report_.yielded;
-            if (interval != 0 && !settings_.simulationProfile) {
-                entry.pending.explicitRequest = true;
-                entry.waitingSince = tick;
-            }
-        }
     }
 
     /** @copydoc AiTaskScheduler::ValidateDecisionTick */
@@ -1055,8 +1051,12 @@ namespace Horo::AI {
             DiscardFailedSlice(entry);
         } else {
             entry.intents = !committed.Value();
-            if (entry.intents)
+            if (entry.intents) {
                 ++report_.exhausted;
+            } else if (entry.resumeSlice && entry.policy.intervalTicks != 0 && !settings_.simulationProfile) {
+                entry.pending.explicitRequest = true;
+                entry.waitingSince = entry.evaluatedTick;
+            }
         }
     }
 

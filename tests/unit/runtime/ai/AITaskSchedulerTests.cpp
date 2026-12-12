@@ -644,6 +644,31 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("A failed periodic dispatch cannot retry cancelled work ahead of its cadence", "[unit][ai][scheduler][failure]") {
+            Harness h({.mode = AiSchedulingMode::BestEffort});
+            const auto probe = h.Register(0, {.intervalTicks = 5, .workUnitsPerTick = 1});
+            probe->remaining = 2;
+            REQUIRE(h.scheduler->EvaluateAtDecision(1).Value().exhausted == 1);
+            const bool failed = GENERATE(false, true);
+            probe->failCommit = failed;
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(1).Value().failed == static_cast<std::size_t>(failed));
+            probe->failCommit = false;
+            CHECK(probe->cancelled == static_cast<std::size_t>(failed));
+            CHECK(h.scheduler->EvaluateAtDecision(2).Value().evaluated == static_cast<std::size_t>(!failed));
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(2).HasValue());
+            CHECK(probe->remaining == static_cast<std::size_t>(failed));
+            if (failed) {
+                REQUIRE(h.scheduler->EvaluateAtDecision(6).Value().evaluated == 1);
+                CHECK(probe->reasons.polling);
+                CHECK_FALSE(probe->reasons.explicitRequest);
+                REQUIRE(h.scheduler->CommitAtIntentDispatch(6).HasValue());
+                CHECK(probe->committed == 1);
+            } else {
+                CHECK(probe->reasons.explicitRequest);
+                CHECK(probe->committed == 2);
+            }
+        }
+
         TEST_CASE("Failed AI slices suppress worker results before recovery while peers keep running",
                   "[unit][ai][scheduler][jobs][failure]") {
             using namespace BehaviorTreeAsyncTestSupport;
