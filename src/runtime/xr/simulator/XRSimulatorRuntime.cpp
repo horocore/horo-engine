@@ -199,6 +199,9 @@ namespace Horo::XR {
     Result<void> XRSimulatorRuntime::LoadScenario(const XRSimulatorScenario &input) {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
+        // A moved-from scenario can retain its binding fingerprint after losing its validated timeline.
+        if (input.Steps().empty())
+            return Result<void>::Failure(MakeError(XRSimulatorErrors::Invalid));
         Impl::Operation operation{*impl_};
         std::optional<XRSimulatorScenario> candidate;
         try {

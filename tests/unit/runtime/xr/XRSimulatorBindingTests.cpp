@@ -4,6 +4,7 @@
 #include "support/xr/XRSimulatorTestSupport.h"
 
 #include <catch2/generators/catch_generators.hpp>
+#include <utility>
 
 namespace {
     using namespace Horo;
@@ -483,6 +484,36 @@ namespace {
         CHECK(ErrorChainContains(replay.ErrorValue(), XRErrors::OperationIncompatible.domain, XRErrors::OperationIncompatible.code));
         CHECK(host.runtime->Snapshot().session.session == replacement.session.session);
         CHECK(host.runtime->Tracking() == interactive);
+    }
+
+    TEST_CASE("An emptied replay artifact cannot replace a live controller session", "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        auto source = host.Artifact();
+        const auto transferred = std::move(source);
+        REQUIRE(source.Steps().empty());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        const auto before = host.runtime->Snapshot();
+        const auto *tracking = host.runtime->Tracking();
+        REQUIRE(tracking);
+        REQUIRE(tracking->Actions().size() == 1);
+
+        const auto rejected = host.runtime->LoadScenario(source);
+        REQUIRE(rejected.HasError());
+        CHECK(ErrorChainContains(rejected.ErrorValue(), XRSimulatorErrors::Invalid.domain, XRSimulatorErrors::Invalid.code));
+        CHECK(host.runtime->Snapshot().session.session == before.session.session);
+        CHECK(host.runtime->Tracking() == tracking);
+        CHECK(host.runtime->Snapshot().capture.state == XRSimulatorCaptureState::Capturing);
+        REQUIRE(host.runtime->Step(Cutoff(2)).Value().consumed);
+        CHECK(host.runtime->Snapshot().capture.steps == 2);
+
+        REQUIRE(host.runtime->LoadScenario(transferred).HasValue());
+        REQUIRE(host.runtime->Replay().HasValue());
+        REQUIRE(host.runtime->Tick(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        CHECK(host.runtime->Tracking()->Actions().front().active);
     }
 
     TEST_CASE("Simulator rejects forged binding ordinals before replacing a published session", "[xr][simulator][bindings]") {
