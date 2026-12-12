@@ -69,25 +69,21 @@ and optimized frame timings remain unmeasured by this run.
 [XRA-003.9](https://github.com/horocore/horo-engine/issues/2136) also needs the
 simulator and the editor's consent and output controls. Use a GUI-enabled build
 with testing enabled and native XR disabled. These cases run without a display.
-Run from the build directory and retain the revision, build flags, discovery
-manifest and CTest report together.
+Use Python with `defusedxml` installed. Run from the repository root and
+retain the revision, build flags, discovery manifest and CTest report together.
+The verifier checks that the matrix scenarios are registered, each selected
+case is enabled and labelled for headless XR, and every discovered case ran
+successfully exactly once. Update `XR_INPUT_EVIDENCE` in `scripts/dev.py` when
+renaming a required case or replacing it with equivalent coverage.
 
 ```sh
 set -e
-cmake --build . --target HoroXRCoreTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXRSimulatorTests HoroEditorXrSetupModalTests
+build=build/xr-input
+cmake --build "$build" --target HoroXRCoreTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXRSimulatorTests HoroEditorXrSetupModalTests
 selection='^Horo(XR(Core|Runtime|ActionBinding|Simulator)|EditorXrSetupModal)Tests::'
-ctest -R "$selection" --show-only=json-v1 > xr-input-cases.json
-python3 - <<'PY'
-import json
-from pathlib import Path
-cases = json.loads(Path("xr-input-cases.json").read_text(encoding="utf-8"))["tests"]
-expected = {"HoroXRCoreTests", "HoroXRRuntimeTests", "HoroXRActionBindingTests",
-            "HoroXRSimulatorTests", "HoroEditorXrSetupModalTests"}
-missing = expected - {case["name"].split("::")[0] for case in cases}
-if missing:
-    raise SystemExit(f"Unregistered suites: {sorted(missing)}")
-PY
-ctest -R "$selection" --no-tests=error --timeout 30 --output-on-failure --output-junit xr-input-results.xml
+ctest --test-dir "$build" -R "$selection" --show-only=json-v1 > "$build/xr-input-cases.json"
+ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 30 --output-on-failure --output-junit xr-input-results.xml
+python3 scripts/dev.py qualify-xr-input --discovery "$build/xr-input-cases.json" --output-junit "$build/xr-input-results.xml"
 ```
 
 | Area | Headless exercise | Remaining evidence and owner |
