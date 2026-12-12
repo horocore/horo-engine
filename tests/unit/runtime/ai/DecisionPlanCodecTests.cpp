@@ -251,6 +251,48 @@ namespace Horo::AI {
             CHECK(fixture.probe.factories == 0);
         }
 
+        TEST_CASE("Decision saves refuse state machine references that would disappear or fail on reload", "[ai][decision-codec]") {
+            auto source = CallingMachine(1, 2, DecisionPlanKind::BehaviorTree);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            auto &state = machine.states.front();
+            auto &transition = machine.transitions.front();
+            SECTION("entry") {
+                state.entry = TaskId{};
+            }
+            SECTION("update") {
+                state.update = TaskId{};
+            }
+            SECTION("exit") {
+                state.exit = TaskId{};
+            }
+            SECTION("event must not become an unconditional transition") {
+                transition.event = StateMachineEventId{};
+            }
+            SECTION("idle child outcome cannot be reopened") {
+                transition.childOutcome = AiTaskState::Idle;
+            }
+            const auto encoded = DecisionPlanCodec::EncodeSource(std::span{&source, 1}, Graph(1));
+            TestSupport::ExpectError(encoded, AIErrors::DecisionAssetSchemaInvalid);
+        }
+
+        TEST_CASE("Decision saves preserve present and absent state machine references", "[ai][decision-codec]") {
+            auto source = CallingMachine(1, 2, DecisionPlanKind::BehaviorTree);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            machine.states.front().entry = MakeIdentity<TaskId>(6001);
+            machine.transitions.front().event = MakeIdentity<StateMachineEventId>(42);
+            const auto encoded = DecisionPlanCodec::EncodeSource(std::span{&source, 1}, Graph(1));
+            REQUIRE(encoded.HasValue());
+            DecisionGraphAssetId root;
+            const auto decoded = DecisionPlanCodec::DecodeSource(encoded.Value(), root);
+            REQUIRE(decoded.HasValue());
+            const auto &reopened = std::get<StateMachineAssetDescriptor>(decoded.Value().front().body);
+            CHECK(reopened.states.front().entry == machine.states.front().entry);
+            CHECK_FALSE(reopened.states.front().update.has_value());
+            CHECK_FALSE(reopened.states.front().exit.has_value());
+            CHECK(reopened.transitions.front().event == machine.transitions.front().event);
+            CHECK(reopened.transitions.front().childOutcome == AiTaskState::Succeeded);
+        }
+
         TEST_CASE("Every truncated decision source or cooked prefix rejects without returning partial authority", "[ai][decision-codec]") {
             Fixture fixture;
             const std::array sources{TaskTree(1)};
