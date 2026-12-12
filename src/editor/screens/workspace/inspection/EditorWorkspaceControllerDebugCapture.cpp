@@ -32,18 +32,23 @@ namespace Horo::Editor {
         void BindImageReadback(EditorDebugCaptureEndpoint &endpoint, IEditorViewportRenderer &viewport, CancellationToken lifetime,
                                Start start) {
             const auto activeImage = std::make_shared<std::optional<std::uint64_t>>();
-            endpoint.startImage = [lifetime, activeImage, start = std::move(start)](EditorDebugImageSource source,
-                                                                                    EditorViewportImageRegion region,
-                                                                                    std::function<bool()> authorized) {
+            endpoint.startImage = [&viewport, lifetime, activeImage, start = std::move(start)](EditorDebugImageSource source,
+                                                                                               EditorViewportImageRegion region,
+                                                                                               std::function<bool()> authorized) {
                 if (lifetime.IsCancellationRequested())
                     return Result<std::uint64_t>::Failure(MakeError(ImageUnavailable));
                 auto admitted = start(source, region, std::move(authorized));
-                if (admitted.HasValue())
-                    activeImage->emplace(admitted.Value());
+                if (admitted.HasError())
+                    return admitted;
+                if (lifetime.IsCancellationRequested()) {
+                    static_cast<void>(viewport.CancelImageCapture(admitted.Value()));
+                    return Result<std::uint64_t>::Failure(MakeError(ImageUnavailable));
+                }
+                activeImage->emplace(admitted.Value());
                 return admitted;
             };
-            endpoint.retireImage = [&viewport, lifetime, activeImage]() noexcept {
-                if (const auto id = std::exchange(*activeImage, std::nullopt); id && !lifetime.IsCancellationRequested())
+            endpoint.retireImage = [&viewport, activeImage]() noexcept {
+                if (const auto id = std::exchange(*activeImage, std::nullopt); id)
                     static_cast<void>(viewport.CancelImageCapture(*id));
             };
             endpoint.readImage = [&viewport, lifetime](std::uint64_t id) {
@@ -59,13 +64,14 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::RetireDebugCaptureBinding */
     void EditorWorkspaceController::RetireDebugCaptureBinding() noexcept {
-        if (m_debugCaptureEndpoint && m_debugCaptureEndpoint->retireImage)
-            m_debugCaptureEndpoint->retireImage();
+        // Revoke admission before the renderer can call back into the retiring endpoint.
+        const auto endpoint = std::move(m_debugCaptureEndpoint);
         m_debugCaptureLifetime.RequestCancellation();
-        m_debugCaptureEndpoint.reset();
         m_debugCapture.Clear();
         m_debugCaptureAuthorized = {};
         m_debugCaptureEntity.reset();
+        if (endpoint && endpoint->retireImage)
+            endpoint->retireImage();
     }
 
     /** @copydoc EditorWorkspaceController::BindDebugCapture */
@@ -118,7 +124,9 @@ namespace Horo::Editor {
         if (!region.Fits(expected.width, expected.height))
             return Result<std::uint64_t>::Failure(MakeError(ImageUnavailable));
         auto valid = [this, &viewport, lifetime = m_debugCaptureLifetime.Token(), expected, authorized = std::move(authorized)] {
-            return !lifetime.IsCancellationRequested() && authorized && authorized() && ReadDebugImageSource(viewport) == expected;
+            if (lifetime.IsCancellationRequested() || !authorized || !authorized())
+                return false;
+            return !lifetime.IsCancellationRequested() && ReadDebugImageSource(viewport) == expected;
         };
         if (!valid())
             return Result<std::uint64_t>::Failure(MakeError(ImageUnavailable));

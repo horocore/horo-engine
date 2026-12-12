@@ -76,6 +76,8 @@ namespace {
         Result<std::uint64_t> RequestImageCapture(EditorViewportImageRegion region, std::function<bool()> valid) override {
             submitted = region;
             current = std::move(valid);
+            if (onRequest)
+                onRequest();
             ++requests;
             return Result<std::uint64_t>::Success(requests);
         }
@@ -122,6 +124,7 @@ namespace {
         EditorViewportExtent extent{640, 480};
         EditorViewportImageRegion submitted;
         std::function<bool()> current;
+        std::function<void()> onRequest;
         std::function<void()> onCancel;
         std::uint64_t requests{};
         std::optional<std::uint64_t> cancelledId;
@@ -1371,7 +1374,15 @@ namespace {
             CHECK(endpoint->readImageSource()->sceneRevision != source->sceneRevision);
         }
         SECTION("workspace retirement invalidates even an endpoint retained by a caller") {
+            bool validDuringCancellation = true;
+            bool admittedDuringCancellation = true;
+            viewport.onCancel = [&] {
+                validDuringCancellation = viewport.current();
+                admittedDuringCancellation = endpoint->startImage(*source, region, allowed).HasValue();
+            };
             workspace.RevokeWorkspaceCommands();
+            CHECK_FALSE(validDuringCancellation);
+            CHECK_FALSE(admittedDuringCancellation);
             CHECK(viewport.cancelledId == 1);
             CHECK_FALSE(endpoint->readImageSource());
         }
@@ -1604,6 +1615,37 @@ namespace {
         REQUIRE(endpoint->startImage(*afterPlay, region, allowed).HasValue());
         CHECK(viewport.requests == 2);
         CHECK(viewport.current());
+    }
+
+    TEST_CASE("Revoking the workspace during image admission leaves no active capture", "[unit][editor][debug-capture]") {
+        CaptureViewport viewport;
+        TestWorkspaceController controller;
+        auto &workspace = controller.Controller();
+        const auto endpoint = workspace.BindDebugCapture("test-project", 1, &viewport).lock();
+        REQUIRE(endpoint);
+        const auto source = endpoint->readImageSource();
+        REQUIRE(source);
+        constexpr EditorViewportImageRegion region{2, 3, 24, 16};
+        SECTION("approval callback retires the endpoint before submission") {
+            const auto capture = endpoint->startImage(*source, region, [&] {
+                workspace.RevokeWorkspaceCommands();
+                return true;
+            });
+            CHECK(capture.HasError());
+            CHECK(viewport.requests == 0);
+        }
+        SECTION("renderer returns a request after the endpoint retired") {
+            viewport.onRequest = [&] {
+                workspace.RevokeWorkspaceCommands();
+            };
+            const auto capture = endpoint->startImage(*source, region, [] {
+                return true;
+            });
+            CHECK(capture.HasError());
+            CHECK(viewport.cancelledId == 1);
+            CHECK_FALSE(viewport.current());
+        }
+        CHECK_FALSE(endpoint->readImageSource());
     }
 
     TEST_CASE("Replacing capture trust withdraws the old renderer request before any new frame", "[unit][editor][debug-capture]") {
