@@ -376,6 +376,11 @@ namespace Horo::SceneSource {
             if (auto values = Detail::ValidateInstanceValues(entry, schemas, limits); values.HasError())
                 return InstanceFailure(values.ErrorValue(), entry);
             const auto &candidate = *entry.expanded;
+            if (candidate.RootAsset() != entry.authored.sourcePrefab.Asset() ||
+                std::ranges::any_of(candidate.Objects(), [&entry](const auto &object) {
+                    return object.key.instance != entry.authored.instanceId;
+                }))
+                return InstanceFailure(MakeError(Prefab::PrefabErrors::ResolutionStale), entry);
             if (auto valid = resolver.ValidateRevisionPublication(candidate.RootAsset(), candidate.Revision(), {}, limits);
                 valid.HasError())
                 return InstanceFailure(valid.ErrorValue(), entry);

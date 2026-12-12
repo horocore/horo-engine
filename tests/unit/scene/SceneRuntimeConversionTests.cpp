@@ -84,6 +84,47 @@ TEST_CASE("Headless retained conversion fences source changes until a fresh proj
     CHECK(previous.Value().Entities().size() == 3);
 }
 
+TEST_CASE("Retained prefab expansion must belong to the exact authored asset and occurrence", "[native][prefab-cook]") {
+    ConversionFixture fixture;
+    const auto first = fixture.Resolver();
+    const auto other = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002").Value();
+    const auto record = *fixture.registry.Snapshot().Find(fixture.asset);
+    REQUIRE(fixture.registry.Publish({record, {other, record.type, ProjectPath::Parse("assets/other.prefab").Value(),
+                                               ProjectPath::Parse("assets/other.prefab.horo").Value()}})
+                .status == Assets::AssetRegistryBuildStatus::Complete);
+    auto data = first.Sources().front().document.Data();
+    data.assetId = other;
+    auto document = PrefabDocument::Create(std::move(data), fixture.limits).Value();
+    const auto bytes = document.SerializeCanonical().Value();
+    const PrefabSourceRevision revision{fixture.version, ComputeSha256(std::as_bytes(std::span{bytes}))};
+    const auto resolver = BuildPrefabSourceResolverSnapshot(fixture.registry.Snapshot(),
+                                                             {first.Sources().front(), {std::move(document), revision}}, fixture.limits)
+                              .Value();
+    const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
+    const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};
+    const SceneSourceView source{objects, placements};
+    const auto retained = BuildScenePrefabProjection(source, resolver, fixture.limits).Value();
+    const auto convert = [&](const ScenePrefabProjection &projection) {
+        return ConvertScenePrefabProjectionToRuntime(source, {1}, {2}, projection, {resolver, fixture.limits});
+    };
+    const auto previous = convert(retained);
+    REQUIRE(previous.HasValue());
+    auto mismatched = retained;
+    auto &entry = mismatched.instances.front();
+    SECTION("same asset but another occurrence") {
+        entry.expanded = resolver.Resolve(fixture.asset, PrefabInstanceId::Create(8).Value(), fixture.limits).Value();
+    }
+    SECTION("same occurrence but another registered prefab") {
+        entry.expanded = resolver.Resolve(other, entry.authored.instanceId, fixture.limits).Value();
+    }
+    const auto rejected = convert(mismatched);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::ResolutionStale.code.Value());
+    const auto current = convert(retained);
+    REQUIRE(current.HasValue());
+    CHECK(current.Value().Entities()[1].object == previous.Value().Entities()[1].object);
+}
+
 TEST_CASE("Headless scene conversion expands repeated placements through the shared resolver", "[native][prefab-cook]") {
     ConversionFixture fixture;
     const auto resolver = fixture.Resolver();
