@@ -384,12 +384,22 @@ namespace Horo::Application {
         }
 
         [[nodiscard]] Result<std::filesystem::path> ValidateCandidateManifest(const nlohmann::json &manifest) {
-            if (manifest.value("schemaVersion", 0) != 1 ||
-                manifest.value("buildFingerprint", "") != Gameplay::CurrentGameplayBuildFingerprint() || !manifest.contains("moduleId") ||
-                !manifest["moduleId"].is_string() || manifest.value("descriptorRevision", std::uint64_t{0}) == 0 ||
-                !manifest.contains("artifactPath") || !manifest["artifactPath"].is_string())
+            // Reject wrong field types without throwing past the build's terminal publication.
+            const auto number = [&](const char *key) -> std::uint64_t {
+                const auto field = manifest.find(key);
+                return field != manifest.end() && field->is_number_unsigned() ? field->get<std::uint64_t>() : 0;
+            };
+            const auto text = [&](const char *key) -> std::string_view {
+                const auto field = manifest.find(key);
+                if (field == manifest.end() || !field->is_string())
+                    return {};
+                return field->get_ref<const std::string &>();
+            };
+            const auto artifact = text("artifactPath");
+            if (number("schemaVersion") != 1 || text("buildFingerprint") != Gameplay::CurrentGameplayBuildFingerprint() ||
+                text("moduleId").empty() || number("descriptorRevision") == 0 || artifact.empty())
                 return Result<std::filesystem::path>::Failure(MakeError(ValidationFailed, "Candidate manifest identity is incompatible."));
-            return Result<std::filesystem::path>::Success(manifest["artifactPath"].get<std::string>());
+            return Result<std::filesystem::path>::Success(std::filesystem::path{artifact});
         }
 
         [[nodiscard]] Result<void> ValidateArtifactLoad(const std::filesystem::path &artifact, const nlohmann::json &manifest) {
