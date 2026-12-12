@@ -744,8 +744,8 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Resolves and commits one fixed-tick frame without exposing mutable pipeline storage. */
-    [[nodiscard]] Result<std::uint32_t> ApplyCommandFrame(auto &impl, const CharacterFixedTickInput &input) {
+    /** @brief Resolve and validate without replacing any published controller before the phase observer runs. */
+    [[nodiscard]] Result<std::uint32_t> PrepareCommandFrame(auto &impl, const CharacterFixedTickInput &input) {
         const auto resolved = ResolveCommandFrame(impl, input);
         if (resolved.HasError())
             return Result<std::uint32_t>::Failure(resolved.ErrorValue());
@@ -753,8 +753,6 @@ namespace Horo::Character::Detail {
         const auto publicationLock = impl.synchronization.LockPublication();
         if (const auto valid = PreflightCommandFrame(impl, input.tick); valid.HasError())
             return Result<std::uint32_t>::Failure(valid.ErrorValue());
-        if (const auto committed = CommitPreflightedFrame(impl, input.tick); committed.HasError())
-            return Result<std::uint32_t>::Failure(committed.ErrorValue());
         return resolved;
     }
 

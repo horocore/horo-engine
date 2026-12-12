@@ -371,6 +371,14 @@ Attempted Fixed Tick
   Tick commit publishes Physics, Character, transforms, poses and events atomically
 ```
 
+For a direct `CharacterWorld::AdvanceFixedTick`, the freeze and movement
+observers see the previous committed controller transforms and locomotion.
+The owner commits records, event evidence and the completed tick marker
+under the same registry and publication locks before invoking the final
+observer. No observer runs under those locks. A shutdown requested during
+movement observation prevents publication of that step.
+
+
 The controller moves once after animation root motion/query evidence is staged and
 before each Physics fixed step. Post-Physics Character work finalizes support and
 publication only; it never performs a hidden second move. Catch-up repeats the

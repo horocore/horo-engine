@@ -155,7 +155,7 @@ namespace Horo::Character {
 
             Detail::ObservePhase(input, CharacterTickPhase::FreezeCommands);
             metrics.FinishPhase(CharacterMetricPhase::FreezeCommands);
-            const auto applied = Detail::ApplyCommandFrame(impl, input);
+            const auto applied = Detail::PrepareCommandFrame(impl, input);
             if (applied.HasError())
                 return Result<void>::Failure(applied.ErrorValue());
             if (impl.state.load() != CharacterWorldState::Active)
@@ -165,9 +165,13 @@ namespace Horo::Character {
             if (impl.state.load() != CharacterWorldState::Active)
                 return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
 
-            impl.fastPath.Canonicalize();
             {
+                // Commit records, terminal event evidence and the tick marker under the same reader fence.
+                const auto registryLock = impl.synchronization.LockRegistry();
                 const auto publicationLock = impl.synchronization.LockPublication();
+                if (auto committed = Detail::CommitPreflightedFrame(impl, input.tick); committed.HasError())
+                    return committed;
+                impl.fastPath.Canonicalize();
                 Detail::PublishTick(impl, input.tick, applied.Value());
             }
             impl.completedTicks.fetch_add(1);

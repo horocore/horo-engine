@@ -883,6 +883,60 @@ namespace Horo::Character {
             REQUIRE(Tests::AllocationProbe::Count() == before);
         }
 
+        TEST_CASE("Resolve observers cannot see controller state from a later tick than the published marker",
+                  "[physics][character][world][publication-fence]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+
+            struct Observation final {
+                CharacterWorld &world;
+                CharacterControllerHandle handle;
+                MovementResolver resolver;
+                std::array<std::uint64_t, 3> markers{}, snapshots{}, revisions{};
+                std::array<float, 3> positions{};
+                bool stop{};
+            } observed{world, spawned.controller, GroundedMovementResolver(world.Descriptor())};
+
+            CharacterTickObserver observer{.context = &observed};
+            observer.movementResult = [](void *context, const CharacterMovementRequest &command,
+                                         const CharacterTransformPublication &previous) noexcept {
+                return MovementResolver::Resolve(&static_cast<Observation *>(context)->resolver, command, previous);
+            };
+            observer.phase = [](void *context, CharacterTickPhase phase, std::uint64_t) noexcept {
+                auto &state = *static_cast<Observation *>(context);
+                const auto index = static_cast<std::size_t>(phase);
+                state.markers[index] = state.world.PublishedTick().completedTick;
+                state.positions[index] = state.world.ControllerTransform(state.handle).Value().position.x;
+                if (const auto copy = state.world.ControllerLocomotionSnapshot(state.handle); copy.HasValue()) {
+                    state.snapshots[index] = copy.Value().tick;
+                    state.revisions[index] = copy.Value().stateRevision;
+                }
+                if (state.stop && phase == CharacterTickPhase::ResolveMovement)
+                    state.world.Shutdown();
+            };
+            REQUIRE(world.QueueMovementCommand(Movement(spawned.controller, 1, 1)).HasValue());
+            REQUIRE(world.AdvanceFixedTick(FixedTick(1, observer)).HasValue());
+            CHECK(observed.markers == std::array<std::uint64_t, 3>{0, 0, 1});
+            CHECK(observed.snapshots == observed.markers);
+            CHECK(observed.positions == std::array<float, 3>{0, 0, 1});
+            REQUIRE(world.QueueMovementCommand(Movement(spawned.controller, 2, 2)).HasValue());
+            SECTION("a completed step publishes both the record and its marker") {
+                REQUIRE(world.AdvanceFixedTick(FixedTick(2, observer)).HasValue());
+                CHECK(observed.markers == std::array<std::uint64_t, 3>{1, 1, 2});
+                CHECK(observed.snapshots == observed.markers);
+                CHECK(observed.revisions == observed.markers);
+                CHECK(observed.positions == std::array<float, 3>{1, 1, 2});
+            }
+            SECTION("shutdown in the observer exposes only the previous completed state") {
+                observed.stop = true;
+                RequireError(world.AdvanceFixedTick(FixedTick(2, observer)), CharacterErrors::InvalidState);
+                CHECK(observed.snapshots[1] == 1);
+                CHECK(observed.positions[1] == 1);
+                CHECK(world.State() == CharacterWorldState::Destroyed);
+                CHECK(world.PublishedTick().completedTick == 1);
+            }
+        }
+
         TEST_CASE("Character fixed ticks canonically order commands and select the final replacement",
                   "[physics][character][world][command]") {
             auto [world, controllers] = ActiveWorldWithControllers(2);
