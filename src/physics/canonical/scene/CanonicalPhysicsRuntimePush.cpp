@@ -24,6 +24,13 @@ namespace Horo::Physics::Detail {
             double spent{};
         };
 
+        /** @brief Round inward so conversion to solver precision cannot spend
+         * more than the reserved impulse. */
+        float BoundedComponent(double value) noexcept {
+            const auto rounded = static_cast<float>(value);
+            return std::abs(rounded) > std::abs(value) ? std::nextafter(rounded, 0.0F) : rounded;
+        }
+
         /** @brief Accumulates absolute magnitudes, so opposing contacts cannot buy additional budget. */
         struct PushBatch final {
             std::array<PointImpulse, MaximumPushContacts> commands{};
@@ -47,8 +54,8 @@ namespace Horo::Physics::Detail {
                 if (amount <= 0)
                     return Result<void>::Success();
                 const auto scale = amount / magnitude;
-                const Math::Vec3 impulse{static_cast<float>(proposed[0] * scale), static_cast<float>(proposed[1] * scale),
-                                         static_cast<float>(proposed[2] * scale)};
+                const Math::Vec3 impulse{BoundedComponent(proposed[0] * scale), BoundedComponent(proposed[1] * scale),
+                                         BoundedComponent(proposed[2] * scale)};
                 if (impulse == Math::Vec3{})
                     return Result<void>::Success();
                 if (count >= limit || (found == used.end() && distinct >= policy.maximumBodies))

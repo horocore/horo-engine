@@ -825,7 +825,7 @@ namespace Horo::Character {
         }
 
         /** @brief Start from a completed paired publication and capture a real off-center impact on a 1 kg box. */
-        void StagePush(NativeScene &scene, std::uint64_t attempt = 1, bool reverse = false) {
+        void StagePush(NativeScene &scene, std::uint64_t attempt = 1, bool reverse = false, float lateralSpeed = 0) {
             if (attempt == 1) {
                 auto first = FixedTick(1);
                 first.query = scene.Query(1);
@@ -833,7 +833,7 @@ namespace Horo::Character {
                 for (std::size_t i = 0; i < scene.recipe.controllers; ++i) {
                     const auto index = reverse ? scene.recipe.controllers - 1 - i : i;
                     auto command = Movement(scene.controllers[index], 2, 1);
-                    command.desiredVelocityMetersPerSecond = Math::Vec3{40, 0, 0};
+                    command.desiredVelocityMetersPerSecond = Math::Vec3{40, 0, lateralSpeed};
                     REQUIRE(scene.character->QueueMovementCommand(command).HasValue());
                 }
             }
@@ -901,6 +901,24 @@ namespace Horo::Character {
             CHECK(scene.character->PublishedTick().completedTick == 2);
             CHECK(scene.character->ControllerTransform(scene.controllers[0]).Value().position == position);
             RequireError(Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy), CharacterErrors::InvalidState);
+        }
+
+        TEST_CASE("A diagonal push respects the impulse limit after solver precision conversion",
+                  "[physics][native][character-push][impulse-rounding]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(PushRecipe(ReferenceScene::DynamicSleeping), false);
+            auto policy = PushPolicy;
+            policy.tangentTransfer = 1;
+            const auto speed = GENERATE(-39.0F, -30.0F, -1.0F, 1.0F, 30.0F, 39.0F);
+            CAPTURE(speed);
+            StagePush(scene, 1, false, speed);
+            REQUIRE(Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy).HasValue());
+            const auto velocity = scene.physics->ReadSceneBodyReconciliation(*scene.body).Value().state.linearVelocity;
+            // A stationary 1 kg body without damping or gravity exposes the delivered impulse directly.
+            const auto delivered = std::hypot(double(velocity.x), double(velocity.y), double(velocity.z));
+            CHECK(delivered <= policy.perTick);
+            CHECK(delivered > 0.999999);
+            CHECK(velocity.z * speed > 0);
         }
 
         TEST_CASE("Multiple controllers share a body budget and overflow rejects the complete batch", "[physics][native][character-push]") {
