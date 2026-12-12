@@ -150,6 +150,10 @@ namespace Horo::Runtime {
      *
      * The arbiter owns producer controllers until acknowledgement or destruction. Consumer
      * handle release and observer removal therefore never cancel admitted work implicitly.
+     * Synchronous observers may read snapshots and use consumer handles. Nested owner mutations
+     * return LifecycleReentrant or the method's existing rejection value (false, empty, InvalidHandle).
+     * Defer acknowledgement, transfer and destruction until the owner transition returns.
+     * Abandonment observers run against the retired empty owner before a new session is installed.
      */
     class SaveOperationArbiter final {
     public:

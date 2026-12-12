@@ -1548,6 +1548,13 @@ leaves the arbiter unchanged. Loading requires a Direct or MigrationAvailable as
 and Verified or VerificationRequired integrity; archive verification and migration are
 still mandatory in the existing load pipeline.
 
+Synchronous terminal observers may inspect snapshots and use consumer handles.
+They must defer owner mutations, including acknowledgment, transfer and destruction
+of the arbiter, until the active transition returns. Reentrant mutations are rejected
+while the producer still owns a record. Retiring a session detaches its records
+before abandonment callbacks run, so a reused operation ID cannot address the
+replacement session.
+
 Cooked Quick policy already requires ReplaceSingle with one retained logical slot.
 Both quick commands resolve the host's reserved `quickSlot`, independent of timestamps,
 display names or catalog ordering. A missing quick generation permits quick save and

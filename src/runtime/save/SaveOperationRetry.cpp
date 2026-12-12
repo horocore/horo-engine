@@ -111,6 +111,9 @@ namespace Horo::Runtime {
     Result<bool> SaveOperationArbiter::DeferStorageRetry(const OperationId operation, SaveStorageFailureInput failure,
                                                          const std::uint64_t monotonicMilliseconds,
                                                          const std::chrono::steady_clock::time_point now) {
+        if (state_->mutating)
+            return Result<bool>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         const auto found = FindStorageFailureRecord(*state_, operation, failure, monotonicMilliseconds);
         if (found == state_->records.end())
             return Result<bool>::Failure(MakeError(SaveErrors::ArbiterInvalid));
@@ -159,6 +162,9 @@ namespace Horo::Runtime {
                                                                                         const SaveArbiterRetryPreconditions &current,
                                                                                         const std::uint64_t monotonicMilliseconds,
                                                                                         const std::chrono::steady_clock::time_point now) {
+        if (state_->mutating)
+            return Result<std::optional<SaveArbiterSnapshot>>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         using Return = Result<std::optional<SaveArbiterSnapshot>>;
         const auto found = Find(*state_, operation);
         if (found == state_->records.end() || !found->request.retry || !IsRetryClockValid(*state_, *found, monotonicMilliseconds))

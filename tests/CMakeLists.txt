@@ -5499,12 +5499,14 @@ add_test(NAME HoroSaveCommandsPublicHeaderConsumer COMMAND HoroSaveCommandsPubli
 set_tests_properties(HoroSaveCommandsPublicHeaderConsumer PROPERTIES LABELS "unit;save;headless")
 
 add_executable(HoroRuntimeSaveOperationArbiterTests
+        support/AllocationProbe.cpp
+        unit/runtime/save/SaveConcurrencySoakTests.cpp
         unit/runtime/save/SaveOperationArbiterTests.cpp
         unit/runtime/save/SaveShutdownTests.cpp
         unit/runtime/save/SaveOperationRetryTests.cpp
 )
 target_compile_features(HoroRuntimeSaveOperationArbiterTests PRIVATE cxx_std_20)
-target_include_directories(HoroRuntimeSaveOperationArbiterTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(HoroRuntimeSaveOperationArbiterTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroRuntimeSaveOperationArbiterTests PRIVATE HoroEngine::Runtime)
 add_executable(HoroRuntimeSaveSlotCommitTransactionTests
         unit/runtime/save/SaveSlotCommitTransactionTests.cpp
