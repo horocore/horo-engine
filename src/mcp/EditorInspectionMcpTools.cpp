@@ -577,6 +577,43 @@ namespace Horo::Editor {
             return result;
         }
 
+        /** @brief Checks request-specific constraints that a static output schema cannot express. */
+        template <typename Page> bool MatchesInspectionPage(const ObjectInspectionRequest &request, const Page &page) {
+            const auto count = page.records.size();
+            if ((request.expected && *request.expected != page.scene) || count > request.limit)
+                return false;
+            if (page.nextOffset && (*page.nextOffset <= request.offset || *page.nextOffset - request.offset > request.limit))
+                return false;
+            if constexpr (std::is_same_v<Page, SceneSnapshotPage>) {
+                // Snapshot offsets include hidden objects, so a valid window can have no visible records.
+                return !page.nextOffset || count <= *page.nextOffset - request.offset;
+            } else if constexpr (std::is_same_v<Page, CollisionInspectionPage>) {
+                return request.objects.size() == 1 && (!page.nextOffset || *page.nextOffset - request.offset == count) &&
+                       std::ranges::all_of(page.records, [&](const auto &row) {
+                    return row.object == request.objects.front();
+                });
+            } else if constexpr (std::is_same_v<Page, PenetrationInspectionPage>) {
+                return request.objects.size() == 2 && count == 1 && !page.nextOffset && page.records.front().object == request.objects[0] &&
+                       page.records.front().referenceObject == request.objects[1];
+            } else {
+                if (!count || request.offset >= request.objects.size() || count > request.objects.size() - request.offset)
+                    return false;
+                const auto end = request.offset + count;
+                const auto next = end < request.objects.size() ? std::optional{end} : std::nullopt;
+                if (page.nextOffset != next)
+                    return false;
+                const auto targets = std::span{request.objects}.subspan(request.offset, count);
+                return std::ranges::equal(page.records, targets, [&](const auto &row, const std::uint64_t object) {
+                    if constexpr (std::is_same_v<Page, TransformInspectionPage>)
+                        return row.local.object == object;
+                    else if constexpr (std::is_same_v<Page, DistanceInspectionPage>)
+                        return row.object == object && row.referenceObject == request.referenceObject;
+                    else
+                        return row.object == object;
+                });
+            }
+        }
+
         /** @brief Exports an owner-produced page with an optional continuation offset. */
         template <typename Page> Json WritePage(const Page &page) {
             Json rows = Json::array();
@@ -609,6 +646,8 @@ namespace Horo::Editor {
                 const auto page = (endpoint.get()->*Read)(request);
                 if (page.HasError())
                     return JsonResult::Failure(page.ErrorValue());
+                if (!MatchesInspectionPage(request, page.Value()))
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::ToolOutputInvalid));
                 return JsonResult::Success(WritePage(page.Value()));
             }
 

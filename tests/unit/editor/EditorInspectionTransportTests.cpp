@@ -192,6 +192,57 @@ namespace {
         }
     }
 
+    TEST_CASE("Both inspection transports reject results outside the requested object page", "[unit][editor][mcp][inspection]") {
+        ComponentInspectionPage page{.scene = Scene, .records = {{.object = 42}}, .nextOffset = 2};
+        const auto read = [&](const ObjectInspectionRequest &) {
+            return Result<ComponentInspectionPage>::Success(page);
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
+            .project = "project-one",
+            .authorizationRevision = 3,
+            .owner = std::this_thread::get_id(),
+            .readComponents = read,
+        });
+        const InspectionAdapterPair adapters(endpoint);
+        const Json query{{"objects", {8, 42, 17}},
+                         {"offset", 1},
+                         {"limit", 1},
+                         {"scene", {{"epoch", Scene.epoch}, {"revision", Scene.revision}}}};
+        const auto valid = adapters.Compare("inspect.components", query);
+        REQUIRE(valid.at("status") == "succeeded");
+        CHECK(valid.at("result").at("nextOffset") == 2);
+
+        SECTION("another scene opening has the same revision") {
+            ++page.scene.epoch;
+        }
+        SECTION("the scene changed during the read") {
+            ++page.scene.revision;
+        }
+        SECTION("a previous page is replayed") {
+            page.records.front().object = 8;
+        }
+        SECTION("a removed object is silently skipped") {
+            page.records.clear();
+        }
+        SECTION("an extra record exceeds the requested limit") {
+            page.records.push_back({.object = 17});
+        }
+        SECTION("the cursor does not advance") {
+            page.nextOffset = 1;
+        }
+        SECTION("the cursor skips an object") {
+            page.nextOffset = 3;
+        }
+        SECTION("the last requested object is silently omitted") {
+            page.nextOffset.reset();
+        }
+
+        const auto rejected = adapters.Compare("inspect.components", query);
+        CHECK(rejected.at("status") == "failed");
+        CHECK(rejected.at("error").at("code") == "mcp.tool_output_invalid");
+        CHECK(rejected.at("result").is_null());
+    }
+
     TEST_CASE("Authored scene snapshot pages agree through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
         std::size_t reads{};
         const auto readScene = [&](const ObjectInspectionRequest &request) {
