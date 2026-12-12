@@ -1,10 +1,12 @@
 #include "Horo/Application/CloudSaveMutationJournal.h"
+#include "Horo/Application/CloudSaveReplayQueue.h"
 #include "Horo/Application/CloudSaveTransport.h"
 #include "Horo/Application/CloudSaveUpload.h"
 #include "Horo/Platform/NativeImmutableFileStorage.h"
 #include "Horo/PlatformServices/PlatformOfflineQueue.h"
 #include "Horo/Runtime/Save/SaveCloudRevisionMetadata.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
+#include "NativePublicationFiles.h"
 #include "OwnedTestDirectory.h"
 #include "PlatformCloudTestSupport.h"
 #include "PlatformServicesFrontendTestSupport.h"
@@ -391,6 +393,282 @@ namespace Horo::Runtime {
             CHECK(fixture.Index().entries == before.entries);
         }
 
+        /** @brief Injects faults only into isolated Save queue publication, keeping the real native lease and files. */
+        struct ReplayFiles final : Horo::TestSupport::NativePublicationFiles {
+            enum class Fault { None, Cancel, Write, Replace, Sync, Allocation };
+            Fault fault{};
+            CancellationSource stop;
+
+            Result<void> WritePrivateDurable(const std::filesystem::path &path, const std::span<const std::byte> bytes,
+                                             bool &created, const std::filesystem::perms permissions) override {
+                auto result = native.WritePrivateDurable(path, bytes, created, permissions);
+                if (fault == Fault::Cancel)
+                    stop.RequestCancellation();
+                if (fault == Fault::Allocation)
+                    throw std::bad_alloc{};
+                if (fault == Fault::Write)
+                    return Result<void>::Failure(MakeError(FileStorageErrors::IoFailed));
+                return result;
+            }
+
+            Result<void> AtomicReplaceTracked(const std::filesystem::path &prepared, const std::filesystem::path &destination,
+                                              AtomicFileReplacementReceipt &receipt) override {
+                if (fault == Fault::Replace)
+                    return Result<void>::Failure(MakeError(FileStorageErrors::IoFailed));
+                auto result = native.AtomicReplaceTracked(prepared, destination, receipt);
+                if (fault == Fault::Sync)
+                    return Result<void>::Failure(MakeError(FileStorageErrors::IoFailed));
+                return result;
+            }
+        };
+
+        TEST_CASE("Save offline replay binds durable intent to the profile, generation and retry window",
+                  "[unit][save][cloud-transport][journal][offline]") {
+            using Queue = Application::CloudSaveReplayQueue;
+            using State = Application::CloudSaveReplayState;
+            using Outcome = Application::CloudSaveReplayOutcome;
+            SaveSlotLifecycleTest::Fixture fixture;
+            fixture.Import(10);
+            const auto payload = fixture.ExportBytes(10);
+            const auto access = fixture.Access();
+            const auto before = fixture.Index();
+            auto scope = Scope();
+            scope.localNamespace = access.expected;
+            const auto intentFor = [&](const std::uint8_t id) {
+                const auto exported = fixture.owner->ExportVerified(fixture.Target(10), payload.size() + 128);
+                REQUIRE(exported.HasValue());
+                const auto &entry = exported.Value().entry.publication;
+                const auto &bytes = *exported.Value().archive.bytes;
+                return Application::CloudSaveMutationIntent{
+                    .mutation = Id<SaveCloudMutationId>(id), .slot = entry.slot, .generation = entry.generation,
+                    .parent = exported.Value().parent, .archive = entry.archiveContent,
+                    .upload = Application::CloudSaveUploadEvidence{ComputeSha256(bytes), bytes.size()}};
+            };
+            const auto intent = intentFor(40);
+            const Tests::OwnedTestDirectory directory{"save-cloud-offline"};
+            ReplayFiles files;
+            const auto root = directory.Path() / "queue ü";
+            const auto open = [&](const Application::CloudSaveMutationJournal &journal) {
+                auto loaded = Queue::Open(files, root, journal, 2);
+                REQUIRE(loaded.HasValue());
+                return std::move(loaded).Value();
+            };
+            {
+                auto backend = std::make_shared<Cloud::RoutingBackend>();
+                const auto session = Cloud::Session();
+                auto frontend = CloudFrontend(backend, session, payload.size() + 128);
+                auto transport = BoundTransport(frontend, session, scope, access.expectedRevision);
+                const auto journal = NativeJournal(directory, transport);
+                REQUIRE(frontend.Close().HasValue());
+                auto queue = open(journal);
+                CHECK(Queue::Open(files, root, journal, 2).HasError());
+                REQUIRE(queue.Enqueue(*fixture.owner, access, intent, 100, 5000, 2).HasValue());
+                CHECK(queue.Begin(*fixture.owner, access, intent.mutation, 110).HasError());
+                REQUIRE(queue.Records().size() == 1);
+                CHECK(queue.Records().front().attempts == 0);
+                CHECK(backend->TotalCalls() == 0);
+            }
+            auto backend = std::make_shared<Cloud::RoutingBackend>();
+            const auto session = Cloud::Session({7}, {6});
+            auto frontend = CloudFrontend(backend, session, payload.size() + 128);
+            auto transport = BoundTransport(frontend, session, scope, access.expectedRevision);
+            const auto journal = NativeJournal(directory, transport);
+            SECTION("An identical retry neither extends expiry nor spends another attempt before it is due") {
+                auto queue = open(journal);
+                auto duplicate = queue.Enqueue(*fixture.owner, access, intent, 200, 9000, 8);
+                REQUIRE(duplicate.HasValue());
+                CHECK(duplicate.Value().expires == 5000);
+                CHECK(duplicate.Value().maximumAttempts == 2);
+                auto changed = intent;
+                ++changed.upload->size;
+                Cloud::RequireError(queue.Enqueue(*fixture.owner, access, changed, 200, 5000, 2), FileStorageErrors::Conflict);
+                const auto first = queue.Begin(*fixture.owner, access, intent.mutation, 200);
+                REQUIRE(first.HasValue());
+                CHECK(first.Value().mutation.Intent() == intent);
+                CHECK(queue.Retire(queue.Records().front()).HasError());
+                const auto delayed = queue.Resolve(access, first.Value(), 210, Outcome::ProvenNotCommitted);
+                REQUIRE(delayed.HasValue());
+                const auto due = delayed.Value().due;
+                CHECK(due > 210);
+                CHECK(due < 5000);
+                Cloud::RequireError(queue.Begin(*fixture.owner, access, intent.mutation, due - 1), SaveErrors::OperationInProgress);
+                const auto second = queue.Begin(*fixture.owner, access, intent.mutation, due);
+                REQUIRE(second.HasValue());
+                CHECK(second.Value().number == 2);
+                CHECK(second.Value().mutation.Intent() == intent);
+                CHECK(queue.Resolve(access, first.Value(), due, Outcome::Confirmed).HasError());
+                const auto terminal = queue.Resolve(access, second.Value(), due + 1, Outcome::ProvenNotCommitted);
+                REQUIRE(terminal.HasValue());
+                CHECK(terminal.Value().state == State::Failed);
+                CHECK(queue.Begin(*fixture.owner, access, intent.mutation, due + 2).HasError());
+                REQUIRE(queue.Retire(terminal.Value()).HasValue());
+                CHECK(queue.Records().empty());
+            }
+            SECTION("A new remote precondition blocks a previously queued conditional create") {
+                auto queue = open(journal);
+                const auto pair = fixture.owner->ReadCloudRevision(access, scope);
+                REQUIRE(pair.HasValue());
+                auto updated = pair.Value().Metadata();
+                ++updated.revision;
+                updated.records.front().object = Object();
+                const auto changed = SaveCloudRevisionSnapshot::Create(pair.Value().Index(), scope, updated);
+                REQUIRE(changed.HasValue());
+                REQUIRE(fixture.owner->PublishCloudRevision(access, pair.Value(), changed.Value()).HasValue());
+                Cloud::RequireError(queue.Begin(*fixture.owner, access, intent.mutation, 200), SaveErrors::CloudMetadataStale);
+                CHECK(queue.Records().front().attempts == 0);
+                CHECK(backend->TotalCalls() == 0);
+            }
+            SECTION("An explicit retained deletion is conditional and invalidated by restore") {
+                auto queue = open(journal);
+                fixture.Import(11);
+                const auto removed = fixture.Target(11);
+                const auto archive = fixture.owner->ExportVerified(removed, payload.size() + 128);
+                REQUIRE(archive.HasValue());
+                const auto revision = Cloud::ProviderObjectRevision::Copy(std::array{std::byte{99}});
+                REQUIRE(revision.HasValue());
+                const Application::CloudSaveMutationIntent deletion{
+                    .mutation = Id<SaveCloudMutationId>(45), .slot = removed.address.slot, .generation = *removed.generation,
+                    .archive = archive.Value().entry.publication.archiveContent, .revision = revision.Value()};
+                Cloud::RequireError(queue.Enqueue(*fixture.owner, access, deletion, 150, 5000, 2), SaveErrors::SlotCommitGenerationStale);
+                REQUIRE(fixture.owner->Execute({.kind = SaveSlotLifecycleKind::Delete, .source = removed}).HasValue());
+                REQUIRE(queue.Enqueue(*fixture.owner, access, deletion, 200, 5000, 2).HasValue());
+                REQUIRE(queue.Enqueue(*fixture.owner, access, deletion, 201, 6000, 3).HasValue());
+                REQUIRE(queue.Records().size() == 2);
+                if (GENERATE(false, true)) {
+                    const auto restore = fixture.Target(11, true);
+                    REQUIRE(fixture.owner->Execute({.kind = SaveSlotLifecycleKind::RestoreDeleted, .source = restore}).HasValue());
+                    Cloud::RequireError(queue.Begin(*fixture.owner, access, deletion.mutation, 210), SaveErrors::SlotCommitGenerationStale);
+                    CHECK(backend->TotalCalls() == 0);
+                } else {
+                    const auto attempt = queue.Begin(*fixture.owner, access, deletion.mutation, 210);
+                    REQUIRE(attempt.HasValue());
+                    REQUIRE(transport.DispatchMutation(102, attempt.Value().mutation).HasValue());
+                    REQUIRE(backend->lastCloudDelete);
+                    CHECK(backend->lastCloudDelete->expectedRevision == revision.Value());
+                    CHECK(queue.Begin(*fixture.owner, access, deletion.mutation, 211).HasError());
+                    CHECK(backend->TotalCalls() == 1);
+                }
+            }
+            SECTION("A partial write, cancellation or failed replace retires only this attempt's staging") {
+                using Fault = ReplayFiles::Fault;
+                files.fault = GENERATE(Fault::Write, Fault::Cancel, Fault::Replace, Fault::Sync, Fault::Allocation);
+                const bool committed = files.fault == Fault::Sync;
+                {
+                    auto queue = open(journal);
+                    const auto result = queue.Begin(*fixture.owner, access, intent.mutation, 200, files.stop.Token());
+                    REQUIRE(result.HasError());
+                    if (committed)
+                        Cloud::RequireError(result, SaveErrors::SlotCommitOutcomeUnknown);
+                    if (files.fault == Fault::Allocation)
+                        Cloud::RequireError(result, SaveErrors::CloudMetadataAllocationFailed);
+                    if (files.fault == Fault::Cancel)
+                        Cloud::RequireError(result, SaveErrors::OperationCancelled);
+                }
+                for (const auto &entry : std::filesystem::directory_iterator(root))
+                    CHECK(entry.path().extension() != ".pending");
+                const auto resumed = open(journal);
+                REQUIRE(resumed.Records().size() == 1);
+                CHECK(resumed.Records().front().state == (committed ? State::Reconciling : State::Pending));
+                CHECK(backend->TotalCalls() == 0);
+                CHECK(fixture.Index().entries == before.entries);
+            }
+            SECTION("Expiry is durable and never reported as a successful upload") {
+                {
+                    auto queue = open(journal);
+                    Cloud::RequireError(queue.Begin(*fixture.owner, access, intent.mutation, 5000), SaveErrors::OperationDeadlineExceeded);
+                }
+                auto resumed = open(journal);
+                REQUIRE(resumed.Records().size() == 1);
+                CHECK(resumed.Records().front().state == State::Expired);
+                CHECK(resumed.Begin(*fixture.owner, access, intent.mutation, 110).HasError());
+            }
+            SECTION("An interrupted attempt remains unresolved across restart, including after expiry") {
+                {
+                    auto queue = open(journal);
+                    const auto first = queue.Begin(*fixture.owner, access, intent.mutation, 500);
+                    REQUIRE(first.HasValue());
+                    const auto body = Cloud::CloudBlobOwnedBytes::Copy(payload);
+                    REQUIRE(body.HasValue());
+                    const auto sent = transport.DispatchMutation(100, first.Value().mutation, body.Value());
+                    REQUIRE(sent.HasValue());
+                    REQUIRE(backend->lastCloudWrite);
+                    CHECK(backend->lastCloudWrite->subject == *session.Subject());
+                }
+                auto resumed = open(journal);
+                REQUIRE(resumed.Records().size() == 1);
+                CHECK(resumed.Records().front().state == State::Reconciling);
+                CHECK(resumed.Begin(*fixture.owner, access, intent.mutation, 9000).HasError());
+                const auto recovered = journal.Load(intent.mutation);
+                REQUIRE(recovered.HasValue());
+                REQUIRE(recovered.Value());
+                const Application::CloudSaveReplayAttempt attempt{*recovered.Value(), resumed.Records().front().attempts};
+                CHECK(resumed.Resolve(access, attempt, 9000, Outcome::Unknown).Value().state == State::Reconciling);
+                CHECK(resumed.Resolve(access, attempt, 9001, Outcome::Confirmed).Value().state == State::Confirmed);
+                CHECK(resumed.Begin(*fixture.owner, access, intent.mutation, 9002).HasError());
+                CHECK(backend->TotalCalls() == 1);
+            }
+            SECTION("Another account and a stale namespace cannot take pending work") {
+                auto foreign = scope;
+                foreign.account = Id<SaveCloudAccountId>(22);
+                auto alternate = BoundTransport(frontend, session, foreign, access.expectedRevision);
+                const auto other = NativeJournal(directory, alternate);
+                auto empty = open(other);
+                CHECK(empty.Records().empty());
+                CHECK(empty.Begin(*fixture.owner, access, intent.mutation, 200).HasError());
+                auto queue = open(journal);
+                auto stale = access;
+                ++stale.expectedRevision;
+                Cloud::RequireError(queue.Begin(*fixture.owner, stale, intent.mutation, 200), SaveErrors::NamespaceStale);
+                CHECK(backend->TotalCalls() == 0);
+            }
+            SECTION("Only an exact successor supersedes an obsolete pending generation") {
+                auto queue = open(journal);
+                fixture.Import(10);
+                const auto successor = intentFor(41);
+                Cloud::RequireError(queue.Begin(*fixture.owner, access, intent.mutation, 200), SaveErrors::SlotCommitGenerationStale);
+                REQUIRE(queue.Enqueue(*fixture.owner, access, successor, 200, 6000, 3).HasValue());
+                REQUIRE(queue.Records().size() == 2);
+                CHECK(queue.Records().front().state == State::Superseded);
+                CHECK(queue.Begin(*fixture.owner, access, intent.mutation, 201).HasError());
+                fixture.Import(10);
+                Cloud::RequireError(queue.Enqueue(*fixture.owner, access, intentFor(42), 202, 7000, 2),
+                                    SaveErrors::CloudMetadataLimitExceeded);
+                CHECK(backend->TotalCalls() == 0);
+            }
+            SECTION("Permanent errors cannot resume after restart") {
+                {
+                    auto queue = open(journal);
+                    const auto attempt = queue.Begin(*fixture.owner, access, intent.mutation, 200);
+                    REQUIRE(attempt.HasValue());
+                    REQUIRE(queue.Resolve(access, attempt.Value(), 201, Outcome::PermanentFailure).HasValue());
+                }
+                auto resumed = open(journal);
+                CHECK(resumed.Records().front().state == State::Failed);
+                CHECK(resumed.Begin(*fixture.owner, access, intent.mutation, 300).HasError());
+            }
+            SECTION("Damaged index and journal bytes cannot affect local Save") {
+                const bool index = GENERATE(false, true);
+                std::filesystem::path file;
+                for (const auto &entry : std::filesystem::recursive_directory_iterator(directory.Path()))
+                    if (entry.path().extension() == (index ? ".queue" : ".intent"))
+                        file = entry.path();
+                REQUIRE_FALSE(file.empty());
+                auto bytes = SaveSlotLifecycleTest::DiskBytes(file);
+                REQUIRE_FALSE(bytes.empty());
+                bytes.back() ^= std::byte{1};
+                SaveSlotLifecycleTest::WriteBytes(file, bytes);
+                if (index)
+                    Cloud::RequireError(Queue::Open(files, root, journal, 2), SaveErrors::CloudMetadataInvalid);
+                else {
+                    auto queue = open(journal);
+                    Cloud::RequireError(queue.Begin(*fixture.owner, access, intent.mutation, 200), SaveErrors::CloudMetadataInvalid);
+                }
+                CHECK(backend->TotalCalls() == 0);
+                CHECK(fixture.Index().entries == before.entries);
+                CHECK(fixture.ExportBytes(10) == payload);
+            }
+        }
+
         TEST_CASE("The durable Save journal replays the same mutation after rebinding",
                   "[unit][save][cloud-transport][journal]") {
             const Tests::OwnedTestDirectory directory{"save-cloud-replay"};
@@ -419,6 +697,9 @@ namespace Horo::Runtime {
             const auto resumedSession = Cloud::Session({7}, {6});
             auto resumedBackend = std::make_shared<Cloud::RoutingBackend>();
             auto resumedFrontend = CloudFrontend(resumedBackend, resumedSession);
+            auto newSession = BoundTransport(resumedFrontend, resumedSession);
+            Cloud::RequireError(newSession.DispatchMutation(21, previous, request.bytes), SaveErrors::CloudMetadataStale);
+            CHECK(resumedBackend->TotalCalls() == 0);
             auto resumed = BoundTransport(resumedFrontend, resumedSession, Scope(), 2);
             Cloud::RequireError(resumed.DispatchMutation(21, previous, request.bytes), SaveErrors::CloudMetadataStale);
             CHECK(resumedBackend->TotalCalls() == 0);

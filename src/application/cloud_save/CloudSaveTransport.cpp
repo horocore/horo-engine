@@ -342,7 +342,7 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveTransport::OwnsMutation */
     bool CloudSaveTransport::OwnsMutation(const CloudSaveDurableMutation &mutation) const noexcept {
-        return mutation.partition_ == journalPartition_ && mutation.bindingRevision_ == bindingRevision_;
+        return mutation.partition_ == journalPartition_ && mutation.bindingRevision_ == bindingRevision_ && mutation.subject_ == subject_;
     }
 
     /** @copydoc CloudSaveTransport::ImportDownload */

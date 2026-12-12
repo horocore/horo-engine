@@ -298,6 +298,7 @@ namespace Horo::Application {
 
     private:
         friend class CloudSaveMutationJournal;
+        friend class CloudSaveReplayQueue;
         /** @brief Binds a successful frontend submission to its immutable Save operation context. */
         template <typename T, typename Submit>
         [[nodiscard]] Result<CloudSaveRequest<T>> Admit(OperationId operation, Submit submit) const;
