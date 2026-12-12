@@ -35,10 +35,13 @@ namespace {
 
         Result<void> Commit(const PreparedAssetImportBatch &batch, IAssetIdGenerator &ids, const CancellationToken &token) override {
             capturedRoot = batch.projectRoot;
+            if (beforeCommit)
+                beforeCommit();
             return committer_.Commit(batch, ids, token);
         }
 
         std::filesystem::path capturedRoot;
+        std::function<void()> beforeCommit;
 
     private:
         NativeDurableFileSystem files_;
@@ -646,4 +649,109 @@ TEST_CASE("AssetImportModal projects terminal import history while ignoring othe
     static_cast<void>(modalPtr->Draw());
     imgui.EndFrame();
     CHECK(modalPtr->ImportHistory().size() == 1);
+}
+
+TEST_CASE("AssetImportModal stops the batch on a failed source snapshot and keeps one terminal diagnostic",
+          "[native][editor][asset-import]") {
+    const Theme::Fonts fonts{};
+    JobSystem jobs;
+    OperationStore operations{4, 4};
+    const ScopedTempDirectory project{"horo-import-failed-snapshot"};
+    const auto source = project.Path() / "first.obj";
+    const auto next = project.Path() / "second.obj";
+    std::ofstream{source} << "first";
+    std::ofstream{next} << "second";
+    const auto storage = std::make_shared<NativeTestCommitter>(nullptr);
+    TestAssetImportModal modal{fonts, jobs, PublishCatalog(BasicContribution()), {.operationStore = &operations, .committer = storage}};
+    REQUIRE(modal.BeginImport({source, next}, project.Path(), {}).HasValue());
+    const auto running = operations.SnapshotIfChanged(0);
+    REQUIRE(running);
+    REQUIRE(running->operations.size() == 1);
+    REQUIRE(std::filesystem::remove(source));
+    const auto result = modal.ImportIncludedItems({});
+    REQUIRE(result.HasError());
+    CHECK(modal.Snapshot().phase == AssetImportPhase::Failed);
+    CHECK(modal.Snapshot().items.front().preparationRevision != 0);
+    CHECK_FALSE(modal.Snapshot().items.front().result);
+    REQUIRE_FALSE(modal.Snapshot().items.front().diagnostics.empty());
+    const auto &failure = modal.Snapshot().items.front().diagnostics.back();
+    CHECK(result.ErrorValue().code.Value() == failure.code);
+    CHECK(result.ErrorValue().message == failure.message);
+    CHECK_FALSE(modal.Snapshot().items.back().result);
+    CHECK(storage->capturedRoot.empty());
+    CHECK_FALSE(modal.IsImportComplete());
+    const auto terminal = operations.SnapshotIfChanged(running->revision);
+    REQUIRE(terminal);
+    REQUIRE(terminal->operations.size() == 1);
+    const auto &record = terminal->operations.front();
+    CHECK(record.id == running->operations.front().id);
+    CHECK(record.state == OperationState::Failed);
+    CHECK(record.phase == "import");
+    REQUIRE(record.error);
+    CHECK(record.error->code.Value() == failure.code);
+    modal.OnClose(ModalCloseReason::Cancelled);
+    CHECK_FALSE(operations.SnapshotIfChanged(terminal->revision));
+}
+
+TEST_CASE("AssetImportModal propagates operation cancellation through direct and conflict publication",
+          "[native][editor][asset-import]") {
+    const Theme::Fonts fonts{};
+    JobSystem jobs;
+    OperationStore operations{4, 4};
+    const ScopedTempDirectory project{"horo-import-commit-cancel"};
+    const auto source = project.Path() / "cube.obj";
+    const auto target = project.Path() / "Assets/cube.horoasset";
+    std::ofstream{source} << "mesh";
+    const auto storage = std::make_shared<NativeTestCommitter>(nullptr);
+    TestAssetImportModal modal{fonts, jobs, PublishCatalog(BasicContribution()), {.operationStore = &operations, .committer = storage}};
+    REQUIRE(modal.BeginImport({source}, project.Path(), {}).HasValue());
+    const auto running = operations.SnapshotIfChanged(0);
+    REQUIRE(running);
+    REQUIRE(running->operations.size() == 1);
+    const auto id = running->operations.front().id;
+    SECTION("caller cancellation before preparation") {
+        CancellationSource caller;
+        caller.RequestCancellation();
+        REQUIRE(modal.ImportSingleItem(0, caller.Token()).HasError());
+        CHECK(storage->capturedRoot.empty());
+        CHECK(modal.Snapshot().phase == AssetImportPhase::Cancelled);
+        CHECK_FALSE(modal.Snapshot().canCommit);
+        const auto terminal = operations.SnapshotIfChanged(running->revision);
+        REQUIRE(terminal);
+        REQUIRE(terminal->operations.size() == 1);
+        CHECK(terminal->operations.front().state == OperationState::Cancelled);
+        CHECK(terminal->operations.front().phase == "import");
+        return;
+    }
+    SECTION("operation cancellation when the committer starts") {
+        storage->beforeCommit = [&] { REQUIRE(operations.RequestCancel(id)); };
+        REQUIRE(modal.ImportSingleItem(0, {}).HasError());
+        CHECK_FALSE(std::filesystem::exists(target));
+    }
+    SECTION("operation cancellation while awaiting conflict resolution") {
+        std::filesystem::create_directories(target.parent_path());
+        std::ofstream{target} << "original";
+        REQUIRE(modal.ImportSingleItem(0, {}).HasValue());
+        REQUIRE(modal.HasPendingConflicts());
+        REQUIRE(operations.RequestCancel(id));
+        modal.ResolveCurrentConflict(AssetImportModal::ConflictChoice::Overwrite, false);
+        std::string contents;
+        std::ifstream{target} >> contents;
+        CHECK(contents == "original");
+    }
+    CHECK_FALSE(modal.IsImportComplete());
+    CHECK(modal.Snapshot().phase == AssetImportPhase::Cancelled);
+    CHECK_FALSE(modal.Snapshot().canCommit);
+    CHECK_FALSE(modal.Snapshot().canCancel);
+    const auto terminal = operations.SnapshotIfChanged(running->revision);
+    REQUIRE(terminal);
+    REQUIRE(terminal->operations.size() == 1);
+    const auto &record = terminal->operations.front();
+    CHECK(record.id == id);
+    CHECK(record.state == OperationState::Cancelled);
+    CHECK(record.phase == "commit");
+    REQUIRE(record.error);
+    CHECK(record.error->code.Value() == "assets.source.cancelled");
+    modal.OnClose(ModalCloseReason::Cancelled);
+    CHECK_FALSE(operations.SnapshotIfChanged(terminal->revision));
 }
