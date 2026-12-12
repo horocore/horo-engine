@@ -69,14 +69,7 @@ namespace Horo::Physics {
 
         [[nodiscard]] Result<std::shared_ptr<const PhysicsQueryBatchCompletion>> Poll() {
             std::lock_guard lock(terminalMutex);
-            // access_ is an immutable, non-null admission pin from QueueQueryBatch.
-            // Poll reads only its cancellation token, never the owner-thread-only world
-            // pointer/flags. The terminal lock arbitrates revocation and completion;
-            // committed results never change.
-            if (!terminal && access_->revocation.IsCancellationRequested()) {
-                failureCode = revokedCode_;
-                terminal = true;
-            }
+            (void)IsTerminalLocked();
             if (failureCode)
                 return Result<std::shared_ptr<const PhysicsQueryBatchCompletion>>::Failure(MakeError(*failureCode));
             if (failure)
@@ -90,7 +83,7 @@ namespace Horo::Physics {
 
         [[nodiscard]] bool Fail(Error error) {
             std::lock_guard lock(terminalMutex);
-            if (terminal)
+            if (IsTerminalLocked())
                 return false;
             failure = std::move(error);
             terminal = true;
@@ -99,7 +92,7 @@ namespace Horo::Physics {
 
         [[nodiscard]] bool FailCode(const ErrorCodeDescriptor &code) noexcept {
             std::lock_guard lock(terminalMutex);
-            if (terminal)
+            if (IsTerminalLocked())
                 return false;
             failureCode = &code;
             terminal = true;
@@ -108,13 +101,8 @@ namespace Horo::Physics {
 
         [[nodiscard]] bool Complete(std::shared_ptr<const PhysicsQueryBatchCompletion> value) noexcept {
             std::lock_guard lock(terminalMutex);
-            if (terminal)
+            if (IsTerminalLocked())
                 return false;
-            if (access_->revocation.IsCancellationRequested()) {
-                failureCode = revokedCode_;
-                terminal = true;
-                return false;
-            }
             // This lock is the publication point: a prior Cancel wins and discards all
             // prepared hits.
             completion = std::move(value);
@@ -122,17 +110,28 @@ namespace Horo::Physics {
             return true;
         }
 
-        [[nodiscard]] bool IsTerminal() const noexcept {
+        [[nodiscard]] bool IsTerminal() noexcept {
             std::lock_guard lock(terminalMutex);
-            return terminal;
+            return IsTerminalLocked();
         }
 
     private:
+        /** @brief Observe the immutable admission token under terminalMutex before any terminal decision.
+         * Workers never read the owner-thread world pointer or flags. Once committed, an outcome cannot change.
+         */
+        [[nodiscard]] bool IsTerminalLocked() noexcept {
+            if (!terminal && access_->revocation.IsCancellationRequested()) {
+                failureCode = revokedCode_;
+                terminal = true;
+            }
+            return terminal;
+        }
+
         const ErrorCodeDescriptor *const cancelledCode_{&PhysicsErrors::QueryCancelled};
         const ErrorCodeDescriptor *const revokedCode_{&PhysicsErrors::CapabilityRevoked};
         std::vector<PhysicsQueryCommand> commands_;
         std::shared_ptr<PhysicsQueryEventCapabilityState> access_;
-        mutable std::mutex terminalMutex;
+        std::mutex terminalMutex;
         bool terminal{};
         const ErrorCodeDescriptor *failureCode{};
         std::optional<Error> failure;
