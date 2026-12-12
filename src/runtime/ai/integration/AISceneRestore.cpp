@@ -380,15 +380,15 @@ namespace Horo::AI {
             }
         }
         // All allocations and fallible checks finish before the first live mutation.
-        if (active_->scheduler) {
-            active_->scheduler->Shutdown();
-            active_->scheduler.reset();
-        }
+        auto retiringScheduler = std::move(active_->scheduler);
         for (auto &agent : staged.agents) {
             auto &slot = *Detail::FindAgent(*active_, agent.handle);
             ApplyRestoredAgent(slot, std::move(agent));
         }
         ++active_->revision;
+        // Abort callbacks can change or retire the Scene. Publish the entire population before invoking them.
+        if (retiringScheduler)
+            retiringScheduler->Shutdown();
         return Result<void>::Success();
     }
 }  // namespace Horo::AI

@@ -1937,6 +1937,56 @@ namespace Horo::AI {
             CHECK_FALSE(runtime.ReadDecisionFailureAtSafePoint(scene.Value()->View()).Value());
         }
 
+        TEST_CASE("Canonical restore publishes the population before retiring scheduler callbacks",
+                  "[unit][ai][scene][scheduler][restore]") {
+            Fixture fixture;
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto selected = SceneFixture(fixture, *plan);
+            selected.descriptor.cookedPlan = plan;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = selected.agent.agent, .aiController = selected.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto scene = Runtime::RuntimeScene::Create(definition.Value(), {8});
+            REQUIRE(scene.HasValue());
+            const auto view = scene.Value()->View();
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            const std::array descriptors{selected.descriptor};
+            AiSceneActivationParticipant participant{runtime, descriptors};
+            auto publication = participant.Prepare(definition.Value(), view);
+            REQUIRE(publication.HasValue());
+            REQUIRE(publication.Value()->ValidatePublication().HasValue());
+            publication.Value()->Publish();
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            REQUIRE(scheduler->EvaluateAtDecision(1).Value().evaluated == 1);
+            REQUIRE(scheduler->CommitAtIntentDispatch(1).HasValue());
+            REQUIRE(fixture.probe.continuation.IsCurrent());
+
+            const auto saved = runtime.CaptureCanonicalState(view);
+            REQUIRE(saved.HasValue());
+            auto staged = runtime.PrepareRestoreAtSafePoint(view, runtime.ActiveBinding().Value(), saved.Value());
+            REQUIRE(staged.HasValue());
+            bool detached{};
+            bool disabled{};
+            fixture.probe.onAbort = [&] {
+                detached = runtime.TaskSchedulerAtSafePoint().HasError();
+                disabled = runtime.DisableAtSafePoint(agent).HasValue();
+            };
+            const auto committed = runtime.CommitRestoreAtSafePoint(std::move(staged).Value());
+            fixture.probe.onAbort = {};
+            REQUIRE(committed.HasValue());
+            CHECK(detached);
+            CHECK(disabled);
+            CHECK(runtime.Find(agent).Value().state == AiAgentActivationState::Disabled);
+            CHECK_FALSE(fixture.probe.continuation.IsCurrent());
+            CHECK(fixture.probe.aborts == 1);
+            CHECK(fixture.probe.cleanups == 1);
+        }
+
         TEST_CASE("Restored manual AI receives its saved Blackboard before its cooked scheduler starts",
                   "[unit][ai][scene][scheduler][restore]") {
             Fixture fixture;
