@@ -143,6 +143,11 @@ namespace Horo::AI {
         return Output::Success(state_->evaluatedSlots.size());
     }
 
+    /** @copydoc AiReducedPopulation::OwnerRevision */
+    std::uint64_t AiReducedPopulation::OwnerRevision() const noexcept {
+        return state_ && state_->owner == std::this_thread::get_id() ? state_->revision : 0;
+    }
+
     /** @copydoc AiReducedPopulation::Tracks */
     bool AiReducedPopulation::Tracks(const AgentId agent) const noexcept {
         return state_ && state_->owner == std::this_thread::get_id() && state_->Find(agent).has_value();

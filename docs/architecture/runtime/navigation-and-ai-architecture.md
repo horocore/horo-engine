@@ -4412,6 +4412,9 @@ Hosts install `MakeReducedPopulationStructuralParticipant` to transfer a
 manifest identity through the existing AI and Scene publication fence. Promoted
 agents require an active canonical controller and Blackboard, and demotion
 captures the last committed world position from the host's pose authority.
+The structural participant binds the reduced manifest on its owner lane.
+A transfer rejects replacement of that manifest or a change to its revision
+during pose capture, even if the replacement has the same agent identities.
 A rejected Scene transaction leaves both representations unchanged, and
 re-promotion creates a fresh canonical runtime generation. The reduced population
 ceiling is 1,048,576 identities and the transfer limit is at most 65,536 per

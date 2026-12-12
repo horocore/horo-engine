@@ -33,6 +33,24 @@ namespace Horo::AI::Detail {
         }
     }
 
+    /** @brief Keeps structural reads on the participant's original manifest and the transaction's initial revision. */
+    class ReducedPopulationFence final {
+    public:
+        ReducedPopulationFence(const std::shared_ptr<AiReducedPopulation> &population,
+                               const std::weak_ptr<AiReducedPopulation::State> &manifest)
+            : population_(population), manifest_(manifest), revision_(population->OwnerRevision()) {}
+
+        /** @brief A callback can replace the shared wrapper or publish a competing transition. */
+        [[nodiscard]] bool IsCurrent() const noexcept {
+            return revision_ != 0 && population_->state_ == manifest_.lock() && population_->OwnerRevision() == revision_;
+        }
+
+    private:
+        std::shared_ptr<const AiReducedPopulation> population_;
+        std::weak_ptr<AiReducedPopulation::State> manifest_;
+        std::uint64_t revision_;
+    };
+
     namespace {
         /** @brief Rejects stale publication without changing the active AI population. */
         template <typename T> Result<T> Failure(const char *message) {
@@ -75,6 +93,7 @@ namespace Horo::AI::Detail {
             std::vector<PerceptionSourceRef> retiredPerceptionSources;
             AiTaskScheduler *scheduler{};
             std::unique_ptr<AiTaskScheduler::PopulationChange> decisions;
+            std::optional<ReducedPopulationFence> reducedFence;
             std::optional<AiReducedPopulation::Transition> reducedTransition;
             bool published{};
 
@@ -93,6 +112,8 @@ namespace Horo::AI::Detail {
             Result<void> ValidateOwner() const {
                 if (!state || state->closed || state->revision != revision || !OwnsCurrentScene(*state, scene))
                     return Failure<void>("The staged AI group lost its exact owner or Scene publication.");
+                if (reducedFence && !reducedFence->IsCurrent())
+                    return Failure<void>("The staged AI group lost its reduced population publication.");
                 return Result<void>::Success();
             }
 
@@ -212,7 +233,10 @@ namespace Horo::AI::Detail {
                                      std::optional<AiScenePerceptionGroupInput> perception,
                                      std::shared_ptr<AiReducedPopulation> reduced = {}, ReducedPositionSource positions = {})
             : runtime_(&runtime), descriptors_(descriptors.begin(), descriptors.end()), perception_(std::move(perception)),
-              reduced_(std::move(reduced)), positions_(std::move(positions)) {}
+              reduced_(std::move(reduced)), positions_(std::move(positions)) {
+            if (reduced_)
+                manifest_ = reduced_->state_;
+        }
 
         Runtime::SceneStructuralOwner Owner() const noexcept override {
             return Runtime::SceneStructuralOwner::AI;
@@ -254,6 +278,11 @@ namespace Horo::AI::Detail {
             if (candidate->revision == std::numeric_limits<std::uint64_t>::max())
                 return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>("AI structural mutation revision is exhausted.");
 
+            if (reduced_) {
+                candidate->reducedFence.emplace(reduced_, manifest_);
+                if (auto owner = candidate->ValidateOwner(); owner.HasError())
+                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(owner.ErrorValue());
+            }
             auto &state = *candidate->state;
             const auto catalog = state.controllerCatalog;
             if (catalog && (!descriptors_.empty() || perception_ || reduced_))
@@ -432,6 +461,7 @@ namespace Horo::AI::Detail {
         std::vector<AiControllerDescriptor> descriptors_;
         std::optional<AiScenePerceptionGroupInput> perception_;
         std::shared_ptr<AiReducedPopulation> reduced_;
+        std::weak_ptr<AiReducedPopulation::State> manifest_;
         ReducedPositionSource positions_;
     };
 
@@ -468,7 +498,7 @@ namespace Horo::AI {
         using Output = Result<std::unique_ptr<Runtime::SceneStructuralParticipant>>;
         if (!IsOwnerThread())
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
-        if (!population || !positions || controllerCatalog_)
+        if (!population || !population->OwnerRevision() || !positions || controllerCatalog_)
             return Output::Failure(MakeError(AIErrors::SceneActivationInvalid, "Reduced transfers require a population and world poses."));
         return Output::Success(std::make_unique<Detail::AiSceneStructuralParticipant>(
             *this, descriptors, std::move(perception), std::move(population), std::move(positions)));

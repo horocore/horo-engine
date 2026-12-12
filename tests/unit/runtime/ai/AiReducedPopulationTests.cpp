@@ -93,6 +93,24 @@ namespace Horo::AI {
             CHECK(output.front().positionMillimeters == demoted.positionMillimeters);
         }
 
+        TEST_CASE("Reduced transfers refuse a manifest created on another lane", "[ai][reduced-population][scene]") {
+            auto runtime = std::move(AiSceneRuntime::Create({.maximumAgents = 1})).Value();
+            std::shared_ptr<AiReducedPopulation> population;
+            std::thread owner([&] {
+                auto created = AiReducedPopulation::Create({1, 1, 5000}, {});
+                if (created.HasValue())
+                    population = std::make_shared<AiReducedPopulation>(std::move(created).Value());
+            });
+            owner.join();
+            REQUIRE(population);
+            const auto position = [](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
+                return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64::FromMillimeters(0, 0, 0));
+            };
+            const auto structural = runtime.MakeReducedPopulationStructuralParticipant({}, population, position);
+            REQUIRE(structural.HasError());
+            CHECK(structural.ErrorValue().code.Value() == AIErrors::SceneActivationInvalid.code.Value());
+        }
+
         TEST_CASE("Scene structural publication transfers a reduced identity with its canonical AI", "[ai][reduced-population][scene]") {
             auto runtime = std::move(AiSceneRuntime::Create({.maximumAgents = 1})).Value();
             const auto fixture = TestSupport::MakeFixture(10, 20, 30, 0);
@@ -102,6 +120,7 @@ namespace Horo::AI {
             REQUIRE(created.HasValue());
             auto population = std::make_shared<AiReducedPopulation>(std::move(created).Value());
             bool allowDemotion = false;
+            std::optional<AiReducedPopulation> replacementPopulation;
             JobSystem jobs{{1, 4}};
             Assets::AssetRegistry registry;
             REQUIRE(registry.Publish(std::vector<Assets::AssetRecord>{}).status == Assets::AssetRegistryBuildStatus::Complete);
@@ -115,6 +134,8 @@ namespace Horo::AI {
                     using Output = Result<Math::WorldCoordinate64>;
                     if (!allowDemotion)
                         return Output::Failure(MakeError(AIErrors::CapabilityUnavailable));
+                    if (replacementPopulation)
+                        std::swap(*population, *replacementPopulation);
                     const auto view = scene.Get(entity);
                     REQUIRE(view.HasValue());
                     REQUIRE(view.Value().localTransform);
@@ -182,6 +203,21 @@ namespace Horo::AI {
             CHECK(capability.ResolveAgent(identity).Value() == canonical.Value());
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
             allowDemotion = true;
+            // A pose callback cannot redirect demotion to an equally revised replacement manifest.
+            {
+                auto other = AiReducedPopulation::Create({1, 1, 5000}, manifest);
+                REQUIRE(other.HasValue());
+                replacementPopulation.emplace(std::move(other).Value());
+                auto transition = replacementPopulation->PrepareTransition(std::span{&identity, 1}, {});
+                REQUIRE(transition.HasValue());
+                REQUIRE(transition.Value().Publish().HasValue());
+                REQUIRE(demote()->Failure());
+                CHECK(capability.ResolveAgent(identity).Value() == canonical.Value());
+                CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
+                CHECK(replacementPopulation->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
+                std::swap(*population, *replacementPopulation);
+                replacementPopulation.reset();
+            }
             REQUIRE(demote()->ResultValue());
             CHECK(runtime.LimitStructuralAdditionsAtSafePoint(2).Value() == 1);
             CHECK(capability.ResolveAgent(identity).HasError());
