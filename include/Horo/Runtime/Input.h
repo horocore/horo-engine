@@ -892,8 +892,8 @@ namespace Horo::Input {
          *          Jump and interact accept activation and configured semantic repeat edges. Multiple
          *          pending edges coalesce into one command; catch-up ticks do not repeat that command.
          *          A new context, binding configuration or player scope clears pending edges before
-         *          sampling the new snapshot. Changes to that scope's keyboard or gamepad assignment,
-         *          and a committed withdrawal of a collected source, also clear pending edges.
+         *          sampling the new snapshot. Reversed sample time, changes to that scope's keyboard or
+         *          gamepad assignment and withdrawal of a collected source also clear pending edges.
          *          A missing timed sample clock or mapping capacity failure clears the complete pending
          *          projection. LastCaptureStatus preserves that failure until a new snapshot is captured.
          *          Call once per committed snapshot after all higher-priority input consumers have run.

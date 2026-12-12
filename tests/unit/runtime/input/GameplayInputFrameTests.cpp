@@ -2,6 +2,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo::Input;
@@ -253,6 +254,45 @@ namespace {
         capture(140, true);
         builder.Reset();
         REQUIRE(builder.Consume(8) == GameplayInputFrame{.tick = 8});
+    }
+
+    TEST_CASE("Reversed input time withdraws queued repeats while admitting new gameplay edges",
+              "[unit][runtime][input][accessibility]") {
+        InputService input;
+        const InputContextId play{"play"};
+        auto jump = KeyBinding(Key::Space);
+        jump.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 10};
+        REQUIRE(input.Router()
+                    .SetActionMap({{ActionId{"jump"}, ActionValueType::Digital, play, true, {jump}},
+                                   {ActionId{"interact"}, ActionValueType::Digital, play, true, {KeyBinding(Key::K)}}})
+                    .HasValue());
+        auto gameplay = input.Router().PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{{}, {}, ActionId{"jump"}, ActionId{"interact"}};
+        FrameNumber frame{};
+        const auto capture = [&](const std::uint64_t time, const bool held, const bool interact) {
+            input.BeginFrame(++frame, InputSampleTime{time});
+            input.Collector().SetKey(Key::Space, held);
+            input.Collector().SetKey(Key::K, interact);
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(input.Router(), gameplay);
+        };
+        capture(0, false, false);
+        capture(1, true, false);
+        REQUIRE(builder.Consume(1).jumpPressed);
+        capture(11, true, false);  // No fixed tick consumes this repeat.
+        const bool reversed = GENERATE(false, true);
+        CAPTURE(reversed);
+        const std::uint64_t time = reversed ? 2 : 11;
+        capture(time, true, true);
+        GameplayInputRecording recording;
+        recording.Record(builder.Consume(2));
+        recording.Record(builder.Consume(3));
+        capture(time + 1, false, false);
+        capture(time + 2, true, false);
+        recording.Record(builder.Consume(4));
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 2, .jumpPressed = !reversed, .interactPressed = true});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 3});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 4, .jumpPressed = true});
     }
 
     TEST_CASE("Accessible remapping fences pending tick commands and preserves deterministic replay",

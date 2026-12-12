@@ -1938,7 +1938,7 @@ namespace Horo::Input {
                                                      [](const auto previous, const auto current) {
             return previous == 0 || previous == current;
         });
-            capturedRouting_ != routing || !retained)
+            capturedRouting_ != routing || !retained || router.impl_->accessibility.ClockReversed())
             ClearCapturedInput();
         capturedRouting_ = routing;
         capturedSources_ = sources;

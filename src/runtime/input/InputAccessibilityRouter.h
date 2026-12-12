@@ -126,6 +126,8 @@ namespace Horo::Input::Detail {
          */
         [[nodiscard]] bool BeginFrame(const RawInputSnapshot &raw, const RawInputSnapshot *previous,
                                       const InputDeviceAssignments &assignments, std::optional<PlayerId> keyboardMousePlayer) noexcept;
+        /** @brief Returns whether this sample retired the previous input timeline. */
+        [[nodiscard]] bool ClockReversed() const noexcept { return clockReversed_; }
         /** @brief Retires all mappings while retaining pending releases for their original owner. */
         void CancelAll() noexcept;
         /** @brief Retires only mappings whose device authority changed.
@@ -157,6 +159,7 @@ namespace Horo::Input::Detail {
         std::array<Cell, Capacity> cells_{};
         std::uint64_t serial_{};
         bool exhausted_{};
+        bool clockReversed_{};
         std::optional<InputSampleTime> previousTime_;
     };
 }  // namespace Horo::Input::Detail
