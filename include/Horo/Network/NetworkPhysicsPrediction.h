@@ -8,6 +8,8 @@
 #include "Horo/Network/NetworkPredictionDiagnostics.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
+#include <thread>
+
 namespace Horo::Network {
     /** @brief Explicit host qualification. Composite games need an aggregate restore owner. */
     enum class NetworkPredictionClosure : std::uint8_t {
@@ -148,6 +150,12 @@ namespace Horo::Network {
                                                                    const CancellationToken &cancellation = {},
                                                                    const NetworkPhysicsDiagnosticTarget *diagnostics = nullptr);
 
+        /** @brief At the ownership fence, return revoked checkpoint capacity before activating the next session.
+         * @return Success for the original committed role, including while a transfer is only staged. A terminal
+         * ledger or role change retires all history. A wrong-thread probe cannot invalidate the activation.
+         */
+        [[nodiscard]] Result<void> RefreshAuthority();
+
         /** @brief Release every retained lease at the owner safe point. The input owner remains independent. */
         void Shutdown() noexcept;
 
@@ -168,13 +176,15 @@ namespace Horo::Network {
                                                                         std::optional<std::uint64_t> frame = {});
         [[nodiscard]] std::span<Physics::PhysicsStructuralCommand> Commands(Input::SimulationTick tick) const noexcept;
         void Clear() noexcept;
+        void Retire() const noexcept;
 
+        std::thread::id owner_{std::this_thread::get_id()};
         NetworkPhysicsScope scope_;
         std::weak_ptr<const NetworkInputHistory> inputs_;
         NetworkPhysicsLimits limits_;
         NetworkPredictionPosition activation_;
-        std::unique_ptr<Slot[]> slots_;
-        std::unique_ptr<Physics::PhysicsStructuralCommand[]> commands_;
+        mutable std::unique_ptr<Slot[]> slots_;
+        mutable std::unique_ptr<Physics::PhysicsStructuralCommand[]> commands_;
         std::uint64_t publication_{};
         std::uint64_t lastAttempt_{};
         Input::SimulationTick superseded_{};

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace Horo::Network {
     namespace {
@@ -120,6 +121,7 @@ namespace Horo::Network {
         bad = valid;
         bad.receipt = foreign.Missing(6);
         reject(bad);
+        CHECK(Take(link.history->Inspect(link.scope, 6)).hash == first.hash);
         CancellationSource stop;
         stop.RequestCancellation();
         RequireError(link.history->RestoreCurrent(link.scope, world, valid, stop.Token()), NetworkErrors::ReplicationWorldCancelled);
@@ -461,5 +463,47 @@ namespace Horo::Network {
                                                                                          NetworkPredictionCategory::Physics, predicted.hash,
                                                                                          correction.hash, target.correctionMicrounits});
         CHECK(link.Bytes() == authoritative);
+    }
+
+    TEST_CASE("An ownership handoff returns every prediction snapshot slot to the successor", "[network][prediction][ownership]") {
+        PredictionWorld link(ReplayLimits());
+        link.Predict(6);
+        link.Predict(7);
+        const auto bytes = link.Bytes();
+        const auto ack = link.Missing(6);
+        auto successor = link.scope;
+        auto &next = successor.grant.binding;
+        next.role = ReplicationExecutionRole::SimulatedClient;
+        next.autonomousOwner = TestSupport::Id<NetworkPeerId>(8);
+        next.revision = TestSupport::Id<ReplicationRoleRevision>(6);
+        REQUIRE(link.role->Stage({link.local.binding.revision, next}).HasValue());
+        REQUIRE(link.history->RefreshAuthority().HasValue());
+        bool rejected{};
+        std::jthread foreign([&] {
+            auto result = link.history->RefreshAuthority();
+            rejected = result.HasError() && result.ErrorValue().code.Value() == NetworkErrors::ReplicationRoleWrongThread.code.Value();
+            link.history->Shutdown();
+        });
+        foreign.join();
+        REQUIRE(rejected);
+        RequireError(link.history->Inspect(successor, 7), NetworkErrors::ReplicationWorldStale);
+        REQUIRE(link.history->Inspect(link.scope, 7).HasValue());
+        REQUIRE(ack.AcceptedFor(link.local, 0));
+        REQUIRE(link.role->CommitAtSafePoint(next.revision).HasValue());
+        CHECK_FALSE(ack.AcceptedFor(link.local, 0));
+        SECTION("The host refreshes idle streams at the ownership fence") {
+            RequireError(link.history->RefreshAuthority(), NetworkErrors::ReplicationWorldStale);
+        }
+        SECTION("A read against the new scope also retires the obsolete activation") {
+            RequireError(link.history->Inspect(successor, 7), NetworkErrors::ReplicationWorldStale);
+        }
+        std::array<Physics::PhysicsStateSnapshotLease, 4> successorPool;
+        for (auto &lease : successorPool)
+            lease = link.fixture.Capture();
+        CHECK(ComputeSha256(successorPool.front()->Bytes()) == ComputeSha256(bytes));
+        RequireError(link.history->Inspect(link.scope, 7), NetworkErrors::ReplicationWorldStale);
+        std::array<std::byte, MaximumNetworkInputPacketBytes> stale{};
+        RequireError(link.client->EncodeBatch(link.local, 7, stale), NetworkErrors::MessageDeliveryTerminal);
+        link.history->Shutdown();
     }
 }  // namespace Horo::Network

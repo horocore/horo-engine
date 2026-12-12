@@ -85,13 +85,32 @@ namespace Horo::Network {
     /** @brief Require the exact owner-bound input publication at every safe point. */
     PositionResult NetworkPhysicsPrediction::Position(const NetworkPhysicsScope &current,
                                                       const NetworkInputAcknowledgement *receipt) const {
+        if (std::this_thread::get_id() != owner_)
+            return PositionResult::Failure(MakeError(NetworkErrors::ReplicationRoleWrongThread));
         const auto ledger = inputs_.lock();
-        if (!ledger || current != scope_)
+        if (!slots_ || !ledger) {
+            Retire();
             return PositionResult::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
-        auto position = ledger->PredictionPosition(current.grant, receipt);
-        if (position.HasValue() && !activation_.SameActivation(position.Value()))
+        }
+        // Check the original activation first. A stale packet alone must never evict a valid owner's history.
+        auto position = ledger->PredictionPosition(scope_.grant);
+        if (position.HasError() || !activation_.SameActivation(position.Value())) {
+            Retire();
             return PositionResult::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        }
+        if (current != scope_)
+            return PositionResult::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        if (receipt)
+            return ledger->PredictionPosition(scope_.grant, receipt);
         return position;
+    }
+
+    /** @copydoc NetworkPhysicsPrediction::RefreshAuthority */
+    Result<void> NetworkPhysicsPrediction::RefreshAuthority() {
+        const auto current = Position(scope_);
+        if (current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        return Result<void>::Success();
     }
 
     /** @brief Fixed disjoint command storage, indexed by the same occurrence as the snapshot. */
@@ -280,9 +299,17 @@ namespace Horo::Network {
         bytes_ = 0;
     }
 
+    /** @brief Expire all retained owner leases even on the first read-only inspection after revocation. */
+    void NetworkPhysicsPrediction::Retire() const noexcept {
+        slots_.reset();
+        commands_.reset();
+    }
+
     /** @copydoc NetworkPhysicsPrediction::Shutdown */
     void NetworkPhysicsPrediction::Shutdown() noexcept {
+        if (std::this_thread::get_id() != owner_)
+            return;
         inputs_.reset();
-        Clear();
+        Retire();
     }
 }  // namespace Horo::Network

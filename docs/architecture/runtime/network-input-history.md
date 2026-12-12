@@ -189,3 +189,14 @@ existing SHA-256 values after publication. It skips equal or superseded
 predictions. No observer retains the borrowed bytes or checkpoint leases.
 A cancelled, rejected or over-budget candidate emits no observation. A stale
 debugger or inconsistent sequence cannot change the correction decision.
+
+### Ownership transfer and pool capacity
+
+After a role commit, call `RefreshAuthority` on the owner thread before
+activating a successor on the same snapshot pool, even when the previous
+player is idle. A committed revision change, destroyed ledger or terminal
+stream returns every retained checkpoint and drops the copied command arrays.
+The first ordinary owner operation performs the same check. A staged change,
+stale packet or foreign-thread probe cannot evict a valid activation.
+The successor receives a fresh input grant and cannot inherit a pending
+command, ACK or predicted snapshot from the previous owner.
