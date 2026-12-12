@@ -8,6 +8,8 @@
 #include <barrier>
 #include <catch2/catch_test_macros.hpp>
 #include <latch>
+#include <new>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -351,6 +353,65 @@ namespace Horo::VirtualTexture {
         provider->Shutdown();
         CHECK(provider->Load(fixture.source.asset, {}).HasError());
         CHECK(provider->Exists(fixture.source.asset, {}).HasError());
+    }
+
+    TEST_CASE("Cold and warm admission preserve publication failures and late cancellation", "[vtx][provider][publication-error]") {
+        ProviderFixture fixture;
+        struct FailingPublication final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider source;
+            mutable CancellationSource stop;
+            bool cancel{};
+            bool failAllocation{};
+            bool throwFailure{};
+
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
+                return source.Exists(id, token);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
+                auto loaded = source.Load(id, token);
+                if (loaded.HasValue())
+                    return loaded;
+                if (cancel)
+                    stop.RequestCancellation();
+                if (failAllocation)
+                    throw std::bad_alloc{};
+                if (throwFailure)
+                    throw std::runtime_error("private provider location");
+                return loaded;
+            }
+        } publication;
+        fixture.Publish(publication.source);
+        const auto missing = fixture.generation->packs.back().id;
+        publication.source.Remove(missing);
+        const auto cause = publication.source.Load(missing, {}).ErrorValue();
+        const auto open = [&](bool cold) {
+            return cold ? PageProvider::Open(publication, fixture.Selection(), fixture.limits, publication.stop.Token())
+                        : PageProvider::Create(publication, fixture.generation, fixture.limits, publication.stop.Token());
+        };
+        bool cold{};
+        SECTION("cold open") { cold = true; }
+        SECTION("warm comparison") { cold = false; }
+        const auto unavailable = open(cold);
+        REQUIRE(unavailable.HasError());
+        CHECK(unavailable.ErrorValue().code.Value() == PageReadErrors::Unavailable.code.Value());
+        CHECK(ErrorChainContains(unavailable.ErrorValue(), cause.domain, cause.code));
+        publication.failAllocation = true;
+        const auto allocation = open(cold);
+        REQUIRE(allocation.HasError());
+        CHECK(allocation.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        publication.failAllocation = false;
+        publication.throwFailure = true;
+        const auto failed = open(cold);
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == PageReadErrors::Unavailable.code.Value());
+        CHECK(failed.ErrorValue().message == PageReadErrors::Unavailable.summary);
+        publication.throwFailure = false;
+        publication.cancel = true;
+        const auto cancelled = open(cold);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(ErrorChainContains(cancelled.ErrorValue(), cause.domain, cause.code));
     }
 
     TEST_CASE("An unselected texture cannot open a provider or expose unrelated Assets", "[vtx][qualification]") {

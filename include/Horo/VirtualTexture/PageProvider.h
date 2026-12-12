@@ -90,6 +90,8 @@ namespace Horo::VirtualTexture {
         extern const ErrorCodeDescriptor Closed;
         /** @brief Requested coordinate or artifact does not exist in this generation. */
         extern const ErrorCodeDescriptor Missing;
+        /** @brief The selected asset provider failed to supply an envelope. Inspect the cause for recovery policy. */
+        extern const ErrorCodeDescriptor Unavailable;
         /** @brief Retry after an outstanding reservation completes or is released. */
         extern const ErrorCodeDescriptor Busy;
     }  // namespace PageReadErrors

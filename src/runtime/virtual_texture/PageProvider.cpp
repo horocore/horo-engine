@@ -1,6 +1,7 @@
 #include "Horo/VirtualTexture/PageProvider.h"
 
 #include "Horo/Foundation/JobSystem.h"
+#include "PublicationRead.h"
 #include "TextureCompatibility.h"
 
 #include <algorithm>
@@ -23,6 +24,12 @@ namespace Horo::VirtualTexture {
                                            .summary = "The page or artifact is absent from the pinned generation.",
                                            .remediationHint = "Check the selected manifest and page coordinates.",
                                            .deprecatedBy = std::nullopt};
+        const ErrorCodeDescriptor Unavailable{.domain = ErrorDomainId{"horo.vtx.provider"},
+                                               .code = ErrorCode{"vtx.provider.unavailable"},
+                                               .defaultSeverity = ErrorSeverity::Error,
+                                               .summary = "The selected publication could not supply a texture artifact.",
+                                               .remediationHint = "Check the provider failure and the installed package inventory.",
+                                               .deprecatedBy = std::nullopt};
         const ErrorCodeDescriptor Busy{.domain = ErrorDomainId{"horo.vtx.provider"},
                                         .code = ErrorCode{"vtx.provider.busy"},
                                         .defaultSeverity = ErrorSeverity::Info,
@@ -31,6 +38,28 @@ namespace Horo::VirtualTexture {
                                         .retryable = true,
                                         .deprecatedBy = std::nullopt};
     }  // namespace PageReadErrors
+
+    /** @copydoc Detail::ReadPublication */
+    Result<std::vector<std::uint8_t>> Detail::ReadPublication(const Assets::IAssetProvider &provider, const Assets::AssetId id,
+                                                               const CancellationToken &stop) {
+        using Return = Result<std::vector<std::uint8_t>>;
+        if (stop.IsCancellationRequested())
+            return Return::Failure(MakeError(ExtractionCancelled));
+        try {
+            auto bytes = provider.Load(id, stop);
+            if (bytes.HasError()) {
+                const auto &reason = stop.IsCancellationRequested() ? ExtractionCancelled : PageReadErrors::Unavailable;
+                return Return::Failure(WrapError(reason, std::move(bytes).ErrorValue()));
+            }
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
+            return bytes;
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        } catch (...) {
+            return Return::Failure(MakeError(stop.IsCancellationRequested() ? ExtractionCancelled : PageReadErrors::Unavailable));
+        }
+    }
 
     struct PageProvider::State final {
         PageGenerationLease generation;
@@ -226,7 +255,7 @@ namespace Horo::VirtualTexture {
                     return Return::Failure(MakeError(ExtractionCancelled));
                 const auto &artifact = index ? packs[index - 1] : state->generation->manifest;
                 if (compare) {
-                    const auto selected = compare->Load(artifact.id, cancellation);
+                    const auto selected = Detail::ReadPublication(*compare, artifact.id, cancellation);
                     if (selected.HasError())
                         return Return::Failure(selected.ErrorValue());
                     if (selected.Value() != artifact.envelope)

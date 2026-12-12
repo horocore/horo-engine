@@ -2,6 +2,7 @@
 
 #include "PageManifest.h"
 #include "PageMetadata.h"
+#include "PublicationRead.h"
 
 #include <algorithm>
 #include <limits>
@@ -56,9 +57,7 @@ namespace Horo::VirtualTexture {
                 const auto limit = std::min(request.limits.maximumArtifactBytes, remaining);
                 if (!limit)
                     return Return::Failure(MakeError(ImportErrors::Capacity));
-                auto bytes = provider.Load(id, stop);
-                if (stop.IsCancellationRequested())
-                    return Return::Failure(MakeError(ExtractionCancelled));
+                auto bytes = Detail::ReadPublication(provider, id, stop);
                 if (bytes.HasError())
                     return Return::Failure(bytes.ErrorValue());
                 if (bytes.Value().size() > limit)
