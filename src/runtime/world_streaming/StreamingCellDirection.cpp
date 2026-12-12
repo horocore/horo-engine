@@ -19,6 +19,13 @@ namespace Horo::WorldStreaming {
                    left.Outcome() == right.Outcome();
         }
 
+        /** @brief Checks that the adapter still owns the provider revision and operation admitted for this attempt. */
+        [[nodiscard]] bool MatchesBinding(const IStreamingCellRetirementParticipant &participant,
+                                          const StreamingCellActivationRequirement &requirement,
+                                          const StreamingCellOperationHandle &operation) noexcept {
+            return participant.Requirement() == requirement && participant.Operation() == operation;
+        }
+
         /** @brief Checks whether the unchanged operation target can satisfy the new demand. */
         [[nodiscard]] bool Reverses(const StreamingCellOperationKind kind, const StreamingDesiredResidency desired) noexcept {
             return (kind == StreamingCellOperationKind::Load && desired == StreamingDesiredResidency::Unloaded) ||
@@ -151,6 +158,12 @@ namespace Horo::WorldStreaming {
         }
         if (budget.Limits().owner != scheduler_->Owner())
             return Internal::Failure<void>(WorldStreamingErrors::OwnerFrameStale);
+        for (std::size_t index = 0; index < participants_.size(); ++index) {
+            if (!MatchesBinding(*participants_[index], requirements_[index], operation_.Handle())) {
+                transaction.Rollback();
+                return Internal::Failure<void>(WorldStreamingErrors::CellDirectionStale);
+            }
+        }
         if (const auto committed = transaction.Commit(operation_, point, lifecycle, budget, elapsedNanoseconds); committed.HasError())
             return committed;
         auto next = scheduler_->Advance(*reservation_, StreamingCellOperationTransition::Complete);
@@ -207,7 +220,7 @@ namespace Horo::WorldStreaming {
         if (nextRetirement_ < participants_.size()) {
             auto &participant = participants_[nextRetirement_];
             const auto &expected = requirements_[nextRetirement_];
-            if (participant->Requirement() != expected || participant->Operation() != operation_.Handle())
+            if (!MatchesBinding(*participant, expected, operation_.Handle()))
                 return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
             const auto admitted = budget.TryConsume(scheduler_->Owner(), participant->MaximumRetirementNanoseconds(), elapsedNanoseconds);
             if (admitted.HasError())
