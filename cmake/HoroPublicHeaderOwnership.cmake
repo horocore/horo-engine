@@ -634,6 +634,7 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
     Horo/Network/MessageDeliveryGate.h
     Horo/Network/MessageEnvelope.h
     Horo/Network/NetworkFailure.h
+    Horo/Network/NetworkInputLimits.h
     Horo/Network/NetworkIoService.h
     Horo/Network/NetworkMetrics.h
     Horo/Network/NetworkMetricTransport.h

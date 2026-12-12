@@ -1,5 +1,7 @@
 #include "Horo/Network/NetworkDebugger.h"
 
+#include "Horo/Network/NetworkInputLimits.h"
+
 #include <algorithm>
 #include <limits>
 #include <tuple>
@@ -16,6 +18,9 @@ namespace Horo::Network {
         bool ValidInterval(const NetworkPredictionDivergence &record) noexcept {
             const auto tick = record.comparison.tick;
             if (!record.firstSequence || record.firstSequence > record.lastSequence || record.lastSequence > tick)
+                return false;
+            // The interval is inclusive. Subtract ordered endpoints so a terminal sequence cannot wrap.
+            if (record.lastSequence - record.firstSequence >= MaximumNetworkInputWindow)
                 return false;
             return !record.latestMissingTick || (record.latestMissingTick > tick - record.lastSequence && record.latestMissingTick <= tick);
         }

@@ -26,6 +26,12 @@ or restore storage. The producer must enforce its descriptor's observation
 budget before calling the adapter.
 
 The adapter checks the grant, tick, sequence interval and gap marker.
+Each receipt retires sequences from the previous acknowledged sequence plus
+one through the current sequence, inclusive. Even direct debugger observations
+must fit `MaximumNetworkInputWindow` newly retired commands. The sequence
+number may grow beyond that limit, and the most recent neutral tick may
+precede the newly retired interval.
+The input ledger enforces any smaller negotiated bound.
 Only exact hash inequality admits divergence. Zero digests denote missing
 evidence. The magnitude cannot mask a mismatch. A dropped command may require
 correction with identical hashes, and a mismatch can occur without input loss.

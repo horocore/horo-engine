@@ -134,7 +134,7 @@ namespace Horo::Network {
         ReplicationSchemaId schema;
         ReplicationSchemaVersion schemaVersion;
         std::uint64_t inputStream{};
-        std::uint64_t firstSequence{}, lastSequence{}; /**< Inclusive range retired by the accepted receipt. */
+        std::uint64_t firstSequence{}, lastSequence{}; /**< Inclusive newly retired range, at most one input window. */
         std::uint64_t latestMissingTick{};             /**< Most recent neutral server decision, zero if none. */
 
         bool operator==(const NetworkPredictionDivergence &) const noexcept = default;
@@ -319,7 +319,7 @@ namespace Horo::Network {
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept;
         /** @brief Records only mismatched canonical hashes from a qualified owner.
          * @param source Cached producer identity. @param record Redacted comparison and receipt metadata.
-         * @return False for matching, incomplete or stale evidence. */
+         * @return False for matching, incomplete, out-of-window, repeated or stale evidence. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionDivergence &record) noexcept;
         /** @brief Records actual interest accounting. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */

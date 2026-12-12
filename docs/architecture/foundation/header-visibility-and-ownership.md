@@ -1637,6 +1637,12 @@ Input-aware producers opt in to submit bounded diagnostic evidence. The neutral
 debugger retains no Input dependency. Existing hosts can omit prediction capture.
 The debugger tests and standalone consumers verify both sides.
 
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkInputLimits.h` so diagnostic
+observers can validate receipt spans without linking the input ledger.
+`NetworkInputHistory.h` still includes these declarations. Existing callers
+keep the same names, bounds and layouts. Consumers of the limits alone can
+include the new header directly.
+
 ## NET-006.5 World work reservation
 
 `HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationWorldBudget.h`.

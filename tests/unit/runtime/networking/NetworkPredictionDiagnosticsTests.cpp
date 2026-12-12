@@ -4,6 +4,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <thread>
 
 namespace Horo::Network {
@@ -245,6 +246,33 @@ namespace Horo::Network {
         REQUIRE(producer.Observe(link.local, 0, ack, original));
         REQUIRE(debugger.Publish(Source, 4));
         REQUIRE(debugger.Snapshot().capture.records.front().sequence == 3);
+    }
+
+    TEST_CASE("Direct divergence observations cannot retire more than one input window", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        auto record = Scenario(true).divergence.records.front();
+        record.firstSequence = 1;
+        record.lastSequence = MaximumNetworkInputWindow + 1;
+        record.comparison.tick = 40 + record.lastSequence;
+        CHECK_FALSE(debugger.Observe(Source, record));
+
+        // The lifetime sequence can exceed the window. Only the newly retired inclusive range is bounded.
+        record.firstSequence = 2;
+        REQUIRE(debugger.Observe(Source, record));
+        ++record.inputStream;
+        record.comparison.tick = std::numeric_limits<std::uint64_t>::max();
+        record.lastSequence = record.comparison.tick;
+        record.firstSequence = record.lastSequence - MaximumNetworkInputWindow;
+        CHECK_FALSE(debugger.Observe(Source, record));
+        ++record.firstSequence;
+        REQUIRE(debugger.Observe(Source, record));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto snapshot = debugger.Snapshot();
+        REQUIRE(snapshot.divergence.size == 2);
+        REQUIRE(snapshot.capture.size == 2);
+        REQUIRE(snapshot.divergence.records[0].firstSequence == 2);
+        REQUIRE(snapshot.divergence.records[1] == record);
     }
 
     TEST_CASE("Divergence identity is scoped to the retained field occurrence", "[network][debugger][prediction]") {

@@ -5,6 +5,7 @@
  * @brief Bounded tick-addressed gameplay input and cumulative server receipts.
  */
 
+#include "Horo/Network/NetworkInputLimits.h"
 #include "Horo/Network/NetworkLifecycle.h"
 #include "Horo/Network/ProtocolIdentity.h"
 #include "Horo/Network/ReplicationRoles.h"
@@ -33,17 +34,6 @@ namespace Horo::Network {
         Input::SimulationTick firstTick{}; /**< First scheduled tick, paired with producer sequence one. */
 
         bool operator==(const NetworkInputGrant &) const noexcept = default;
-    };
-
-    inline constexpr std::size_t MaximumNetworkInputWindow = 256;
-    inline constexpr std::size_t MaximumNetworkInputBatch = 16;
-    /** @brief Maximum v1 payload bytes, before envelope framing and transport protection. */
-    inline constexpr std::size_t MaximumNetworkInputPacketBytes = 81 + 17 * MaximumNetworkInputBatch;
-
-    /** @brief Fixed negotiated bounds in consecutive ticks. No history is constructed by default. */
-    struct NetworkInputLimits final {
-        std::size_t window{}; /**< Pending client ticks or server lookahead, 1..MaximumNetworkInputWindow. */
-        std::size_t batch{};  /**< Frames in one send/resend, 1..min(window, MaximumNetworkInputBatch). */
     };
 
     /** @brief Client overflow discards the candidate ledger and requires a fresh authoritative stream. */
