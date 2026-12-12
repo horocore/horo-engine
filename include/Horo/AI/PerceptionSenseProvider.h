@@ -131,6 +131,7 @@ namespace Horo::AI {
          * @param self Exact shared generation, retained through factory destruction. @param sense Selected custom sense.
          * @param registry Frozen metadata used by this scene. @param capabilities Explicit host grants.
          * @param binding Exact agent/listener lifetime. @return Owned instance or typed admission/provider failure.
+         * @details A factory cannot recursively create another instance in its native/VM generation family.
          */
         [[nodiscard]] Result<std::unique_ptr<PerceptionSenseInstance>> Create(std::shared_ptr<const PerceptionSenseGeneration> self,
                                                                               SenseTypeId sense,
@@ -155,6 +156,7 @@ namespace Horo::AI {
         std::shared_ptr<const std::atomic_bool> admission_;
         std::shared_ptr<const PerceptionSenseGeneration> parent_;
         std::thread::id owner_;
+        mutable bool creating_{}; /**< Owner-lane factory admission shared by the root and its admitted VM generations. */
     };
 
     /** @brief One owner-bound provider; module code remains pinned until the module-owned destroy callback returns. */

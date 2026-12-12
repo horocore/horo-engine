@@ -392,6 +392,47 @@ namespace Horo::AI {
             CHECK(observed.expired());
         }
 
+        TEST_CASE("Custom perception rejects recursive factory admission without retiring its generation", "[unit][ai][sense-provider]") {
+            Fixture fixture;
+            auto generation = fixture.Generation();
+            auto registry = fixture.Registry();
+            bool attempted{};
+            fixture.owner->onCreate = [&] {
+                if (attempted)
+                    return;
+                attempted = true;
+                ExpectError(generation->Create(generation, fixture.registration.contract.sense.identity, registry, fixture.capabilities,
+                                               fixture.binding),
+                            AIErrors::RuntimeUnavailable);
+            };
+
+            auto first = fixture.Instance(generation);
+            REQUIRE(attempted);
+            CHECK(fixture.counters[0] == 1);
+            CHECK(first->CanEvaluate());
+            fixture.owner->onCreate = {};
+            auto next = fixture.Instance(generation);
+            CHECK(fixture.counters[0] == 2);
+            CHECK(next->CanEvaluate());
+        }
+
+        TEST_CASE("Failed custom perception factories release their generation admission", "[unit][ai][sense-provider]") {
+            Fixture fixture;
+            auto generation = fixture.Generation();
+            auto registry = fixture.Registry();
+            fixture.owner->onCreate = [] {
+                throw std::runtime_error("factory failed");
+            };
+            ExpectError(generation->Create(generation, fixture.registration.contract.sense.identity, registry, fixture.capabilities,
+                                           fixture.binding),
+                        AIErrors::PerceptionProviderFailed);
+            fixture.owner->onCreate = {};
+
+            auto instance = fixture.Instance(generation);
+            CHECK(fixture.counters[0] == 2);
+            CHECK(instance->CanEvaluate());
+        }
+
         TEST_CASE("Custom perception rechecks retirement after factories and throwing evaluation callbacks", "[unit][ai][sense-provider]") {
             Fixture fixture;
             auto generation = fixture.Generation();

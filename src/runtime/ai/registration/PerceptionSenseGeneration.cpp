@@ -10,6 +10,19 @@ namespace Horo::AI {
     namespace {
         constexpr PerceptionCapabilitySet AllCapabilities{(1U << static_cast<unsigned>(PerceptionCapability::Count)) - 1U};
 
+        /** @brief Holds the generation family's factory admission across creation and failed-instance cleanup. */
+        struct FactoryScope final {
+            explicit FactoryScope(bool &creating) noexcept : creating_(creating) {
+                creating_ = true;
+            }
+
+            ~FactoryScope() {
+                creating_ = false;
+            }
+
+            bool &creating_;
+        };
+
         /** @brief Omits diagnostic text; owned error identities can still require fallible storage. */
         Error StorageFailure() noexcept {
             const auto &descriptor = AIErrors::PerceptionRegistryStorageUnavailable;
@@ -206,6 +219,9 @@ namespace Horo::AI {
         using Output = Result<std::unique_ptr<PerceptionSenseInstance>>;
         if (self.get() != this || !CanAdmit() || binding.cancellation.IsCancellationRequested())
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        const auto &root = parent_ ? *parent_ : *this;
+        if (root.creating_)
+            return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto found = std::ranges::find(contracts_, sense, [](const auto &contract) {
             return contract.sense.identity;
         });
@@ -215,8 +231,8 @@ namespace Horo::AI {
             if (auto admitted = AdmitListener(*found, registry, capabilities, binding); admitted.HasError())
                 return Output::Failure(admitted.ErrorValue());
             const auto index = static_cast<std::size_t>(found - contracts_.begin());
-            auto instance =
-                std::unique_ptr<PerceptionSenseInstance>{new PerceptionSenseInstance{std::move(self), index, std::move(binding)}};
+            const FactoryScope factory{root.creating_};
+            auto instance = std::unique_ptr<PerceptionSenseInstance>{new PerceptionSenseInstance{self, index, std::move(binding)}};
             if (auto initialized = instance->Initialize(); initialized.HasError())
                 return Output::Failure(initialized.ErrorValue());
             return Output::Success(std::move(instance));
