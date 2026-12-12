@@ -329,7 +329,9 @@ namespace Horo::WorldStreaming {
         auto *state = OwnerState();
         if (!state || state->closed)
             return Failure<void>(WorldStreamingErrors::SourceLifecycleUnavailable);
-        if (partition.Binding() == state->partition.Binding())
+        const auto &current = state->partition.Binding();
+        const auto &incoming = partition.Binding();
+        if (incoming.registry == current.registry && incoming.owner == current.owner && incoming.revision <= current.revision)
             return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
         if (state->revision == std::numeric_limits<std::uint64_t>::max())
             return Failure<void>(WorldStreamingErrors::GenerationExhausted);

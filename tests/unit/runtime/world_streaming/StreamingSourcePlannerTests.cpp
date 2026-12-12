@@ -91,6 +91,39 @@ namespace Horo::WorldStreaming {
             RequireError(planner->Plan(), WorldStreamingErrors::SourceLifecycleUnavailable);
         }
 
+        TEST_CASE("Replaying an older partition publication preserves the current preload registration and pinned plan",
+                  "[world_streaming][source_planner][lifecycle]") {
+            const auto fixture = Partition(2);
+            auto registry = WorldPartitionRegistry::Create(Id<WorldPartitionRegistryId>(2), fixture.Binding().owner, {4, 4}).Value();
+            const auto publish = [&](const std::uint64_t revision) {
+                auto descriptor = WorldPartitionDescriptor::Create({}, World(), {Point(0), Point(199, 199, 99)}, *fixture.Grid(),
+                                                                   fixture.Layers(), fixture.Cells(), {2, 4, 32})
+                                      .Value();
+                REQUIRE(registry->Publish(std::move(descriptor), Id<WorldPartitionRegistryRevision>(revision)).HasValue());
+                return registry->Snapshot().Value();
+            };
+            const auto older = publish(1);
+            const auto current = publish(2);
+            auto planner = Planner(older);
+            REQUIRE(planner->ReplacePartition(current, Environment()).HasValue());
+            auto request = Source(1, StreamingSourceIntent::Preload);
+            request.retention = StreamingRetention::Pinned;
+            auto owner = planner->Register(request).Value();
+            const auto revision = Finish(*planner).revision;
+
+            RequireError(planner->ReplacePartition(older, Environment()), WorldStreamingErrors::PartitionRegistryStale);
+            RequireError(planner->ReplacePartition(current, Environment()), WorldStreamingErrors::PartitionRegistryStale);
+            const auto plan = planner->Plan().Value();
+            REQUIRE(plan.partition == current.Binding());
+            REQUIRE(plan.revision == revision);
+            REQUIRE(plan.cells.size() == 2);
+            REQUIRE(plan.cells.front().pinnedFloor == request.residency);
+            REQUIRE(plan.contributions.size() == 2);
+            REQUIRE(plan.contributions.front().source.owner == owner.Owner());
+            request.revision = Id<StreamingSourceRevision>(2);
+            REQUIRE(owner.Replace(request).HasValue());
+        }
+
         TEST_CASE("Runtime grid layer profile platform and gameplay tag filters fail closed without source substitution",
                   "[world_streaming][source_planner][filters]") {
             auto planner = Planner(Partition());
