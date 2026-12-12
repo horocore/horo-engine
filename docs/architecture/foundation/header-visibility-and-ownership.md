@@ -1624,6 +1624,12 @@ canonical gameplay input frames. Existing NetworkRuntime callers acquire no
 new Input dependency. The input history tests and standalone header consumer
 verify this boundary.
 
+## NET-006.3 Spatial interest boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/SpatialInterest.h`.
+Hosts supply immutable global coordinates at a committed cut. The opt-in provider
+has no renderer dependencies. The mode header consumer and runtime tests cover it.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

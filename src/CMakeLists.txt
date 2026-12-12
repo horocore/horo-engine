@@ -798,6 +798,7 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/NetworkTickAlignment.cpp
         runtime/networking/ReplicationInterest.cpp
         runtime/networking/RemotePresentationBuffer.cpp
+        runtime/networking/SpatialInterest.cpp
         runtime/networking/PeerSessionLifecycle.cpp
         runtime/networking/ReplicationWorldLifecycle.cpp
         runtime/networking/ReplicationStateCapture.cpp

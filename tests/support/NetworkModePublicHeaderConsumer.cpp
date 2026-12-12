@@ -9,6 +9,7 @@
 #include "Horo/Network/NetworkWorldBinding.h"
 #include "Horo/Network/ReplicationInterest.h"
 #include "Horo/Network/RemotePresentationBuffer.h"
+#include "Horo/Network/SpatialInterest.h"
 #include "Horo/Network/ReplicationInboundApply.h"
 #include "Horo/Network/ReplicationSnapshotHistory.h"
 #include "Horo/Network/ReplicationStateCapture.h"
