@@ -20,6 +20,7 @@ add_executable(HoroAudioApiTests
         support/AllocationProbe.cpp
         unit/runtime/audio/AudioAcousticQueryTests.cpp
         unit/runtime/audio/AudioMiddlewareVoiceBudgetTests.cpp
+        unit/runtime/audio/AudioAcousticBakeTests.cpp
         unit/runtime/audio/AudioAcousticPathsTests.cpp
         unit/runtime/audio/AudioRoomTopologyTests.cpp
         unit/runtime/audio/AudioRaycastOcclusionTests.cpp

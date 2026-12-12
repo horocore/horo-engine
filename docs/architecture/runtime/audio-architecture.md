@@ -1757,6 +1757,17 @@ resolve by highest priority then lowest room ID. Outside is distinct from a
 disconnected pair. Resolve on control and send only copied facts to providers.
 Recheck `IsCurrent` on return and retire the scene on unload.
 
+`BakeAudioAcoustics` emits a versioned little-endian HACB artifact for up to
+256 axis-aligned regions. Each region references one room and six optional
+surface materials. The center probe stores integer microsecond first-reflection
+delays and six bands of reflected energy per face. Control validates live
+material generations and hashes persistent IDs, millimetre bounds, resolved
+coefficients, solver settings and provider and platform versions. Canonical
+ordering and per-region SHA-256 keys support byte-identical incremental builds
+independent of input order and runtime generations. Validation and probe reads
+require a trusted digest and matching provider, version and platform. The host
+owns geometry extraction and cache persistence.
+
 `AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
 scalar contract or batch updates for a ledger's lifetime. Each control update
 settles results from the preceding update and releases expired requests before
