@@ -104,6 +104,17 @@ namespace Horo::XR {
             return Math::TryInverseAffine(transform.Value());
         }
 
+        /** @brief Every space slot must have a single live meaning across the eyes, their references and the shared World. */
+        [[nodiscard]] bool ConsistentViewSpace(const XRCoordinateSpace &space, const std::span<const XRViewDescriptor> views,
+                                               const XRCoordinateSpace &world) noexcept {
+            const auto conflicts = [&space](const XRCoordinateSpace &other) {
+                return space.id.slot.index == other.id.slot.index && space != other;
+            };
+            return !conflicts(world) && std::ranges::none_of(views, [&conflicts](const XRViewDescriptor &view) {
+                return conflicts(view.pose.source) || conflicts(view.pose.target);
+            });
+        }
+
         /** @brief Match by semantic eye, including when an inset precedes its peripheral view in runtime order. */
         [[nodiscard]] bool ContainsInset(const std::span<const XRViewDescriptor> views, const std::span<const Math::Mat4> worldToView,
                                          const XRViewRole peripheralRole, const XRViewRole insetRole) noexcept {
@@ -275,7 +286,10 @@ namespace Horo::XR {
             const auto worldToView = WorldToView(source[index], reference, active);
             if (worldToView.HasError())
                 return Result<XRMultiviewScene>::Failure(worldToView.ErrorValue());
-            if (reference.Target() != input.referenceToWorld.front().Target())
+            const auto admitted = source.first(index + 1);
+            if (reference.Target() != input.referenceToWorld.front().Target() ||
+                !ConsistentViewSpace(source[index].pose.source, admitted, reference.Target()) ||
+                !ConsistentViewSpace(source[index].pose.target, admitted, reference.Target()))
                 return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
             if (quad)
                 quadTransforms[index] = worldToView.Value();

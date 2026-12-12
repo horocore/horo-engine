@@ -765,6 +765,35 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR World canvas eyes cannot combine conflicting space slots in one publication",
+                  "[unit][xr][multiview][world-canvas][generation]") {
+            PlanFixture fixture;
+            auto &right = fixture.views[1].pose;
+            SECTION("An eye space was replaced between views") {
+                ++right.source.id.slot.generation;
+            }
+            SECTION("A reference space was replaced between views") {
+                ++right.target.id.slot.generation;
+            }
+            SECTION("One reference slot cannot mean both Local and Stage") {
+                right.target.kind = XRSpaceKind::Stage;
+            }
+            SECTION("A retired eye slot cannot supply the other eye's reference") {
+                right.source.id.slot.index = 22;
+                right.target.id.slot = fixture.views[0].pose.source.id.slot;
+                ++right.target.id.slot.generation;
+            }
+            SECTION("A reference cannot reuse the calibrated World slot at another generation") {
+                right.target.id.slot = OriginSample(fixture, 0).Target().id.slot;
+                ++right.target.id.slot.generation;
+            }
+            const auto plan = fixture.Create();
+            const auto active = MultiviewOwner(fixture);
+            const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+            const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+            RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::CoordinateSpaceIncompatible);
+        }
+
         TEST_CASE("XR World canvas eyes must share one exact calibrated World space", "[unit][xr][multiview][world-canvas]") {
             PlanFixture fixture;
             auto &rightEye = fixture.views[1].pose;
