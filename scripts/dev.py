@@ -1608,7 +1608,7 @@ def write_case_regex(path, cases):
     destination.write_text(pattern, encoding="utf-8")
 
 
-# XR Input and Tracking
+# Headless XR contract qualification
 
 # Pin the behaviors in the qualification matrix, while including newly discovered tests in each suite.
 XR_INPUT_EVIDENCE = {
@@ -1625,45 +1625,69 @@ XR_INPUT_EVIDENCE = {
 }
 
 
-def xr_input_registration(test, suites):
-    """Check that the registration is runnable and belongs to the headless input matrix."""
-    name = test.get("name") if isinstance(test, dict) else None
-    suite, _, case = name.partition("::") if isinstance(name, str) else ("", "", "")
-    if suite not in suites or not case:
-        raise ValueError(f"Unexpected XR input registration: {name}")
-    properties = test.get("properties")
+XR_FOUNDATION_EVIDENCE = {
+    "public shutdown": "HoroXRFakeRuntimePublicHeaderConsumer",
+    "loader lifetime": "HoroXRCoreTests::XR loader preflight revalidation fences replacement and shutdown",
+    "owner identity": "HoroXRCoreTests::XR identities preserve exact owner generations and reject replacement",
+    "pose spaces": "HoroXRCoreTests::XR poses reject replacement shutdown foreign spaces and stale origins",
+    "unsupported views": "HoroXRApiTests::XR implementation admission rejects unsupported complete configurations without truncation",
+    "profile matrix": "HoroXRRuntimeTests::XR required capability plans retain every unavailable state across both profiles",
+    "partial initialization": "HoroXRRuntimeTests::XR activation rolls each failed candidate back in reverse order",
+    "cancellation": "HoroXRRuntimeTests::XR cancellation rolls back only the interrupted preparation and never publishes it",
+    "frame boundaries": "HoroXRRuntimeTests::XR frame admission rejects invalid unsupported stale and over-capacity inputs",
+    "late completion": "HoroXRRuntimeTests::XR loss between image releases fences late completion until quiescent recovery",
+    "restart": "HoroXRRuntimeTests::XR native Ready restarts the same retained owner across two complete cycles",
+    "shutdown reentry": "HoroXRRuntimeTests::XR resource callbacks cannot replace or resurrect the publishing lifecycle",
+    "controller identity": XR_INPUT_EVIDENCE["controller identity"],
+}
+
+
+def require_headless_xr(name, properties):
+    """Reject disabled tests and registrations outside the headless XR labels."""
     if not isinstance(properties, list) or not all(isinstance(prop, dict) for prop in properties):
-        raise ValueError(f"Missing XR input test properties: {name}")
+        raise ValueError(f"Missing XR test properties: {name}")
     if any(prop.get("name") == "DISABLED" and prop.get("value") for prop in properties):
-        raise ValueError(f"Disabled XR input test: {name}")
+        raise ValueError(f"Disabled XR test: {name}")
     labels = next((prop.get("value") for prop in properties if prop.get("name") == "LABELS"), None)
     if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
         raise ValueError(f"Missing headless XR labels: {name}")
+
+
+def xr_registration(test, suites, standalone):
+    """Accept Catch cases from selected suites and only explicitly required standalone tests."""
+    name = test.get("name") if isinstance(test, dict) else None
+    if not isinstance(name, str):
+        raise ValueError("Missing XR registration name")
+    suite, _, case = name.partition("::")
+    if name not in standalone and (suite not in suites or not case):
+        raise ValueError(f"Unexpected XR registration: {name}")
+    require_headless_xr(name, test.get("properties"))
     command = test.get("command")
     if not isinstance(command, list) or not command or not isinstance(command[0], str) or not command[0]:
-        raise ValueError(f"Missing XR input test command: {name}")
+        raise ValueError(f"Missing XR test command: {name}")
     return name
 
 
-def xr_input_discovery(document):
+def xr_discovery(document, evidence):
     """Require each matrix scenario, including when another case from the same suite still exists."""
-    suites = {case.partition("::")[0] for case in XR_INPUT_EVIDENCE.values()}
+    suites = {name.partition("::")[0] for name in evidence.values() if "::" in name}
+    standalone = {name for name in evidence.values() if "::" not in name}
     tests = document.get("tests") if isinstance(document, dict) else None
     if not isinstance(tests, list):
-        raise ValueError("Expected CTest JSON discovery for XR input")
+        raise ValueError("Expected CTest JSON discovery for XR")
     names = set()
     for test in tests:
-        name = xr_input_registration(test, suites)
+        name = xr_registration(test, suites, standalone)
         if name in names:
-            raise ValueError(f"Duplicate XR input registration: {name}")
+            raise ValueError(f"Duplicate XR registration: {name}")
         names.add(name)
-    missing = [area for area, name in XR_INPUT_EVIDENCE.items() if name not in names]
+    missing = [area for area, name in evidence.items() if name not in names]
     if missing:
-        raise ValueError(f"Missing XR input coverage: {', '.join(missing)}")
+        raise ValueError(f"Missing XR coverage: {', '.join(missing)}")
     return names
 
 
-def xr_input_execution(report, expected):
+def xr_execution(report, expected):
     """Match actual CTest results to discovery, including unpinned cases added to the selected suites."""
     from defusedxml import ElementTree
     from defusedxml.common import DefusedXmlException
@@ -1671,29 +1695,29 @@ def xr_input_execution(report, expected):
     try:
         suite = ElementTree.parse(report, forbid_dtd=True).getroot()
     except (ElementTree.ParseError, DefusedXmlException) as error:
-        raise ValueError("Invalid XR input JUnit report") from error
+        raise ValueError("Invalid XR JUnit report") from error
     if suite.tag != "testsuite" or suite.get("tests") != str(len(expected)) or suite.find(".//testsuite") is not None:
-        raise ValueError("XR input suite size differs from discovery")
+        raise ValueError("XR suite size differs from discovery")
     for field in ("failures", "errors", "disabled", "skipped"):
         if suite.get(field, "0") != "0":
-            raise ValueError(f"XR input suite has nonzero {field}")
+            raise ValueError(f"XR suite has nonzero {field}")
     results = list(suite.iter("testcase"))
     if len(results) != len(expected) or {case.get("name") for case in results} != expected:
-        raise ValueError("XR input execution differs from discovery")
+        raise ValueError("XR execution differs from discovery")
     for case in results:
         if case.get("status") != "run" or any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
-            raise ValueError(f"XR input test did not pass: {case.get('name')}")
+            raise ValueError(f"XR test did not pass: {case.get('name')}")
 
 
-def xr_input_main(argv=None):
+def xr_headless_main(matrix, evidence, argv=None):
     """Verify local headless coverage without making a native device qualification claim."""
-    parser = argparse.ArgumentParser(description=xr_input_main.__doc__)
+    parser = argparse.ArgumentParser(description=f"Verify headless XR {matrix} evidence from CTest discovery and JUnit.")
     parser.add_argument("--discovery", required=True, type=evidence_workspace_path)
     parser.add_argument("--output-junit", required=True, type=evidence_workspace_path)
     args = parser.parse_args(argv)
-    expected = xr_input_discovery(json.loads(args.discovery.read_text(encoding="utf-8-sig")))
-    xr_input_execution(args.output_junit, expected)
-    print(f"XR input: {len(expected)} headless cases passed. Physical device evidence not evaluated.")
+    expected = xr_discovery(json.loads(args.discovery.read_text(encoding="utf-8-sig")), evidence)
+    xr_execution(args.output_junit, expected)
+    print(f"XR {matrix}: {len(expected)} headless cases passed. Physical device evidence not evaluated.")
 
 
 # Scene
@@ -5500,7 +5524,8 @@ TOOL_COMMANDS = {
     "verify-release-archive": partial(_run_release_notes_command, "verify-release-archive"),
     "verify-release-notes": partial(_run_release_notes_command, "verify-release-notes"),
     "pr-annotations": pr_main,
-    "qualify-xr-input": xr_input_main,
+    "qualify-xr-input": partial(xr_headless_main, "input", XR_INPUT_EVIDENCE),
+    "qualify-xr-foundation": partial(xr_headless_main, "foundation", XR_FOUNDATION_EVIDENCE),
     "qualify-scene": scene_main,
     "qualify-character": character_main,
     "qualify-extension": extension_main,

@@ -16,6 +16,34 @@ assume the intended platform compiler is on `PATH`.
 
 ```sh
 cmake -S . -B build/xr-foundation-off -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DHORO_BUILD_EDITOR_GUI=OFF -DHORO_ENABLE_IMGUI_UI_TESTS=OFF -DHORO_BUILD_XR_OPENXR=OFF -DHORO_VERIFY_XR_DISABLED=ON
+```
+
+Run the backend-neutral matrix from the repository root with Python and
+`defusedxml` installed. The four Catch targets build their Core, API, View Plan,
+Runtime and fake host header consumers through CMake dependencies. Build the
+Input Bindings header consumer explicitly. The standalone public fake runtime
+consumer must also run to verify that shutdown reaches `Destroyed`.
+
+```sh
+set -e
+build=build/xr-foundation-off
+cmake --build "$build" --target HoroXRCoreTests HoroXRApiTests HoroXRRuntimeTests HoroXRActionBindingTests \
+  HoroXRInputBindingsPublicHeaderConsumer HoroXRFakeRuntimePublicHeaderConsumer
+selection='^HoroXR((Core|Api|Runtime|ActionBinding)Tests::|FakeRuntimePublicHeaderConsumer$)'
+ctest --test-dir "$build" -R "$selection" --show-only=json-v1 > "$build/xr-foundation-cases.json"
+ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 60 --output-on-failure --output-junit xr-foundation-results.xml
+python3 scripts/dev.py qualify-xr-foundation --discovery "$build/xr-foundation-cases.json" --output-junit "$build/xr-foundation-results.xml"
+```
+
+The verifier requires each named scenario in `XR_FOUNDATION_EVIDENCE` and
+matches every discovered case to one successful JUnit result. Keep both
+reports with the configuration and build logs. The reports alone cannot
+verify compile-only consumers, SDK exclusion, or physical device behavior.
+
+To add injected OpenXR dispatch evidence, run the separate native-enabled
+matrix below. Keep its results separate from the backend-neutral reports.
+
+```sh
 cmake -S . -B build/xr-foundation -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DHORO_BUILD_EDITOR_GUI=OFF -DHORO_ENABLE_IMGUI_UI_TESTS=OFF -DHORO_BUILD_XR_OPENXR=ON -DHORO_BUILD_RENDER_VULKAN=ON
 cmake --build build/xr-foundation --target HoroXRCoreApiPublicHeaderConsumer HoroXRViewPlanPublicHeaderConsumer HoroXRApiPublicHeaderConsumer HoroXRRuntimePublicHeaderConsumer HoroXRFakeRuntimeHostCompositionConsumer HoroXRInputBindingsPublicHeaderConsumer HoroXRCoreTests HoroXRApiTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXROpenXRTests
 ctest --test-dir build/xr-foundation -R "^HoroXR(Core|Api|Runtime|ActionBinding|OpenXR)Tests::" --timeout 20 --no-tests=error --output-on-failure
@@ -45,8 +73,8 @@ The modular build was also checked in Debug on macOS arm64 with AppleClang
 `HORO_VERIFY_XR_DISABLED=ON`, configuration confirmed that the native targets
 and SDK were absent. The four backend-neutral suites passed all 182 CTests
 (56 Core, 22 API, 86 Runtime, and 18 Input Bindings). To reproduce this subset,
-use the XR-disabled build directory in the commands above and omit
-`HoroXROpenXRTests` from the target list and test filter.
+use the backend-neutral matrix above. Its current selection includes the
+additional standalone public shutdown test.
 
 On 2026-12-12, a Linux x86-64 build with GCC 14.2.0, CMake 3.31.10,
 Release flags `-O0 -DNDEBUG` and `HORO_BUILD_XR_OPENXR=OFF` passed all 246

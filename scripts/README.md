@@ -8,8 +8,9 @@ Developer and reusable tooling scripts belong here. GitHub workflow helpers belo
 under `.github/scripts/`; shared action setup belongs under `.github/actions/`.
 Legacy scripts are under `deprecated/scripts/` until migrated.
 
-For [headless XR input qualification](../docs/guides/xr-foundation-qualification.md#controller-hand-and-consent-evidence),
-`dev.py qualify-xr-input` compares the CTest discovery manifest with the executed JUnit cases.
+For [headless XR qualification](../docs/guides/xr-foundation-qualification.md),
+`dev.py qualify-xr-foundation` and `dev.py qualify-xr-input` compare the respective
+CTest discovery manifests with the executed JUnit cases.
 
 Device and artifact qualification use separate evidence validators.
 `qualify_console_artifact.py` verifies console artifacts.

@@ -1,4 +1,4 @@
-"""Require real headless CTest registrations and exact non-skipped XR input results."""
+"""Require real headless CTest registrations and exact non-skipped headless XR results."""
 
 import json
 from pathlib import Path
@@ -8,10 +8,13 @@ import dev
 import pytest
 
 
-@pytest.fixture
-def evidence(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True)
+def workspace(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    names = [*dev.XR_INPUT_EVIDENCE.values(), "HoroXRCoreTests::Additional case"]
+
+
+def reports(required):
+    names = [*required.values(), "HoroXRCoreTests::Additional case"]
     discovery = {"tests": [
         {"name": name, "command": ["test", name],
          "properties": [{"name": "LABELS", "value": ["headless", "xr"]}]}
@@ -23,10 +26,15 @@ def evidence(tmp_path, monkeypatch):
     return discovery, suite
 
 
-def verify(discovery, suite):
+@pytest.fixture
+def evidence():
+    return reports(dev.XR_INPUT_EVIDENCE)
+
+
+def verify(discovery, suite, command="qualify-xr-input"):
     Path("cases.json").write_text(json.dumps(discovery), encoding="utf-8")
     ElementTree.ElementTree(suite).write("results.xml", encoding="utf-8")
-    return dev.main(["qualify-xr-input", "--discovery", "cases.json", "--output-junit", "results.xml"])
+    return dev.main([command, "--discovery", "cases.json", "--output-junit", "results.xml"])
 
 
 def test_matching_cases_accept_reordering_and_report_only_headless_evidence(evidence, capsys):
@@ -90,3 +98,35 @@ def test_contradictory_totals(evidence, field):
     discovery, suite = evidence
     suite.set(field, "1")
     assert verify(discovery, suite) == 1
+
+
+def test_foundation_includes_standalone_shutdown_without_simulator_or_editor(capsys):
+    discovery, suite = reports(dev.XR_FOUNDATION_EVIDENCE)
+    assert any(test["name"] == "HoroXRFakeRuntimePublicHeaderConsumer" for test in discovery["tests"])
+    assert verify(discovery, suite, "qualify-xr-foundation") == 0
+    assert "Physical device evidence not evaluated" in capsys.readouterr().out
+    assert verify(discovery, suite, "qualify-xr-input") == 1
+
+
+@pytest.mark.parametrize("area", dev.XR_FOUNDATION_EVIDENCE)
+def test_missing_foundation_scenario_rejected_even_when_reports_agree(area, capsys):
+    remaining = dev.XR_FOUNDATION_EVIDENCE.copy()
+    del remaining[area]
+    assert verify(*reports(remaining), "qualify-xr-foundation") == 1
+    assert area in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", [
+    "HoroXRCoreTests", "HoroXRFakeRuntimePublicHeaderConsumer::Other", "HoroOtherConsumer",
+    "HoroXRSimulatorTests::Other", "HoroEditorXrSetupModalTests::Other",
+])
+def test_foundation_rejects_unexpected_registrations_even_when_executed(name):
+    cases = {**dev.XR_FOUNDATION_EVIDENCE, "extra": name}
+    assert verify(*reports(cases), "qualify-xr-foundation") == 1
+
+
+def test_foundation_rejects_unexecuted_public_consumer():
+    discovery, suite = reports(dev.XR_FOUNDATION_EVIDENCE)
+    consumer = next(case for case in suite if case.get("name") == "HoroXRFakeRuntimePublicHeaderConsumer")
+    consumer.set("status", "notrun")
+    assert verify(discovery, suite, "qualify-xr-foundation") == 1
