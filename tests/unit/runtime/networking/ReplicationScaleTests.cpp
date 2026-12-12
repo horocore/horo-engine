@@ -1,6 +1,7 @@
 #include "Horo/Network/DeterministicTransport.h"
 #include "Horo/Network/InterestPolicy.h"
 #include "Horo/Network/ReplicationDormancy.h"
+#include "Horo/Network/ReplicationWorldBudget.h"
 #include "Horo/Network/SpatialInterest.h"
 
 #include <algorithm>
@@ -22,6 +23,8 @@ namespace Horo::Network {
         constexpr std::uint32_t Hertz = 20;
         constexpr std::uint64_t Bytes = 96;
         constexpr ReplicationAllowance Allowance{8, 8 * Bytes, 8, 8};
+        constexpr std::uint64_t FullWork = Peers * Allowance.workMicros;
+        constexpr std::uint64_t ContendedWork = Peers * 4 + 3;
         constexpr std::int64_t Origin = 4'000'000'000'000'000;
 
         template <typename T> T Checked(Result<T> result) {
@@ -30,8 +33,13 @@ namespace Horo::Network {
             return std::move(result).Value();
         }
 
+        struct Workload {
+            std::uint32_t packetsPerTick;
+            std::uint64_t worldWork;
+        };
+
         /** @brief Pin a validated project policy, with one second of initial burst credit. */
-        NetworkProjectSettings Settings(const std::uint32_t packetsPerTick) {
+        NetworkProjectSettings Settings(const Workload workload) {
             auto input = Checked(DefaultNetworkProjectSettings(Checked(NetworkProjectSettingsId::Create(1160))));
             auto &profile = input.profile;
             profile.maxActiveConnections = {Peers};
@@ -41,8 +49,11 @@ namespace Horo::Network {
             profile.networkTickRate = {Hertz};
             profile.maxMessagesPerConnectionPerTick = {Allowance.messages};
             profile.maxSerializedFieldsPerConnectionPerTick = {Allowance.fields};
-            profile.maxGlobalSchedulingWorkPerTick = {Peers * Allowance.workMicros};
-            profile.targetBytesPerConnection = {Hertz * Bytes * packetsPerTick};
+            profile.maxGlobalInterestWorkPerTick = {Peers * MaxVisits};
+            profile.maxGlobalCaptureWorkPerTick = {Peers * Capacity};
+            profile.maxCapturedObjectsPerTick = {Peers * Capacity};
+            profile.maxGlobalSchedulingWorkPerTick = {workload.worldWork};
+            profile.targetBytesPerConnection = {Hertz * Bytes * workload.packetsPerTick};
             profile.burstBytesPerConnection = {profile.targetBytesPerConnection.value};
             profile.maxEligibleStarvationTicks = {32};
             profile.enterDwellTicks = profile.exitDwellTicks = {1};
@@ -105,6 +116,8 @@ namespace Horo::Network {
             std::uint64_t losses{};
             std::uint64_t oldest{};
             std::uint64_t fairnessPpm{};
+            std::uint64_t schedulingMicros{};
+            std::array<std::array<std::uint16_t, Allowance.messages>, Peers> selectedSlots{};
             bool operator==(const Sample &) const = default;
         };
 
@@ -223,20 +236,29 @@ namespace Horo::Network {
             }
 
             /** @brief Model exact queue handoff, retrying a simulated loss from retained eligibility. */
-            std::uint64_t Dispatch(const std::size_t count, Scratch &work, Sample &sample) {
-                const auto result = Checked(scheduler.Schedule(cut, std::span(work.candidates).first(count), work.decisions));
+            std::uint64_t Dispatch(const std::size_t count, Scratch &work, Sample &sample, const ReplicationWorkShare *share) {
+                const auto records = std::span(work.candidates).first(count);
+                const auto result = Checked(share ? scheduler.ScheduleReserved(cut, *share, records, work.decisions)
+                                                  : scheduler.Schedule(cut, records, work.decisions));
+                if (share && (count < Allowance.messages || result.workMicros != share->Limits().schedulingMicros))
+                    FAIL("Contended peers must fully exercise the reserved scheduling share");
                 if (result.selected + result.deferred != count || result.selected > Allowance.messages || result.bytes > Allowance.bytes ||
                     result.fields > Allowance.fields || result.workMicros > Allowance.workMicros ||
                     result.bytes != result.selected * Bytes || result.missedDeadlines)
                     FAIL("Per-peer budget, record accounting or eligible service bound violated");
+                sample.schedulingMicros += result.workMicros;
                 sample.deferred += result.deferred;
                 sample.bytes += result.bytes;
                 const std::array<std::byte, Bytes> payload{};
+                std::size_t offered{};
                 for (const auto &decision : std::span(work.decisions).first(count)) {
                     if (decision.status != ReplicationSelection::Selected)
                         continue;
                     if (decision.sourceIndex >= count || decision.object != work.candidates[decision.sourceIndex].object)
                         FAIL("Unbound scheduler decision");
+                    if (offered >= result.selected)
+                        FAIL("More selected records than ledger charges");
+                    sample.selectedSlots[index][offered++] = static_cast<std::uint16_t>(decision.object.Slot());
                     const auto sent = Checked(transport.Send(link, ChannelId{}, TransportTrafficClass::Reliable, 0, payload));
                     if (sent.outcome == DeterministicSendOutcome::SimulatedLoss) {
                         ++sample.losses;
@@ -248,7 +270,35 @@ namespace Horo::Network {
                         FAIL("Selected record lost its queue handoff");
                     ++inFlight;
                 }
+                if (offered != result.selected || offered != result.workMicros)
+                    FAIL("Selected records do not match one-microsecond scheduling charges");
                 return inFlight;
+            }
+        };
+
+        /** @brief Reserve worst-case interest and capture before gathering. Only scheduling is oversubscribed. */
+        struct Cohort final {
+            ReplicationWorldBudget budget;
+            std::array<ReplicationPeerDemand, Peers> demands{};
+            std::array<ReplicationWorkShare, Peers> shares{};
+
+            Cohort(const NetworkProjectSettings &settings, const InterestQuery &cut)
+                : budget(Checked(ReplicationWorldBudget::Create(settings, cut.session, cut.authority, cut.generation, Peers))) {}
+
+            void Reserve(std::span<const Peer> peers, bool reverse) {
+                for (std::size_t p = 0; p < Peers; ++p) {
+                    const auto &peer = peers[reverse ? Peers - p - 1 : p];
+                    demands[p] = {peer.cut, {MaxVisits, MaxVisits}, {Capacity, Capacity}, {Allowance.workMicros, 1}, {Capacity, Capacity}};
+                }
+                const auto reserved = Checked(budget.Reserve(demands, shares));
+                if (reserved != ReplicationWorkLimits{Peers * MaxVisits, Peers * Capacity, ContendedWork, Peers * Capacity})
+                    FAIL("World reservations diverged from committed limits");
+                for (std::size_t p = 0; p < Peers; ++p) {
+                    const auto limits = shares[p].Limits();
+                    if (shares[p].Cut() != peers[p].cut || limits.interestMicros != MaxVisits || limits.captureMicros != Capacity ||
+                        limits.capturedObjects != Capacity || limits.schedulingMicros < 4 || limits.schedulingMicros > 5)
+                        FAIL("Invalid recipient reservation before movement and capture");
+                }
             }
         };
 
@@ -267,20 +317,26 @@ namespace Horo::Network {
                 cut.recipient = Checked(NetworkPeerId::Create(id + 1));
                 peers.emplace_back(id, cut, settings);
             }
+            std::optional<Cohort> cohort;
+            if (settings.Profile().maxGlobalSchedulingWorkPerTick.value == ContendedWork)
+                cohort.emplace(settings, cut);
             Scratch work;
             for (std::size_t i = 0; i < Ticks; ++i) {
                 const auto start = std::clock();
                 cut.tick = i + 1;
+                for (auto &peer : peers)
+                    peer.cut.tick = cut.tick;
+                if (cohort)
+                    cohort->Reserve(peers, reverse);
                 const auto world = BuildWorld(cut, points);
                 auto &sample = run.samples[i];
                 std::uint64_t total{}, squares{};
                 for (std::size_t p = 0; p < Peers; ++p) {
                     auto &peer = peers[reverse ? Peers - p - 1 : p];
-                    peer.cut.tick = cut.tick;
                     peer.Drain(cut.tick);
                     const auto selection = peer.Collect(world, settings, work, sample);
                     const auto count = peer.Prepare(selection, settings, work, sample);
-                    const auto accepted = peer.Dispatch(count, work, sample);
+                    const auto accepted = peer.Dispatch(count, work, sample, cohort ? &cohort->shares[peer.index] : nullptr);
                     total += accepted;
                     squares += accepted * accepted;
                 }
@@ -305,6 +361,23 @@ namespace Horo::Network {
             return run;
         }
 
+        /** @brief Every peer must receive exactly three extra messages in each full rotation before loss. */
+        void CheckRotation(const Run &run) {
+            static_assert(Ticks % Peers == 0);
+            for (std::size_t start = 0; start < Ticks; start += Peers) {
+                std::array<std::size_t, Peers> scheduled{};
+                for (const auto &sample : std::span(run.samples).subspan(start, Peers)) {
+                    REQUIRE(sample.schedulingMicros == ContendedWork);
+                    for (std::size_t p = 0; p < Peers; ++p)
+                        scheduled[p] += static_cast<std::size_t>(std::ranges::count_if(sample.selectedSlots[p], [](auto id) {
+                            return id != 0;
+                        }));
+                }
+                for (auto messages : scheduled)
+                    CHECK(messages == ContendedWork);
+            }
+        }
+
         /** @brief Nearest-rank percentiles across whole-world ticks. Timings are evidence only. */
         void Report(const char *label, std::array<std::uint64_t, Ticks> values) {
             std::ranges::sort(values);
@@ -321,12 +394,15 @@ namespace Horo::Network {
     }  // namespace
 
     TEST_CASE("Replication scale preserves peer budgets across movement, sleep, losses and teleport", "[network][qualification][scale]") {
-        for (const auto rate : {8u, 2u}) {
-            CAPTURE(rate);
-            const auto settings = Settings(rate);
+        for (const auto workload : {Workload{8, FullWork}, Workload{2, FullWork}, Workload{8, ContendedWork}}) {
+            const auto rate = workload.packetsPerTick;
+            CAPTURE(rate, workload.worldWork);
+            const auto settings = Settings(workload);
             const auto run = Exercise(settings, false);
             const auto replay = Exercise(settings, true);
             REQUIRE(run.samples == replay.samples);
+            if (workload.worldWork == ContendedWork)
+                CheckRotation(run);
             CHECK(run.samples[0].resident == 26 * Peers);
             CHECK(run.samples[1].exits == 0);
             CHECK(run.samples[2].entries == Peers);
@@ -341,15 +417,17 @@ namespace Horo::Network {
             for (const auto &sample : run.samples) {
                 bytes += sample.bytes;
                 losses += sample.losses;
+                REQUIRE(sample.schedulingMicros <= workload.worldWork);
                 REQUIRE(sample.visits <= Peers * MaxVisits);
                 REQUIRE(sample.resident <= Peers * Capacity);
                 REQUIRE(sample.fairnessPpm >= 800'000);
             }
             const auto limit = Peers * (settings.Profile().burstBytesPerConnection.value + (Ticks - 1) * rate * Bytes);
-            REQUIRE(bytes == std::min(limit, Peers * Ticks * Allowance.bytes));
-            std::cout << "NET-006.9 packets_per_tick=" << rate << " peers=" << Peers << " objects=" << Objects << " ticks=" << Ticks
+            REQUIRE(bytes == std::min(limit, workload.worldWork * Ticks * Bytes));
+            std::cout << "NET-006.9 packets_per_tick=" << rate << " world_work=" << workload.worldWork << " peers=" << Peers
+                      << " objects=" << Objects << " ticks=" << Ticks
                       << " fixture_bytes=" << Peers * sizeof(Peer) + Objects * sizeof(SpatialInterestPoint) + sizeof(Scratch)
-                      << " total_bytes=" << bytes << " total_lost=" << losses
+                      << " cohort_bytes=" << sizeof(Cohort) << " total_bytes=" << bytes << " total_lost=" << losses
                       << " min_jain_ppm=" << std::ranges::min(run.samples, {}, &Sample::fairnessPpm).fairnessPpm
                       << " max_age=" << std::ranges::max(run.samples, {}, &Sample::oldest).oldest << " p50/p95/p99";
             Report("cpu_us", run.cpuMicros);
@@ -357,6 +435,7 @@ namespace Horo::Network {
                 return sample.resident * sizeof(ReplicationDormancy);
             });
             Report(run, "visits", &Sample::visits);
+            Report(run, "scheduling_us", &Sample::schedulingMicros);
             Report(run, "scheduled_bytes", &Sample::bytes);
             Report(run, "simulated_losses", &Sample::losses);
             Report(run, "oldest_ticks", &Sample::oldest);
