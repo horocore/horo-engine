@@ -586,6 +586,26 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(matchOut.str().find("fixture-private-input") == std::string::npos);
 
             auto &record = decisions.back();
+            const auto originalRecord = record;
+            record["occurrence"] = 0;
+            record["parentOccurrence"] = 0;
+            record["callerId"] = "0";
+            record["graphId"] = decision.at("rootGraphId") == "1" ? "2" : "1";
+            writeCandidate();
+            expectRejected();
+            record["occurrence"] = 1;
+            record["parentOccurrence"] = 1;
+            record["callerId"] = "42";
+            writeCandidate();
+            expectRejected();
+            for (const auto invalidScore : {-0.01, 1.01}) {
+                record = originalRecord;
+                record["utilityScore"] = invalidScore;
+                writeCandidate();
+                expectRejected();
+            }
+            record = originalRecord;
+
             const auto originalNode = record.at("nodeId");
             record["nodeId"] = "999";
             writeCandidate();

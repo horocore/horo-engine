@@ -62,7 +62,7 @@ namespace Horo::Application::Internal {
         normalized["utilityScore"] = nullptr;
         if (!score.is_null()) {
             const auto value = score.get<double>();
-            if (!std::isfinite(value))
+            if (!std::isfinite(value) || value < 0 || value > 1)
                 throw InvalidHeadlessReplayEvidence{};
             normalized["utilityScore"] = value == 0 ? 0.0 : value;
         }
@@ -124,6 +124,20 @@ namespace Horo::Application::Internal {
                 throw InvalidEvidence{};
         }
 
+        /** @brief Verifies the preorder address emitted by the cooked closure without requiring parents to appear first in the trace. */
+        void ValidateOccurrence(const Json &record, const Json &root) {
+            const auto &index = record.at("occurrence");
+            const auto &parent = record.at("parentOccurrence");
+            const auto &graph = record.at("graphId");
+            const bool hasCaller = record.at("callerId") != "0";
+            if (index == 0) {
+                if (parent != 0 || hasCaller || graph != root)
+                    throw InvalidEvidence{};
+            } else if (parent >= index || !hasCaller || graph == "0" || graph == root) {
+                throw InvalidEvidence{};
+            }
+        }
+
         /** @brief Builds Decision compatibility and tick evidence from declared v4 fields. */
         PortableBoundary ReadDecision(const Json &decision) {
             const auto &records = decision.at("records");
@@ -141,8 +155,10 @@ namespace Horo::Application::Internal {
             const auto profile = HashJson(Json::array(
                 {FormatSha256(plan), ReadIdentity(decision.at("rootGraphId")), ReadIdentity(blackboard.at("schemaId")), schemaVersion}));
             auto normalized = Json::array();
-            for (const auto &record : records)
+            for (const auto &record : records) {
                 normalized.push_back(ReadHeadlessReplayDecisionRecord(record));
+                ValidateOccurrence(normalized.back(), decision.at("rootGraphId"));
+            }
             return {{AI::AiReplayCoverage::Deterministic, AI::DecisionTraceHeader::CurrentVersion, profile},
                     {{ReadIdentity(blackboard.at("schemaGeneration")), ReadIdentity(blackboard.at("revision"))},
                      HashJson(Json::array({outcome, instance, std::move(normalized)}))}};
