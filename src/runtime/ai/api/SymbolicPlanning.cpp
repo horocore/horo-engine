@@ -297,13 +297,14 @@ namespace Horo::AI {
         const CancellationToken &cancellation;
         const AiTaskOperationContext *operation;
         SymbolicPlan &plan;
+        bool truncated{}; /**< A discarded branch prevents a definitive no-plan result if all alternatives fail. */
 
-        static SymbolicPlanStatus ResultStatus(const Outcome outcome) noexcept {
+        SymbolicPlanStatus ResultStatus(const Outcome outcome) const noexcept {
             switch (outcome) {
                 case Outcome::Solved:
                     return SymbolicPlanStatus::Solved;
                 case Outcome::NoPlan:
-                    return SymbolicPlanStatus::NoPlan;
+                    return truncated ? SymbolicPlanStatus::BudgetExhausted : SymbolicPlanStatus::NoPlan;
                 case Outcome::BranchBound:
                 case Outcome::WorkExhausted:
                     return SymbolicPlanStatus::BudgetExhausted;
@@ -366,7 +367,7 @@ namespace Horo::AI {
             return std::nullopt;
         }
 
-        /** @brief Keeps a backtracking frame while later methods or an earlier truncated branch still need a decision. */
+        /** @brief Keeps a backtracking frame while later methods may need the original task stack. */
         Outcome TryBranch(const Method &method, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
                           const std::size_t methodFrames) noexcept {
             if (methodFrames == MaximumMethodFrames)
@@ -377,13 +378,12 @@ namespace Horo::AI {
             return Solve(expanded, state, methodFrames + 1);
         }
 
-        /** @brief Expands the final alternative in place when no earlier truncation needs to be remembered. */
+        /** @brief Expands the final alternative in place even when an earlier branch hit the frame limit. */
         std::optional<Outcome> Compound(SymbolicCompoundId compound, Pending &pending, const std::uint64_t state, const std::uint8_t depth,
                                         const std::size_t methodFrames) noexcept {
             using enum Outcome;
             const auto methods = std::span{hierarchy.methods_}.first(hierarchy.methodCount_);
             const auto first = std::ranges::lower_bound(methods, compound, {}, &Method::compound);
-            auto incomplete = NoPlan;
             for (auto method = first; method != methods.end() && method->compound == compound; ++method) {
                 if (PlanningCancelled(cancellation, operation))
                     return Cancelled;
@@ -392,15 +392,15 @@ namespace Horo::AI {
                 if (!method->preconditions.Matches(state))
                     continue;
                 const auto next = method + 1;
-                if (incomplete == NoPlan && (next == methods.end() || next->compound != compound))
+                if (next == methods.end() || next->compound != compound)
                     return Schedule(*method, pending, depth);
                 const auto outcome = TryBranch(*method, pending, state, depth, methodFrames);
                 if (outcome == BranchBound)
-                    incomplete = BranchBound;
+                    truncated = true;
                 else if (outcome != NoPlan)
                     return outcome;
             }
-            return incomplete;
+            return NoPlan;
         }
     };
 
@@ -424,7 +424,7 @@ namespace Horo::AI {
         Decomposition::Pending pending;
         pending.Push(root, 0);
         const auto outcome = search.Solve(pending, facts->values, 0);
-        plan.status_ = PlanningCancelled(cancellation, operation) ? Cancelled : Decomposition::ResultStatus(outcome);
+        plan.status_ = PlanningCancelled(cancellation, operation) ? Cancelled : search.ResultStatus(outcome);
         if (plan.status_ != Solved) {
             plan.count_ = 0;
             plan.cost_ = 0;

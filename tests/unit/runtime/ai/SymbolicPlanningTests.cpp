@@ -457,6 +457,46 @@ namespace Horo::AI {
                 CHECK(solved.Steps()[index].task == (index % 2 == 0 ? input.pickTask : input.openTask));
         }
 
+        TEST_CASE("HTN can run a final fallback with all backtracking frames occupied", "[ai][planning][htn]") {
+            const DomainFixture input;
+            const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
+            const auto root = Id<SymbolicCompoundId>(1);
+            const auto group = Id<SymbolicCompoundId>(2);
+            const auto choice = Id<SymbolicCompoundId>(3);
+            const auto finish = Id<SymbolicCompoundId>(4);
+            // Eight groups of eight choices keep 64 method continuations while the last compound runs.
+            constexpr std::size_t width = 8;
+            std::array<SymbolicSubtask, width + 1> groups;
+            groups.fill(group);
+            groups.back() = finish;
+            std::array<SymbolicSubtask, width> choices;
+            choices.fill(choice);
+            const std::array<SymbolicSubtask, 1> pick{Id<SymbolicActionId>(10)};
+            const std::array<SymbolicSubtask, 1> force{Id<SymbolicActionId>(30)};
+            const bool canFinish = GENERATE(true, false);
+            const std::array<SymbolicSubtask, 1> fallback{Id<SymbolicActionId>(canFinish ? 20 : 30)};
+            const std::array methods{SymbolicMethodSource{Id<SymbolicMethodId>(1), root, {}, groups},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(2), group, {}, choices},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(3), choice, {}, pick},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(4), choice, input.unopened, force},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(5), finish, {}, force},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(6), finish, {}, fallback}};
+            const auto hierarchy = SymbolicHierarchy::Capture(primitives, methods);
+            REQUIRE(hierarchy.HasValue());
+            // The door is already open, so force cannot run. The pick tasks satisfy the open task's guard.
+            const auto plan = hierarchy.Value().Search(input.goal, root, 1024);
+            if (canFinish) {
+                REQUIRE(plan.Status() == SymbolicPlanStatus::Solved);
+                REQUIRE(plan.Steps().size() == width * width + 1);
+                CHECK(plan.Steps().back().task == input.openTask);
+                CHECK(plan.Cost() == width * width + 2);
+            } else {
+                CHECK(plan.Status() == SymbolicPlanStatus::BudgetExhausted);
+                CHECK(plan.Steps().empty());
+                CHECK(plan.Cost() == 0);
+            }
+        }
+
         TEST_CASE("HTN validates references and caps recursive decomposition", "[ai][planning][htn]") {
             DomainFixture input;
             const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
