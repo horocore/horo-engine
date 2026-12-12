@@ -14,6 +14,7 @@ add_library(HoroAudioApi STATIC
         audio/api/AudioResamplerPlan.cpp
         audio/api/AudioPlaybackRequest.cpp
         audio/api/AudioStreamDecoder.cpp
+        audio/api/AudioCodecProvider.cpp
         audio/api/AudioStreamDecoderErrors.cpp
         audio/api/AudioStreamingService.cpp
         audio/api/AudioExtensionLifetime.cpp

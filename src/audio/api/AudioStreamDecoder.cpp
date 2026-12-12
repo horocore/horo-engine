@@ -7,16 +7,16 @@
 #include <utility>
 
 namespace Horo::Audio {
-    namespace {
-        [[nodiscard]] bool ValidLimits(const AudioStreamDecoderLimits &limits) noexcept {
-            return limits.maximumFrames > 0 && limits.maximumFramesPerDecode > 0 &&
-                   limits.maximumFramesPerDecode <= MaximumAudioCallbackFrames && limits.maximumChannels > 0 &&
-                   limits.maximumChannels <= MaximumAudioChannels && limits.maximumWorkingBytes > 0;
-        }
+    /** @copydoc AudioStreamDecoderLimits::IsValid */
+    bool AudioStreamDecoderLimits::IsValid() const noexcept {
+        return maximumFrames > 0 && maximumFramesPerDecode > 0 && maximumFramesPerDecode <= MaximumAudioCallbackFrames &&
+               maximumChannels > 0 && maximumChannels <= MaximumAudioChannels && maximumWorkingBytes > 0;
+    }
 
+    namespace {
         [[nodiscard]] Result<void> Validate(const AudioStreamDecoderSpec &spec, const AudioStreamDecoderProvider &provider,
                                             const AudioStreamDecoderLimits &limits) {
-            if (!ValidLimits(limits) || !spec.codec.IsValid() ||
+            if (!limits.IsValid() || !spec.codec.IsValid() ||
                 !ValidateAudioProcessingFormat(spec.outputFormat, limits.maximumChannels) || spec.maximumFramesPerDecode == 0 ||
                 !provider.context.IsValid() || provider.decode == nullptr || provider.release == nullptr ||
                 (provider.seek != nullptr) != spec.seekable)

@@ -909,6 +909,7 @@ horo_configure_target_header_boundary(HoroAudioApi PUBLIC_HEADERS
     Horo/Audio/AudioResamplerPlan.h
     Horo/Audio/AudioPlaybackRequest.h
     Horo/Audio/AudioStreamDecoder.h
+    Horo/Audio/AudioCodecProvider.h
     Horo/Audio/AudioStreamDecoderErrors.h
     Horo/Audio/AudioStreamingService.h
     Horo/Audio/AudioExtensionLifetime.h

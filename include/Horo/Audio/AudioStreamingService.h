@@ -381,6 +381,7 @@ namespace Horo::Audio {
         [[nodiscard]] const AudioStreamState *Find(AudioStreamHandle handle) const noexcept;
         /** @brief Issue the sole callback port after one shared liveness/duplicate check, with optional control retirement pin. */
         [[nodiscard]] Result<AudioStreamRenderPort> IssueRenderPort(AudioStreamHandle handle, bool retained);
+        friend class AudioCodecProvider;
         /** @brief Shared validated admission with an immutable per-stream package binding. */
         [[nodiscard]] Result<AudioStreamHandle> AdmitWithSource(const AudioStreamRequest &request, AudioStreamPackageSource source);
         /** @brief Charges one prevalidated stream reservation and publishes its slot after allocation. */
