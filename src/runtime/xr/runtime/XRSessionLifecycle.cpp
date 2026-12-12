@@ -151,7 +151,9 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (resourceTransition_)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (cancellation.IsCancellationRequested())
+        // The host may reuse its token variable for a later request during a preparation callback.
+        const auto admittedCancellation = cancellation;
+        if (admittedCancellation.IsCancellationRequested())
             return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         switch (ValidateXRFeaturePlan(plan, capabilities, activeSystem, expectedRevision)) {
             case XRFeatureNegotiationStatus::Ok:
@@ -187,7 +189,7 @@ namespace Horo::XR {
                 return Result<XRSessionId>::Failure(WrapError(XRSessionErrors::ActivationFailed, std::move(prepared).ErrorValue(),
                                                               std::string{"XR session activation failed at "} + std::string{step.name}));
             rollback.CompleteStage();
-            if (destroyed_ || cancellation.IsCancellationRequested())
+            if (destroyed_ || admittedCancellation.IsCancellationRequested())
                 return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         }
 

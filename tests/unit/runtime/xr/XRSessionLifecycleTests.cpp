@@ -396,6 +396,43 @@ namespace Horo::XR {
             CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
         }
 
+        TEST_CASE("XR preparation keeps the cancellation scope admitted before callbacks", "[unit][xr][lifecycle]") {
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            const auto original = Activate(lifecycle, Capabilities());
+            const auto next = Capabilities(2);
+            const auto plan = PlanFor(next);
+            CancellationSource admitted;
+            CancellationSource subsequent;
+            auto token = admitted.Token();
+            resources.calls.clear();
+            resources.onPrepare = [&](XRSessionPreparation stage) {
+                if (stage == XRSessionPreparation::PlatformLoader)
+                    token = subsequent.Token();
+            };
+            resources.cancelAt = XRSessionPreparation::InputAndUi;
+            SECTION("Cancellation of the original request still rolls back the complete candidate") {
+                resources.cancellation = &admitted;
+                RequireFailureIdentity(lifecycle.Activate(next, next.System(), next.Revision(), plan, token),
+                                       XRSessionErrors::ActivationCancelled);
+                CHECK(lifecycle.Snapshot().session == original);
+                REQUIRE(resources.calls.size() == 2 * static_cast<std::size_t>(XRSessionPreparation::Count));
+                const auto candidate = resources.calls.front().session;
+                CHECK(resources.calls.back().release);
+                CHECK(resources.calls.back().session == candidate);
+                RequireFailureIdentity(lifecycle.ApplyEvent(candidate, XRSessionEvent::Started), XRErrors::IdentityStale);
+            }
+            SECTION("Cancellation of a later request cannot interrupt the current activation") {
+                resources.cancellation = &subsequent;
+                const auto activated = lifecycle.Activate(next, next.System(), next.Revision(), plan, token);
+                REQUIRE(activated.HasValue());
+                CHECK(lifecycle.Snapshot().session == activated.Value());
+                RequireFailureIdentity(lifecycle.Activate(next, next.System(), next.Revision(), plan, token),
+                                       XRSessionErrors::ActivationCancelled);
+                CHECK(lifecycle.Snapshot().session == activated.Value());
+            }
+        }
+
         TEST_CASE("XR cancellation rolls back only the interrupted preparation and never publishes it", "[unit][xr][lifecycle]") {
             RecordingResources resources;
             XRSessionLifecycle lifecycle{resources};
