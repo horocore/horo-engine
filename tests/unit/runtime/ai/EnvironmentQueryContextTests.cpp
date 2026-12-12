@@ -11,6 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -26,11 +27,14 @@ namespace Horo::AI {
             int calls{};
             QueryContextValue value{QueryCanonicalContext{}};
             Runtime::RuntimeScene *editDuringCapture{};
+            std::function<void()> onCapture;
         };
 
         [[nodiscard]] Result<QueryContextValue> CaptureCustom(void *state, const Runtime::RuntimeSceneView &) {
             auto &provider = *static_cast<ProviderState *>(state);
             ++provider.calls;
+            if (auto callback = std::exchange(provider.onCapture, {}))
+                callback();
             if (auto *scene = std::exchange(provider.editDuringCapture, nullptr)) {
                 Runtime::SceneCommandBuffer commands;
                 REQUIRE(commands.Create({}).IsValid());
@@ -662,6 +666,37 @@ namespace Horo::AI {
             ExpectError(capture.Capture(plan, schema, providers.Value(), view, Source(view)),
                         AIErrors::EnvironmentQueryVersionIncompatible);
             CHECK(state.calls == 0);
+        }
+
+        TEST_CASE("EQS context provider cannot reenter an in-flight capture", "[unit][ai][eqs][context]") {
+            QueryFixture fixture;
+            fixture.generator.contexts = {{fixture.custom.id, {1, 1}}};
+            const auto schema = fixture.Registry();
+            const auto plan = fixture.Plan(schema);
+            ProviderState state;
+            const std::array registrations{
+                QueryContextProviderRegistration{.id = fixture.custom.id, .state = &state, .capture = CaptureCustom}};
+            const auto providers = QueryContextProviderRegistry::Capture(registrations, schema);
+            REQUIRE(providers.HasValue());
+            const auto scene = MakeScene();
+            const auto view = scene->View();
+            const auto source = Source(view);
+            auto next = source;
+            next.executionRevision = source.executionRevision + 1;
+            QueryContextCapture capture;
+            state.onCapture = [&] {
+                ExpectError(capture.Capture(plan, schema, providers.Value(), view, next), AIErrors::EnvironmentQueryContextInvalid);
+            };
+
+            const auto current = capture.Capture(plan, schema, providers.Value(), view, source);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value()->Revision() == source.executionRevision);
+            CHECK(state.calls == 1);
+            const auto advanced = capture.Capture(plan, schema, providers.Value(), view, next);
+            REQUIRE(advanced.HasValue());
+            CHECK(advanced.Value()->Revision() == next.executionRevision);
+            CHECK(state.calls == 2);
+            ExpectError(capture.Capture(plan, schema, providers.Value(), view, source), AIErrors::EnvironmentQueryContextStale);
         }
 
         TEST_CASE("EQS custom provider registration validates capability and canonical bounds", "[unit][ai][eqs][context]") {
