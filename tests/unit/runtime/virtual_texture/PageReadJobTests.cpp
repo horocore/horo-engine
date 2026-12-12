@@ -1,0 +1,248 @@
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/VirtualTexture/PageProviderSlot.h"
+#include "PageProviderFixture.h"
+
+#include <barrier>
+#include <latch>
+#include <thread>
+
+namespace Horo::VirtualTexture {
+    using Tests::ProviderFixture;
+
+    namespace {
+        /** @brief Keeps a single CPU worker busy until the fixture leaves scope, including on assertion failure. */
+        struct HeldCpuWorker final {
+            std::latch entered{1}, release{1};
+            JobHandle job;
+
+            explicit HeldCpuWorker(JobSystem &jobs) {
+                auto submitted = jobs.Submit({}, [this](const CancellationToken &) {
+                    entered.count_down();
+                    release.wait();
+                });
+                REQUIRE(submitted.HasValue());
+                job = std::move(submitted).Value();
+                entered.wait();
+            }
+
+            ~HeldCpuWorker() {
+                release.count_down();
+                (void)job.Wait();
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("Scheduled page output retains its only slot until owner delivery", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystem jobs;
+        auto job = provider->ReadAsync(jobs, fixture.request).Value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        const auto snapshot = job.Snapshot();
+        REQUIRE(snapshot);
+        CHECK(snapshot->state == JobState::Succeeded);
+        CHECK(snapshot->progress.phase == "page.decode");
+        CHECK(snapshot->progress.value == 1.0F);
+        CHECK(provider->BeginRead(fixture.request).HasError());
+        CHECK(provider->Load(fixture.source.asset, {}).HasError());
+        auto result = job.Poll(*provider, fixture.request);
+        REQUIRE(result.HasValue());
+        REQUIRE(result.Value());
+        CHECK(provider->Matches(fixture.request, *result.Value()));
+        CHECK(result.Value()->bytes.front() == std::byte{127});
+        CHECK_FALSE(job.Snapshot());
+        CHECK(job.Poll(*provider, fixture.request).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("Scheduled pages release admission on scheduler or provider rejection", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystemConfig config;
+        config.priorityQueues[2].capacity = 0;
+        JobSystem jobs(config);
+        auto small = fixture.request;
+        --small.maximumResultBytes;
+        const auto rejected = provider->ReadAsync(jobs, small);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        CHECK(provider->ReadAsync(jobs, fixture.request).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+        jobs.Shutdown(ShutdownPolicy::Cancel);
+        CHECK(provider->ReadAsync(jobs, fixture.request).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("Rejected I/O waits keep the queued texture envelope charged until real completion", "[vtx][provider][envelope-wait]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const auto id = fixture.source.asset;
+        Assets::AssetRegistry registry;
+        const Assets::AssetRecord record{id, Assets::AssetTypeId::Parse("core.vtx").Value(),
+                                         ProjectPath::Parse("assets/terrain.vtx").Value(),
+                                         ProjectPath::Parse("assets/terrain.vtx.horo").Value()};
+        REQUIRE(registry.Publish({record}).status == Assets::AssetRegistryBuildStatus::Complete);
+        JobSystem jobs({.workerCount = 1, .ioWorkerCount = 1});
+        Assets::AssetLoadService service{jobs, *provider, 1};
+        Assets::AssetLoadHandle load;
+        {
+            HeldCpuWorker blocker{jobs};
+            load = service.LoadAsync(registry.Snapshot(), id).Value();
+            JobDescriptor io;
+            io.resource = JobResource::Io;
+            auto observer = jobs.SubmitResult(io, [&](const CancellationToken &) { return load.Wait(); });
+            REQUIRE(observer.HasValue());
+            const auto joined = observer.Value().Wait();
+            REQUIRE(joined.HasError());
+            CHECK(joined.ErrorValue().code.Value() == "job.wait_capacity_deadlock");
+            CHECK(load.State() == Assets::AssetLoadState::Queued);
+            const auto overflow = service.LoadAsync(registry.Snapshot(), id);
+            REQUIRE(overflow.HasError());
+            CHECK(overflow.ErrorValue().code.Value() == "asset.load.queue_full");
+        }
+        REQUIRE(load.Wait().HasValue());
+        const auto delivered = load.TakeResult();
+        REQUIRE(delivered.HasValue());
+        CHECK(delivered.Value().bytes == fixture.generation->manifest.envelope);
+        service.Shutdown();
+        CHECK(service.LoadAsync(registry.Snapshot(), id).HasError());
+    }
+
+    TEST_CASE("Queued page delivery never waits for the busy CPU worker", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystem jobs;
+        HeldCpuWorker blocker{jobs};
+        CancellationSource stop;
+        {
+            auto job = provider->ReadAsync(jobs, fixture.request, stop.Token()).Value();
+            REQUIRE(job.Snapshot()->state == JobState::Queued);
+            const auto pending = job.Poll(*provider, fixture.request);
+            REQUIRE(pending.HasValue());
+            CHECK_FALSE(pending.Value());
+            CHECK(provider->BeginRead(fixture.request).HasError());
+            SECTION("abandon") {}
+            SECTION("cancel") {
+                job.Cancel();
+                job.Cancel();
+                CHECK(provider->BeginRead(fixture.request).HasValue());
+            }
+            SECTION("parent cancellation") {
+                stop.RequestCancellation();
+                const auto cancelled = job.Poll(*provider, fixture.request);
+                REQUIRE(cancelled.HasError());
+                CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+                CHECK(provider->BeginRead(fixture.request).HasValue());
+            }
+            SECTION("shutdown") {
+                provider->Shutdown();
+                CHECK(job.Poll(*provider, fixture.request).HasError());
+                return;
+            }
+        }
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("Owner rejects obsolete scheduled pages even after successful decode", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const auto original = fixture.request;
+        CancellationSource stop;
+        JobSystem jobs;
+        auto job = provider->ReadAsync(jobs, original, stop.Token()).Value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(job.Snapshot()->state == JobState::Succeeded);
+        SECTION("same bytes reopened") {
+            const auto replacement = fixture.Create();
+            CHECK(job.Poll(*replacement, original).HasError());
+        }
+        SECTION("newer request") {
+            ++fixture.request.operation;
+            CHECK(job.Poll(*provider, fixture.request).HasError());
+        }
+        SECTION("cancelled parent") {
+            stop.RequestCancellation();
+            const auto cancelled = job.Poll(*provider, original);
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        }
+        SECTION("provider retired") {
+            provider->Shutdown();
+            CHECK(job.Poll(*provider, original).HasError());
+            return;
+        }
+        CHECK_FALSE(job.Snapshot());
+        CHECK(provider->BeginRead(original).HasValue());
+    }
+
+    TEST_CASE("Concurrent producers share a hard limit through replacement and shutdown", "[vtx][provider][page-pressure]") {
+        ProviderFixture fixture;
+        fixture.limits.maximumOutstanding = 4;
+        Assets::MemoryAssetProvider selected;
+        fixture.Publish(selected);
+        const auto selection = fixture.Selection();
+        PageProviderSlot slot{selection.asset, fixture.limits, 2 * selection.maximumGenerationBytes};
+        const auto install = [&] {
+            auto candidate = slot.Begin(selection).Value();
+            REQUIRE(candidate.Prepare(selected).HasValue());
+            REQUIRE(slot.Commit(std::move(candidate), selection).HasValue());
+        };
+        install();
+        const auto previous = slot.Current();
+        fixture.request.generation = previous->Identity();
+        auto synchronous = previous->BeginRead(fixture.request).Value();
+        JobSystem jobs({.workerCount = 2});
+        constexpr std::size_t producers = 8;
+        std::array<std::optional<Result<PageReadJob>>, producers> submitted;
+        std::barrier start{producers};
+        {
+            std::array<std::jthread, producers> threads;
+            for (std::size_t i = 0; i < producers; ++i) {
+                threads[i] = std::jthread([&, i] {
+                    auto request = fixture.request;
+                    request.operation += i + 1;
+                    start.arrive_and_wait();
+                    submitted[i].emplace(previous->ReadAsync(jobs, request));
+                });
+            }
+        }
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        std::size_t accepted{};
+        for (const auto &result : submitted) {
+            REQUIRE(result);
+            if (result->HasValue()) {
+                ++accepted;
+                REQUIRE(result->Value().Snapshot()->state == JobState::Succeeded);
+            } else {
+                CHECK(result->ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+            }
+        }
+        CHECK(accepted == fixture.limits.maximumOutstanding - 1);
+        CHECK(previous->Load(selection.asset, {}).HasError());
+        install();
+        const auto current = slot.Current();
+        CHECK(slot.Begin(selection).HasError());
+        CHECK(synchronous.Complete().HasError());
+        CHECK(current->Load(selection.asset, {}).HasValue());
+        for (std::size_t i = 0; i < producers; ++i) {
+            if (submitted[i]->HasError())
+                continue;
+            auto expected = fixture.request;
+            expected.operation += i + 1;
+            auto job = std::move(*submitted[i]).Value();
+            const auto stale = job.Poll(*current, expected);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        }
+        CHECK(slot.Begin(selection).HasValue());
+        fixture.request.generation = current->Identity();
+        JobSystem next;
+        auto pending = current->ReadAsync(next, fixture.request).Value();
+        next.Shutdown(ShutdownPolicy::Drain);
+        slot.Shutdown();
+        CHECK_FALSE(slot.Drained());
+        pending.Cancel();
+        CHECK(slot.Drained());
+    }
+}  // namespace Horo::VirtualTexture
