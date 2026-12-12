@@ -390,7 +390,9 @@ namespace Horo::AI {
         auto candidateValues = std::move(defaults).Value();
         auto published = PublishChangedValues(values_, candidateValues, std::move(result), revision_);
         if (published.HasValue()) {
-            std::ranges::fill(authorizations_, nullptr);
+            // Withdraw all permissions together, retaining their owners through notification.
+            std::array<std::shared_ptr<const BlackboardValueAuthorization>, MaximumBlackboardKeys> displaced;
+            std::ranges::swap_ranges(authorizations_, displaced);
             PublishNotification(published.Value());
         }
         return published;

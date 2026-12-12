@@ -523,6 +523,29 @@ namespace Horo::AI {
         REQUIRE(instance->TeardownAtBlackboardSync().HasValue());
     }
 
+    TEST_CASE("Blackboard reset releases displaced permissions after notifying observers", "[unit][ai][blackboard-observer]") {
+        ObserverProbe probe{};
+        std::optional<std::size_t> notificationsAtRelease;
+        const auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
+        const auto instance = Instance(schema);
+        const auto key = MakeIdentity<BlackboardKeyId>(1);
+        const auto observeRelease = [&](const BlackboardValueAuthorization *value) noexcept {
+            notificationsAtRelease = probe.calls;
+            delete value;
+        };
+        auto permission = std::shared_ptr<const BlackboardValueAuthorization>{new BlackboardValueAuthorization, observeRelease};
+        auto write = instance->BeginWriteBatch().Value();
+        REQUIRE(write.Stage({key, Bool(true), std::move(permission)}).HasValue());
+        REQUIRE(instance->CommitAtBlackboardSync(std::move(write)).HasValue());
+        REQUIRE(instance->RegisterObserverAtBlackboardSync({instance->Binding().agent, Task(), key, Observe, &probe}).HasValue());
+
+        const auto reset = instance->ResetAtBlackboardSync();
+        REQUIRE(reset.HasValue());
+        CHECK(probe.revision == reset.Value().revision);
+        REQUIRE(notificationsAtRelease.has_value());
+        CHECK(*notificationsAtRelease == 1);
+    }
+
     TEST_CASE("Blackboard reset publishes one revisioned observer batch only when defaults change", "[unit][ai][blackboard-observer]") {
         auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
         auto instance = Instance(schema);
