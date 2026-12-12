@@ -1953,6 +1953,27 @@ namespace Horo::Editor {
             CHECK(fixture.provider.cancelled == 1);
         }
 
+        TEST_CASE("Speech locale admission rejects malformed language tags before provider selection", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            const auto context = fixture.Context();
+            const auto prepare = [&](const std::string_view locale) {
+                return ImmersiveSpeechTranscription::Prepare(fixture.owner, context, fixture.source, locale, 0.5F,
+                                                             fixture.stop.get_token());
+            };
+            for (const auto *locale : {"123", "e1-US", "a", "abcdefghi", "en-123456789", "en--US", "en-US-", "tr_TR"}) {
+                CAPTURE(locale);
+                const auto rejected = prepare(locale);
+                CHECK(rejected.status == Status::InvalidRequest);
+                CHECK_FALSE(rejected.stream);
+            }
+            for (const auto *locale : {"tr-TR", "zh-Hant-TW", "es-419", "de-DE-u-co-phonebk"}) {
+                CAPTURE(locale);
+                const auto admitted = prepare(locale);
+                CHECK(admitted.status == Status::Accepted);
+                CHECK(admitted.stream);
+            }
+        }
+
         TEST_CASE("Immersive speech bounds provider attempts, hypotheses and audio time", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             SECTION("provider unavailable") {

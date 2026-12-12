@@ -62,12 +62,22 @@ namespace Horo::Editor {
             return result;
         }
 
-        /** @brief Accepts a bounded ASCII language tag with nonempty hyphen-separated subtags. */
-        bool ValidLocale(const std::string_view locale) noexcept {
-            if (locale.empty() || locale.front() == '-' || locale.back() == '-' || locale.find("--") != std::string_view::npos)
+        /** @brief Checks the editor's language and subtag bounds before an adapter can apply a fallback locale. */
+        bool ValidLocale(std::string_view locale) noexcept {
+            constexpr std::string_view Letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            constexpr std::string_view Alphanumeric = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            const auto language = locale.substr(0, locale.find('-'));
+            if (language.size() < 2 || language.size() > 8 || language.find_first_not_of(Letters) != std::string_view::npos)
                 return false;
-            constexpr std::string_view Allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
-            return locale.find_first_not_of(Allowed) == std::string_view::npos;
+            locale.remove_prefix(language.size());
+            while (!locale.empty()) {
+                locale.remove_prefix(1);  // Separator before the next subtag.
+                const auto part = locale.substr(0, locale.find('-'));
+                if (part.empty() || part.size() > 8 || part.find_first_not_of(Alphanumeric) != std::string_view::npos)
+                    return false;
+                locale.remove_prefix(part.size());
+            }
+            return true;
         }
 
         /** @brief Bounds each block and verifies its exact interleaved finite PCM shape. */
