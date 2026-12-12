@@ -17,6 +17,7 @@ build/check/tests/HoroPhysicsNativeBoundaryTests '[physics][native][lifecycle]'
 | Rolling command queue | 34 total slots with 16 per tick. Queue two consecutive full frames in reverse sequence within each frame. Reject the seventeenth ordinary command and return the seventeenth destruction to its caller for retry. Each tick publishes exactly 16 commands. Maximum pending depth is 32 and final depth is zero. |
 | Query batches | Across eight ticks, reject 129 commands, admit 128, alternate cancellation and completion, and reject one further query until the next publication. |
 | Contact projection | Sixteen ticks alternate disjoint sets of 128 pairs. Reject one additional callback each tick. With 128 output slots, count one drop on tick one and 129 thereafter. The retained prefix alternates between begin and end events. |
+| Native contacts | Four spaced dynamic spheres touch one static floor. With four pair slots and sixteen solver constraints, a fifth sphere drops one event and leaves the fifth body readable. With 32 pair slots and four constraints, the fifth contact fails the step with `CapacityExceeded` and no new publication. Each profile repeats the four-contact step after reset under a fresh world identity. |
 | Recovery | Four failures during native world storage setup must leave all resource counters zero. Eight injected C++ allocation failures at world preparation must each allow a fresh world to step and unload. The jobs and native lifecycle suites separately check joined failures and resource counters during partial initialization. |
 
 The `PHYSICS_PRESSURE` line reports cumulative command rejections, the slowest
@@ -30,5 +31,5 @@ latency threshold.
 The projection fixture exercises callback and output capacity independently of
 native broadphase saturation. The settings suite checks the 256 MiB scratch ceiling
 and rejects larger budgets. Actual native scratch exhaustion terminates the process
-under CanonicalV1 and must be qualified in a separate process. These tests do not
-establish native contact-pair exhaustion or process-wide memory bounds.
+under CanonicalV1 and must be qualified in a separate process. The four-pair test exercises the Horo projection bound. It does not establish
+exhaustion of the solver’s internal pair cache or a process-wide memory bound.

@@ -573,5 +573,87 @@ namespace Horo::Physics {
                   << " budget=32 SameMachineDiagnostic\n";
         REQUIRE(ratio <= 32.0);
     }
+
+    namespace {
+        /** @brief Place one independent dynamic sphere per contact on a shared static floor. */
+        BodyHandle PopulateContactPressure(PhysicsWorld &world, std::uint32_t count) {
+            PhysicsBodyDescriptor floor;
+            floor.shape = world.CreateSceneShape(PhysicsBoxShape{{12, 0.5F, 2}}).Value();
+            floor.pose.translation.y = -0.5F;
+            REQUIRE(world.CreateSceneBody({.body = floor, .collision = BodyCollision()}).HasValue());
+            PhysicsBodyDescriptor body;
+            body.shape = world.CreateSceneShape(PhysicsSphereShape{0.5F}).Value();
+            body.motion = PhysicsMotionType::Dynamic;
+            body.mass = PhysicsMass{};
+            BodyHandle last;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                body.pose.translation = {static_cast<float>(i) * 2, 0.45F, 0};
+                const auto added = world.CreateSceneBody({.body = body, .collision = BodyCollision()});
+                REQUIRE(added.HasValue());
+                last = added.Value();
+            }
+            return last;
+        }
+    }  // namespace
+
+    TEST_CASE("Real rigid contacts distinguish pair projection loss from exhausted solver constraints",
+              "[physics][pressure][native-pairs]") {
+        constexpr std::uint32_t limit = 4;
+        const PhysicsFixedTickInput step{.simulationTick = 1, .sceneGeneration = 1, .fixedDelta = Duration::FromNanoseconds(16'666'667)};
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        for (const bool limitPairs : {false, true}) {
+            auto values = Test::SmallWorldSettings().Values();
+            values.world.gravity = {};
+            if (limitPairs) {
+                values.budgets.maximumContactPairs = limit;
+                values.budgets.maximumInFlightPairs = limit;
+            } else {
+                values.budgets.maximumContactConstraints = limit;
+            }
+            const auto captured = PhysicsWorldSettings::Capture(values);
+            REQUIRE(captured.HasValue());
+            auto prepared = runtime->PrepareWorld(captured.Value(), SimulationBinding());
+            REQUIRE(prepared.HasValue());
+            auto world = std::move(prepared).Value();
+            for (const auto count : {limit, limit + 1, limit}) {
+                CAPTURE(limitPairs, count);
+                REQUIRE(world->Activate(runtime->IssueWorldIdentity().Value()).HasValue());
+                const auto retained = PopulateContactPressure(*world, count);
+                const auto before = world->PublishedTick();
+                const auto outcome = world->AdvanceFixedTick(step);
+                const auto published = world->PublishedTick();
+                if (count > limit) {
+                    REQUIRE(world->LastDiagnostic());
+                    CHECK(world->LastDiagnostic()->code.Value() == PhysicsErrors::CapacityExceeded.code.Value());
+                }
+                if (!limitPairs && count > limit) {
+                    Test::RequireError(outcome, PhysicsErrors::CapacityExceeded);
+                    CHECK(world->State() == PhysicsWorldState::Failed);
+                    CHECK(world->LifecycleCause() == PhysicsWorldLifecycleCause::FatalSolverError);
+                    REQUIRE(world->LastFailure());
+                    CHECK(world->LastFailure()->code.Value() == PhysicsErrors::CapacityExceeded.code.Value());
+                    CHECK(published.publicationRevision == before.publicationRevision);
+                    CHECK(published.completedTick == 0);
+                    CHECK(published.eventCount == 0);
+                    Test::RequireError(world->AdvanceFixedTick(step), PhysicsErrors::InvalidState);
+                } else {
+                    REQUIRE(outcome.HasValue());
+                    CHECK(world->State() == PhysicsWorldState::ActiveSolver);
+                    CHECK_FALSE(world->LastFailure());
+                    CHECK(published.completedTick == 1);
+                    CHECK(published.eventCount == limit);
+                    CHECK(published.droppedEventCount == count - limit);
+                    CHECK(world->TickStatistics().droppedEventCount == count - limit);
+                    REQUIRE(world->ReadSceneBodyReconciliation(retained).HasValue());
+                }
+                REQUIRE(world->Reset().HasValue());
+                CHECK_FALSE(world->LastDiagnostic());
+                CHECK_FALSE(world->LastFailure());
+                CHECK(world->PublishedTick().publicationRevision == 0);
+                CHECK(world->TickStatistics().droppedEventCount == 0);
+                CHECK(world->TickStatistics().pendingCommands == 0);
+            }
+        }
+    }
 #endif
 }  // namespace Horo::Physics
