@@ -61,6 +61,8 @@ namespace Horo::Runtime::Ui {
             return Failure<bool>(UiErrors::RenderPresentationStale);
 
         lastObservedSnapshot_ = receipt.snapshotRevision;
+        if (worldProjection_ && !receipt.worldProjection)
+            lastWorldProjectionLoss_ = receipt.snapshotRevision;
         worldProjection_ = receipt.worldProjection;
         if (receipt.outcome != UiPresentationOutcome::Presented)
             return Result<bool>::Success(false);

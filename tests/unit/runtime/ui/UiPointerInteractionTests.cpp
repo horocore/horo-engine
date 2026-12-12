@@ -386,6 +386,49 @@ namespace Horo::Runtime::Ui {
             CHECK(fixture.observer.Count(UiGestureKind::Tap) == 1);
         }
 
+        TEST_CASE("World gestures cannot cross a presentation gap between input pumps", "[runtime_ui][pointer][world]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            const auto plane = *fixture.presented.WorldProjection();
+            const std::array tap{WorldSample(UiPointerEdge::Press), WorldSample(UiPointerEdge::Release)};
+            REQUIRE(fixture.PumpWorld(tap, 1).HasValue());
+            REQUIRE(fixture.Accessible(UiAccessibleGesture::PickUp).HasValue());
+            auto held = WorldSample(UiPointerEdge::Press);
+            held.pointer = UiPointerId::Create(2).Value();
+            REQUIRE(fixture.PumpWorld({&held, 1}, 1).Value().activePointers == 1);
+
+            const bool skipped = GENERATE(false, true);
+            UiPresentationReceipt receipt{fixture.view,
+                                          fixture.descriptor.canvas,
+                                          fixture.layout.Descriptor().interaction,
+                                          UiRenderSnapshotRevision::Create(2).Value(),
+                                          skipped ? UiPresentationOutcome::Skipped : UiPresentationOutcome::Failed,
+                                          skipped ? UiPresentationReason::Suppressed : UiPresentationReason::ExecutionFailure};
+            REQUIRE(fixture.presented.Apply(receipt).HasValue());
+            const bool ownerCancelled = GENERATE(false, true);
+            if (ownerCancelled)
+                REQUIRE(fixture.captures.CancelView(fixture.view, UiPointerCaptureCancellationReason::Suspended).HasValue());
+            receipt.snapshotRevision = UiRenderSnapshotRevision::Create(3).Value();
+            receipt.outcome = UiPresentationOutcome::Presented;
+            receipt.reason = UiPresentationReason::None;
+            receipt.worldProjection = plane;
+            REQUIRE(fixture.presented.Apply(receipt).HasValue());
+
+            CHECK(fixture.Accessible(UiAccessibleGesture::Drop).HasError());
+            CHECK(fixture.observer.Count(UiGestureKind::Drop) == 0);
+            REQUIRE(fixture.PumpWorld(tap, 2).Value().activePointers == 0);
+            CHECK(fixture.observer.Count(UiGestureKind::Cancel) == (ownerCancelled ? 1U : 0U));
+            CHECK(fixture.observer.Count(UiGestureKind::Tap) == 2);
+            CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == 0);
+
+            REQUIRE(fixture.Accessible(UiAccessibleGesture::PickUp).HasValue());
+            receipt.snapshotRevision = UiRenderSnapshotRevision::Create(4).Value();
+            REQUIRE(fixture.presented.Apply(receipt).HasValue());
+            REQUIRE(fixture.Accessible(UiAccessibleGesture::Drop).HasValue());
+            CHECK(fixture.observer.Count(UiGestureKind::Drop) == 1);
+            REQUIRE(fixture.PumpWorld(tap, 3).HasValue());
+            CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == 1);
+        }
+
         TEST_CASE("World pointer timer failure retires an accessible drag before routing another default",
                   "[runtime_ui][pointer][world][qualification]") {
             PointerFixture fixture{true, UiRenderMode::WorldSpace};

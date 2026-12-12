@@ -139,6 +139,7 @@ namespace Horo::Runtime::Ui {
             accessibleDrag_ = source.accessibleDrag_;
             hovered_ = source.hovered_;
             lastTap_ = source.lastTap_;
+            lastWorldProjectionLoss_ = source.lastWorldProjectionLoss_;
             time_ = source.time_;
             stopped_ = source.stopped_;
             source.Shutdown();
@@ -212,9 +213,20 @@ namespace Horo::Runtime::Ui {
             environment.presented.LastPresentedInteraction() != owner.interaction ||
             environment.captures.Ownership() != owner.instance.ownership)
             return Result<void>::Failure(MakeError(UiErrors::EventDispatchSourceStale));
-        if (hit.renderMode == UiRenderMode::WorldSpace && !environment.presented.WorldProjection()) {
-            CancelTransient();
-            return Result<void>::Failure(MakeError(UiErrors::HitTestNotPresented));
+        if (hit.renderMode == UiRenderMode::WorldSpace) {
+            const auto previousLoss = std::exchange(lastWorldProjectionLoss_, environment.presented.LastWorldProjectionLoss());
+            if (!environment.presented.WorldProjection()) {
+                CancelTransient();
+                return Result<void>::Failure(MakeError(UiErrors::HitTestNotPresented));
+            }
+            if (previousLoss != lastWorldProjectionLoss_) {
+                // Presentation may have recovered between pumps. Preserve already cancelled leases for routed cleanup.
+                InvalidatePendingGestures();
+                accessibleDrag_.reset();
+                for (auto &contact : contacts_)
+                    if (contact.capture.IsActive())
+                        contact = {};
+            }
         }
         return Result<void>::Success();
     }

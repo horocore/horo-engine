@@ -232,6 +232,7 @@ namespace Horo::Runtime::Ui {
         std::optional<UiElementHandle> accessibleDrag_;
         UiElementHandle hovered_;
         TapHistory lastTap_;
+        UiRenderSnapshotRevision lastWorldProjectionLoss_;
         std::uint64_t time_{};
         std::uint64_t transientRevision_{}; /**< Synchronous cancellation fence; dispatch cannot revive cleared contacts. */
         bool pumping_{};

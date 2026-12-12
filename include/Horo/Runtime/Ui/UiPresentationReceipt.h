@@ -84,6 +84,11 @@ namespace Horo::Runtime::Ui {
             return worldProjection_;
         }
 
+        /** @brief Returns the last snapshot that withdrew a world projection, even after presentation resumes. */
+        [[nodiscard]] UiRenderSnapshotRevision LastWorldProjectionLoss() const noexcept {
+            return lastWorldProjectionLoss_;
+        }
+
         /** @brief Returns the exact tracked view incarnation. @return Immutable view identity. */
         [[nodiscard]] UiRenderViewId View() const noexcept;
         /** @brief Returns the exact tracked canvas incarnation. @return Immutable canvas identity. */
@@ -95,6 +100,7 @@ namespace Horo::Runtime::Ui {
         UiRenderViewId view_;
         UiCanvasInstanceId canvas_;
         UiRenderSnapshotRevision lastObservedSnapshot_;
+        UiRenderSnapshotRevision lastWorldProjectionLoss_;
         UiInteractionRevision lastPresentedInteraction_;
         std::optional<UiWorldCanvasProjection> worldProjection_;
     };
