@@ -158,7 +158,9 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> OpenRoot(std::unique_ptr<EditorModal> modal);
         /** @brief Schedules a child owned by the current top modal. */
         [[nodiscard]] Result<void> PushChild(ModalId parentId, std::unique_ptr<EditorModal> modal);
-        /** @brief Defers removal of the current top modal until the current host-frame boundary. */
+        /** @brief Defers removal of the current top modal until the current host-frame boundary.
+         * The first accepted close reason wins. A pending child transition returns Busy.
+         */
         [[nodiscard]] Result<void> RequestClose(ModalId modalId, ModalCloseReason reason);
         /** @brief Returns whether the host logically owns an active or pending modal. */
         [[nodiscard]] bool HasOpenModal() const noexcept;
@@ -184,6 +186,7 @@ namespace Horo::Editor {
             std::unique_ptr<EditorModal> modal;
             bool opened = false;
             Input::InputContextToken inputContext;
+            std::optional<ModalCloseReason> pendingClose{};
         };
 
         [[nodiscard]] Result<void> ValidateModalForPush(const EditorModal &modal) const;
@@ -199,7 +202,6 @@ namespace Horo::Editor {
         std::size_t m_maximumDepth;
         std::vector<Entry> m_stack;
         std::vector<Entry> m_pendingChildOpens;
-        std::vector<ModalCloseReason> m_pendingCloseReasons;
         bool m_acceptingRequests{true};
         bool m_shutdown{false};
     };

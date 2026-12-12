@@ -382,6 +382,11 @@ Only the top modal is interactive. Suspended parents remain rendered beneath the
 top modal with an additional dim layer and continue receiving non-interactive
 state updates.
 
+The current top modal owns one pending transition at a time. The first accepted
+close reason stays with that entry until the host boundary. Repeated close
+requests for it cannot also close the parent. A competing child open or parent
+close returns `Busy` while the opposite transition is pending.
+
 A child modal must be causally owned by the current top modal. Examples:
 
 - Settings -> Discard Changes confirmation
