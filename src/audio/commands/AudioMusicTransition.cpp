@@ -9,14 +9,14 @@ namespace Horo::Audio {
     namespace {
         using Status = AudioMusicTransitionStatus;
 
-        /** @brief Translate the mapper's clock checks into scheduling outcomes. */
-        Status CheckClock(const AudioMusicTimeline &timeline, const AudioSampleClock &clock, const std::uint64_t lastFrame) noexcept {
+        /** @brief Retain the latest valid frame even while paused so a stale running snapshot cannot rewind the transport. */
+        Status ObserveClock(const AudioMusicTimeline &timeline, const AudioSampleClock &clock, std::uint64_t &lastFrame) noexcept {
             using enum AudioMusicClockStatus;
-            switch (Detail::CheckMusicClock(timeline, clock, lastFrame)) {
+            switch (const auto status = Detail::CheckMusicClock(timeline, clock, lastFrame)) {
                 case Mapped:
-                    return Status::Scheduled;
                 case Paused:
-                    return Status::Paused;
+                    lastFrame = clock.sampleFrame;
+                    return status == Paused ? Status::Paused : Status::Scheduled;
                 case StaleClock:
                     return Status::Stale;
                 default:
@@ -71,9 +71,8 @@ namespace Horo::Audio {
             return {Status::Duplicate};
         if (state_ == Status::Scheduled)
             return {Status::Busy};
-        if (const auto status = CheckClock(timeline_, clock, lastFrame_); status != Status::Scheduled)
+        if (const auto status = ObserveClock(timeline_, clock, lastFrame_); status != Status::Scheduled)
             return {status};
-        lastFrame_ = clock.sampleFrame;
         const auto result = Resolve(clock.sampleFrame, request, boundaries);
         if (result.status != Status::Scheduled && result.status != Status::DeferredLate && result.status != Status::DeferredPrefetch)
             return result;
@@ -105,9 +104,8 @@ namespace Horo::Audio {
             return Status::Stale;
         if (state_ != Status::Scheduled)
             return state_ == Status::HandedOff ? Status::Duplicate : state_;
-        if (const auto status = CheckClock(timeline_, clock, lastFrame_); status != Status::Scheduled)
+        if (const auto status = ObserveClock(timeline_, clock, lastFrame_); status != Status::Scheduled)
             return status;
-        lastFrame_ = clock.sampleFrame;
         if (clock.sampleFrame > pending_.target.sampleFrame)
             return Status::Late;
         output = pending_;

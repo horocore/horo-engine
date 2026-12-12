@@ -118,6 +118,40 @@ namespace Horo::Audio {
             CHECK(rig.scheduler.Cancel(rig.request.id) == Status::Cancelled);
         }
 
+        TEST_CASE("A paused music clock fences older running observations in the same epoch", "[audio][commands][music]") {
+            MusicRig rig;
+            auto paused = rig.clock;
+            paused.state = AudioSampleClockState::Paused;
+            paused.sampleFrame = 111;
+            ScheduledAudioCommandBatch output;
+            SECTION("a retry cannot reserve a boundary already missed before the pause") {
+                REQUIRE(rig.scheduler.Schedule(paused, rig.request, rig.boundaries, rig.commands).status == Status::Paused);
+                REQUIRE(rig.Schedule().status == Status::Stale);
+                rig.clock.sampleFrame = paused.sampleFrame;
+                CHECK(rig.Schedule().status == Status::Late);
+                rig.request.fallback = AudioMusicFallback::NextBoundary;
+                CHECK(rig.Schedule().sampleFrame == 160);
+            }
+            SECTION("a missed handoff remains cancellable without publishing") {
+                REQUIRE(rig.Schedule().status == Status::Scheduled);
+                REQUIRE(rig.scheduler.Handoff(rig.request.id, paused, output) == Status::Paused);
+                rig.clock.sampleFrame = 110;
+                REQUIRE(rig.scheduler.Handoff(rig.request.id, rig.clock, output) == Status::Stale);
+                rig.clock.sampleFrame = paused.sampleFrame;
+                CHECK(rig.scheduler.Handoff(rig.request.id, rig.clock, output) == Status::Late);
+                CHECK(output.commandCount == 0);
+                CHECK(rig.scheduler.Cancel(rig.request.id) == Status::Cancelled);
+            }
+            SECTION("resume on the exact boundary is still eligible") {
+                REQUIRE(rig.Schedule().status == Status::Scheduled);
+                paused.sampleFrame = 110;
+                REQUIRE(rig.scheduler.Handoff(rig.request.id, paused, output) == Status::Paused);
+                rig.clock.sampleFrame = paused.sampleFrame;
+                CHECK(rig.scheduler.Handoff(rig.request.id, rig.clock, output) == Status::HandedOff);
+                CHECK(output.target.sampleFrame == 110);
+            }
+        }
+
         TEST_CASE("Malformed musical windows and mixed commands cannot partially replace a batch", "[audio][commands][music]") {
             MusicRig rig;
             rig.clock.state = AudioSampleClockState::Paused;
