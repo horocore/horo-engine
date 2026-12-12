@@ -1,5 +1,6 @@
 #include "CharacterPlatformTestHelpers.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 
 namespace Horo::Character {
@@ -84,6 +85,37 @@ namespace Horo::Character {
                     REQUIRE(scenario.Snapshot().movement.gravityVelocityMetersPerSecond.x == Catch::Approx(expected.x));
                 }
             }
+        }
+
+        TEST_CASE("Explicit departure without final support transfers once and preserves jump continuation",
+                  "[physics][character][platform][detach-timing]") {
+            const bool jump = GENERATE(false, true);
+            CAPTURE(jump);
+            PlatformScenario scenario(true, 64, false, CharacterPlatformLeaveVelocityPolicy::Linear);
+            scenario.probe.body.motion = Physics::PhysicsMotionType::Dynamic;
+            REQUIRE(scenario.Tick(1).HasValue());
+            scenario.probe.groundPresent = false;
+            const Math::Vec3 transfer{3, 0, 0};
+            scenario.probe.body.linearVelocityMetersPerSecond = transfer;
+            const Math::Vec3 intent{0, 0, 3};
+            REQUIRE(scenario.Tick(2, jump, {}, true, intent).HasValue());
+            const auto detached = scenario.Snapshot();
+            constexpr float seconds = 16'666'667.0F / 1'000'000'000.0F;
+            const auto speed = ControllerDescriptor(scenario.world->Descriptor()).jumpSpeedMetersPerSecond;
+            const auto continuation = transfer + Math::Vec3{0, jump ? speed : 0.F, 0};
+            const auto displacement = (intent + (jump ? continuation : Math::Vec3{})) * seconds;
+            CHECK(detached.movement.jumpApplied == jump);
+            CHECK_FALSE(detached.movement.platformAttached);
+            CHECK(detached.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Detached);
+            RequireNear(detached.movement.platformCarriedDisplacement, {});
+            RequireNear(detached.movement.platformLeaveVelocityMetersPerSecond, transfer);
+            RequireNear(detached.transform.position, displacement);
+            RequireNear(detached.movement.gravityVelocityMetersPerSecond, continuation);
+            REQUIRE(scenario.Tick(3).HasValue());
+            const auto airborne = scenario.Snapshot();
+            RequireNear(airborne.movement.platformLeaveVelocityMetersPerSecond, {});
+            RequireNear(airborne.movement.gravityVelocityMetersPerSecond, continuation);
+            RequireNear(airborne.transform.position, displacement + continuation * seconds);
         }
 
         TEST_CASE("Blocked carry is swept and detaches rather than transporting through a wall", "[physics][character][platform]") {

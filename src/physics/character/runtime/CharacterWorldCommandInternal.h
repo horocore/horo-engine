@@ -488,15 +488,16 @@ namespace Horo::Character::Detail {
 
     /** @brief Completes typed detach outcomes without transferring velocity from a stale or blocked support. */
     void FinalizePlatformDeparture(CharacterMovementResult &movement, const CharacterMovementRequest &command,
-                                   const CharacterPlatformCarry &carry, const Math::Vec3 previousGravity, const Math::Vec3 up) {
+                                   const CharacterPlatformCarry &carry, const Math::Vec3 up) {
         const bool stale = carry.continuity != PlatformContinuity::Continuous;
         if (!command.detachPlatformRequested && !movement.platformCarryRejected && !(stale && !movement.platformAttached))
             return;
         ClearGroundEvidence(movement, up);
         movement.platformAttachmentChange =
             stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
-        if (command.detachPlatformRequested && movement.termination == CharacterMovementTermination::Complete)
-            movement.gravityVelocityMetersPerSecond = previousGravity + carry.startLeaveVelocity;
+        // Non-jump detach transfers only into next tick, preserving the solver's actual airborne continuation.
+        if (command.detachPlatformRequested && !movement.jumpApplied && carry.predicted)
+            ApplyPlatformTransfer(movement, carry.startLeaveVelocity);
     }
 
     /** @brief Stages shape clearance and resolves movement with the candidate capsule before any publication. */
@@ -535,7 +536,7 @@ namespace Horo::Character::Detail {
                                                                        carry.Value().predicted);
             attachment.HasError())
             return Result<CharacterMovementResult>::Failure(attachment.ErrorValue());
-        FinalizePlatformDeparture(movement, command, carry.Value(), previous.gravityVelocity, descriptor.up);
+        FinalizePlatformDeparture(movement, command, carry.Value(), descriptor.up);
         // Derive facts from the final support state, including geometry revalidation.
         if (previous.publication.grounded != movement.grounded)
             movement.groundTransition = movement.grounded ? CharacterGroundTransition::Landed : CharacterGroundTransition::LeftGround;
