@@ -126,6 +126,30 @@ namespace {
         CHECK(decoded.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
     }
 
+    TEST_CASE("Simulator hand joint radii cannot round negative artifact values into valid zeroes",
+              "[xr][simulator][codec][hands]") {
+        auto runtime = Runtime();
+        auto step = runtime->Controls();
+        step.sources[step.sourceCount++] = {XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, XRTrackedDeviceState::Tracked, {}};
+        step.jointCount = 1;
+        step.joints[0] = {XRHandedness::Left, XRHandJoint::Palm, {}, 0.0F};
+        const std::array steps{step};
+        const auto encoded = EncodeXRSimulatorScenario(Scenario(steps));
+        REQUIRE(encoded.HasValue());
+        auto text = Text(encoded.Value());
+        const auto decoded = Parse(text);
+        REQUIRE(decoded.HasValue());
+        REQUIRE(decoded.Value().Steps().front().joints[0].radiusMeters == 0.0F);
+
+        constexpr std::string_view radius = R"("radius":0)";
+        const auto position = text.find(radius);
+        REQUIRE(position != std::string::npos);
+        text.replace(position, radius.size(), R"("radius":-1e-50)");
+        const auto rejected = Parse(text);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
+    }
+
     TEST_CASE("Simulator scenario requires semantic identity for persisted action ordinals", "[xr][simulator][codec]") {
         auto runtime = Runtime();
         auto step = runtime->Controls();

@@ -54,6 +54,11 @@ namespace Horo::XR {
         return kind != XRTrackedActionKind::Boolean || x == 0 || x == 1;
     }
 
+    /** @copydoc SimulatorInternal::ValidJointRadius */
+    bool SimulatorInternal::ValidJointRadius(const double radius) noexcept {
+        return std::isfinite(radius) && radius >= 0;
+    }
+
     namespace {
         Result<void> Invalid() {
             return Result<void>::Failure(MakeError(XRSimulatorErrors::Invalid));
@@ -139,13 +144,9 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        bool Radius(const std::optional<float> &radius) noexcept {
-            return !radius || (std::isfinite(*radius) && *radius >= 0);
-        }
-
         bool JointShape(const XRSimulatorJoint &joint) noexcept {
             return joint.hand < XRHandedness::Count && joint.joint < XRHandJoint::Count && ValidPose(joint.pose) &&
-                   Radius(joint.radiusMeters);
+                   (!joint.radiusMeters || SimulatorInternal::ValidJointRadius(*joint.radiusMeters));
         }
 
         Result<void> ValidateJoints(const XRSimulatorStep &step) {

@@ -227,11 +227,13 @@ namespace Horo::XR {
                 return false;
             if (!Enum(value.at("hand"), joint.hand, XRHandedness::Count) || !Enum(value.at("joint"), joint.joint, XRHandJoint::Count))
                 return false;
-            if (!value.at("radius").is_null()) {
-                float radius{};
-                if (!Float(value.at("radius"), radius))
+            if (const auto &radius = value.at("radius"); !radius.is_null()) {
+                if (!radius.is_number() || !SimulatorInternal::ValidJointRadius(radius.get<double>()))
                     return false;
-                joint.radiusMeters = radius;
+                float meters{};
+                if (!Float(radius, meters))
+                    return false;
+                joint.radiusMeters = meters;
             }
             return Pose(value.at("pose"), joint.pose);
         }
