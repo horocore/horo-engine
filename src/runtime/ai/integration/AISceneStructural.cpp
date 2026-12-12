@@ -89,9 +89,16 @@ namespace Horo::AI::Detail {
                 return identities;
             }
 
-            Result<void> ValidatePublication() const override {
+            /** @brief Host callbacks can retire the Scene or change the resident slots used by staged removals. */
+            Result<void> ValidateOwner() const {
                 if (!state || state->closed || state->revision != revision || !OwnsCurrentScene(*state, scene))
                     return Failure<void>("The staged AI group lost its exact owner or Scene publication.");
+                return Result<void>::Success();
+            }
+
+            Result<void> ValidatePublication() const override {
+                if (auto owner = ValidateOwner(); owner.HasError())
+                    return owner;
                 if (state->scheduler.get() != scheduler)
                     return Failure<void>("The staged AI group lost its decision scheduler.");
                 if (perception && !perception->IsCurrent())
@@ -183,6 +190,8 @@ namespace Horo::AI::Detail {
                 const auto position = positions(candidate.scene, record.owner);
                 if (position.HasError())
                     return Result<void>::Failure(position.ErrorValue());
+                if (auto owner = candidate.ValidateOwner(); owner.HasError())
+                    return owner;
                 demotions.push_back({identity, position.Value().Millimeters()});
             }
             if (promotions.empty() && demotions.empty())
@@ -300,6 +309,8 @@ namespace Horo::AI::Detail {
                     PerceptionGroupPublication::Prepare(*perception_, scene, created, destroyed, candidate->additions, hierarchy);
                 if (preparedPerception.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(preparedPerception.ErrorValue());
+                if (auto owner = candidate->ValidateOwner(); owner.HasError())
+                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(owner.ErrorValue());
                 candidate->perception = std::move(preparedPerception).Value();
             }
             if (state.perceptionExecution && !candidate->additions.empty()) {
@@ -324,6 +335,8 @@ namespace Horo::AI::Detail {
             auto additions = runtime_->PrepareCookedDecisionRegistrations(candidate.state, candidate.additions, candidate.nextTaskSlot);
             if (additions.HasError())
                 return Result<void>::Failure(additions.ErrorValue());
+            if (auto owner = candidate.ValidateOwner(); owner.HasError())
+                return owner;
             if (!candidate.scheduler)
                 return additions.Value().empty() ? Result<void>::Success() : Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
             if (additions.Value().empty() && candidate.removals.empty())
