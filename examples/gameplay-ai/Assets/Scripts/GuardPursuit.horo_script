@@ -1,4 +1,5 @@
 local observed
+local ambiguous = false
 local target
 local follow
 local reaction_elapsed
@@ -12,6 +13,10 @@ local function stop_following()
     reaction_elapsed = nil
 end
 
+local function same_entity(a, b)
+    return a.index == b.index and a.generation == b.generation
+end
+
 local function on_event(ctx, event)
     if event.type_id ~= "game.example.guard.target" or event.schema_version ~= 1 then
         return
@@ -20,6 +25,9 @@ local function on_event(ctx, event)
     if fields.channel == ctx.fields.get("channel")
         and math.type(fields.index) == "integer" and math.type(fields.generation) == "integer"
         and type(fields.x) == "number" and type(fields.y) == "number" and type(fields.z) == "number" then
+        if observed and not same_entity(observed, fields) then
+            ambiguous = true
+        end
         observed = fields
     end
 end
@@ -45,13 +53,14 @@ local function wait_for_reaction(ctx, delta, assists)
 end
 
 local function on_fixed_update(ctx, delta, assists)
-    local next_target = observed
+    local next_target = not ambiguous and observed
     observed = nil
+    ambiguous = false
     if not next_target then
         stop_following()
         return
     end
-    if not target or target.index ~= next_target.index or target.generation ~= next_target.generation then
+    if not target or not same_entity(target, next_target) then
         stop_following()
         reaction_elapsed = 0
     end
