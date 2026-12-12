@@ -739,10 +739,8 @@ namespace Horo::AI {
         if (IsShutdown())
             return;
         shutdown_ = true;
-        if (active_ != nullptr) {
-            ShutdownStateContents(*active_);
-            active_.reset();
-        }
+        // Detach before scheduler cancellation can reenter through the published Scene candidate.
+        RetirePublication(lastPublishedToken_);
     }
 
     Result<void> AiSceneRuntime::ValidateCandidate(const AiSceneActivationBinding &binding, const std::uint64_t publicationToken) const {

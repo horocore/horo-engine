@@ -320,6 +320,41 @@ namespace Horo::AI {
             CHECK(current.CompleteTask(live.Value(), task).HasError());
         }
 
+        TEST_CASE("AI shutdown drains every decision when cancellation retires the Scene publication",
+                  "[unit][ai][scene][activation][lifetime]") {
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            TestSupport::RestoreHarness scene;
+            auto &runtime = scene.runtime;
+            const auto capability = runtime.CapabilityAtSafePoint();
+            const auto second = capability.ResolveAgent(scene.fixtures[1].agent.agent.agent).Value();
+            const auto lifetime = capability.CaptureAgentLifetime(second).Value();
+            REQUIRE(runtime.ConfigureTaskSchedulerAtSafePoint(jobs).HasValue());
+            const auto firstExecutor = std::make_shared<SchedulerTestSupport::Probe>();
+            const auto secondExecutor = std::make_shared<SchedulerTestSupport::Probe>();
+            const auto image = std::make_shared<int>(1);
+            REQUIRE(runtime.RegisterDecisionAtSafePoint(scene.handle, {}, image, firstExecutor).HasValue());
+            REQUIRE(runtime.RegisterDecisionAtSafePoint(second, {}, image, secondExecutor).HasValue());
+            REQUIRE(runtime.TaskSchedulerAtSafePoint().Value()->EvaluateAtDecision(1).HasValue());
+            REQUIRE(firstExecutor->intents == 1);
+            REQUIRE(secondExecutor->intents == 1);
+            const auto retire = [&] {
+                scene.publication->Shutdown();
+            };
+            firstExecutor->onCancel = retire;
+            secondExecutor->onCancel = retire;
+
+            runtime.BeginShutdown();
+            runtime.BeginShutdown();
+
+            CHECK(firstExecutor->cancelled == 1);
+            CHECK(secondExecutor->cancelled == 1);
+            CHECK(firstExecutor->intents == 0);
+            CHECK(secondExecutor->intents == 0);
+            CHECK(lifetime.IsCancellationRequested());
+            ExpectError(capability.ValidateAtSafePoint(), AIErrors::RuntimeUnavailable);
+            ExpectError(runtime.TaskSchedulerAtSafePoint(), AIErrors::RuntimeUnavailable);
+        }
+
         TEST_CASE("Root Scene replacement cancels AI work and reconstructs the same authored agent",
                   "[unit][ai][scene][activation][lifetime]") {
             auto fixture = MakeFixture(111, 121, 47, 0);
