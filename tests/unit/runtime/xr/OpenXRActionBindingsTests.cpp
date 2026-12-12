@@ -569,4 +569,33 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(native.stops == 1);
     }
+
+    TEST_CASE("OpenXR retains a stop obligation for an unconfirmed positive vibration result", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        const std::array catalog{LeftVibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        native.applyResult = XR_TIMEOUT_EXPIRED;
+        const auto unconfirmed = fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse);
+        REQUIRE(unconfirmed.HasError());
+        CHECK(unconfirmed.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+
+        native.applyResult = XR_SUCCESS;
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == 1);
+        native.stopResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.owner.ProgressHapticCancellation(session).HasError());
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == 1);
+
+        native.stopResult = XR_SUCCESS;
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(native.stops == 2);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(native.stops == 3);
+    }
 }  // namespace

@@ -186,8 +186,11 @@ namespace Horo::XR::OpenXRInternal {
         const XrHapticVibration effect{XR_TYPE_HAPTIC_VIBRATION, nullptr, vibration.duration.ToNanoseconds(), XR_FREQUENCY_UNSPECIFIED,
                                        vibration.amplitude};
         const auto result = dispatch_.applyHaptic(native_.session, &info, reinterpret_cast<const XrHapticBaseHeader *>(&effect));
-        if (result == XR_SUCCESS || result == XR_SESSION_LOSS_PENDING)
+        // An unexpected positive result does not confirm the command, but may have changed the output.
+        if (XR_SUCCEEDED(result) && result != XR_SESSION_NOT_FOCUSED) {
             action.submitted = true;
+            action.stopRequested |= result != XR_SUCCESS;
+        }
         if (result != XR_SUCCESS) {
             ObserveHapticSessionStatus(result);
             return Result<void>::Failure(HapticFailure("submit vibration", result));
