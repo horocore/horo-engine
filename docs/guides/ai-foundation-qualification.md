@@ -241,7 +241,10 @@ Pass `--qualification-artifacts <directory>` to also check the provider, model
 and workload files against the approved SHA-256 values. Store each file under
 its lowercase digest, without an extension. A null `model` needs no file. The
 checker rejects missing, empty, symlinked, mismatched or oversized files, and
-files replaced during verification. The limit is 512 MiB per file. The manifest
+files replaced during verification. It rechecks each file's identity, size and
+modification time before accepting or publishing results, including after a
+native replay comparison or staging a manifest. Keep the directory under
+exclusive control throughout the run. The limit is 512 MiB per file. The manifest
 still records operator-declared versions.
 
 Before admitting a stored manifest for evaluation, check it against the
