@@ -51,6 +51,7 @@ namespace Horo::AI::BehaviorTreeTestSupport {
         std::array<std::optional<AiTaskTerminalResult>, Capacity> terminals{};
         std::array<std::uint64_t, Capacity * 4> order{};
         std::size_t orderCount{};
+        std::size_t pumps{};
         std::size_t destroyed{};
         std::uint64_t failTask{};
         std::uint64_t failService{};
@@ -79,6 +80,10 @@ namespace Horo::AI::BehaviorTreeTestSupport {
 
         ~Executor() override {
             ++probe_->destroyed;
+        }
+
+        void Pump() noexcept override {
+            ++probe_->pumps;
         }
 
         bool SupportsSubplans() const noexcept override {

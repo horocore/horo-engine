@@ -209,11 +209,11 @@ namespace Horo::AI {
     }
 
     Result<AiTaskState> BehaviorTreeInstance::EvaluateBody(const BlackboardSnapshot &blackboard) {
+        if (Terminal(states_[0].status))
+            return Result<AiTaskState>::Success(states_[0].status);
         executor_->Pump();
         if (EvaluationCancelled(binding_.agent))
             return CancelEvaluation(binding_.agent);
-        if (Terminal(states_[0].status))
-            return Result<AiTaskState>::Success(states_[0].status);
         const auto observed = ObservePriority(blackboard);
         if (EvaluationCancelled(binding_.agent))
             return CancelEvaluation(binding_.agent);
