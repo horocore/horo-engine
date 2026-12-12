@@ -20,6 +20,8 @@ namespace Horo::XR {
             XRSessionId session{{Tests::IdentityValue<XRRuntimeGeneration>(1), {2, 1}}, {3, 1}};
             XRWorldOriginRevision origin = Tests::IdentityValue<XRWorldOriginRevision>(1);
             XRTrackingSnapshotRevision revision = Tests::IdentityValue<XRTrackingSnapshotRevision>(1);
+            XRTrackingFocusState focus = XRTrackingFocusState::Focused;
+            XRTrackingVisibilityState visibility = XRTrackingVisibilityState::Visible;
             XRResolvedActionBindings bindings{1,
                                               {{.action = action.id,
                                                 .context = action.context,
@@ -61,8 +63,8 @@ namespace Horo::XR {
                                                          .sequence = 1,
                                                          .sampledAt = Tests::IdentityValue<XRRuntimeTime>(100),
                                                          .worldOriginRevision = origin,
-                                                         .focus = XRTrackingFocusState::Focused,
-                                                         .visibility = XRTrackingVisibilityState::Visible,
+                                                         .focus = focus,
+                                                         .visibility = visibility,
                                                          .state = XRTrackingState::Active,
                                                          .limits = {.maximumDevices = 2, .maximumPoses = 1, .maximumActions = 2},
                                                          .devices = devices,
@@ -429,7 +431,7 @@ namespace Horo::XR {
         CHECK(commands.Consume(43) == Input::GameplayInputFrame{.tick = 43});
     }
 
-    TEST_CASE("XR disconnect withdraws only the lost controller's queued press in a shared projection", "[unit][xr][input]") {
+    TEST_CASE("XR loss withdraws only unavailable presses in a shared projection", "[unit][xr][input]") {
         ProjectionFixture fixture;
         const Input::ActionDescriptor jump{Input::ActionId{"jump"}, Input::ActionValueType::Digital, fixture.action.context};
         const Input::ActionDescriptor interact{Input::ActionId{"interact"}, Input::ActionValueType::Digital, fixture.action.context};
@@ -456,8 +458,22 @@ namespace Horo::XR {
             REQUIRE(frame.Commit().HasValue());
             commands.Capture(fixture.router, fixture.context);
         };
+        devices[0].state = devices[1].state = XRTrackedDeviceState::Tracked;
         capture(1);
-        devices[0].state = XRTrackedDeviceState::Disconnected;
+        SECTION("left controller disconnects") {
+            devices[0].state = XRTrackedDeviceState::Disconnected;
+        }
+        SECTION("left controller loses tracking and its action becomes unavailable") {
+            devices[0].state = XRTrackedDeviceState::TrackingLost;
+        }
+        SECTION("XR loses focus while the host window remains focused") {
+            fixture.focus = XRTrackingFocusState::Unfocused;
+            actions[0].active = false;
+        }
+        SECTION("XR becomes hidden before gameplay capture") {
+            fixture.visibility = XRTrackingVisibilityState::Hidden;
+            actions[0].active = false;
+        }
         actions[1].active = false;
         actions[1].x = 0;
         actions[0].x = 0;
@@ -465,7 +481,7 @@ namespace Horo::XR {
 
         const auto tick = commands.Consume(41);
         CHECK_FALSE(tick.jumpPressed);
-        CHECK(tick.interactPressed);
+        CHECK(tick.interactPressed == actions[0].active);
         CHECK(commands.Consume(42) == Input::GameplayInputFrame{.tick = 42});
     }
 

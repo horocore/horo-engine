@@ -112,8 +112,8 @@ namespace Horo::XR {
                 device == snapshot.Devices().end() || binding.role != device->role || binding.kind != sample.kind)
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             selected.set(sample.bindingIndex);
-            // A disconnected device reports withdrawal, not a released control that can retain pending presses.
-            if (device->state == XRTrackedDeviceState::Disconnected)
+            // Inactive samples withdraw queued presses. An active zero still reports an ordinary release.
+            if (!sample.active)
                 continue;
             values[count++] = {static_cast<std::uint16_t>(sample.bindingIndex), sample.x, sample.y, sample.active};
         }

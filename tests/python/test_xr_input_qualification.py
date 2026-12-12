@@ -55,7 +55,7 @@ def test_missing_scenario_rejected_even_when_discovery_and_results_agree(evidenc
 
 @pytest.mark.parametrize("required", [
     "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
-    "HoroXRActionBindingTests::XR disconnect withdraws only the lost controller's queued press in a shared projection",
+    "HoroXRActionBindingTests::XR loss withdraws only unavailable presses in a shared projection",
     "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
     "HoroEditorXrSetupModalTests::XR Setup queues and cancels only its exact session test",
     "HoroEditorXrSetupModalTests::XR Setup retains the consent scope on retry and follows current eye tracking after rejection",
