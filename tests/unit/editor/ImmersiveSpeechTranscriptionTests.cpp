@@ -781,7 +781,16 @@ namespace Horo::Editor {
             const auto stillMissed = CollectImmersiveSurfaceHits(mixedWithMiss, World, compatible.Value());
             REQUIRE(stillMissed);
             CHECK(stillMissed->hasMissedPress);
-            SECTION("A new plane invalidates the earlier miss without changing the recorded hit") {
+            enum class SurfaceChange {
+                NewHit,
+                AmbiguousHit,
+                WithdrawAll,
+                WithdrawReferenced
+            };
+            const auto change =
+                GENERATE(SurfaceChange::NewHit, SurfaceChange::AmbiguousHit, SurfaceChange::WithdrawAll, SurfaceChange::WithdrawReferenced);
+            CAPTURE(change);
+            if (change == SurfaceChange::NewHit) {
                 auto incoming = wall;
                 ++incoming.id.slot.index;
                 incoming.centerMeters.x = 4.0F;
@@ -795,7 +804,7 @@ namespace Horo::Editor {
                 CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, expanded.Value()));
                 return;
             }
-            SECTION("An intervening surface makes a previously unique press ambiguous") {
+            if (change == SurfaceChange::AmbiguousHit) {
                 auto nearer = moved;
                 ++nearer.id.slot.index;
                 nearer.centerMeters.y = 1.0F;
@@ -856,10 +865,9 @@ namespace Horo::Editor {
             CHECK(freshReview->hits[0].classification == floor.classification);
 
             const auto later = XR::XRRuntimeTime::Create(changedTime).Value();
-            SECTION("all planes are withdrawn") {
+            if (change == SurfaceChange::WithdrawAll) {
                 REQUIRE(publication.Publish(scope, later, {}).HasValue());
-            }
-            SECTION("only the referenced plane is withdrawn") {
+            } else {
                 auto other = wall;
                 ++other.id.slot.index;
                 other.centerMeters.x = 10;
