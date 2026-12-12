@@ -96,6 +96,7 @@ namespace Horo::Editor {
             AgentSceneCountSnapshot scene;
             std::uint64_t projectGeneration;
             SceneReviewClock::time_point expires;
+            SceneReviewClock::time_point retryAt;
         };
 
         /** @brief Frozen local payload and authority displayed before admitting a planning turn. */
@@ -107,7 +108,7 @@ namespace Horo::Editor {
             std::string endpoint;
             ModelRequest request;
             std::shared_ptr<const McpPlanCatalog> disclosure;
-            std::chrono::steady_clock::time_point retryAt{};
+            SceneReviewClock::time_point retryAt;
             bool showSchema{};
         };
 
@@ -1809,10 +1810,7 @@ namespace Horo::Editor {
                     return;
                 }
                 editPlanOffer_.emplace(source, session, *scene, std::move(consent).Value(), endpoint_, std::move(request),
-                                       std::move(disclosure));
-                const auto retry = modelRetryDeadlines_.find(RetryRoute(false, endpoint_));
-                if (retry != modelRetryDeadlines_.end())
-                    editPlanOffer_->retryAt = retry->second;
+                                       std::move(disclosure), LocalRetryDeadline());
                 editPlanRevisionConflict_.reset();
                 status_ = nullptr;
             }
@@ -1940,9 +1938,7 @@ namespace Horo::Editor {
                                  std::make_format_args(XrEditPlanLimits.maximumRounds, XrEditPlanLimits.maximumToolCalls));
                 Ui::WrappedText(width, planLimits, Theme::Muted(), fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                const bool delayed = offer.retryAt > std::chrono::steady_clock::now();
-                if (delayed)
-                    Ui::WrappedText(width, LocalizedText(locale, "rate_limited"), Theme::ConsoleWarning(), fonts);
+                const bool delayed = DrawLocalRetryDelay(locale, fonts, offer.retryAt);
                 const bool canSend = destinationVisible && !delayed && !exhausted && CanRunTurn();
                 if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, canSend))
                     SendEditPlan();
@@ -2162,7 +2158,8 @@ namespace Horo::Editor {
                 }
                 const auto scene = sceneCount_ && !contextProject_.empty() ? sceneCount_() : std::nullopt;
                 if (scene && ReviewButton(locale, "scene_query_review", sceneQueryButton_, ready))
-                    sceneQueryReview_ = SceneQueryReview{*scene, contextGeneration_, SceneReviewClock::now() + std::chrono::minutes{1}};
+                    sceneQueryReview_ = SceneQueryReview{*scene, contextGeneration_, SceneReviewClock::now() + std::chrono::minutes{1},
+                                                         LocalRetryDeadline()};
             }
 
             /** @brief Displays only host-defined tool details and flushes a stale or denied preview before dispatch. */
@@ -2192,8 +2189,9 @@ namespace Horo::Editor {
                 Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(),
                                 fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
+                const bool delayed = DrawLocalRetryDelay(locale, fonts, review.retryAt);
                 if (ReviewButton(locale, "ask_with_scene_count", sendSceneCountButton_,
-                                 destinationVisible && CanSendPrompt() && !exhausted)) {
+                                 destinationVisible && !delayed && !exhausted && CanSendPrompt())) {
                     sceneQueryReview_.reset();
                     Send(prompt_, review.scene.count);
                     return;
@@ -3393,6 +3391,21 @@ namespace Horo::Editor {
                     show("session_model_budget_usage", providerBudget_.SessionOperations(), *limits.session);
                 if (limits.project)
                     show("project_model_budget_usage", providerBudget_.ProjectOperations(contextProject_), *limits.project);
+            }
+
+            /** @brief Snapshot the delay once when review locks the local endpoint. Dispatch checks it independently. */
+            SceneReviewClock::time_point LocalRetryDeadline() const {
+                const auto retry = modelRetryDeadlines_.find(RetryRoute(false, endpoint_));
+                return retry == modelRetryDeadlines_.end() ? SceneReviewClock::time_point::min() : retry->second;
+            }
+
+            /** @brief Keep the disclosed request available for denial while the provider asks us to wait. */
+            bool DrawLocalRetryDelay(const ILocalizationService &locale, const Theme::Fonts &fonts,
+                                     const SceneReviewClock::time_point retryAt) const {
+                if (retryAt <= SceneReviewClock::now())
+                    return false;
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "rate_limited"), Theme::ConsoleWarning(), fonts);
+                return true;
             }
 
             /** @brief Explains an already exhausted budget beside the disabled approval. */

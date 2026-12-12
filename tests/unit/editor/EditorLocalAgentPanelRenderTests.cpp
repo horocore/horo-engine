@@ -2993,6 +2993,19 @@ namespace {
         fixture.Activate("###discover");
         CHECK(shows("The local provider limited requests."));
         CHECK(shows("Editor session AI operations 1/2"));
+
+        const auto sameEndpoint = std::string{endpoint} + "/";
+        fixture.Enter("##Endpoint", sameEndpoint.c_str());
+        fixture.Activate("###scene_query_review");
+        REQUIRE(shows("Current scene objects 3"));
+        CHECK(shows("The local provider limited requests."));
+        fixture.Activate("###ask_with_scene_count");
+        CHECK(shows("Current scene objects 3"));
+        CHECK(shows("Editor session AI operations 1/2"));
+        CHECK_FALSE(shows("Counting scene objects"));
+        fixture.Activate("###scene_query_deny");
+        CHECK(shows("Scene object count query was denied."));
+        CHECK_FALSE(shows("Current scene objects 3"));
     }
 
     TEST_CASE("Revoking the scene query stops the admitted turn before the model can run the tool", "[.][chat-http]") {
