@@ -2,27 +2,42 @@
 
 #include "Horo/Runtime/Ui/UiErrors.h"
 
+#include <optional>
+
 namespace Horo::Runtime::Ui {
     namespace {
-        /** @brief Inert keys initialized at explicit caption-domain composition, never reconstructed during frames. */
-        const std::array<SettingKey, 10> &Keys() {
-            static const std::array<SettingKey, 10> keys{SettingKey{"accessibility.captions.enabled"},
-                                                         SettingKey{"accessibility.captions.font_size"},
-                                                         SettingKey{"accessibility.captions.text_color"},
-                                                         SettingKey{"accessibility.captions.background_color"},
-                                                         SettingKey{"accessibility.captions.background_opacity"},
-                                                         SettingKey{"accessibility.captions.position"},
-                                                         SettingKey{"accessibility.captions.show_speaker"},
-                                                         SettingKey{"accessibility.captions.show_sound_descriptions"},
-                                                         SettingKey{"accessibility.captions.show_directional_indicators"},
-                                                         SettingKey{"accessibility.captions.safe_area_margin_percent"}};
-            return keys;
+        struct CaptionSetting final {
+            SettingKey key;
+            SettingValue initial;
+            std::optional<SettingIntegerRange> range;
+        };
+
+        /** @brief Shares the caption wire format between schema registration and frame capture. */
+        const std::array<CaptionSetting, 10> &Settings() {
+            constexpr SettingIntegerRange color{0, 0xffffffffLL};
+            static const std::array<CaptionSetting, 10> settings{{
+                {SettingKey{"accessibility.captions.enabled"}, false, {}},
+                {SettingKey{"accessibility.captions.font_size"}, std::int64_t{1000}, SettingIntegerRange{500, 3000}},
+                {SettingKey{"accessibility.captions.text_color"}, std::int64_t{0xffffffff}, color},
+                {SettingKey{"accessibility.captions.background_color"}, std::int64_t{255}, color},
+                {SettingKey{"accessibility.captions.background_opacity"}, std::int64_t{750}, SettingIntegerRange{0, 1000}},
+                {SettingKey{"accessibility.captions.position"}, std::int64_t{0}, SettingIntegerRange{0, 2}},
+                {SettingKey{"accessibility.captions.show_speaker"}, true, {}},
+                {SettingKey{"accessibility.captions.show_sound_descriptions"}, true, {}},
+                {SettingKey{"accessibility.captions.show_directional_indicators"}, false, {}},
+                {SettingKey{"accessibility.captions.safe_area_margin_percent"}, std::int64_t{5000}, SettingIntegerRange{0, 25000}},
+            }};
+            return settings;
         }
 
         /** @brief Reads one exact descriptor value without source fallback or allocation. */
         template <typename T> const T *Value(const ConfigurationSnapshot &snapshot, const std::size_t index) noexcept {
-            const auto *entry = snapshot.FindResolved(Keys()[index]);
-            return entry ? std::get_if<T>(&entry->value) : nullptr;
+            const auto &setting = Settings()[index];
+            const auto *entry = snapshot.FindResolved(setting.key);
+            const auto *value = entry ? std::get_if<T>(&entry->value) : nullptr;
+            if (value && setting.range && (*value < setting.range->minimum || *value > setting.range->maximum))
+                return nullptr;
+            return value;
         }
 
         /** @brief Decodes already range-checked packed RRGGBBAA into normalized components. */
@@ -37,17 +52,14 @@ namespace Horo::Runtime::Ui {
     ModuleConfigurationContribution MakeCaptionSettingsContribution() {
         ModuleConfigurationContribution contribution{.module = ModuleId{"horo.runtime.ui.captions"},
                                                      .ownerPrefix = "accessibility.captions"};
-        const std::array<SettingValue, 10>
-            defaults{false, std::int64_t{1000}, std::int64_t{0xffffffff}, std::int64_t{255}, std::int64_t{750}, std::int64_t{0}, true, true,
-                     false, std::int64_t{5000}};
-        const auto &keys = Keys();
-        for (std::size_t i = 0; i < keys.size(); ++i) {
-            const auto type = std::holds_alternative<bool>(defaults[i]) ? SettingValueType::Boolean : SettingValueType::Integer;
+        for (const auto &setting : Settings()) {
+            const auto type = setting.range ? SettingValueType::Integer : SettingValueType::Boolean;
             contribution.settings.push_back(
-                {keys[i], type, defaults[i], SettingScope::User, ReloadPolicy::NextFrame, SettingSensitivity::Public,
+                {setting.key, type, setting.initial, SettingScope::User, ReloadPolicy::NextFrame, SettingSensitivity::Public,
                  ConfigurationSourcePolicy{ConfigurationSourceMask::User | ConfigurationSourceMask::Session |
                                                ConfigurationSourceMask::Invocation | ConfigurationSourceMask::PackagedProfile,
-                                           false}});
+                                           false},
+                 false, setting.range ? SettingValidation{*setting.range} : SettingValidation{}});
         }
         return contribution;
     }
@@ -64,9 +76,7 @@ namespace Horo::Runtime::Ui {
         const auto *sound = Value<bool>(snapshot, 7);
         const auto *direction = Value<bool>(snapshot, 8);
         const auto *margin = Value<std::int64_t>(snapshot, 9);
-        if (!enabled || !scale || !text || !background || !opacity || !position || !speaker || !sound || !direction || !margin ||
-            *scale < 500 || *scale > 3000 || *text < 0 || *text > 0xffffffffLL || *background < 0 || *background > 0xffffffffLL ||
-            *opacity < 0 || *opacity > 1000 || *position < 0 || *position > 2 || *margin < 0 || *margin > 25000)
+        if (!enabled || !scale || !text || !background || !opacity || !position || !speaker || !sound || !direction || !margin)
             return Result<CaptionSettingsSnapshot>::Failure(MakeError(UiErrors::CaptionInvalid));
         CaptionAppearance appearance{*enabled,
                                      static_cast<float>(*scale) / 1000,

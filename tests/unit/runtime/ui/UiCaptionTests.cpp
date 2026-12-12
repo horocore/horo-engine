@@ -19,6 +19,17 @@ namespace Horo::Runtime::Ui {
         CaptionCue Cue(const std::uint64_t sequence, const std::uint64_t start = 10) {
             return {{1, sequence}, CaptionCueKind::Dialogue, 0, 1, start, 20};
         }
+
+        ConfigurationSchema CaptionSchema(const bool validate = true) {
+            ConfigurationSchema schema;
+            for (auto descriptor : MakeCaptionSettingsContribution().settings) {
+                if (!validate)
+                    descriptor.validation = {};
+                REQUIRE(schema.Register(descriptor).HasValue());
+            }
+            REQUIRE(schema.Seal().HasValue());
+            return schema;
+        }
     }  // namespace
 
     TEST_CASE("Caption callback transport does not allocate or reclaim catalog text", "[runtime_ui][captions][allocation]") {
@@ -77,10 +88,7 @@ namespace Horo::Runtime::Ui {
     }
 
     TEST_CASE("Caption appearance applies one complete live configuration revision", "[runtime_ui][captions][configuration]") {
-        ConfigurationSchema schema;
-        for (const auto &descriptor : MakeCaptionSettingsContribution().settings)
-            REQUIRE(schema.Register(descriptor).HasValue());
-        REQUIRE(schema.Seal().HasValue());
+        const auto schema = CaptionSchema();
         ConfigurationResolutionRequest inputs;
         const auto first = CaptionSettingsSnapshot::Capture(ConfigurationResolver::Resolve(schema, inputs, 1).Value());
         REQUIRE(first.HasValue());
@@ -104,7 +112,94 @@ namespace Horo::Runtime::Ui {
         REQUIRE(first.Value().Revision() == 1);
         REQUIRE(first.Value().Appearance().fontScale == 1);
         inputs.user[SettingKey{"accessibility.captions.font_size"}].value = std::int64_t{499};
-        REQUIRE(CaptionSettingsSnapshot::Capture(ConfigurationResolver::Resolve(schema, inputs, 3).Value()).HasError());
+        CHECK(ConfigurationResolver::Resolve(schema, inputs, 3).HasError());
+        const auto malformed = ConfigurationResolver::Resolve(CaptionSchema(false), inputs, 3);
+        REQUIRE(malformed.HasValue());
+        REQUIRE(CaptionSettingsSnapshot::Capture(malformed.Value()).HasError());
+    }
+
+    TEST_CASE("Caption appearance rejects out-of-range edits before publication", "[runtime_ui][captions][configuration]") {
+        ConfigurationService service{CaptionSchema()};
+        const auto initial = service.Snapshot();
+        const SettingKey enabled{"accessibility.captions.enabled"};
+        const auto check = [&](const char *name, const std::int64_t minimum, const std::int64_t maximum) {
+            INFO(name);
+            const SettingKey key{name};
+            for (const auto invalid : {minimum - 1, maximum + 1}) {
+                const ConfigurationDraft draft{.baseRevision = initial.Revision(),
+                                               .proposedValues = {{enabled, true}, {key, invalid}},
+                                               .source = ConfigurationSource::User};
+                REQUIRE(service.Commit(draft).HasError());
+                CHECK(service.Snapshot().Revision() == initial.Revision());
+            }
+        };
+        check("accessibility.captions.font_size", 500, 3000);
+        check("accessibility.captions.text_color", 0, 0xffffffffLL);
+        check("accessibility.captions.background_color", 0, 0xffffffffLL);
+        check("accessibility.captions.background_opacity", 0, 1000);
+        check("accessibility.captions.position", 0, 2);
+        check("accessibility.captions.safe_area_margin_percent", 0, 25000);
+        const auto retained = CaptionSettingsSnapshot::Capture(service.Snapshot());
+        REQUIRE(retained.HasValue());
+        CHECK_FALSE(retained.Value().Appearance().enabled);
+    }
+
+    TEST_CASE("Caption appearance changes use only supported next-frame sources", "[runtime_ui][captions][configuration]") {
+        const auto settings = MakeCaptionSettingsContribution().settings;
+        REQUIRE(settings.size() == 10);
+        for (const auto &setting : settings) {
+            CHECK(setting.scope == SettingScope::User);
+            CHECK(setting.reloadPolicy == ReloadPolicy::NextFrame);
+            for (const auto source : {ConfigurationSource::Invocation, ConfigurationSource::Session, ConfigurationSource::User,
+                                      ConfigurationSource::PackagedProfile})
+                CHECK(ConfigurationSchema::AllowsSource(setting, source));
+            CHECK_FALSE(ConfigurationSchema::AllowsSource(setting, ConfigurationSource::Environment));
+            CHECK_FALSE(ConfigurationSchema::AllowsSource(setting, ConfigurationSource::Project));
+        }
+    }
+
+    TEST_CASE("Caption user settings survive temporary overrides with exact wire units", "[runtime_ui][captions][configuration]") {
+        const auto schema = CaptionSchema();
+        const SettingKey size{"accessibility.captions.font_size"};
+        const SettingKey speaker{"accessibility.captions.show_speaker"};
+        const SettingKey margin{"accessibility.captions.safe_area_margin_percent"};
+        ConfigurationResolutionRequest inputs;
+        inputs.packagedProfile[size].value = std::int64_t{500};
+        inputs.user[size].value = std::int64_t{1250};
+        inputs.user[speaker].value = false;
+        inputs.user[margin].value = std::int64_t{5375};
+        inputs.user[SettingKey{"accessibility.captions.background_color"}].value = std::int64_t{0xff0000ff};
+        inputs.user[SettingKey{"accessibility.captions.position"}].value = std::int64_t{2};
+        inputs.user[SettingKey{"accessibility.captions.show_directional_indicators"}].value = true;
+        inputs.session[size].value = std::int64_t{2000};
+        inputs.session[speaker].value = true;
+        inputs.invocation[size].value = std::int64_t{3000};
+        inputs.invocation[margin].value = std::int64_t{25000};
+        const auto resolved = ConfigurationResolver::Resolve(schema, inputs, 1);
+        REQUIRE(resolved.HasValue());
+        const auto live = CaptionSettingsSnapshot::Capture(resolved.Value());
+        REQUIRE(live.HasValue());
+        CHECK(live.Value().Appearance().fontScale == 3.0F);
+        CHECK(live.Value().Appearance().showSpeaker);
+        CHECK(live.Value().Appearance().safeAreaMarginPercent == 25.0F);
+
+        const auto saved = resolved.Value().SourceToJson(ConfigurationSource::User);
+        const auto user = ConfigurationResolver::ParseDocument(schema, saved, "user");
+        REQUIRE(user.HasValue());
+        const auto restored = ConfigurationResolver::Resolve(schema, {.user = user.Value()}, 2);
+        REQUIRE(restored.HasValue());
+        const auto snapshot = CaptionSettingsSnapshot::Capture(restored.Value());
+        REQUIRE(snapshot.HasValue());
+        const auto &appearance = snapshot.Value().Appearance();
+        CHECK(appearance.fontScale == 1.25F);
+        CHECK_FALSE(appearance.showSpeaker);
+        CHECK(appearance.safeAreaMarginPercent == 5.375F);
+        CHECK(appearance.backgroundColor == std::array<float, 4>{1, 0, 0, 1});
+        CHECK(appearance.position == CaptionPosition::FollowSpeaker);
+        CHECK(appearance.showDirectionalIndicators);
+
+        inputs.user[size].value = std::int64_t{499};
+        CHECK(ConfigurationResolver::Resolve(schema, inputs, 3).HasError());
     }
 
     TEST_CASE("Caption safe areas preserve measured typography on reference aspect ratios", "[runtime_ui][captions][layout]") {
@@ -148,10 +243,7 @@ namespace Horo::Runtime::Ui {
     }
 
     TEST_CASE("Configured fractional margins keep exact-fit captions inside offset viewports", "[runtime_ui][captions][layout]") {
-        ConfigurationSchema schema;
-        for (const auto &setting : MakeCaptionSettingsContribution().settings)
-            REQUIRE(schema.Register(setting).HasValue());
-        REQUIRE(schema.Seal().HasValue());
+        const auto schema = CaptionSchema();
         ConfigurationResolutionRequest inputs;
         inputs.user.emplace(SettingKey{"accessibility.captions.enabled"}, ConfigurationInputValue{true, {}});
         inputs.user.emplace(SettingKey{"accessibility.captions.safe_area_margin_percent"}, ConfigurationInputValue{std::int64_t{5300}, {}});

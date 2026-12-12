@@ -630,8 +630,15 @@ configuration schema accepts only the canonical visual keys below.
 | Setting Key | Type | Default | Scope | Description |
 |---|---|---|---|---|
 | `accessibility.captions.enabled` | `bool` | `false` | `User` | Master closed captions toggle |
-| `accessibility.captions.font_size` | `float` | `1.0` | `User` | Caption text scale multiplier |
-| `accessibility.captions.show_speaker` | `bool` | `true` | `User` | Show speaker name prefix |
+| `accessibility.captions.font_size` | `integer` | `1000` | `User` | Text scale in thousandths, 500–3000 inclusive |
+| `accessibility.captions.text_color` | `integer` | `4294967295` | `User` | Packed RRGGBBAA, 0–4294967295. Default opaque white |
+| `accessibility.captions.background_color` | `integer` | `255` | `User` | Packed RRGGBBAA, 0–4294967295. Default opaque black |
+| `accessibility.captions.background_opacity` | `integer` | `750` | `User` | Background alpha multiplier in thousandths, 0–1000 inclusive |
+| `accessibility.captions.position` | `integer` | `0` | `User` | 0 bottom, 1 top, 2 follow speaker with bottom fallback |
+| `accessibility.captions.show_speaker` | `bool` | `true` | `User` | Show the localized speaker name when supplied |
+| `accessibility.captions.show_sound_descriptions` | `bool` | `true` | `User` | Include sound and music descriptions |
+| `accessibility.captions.show_directional_indicators` | `bool` | `false` | `User` | Request directional labels from the text owner |
+| `accessibility.captions.safe_area_margin_percent` | `integer` | `5000` | `User` | Margin per edge in thousandths of a percent, 0–25000 |
 | `accessibility.colorblind.mode` | `enum` | `None` | `User` | Colorblind filter mode |
 | `accessibility.colorblind.severity` | `float` | `1.0` | `User` | Color transform strength |
 | `accessibility.input.sticky_keys` | `bool` | `false` | `User` | Enable sequential modifier chords |
