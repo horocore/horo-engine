@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -20,14 +21,21 @@ namespace Horo::Physics {
             return std::abs(squaredNorm - 1.0) <= PhysicsQueryUnitVectorSquaredNormTolerance;
         }
 
+        /** @brief Bound casts to the longest local segment before single-precision intersection products can overflow. */
+        [[nodiscard]] Result<void> ValidateTravel(const Math::Vec3 direction, const float distanceMeters) {
+            constexpr float diagonal = 2.0F * MaximumPhysicsLocalHalfExtentMeters * std::numbers::sqrt3_v<float>;
+            if (!IsUnitDirection(direction) || !std::isfinite(distanceMeters) || distanceMeters <= 0 || distanceMeters > diagonal)
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid,
+                              "Casts require a unit direction and positive travel within the local cube diagonal."));
+            return Result<void>::Success();
+        }
+
         /** @brief Validates ray geometry in the active origin frame. */
         [[nodiscard]] Result<void> ValidateGeometry(const PhysicsRayQuery &query, const PhysicsWorldId) {
-            if (!Math::IsFinite(query.origin) || !IsUnitDirection(query.direction) || !std::isfinite(query.maximumDistanceMeters) ||
-                query.maximumDistanceMeters <= 0)
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
-                                                       "Ray queries require a finite origin, unit direction and "
-                                                       "positive distance."));
-            return Result<void>::Success();
+            if (!Math::IsFinite(query.origin))
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Ray queries require a finite origin."));
+            return ValidateTravel(query.direction, query.maximumDistanceMeters);
         }
 
         /** @brief Validates resident swept shape identity and finite motion. */
@@ -36,11 +44,7 @@ namespace Horo::Physics {
                 return owner;
             if (const auto pose = ValidatePhysicsPose(query.pose); pose.HasError())
                 return pose;
-            if (!IsUnitDirection(query.direction) || !std::isfinite(query.maximumDistanceMeters) || query.maximumDistanceMeters <= 0)
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
-                                                       "Sweep queries require a unit direction and positive finite "
-                                                       "distance."));
-            return Result<void>::Success();
+            return ValidateTravel(query.direction, query.maximumDistanceMeters);
         }
 
         /** @brief Validates resident overlap shape identity and pose. */
@@ -70,9 +74,7 @@ namespace Horo::Physics {
             if (const auto capsule = ValidateGeometry(PhysicsCapsuleOverlapQuery{query.capsule, query.position, query.up}, world);
                 capsule.HasError())
                 return capsule;
-            if (!IsUnitDirection(query.direction) || !std::isfinite(query.maximumDistanceMeters) || query.maximumDistanceMeters <= 0)
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
-            return Result<void>::Success();
+            return ValidateTravel(query.direction, query.maximumDistanceMeters);
         }
 
         /** @brief Validates one point in the active origin frame. */

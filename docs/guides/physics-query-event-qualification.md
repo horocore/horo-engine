@@ -31,6 +31,19 @@ the unload race. The owner alone executes queries and retires the world.
 Workers only poll copied results. This procedure does not qualify off-thread
 solver access or immutable broadphase snapshots.
 
+## Cast travel boundaries
+
+Run `build/check/tests/HoroPhysicsTests '[query-travel]'` with native Physics.
+The descriptor case accepts 1 m and the hard local cube diagonal for rays,
+resident sweeps and inline capsule sweeps. It rejects zero, the next float
+above that diagonal, very large finite values, infinity and NaN.
+
+World 8771 places a sphere of radius 0.5 m at Z = −5 m. A ray from the origin
+along negative Z with travel `1e19` m must return `DescriptorInvalid`, leave
+the caller's hit buffer untouched and consume no batch slot. Retrying at the
+diagonal must hit the sphere at 4.5 m within 0.001 m on both paths in the
+same tick, with one queued command allowed.
+
 ## Mixed query gate
 
 Run the following case on each desktop build with native Physics enabled. Use

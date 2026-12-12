@@ -1080,6 +1080,18 @@ storage. A descriptor names one exact `PhysicsWorldId` and non-zero scene
 generation. Resident shape/body selectors remain non-owning generation-checked
 handles and are revalidated by the receiving world.
 
+Rays, resident sweeps and inline capsule sweeps require a unit direction and
+positive finite `maximumDistanceMeters` at most the diagonal of the hard
+ADR-084 local cube. This inclusive limit is
+`2.0F * MaximumPhysicsLocalHalfExtentMeters * std::numbers::sqrt3_v<float>`
+(about 28,377.92 m). It covers every segment between two local points.
+It limits travel alone, independent of narrower body admission settings.
+Very long finite casts can overflow single-precision intersection products
+and report a false miss. Immediate and batch validation return
+`DescriptorInvalid` for excessive travel before execution or reservation.
+Callers using a large finite sentinel for an unbounded cast must supply a
+local segment length when upgrading. No persisted data or ABI changes.
+
 `Closest` and `Any` admit exactly one result; `Any` uses the same deterministic
 closest-first winner as `Closest` while expressing that only one admissible hit is
 needed. `All` admits at most the descriptor's bounded maximum.
