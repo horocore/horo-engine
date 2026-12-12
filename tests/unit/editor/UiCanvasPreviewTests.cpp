@@ -186,6 +186,54 @@ TEST_CASE("Canvas focus preview uses authored participation and ancestor eligibi
     CHECK(SerializeUiDocument(source).Value() == before);
 }
 
+TEST_CASE("Canvas spatial simulation uses candidate hit boxes independently of sequential focus order", "[ui_canvas][preview][focus]") {
+    const auto root = Id<UiElementId>(3);
+    const auto left = Id<UiElementId>(4);
+    const auto right = Id<UiElementId>(5);
+    const auto middle = Id<UiElementId>(6);
+    const auto document = [&](const std::uint64_t revision, const bool enabled) {
+        UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(revision).Value()};
+        REQUIRE(builder.AddCanvas({.id = Id<UiCanvasId>(2), .rootElement = root}).HasValue());
+        auto canvas = CreateUiElement(UiElementKind::Canvas, root, {}).Value();
+        canvas.presentation->state.focusable = false;
+        REQUIRE(builder.AddElement(canvas).HasValue());
+        const auto button = [&](const UiElementId id, const UiScalar x) {
+            auto control = CreateUiElement(UiElementKind::Button, id, root).Value();
+            control.presentation->state.enabled = id != middle || enabled;
+            auto &layout = control.presentation->layout;
+            layout.positioning = UiLayoutPositioning::Absolute;
+            layout.width = UiLength::Dip(50 * 64);
+            layout.height = UiLength::Dip(30 * 64);
+            layout.offsets.left = x * 64;
+            REQUIRE(builder.AddElement(control).HasValue());
+        };
+        button(left, 10);
+        button(right, 210);
+        button(middle, 110);
+        return std::move(builder).Build().Value();
+    };
+    const auto instance = Instance();
+    const auto first = BuildUiCanvasPreview(document(1, true), {}, instance);
+    REQUIRE(first.HasValue());
+    CHECK(first.Value().focusOrder == std::vector{left, right, middle});
+    const auto retained = first.Value();
+    using enum UiNavigationDirection;
+    const auto links = PreviewUiCanvasNeighbors(retained, middle);
+    REQUIRE(links.HasValue());
+    CHECK(links.Value().Target(Left) == left);
+    CHECK(links.Value().Target(Right) == right);
+    CHECK_FALSE(links.Value().Target(Up).IsValid());
+    CHECK_FALSE(links.Value().Target(Down).IsValid());
+    CHECK(PreviewUiCanvasNeighbors(retained, root).HasError());
+    CHECK(PreviewUiCanvasNeighbors(retained, Id<UiElementId>(100)).HasError());
+    const auto reloaded = BuildUiCanvasPreview(document(2, false), {}, instance);
+    REQUIRE(reloaded.HasValue());
+    CHECK(PreviewUiCanvasNeighbors(reloaded.Value(), middle).HasError());
+    CHECK(PreviewUiCanvasNeighbors(reloaded.Value(), left).Value().Target(Right) == right);
+    CHECK(PreviewUiCanvasNeighbors(retained, left).Value().Target(Right) == middle);
+    CHECK(PreviewUiCanvasNeighbors({}, left).HasError());
+}
+
 TEST_CASE("Preview user scale selects responsive layouts independently of canvas zoom", "[ui_canvas][preview][accessibility]") {
     const auto source = Document(true, nullptr, {.width = {.maximum = 600 * 64}});
     const auto before = SerializeUiDocument(source).Value();

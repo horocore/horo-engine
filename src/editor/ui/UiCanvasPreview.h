@@ -6,6 +6,7 @@
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/UiInspectorResources.h"
 #include "Horo/Runtime/Ui/UiDiagnostics.h"
+#include "Horo/Runtime/Ui/UiFocusGraph.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
 #include "Horo/Runtime/Ui/UiPresentationProfiles.h"
 
@@ -25,6 +26,14 @@ namespace Horo::Editor {
                                                                const UiInspectorResourceSnapshot *resources = nullptr,
                                                                std::optional<Runtime::Ui::UiDiagnosticRecord> *problem = nullptr,
                                                                Runtime::Ui::UiStylePropertyId *styleProblem = nullptr);
+
+    /** @brief Queries automatic cardinal neighbors without moving focus or adopting a live presentation.
+     * @param preview Evaluated workspace preview, borrowed on its owner thread outside drawing.
+     * @param selection Exact stable ID in this preview.
+     * @return Stable automatic links or a typed unavailable, stale or layout error.
+     */
+    [[nodiscard]] Result<Runtime::Ui::UiFocusNeighborLinks> PreviewUiCanvasNeighbors(const UiCanvasPreview &preview,
+                                                                                   Runtime::Ui::UiElementId selection);
 
     /** @brief Convert a completed logical drag into one canonical presentation transaction.
      * @param element Current authored element. @param box Actual preview box at gesture start.

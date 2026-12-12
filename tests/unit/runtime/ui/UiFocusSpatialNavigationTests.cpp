@@ -148,6 +148,105 @@ namespace Horo::Runtime::Ui {
             CHECK(graph.RevealInLayout(reflow.Value()).HasError());
         }
 
+        TEST_CASE("Authoring previews all automatic directions without publishing geometry or following authored links",
+                  "[runtime_ui][focus][spatial][preview]") {
+            Fixture f;
+            f.nodes[3].focusable = true;
+            f.nodes[2].links.targets[0] = f.nodes[5].id;
+            f.nodes[2].links.targets[5] = f.nodes[5].id;
+            auto graph = f.Graph();
+            f.Apply(graph);
+            const auto owner = graph.Owner();
+            f.evaluator.boxes[2].origin = {200, 200};
+            f.evaluator.boxes[1].origin = {200, 100};
+            f.evaluator.boxes[3].origin = {200, 300};
+            f.evaluator.boxes[4].origin = {300, 200};
+            f.evaluator.boxes[5].origin = {100, 200};
+            const auto candidate = f.Publish(2);
+            REQUIRE(candidate.HasValue());
+            const auto before = ::Horo::Tests::AllocationProbe::Count();
+            const auto preview = graph.PreviewSpatialNeighbors(candidate.Value(), f.nodes[2].element);
+            const auto after = ::Horo::Tests::AllocationProbe::Count();
+            REQUIRE(preview.HasValue());
+            CHECK(after == before);
+            CHECK(preview.Value().Target(Up) == f.nodes[1].id);
+            CHECK(preview.Value().Target(Down) == f.nodes[3].id);
+            CHECK(preview.Value().Target(Right) == f.nodes[4].id);
+            CHECK(preview.Value().Target(Left) == f.nodes[5].id);
+            CHECK_FALSE(preview.Value().Target(Next).IsValid());
+            CHECK_FALSE(preview.Value().Target(Previous).IsValid());
+            CHECK(graph.Owner() == owner);
+            CHECK(graph.CurrentFocus().Value()->element == f.nodes[1].element);
+            f.MovesTo(graph, Right, 2);
+            f.MovesTo(graph, Right, 5);
+        }
+
+        TEST_CASE("Authoring spatial previews respect modal boundaries and current participation before presentation",
+                  "[runtime_ui][focus][spatial][preview]") {
+            Fixture f;
+            f.descriptor.wrap = UiFocusWrapPolicy::Horizontal;
+            f.evaluator.boxes[5].extent.width = 0;
+            auto graph = f.Graph();
+            const auto modal = graph.PushModal({f.nodes[3].element, f.nodes[3].id, f.nodes[4].id});
+            REQUIRE(modal.HasValue());
+            const auto candidate = f.Publish();
+            REQUIRE(candidate.HasValue());
+            const auto preview = [&](const std::size_t index) {
+                return graph.PreviewSpatialNeighbors(candidate.Value(), f.nodes[index].element);
+            };
+            const auto rejected = [&](const std::size_t index, const ErrorCodeDescriptor &error) {
+                const auto result = preview(index);
+                REQUIRE(result.HasError());
+                CHECK(result.ErrorValue().code.Value() == error.code.Value());
+            };
+            rejected(1, UiErrors::FocusModalBoundaryViolation);
+            rejected(3, UiErrors::FocusTargetUnavailable);
+            rejected(5, UiErrors::FocusTargetUnavailable);
+            const auto isolated = preview(4);
+            REQUIRE(isolated.HasValue());
+            CHECK_FALSE(isolated.Value().Target(Left).IsValid());
+            CHECK_FALSE(isolated.Value().Target(Right).IsValid());
+
+            f.evaluator.boxes[5].extent.width = 20;
+            const auto updated = f.Publish(2);
+            REQUIRE(updated.HasValue());
+            const auto wrapped = graph.PreviewSpatialNeighbors(updated.Value(), f.nodes[4].element);
+            REQUIRE(wrapped.HasValue());
+            CHECK(wrapped.Value().Target(Left) == f.nodes[5].id);
+            CHECK(graph.Move(Left).Value().kind == UiFocusChangeKind::NoTarget);
+            REQUIRE(graph.SetParticipation(graph.Owner(), {f.nodes[3].element, false, false, true}).HasValue());
+            rejected(4, UiErrors::FocusTargetUnavailable);
+            REQUIRE(graph.SetParticipation(graph.Owner(), {f.nodes[3].element, false, true, false}).HasValue());
+            rejected(4, UiErrors::FocusTargetUnavailable);
+            REQUIRE(graph.PopModal(modal.Value().modal).HasValue());
+            CHECK(graph.CurrentFocus().Value()->element == f.nodes[1].element);
+        }
+
+        TEST_CASE("Authoring spatial previews reject stale layouts and sources and close with their graph",
+                  "[runtime_ui][focus][spatial][preview]") {
+            Fixture f;
+            auto graph = f.Graph();
+            const auto previous = f.Publish();
+            const auto current = f.Publish(2);
+            REQUIRE(previous.HasValue());
+            REQUIRE(current.HasValue());
+            REQUIRE(graph.UpdateLayout(current.Value()).HasValue());
+            const auto source = f.nodes[1].element;
+            auto recycled = source;
+            ++recycled.generation;
+            const auto stale = graph.PreviewSpatialNeighbors(previous.Value(), source);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == UiErrors::FocusSourceStale.code.Value());
+            const auto missing = graph.PreviewSpatialNeighbors(current.Value(), recycled);
+            REQUIRE(missing.HasError());
+            CHECK(missing.ErrorValue().code.Value() == UiErrors::FocusTargetUnavailable.code.Value());
+            f.MovesTo(graph, Right, 2);
+            graph.Shutdown();
+            const auto stopped = graph.PreviewSpatialNeighbors(current.Value(), source);
+            REQUIRE(stopped.HasError());
+            CHECK(stopped.ErrorValue().code.Value() == UiErrors::FocusLifecycleUnavailable.code.Value());
+        }
+
         TEST_CASE("Spatial focus ranks actual layout beams and stable identities", "[runtime_ui][focus][spatial]") {
             Fixture f;
             f.evaluator.boxes[1] = {{0, 0}, {20, 20}};

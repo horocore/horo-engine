@@ -678,6 +678,13 @@ keep their authored links; owners enabling geometry call UpdateLayout after crea
 or replacement and after adopting a newly presented layout. No public header ownership
 or target dependency changes are required: both contracts remain RuntimeUi-owned.
 
+`UiFocusGraph::PreviewSpatialNeighbors` lets an authoring tool inspect the four
+automatic directions from an eligible source in a matching layout candidate.
+It uses the same spatial ranking, modal boundaries and wrap as runtime navigation.
+It ignores authored links and leaves Next and Previous empty. This owner-thread
+read borrows layout scratch outside aggregate publication. It never adopts a
+candidate revision or changes presented geometry, focus or restoration state.
+
 Cardinal Move uses authored links first. Without a link it searches positive-area
 layout boxes inside the active modal, excluding nonfocusable nodes and hidden or
 disabled ancestor paths. In the requested center half-plane it ranks perpendicular

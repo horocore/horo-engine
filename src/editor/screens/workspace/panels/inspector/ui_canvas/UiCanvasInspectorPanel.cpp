@@ -39,6 +39,27 @@ namespace Horo::Editor {
                                .style = {.width = Ui::StyleWidth::FillAvailable}});
         }
 
+        /** @brief Present only automatic directions supplied by the accepted preview for this selection. */
+        UiElementId DrawSpatialNeighbors(const EditorGuiContext &context, const UiCanvasWorkspaceDocument &source, const bool enabled) {
+            Ui::FieldLabel(Label(context, "focus_neighbors"), context.theme.fonts);
+            if (!ImGui::BeginTable("focus_neighbors", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings))
+                return {};
+            UiElementId selected;
+            const auto direction = [&](const UiNavigationDirection edge, const char *key) {
+                ImGui::TableNextColumn();
+                const auto target = source.preview.selectedSpatialNeighbors.Target(edge);
+                if (Action(context, key, enabled && target.IsValid() && target != source.selection))
+                    selected = target;
+            };
+            using enum UiNavigationDirection;
+            direction(Up, "focus_up");
+            direction(Down, "focus_down");
+            direction(Left, "focus_left");
+            direction(Right, "focus_right");
+            ImGui::EndTable();
+            return selected;
+        }
+
         /** @brief Inspect adjacent participants in the cached runtime order without moving live focus or editing source. */
         UiElementId DrawFocusOrder(const EditorGuiContext &context, const UiCanvasWorkspaceDocument &source, const bool enabled) {
             const auto &preview = source.preview;
@@ -60,9 +81,10 @@ namespace Horo::Editor {
             const auto next = position < order.size() ? order[position] : UiElementId{};
             const bool back = Action(context, "focus_previous", enabled && previous.IsValid());
             const bool forward = Action(context, "focus_next", enabled && next.IsValid());
+            const auto spatial = DrawSpatialNeighbors(context, source, enabled && !back && !forward);
             if (back)
                 return previous;
-            return forward ? next : UiElementId{};
+            return forward ? next : spatial;
         }
 
         /** @brief Capture canonical UUID presentation only on source/input changes. */

@@ -140,7 +140,7 @@ namespace Horo::Runtime::Ui {
             return false;
         }
 
-        [[nodiscard]] bool IsAllowed(const std::size_t index) const noexcept {
+        [[nodiscard]] bool IsAllowed(const std::size_t index, std::span<const LayoutNodeEvidence> preview = {}) const noexcept {
             if (index >= nodes.size() || !IsWithinModal(index))
                 return false;
             if (const UiFocusNodeDescriptor &node = nodes[index].descriptor; !node.focusable)
@@ -148,7 +148,8 @@ namespace Horo::Runtime::Ui {
             std::size_t current = index;
             for (std::uint32_t depth = 0; depth < MaximumUiFocusGraphDepth; ++depth) {
                 const Node &ancestor = nodes[current];
-                if (!ancestor.descriptor.enabled || !ancestor.descriptor.visible || !ancestor.presentationEligible)
+                const bool eligible = preview.empty() ? ancestor.presentationEligible : preview[current].eligible;
+                if (!ancestor.descriptor.enabled || !ancestor.descriptor.visible || !eligible)
                     return false;
                 if (ancestor.parentIndex == InvalidIndex)
                     return true;
@@ -406,7 +407,8 @@ namespace Horo::Runtime::Ui {
         }
 
         /** @brief Searches the bounded active modal using integer geometry and stable-ID ties, without allocation. */
-        [[nodiscard]] std::optional<std::size_t> SpatialTarget(std::size_t source, UiNavigationDirection direction) const noexcept;
+        [[nodiscard]] std::optional<std::size_t> SpatialTarget(std::size_t source, UiNavigationDirection direction,
+                                                               std::span<const LayoutNodeEvidence> preview = {}) const noexcept;
 
         UiFocusGraphDescriptor descriptor;
         std::vector<Node> nodes;

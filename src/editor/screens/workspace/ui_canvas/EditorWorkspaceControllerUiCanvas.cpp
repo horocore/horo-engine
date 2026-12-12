@@ -83,6 +83,7 @@ namespace Horo::Editor {
         void RefreshSelectedLayout(UiCanvasPreviewPresentation &preview, const Runtime::Ui::UiElementId selection) {
             preview.selectedLayout.reset();
             preview.selectedFocusPosition = 0;
+            preview.selectedSpatialNeighbors = {};
             if (!preview.layout || !selection.IsValid())
                 return;
             const auto &boxes = preview.layout->boxes;
@@ -92,8 +93,14 @@ namespace Horo::Editor {
             preview.selectedLayout = *box;
             const auto &order = preview.layout->focusOrder;
             const auto target = std::ranges::find(order, selection);
-            if (target != order.end())
-                preview.selectedFocusPosition = static_cast<std::size_t>(target - order.begin()) + 1;
+            if (target == order.end())
+                return;
+            preview.selectedFocusPosition = static_cast<std::size_t>(target - order.begin()) + 1;
+            const auto neighbors = PreviewUiCanvasNeighbors(*preview.layout, selection);
+            if (neighbors.HasValue())
+                preview.selectedSpatialNeighbors = neighbors.Value();
+            else if (neighbors.ErrorValue().code.Value() != Runtime::Ui::UiErrors::FocusTargetUnavailable.code.Value())
+                preview.diagnostic = neighbors.ErrorValue();
         }
 
         /** @brief Publish geometry and failure evidence from the same evaluation. */

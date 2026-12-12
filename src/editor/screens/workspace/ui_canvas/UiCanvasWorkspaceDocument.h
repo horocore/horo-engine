@@ -8,6 +8,7 @@
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiDiagnostics.h"
 #include "Horo/Runtime/Ui/UiDocument.h"
+#include "Horo/Runtime/Ui/UiFocusGraph.h"
 #include "editor/ui/UiCanvasPreviewTypes.h"
 
 #include <cstddef>
@@ -27,6 +28,7 @@ namespace Horo::Editor {
         std::optional<UiCanvasPreview> layout;
         std::optional<UiCanvasPreviewBox> selectedLayout;
         std::size_t selectedFocusPosition{}; /**< One-based position in the cached initial focus order, zero when excluded. */
+        Runtime::Ui::UiFocusNeighborLinks selectedSpatialNeighbors; /**< Automatic directions from the current preview selection. */
         std::optional<Error> diagnostic;
         std::optional<Runtime::Ui::UiDiagnosticRecord> problem;
         Runtime::Ui::UiStylePropertyId problemStyleProperty;

@@ -11,6 +11,12 @@
 #include <set>
 
 namespace Horo::Editor {
+    /** @brief The graph and immutable layout share one evaluation and never borrow the source document. */
+    struct UiCanvasSpatialPreview final {
+        Runtime::Ui::UiFocusGraph graph;
+        Runtime::Ui::UiLayoutSnapshot layout;
+    };
+
     namespace {
         using namespace Runtime::Ui;
 
@@ -286,9 +292,10 @@ namespace Horo::Editor {
             return Result<std::optional<UiPresentationProfileId>>::Success(selected.Value().profile);
         }
 
-        /** @brief Copies initial sequential participation without publishing live focus or claiming presented geometry. */
-        Result<std::vector<UiElementId>> PreviewFocusOrder(const PreviewSource &source, const UiLayoutSnapshotDescriptor &layout) {
-            using Outcome = Result<std::vector<UiElementId>>;
+        /** @brief Builds the isolated navigation cache once per evaluated layout, never once per target. */
+        Result<void> PreparePreviewNavigation(const PreviewSource &source, const UiLayoutSnapshot &snapshot, UiCanvasPreview &preview) {
+            using Outcome = Result<void>;
+            const auto &layout = snapshot.Descriptor();
             std::vector<UiFocusNodeDescriptor> nodes;
             nodes.reserve(source.authored.size());
             for (const auto *element : source.authored) {
@@ -306,21 +313,22 @@ namespace Horo::Editor {
                                  .visible = !state || state->visible});
             }
             if (nodes.empty())
-                return Outcome::Success({});
+                return Outcome::Success();
             const UiFocusOwnerContext owner{layout.instance, layout.canvas, layout.document, layout.sources.document, layout.sources.tree,
                                             layout.interaction, {{}, {layout.instance.ownership, 1, 1}}};
-            const auto graph = UiFocusGraph::Create({owner, {}, UiFocusRecoveryPolicy::Clear, source.tree.Size(), 1, 1}, nodes);
+            auto graph = UiFocusGraph::Create({owner, {}, UiFocusRecoveryPolicy::Clear, source.tree.Size(), 1, 1}, nodes);
             if (graph.HasError())
                 return Outcome::Failure(graph.ErrorValue());
             std::vector<UiFocusTarget> targets(nodes.size());
             const auto count = graph.Value().Order(targets);
             if (count.HasError())
                 return Outcome::Failure(count.ErrorValue());
-            std::vector<UiElementId> ids;
-            ids.reserve(count.Value());
+            preview.focusOrder.reserve(count.Value());
             for (const auto &target : std::span{targets}.first(count.Value()))
-                ids.push_back(target.id);
-            return Outcome::Success(std::move(ids));
+                preview.focusOrder.push_back(target.id);
+            if (count.Value() > 0)
+                preview.spatial = std::make_shared<UiCanvasSpatialPreview>(std::move(graph).Value(), snapshot);
+            return Outcome::Success();
         }
 
         /** @brief Evaluate the complete shared layout authority and return its immutable publication lease. */
@@ -357,6 +365,17 @@ namespace Horo::Editor {
         }
 
     }  // namespace
+
+    /** @copydoc PreviewUiCanvasNeighbors */
+    Result<UiFocusNeighborLinks> PreviewUiCanvasNeighbors(const UiCanvasPreview &preview, const UiElementId selection) {
+        if (!preview.spatial)
+            return Result<UiFocusNeighborLinks>::Failure(MakeError(UiErrors::FocusTargetUnavailable));
+        const auto &graph = preview.spatial->graph;
+        const auto handle = graph.Find(selection);
+        if (handle.HasError())
+            return Result<UiFocusNeighborLinks>::Failure(handle.ErrorValue());
+        return graph.PreviewSpatialNeighbors(preview.spatial->layout, handle.Value());
+    }
 
     /** @copydoc BuildUiCanvasPreview */
     Result<UiCanvasPreview> BuildUiCanvasPreview(const UiDocument &source, const UiCanvasPreviewState &state,
@@ -412,10 +431,8 @@ namespace Horo::Editor {
                 }
                 return fail(UiDiagnosticCategory::Layout, layout.ErrorValue(), affected);
             }
-            auto order = PreviewFocusOrder(values, layout.Value().Descriptor());
-            if (order.HasError())
-                return fail(UiDiagnosticCategory::Focus, order.ErrorValue());
-            result.focusOrder = std::move(order).Value();
+            if (const auto navigation = PreparePreviewNavigation(values, layout.Value(), result); navigation.HasError())
+                return fail(UiDiagnosticCategory::Focus, navigation.ErrorValue());
             result.boxes.reserve(tree.Size());
             for (const auto &record : layout.Value().Records()) {
                 const auto element = tree.Get(record.element);

@@ -255,7 +255,32 @@ TEST_CASE("Canvas inspector follows the cached focus order with the keyboard", "
     source.preview.selectedFocusPosition = 1;
     const char *key = "workspace.ui_inspector.focus_next";
     bool allowed = true;
+    int tabs = 1;
+    auto expected = neighbor;
     SECTION("forward from the first participant") {}
+    SECTION("automatic directions select the cached target instead of the next participant") {
+        using enum UiNavigationDirection;
+        const auto direction = GENERATE(Up, Down, Left, Right);
+        for (const auto edge : {Up, Down, Left, Right}) {
+            ++bytes.back();
+            const auto target = UiElementId::Create(bytes).Value();
+            order.push_back(target);
+            source.preview.selectedSpatialNeighbors.targets[static_cast<std::size_t>(edge)] = target;
+            if (edge == direction) {
+                expected = target;
+                tabs = static_cast<int>(order.size()) - 1;
+            }
+        }
+    }
+    SECTION("keyboard skips missing directions and stale self-links") {
+        ++bytes.back();
+        expected = UiElementId::Create(bytes).Value();
+        order.push_back(expected);
+        auto &targets = source.preview.selectedSpatialNeighbors.targets;
+        targets[static_cast<std::size_t>(UiNavigationDirection::Up)] = source.selection;
+        targets[static_cast<std::size_t>(UiNavigationDirection::Left)] = expected;
+        tabs = 2;
+    }
     SECTION("backward from the last participant") {
         order = {neighbor, source.selection};
         source.preview.selectedFocusPosition = 2;
@@ -298,17 +323,19 @@ TEST_CASE("Canvas inspector follows the cached focus order with the keyboard", "
     REQUIRE(draw().kind == UiCanvasActionKind::None);
     REQUIRE(draw().kind == UiCanvasActionKind::None);
     if (allowed) {
-        io.AddKeyEvent(ImGuiKey_Tab, true);
-        REQUIRE(draw().kind == UiCanvasActionKind::None);
-        io.AddKeyEvent(ImGuiKey_Tab, false);
-        REQUIRE(draw().kind == UiCanvasActionKind::None);
+        for (int step = 0; step < tabs; ++step) {
+            io.AddKeyEvent(ImGuiKey_Tab, true);
+            REQUIRE(draw().kind == UiCanvasActionKind::None);
+            io.AddKeyEvent(ImGuiKey_Tab, false);
+            REQUIRE(draw().kind == UiCanvasActionKind::None);
+        }
         io.AddKeyEvent(ImGuiKey_Enter, true);
     } else {
         REQUIRE(draw(true).kind == UiCanvasActionKind::None);
     }
     const auto action = draw();
     CHECK(action.kind == (allowed ? UiCanvasActionKind::Select : UiCanvasActionKind::None));
-    CHECK(action.element == (allowed ? neighbor : UiElementId{}));
+    CHECK(action.element == (allowed ? expected : UiElementId{}));
     CHECK_FALSE(action.presentation);
     io.AddKeyEvent(ImGuiKey_Enter, false);
     CHECK(draw().kind == UiCanvasActionKind::None);

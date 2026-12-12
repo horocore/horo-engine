@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -75,6 +76,8 @@ namespace Horo::Editor {
         Runtime::Ui::UiLayoutMeasurement measurement;
     };
 
+    struct UiCanvasSpatialPreview;
+
     /** @brief Copied actual layout output; a failed refresh discards stale interaction geometry. */
     struct UiCanvasPreview final {
         Runtime::Ui::UiCanvasViewportEvidence viewport;
@@ -82,5 +85,6 @@ namespace Horo::Editor {
         std::optional<Runtime::Ui::UiPresentationProfileId> profile;
         std::vector<UiCanvasPreviewBox> boxes;
         std::vector<Runtime::Ui::UiElementId> focusOrder; /**< Stable IDs in the preview graph's initial participation order. */
+        std::shared_ptr<const UiCanvasSpatialPreview> spatial; /**< Isolated owner-thread evidence for selection changes. */
     };
 }  // namespace Horo::Editor
