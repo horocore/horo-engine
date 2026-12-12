@@ -177,6 +177,35 @@ namespace Horo::Agent {
         CHECK(model.requests.size() == 1);
     }
 
+    TEST_CASE("Editor Agent stops preview delivery as soon as reported output exceeds the round allowance", "[agent][turn]") {
+        Model model;
+        bool acceptedUsage{};
+        model.action = [&](std::size_t call, const ModelEventSink &sink, std::stop_token) {
+            acceptedUsage = sink({.kind = ModelEventKind::Usage, .usage = {8, call == 1 ? 3U : 2U}});
+            if (!acceptedUsage)
+                return ModelOutcome{ModelError{ModelErrorCode::Cancelled, "Stopped by callback", std::nullopt}};
+            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "preview"}, {.kind = ModelEventKind::Completed}});
+        };
+        AgentTurnRuntime runtime;
+        auto request = Request();
+        request.maximumOutputTokens = 2;
+        std::string preview;
+        const AgentTurnTextObserver observe = [&](std::string_view delta) {
+            preview.append(delta);
+        };
+        const auto rejected = runtime.Run(model, nullptr, 1, request, {}, {}, nullptr, observe);
+        CHECK_FALSE(acceptedUsage);
+        CHECK(rejected.status == AgentTurnStatus::BudgetExceeded);
+        CHECK(rejected.messages.empty());
+        CHECK(preview.empty());
+        REQUIRE(model.requests.size() == 1);
+
+        const auto exact = runtime.Run(model, nullptr, 2, request, {}, {}, nullptr, observe);
+        CHECK(acceptedUsage);
+        CHECK(exact.status == AgentTurnStatus::Completed);
+        CHECK(preview == "preview");
+    }
+
     TEST_CASE("Editor Agent withholds malformed model text before preview and recovers on the next turn", "[agent][turn]") {
         std::string rejected;
         SECTION("invalid UTF-8") {

@@ -504,7 +504,7 @@ namespace Horo::Agent {
                     return {BudgetExceeded, {}};
                 if (const auto stopped = stop.Status())
                     return {*stopped, {}};
-                Detail::AgentTurnStream stream{progress.remaining};
+                Detail::AgentTurnStream stream{progress.remaining, request.maximumOutputTokens};
                 const auto inferenceStart = plan ? Clock::now() : Clock::time_point{};
                 const auto outcome = StreamResponse(provider, request, stop, stream, observeText, contextGate);
                 if (plan)
@@ -513,8 +513,6 @@ namespace Horo::Agent {
                     return FailedRound(status, outcome.error);
                 const auto used =
                     stream.Usage() ? stream.Usage()->outputTokens.value_or(request.maximumOutputTokens) : request.maximumOutputTokens;
-                if (used > request.maximumOutputTokens)
-                    return {BudgetExceeded, {}};
                 tokens -= static_cast<std::uint32_t>(used);
                 progress.remaining = stream.Remaining();
                 auto message = std::move(stream).TakeMessage();

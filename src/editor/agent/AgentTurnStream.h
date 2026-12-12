@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -29,7 +30,8 @@ namespace Horo::Agent::Detail {
     class AgentTurnStream final {
     public:
         /** @brief Creates one draft assistant message with the remaining turn budget. */
-        explicit AgentTurnStream(const TurnStreamBudget budget) noexcept : remaining_(budget) {}
+        AgentTurnStream(const TurnStreamBudget budget, const std::uint32_t maximumOutputTokens) noexcept
+            : remaining_(budget), maximumOutputTokens_(maximumOutputTokens) {}
 
         /** @brief Accepts one ordered typed event. False asks the provider to stop the stream. */
         [[nodiscard]] bool Accept(const ModelEvent &event) {
@@ -46,6 +48,8 @@ namespace Horo::Agent::Detail {
                 case ModelEventKind::Usage:
                     if (usage_)
                         return Reject(TurnStreamFailure::Malformed);
+                    if (event.usage.outputTokens && *event.usage.outputTokens > maximumOutputTokens_)
+                        return Reject(TurnStreamFailure::Capacity);
                     usage_ = event.usage;
                     return true;
                 case ModelEventKind::Completed:
@@ -134,6 +138,7 @@ namespace Horo::Agent::Detail {
         }
 
         TurnStreamBudget remaining_;
+        std::uint32_t maximumOutputTokens_;
         ModelMessage message_{.role = ModelRole::Assistant};
         std::optional<ModelUsage> usage_;
         std::optional<TurnStreamFailure> failure_;
