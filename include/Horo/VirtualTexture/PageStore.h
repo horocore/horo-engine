@@ -40,6 +40,34 @@ namespace Horo::VirtualTexture {
         std::size_t payloadBytes{};
     };
 
+    namespace Detail {
+        struct GenerationBuilder;
+    }
+
+    /** @brief Complete generation returned only after every page, pack and the root have passed verification. */
+    struct PageGeneration final {
+        /** @brief Prevents callers from publishing unverified, hand-assembled page inventories. */
+        class Admission final {
+            friend struct Detail::GenerationBuilder;
+            Admission() {}
+        };
+
+        /** @brief Begins a private cook candidate. Only the cook worker can supply admission. */
+        explicit PageGeneration(Admission, PageEncoding plan) : encoding(plan) {}
+        PageGeneration(const PageGeneration &) = delete;
+        PageGeneration &operator=(const PageGeneration &) = delete;
+
+        PageEncoding encoding;
+        PageArtifact manifest;
+        std::vector<PageArtifact> packs;
+        std::vector<PageRange> pages; /**< Canonical order by mip, row and column. */
+        std::size_t reusedPages{}; /**< Pages verified from a prior generation without re-encoding. */
+        std::size_t duplicatePages{}; /**< Pages sharing encoding work within this generation. */
+    };
+
+    /** @brief Immutable ownership retained across asynchronous readers and replacement. */
+    using PageGenerationLease = std::shared_ptr<const PageGeneration>;
+
     /** @brief Limits and host-captured identity for one synchronous cook. */
     struct PageCookOptions final {
         std::uint32_t pagesPerPack{};       /**< Fixed number of pages except in the final pack. */
@@ -47,18 +75,8 @@ namespace Horo::VirtualTexture {
         std::size_t maximumArtifactBytes{}; /**< Aggregate limit on retained root and pack envelopes. */
         Assets::AssetCookLimits limits;     /**< Generic per-source, per-envelope and inventory ceilings. */
         Sha256Digest dependencyFingerprint; /**< Host-canonical project, toolchain and dependency closure. */
+        PageGenerationLease previous{}; /**< Optional immutable reuse source. Never authorizes publication. */
     };
-
-    /** @brief Complete generation returned only after every page, pack and the root have passed verification. */
-    struct PageGeneration final {
-        PageEncoding encoding;
-        PageArtifact manifest;
-        std::vector<PageArtifact> packs;
-        std::vector<PageRange> pages; /**< Canonical order by mip, row and column. */
-    };
-
-    /** @brief Immutable ownership retained across asynchronous readers and replacement. */
-    using PageGenerationLease = std::shared_ptr<const PageGeneration>;
 
     /**
      * @brief Builds verified V1 page packs and a manifest without changing the published generation.

@@ -128,6 +128,20 @@ offset, stored length) and the stored and decoded SHA-256 digests. Ranges
 are contiguous in canonical order. The root is cached last. Individual cache
 writes have no authority to advance the published generation.
 
+An optional prior generation lets the worker reuse encoded bytes at the same
+coordinate when the raw digest, codec and page extent match. Equal pages in a
+single cook share encoding work. All ranges remain disjoint. The worker decodes
+each reused stream, compares every raw byte and writes the new settings digest
+before sealing fresh envelopes. Warm and cold cooks produce identical artifacts.
+
+The application adapter `PublishVirtualTexture` accepts a host-owned Assets
+writer lease and a final source/profile freshness guard. It compares all prior
+root and pack envelopes against the locked current inventory. Missing or changed
+artifacts and collisions with unrelated IDs fail the replacement. It removes
+obsolete packs, carries unrelated bytes unchanged, sorts the complete inventory
+and delegates the atomic pointer replacement to Assets. Earlier leases remain
+readable after replacement, cancellation or failure.
+
 Runtime pins an exact published/package generation and requests finite ranges through
 an Assets-owned provider port. Local filesystem, archive, memory/test and future remote
 providers have the same semantics. VTX never constructs paths, asks for an ambient

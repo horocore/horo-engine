@@ -3,11 +3,21 @@
 #include "PageManifest.h"
 
 #include <algorithm>
+#include <map>
 #include <new>
 #include <set>
 #include <stdexcept>
 
 namespace Horo::VirtualTexture {
+    namespace Detail {
+        /** @brief Limits construction of publishable generations to the verified cook path. */
+        struct GenerationBuilder final {
+            static std::shared_ptr<PageGeneration> Begin(PageEncoding encoding) {
+                return std::make_shared<PageGeneration>(PageGeneration::Admission{}, encoding);
+            }
+        };
+    }  // namespace Detail
+
     namespace {
         using CookResult = Result<PageGenerationLease>;
 
@@ -21,6 +31,44 @@ namespace Horo::VirtualTexture {
             std::vector<std::uint8_t> payload;
             std::vector<std::byte> encoded;
             std::vector<std::byte> verification;
+            std::map<Sha256Digest, std::size_t> encodedPages{};
+
+            /** @brief Copies a verified encoding into staging while retaining independent, non-overlapping pack ranges. */
+            Result<PageReceipt> Reuse(const PageGeneration &owner, const PageRange &range) {
+                auto receipt = range.receipt;
+                const auto bytes = range.pack == owner.packs.size() ? std::span<const std::uint8_t>{payload} :
+                    std::span<const std::uint8_t>{owner.packs[range.pack].envelope}.last(owner.packs[range.pack].payloadBytes);
+                if (range.offset > bytes.size() || receipt.storedBytes > bytes.size() - range.offset ||
+                    receipt.storedBytes > encoded.size())
+                    return Result<PageReceipt>::Failure(MakeError(PageIntegrityFailed));
+                const auto stored = std::as_bytes(bytes.subspan(range.offset, receipt.storedBytes));
+                std::ranges::copy(stored, encoded.begin());
+                receipt.settingsDigest = inputs.encoding.SettingsDigest();
+                return Result<PageReceipt>::Success(receipt);
+            }
+
+            /** @brief Reuses only equal decoded content with the same in-process storage codec and byte extent. */
+            Result<PageReceipt> Encode(const PageCoordinate coordinate, const std::span<const std::byte> raw) {
+                if (cancellation.IsCancellationRequested())
+                    return Result<PageReceipt>::Failure(MakeError(ExtractionCancelled));
+                const auto digest = ComputeSha256(raw);
+                const auto index = generation.pages.size();
+                const auto [known, inserted] = encodedPages.try_emplace(digest, index);
+                if (!inserted) {
+                    ++generation.duplicatePages;
+                    return Reuse(generation, generation.pages[known->second]);
+                }
+                const auto &prior = inputs.options.previous;
+                if (prior && prior->manifest.id == inputs.source.asset && prior->encoding.Codec() == inputs.encoding.Codec() &&
+                    prior->encoding.PageBytes() == raw.size() && index < prior->pages.size()) {
+                    const auto &range = prior->pages[index];
+                    if (range.coordinate == coordinate && range.receipt.decodedDigest == digest) {
+                        ++generation.reusedPages;
+                        return Reuse(*prior, range);
+                    }
+                }
+                return inputs.encoding.Encode(raw, encoded, cancellation);
+            }
 
             /** @brief Seals a pack without publishing a partial generation. */
             Result<void> Flush() {
@@ -40,7 +88,7 @@ namespace Horo::VirtualTexture {
 
             /** @brief Admits one verified page before advancing the canonical range table. */
             Result<void> Append(const PageCoordinate coordinate, const std::span<const std::byte> raw) {
-                auto receipt = inputs.encoding.Encode(raw, encoded, cancellation);
+                auto receipt = Encode(coordinate, raw);
                 if (receipt.HasError())
                     return Result<void>::Failure(receipt.ErrorValue());
                 const auto size = receipt.Value().storedBytes;
@@ -50,6 +98,8 @@ namespace Horo::VirtualTexture {
                 const auto stored = std::span{encoded}.first(size);
                 if (auto checked = inputs.encoding.Decode(receipt.Value(), stored, verification); checked.HasError())
                     return checked;
+                if (!std::ranges::equal(verification, raw))
+                    return Result<void>::Failure(MakeError(PageIntegrityFailed));
                 generation.pages.push_back({coordinate, generation.packs.size(), payload.size(), receipt.Value()});
                 const auto bytes = std::as_bytes(stored);
                 const auto offset = payload.size();
@@ -121,7 +171,7 @@ namespace Horo::VirtualTexture {
             if (plan.HasError())
                 return CookResult::Failure(plan.ErrorValue());
 
-            auto result = std::make_shared<PageGeneration>(PageGeneration{plan.Value(), {}, {}, {}});
+            auto result = Detail::GenerationBuilder::Begin(plan.Value());
             result->pages.reserve(pages);
             result->packs.reserve(packs);
             const Detail::ManifestInputs inputs{request, profile, options, result->encoding, ComputeSha256(request.pixels)};
