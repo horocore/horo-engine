@@ -632,6 +632,16 @@ namespace Horo::Editor::Ui {
     void SliderIntControl(const char *id, int *value, int minValue, int maxValue, SliderValueFormat format, const Theme::Fonts &fonts,
                           int step = 1);
 
+    /** @brief Uses the visible localized row label as the slider name independently of its stable ID.
+     * @param label Resolved text borrowed for this call, including any literal hash characters.
+     * @param id Stable ImGui identity. @param value Edited integer.
+     * @param minValue Inclusive lower bound. @param maxValue Inclusive upper bound.
+     * @param format Value suffix. @param fonts Shared editor fonts.
+     * @param step Positive increment. Non-positive steps and non-increasing bounds disable editing.
+     */
+    void SliderIntControl(const char *label, const char *id, int *value, int minValue, int maxValue, SliderValueFormat format,
+                          const Theme::Fonts &fonts, int step = 1);
+
     /**
      * @brief iOS-style toggle switch.
      *

@@ -152,8 +152,9 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingRow(startupLabel.c_str(), startupDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kStartup]() {
             (void)ComboControl("##startup", &st.general.startupAction, kStartup.data(), kStartup.size(), ctx.theme.fonts);
         });
-        SettingRow(autosaveLabel.c_str(), autosaveDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            SliderIntControl("##autosave", &st.general.autoSaveInterval, 0, 30, SliderValueFormat::Minutes, ctx.theme.fonts);
+        SettingRow(autosaveLabel.c_str(), autosaveDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &autosaveLabel]() {
+            SliderIntControl(autosaveLabel.c_str(), "##autosave", &st.general.autoSaveInterval, 0, 30, SliderValueFormat::Minutes,
+                             ctx.theme.fonts);
         });
         SettingRow(confirmLabel.c_str(), confirmDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
             (void)ToggleControl("confirm-exit", &st.general.confirmExit, ctx.theme.fonts);
@@ -258,8 +259,8 @@ namespace Horo::Editor::SettingsModalInternal {
             const std::string key = std::string{"code_editor."} + entry.key;
             const auto label = SettingsModal::kTextScope.Text(ctx.localization, key);
             const auto description = SettingsModal::kTextScope.Text(ctx.localization, key + ".description");
-            SettingRow(label.c_str(), description.c_str(), ctx.theme.fonts, [&entry, &st, &ctx] {
-                SliderIntControl(entry.key, &(st.appearance.codeEditor.*entry.member), entry.minimum, entry.maximum,
+            SettingRow(label.c_str(), description.c_str(), ctx.theme.fonts, [&entry, &st, &ctx, &label] {
+                SliderIntControl(label.c_str(), entry.key, &(st.appearance.codeEditor.*entry.member), entry.minimum, entry.maximum,
                                  SliderValueFormat::Integer, ctx.theme.fonts);
             });
         }
@@ -276,11 +277,12 @@ namespace Horo::Editor::SettingsModalInternal {
         const std::string panDescription = SettingsModal::kTextScope.Text(ctx.localization, "input.pan_sensitivity.description");
         const std::string invertLabel = SettingsModal::kTextScope.Text(ctx.localization, "input.invert_orbit_y");
         const std::string invertDescription = SettingsModal::kTextScope.Text(ctx.localization, "input.invert_orbit_y.description");
-        SettingRow(orbitLabel.c_str(), orbitDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            SliderIntControl("##orbit", &st.input.orbitSensitivity, 10, 300, SliderValueFormat::Integer, ctx.theme.fonts);
+        SettingRow(orbitLabel.c_str(), orbitDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &orbitLabel]() {
+            SliderIntControl(orbitLabel.c_str(), "##orbit", &st.input.orbitSensitivity, 10, 300, SliderValueFormat::Integer,
+                             ctx.theme.fonts);
         });
-        SettingRow(panLabel.c_str(), panDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            SliderIntControl("##pan", &st.input.panSensitivity, 10, 300, SliderValueFormat::Integer, ctx.theme.fonts);
+        SettingRow(panLabel.c_str(), panDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &panLabel]() {
+            SliderIntControl(panLabel.c_str(), "##pan", &st.input.panSensitivity, 10, 300, SliderValueFormat::Integer, ctx.theme.fonts);
         });
         SettingRow(invertLabel.c_str(), invertDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
             (void)ToggleControl("invert-y", &st.input.invertOrbitY, ctx.theme.fonts);
@@ -635,8 +637,8 @@ namespace Horo::Editor::SettingsModalInternal {
         const std::string deviceDescription = SettingsModal::kTextScope.Text(ctx.localization, "audio.output_device.description");
         const std::string enabledLabel = SettingsModal::kTextScope.Text(ctx.localization, "audio.enable_in_editor");
         const std::string enabledDescription = SettingsModal::kTextScope.Text(ctx.localization, "audio.enable_in_editor.description");
-        SettingRow(volumeLabel.c_str(), volumeDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            SliderIntControl("##volume", &st.audio.masterVolume, 0, 100, SliderValueFormat::Integer, ctx.theme.fonts);
+        SettingRow(volumeLabel.c_str(), volumeDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &volumeLabel]() {
+            SliderIntControl(volumeLabel.c_str(), "##volume", &st.audio.masterVolume, 0, 100, SliderValueFormat::Integer, ctx.theme.fonts);
         });
         SettingRow(deviceLabel.c_str(), deviceDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kDevices]() {
             (void)ComboControl("##audio-device", &st.audio.audioOutputDevice, kDevices.data(), kDevices.size(), ctx.theme.fonts);
@@ -663,8 +665,8 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingRow(clientsLabel.c_str(), clientsDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
             InputIntControl("##max-clients", &st.network.maxPreviewClients, ctx.theme.fonts);
         });
-        SettingRow(latencyLabel.c_str(), latencyDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            SliderIntControl("##latency", &st.network.simulatedLatencyMs, 0,
+        SettingRow(latencyLabel.c_str(), latencyDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &latencyLabel]() {
+            SliderIntControl(latencyLabel.c_str(), "##latency", &st.network.simulatedLatencyMs, 0,
                              static_cast<int>(Network::NetworkPreviewPreferences::MaximumSimulatedLatencyMilliseconds),
                              SliderValueFormat::Milliseconds, ctx.theme.fonts);
         });

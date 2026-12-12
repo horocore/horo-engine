@@ -1667,6 +1667,111 @@ TEST_CASE("Shared text links expose their rendered names and activate through ac
     CHECK(activations == 1);
 }
 
+TEST_CASE("Integer sliders expose the focused localized name and the current keyboard value",
+          "[unit][editor][gui][input][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    int value = 75;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Keyboard slider");
+        const std::string label = "Ölçek##literal";
+        Ui::SliderIntControl(label.c_str(), "##scale", &value, 75, 135, Ui::SliderValueFormat::Percent, gui.fonts, 25);
+        ImGui::SameLine();
+        ImGui::Button("Neighbor");
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    const auto check = [&](const int expected) {
+        const auto frame = capture.Frame();
+        REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+        REQUIRE(frame.controls.size() == 1);
+        const auto &slider = frame.controls.front();
+        CHECK(frame.Text(slider.name) == "Ölçek##literal");
+        CHECK(slider.role == UiAccessibilityRole::Slider);
+        CHECK(slider.state.Has(UiAccessibilityStateFlag::Focused));
+        CHECK(slider.state.Has(UiAccessibilityStateFlag::Focusable));
+        CHECK(slider.value.kind == UiAccessibilityValueKind::Integer);
+        CHECK(slider.value.integer == expected);
+        CHECK(value == expected);
+    };
+    check(75);
+    PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+    check(100);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    check(100);
+    PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+    PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+    check(135);
+    PressImGuiKey(*gui.io, ImGuiKey_LeftArrow, draw);
+    check(125);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    CHECK_FALSE(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+}
+
+TEST_CASE("Integer sliders bound pointer steps and respect disabled or malformed ranges",
+          "[unit][editor][gui][input][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    int value = 7;
+    int minimum = std::numeric_limits<int>::min();
+    int maximum = std::numeric_limits<int>::max();
+    int step = 1;
+    bool disabled = false;
+    SECTION("Full signed domain") {}
+    SECTION("Inherited disablement") {
+        disabled = true;
+    }
+    SECTION("Invalid increments") {
+        step = GENERATE(0, -1);
+    }
+    SECTION("Empty or inverted bounds") {
+        minimum = 7;
+        maximum = GENERATE(7, 5);
+    }
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Pointer slider");
+        ImGui::BeginDisabled(disabled);
+        Ui::SliderIntControl("Offset###id", &value, minimum, maximum, Ui::SliderValueFormat::Integer, gui.fonts, step);
+        ImGui::EndDisabled();
+        ImGui::End();
+    };
+    RenderImGuiFrame(draw);
+    auto frame = capture.Frame();
+    REQUIRE(frame.controls.size() == 1);
+    const auto &slider = frame.controls.front();
+    const bool enabled = !disabled && step > 0 && minimum < maximum;
+    CHECK(frame.Text(slider.name) == "Offset");
+    CHECK(slider.state.Has(UiAccessibilityStateFlag::Disabled) == !enabled);
+    CHECK(slider.state.Has(UiAccessibilityStateFlag::Focusable) == enabled);
+    const auto bounds = slider.bounds;
+    ClickImGuiItem(*gui.io, {bounds[0], (bounds[1] + bounds[3]) * 0.5F}, draw);
+    CHECK(value == (enabled ? minimum : 7));
+    if (enabled) {
+        PressImGuiKey(*gui.io, ImGuiKey_LeftArrow, draw);
+        CHECK(value == minimum);
+        value = maximum;
+        PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+        CHECK(value == maximum);
+        PressImGuiKey(*gui.io, ImGuiKey_LeftArrow, draw);
+        CHECK(value == maximum - 1);
+    }
+    REQUIRE(capture.Frame().controls.size() == 1);
+    CHECK(capture.Frame().controls.front().value.integer == value);
+}
+
 TEST_CASE("Inspector property metadata uses visible names and typed values", "[unit][editor][gui][accessibility][metadata]") {
     using namespace Horo::Editor;
     using namespace Horo::Runtime::Ui;

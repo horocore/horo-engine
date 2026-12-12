@@ -6,7 +6,24 @@ value and current framework state immediately after their real item. The first
 coverage includes buttons, activity/icon buttons, checkboxes, toggles, text
 inputs, text links, theme chips, side dock tabs, and dropdown fields/rows.
 Side dock tabs expose their localized names, selected state and keyboard focus.
-Other shared primitives and raw-widget bypass coverage remain pending.
+Settings sliders publish the localized row label and the current integer value.
+Tab moves between controls. Left and Right step from the minimum and can reach
+both bounds. Invalid ranges and nonpositive steps disable the control. Hidden
+IDs retain their original interaction identity across locale changes.
+
+## Finding direct widget calls
+
+The Python CI lane runs `tests/python/test_editor_control_metadata.py`.
+Use `python3 -m pytest -q -s tests/python/test_editor_control_metadata.py`
+to list direct ImGui control calls in editor screen and modal sources.
+The check reports increases per file and widget type against the recorded
+inventory. Review each reported line and use a shared control that emits
+metadata. Remove inventory entries as legacy controls migrate.
+
+This source check skips comments and literals. It cannot resolve C++ aliases,
+macro expansion, conditional compilation or a same-count replacement within
+one file. Some custom hit surfaces use invisible buttons. Inspect their
+semantics in context before classifying a call as a missing accessible name.
 
 This implements the design system's baseline metadata seam. These observations
 are distinct from a Runtime UI accessibility snapshot: they have no Runtime UI
@@ -16,7 +33,7 @@ unchanged; this capture does not establish native screen-reader support.
 
 ## Ownership and lifecycle
 
-The capture is target-private to `HoroGui`. The non-installed
+The editor host owns the capture. The shared design system implements it. The non-installed
 `HoroEditorControlMetadataInternal` interface exposes only its narrow header to
 GUI implementation and regression tests, with an explicit Runtime UI schema
 dependency. No repository-wide include path or new installed header is added.
@@ -49,7 +66,9 @@ remain actual window/item observations and cannot authorize native callbacks.
 Framework label identity suffixes are excluded from names. Resolved tooltip and
 content text preserves literal hash characters. Missing visible names are counted;
 hidden widget IDs and text-input placeholders are not substituted as names.
-Resolved labels are copied before return. Free-text inputs are redacted, and the
+A label consisting only of common spacing, directional controls or variation
+selectors counts as missing. Malformed UTF-8 labels and exposed text invalidate
+the entire attempt. Resolved labels are copied before return. Free-text inputs are redacted, and the
 capture enforces redaction even if a caller supplies a text value. Scalar inspector
 rows expose their numeric model values without reading the editable text buffer.
 The semantic integer is signed 64-bit. Larger unsigned values use the exact decimal
@@ -71,12 +90,12 @@ modules; restart the development host. Component props, the versioned Runtime UI
 semantic schema and the gameplay module C ABI are unchanged. Public-header
 ownership remains with the existing `HoroGui` owner.
 
-Eight added cases in `HoroEditorUiComponentsRenderTests` exercise actual shared
-widgets and framework frame hooks: copied labels/typed values/redaction, observed
-focus ownership and allocation probing, foreign context isolation/rebinding,
-both destruction orders, capacity recovery, duplicate IDs, keyboard link activation
-and inherited link disablement. Text links now participate in actual framework
-keyboard navigation and retain their existing visible focus rendering. The full family
-now contains an expected 51 cases. Native execution and required final-source
-quality analysis are pending; the earlier 43-case result applies to the source
-before this integration.
+The original slider signature remains available. A new overload accepts
+the resolved label followed by the stable ID. Code that takes the function
+address should select its signature explicitly. Rebuild consumers of
+`EditorUiComponents.h` and restart the editor for the shared controls.
+
+`HoroEditorUiComponentsRenderTests` exercises the actual shared widgets and
+frame hooks, including names, typed values, redaction, focus, keyboard
+navigation, allocation probes, context isolation, capacity and recovery.
+The tests run without a display and do not establish native speech delivery.

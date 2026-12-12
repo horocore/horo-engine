@@ -1598,8 +1598,45 @@ namespace Horo::Editor::Ui {
 
     // ── SliderIntControl ─────────────────────────────────────────────────
 
+    namespace {
+        /** @brief Reserves horizontal navigation for the focused slider until focus moves to another item. */
+        bool SliderKey(const ImGuiKey key) {
+            const auto item = ImGui::GetItemID();
+            if (!ImGui::TestKeyOwner(key, item))
+                return false;
+            ImGui::SetKeyOwner(key, item);
+            return ImGui::IsKeyPressed(key, ImGuiInputFlags_Repeat, item);
+        }
+
+        /** @brief Keeps pointer and keyboard adjustments on a minimum-relative grid, with both endpoints reachable. */
+        int AdjustSlider(const int value, const int minimum, const int maximum, const int step, const float x, const float width) {
+            const auto range = static_cast<std::int64_t>(maximum) - minimum;
+            auto offset = static_cast<std::int64_t>(std::clamp(value, minimum, maximum)) - minimum;
+            if (ImGui::IsItemActive() && GImGui->ActiveIdSource == ImGuiInputSource_Mouse && ImGui::IsMousePosValid()) {
+                const double fraction = std::clamp((ImGui::GetIO().MousePos.x - x) / width, 0.0F, 1.0F);
+                offset = fraction == 1.0 ? range : std::llround(fraction * static_cast<double>(range) / step) * step;
+            } else if (ImGui::IsItemFocused() && (!ImGui::IsAnyItemActive() || ImGui::IsItemActive())) {
+                const bool left = SliderKey(ImGuiKey_LeftArrow);
+                const bool right = SliderKey(ImGuiKey_RightArrow);
+                if (left == right)
+                    return value;
+                offset = left ? ((offset - 1) / step) * step : (offset / step + 1) * step;
+            } else {
+                return value;
+            }
+            return static_cast<int>(minimum + std::clamp<std::int64_t>(offset, 0, range));
+        }
+    }  // namespace
+
     void SliderIntControl(const char *id, int *value, const int minValue, const int maxValue, const SliderValueFormat format,
                           const Theme::Fonts &fonts, const int step) {
+        SliderIntControl(nullptr, id, value, minValue, maxValue, format, fonts, step);
+    }
+
+    void SliderIntControl(const char *label, const char *id, int *value, const int minValue, const int maxValue,
+                          const SliderValueFormat format, const Theme::Fonts &fonts, const int step) {
+        if (ImGui::GetCurrentWindowRead()->SkipItems)
+            return;
         ImGui::PushID(id);
         const float TrackW = ScaledLayoutValue(Theme::Layout::ControlW - 54.0F);
         const float TrackH = ScaledLayoutValue(4.0F);
@@ -1607,23 +1644,24 @@ namespace Horo::Editor::Ui {
         const float KnobR = ScaledLayoutValue(7.0F);
 
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("slider", {TrackW, HitH});
+        const bool valid = minValue < maxValue && step > 0;
+        ImGui::BeginDisabled(!valid);
+        ImGui::InvisibleButton("slider", {TrackW, HitH}, ImGuiButtonFlags_EnableNav);
         const bool active = ImGui::IsItemActive();
         const bool hovered = ImGui::IsItemHovered();
-
-        if (active && maxValue > minValue) {
-            const float mouseT = (ImGui::GetIO().MousePos.x - pos.x) / TrackW;
-            const float clampedT = std::clamp(mouseT, 0.0F, 1.0F);
-            const float rawValue = static_cast<float>(minValue) + clampedT * static_cast<float>(maxValue - minValue);
-            const int snapped =
-                minValue + static_cast<int>(std::round((rawValue - static_cast<float>(minValue)) / static_cast<float>(step))) * step;
-            *value = std::clamp(snapped, minValue, maxValue);
+        if (valid && !(GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled)) {
+            const int adjusted = AdjustSlider(*value, minValue, maxValue, step, pos.x, TrackW);
+            if (adjusted != *value) {
+                *value = adjusted;
+                ImGui::MarkItemEdited(ImGui::GetItemID());
+            }
         }
+        RecordControlMetadata(UiAccessibilityRole::Slider, label ? label : id, {},
+                              {.kind = UiAccessibilityValueKind::Integer, .integer = *value}, false,
+                              label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
 
-        float t = 0.0F;
-        if (maxValue > minValue) {
-            t = static_cast<float>(*value - minValue) / static_cast<float>(maxValue - minValue);
-        }
+        const double range = static_cast<double>(maxValue) - minValue;
+        const float t = range > 0 ? static_cast<float>(std::clamp((static_cast<double>(*value) - minValue) / range, 0.0, 1.0)) : 0.0F;
         const float trackY = pos.y + (HitH - TrackH) * 0.5F;
         auto *dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled({pos.x, trackY}, {pos.x + TrackW, trackY + TrackH}, Theme::U32(Theme::BorderStrong()), 2.0F);
@@ -1660,6 +1698,7 @@ namespace Horo::Editor::Ui {
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopStyleColor();
         }
+        ImGui::EndDisabled();
         ImGui::PopID();
     }
 
