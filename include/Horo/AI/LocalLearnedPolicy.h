@@ -100,6 +100,7 @@ namespace Horo::AI {
         LocalPolicyStatus status_{LocalPolicyStatus::InvalidInput};
         LocalPolicyRequestIdentity identity_;
         Sha256Digest modelDigest_;
+        std::uint64_t inferenceTick_{};
         TaskId task_;
     };
 
@@ -111,7 +112,9 @@ namespace Horo::AI {
         LocalPolicyRequestSlot(const LocalPolicyRequestSlot &) = delete;
         LocalPolicyRequestSlot &operator=(const LocalPolicyRequestSlot &) = delete;
 
-        /** @brief Consumes exactly one matching result at the existing simulation safe point. */
+        /** @brief Consumes exactly one matching result at the existing simulation safe point.
+         * @details A task proposal is eligible from its inference tick through the request deadline.
+         */
         [[nodiscard]] LocalPolicyOutcome Consume(LocalPolicyProposal &proposal, const LocalPolicyRequestIdentity &current,
                                                  const LocalLearnedPolicy &model, const AiCapabilityDescriptorSet &tasks,
                                                  std::uint64_t tick, const CancellationToken &cancellation = {}) noexcept;

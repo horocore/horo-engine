@@ -239,13 +239,14 @@ namespace Horo::AI {
         }
         if (cancellation.IsCancellationRequested())
             return fail(Cancelled);
+        result.inferenceTick_ = tick;
         result.status_ = Proposed;
         return result;
     }
 
     LocalPolicyProposal::LocalPolicyProposal(LocalPolicyProposal &&other) noexcept
         : status_(std::exchange(other.status_, LocalPolicyStatus::Consumed)), identity_(other.identity_), modelDigest_(other.modelDigest_),
-          task_(std::exchange(other.task_, {})) {}
+          inferenceTick_(other.inferenceTick_), task_(std::exchange(other.task_, {})) {}
 
     LocalPolicyOutcome LocalPolicyRequestSlot::Consume(LocalPolicyProposal &proposal, const LocalPolicyRequestIdentity &current,
                                                        const LocalLearnedPolicy &model, const AiCapabilityDescriptorSet &tasks,
@@ -272,6 +273,8 @@ namespace Horo::AI {
             return {Expired, {}};
         if (status != Proposed)
             return {status, {}};
+        if (tick < proposal.inferenceTick_)
+            return {Stale, {}};
         if (!MatchesTask(tasks, task, model.blackboard_))
             return {MissingTask, {}};
         return {Proposed, task};

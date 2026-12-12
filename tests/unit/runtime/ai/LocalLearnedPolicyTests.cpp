@@ -240,6 +240,9 @@ namespace Horo::AI {
             SECTION("a different request owns the decision slot") {
                 ++current.requestGeneration;
             }
+            SECTION("the owner is earlier than the inference tick") {
+                tick = 7;
+            }
             SECTION("the application deadline passed") {
                 expected = LocalPolicyStatus::Expired;
                 tick = 11;
