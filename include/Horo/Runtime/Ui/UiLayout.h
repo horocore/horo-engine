@@ -643,9 +643,9 @@ namespace Horo::Runtime::Ui {
         UiLayoutSnapshot(UiLayoutSnapshot &&other) noexcept;
         /** @brief Replaces this lease by transfer. @param other Snapshot to transfer. @return This snapshot. */
         UiLayoutSnapshot &operator=(UiLayoutSnapshot &&other) noexcept;
-        /** @brief Returns exact publication evidence. @return Borrowed immutable descriptor. */
+        /** @brief Returns exact publication evidence. @return Immutable descriptor, or empty evidence after lease transfer. */
         [[nodiscard]] const UiLayoutSnapshotDescriptor &Descriptor() const noexcept;
-        /** @brief Returns complete records in retained-tree preorder. @return Borrowed immutable records. */
+        /** @brief Returns complete records in retained-tree preorder. @return Borrowed records, empty after lease transfer. */
         [[nodiscard]] std::span<const UiLayoutRecord> Records() const noexcept;
         /** @brief Copies one exact element record. @param element Current snapshot element. @return Record or typed stale failure. */
         [[nodiscard]] Result<UiLayoutRecord> Get(UiElementHandle element) const;

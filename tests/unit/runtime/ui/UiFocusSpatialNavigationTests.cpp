@@ -7,6 +7,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <utility>
 
 namespace Horo::Runtime::Ui {
     namespace {
@@ -245,6 +246,28 @@ namespace Horo::Runtime::Ui {
             const auto stopped = graph.PreviewSpatialNeighbors(current.Value(), source);
             REQUIRE(stopped.HasError());
             CHECK(stopped.ErrorValue().code.Value() == UiErrors::FocusLifecycleUnavailable.code.Value());
+        }
+
+        TEST_CASE("Authoring spatial previews reject transferred layout leases without disturbing live focus",
+                  "[runtime_ui][focus][spatial][preview]") {
+            Fixture f;
+            auto graph = f.Graph();
+            f.Apply(graph);
+            const auto owner = graph.Owner();
+            const auto source = f.nodes[1].element;
+            auto candidate = f.Publish(2).Value();
+            const auto retained = std::move(candidate);
+            const auto expired = graph.PreviewSpatialNeighbors(candidate, source);
+            REQUIRE(expired.HasError());
+            CHECK(expired.ErrorValue().code.Value() == UiErrors::FocusScopeMismatch.code.Value());
+            CHECK(candidate.Records().empty());
+            CHECK(candidate.Get(source).HasError());
+            const auto valid = graph.PreviewSpatialNeighbors(retained, source);
+            REQUIRE(valid.HasValue());
+            CHECK(valid.Value().Target(Right) == f.nodes[2].id);
+            CHECK(graph.Owner() == owner);
+            CHECK(graph.CurrentFocus().Value()->element == source);
+            f.MovesTo(graph, Right, 2);
         }
 
         TEST_CASE("Spatial focus ranks actual layout beams and stable identities", "[runtime_ui][focus][spatial]") {

@@ -619,12 +619,13 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiLayoutSnapshot::Descriptor */
     const UiLayoutSnapshotDescriptor &UiLayoutSnapshot::Descriptor() const noexcept {
-        return storage_->descriptor;
+        static const UiLayoutSnapshotDescriptor empty{};
+        return storage_ ? storage_->descriptor : empty;
     }
 
     /** @copydoc UiLayoutSnapshot::Records */
     std::span<const UiLayoutRecord> UiLayoutSnapshot::Records() const noexcept {
-        return storage_->records;
+        return storage_ ? std::span<const UiLayoutRecord>{storage_->records} : std::span<const UiLayoutRecord>{};
     }
 
     /** @copydoc UiLayoutSnapshot::Get */
