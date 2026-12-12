@@ -997,6 +997,34 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.owner.BorrowFeatureProvider(provider.Value()).HasError());
     }
 
+    TEST_CASE("OpenXR extension queries retain their requested identity through host validation", "[unit][xr][native][provider]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        const std::array extensions{
+            NativeExtensionRequest{.name = "XR_TEST_route_A", .promotedToCore = request.preflight.LoaderApiVersion()}};
+        request.extensions = extensions;
+        REQUIRE(fixture.owner.Create(request).HasValue());
+
+        auto session = request.candidate;
+        std::string name{extensions.front().name};
+        SECTION("the caller reuses the requested name") {
+            fixture.fence.onValidate = [&] {
+                name.back() = 'B';
+            };
+        }
+        SECTION("the caller reuses the session variable") {
+            fixture.fence.onValidate = [&] {
+                ++session.slot.generation;
+            };
+        }
+        const auto observed = fixture.owner.ReadExtensionAdmission(session, name);
+        fixture.fence.onValidate = {};
+        REQUIRE(observed.HasValue());
+        CHECK(observed.Value().state == NativeExtensionState::PromotedToCore);
+        CHECK(fixture.owner.ReadExtensionAdmission(request.candidate, "XR_TEST_route_B").Value().state == NativeExtensionState::Absent);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR host validation cannot redirect a pending provider registration", "[unit][xr][native][provider]") {
         Fixture fixture;
         auto request = fixture.Request();

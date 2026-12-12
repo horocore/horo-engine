@@ -861,12 +861,19 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<NativeExtensionAdmission>;
         if (controlThread_ != std::this_thread::get_id())
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (auto current = Validate(session); current.HasError())
+        // Validation can reuse both caller-owned inputs before the extension lookup.
+        const auto admittedSession = session;
+        std::array<char, XR_MAX_EXTENSION_NAME_SIZE> extension{};
+        const bool validName = CopyPolicyName(name, extension);
+        if (auto current = Validate(admittedSession); current.HasError())
             return Outcome::Failure(std::move(current).ErrorValue());
-        if (owner_ != session || !discovery_)
+        if (owner_ != admittedSession || !discovery_)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        auto admission = ReadExtensionAdmission(discovery_->selection.attempt, name);
-        const auto slot = ExtensionSlot(name);
+        if (!validName)
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
+        const std::string_view admittedName{extension.data(), name.size()};
+        auto admission = ReadExtensionAdmission(discovery_->selection.attempt, admittedName);
+        const auto slot = ExtensionSlot(admittedName);
         if (admission.HasError() || slot == extensionEvidenceCount_ || !featureProviders_[slot].failed)
             return admission;
         auto failed = std::move(admission).Value();
