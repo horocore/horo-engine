@@ -235,7 +235,7 @@ namespace Horo::XR {
             EndCapture(XRSimulatorCaptureState::Partial);
             return Result<XRSimulatorAdvance>::Failure(bindings.ErrorValue());
         }
-        if (replay && (!scenario || cursor == scenario->Steps().size())) {
+        if (ReplayExhausted()) {
             playback = XRSimulatorPlayback::Paused;
             host.RevokeTracking();
             return Result<XRSimulatorAdvance>::Success({.cursor = cursor, .relativeNanoseconds = time});

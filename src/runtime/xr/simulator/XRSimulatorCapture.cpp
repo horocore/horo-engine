@@ -41,8 +41,7 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         if (Active(capture.state))
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (playback == XRSimulatorPlayback::Failed || playback == XRSimulatorPlayback::Stopped ||
-            (replay && scenario && cursor == scenario->Steps().size()))
+        if (playback == XRSimulatorPlayback::Failed || playback == XRSimulatorPlayback::Stopped || ReplayExhausted())
             return Result<void>::Failure(MakeError(XRSimulatorErrors::CaptureUnavailable));
         if (auto bindings = CheckBindings(); bindings.HasError())
             return bindings;

@@ -87,7 +87,7 @@ namespace Horo::XR {
          *          Paused live sessions admit controls. Replay and terminal playback refuse live edits.
          * @param controls Complete bounded synthetic values. @return Typed shape, binding or lifecycle result. */
         [[nodiscard]] Result<void> SetControls(const XRSimulatorStep &controls);
-        /** @brief Resume admitted interactive/replay work. @return Typed lifecycle result. */
+        /** @brief Resume admitted interactive/replay work. @return Success while work remains, or a typed unavailable result. */
         [[nodiscard]] Result<void> Run();
         /** @brief Pause consumption while retaining the admitted owner. @return Typed lifecycle result. */
         [[nodiscard]] Result<void> Pause();

@@ -35,6 +35,16 @@ namespace {
         REQUIRE_FALSE(runtime->Tick(Cutoff(3)).Value().consumed);
         REQUIRE(runtime->Snapshot().playback == XRSimulatorPlayback::Paused);
         CHECK(runtime->Tracking() == nullptr);
+        const auto exhausted = runtime->Snapshot();
+        const auto resumed = runtime->Run();
+        REQUIRE(resumed.HasError());
+        CHECK(resumed.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+        CHECK(runtime->Snapshot().playback == XRSimulatorPlayback::Paused);
+        CHECK(runtime->Snapshot().cursor == exhausted.cursor);
+        CHECK(runtime->Snapshot().session.session == exhausted.session.session);
+        REQUIRE(runtime->Replay().HasValue());
+        CHECK(runtime->Snapshot().session.session != exhausted.session.session);
+        CHECK(runtime->Tick(Cutoff(1)).Value().consumed);
     }
 
     TEST_CASE("Simulator consumes ordered host simulation cutoffs without recording a rejected frame", "[xr][simulator][runtime]") {

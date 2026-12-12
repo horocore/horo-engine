@@ -249,7 +249,7 @@ namespace Horo::XR {
         using enum Horo::XR::XRSimulatorPlayback;
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
-        if (impl_->playback == Failed || impl_->playback == Stopped)
+        if (impl_->playback == Failed || impl_->playback == Stopped || impl_->ReplayExhausted())
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         impl_->playback = impl_->replay ? Replaying : Running;
         return Result<void>::Success();

@@ -65,6 +65,11 @@ namespace Horo::XR {
         [[nodiscard]] Result<void> PrepareBindings(const XRSessionId &candidate);
         [[nodiscard]] Result<void> CheckBindings() const;
         [[nodiscard]] static Result<void> ValidateControlBindings(const XRSimulatorStep &step, const Bindings &bindings);
+
+        [[nodiscard]] bool ReplayExhausted() const noexcept {
+            return replay && (!scenario || cursor >= scenario->Steps().size());
+        }
+
         [[nodiscard]] Result<XRSimulatorAdvance> Advance(XRSimulatorCutoff hostCutoff);
         [[nodiscard]] Result<void> Publish(const XRSimulatorStep &step, const XRFakeOutcome &outcome);
         [[nodiscard]] Result<void> PublishRecords(
