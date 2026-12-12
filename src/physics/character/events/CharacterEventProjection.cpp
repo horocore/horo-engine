@@ -38,6 +38,27 @@ namespace Horo::Character::Detail {
             return contact;
         }
 
+        /** @brief A support probe can refine the point. Match the retained face and its exact physical and semantic provenance. */
+        auto SupportKey(const CharacterSurfaceContact &contact) noexcept {
+            return std::tie(contact.body, contact.shape, contact.subshape, contact.normal, contact.materialSource, contact.material.asset,
+                            contact.material.assetGeneration, contact.material.slot, contact.surface, contact.surfaceSource);
+        }
+
+        /** @brief Attach measured inbound velocity only when the landing support also blocked a sweep in this result. */
+        std::optional<CharacterSurfaceContact> LandingContact(const CharacterMovementResult &movement) noexcept {
+            auto support = GroundContact(movement);
+            if (!support)
+                return {};
+            for (std::uint32_t index{}; index < movement.contactCount; ++index) {
+                const auto &hit = movement.contacts[index];
+                if (hit.impactVelocityMetersPerSecond && SupportKey(hit) == SupportKey(*support)) {
+                    support->impactVelocityMetersPerSecond = hit.impactVelocityMetersPerSecond;
+                    break;
+                }
+            }
+            return support;
+        }
+
         /** @brief Select from canonical retained blocking contacts without another Physics query. */
         std::optional<CharacterSurfaceContact> BlockingContact(const CharacterMovementResult &movement,
                                                                const CharacterControllerDescriptor &descriptor, bool ceiling) noexcept {
@@ -73,7 +94,7 @@ namespace Horo::Character::Detail {
                            const CharacterLocomotionSnapshot &current) noexcept {
             const auto &movement = current.movement;
             if (!previous.grounded && movement.grounded)
-                Append(events, CharacterMovementEventKind::Landed, current, GroundContact(movement));
+                Append(events, CharacterMovementEventKind::Landed, current, LandingContact(movement));
             if (previous.grounded && !movement.grounded)
                 Append(events, CharacterMovementEventKind::LeftGround, current);
             if (SurfaceChanged(previous, movement))
