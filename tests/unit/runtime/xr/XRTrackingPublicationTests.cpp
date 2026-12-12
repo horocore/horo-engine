@@ -3,6 +3,7 @@
 #include "support/AllocationProbe.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <thread>
 
 namespace Horo::XR::RuntimeInternal {
@@ -371,6 +372,52 @@ namespace Horo::XR::RuntimeInternal {
         REQUIRE(fixture.owner.Current());
         CHECK(fixture.owner.Current()->Sequence() == sequence + 1);
         CHECK(fixture.owner.Current()->Actions().empty());
+    }
+
+    TEST_CASE("XRRuntime rebuilds pose capabilities after explicit disconnection only", "[xr][tracking-owner][hotplug]") {
+        PublicationFixture fixture{true};
+        const auto time = fixture.Request().time;
+        auto grip = fixture.Source(XRTrackedDeviceRole::LeftController);
+        auto aim = grip;
+        aim.kind = XRTrackedPoseKind::Aim;
+        const std::array sources{grip, aim};
+        std::array hands{TrackingHandSourceEvidence{XRHandedness::Left, XRHandJoint::IndexTip, grip.pose, true}};
+        REQUIRE(fixture.owner.ObserveSources(time, sources, hands).HasValue());
+        REQUIRE(fixture.owner.Devices().size() == 2);
+        const auto controller = fixture.owner.Devices().front();
+        const auto hand = fixture.owner.Devices().back();
+        REQUIRE(controller.capabilities.Has(XRTrackedDeviceCapability::AimPose));
+        REQUIRE(hand.capabilities.Has(XRTrackedDeviceCapability::PalmPose));
+
+        const bool disconnect = GENERATE(false, true);
+        CAPTURE(disconnect);
+        if (disconnect) {
+            for (const auto &device : {controller, hand})
+                REQUIRE(fixture.owner.ObserveDevice(device.role, XRTrackedDeviceState::Disconnected, device.capabilities).HasValue());
+        }
+        REQUIRE(fixture.owner.ObserveSources(time, {}).HasValue());
+        REQUIRE(fixture.owner.Devices().size() == 2);
+        for (const auto &device : {controller, hand}) {
+            const auto &absent = fixture.owner.Devices()[device.id.slot.index];
+            CHECK(absent.id == device.id);
+            CHECK(absent.capabilities == device.capabilities);
+            CHECK(absent.state == (disconnect ? XRTrackedDeviceState::Disconnected : XRTrackedDeviceState::TrackingLost));
+        }
+
+        hands[0].supportsPalmPose = false;
+        const std::array gripOnly{grip};
+        REQUIRE(fixture.owner.ObserveSources(time, gripOnly, hands).HasValue());
+        const auto nextController = fixture.owner.Devices().front();
+        const auto nextHand = fixture.owner.Devices().back();
+        CHECK(nextController.id.slot.generation == controller.id.slot.generation + (disconnect ? 1U : 0U));
+        CHECK(nextHand.id.slot.generation == hand.id.slot.generation + (disconnect ? 1U : 0U));
+        CHECK(nextController.capabilities.Has(XRTrackedDeviceCapability::GripPose));
+        CHECK(nextHand.capabilities.Has(XRTrackedDeviceCapability::HandJoints));
+        CHECK(nextController.capabilities.Has(XRTrackedDeviceCapability::AimPose) == !disconnect);
+        CHECK(nextHand.capabilities.Has(XRTrackedDeviceCapability::PalmPose) == !disconnect);
+        REQUIRE(fixture.owner.ObserveSources(time, gripOnly, hands).HasValue());
+        CHECK(fixture.owner.Devices().front() == nextController);
+        CHECK(fixture.owner.Devices().back() == nextHand);
     }
 
     TEST_CASE("XRRuntime rejects older observations before reconnecting a device", "[xr][tracking-owner]") {

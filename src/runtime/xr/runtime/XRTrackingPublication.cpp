@@ -148,17 +148,12 @@ namespace Horo::XR::RuntimeInternal {
             return result;
         }
 
-        XRTrackedDeviceState SourceState(const CollectedRole &role, const XRTrackedDeviceRecord *prior) noexcept {
-            using enum Horo::XR::XRTrackedDeviceState;
-            if (!role.observed && prior && prior->state == Disconnected)
-                return Disconnected;
-            return role.located ? Tracked : TrackingLost;
-        }
-
         std::optional<DeviceUpdate> CollectDeviceUpdate(const std::span<const TrackingSourceEvidence> sources,
                                                         std::span<const TrackingHandSourceEvidence> hands, const XRTrackedDeviceRole role,
                                                         const XRTrackedDeviceRecord *prior) {
-            auto collected = CollectRole(sources, role, prior ? prior->capabilities : XRTrackedDeviceCapabilities{});
+            // Only temporary tracking loss can retain capabilities across observations.
+            const bool retained = prior && prior->state != XRTrackedDeviceState::Disconnected;
+            auto collected = CollectRole(sources, role, retained ? prior->capabilities : XRTrackedDeviceCapabilities{});
             if (IsHand(role)) {
                 if (const auto hand = std::ranges::find(hands, role, HandRole); hand != hands.end()) {
                     collected.observed = true;
@@ -167,9 +162,10 @@ namespace Horo::XR::RuntimeInternal {
                 }
                 collected.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::HandJoints)] = true;
             }
-            if (!collected.observed && !prior)
+            if (!collected.observed && !retained)
                 return std::nullopt;
-            return DeviceUpdate{role, SourceState(collected, prior), collected.capabilities};
+            const auto state = collected.located ? XRTrackedDeviceState::Tracked : XRTrackedDeviceState::TrackingLost;
+            return DeviceUpdate{role, state, collected.capabilities};
         }
 
         bool Replaced(const XRTrackedDeviceRecord &prior, const XRTrackedDeviceState state,
