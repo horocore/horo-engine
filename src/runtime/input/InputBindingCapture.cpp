@@ -189,7 +189,7 @@ namespace Horo::Input {
         if (snapshot.frame == frame_)
             return {};
         frame_ = snapshot.frame;
-        if (snapshot.State(Key::Escape).pressed) {
+        if (snapshot.focusLostThisFrame || snapshot.State(Key::Escape).pressed) {
             terminal_ = true;
             router.FinishBindingCapture();
             return {BindingCaptureStatus::Cancelled, {}};

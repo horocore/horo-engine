@@ -156,6 +156,49 @@ namespace {
         REQUIRE(fixture.capture->Poll(fixture.input.Router(), fixture.owner).status == BindingCaptureStatus::Cancelled);
     }
 
+    TEST_CASE("Focus recovery in the same frame cancels only the prior rebinding capture", "[input][rebinding]") {
+        CaptureFixture fixture;
+        auto &collector = fixture.Begin();
+        collector.SetWindowState({.focused = false});
+        collector.SetWindowState({.focused = true});
+        auto &router = fixture.input.Router();
+
+        SECTION("A new capture starts from the recovered frame") {
+            (void)fixture.input.CommitFrame();
+            auto created = InputBindingCapture::Create(router, fixture.owner, ActionId{"jump"});
+            REQUIRE(created.HasValue());
+            auto fresh = std::move(created).Value();
+            CHECK(fresh.Poll(router, fixture.owner).status == BindingCaptureStatus::Pending);
+            fixture.Begin().SetKey(Key::J, true);
+            (void)fixture.input.CommitFrame();
+            const auto result = fresh.Poll(router, fixture.owner);
+            REQUIRE(result.status == BindingCaptureStatus::Captured);
+            REQUIRE(result.binding);
+            CHECK(result.binding->key == Key::J);
+        }
+        SECTION("An existing capture cannot bind post-recovery input") {
+            SECTION("Keyboard") {
+                collector.SetKey(Key::J, true);
+            }
+            SECTION("Pointer") {
+                collector.SetPointerButton(PointerButton::Secondary, true);
+            }
+            SECTION("Gamepad") {
+                REQUIRE(collector.SetGamepadButton(fixture.pad, GamepadButton::East, true));
+            }
+            REQUIRE(fixture.input.CommitFrame().window.focused);
+            const auto before = Horo::Tests::AllocationProbe::Count();
+            const auto result = fixture.capture->Poll(router, fixture.owner);
+            const auto after = Horo::Tests::AllocationProbe::Count();
+            CHECK(before == after);
+            CHECK(result.status == BindingCaptureStatus::Cancelled);
+            CHECK_FALSE(result.binding);
+            CHECK_FALSE(router.IsContextActive(fixture.owner));
+            fixture.Begin().SetKey(Key::K, true);
+            CHECK(fixture.Poll().status == BindingCaptureStatus::Cancelled);
+        }
+    }
+
     TEST_CASE("A newer focused widget preempts binding capture without losing its own context", "[input][rebinding]") {
         CaptureFixture fixture{InputContextKind::FocusedGuiWidget};
         auto peer = fixture.input.Router().PushContext(InputContextId{"other.widget"}, InputContextKind::FocusedGuiWidget);
