@@ -126,6 +126,51 @@ namespace {
         CHECK(readDisk("b.cpp") == "base");
     }
 
+    TEST_CASE("An occupied rename destination during checkpoint recovery invalidates the accepted move",
+              "[editor][source][review][history]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            std::filesystem::path occupant;
+            mutable bool written{};
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                if (!written && path.filename() == "a.cpp") {
+                    std::ofstream output{occupant, std::ios::binary};
+                    output << "external";
+                    written = static_cast<bool>(output);
+                }
+                return native.InspectEntry(path);
+            }
+        };
+
+        SourceReviewTestWorkspace workspace;
+        const auto &root = workspace.project.directory;
+        const auto lifetime = workspace.lifetime.Token();
+        const auto sources = workspace.Snapshots();
+        const std::array paths{SourceDocumentId::Parse("new.cpp").Value()};
+        const EditorPatchReviewFiles destination{paths, root, workspace.files, lifetime};
+        constexpr auto patch = R"({"version":1,"files":[{"kind":"rename","path":"a.cpp","destination":"new.cpp","hunks":[]}]})";
+        auto prepared = PrepareEditorLocalPatchReview(patch, {{sources[0]}, "test", 1}, workspace.policy.Project(), 1, &destination);
+        REQUIRE(prepared.HasValue());
+        auto review = std::move(prepared).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
+                    .HasValue());
+
+        Files files;
+        files.occupant = root / GENERATE("new.cpp", "New.cpp");
+        const auto blocked = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), sources, lifetime, &files);
+        REQUIRE(files.written);
+        REQUIRE(blocked.HasError());
+        CHECK(blocked.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
+        CHECK(sources[0].IsCurrent());
+        CHECK(std::filesystem::file_size(files.occupant) == 8);
+        REQUIRE(std::filesystem::remove(files.occupant));
+        const auto retry = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), sources, lifetime, &workspace.files);
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        CHECK(retry.Value()->decisions.Encode() == review.decisions.Encode());
+    }
+
     TEST_CASE("Restoring a structural review respects drafts opened after the checkpoint", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         const auto original = workspace.Snapshots();

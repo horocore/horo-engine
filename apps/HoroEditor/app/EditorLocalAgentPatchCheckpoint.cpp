@@ -1,6 +1,7 @@
 #include "EditorLocalAgentPatchCheckpoint.h"
 
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
@@ -141,6 +142,23 @@ namespace Horo::Editor {
             return ProjectPolicy::Capture(std::string{project}, revision, std::move(rules));
         }
 
+        /** @brief Rechecks accepted destinations after source reads that may have outlived their initial vacancy. */
+        Result<void> RecheckDestinations(const std::span<const EditorPatchFileCard> cards, const ReviewDecisions &decisions,
+                                         const std::filesystem::path &root, const DurableFileSystem &files, const CancellationToken &stop) {
+            for (std::size_t index = 0; index < cards.size(); ++index) {
+                const auto &card = cards[index];
+                if ((!card.destination && card.kind != EditorPatchFileKind::Create) || !decisions.HasAcceptedChanges(index))
+                    continue;
+                const auto &path = card.destination ? *card.destination : card.path;
+                const auto state = ObserveSourceDestination(path, root, files, stop);
+                if (stop.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
+                if (state != SourcePathState::Absent)
+                    return Result<void>::Failure(MakeError(Errors::StaleBase));
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Checks exact proposal identity and current source evidence before publishing restored decisions. */
         LoadResult Restore(CheckpointEnvelope envelope, const std::string_view project,
                            const std::span<const SourceDocumentSnapshot> sources, const std::filesystem::path &root,
@@ -167,6 +185,11 @@ namespace Horo::Editor {
             auto decisions = ReviewDecisions::Decode(proposal.Value(), plan, envelope.decisions);
             if (decisions.HasError())
                 return LoadResult::Failure(decisions.ErrorValue());
+            if (files) {
+                const auto current = RecheckDestinations(cards, decisions.Value(), root, *files, stop);
+                if (current.HasError())
+                    return LoadResult::Failure(current.ErrorValue());
+            }
             return LoadResult::Success(EditorLocalAgentPatchReview{std::move(proposal).Value(),
                                                                    std::make_shared<const WorkspaceEditPlan>(std::move(plan)),
                                                                    std::move(cards),
