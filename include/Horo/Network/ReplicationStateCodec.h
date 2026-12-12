@@ -118,6 +118,11 @@ namespace Horo::Network {
         ReplicationStateCodec(ConstructionKey key, std::shared_ptr<const ReplicationSerializerRegistry> serializers,
                               ReplicationRoleBinding recipient, ReplicationRecordKind record, std::uint64_t generation,
                               ReplicationStateCodecLimits limits, std::vector<FieldId> projection, const Sha256Digest &fingerprint);
+        /** @brief Conservative size for a complete full record before projecting fields or invoking adapters.
+         * @param schema Admitted declaration for one object.
+         * @return HRS1 header and every declared field at its byte limit, excluding the message envelope.
+         */
+        [[nodiscard]] static std::uint64_t MaximumFullRecordBytes(const ReplicationSchemaDescriptor &schema) noexcept;
         /** @brief Validates finite limits and pins the complete serializer generation.
          * @param serializers Exact negotiated schema projection and codecs.
          * @param recipient Exact host-admitted client object role and ownership publication.

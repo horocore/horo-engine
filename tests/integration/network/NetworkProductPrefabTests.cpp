@@ -95,24 +95,28 @@ namespace Horo::Network {
         }
 
         /** @brief Decodes the full Update against independent, exact recipient, schema and committed Scene evidence. */
-        void CheckCommittedSnapshot(const MessageEnvelope &frame, const ReplicationWorldReadLease &world,
-                                    const NetworkObjectMappingEntry &mapping, NetworkPeerId recipient, std::uint64_t tick,
-                                    const Runtime::RuntimeSceneView &scene) {
-            const ReplicationInitialOwnership ownership{mapping.object, Id<ReplicationRoleRevision>(6)};
-            const auto role = ProjectInitialReplicationRole(ownership, mapping, world.Descriptor().session, recipient).Value();
-            auto codec = ReplicationStateCodec::Create(MovementRegistry(), role, ReplicationRecordKind::Update, 9).Value();
-            const auto decoded = codec->Decode(frame.payload, mapping);
-            if (decoded.HasError())
-                UNSCOPED_INFO(decoded.ErrorValue().message);
-            REQUIRE(decoded.HasValue());
-            CHECK(decoded.Value().SimulationTick() == tick);
-            CHECK(decoded.Value().PublicationRevision() == tick);
-            const auto fields = decoded.Value().Fields();
-            REQUIRE(fields.size() == 1);
-            CHECK(fields.front().field == NativePrefabDeclaration().schema.fields.front().id);
-            const auto transform = scene.Get(mapping.entity).Value().localTransform;
-            REQUIRE(transform);
-            CHECK(std::get<double>(fields.front().value) == transform->translation.x);
+        NetworkObjectId CheckCommittedSnapshot(const MessageEnvelope &frame, const ReplicationWorldReadLease &world,
+                                               NetworkPeerId recipient, std::uint64_t tick, const Runtime::RuntimeSceneView &scene) {
+            // Decode against the current roster without relying on selection order or private wire offsets.
+            const auto serializers = MovementRegistry();
+            for (const auto &mapping : world.Mapping().Entries()) {
+                const ReplicationInitialOwnership ownership{mapping.object, Id<ReplicationRoleRevision>(6)};
+                const auto role = ProjectInitialReplicationRole(ownership, mapping, world.Descriptor().session, recipient).Value();
+                auto codec = ReplicationStateCodec::Create(serializers, role, ReplicationRecordKind::Update, 9).Value();
+                const auto decoded = codec->Decode(frame.payload, mapping);
+                if (decoded.HasError())
+                    continue;
+                CHECK(decoded.Value().SimulationTick() == tick);
+                CHECK(decoded.Value().PublicationRevision() == tick);
+                const auto fields = decoded.Value().Fields();
+                REQUIRE(fields.size() == 1);
+                CHECK(fields.front().field == NativePrefabDeclaration().schema.fields.front().id);
+                const auto transform = scene.Get(mapping.entity).Value().localTransform;
+                REQUIRE(transform);
+                CHECK(std::get<double>(fields.front().value) == transform->translation.x);
+                return decoded.Value().Object();
+            }
+            FAIL("Expected an independently decodable full snapshot for a current object.");
         }
 
         /** @brief Delivers Prefab records through the authenticated client dispatcher used by the product. */
@@ -163,11 +167,15 @@ namespace Horo::Network {
         enum class GrantCase {
             SharedInitial,
             ReplacePeer,
-            StreamSnapshots
+            StreamSnapshots,
+            ScheduledSnapshots
         };
-        const auto grantCase = GENERATE(GrantCase::SharedInitial, GrantCase::ReplacePeer, GrantCase::StreamSnapshots);
+        const auto grantCase =
+            GENERATE(GrantCase::SharedInitial, GrantCase::ReplacePeer, GrantCase::StreamSnapshots, GrantCase::ScheduledSnapshots);
+        CAPTURE(grantCase);
         const bool replacePeerDuringGrant = grantCase == GrantCase::ReplacePeer;
-        const bool streamSnapshots = grantCase == GrantCase::StreamSnapshots;
+        const bool scheduled = grantCase == GrantCase::ScheduledSnapshots;
+        const bool streamSnapshots = scheduled || grantCase == GrantCase::StreamSnapshots;
         using namespace Application::Internal;
         const auto kind = NetworkModeWorldKind::AuthorityServer;
         const auto mode = NetworkProjectRole::DedicatedServer;
@@ -191,6 +199,9 @@ namespace Horo::Network {
                                                   std::vector<Gameplay::BehaviorField>{{"asset", prefab.ToString()},
                                                                                        {"digest", FormatSha256(artifact)}});
         builder.Add(std::move(spawner));
+        constexpr auto otherObject = Runtime::SceneObjectId{11};
+        if (scheduled)
+            builder.Add(Runtime::RuntimeEntityDefinition{.object = otherObject, .localTransform = {.translation = {17, 0, 0}}});
         auto definition = std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(builder).Build().Value());
         HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{5}};
         const auto declaration = NativePrefabDeclaration();
@@ -207,6 +218,9 @@ namespace Horo::Network {
                                                                                    SceneReplicationProperty::TranslationX}}}};
         if (streamSnapshots)
             input.replicatedSceneObjects.push_back({declaration.schema.id, declaration.schema.version, spawnerObject});
+        if (scheduled)
+            input.replicatedSceneObjects.push_back({declaration.schema.id, declaration.schema.version, otherObject});
+        const auto authoredCount = input.replicatedSceneObjects.size();
         Gameplay::GameplayReplicationAdmissionPolicy admission;
         admission.inventory.completeness = NetworkReplicationInventoryCompleteness::Complete;
         admission.inventory.declarations = {declaration};
@@ -233,6 +247,8 @@ namespace Horo::Network {
             const auto &profile = project.Profile();
             limits = HeadlessAuthorityUpdateLimits{profile.maxCapturedObjectsPerTick.value, profile.maxCandidatesPerConnectionPerTick.value,
                                                    profile.maxSerializedFieldsPerConnectionPerTick.value};
+            if (scheduled)
+                limits->scheduling = std::make_shared<const NetworkProjectSettings>(project);
         }
         const auto initialState = std::make_shared<HeadlessInitialStateHost>(authority, delegate, nullptr, nullptr, limits);
         input.initialSceneState = initialState;
@@ -240,6 +256,8 @@ namespace Horo::Network {
             InitialProductTestSupport::InitialSetup(initialState, streamSnapshots ? initialState : nullptr, streamSnapshots);
         if (auto &updates = owners->worldSetup.policy.stateUpdates; updates)
             updates->maximumBytesPerTick = 1024;
+        if (scheduled)
+            owners->worldSetup.policy.stateUpdates->maximumMessagesPerTick = 1;
         std::uint64_t fixedTick{};
         owners->onTransportFixed = [&fixedTick](const Runtime::FixedStepContext &context) {
             fixedTick = context.simulationTick;
@@ -289,7 +307,6 @@ namespace Horo::Network {
                                      ReplicationWorldCapability::CaptureCanonicalState)
                 .Value();
         };
-        const std::size_t authoredCount = streamSnapshots ? 1 : 0;
         REQUIRE(snapshot().Mapping().Entries().size() == authoredCount);
         const auto awaitMappings = [&](std::size_t count) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
@@ -308,6 +325,8 @@ namespace Horo::Network {
         const auto initialEntries = spawned.Mapping().Entries();
         if (streamSnapshots)
             REQUIRE(initialEntries.front().provenance.authoredObject == spawnerObject);
+        if (scheduled)
+            REQUIRE(initialEntries[1].provenance.authoredObject == otherObject);
         const auto mappings = initialEntries.subspan(authoredCount);
         REQUIRE(mappings.size() == 2);
         const auto spawnFrameTick = fixedTick;
@@ -447,6 +466,8 @@ namespace Horo::Network {
                 REQUIRE(binding->Flush(now).HasValue());
             };
             auto live = snapshot();
+            std::vector<NetworkObjectId> delivered;
+            auto lastDeliveredTick = manifests.front().second.tick;
             for (std::size_t frame{}; frame < 6; ++frame) {
                 ++now;
                 updates.clear();
@@ -459,20 +480,26 @@ namespace Horo::Network {
                 live = snapshot();
                 UNSCOPED_INFO("fixedTick=" << fixedTick << " mapped=" << live.Mapping().Entries().size() << " snapshots=" << updates.size()
                                            << " grantCalls=" << authority->resolutions);
-                if (live.Mapping().Entries().size() == authoredCount && !updates.empty())
+                if (live.Mapping().Entries().size() != authoredCount || (delivered.empty() && updates.empty()))
+                    continue;
+                // A saturated stream owes both authored transforms a turn. The second peer has no receipt.
+                REQUIRE(updates.size() == 1);
+                REQUIRE(fixedTick > lastDeliveredTick);
+                lastDeliveredTick = fixedTick;
+                REQUIRE(wire.transport.lastDelivery == DeliveryPolicy::UnreliableUnordered);
+                CHECK(updates.front().first == peer->Connection());
+                const auto active = InspectHeadlessScene(*sceneOwner).value();
+                delivered.push_back(CheckCommittedSnapshot(updates.front().second, live, Id<NetworkPeerId>(71), fixedTick, active));
+                if (delivered.size() == authoredCount)
                     break;
             }
             owners->onTransportFlush = {};
             wire.transport.observeSend = {};
             REQUIRE(live.Mapping().Entries().size() == authoredCount);
-            REQUIRE(updates.size() == authoredCount);
-            REQUIRE(fixedTick > manifests.front().second.tick);
-            REQUIRE(wire.transport.lastDelivery == DeliveryPolicy::UnreliableUnordered);
-            const auto active = InspectHeadlessScene(*sceneOwner).value();
-            const auto &persistent = live.Mapping().Entries().front();
-            CHECK(persistent.object == initialEntries.front().object);
-            CHECK(updates.front().first == peer->Connection());
-            CheckCommittedSnapshot(updates.front().second, live, persistent, Id<NetworkPeerId>(71), fixedTick, active);
+            REQUIRE(delivered.size() == authoredCount);
+            std::ranges::sort(delivered);
+            for (std::size_t i{}; i < authoredCount; ++i)
+                CHECK(delivered[i] == initialEntries[i].object);
 
             // Only a new recipient has a confirmed roster matching the post-despawn world.
             const auto joined = admitPeer(ConnectionHandle::Create(4, 1).Value(), Session(9), Id<NetworkPeerId>(73), now);
@@ -501,7 +528,8 @@ namespace Horo::Network {
             for (int i = 0; i < 8 && !fresh; ++i)
                 nextFrame();
             REQUIRE(fresh);
-            nextFrame();
+            for (std::size_t i{}; i < authoredCount; ++i)
+                nextFrame();
             ConfirmInitialManifest(wire, joined->Connection(), *fresh, now);
             REQUIRE(binding->AdmitWorldDispatch(joined->Connection(), Session(9), *joined, now).HasValue());
             authority->owner = Id<NetworkPeerId>(73);

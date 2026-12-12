@@ -27,6 +27,128 @@ namespace Horo::Network {
         };
     }  // namespace
 
+    TEST_CASE_METHOD(SchedulingFixture, "A full update window rotates under byte field work and message pressure",
+                     "[network][schedule][window]") {
+        SECTION("message cap") {
+            limits.messages = 1;
+        }
+        SECTION("byte cap") {
+            limits.bytes = 9;
+        }
+        SECTION("field cap") {
+            limits.fields = 1;
+        }
+        SECTION("work cap") {
+            limits.workMicros = 5;
+        }
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        std::array items{Item(1), Item(2), Item(3)};
+        for (std::size_t tick = 1; tick <= 24; ++tick) {
+            cut.tick = tick;
+            const auto admitted = window.Select(project, cut, limits, items);
+            REQUIRE(admitted.HasValue());
+            REQUIRE(admitted.Value() == std::vector<std::size_t>{(tick - 1) % 3});
+            REQUIRE(window.Confirm(cut.tick, items[admitted.Value().front()].object));
+            REQUIRE(window.Select(project, cut, limits, items).Value().empty());
+        }
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Full updates preserve canonical order and discard revoked eligibility",
+                     "[network][schedule][window]") {
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        std::array items{Item(1), Item(2), Item(3)};
+        REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 1});
+        REQUIRE(window.Confirm(cut.tick, items[0].object));
+        REQUIRE(window.Confirm(cut.tick, items[1].object));
+        ++cut.tick;
+        SECTION("oldest slot wins but wire order stays canonical") {
+            REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 2});
+        }
+        SECTION("a new generation does not inherit the previous slot's age") {
+            items[2].object = NetworkObjectId::Create(cut.authority, 3, 2).Value();
+            REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 1});
+        }
+        SECTION("handoff drops the previous role's eligibility without changing the connection budget") {
+            window.Revoke(items[2].object);
+            REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 1});
+        }
+        SECTION("revocation removes previous eligibility") {
+            REQUIRE(window.Select(project, cut, limits, {}).Value().empty());
+            CHECK_FALSE(window.Confirm(cut.tick, items[0].object));
+            CHECK_FALSE(window.Confirm(cut.tick, items[1].object));
+            ++cut.tick;
+            REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 1});
+        }
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "A stale malformed or oversized full update cannot reset or charge its window",
+                     "[network][schedule][window]") {
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        std::array items{Item(1), Item(2), Item(3)};
+        REQUIRE(window.Select(project, cut, limits, items).HasValue());
+        REQUIRE(window.Confirm(cut.tick, items[0].object));
+        REQUIRE(window.Confirm(cut.tick, items[1].object));
+        ++cut.tick;
+        auto stale = cut;
+        stale.session = NetworkSessionGeneration::Create(2).Value();
+        CHECK(window.Select(project, stale, limits, items).HasError());
+        stale = cut;
+        ++stale.generation;
+        CHECK(window.Select(project, stale, limits, items).HasError());
+        auto other = limits;
+        ++other.messages;
+        CHECK(window.Select(project, cut, other, items).HasError());
+        auto invalid = items;
+        invalid[1].bytes = limits.bytes + 1;
+        CHECK(window.Select(project, cut, limits, invalid).HasError());
+        invalid = items;
+        invalid[2].traffic = ReplicationTraffic::Control;
+        CHECK(window.Select(project, cut, limits, invalid).HasError());
+        invalid = items;
+        std::swap(invalid[0], invalid[2]);
+        CHECK(window.Select(project, cut, limits, invalid).HasError());
+        REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 2});
+        --cut.tick;
+        CHECK(window.Select(project, cut, limits, items).HasError());
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "A partially published update preserves unsent age and ignores stale handoffs",
+                     "[network][schedule][window]") {
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        std::array items{Item(1), Item(2), Item(3)};
+        REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 1});
+        CHECK_FALSE(window.Confirm(cut.tick, items[2].object));
+        CHECK_FALSE(window.Confirm(cut.tick + 1, items[1].object));
+        REQUIRE(window.Confirm(cut.tick, items[0].object));
+        CHECK_FALSE(window.Confirm(cut.tick, items[0].object));
+        ++cut.tick;
+        CHECK(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{1, 2});
+        CHECK_FALSE(window.Confirm(cut.tick - 1, items[1].object));
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "A new projection cannot refill the connection burst after ownership transfer",
+                     "[network][schedule][window]") {
+        input.profile.networkTickRate.value = 3;
+        input.profile.targetBytesPerConnection.value = 5;
+        input.profile.burstBytesPerConnection.value = 5;
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        std::array items{Item(1), Item(2)};
+        REQUIRE(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0});
+        window.Revoke(items[0].object);
+        REQUIRE_FALSE(window.Confirm(cut.tick, items[0].object));
+        for (auto tick : {2, 3}) {
+            cut.tick = tick;
+            REQUIRE(window.Select(project, cut, limits, items).Value().empty());
+        }
+        cut.tick = 4;
+        CHECK(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{1});
+    }
+
     TEST_CASE_METHOD(SchedulingFixture, "Required records precede bulk deltas and respect every allowance", "[network][schedule]") {
         auto scheduler = Make();
         std::array items{Item(1), Item(2, ReplicationTraffic::Spawn), Item(3, ReplicationTraffic::Control), Item(4)};

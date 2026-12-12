@@ -1895,3 +1895,12 @@ Only the fingerprint helper has an explicit forwarding header for focused tests.
 `Horo/Application/NetworkSchemaRelease.h` and links NetworkApi and
 ReleaseVerification. Neither dependency imports the other. The staged
 `HoroNetworkSchemaReleasePublicHeaderConsumer` covers the new contract.
+
+## NET-006.5 Full update scheduling
+
+NetworkRuntime retains ownership of `NetworkInitialStateStream.h`,
+`ReplicationScheduler.h` and `ReplicationStateCodec.h`. The binding supplies a
+borrowed request with a connection-local window. The additive virtual callback
+defaults to the original capture method. Native hosts must recompile against
+the changed interface. The generated NetworkRuntime header consumer and
+headless product integration tests cover these contracts.

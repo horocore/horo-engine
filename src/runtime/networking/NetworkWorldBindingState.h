@@ -114,6 +114,7 @@ namespace Horo::Network {
             std::optional<Handoff> handoff;
             std::uint64_t ownershipTick{};
             std::uint32_t updateSequence{};
+            std::shared_ptr<ReplicationUpdateWindow> updateWindow;
             std::uint64_t lastUpdateTick{};
             std::uint64_t lastUpdateFlush{};
             bool initialFramePending{};

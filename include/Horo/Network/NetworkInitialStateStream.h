@@ -88,6 +88,22 @@ namespace Horo::Network {
         std::optional<NetworkOwnershipChange> ownershipChange; /**< Mutually exclusive with Update records. */
     };
 
+    class ReplicationUpdateWindow;
+
+    /** @brief Borrowed owner-thread context, valid only during the capture callback. */
+    struct NetworkStateUpdateRequest final {
+        const ReplicationWorldReadLease &world;
+        const ReplicationWorldLifecycle &lifecycle;
+        const PeerSessionLifecycle &peer;
+        std::span<const ReplicationInitialOwnership> ownership;
+        std::uint64_t now{};
+        const NetworkStateUpdatePolicy &policy;
+        ReplicationUpdateWindow &window;   /**< Exact connection ledger retained by the binding. */
+        std::uint64_t afterTick{};         /**< Initial or last published full-state tick, exclusive. */
+        std::uint64_t maximumFrameBytes{}; /**< Minimum of negotiated, live transport and codec bounds. */
+        std::uint32_t maximumPeers{};      /**< Configured world-binding capacity for equal work reservations. */
+    };
+
     /** @brief Composition for the explicitly negotiated post-initial state lane. */
     class INetworkStateUpdateHost {
     public:
@@ -103,6 +119,14 @@ namespace Horo::Network {
         [[nodiscard]] virtual Result<std::optional<NetworkStateUpdateBatch>> CaptureUpdates(
             const ReplicationWorldReadLease &world, const ReplicationWorldLifecycle &lifecycle, const PeerSessionLifecycle &peer,
             std::span<const ReplicationInitialOwnership> ownership, std::uint64_t now, const NetworkStateUpdatePolicy &policy) = 0;
+
+        /** @brief Capture using the binding's per-connection budget window. Existing providers keep their own budgets.
+         * @param request Exact authority, confirmed cohort and borrowed scheduling state.
+         * @return A complete batch, no change or typed rejection. */
+        [[nodiscard]] virtual Result<std::optional<NetworkStateUpdateBatch>> CaptureBoundUpdates(const NetworkStateUpdateRequest &request) {
+            return CaptureUpdates(request.world, request.lifecycle, request.peer, request.ownership, request.now, request.policy);
+        }
+
         /** @brief Prepares an incremental receiver detached from Scene and network publication.
          * @param authority Exact accepted authority and registered Snapshot identity.
          * @param world Borrowed lifecycle retained before this receiver is retired.

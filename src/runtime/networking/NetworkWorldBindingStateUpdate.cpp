@@ -1,3 +1,4 @@
+#include "Horo/Network/ReplicationScheduler.h"
 #include "NetworkProviderBoundary.h"
 #include "NetworkWorldBindingState.h"
 #include "ReplicationStateCodecInternal.h"
@@ -210,10 +211,18 @@ namespace Horo::Network {
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
         if (auto current = validateRoute(); current.HasError())
             return current;
-        const auto maximumFrame = std::min(activePeer->Negotiation()->transport.maximumMessageBytes, maximum);
+        const auto codec = setup.codecs->FindCodec(policy.snapshot.protocol, policy.snapshot.id);
+        if (!codec)
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationDescriptorIncompatible));
+        const auto maximumFrame = std::min<std::uint64_t>({activePeer->Negotiation()->transport.maximumMessageBytes, maximum,
+                                                           codec->maximumPayloadBytes + MessageEnvelopeFixedHeaderBytes});
         auto captured = Detail::InvokeAdmissionProvider([&] {
-            return setup.stateUpdateHost->CaptureUpdates(world.Value().mapping, world.Value().lifecycle, *activePeer, cohort->ownership,
-                                                         now, policy);
+            if (!peer.updateWindow)
+                peer.updateWindow = std::make_shared<ReplicationUpdateWindow>();
+            const auto window = peer.updateWindow;
+            return setup.stateUpdateHost->CaptureBoundUpdates(
+                {world.Value().mapping, world.Value().lifecycle, *activePeer, cohort->ownership, now, policy, *window,
+                 std::max(peer.lastUpdateTick, peer.initial.stamp.tick), maximumFrame, setup.maximumPeers});
         });
         if (stopped || detached || !captured)
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
@@ -271,6 +280,11 @@ namespace Horo::Network {
                 return Result<void>::Failure(std::move(*sent).ErrorValue());
             if (auto current = validateRoute(); current.HasError())
                 return current;
+            if (peer.updateWindow) {
+                // Already validated as a complete record by MatchesUpdateBatch. Legacy providers have no reservation.
+                if (const auto identity = ReadFullStateIdentity(payload))
+                    (void)peer.updateWindow->Confirm(batch.simulationTick, identity->object);
+            }
         }
         return Result<void>::Success();
     }

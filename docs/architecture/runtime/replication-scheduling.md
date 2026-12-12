@@ -48,3 +48,32 @@ budget for collecting the input and the encoder work reservation are distinct.
 The current policy bounds admission and reports infeasible service. It does
 not certify a product profile, provide measured global CPU arbitration, or
 implement the weighted deficit policy proposed in ADR-101.
+
+## Committed public transform updates
+
+The configured headless product passes the admitted project into its Scene
+authority adapter. After reliable initial confirmation, each binding owns a
+`ReplicationUpdateWindow` for exactly one connection, world and descriptor
+generation. The window survives ordinary mapping edits and disappears on
+disconnect or travel. The existing provider callback remains available for
+independently budgeted routes. Providers consuming the binding's window
+override `CaptureBoundUpdates`. Rebuild native providers against this extended
+virtual interface.
+
+Control, ownership changes and initial publication stay on their reliable
+lanes. Eligible transforms are full unreliable updates from the latest committed
+Scene tick. The adapter reserves the complete declared field width plus HRS1
+and message headers. A single record must fit the current transport, negotiated
+frame and registered codec before encoding. A fixed scheduling estimate of one
+microsecond per scalar field is charged against an equal share of the project
+work limit, divided by the greater of binding capacity and profile capacity.
+This is a deterministic admission estimate. It does not measure elapsed time.
+Capture and candidate ceilings still apply to the entire current mapping.
+
+Only selected indices are encoded in canonical object order. Repeated flushes
+of one commit cannot spend the allowance twice. After a successful local
+transport handoff the binding confirms that exact object and tick, clearing
+eligibility age without claiming remote delivery. Unsent objects retain their
+original priority and are sampled from the next committed state. A role change
+revokes only that object's eligibility. Neither ownership transfer nor removal
+of an occurrence restores spent byte tokens.

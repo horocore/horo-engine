@@ -220,6 +220,7 @@ namespace Horo::Network {
                 peer.initialUpdateCohort.reset();
                 peer.handoff.reset();
                 peer.ownershipTick = 0;
+                peer.updateWindow.reset();
                 peer.lastUpdateTick = 0;
                 peer.initial.stamp = {binding.worldSession, binding.remoteEpoch, 0};
                 const auto remaining = std::numeric_limits<std::uint64_t>::max() - tick;
@@ -249,6 +250,7 @@ namespace Horo::Network {
         peer.authoredPending.reset();
         peer.initial = {};
         peer.travelInitial = {};
+        peer.updateWindow.reset();
         peer.initialUpdateCohort.reset();
         peer.handoff.reset();
         peer.ownershipTick = 0;

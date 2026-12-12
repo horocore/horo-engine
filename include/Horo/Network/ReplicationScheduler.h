@@ -8,7 +8,9 @@
 #include "Horo/Network/NetworkDebugger.h"
 #include "Horo/Network/ReplicationInterest.h"
 
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace Horo::Network {
     class ReplicationWorkShare;
@@ -27,6 +29,7 @@ namespace Horo::Network {
         std::uint64_t bytes{};
         std::uint32_t fields{};
         std::uint64_t workMicros{};
+        bool operator==(const ReplicationAllowance &) const noexcept = default;
     };
 
     /** @brief Positive relative byte shares for two competing replaceable classes on a single recipient. */
@@ -152,5 +155,45 @@ namespace Horo::Network {
         std::uint64_t remainder_{};
         bool started_{};
         bool retired_{};
+    };
+
+    /** @brief One recipient's continuous full-state transmission history. Owned by the binding, never by gameplay. */
+    class ReplicationUpdateWindow final {
+    public:
+        /**
+         * @brief Debit the lane and coalesce public full updates without retaining encoded data.
+         * @param settings Immutable admitted project profile.
+         * @param cut Exact world, recipient, descriptor generation and committed simulation tick.
+         * @param allowance Fixed per-connection allocation after control and lifecycle reservations.
+         * @param eligible Authorized records sorted by slot. Eligibility age is maintained here.
+         * @return Selected input indices in canonical object order. Repeating a commit produces no work.
+         */
+        [[nodiscard]] Result<std::vector<std::size_t>> Select(const NetworkProjectSettings &settings, InterestQuery cut,
+                                                              ReplicationAllowance allowance,
+                                                              std::span<const ReplicationCandidate> eligible);
+
+        /** @brief Reset age only for an exact, selected update accepted by the transport.
+         * @param tick Committed tick of the emitted full state.
+         * @param object Occurrence whose frame was accepted.
+         * @return True only for the first matching handoff. */
+        [[nodiscard]] bool Confirm(std::uint64_t tick, NetworkObjectId object) noexcept;
+
+        /** @brief Remove one revoked projection's age without restoring any connection tokens.
+         * @param object Occurrence whose previous ownership grant has ended. */
+        void Revoke(NetworkObjectId object) noexcept;
+
+    private:
+        NetworkProjectSettingsFingerprint settings_;
+        InterestQuery previous_;
+        ReplicationAllowance allowance_;
+        std::unique_ptr<ReplicationScheduler> scheduler_;
+
+        struct Pending final {
+            NetworkObjectId object;
+            std::uint64_t since{};
+            bool selected{};
+        };
+
+        std::vector<Pending> pending_;
     };
 }  // namespace Horo::Network

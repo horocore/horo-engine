@@ -1,7 +1,19 @@
 #include "ReplicationStateCodecTestSupport.h"
 
+#include <limits>
+
 namespace Horo::Network {
     using namespace StateCodecTestSupport;
+
+    TEST_CASE("Full update reservations include each field header and its entire declared payload", "[network][state-codec][window]") {
+        CodecFixture fixture;
+        auto schema = Schema();
+        REQUIRE(ReplicationStateCodec::MaximumFullRecordBytes(schema) == fixture.full.size());
+        schema.fields.push_back(Field(2));
+        schema.fields.back().limits.maximumEncodedBytes = std::numeric_limits<std::uint32_t>::max();
+        CHECK(ReplicationStateCodec::MaximumFullRecordBytes(schema) ==
+              fixture.full.size() + 16ULL + std::numeric_limits<std::uint32_t>::max());
+    }
 
     TEST_CASE("Canonical state records round trip full then acknowledged delta without recapture", "[network][state-codec]") {
         CodecFixture fixture;

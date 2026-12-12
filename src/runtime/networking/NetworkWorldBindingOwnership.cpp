@@ -1,3 +1,4 @@
+#include "Horo/Network/ReplicationScheduler.h"
 #include "NetworkAdmissionWire.h"
 #include "NetworkWorldBindingState.h"
 
@@ -141,6 +142,8 @@ namespace Horo::Network {
         } catch (const std::bad_alloc &) {
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldCapacityExceeded));
         }
+        if (peer.updateWindow)
+            peer.updateWindow->Revoke(next.object);
         pending.tick = tick;
         pending.deadline = now + setup.maximumPendingTicks;
         pending.received = now;

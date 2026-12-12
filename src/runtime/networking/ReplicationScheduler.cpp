@@ -120,6 +120,16 @@ namespace Horo::Network {
             return Selected;
         }
 
+        /** @brief One effective policy for preflight and per-tick token accounting. */
+        ReplicationAllowance ClampAllowance(const NetworkProjectProfileV1 &profile, ReplicationAllowance allowance) noexcept {
+            allowance.messages = std::min(
+                {allowance.messages, profile.maxMessagesPerConnectionPerTick.value, profile.maxRelevantObjectsPerConnection.value});
+            allowance.bytes = std::min(allowance.bytes, profile.burstBytesPerConnection.value);
+            allowance.fields = std::min(allowance.fields, profile.maxSerializedFieldsPerConnectionPerTick.value);
+            allowance.workMicros = std::min(allowance.workMicros, profile.maxGlobalSchedulingWorkPerTick.value);
+            return allowance;
+        }
+
         /** @brief Determine a single decision for both the ledger and the optional diagnostic projection. */
         NetworkBudgetOutcome Decide(const ReplicationCandidate &item, const ReplicationAllowance &limits, const ReplicationSchedule &used,
                                     bool reserve, std::uint64_t tokens, std::uint64_t workMicros) noexcept {
@@ -145,11 +155,7 @@ namespace Horo::Network {
             (weights && (!weights->state || !weights->cosmetic)))
             return Result<ReplicationScheduler>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
         const auto &profile = settings.Profile();
-        allowance.messages =
-            std::min({allowance.messages, profile.maxMessagesPerConnectionPerTick.value, profile.maxRelevantObjectsPerConnection.value});
-        allowance.bytes = std::min(allowance.bytes, profile.burstBytesPerConnection.value);
-        allowance.fields = std::min(allowance.fields, profile.maxSerializedFieldsPerConnectionPerTick.value);
-        allowance.workMicros = std::min(allowance.workMicros, profile.maxGlobalSchedulingWorkPerTick.value);
+        allowance = ClampAllowance(profile, allowance);
         ReplicationScheduler ledger(profile, first, allowance);
         ledger.settings_ = settings.Fingerprint();
         ledger.weights_ = weights;
@@ -270,5 +276,91 @@ namespace Horo::Network {
         retired_ = used.recovery == ReplicationRecovery::Disconnect;
         used.tokensRemaining = tokens_;
         return Outcome::Success(used);
+    }
+
+    /** @copydoc ReplicationUpdateWindow::Confirm */
+    bool ReplicationUpdateWindow::Confirm(std::uint64_t tick, NetworkObjectId object) noexcept {
+        if (previous_.tick != tick)
+            return false;
+        const auto row = std::ranges::lower_bound(pending_, object, {}, &Pending::object);
+        if (row == pending_.end() || row->object != object || !row->selected)
+            return false;
+        row->selected = false;
+        row->since = 0;
+        return true;
+    }
+
+    /** @copydoc ReplicationUpdateWindow::Revoke */
+    void ReplicationUpdateWindow::Revoke(NetworkObjectId object) noexcept {
+        const auto row = std::ranges::lower_bound(pending_, object, {}, &Pending::object);
+        if (row != pending_.end() && row->object == object)
+            pending_.erase(row);
+    }
+
+    /** @copydoc ReplicationUpdateWindow::Select */
+    Result<std::vector<std::size_t>> ReplicationUpdateWindow::Select(const NetworkProjectSettings &settings, InterestQuery cut,
+                                                                     ReplicationAllowance allowance,
+                                                                     std::span<const ReplicationCandidate> eligible) {
+        using Selection = Result<std::vector<std::size_t>>;
+        if (!cut.tick || eligible.size() > settings.Profile().maxRelevantObjectsPerConnection.value)
+            return Selection::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+        if (scheduler_) {
+            auto expected = previous_;
+            expected.tick = cut.tick;
+            if (settings_ != settings.Fingerprint() || expected != cut || allowance != allowance_ || cut.tick < previous_.tick)
+                return Selection::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+            if (cut.tick == previous_.tick)
+                return Selection::Success({});
+        }
+        const auto limits = ClampAllowance(settings.Profile(), allowance);
+        for (const auto &row : eligible) {
+            if (row.traffic != ReplicationTraffic::State)
+                return Selection::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+            if (Limit(row, limits, {}) != NetworkBudgetOutcome::Selected)
+                return Selection::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
+        }
+        try {
+            std::vector<ReplicationCandidate> rows(eligible.begin(), eligible.end());
+            auto prior = pending_.begin();
+            for (auto &row : rows) {
+                row.eligibleSince = cut.tick;
+                while (prior != pending_.end() && prior->object < row.object)
+                    ++prior;
+                if (prior != pending_.end() && prior->object == row.object && prior->since)
+                    row.eligibleSince = prior->since;
+            }
+            pending_.reserve(rows.size());
+            std::vector<ReplicationDecision> decisions(rows.size());
+            std::vector<std::size_t> selected;
+            selected.reserve(rows.size());
+            std::unique_ptr<ReplicationScheduler> replacement;
+            if (!scheduler_) {
+                auto prepared = ReplicationScheduler::Create(settings, cut, allowance);
+                if (prepared.HasError())
+                    return Selection::Failure(prepared.ErrorValue());
+                replacement = std::make_unique<ReplicationScheduler>(std::move(prepared).Value());
+            }
+            auto &ledger = replacement ? *replacement : *scheduler_;
+            const auto plan = ledger.Schedule(cut, rows, decisions);
+            if (plan.HasError())
+                return Selection::Failure(plan.ErrorValue());
+            if (replacement)
+                scheduler_ = std::move(replacement);
+            previous_ = cut;
+            settings_ = settings.Fingerprint();
+            allowance_ = allowance;
+            // Keep canonical source order for the full-state decoder; the rank only determines membership.
+            pending_.clear();
+            for (const auto &row : rows)
+                pending_.push_back({row.object, row.eligibleSince});
+            for (const auto &decision : decisions)
+                pending_[decision.sourceIndex].selected = decision.status == ReplicationSelection::Selected;
+            for (std::size_t i{}; i < pending_.size(); ++i)
+                if (pending_[i].selected)
+                    selected.push_back(i);
+            return Selection::Success(std::move(selected));
+        } catch (const std::bad_alloc &) {
+            return Selection::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
+        }
     }
 }  // namespace Horo::Network
