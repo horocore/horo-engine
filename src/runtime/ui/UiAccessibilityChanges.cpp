@@ -26,6 +26,7 @@ namespace Horo::Runtime::Ui {
             std::size_t position{};
             UiAccessibilityNodeId previousSibling;
             UiAccessibilityNodeId lastChild;
+            std::uint32_t focusRank{NoUiAccessibilityIndex};
         };
 
         /** @brief Finds an exact generation identity in a sorted, preallocated index. */
@@ -40,6 +41,9 @@ namespace Horo::Runtime::Ui {
             for (std::size_t position = 0; position < nodes.size(); ++position)
                 index.push_back({nodes[position].id, position, {}, {}});
             std::ranges::sort(index, {}, &NodeIndex::id);
+            std::uint32_t rank{};
+            for (const auto id : snapshot.FocusOrder())
+                Find(index, id)->focusRank = rank++;
             UiAccessibilityNodeId rootSibling;
             for (const auto &node : nodes) {
                 auto &entry = *Find(index, node.id);
@@ -317,7 +321,9 @@ namespace Horo::Runtime::Ui {
                             .node = node.id,
                             .previous = next.previousSibling,
                             .parent = node.parent});
-                const auto properties = Properties(*baseline, old, snapshot, node);
+                auto properties = Properties(*baseline, old, snapshot, node);
+                if (next.focusRank != found->focusRank)
+                    properties |= static_cast<std::uint32_t>(UiAccessibilityProperty::FocusOrder);
                 if (properties != 0)
                     Append({.kind = UiAccessibilityChangeKind::Properties, .node = node.id, .properties = properties});
             }

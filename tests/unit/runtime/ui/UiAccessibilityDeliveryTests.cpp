@@ -1,15 +1,11 @@
 #include "UiAccessibilityTestUtils.h"
 
+#include <algorithm>
+
 namespace Horo::Runtime::Ui {
     namespace {
-        UiFocusGraph Focus(const UiElementTree &tree, const std::uint32_t layer = 3,
-                           const std::optional<UiFocusPlayerId> player = {}) {
-            const auto semantic = Descriptor(tree);
-            const UiFocusOwnerContext owner{semantic.instance,         semantic.canvas,       semantic.document,
-                                            semantic.documentRevision, semantic.treeRevision, semantic.interactionRevision,
-                                            {player, {Owner(), layer, 1}}};
+        std::array<UiFocusNodeDescriptor, 5> FocusNodes(const UiElementTree &tree, const std::array<std::uint8_t, 5> order) {
             std::array<UiFocusNodeDescriptor, 5> nodes{};
-            const std::array<std::uint8_t, 5> order{1, 5, 4, 3, 2};
             for (std::size_t index = 0; index < order.size(); ++index) {
                 auto &node = nodes[index];
                 node.id = Stable<UiElementId>(order[index]);
@@ -17,11 +13,24 @@ namespace Horo::Runtime::Ui {
                 const auto parent = Stable<UiElementId>(order[index] == 4 ? 5 : 1);
                 node.parent = order[index] == 1 ? UiElementId{} : parent;
                 node.focusable = order[index] == 3 || order[index] == 4;
+                if (order[index] == 4)
+                    node.links.targets[0] = Stable<UiElementId>(3);
             }
-            nodes[2].links.targets[0] = nodes[3].id;
-            const auto descriptor =
-                UiFocusGraphDescriptor{owner, Stable<UiElementId>(4), UiFocusRecoveryPolicy::AncestorThenDefaultThenFirst, 8, 4, 4};
-            auto graph = UiFocusGraph::Create(descriptor, nodes);
+            return nodes;
+        }
+
+        UiFocusGraphDescriptor GraphDescriptor(const UiFocusOwnerContext &owner) {
+            return {owner, Stable<UiElementId>(4), UiFocusRecoveryPolicy::AncestorThenDefaultThenFirst, 8, 4, 4};
+        }
+
+        UiFocusGraph Focus(const UiElementTree &tree, const std::uint32_t layer = 3,
+                           const std::optional<UiFocusPlayerId> player = {}) {
+            const auto semantic = Descriptor(tree);
+            const UiFocusOwnerContext owner{semantic.instance,         semantic.canvas,       semantic.document,
+                                            semantic.documentRevision, semantic.treeRevision, semantic.interactionRevision,
+                                            {player, {Owner(), layer, 1}}};
+            const auto nodes = FocusNodes(tree, {1, 5, 4, 3, 2});
+            auto graph = UiFocusGraph::Create(GraphDescriptor(owner), nodes);
             REQUIRE(graph.HasValue());
             return std::move(graph).Value();
         }
@@ -73,6 +82,48 @@ namespace Horo::Runtime::Ui {
             REQUIRE(first.ReadingOrder().size() == 4);
             REQUIRE(first.FocusOrder().size() == 2);
             REQUIRE(covered.ReadingOrder().size() == 1);
+        }
+
+        TEST_CASE("Accessibility changes report sequential reordering without a focus move",
+                  "[runtime_ui][accessibility][focus][reference]") {
+            auto tree = MakeTree();
+            auto graph = Focus(tree);
+            auto extractor = MakeExtractor(tree, 3);
+            auto publisher = MakePublisher(tree);
+            ProjectionFixture fixture;
+            const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View(), graph).Value();
+            REQUIRE(publisher.Publish(first).HasValue());
+
+            auto owner = graph.Owner();
+            owner.interaction = UiInteractionRevision::Create(8).Value();
+            const auto nodes = FocusNodes(tree, {1, 2, 3, 5, 4});
+            REQUIRE(graph.Reload(GraphDescriptor(owner), nodes).HasValue());
+            auto source = Descriptor(tree, 2);
+            source.interactionRevision = owner.interaction;
+            const auto next = extractor.Extract(tree, source, fixture.View(), graph).Value();
+            REQUIRE(next.FocusOrder().size() == 2);
+            REQUIRE(first.FocusOrder().size() == 2);
+            CHECK(next.FocusOrder()[0] == first.FocusOrder()[1]);
+            CHECK(next.FocusOrder()[1] == first.FocusOrder()[0]);
+            CHECK(next.FocusState()->focused == first.FocusState()->focused);
+            CHECK(std::ranges::equal(first.ReadingOrder(), next.ReadingOrder()));
+
+            accessibilityAllocations.store(0);
+            const auto published = publisher.Publish(next);
+            const auto allocations = accessibilityAllocations.load();
+            REQUIRE(published.HasValue());
+            CHECK(allocations == 0);
+            REQUIRE(publisher.Changes().size() == 2);
+            for (std::size_t index = 0; index < publisher.Changes().size(); ++index) {
+                const auto &change = publisher.Changes()[index];
+                CHECK(change.kind == UiAccessibilityChangeKind::Properties);
+                CHECK(change.node == next.FocusOrder()[index]);
+                CHECK(change.properties == static_cast<std::uint32_t>(UiAccessibilityProperty::FocusOrder));
+            }
+            source.semanticRevision = UiAccessibilitySemanticRevision::Create(3).Value();
+            const auto replay = extractor.Extract(tree, source, fixture.View(), graph).Value();
+            REQUIRE(publisher.Publish(replay).HasValue());
+            CHECK(publisher.Changes().empty());
         }
 
         TEST_CASE("Accessibility actions retain the presented player and layer across identical tree revisions",

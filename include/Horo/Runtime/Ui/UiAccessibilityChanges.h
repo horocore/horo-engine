@@ -111,7 +111,8 @@ namespace Horo::Runtime::Ui {
         Exposure = 1U << 9U,
         Bounds = 1U << 10U,
         Relations = 1U << 11U,
-        Actions = 1U << 12U
+        Actions = 1U << 12U,
+        FocusOrder = 1U << 13U /**< Sequential participation or rank changed. Read the new snapshot's FocusOrder(). */
     };
 
     /** @brief One owned change; node is old for Removed, new for other kinds, and invalid for cleared focus/resync. */
