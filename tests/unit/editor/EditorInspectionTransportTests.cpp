@@ -243,6 +243,45 @@ namespace {
         CHECK(rejected.at("result").is_null());
     }
 
+    TEST_CASE("Viewport inspection requires one complete scoped sample on both transports", "[unit][editor][mcp][inspection]") {
+        const InspectionViewportRect region{{0.25, 0}, {0.75, 1}};
+        VisualInspectionPage page{.scene = Scene,
+                                  .records = {{.object = 42, .regionBounds = region, .largestOverlap = InspectionViewportOverlap{8, 0.5}},
+                                              {.object = 8, .regionBounds = region, .largestOverlap = InspectionViewportOverlap{42, 0.5}}}};
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
+            EditorInspectionCommandEndpoint{.project = "project-one",
+                                            .authorizationRevision = 3,
+                                            .owner = std::this_thread::get_id(),
+                                            .readVisualIssues = [&](const ObjectInspectionRequest &) {
+            return Result<VisualInspectionPage>::Success(page);
+        }});
+        const InspectionAdapterPair adapters(endpoint);
+        const Json query{{"objects", {42, 8}},
+                         {"viewportRegion", {{"minimum", region.minimum}, {"maximum", region.maximum}, {"aspect", 2}}}};
+        REQUIRE(adapters.Compare("inspect.visual_issues", query).at("status") == "succeeded");
+
+        SECTION("a continuation cannot reproduce the original camera") {
+            page.records.pop_back();
+            page.nextOffset = 1;
+        }
+        SECTION("bounds escaped the selected region") {
+            page.records.front().regionBounds->minimum[0] = 0;
+        }
+        SECTION("the overlap belongs to an unrequested object") {
+            page.records.front().largestOverlap->object = 17;
+        }
+        SECTION("an object cannot overlap itself") {
+            page.records.front().largestOverlap->object = 42;
+        }
+        SECTION("an object outside the region cannot report a positive overlap") {
+            page.records.front().regionBounds.reset();
+        }
+        const auto rejected = adapters.Compare("inspect.visual_issues", query);
+        CHECK(rejected.at("status") == "failed");
+        CHECK(rejected.at("error").at("code") == "mcp.tool_output_invalid");
+        CHECK(rejected.at("result").is_null());
+    }
+
     TEST_CASE("Authored scene snapshot pages agree through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
         std::size_t reads{};
         const auto readScene = [&](const ObjectInspectionRequest &request) {

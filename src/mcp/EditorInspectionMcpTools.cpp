@@ -577,6 +577,23 @@ namespace Horo::Editor {
             return result;
         }
 
+        /** @brief Keeps projected bounds and overlap identities inside the requested viewport sample. */
+        bool MatchesViewportSample(const ObjectInspectionRequest &request, const InspectedVisualIssues &row) {
+            if (!row.regionBounds)
+                return !row.largestOverlap;
+            const auto &region = request.viewportRegion->rect;
+            const auto &bounds = *row.regionBounds;
+            for (std::size_t axis = 0; axis < bounds.minimum.size(); ++axis) {
+                if (!(region.minimum[axis] <= bounds.minimum[axis] && bounds.minimum[axis] < bounds.maximum[axis] &&
+                      bounds.maximum[axis] <= region.maximum[axis]))
+                    return false;
+            }
+            if (!row.largestOverlap)
+                return true;
+            const auto peer = row.largestOverlap->object;
+            return peer != row.object && std::ranges::find(request.objects, peer) != request.objects.end();
+        }
+
         /** @brief Checks request-specific constraints that a static output schema cannot express. */
         template <typename Page> bool MatchesInspectionPage(const ObjectInspectionRequest &request, const Page &page) {
             const auto count = page.records.size();
@@ -595,6 +612,12 @@ namespace Horo::Editor {
             } else if constexpr (std::is_same_v<Page, PenetrationInspectionPage>) {
                 return request.objects.size() == 2 && count == 1 && !page.nextOffset && page.records.front().object == request.objects[0] &&
                        page.records.front().referenceObject == request.objects[1];
+            } else if constexpr (std::is_same_v<Page, VisualInspectionPage>) {
+                // There is no continuation request for a single camera observation.
+                return request.viewportRegion && !page.nextOffset &&
+                       std::ranges::equal(page.records, request.objects, [&](const auto &row, const std::uint64_t object) {
+                    return row.object == object && MatchesViewportSample(request, row);
+                });
             } else {
                 if (!count || request.offset >= request.objects.size() || count > request.objects.size() - request.offset)
                     return false;
