@@ -345,6 +345,12 @@ add_library(HoroEngine::Application ALIAS HoroApplication)
 target_compile_features(HoroApplication PUBLIC cxx_std_20)
 target_link_libraries(HoroApplication PUBLIC HoroEngine::Foundation HoroEngine::ProjectMigrationCore HoroEngine::ReleaseBuild)
 
+add_library(HoroSaveProfileProgression STATIC application/save/SaveProfileProgression.cpp)
+target_compile_features(HoroSaveProfileProgression PUBLIC cxx_std_20)
+target_include_directories(HoroSaveProfileProgression PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/application/save/include>")
+target_link_libraries(HoroSaveProfileProgression PUBLIC HoroEngine::SaveCatalog)
+
 add_library(HoroSaveMigrationCopy STATIC application/save/SaveMigrationCopy.cpp)
 target_compile_features(HoroSaveMigrationCopy PUBLIC cxx_std_20)
 target_include_directories(HoroSaveMigrationCopy PUBLIC

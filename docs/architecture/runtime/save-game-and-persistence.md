@@ -1821,6 +1821,21 @@ profile operations. A successful save/load is not a transaction over external pl
 achievement/cloud-account APIs. Account policy may merge monotonic progression, but
 that is never an automatic rewind from slot_player_state.bin.
 
+The application profile owner can use `HoroSaveProfileProgression` for
+a bounded document of settings references, unlocks, personal bests and
+display-only platform mirrors. Supply strictly ordered unique game keys
+and at most 4,096 facts. Local play advances unlocks and personal bests.
+Only a live platform refresh may replace mirror values. A key cannot
+switch authority. Neither source can submit an archive as a profile update.
+
+Choose independent profile publication or joint publication with an exact
+hidden save generation. Joint publication requires a product store with one
+atomic visibility gate for both documents. Standard slot-only storage must
+decline it. Under that gate recheck the active namespace and binding revision,
+prior profile revision and staged save ownership. After uncertain publication
+read the committed state before retrying. Never update a profile from a
+load, even when the slot belongs to the same user.
+
 Catalog UI consumes immutable records keyed by `SaveAddress`; no filesystem path or
 raw platform handle crosses the surface. The save/cloud coordinator derives a bounded
 `CloudSaveObjectKey` from the typed address and authenticated provider context.
