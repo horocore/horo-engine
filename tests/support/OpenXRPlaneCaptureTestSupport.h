@@ -91,6 +91,7 @@ namespace Horo::Tests::OpenXR {
         std::function<void()> onStartScan;
         std::function<void()> onCompleteScan;
         XrResult startScanResult{XR_SUCCESS};
+        XrFutureEXT scanFuture{ScanFuture};
         XrResult snapshotDestroyResult{XR_SUCCESS};
 
         SpatialCaptureScript() {
@@ -158,7 +159,7 @@ namespace Horo::Tests::OpenXR {
             ++current->scans;
             if (current->onStartScan)
                 current->onStartScan();
-            *future = current->startScanResult == XR_SUCCESS ? ScanFuture : NativeHandle<XrFutureEXT>(99);
+            *future = current->startScanResult == XR_SUCCESS ? current->scanFuture : NativeHandle<XrFutureEXT>(99);
             return current->startScanResult;
         }
 

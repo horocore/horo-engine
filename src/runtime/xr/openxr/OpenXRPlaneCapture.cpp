@@ -281,8 +281,10 @@ namespace Horo::XR::OpenXRInternal {
                 publication_.Revoke();
             return Result<bool>::Failure(failure);
         }
-        if (future_ == XR_NULL_FUTURE_EXT)
+        if (future_ == XR_NULL_FUTURE_EXT) {
+            publication_.Revoke();
             return Result<bool>::Failure(MakeError(XRErrors::OperationInvalid, "Spatial snapshot returned no future"));
+        }
         return Result<bool>::Success(false);
     }
 

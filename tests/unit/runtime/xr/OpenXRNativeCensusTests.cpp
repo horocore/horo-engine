@@ -1185,6 +1185,29 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(current.HasValue());
                 CHECK(current.Value().SampledAt() == time(141));
             }
+            SECTION("successful discovery without a future withdraws geometry and leaves nothing to cancel") {
+                const auto latest = publish(122);
+                const auto hits = QueryXRPlaneHits(latest, {scope, {{1, 2, 4}, {0, 0, -1}, 0, 2}, time(122), limits.maximumAge, 2});
+                REQUIRE(hits.HasValue());
+                REQUIRE_FALSE(hits.Value().Hits().empty());
+                const auto polls = script.polls;
+                const auto scans = script.scans;
+                script.scanFuture = XR_NULL_FUTURE_EXT;
+                const auto failed = advance(132);
+                CHECK_FALSE(latest.IsAuthorized());
+                CHECK(first.Planes().empty());
+                CHECK(hits.Value().Hits().empty());
+                const auto observed = capture.Read(scope, time(132));
+                const auto retry = advance(142);
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(failed, XRErrors::OperationInvalid);
+                RequireFailureIdentity(observed, XRErrors::OperationUnavailable);
+                RequireFailureIdentity(retry, XRErrors::OperationUnavailable);
+                CHECK(script.polls == polls);
+                CHECK(script.scans == scans + 1);
+                CHECK(script.cancels == 0);
+                CHECK_FALSE(script.hasContext);
+            }
             SECTION("malformed pending poll withdraws preceding geometry and retains its future for cancellation") {
                 script.ready = false;
                 script.malformedPoll = true;
