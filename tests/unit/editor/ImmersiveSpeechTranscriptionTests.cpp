@@ -304,6 +304,53 @@ namespace Horo::Editor {
             CHECK(provider.cancelled == 1);
         }
 
+        TEST_CASE("Speech cancellation retains the provider until its active call returns", "[agent][immersive][speech]") {
+            bool closed{};
+            bool retiredDuringCall{};
+            SpeechTranscriptionUpdate nested{};
+            SpeechFixture fixture;
+            fixture.Prepare();
+            auto &stream = *fixture.stream;
+            auto &provider = fixture.provider;
+            REQUIRE(stream.Start(provider) == Status::Accepted);
+            provider.onClose = [&](std::stop_token) {
+                closed = true;
+            };
+            provider.beforeWait = [&] {
+                if (!stream.IsActive())
+                    nested = stream.Poll();
+                stream.Cancel();
+                retiredDuringCall = closed || provider.cancelled != 0;
+            };
+
+            SECTION("append") {
+                provider.waitDuring = SpeechOperation::Append;
+                CHECK(stream.Append(fixture.source, fixture.FirstBlock(), fixture.Samples) == Status::Cancelled);
+            }
+            SECTION("finish") {
+                REQUIRE(stream.Append(fixture.source, fixture.FirstBlock(), fixture.Samples) == Status::Accepted);
+                provider.waitDuring = SpeechOperation::FinishInput;
+                CHECK(stream.FinishInput() == Status::Cancelled);
+            }
+            SECTION("poll cannot publish a final transcript after cancellation") {
+                REQUIRE(stream.Append(fixture.source, fixture.FirstBlock(), fixture.Samples) == Status::Accepted);
+                REQUIRE(stream.FinishInput() == Status::Accepted);
+                provider.waitDuring = SpeechOperation::Poll;
+                provider.next = Transcript(Kind::Final);
+                const auto update = stream.Poll();
+                CHECK(update.status == Status::Cancelled);
+                CHECK_FALSE(update.evidence);
+            }
+            CHECK(nested.status == Status::Closed);
+            CHECK_FALSE(nested.evidence);
+            CHECK_FALSE(retiredDuringCall);
+            CHECK(provider.observedStop);
+            CHECK(provider.stopRequestedAtCancel);
+            CHECK(closed);
+            CHECK(stream.Poll().status == Status::Cancelled);
+            CHECK(provider.cancelled == 1);
+        }
+
         TEST_CASE("Final recognition closes polling before worker and provider callbacks", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             fixture.StartWithAudio();

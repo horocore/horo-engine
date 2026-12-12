@@ -44,6 +44,24 @@ namespace Horo::Editor {
         constexpr std::uint32_t MaximumHypotheses = 64;
         constexpr auto AuthorityCheckInterval = std::chrono::milliseconds{10};
 
+        /** @brief Keep the adapter alive across synchronous cancellation and exclude nested stream calls. */
+        template <typename Operation>
+        auto InvokeProvider(std::unique_ptr<ISpeechProviderStream> &stream, SpeechTranscriptionStatus &status,
+                            Operation operation) noexcept {
+            auto active = std::move(stream);
+            status = Closed;
+            auto result = operation(*active);
+            if (status == Closed) {
+                stream = std::move(active);
+                status = Accepted;
+            } else {
+                // The stop token was signalled during the call. Only now can the adapter safely retire.
+                result = {};  // Drop any borrowed hypothesis before its storage is released.
+                active->Cancel();
+            }
+            return result;
+        }
+
         /** @brief Accepts a bounded ASCII language tag with nonempty hyphen-separated subtags. */
         bool ValidLocale(const std::string_view locale) noexcept {
             if (locale.empty() || locale.front() == '-' || locale.back() == '-' || locale.find("--") != std::string_view::npos)
@@ -306,7 +324,9 @@ namespace Horo::Editor {
             return CloseWith(CaptureLimitExceeded);
         if (!MatchesCaptureClock(block))
             return CloseWith(CaptureInterrupted);
-        const auto accepted = stream_->Append(block, pcm, providerWindow_->providerStop.get_token());
+        const auto accepted = InvokeProvider(stream_, status_, [&](ISpeechProviderStream &stream) noexcept {
+            return stream.Append(block, pcm, providerWindow_->providerStop.get_token());
+        });
         if (const auto status = CheckProvider(accepted); status != Accepted)
             return status;
         if (sequence_ == 0)
@@ -325,7 +345,9 @@ namespace Horo::Editor {
             return Accepted;
         if (sequence_ == 0)
             return CloseWith(CaptureInterrupted);
-        const auto accepted = stream_->FinishInput(providerWindow_->providerStop.get_token());
+        const auto accepted = InvokeProvider(stream_, status_, [&](ISpeechProviderStream &stream) noexcept {
+            return stream.FinishInput(providerWindow_->providerStop.get_token());
+        });
         if (const auto status = CheckProvider(accepted); status != Accepted)
             return status;
         inputFinished_ = true;
@@ -336,7 +358,9 @@ namespace Horo::Editor {
     SpeechTranscriptionUpdate ImmersiveSpeechTranscription::Poll(const std::function<void()> &onFinalRecognized) {
         if (const auto status = CheckLive(); status != Accepted)
             return {status, {}};
-        const auto update = stream_->Poll(providerWindow_->providerStop.get_token());
+        const auto update = InvokeProvider(stream_, status_, [&](ISpeechProviderStream &stream) noexcept {
+            return stream.Poll(providerWindow_->providerStop.get_token());
+        });
         if (const auto status = CheckLive(); status != Accepted)
             return {status, {}};
         if (const auto *hypothesis = std::get_if<SpeechHypothesisView>(&update))
@@ -359,7 +383,7 @@ namespace Horo::Editor {
     }
 
     SpeechTranscriptionStatus ImmersiveSpeechTranscription::CheckLive() noexcept {
-        // Closed seals provider access during opening and finalization without suspending the deadline or revocation.
+        // Closed seals provider access during provider calls and finalization without suspending the deadline or revocation.
         if (status_ != Accepted && status_ != Pending && status_ != Closed)
             return status_;
         if (evidence_.stop_.stop_requested())
