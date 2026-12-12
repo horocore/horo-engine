@@ -5,7 +5,7 @@
  */
 #include "Horo/Editor/EditorUiTable.h"
 #include "Horo/Editor/Localization/LocalizedGui.h"
-#include "PhysicsDebugPresentation.h"
+#include "editor/physics/debug/PhysicsDebugPresentation.h"
 
 #include <array>
 #include <functional>

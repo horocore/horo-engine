@@ -1,8 +1,10 @@
+#include "editor/physics/debug/PhysicsDebugPresentation.h"
 #include "editor/screens/workspace/panels/global_dock/panes/physics/GlobalDockPhysicsPane.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <imgui_internal.h>
+#include <string>
 
 namespace Horo::Editor {
     namespace {
@@ -69,7 +71,8 @@ namespace Horo::Editor {
         auto *popup = popups.back().Window;
         REQUIRE(popup);
         ImGui::FocusWindow(popup);
-        ImGui::ActivateItemByID(ImHashStr("###combo_option_7", 0, popup->GetID(ordinal)));
+        const auto option = std::string{"###combo_option_"} + std::to_string(ordinal);
+        ImGui::ActivateItemByID(ImHashStr(option.c_str(), 0, popup->GetID(ordinal)));
         fixture.Draw();
         const auto output = fixture.Draw();
         CHECK(output.find("619 / 82") != std::string::npos);
