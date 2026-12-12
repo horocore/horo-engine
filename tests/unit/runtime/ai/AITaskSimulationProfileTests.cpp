@@ -147,6 +147,33 @@ namespace Horo::AI {
             CHECK(probe->cancelled == 1);
         }
 
+        TEST_CASE("AI retained wake age starts when trusted work is admitted", "[unit][ai][simulation-tier]") {
+            auto settings = Settings();
+            settings.evaluationsPerTick = 1;
+            settings.starvationTicks = 2;
+            Harness fixture(settings);
+            auto &scheduler = *fixture.scheduler;
+            const auto background = fixture.Handle(0);
+            const auto probe = fixture.Register(0, {.priority = AiTaskPriority::Background, .intervalTicks = 0});
+            const auto urgent = fixture.Register(1, {.priority = AiTaskPriority::Urgent});
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(background, {.anchorDistanceMillimeters = 31'000}).HasValue());
+
+            CHECK(EvaluateTick(scheduler, 1) == 1);
+            CHECK(EvaluateTick(scheduler, 2) == 1);
+            REQUIRE(urgent->evaluations == 2);
+            REQUIRE(probe->evaluations == 0);
+            REQUIRE(scheduler.Wake(background, {.perception = true}).HasValue());
+
+            CHECK(EvaluateTick(scheduler, 3) == 1);
+            CHECK(Tier(scheduler, background) == AiSimulationTier::EventOnly);
+            CHECK(urgent->evaluations == 3);
+            CHECK(probe->evaluations == 0);
+            CHECK(EvaluateTick(scheduler, 4) == 1);
+            CHECK(probe->evaluations == 1);
+            CHECK(probe->reasons.perception);
+            CHECK_FALSE(probe->reasons.activation);
+        }
+
         TEST_CASE("A rejected relevance batch preserves all previously accepted facts", "[unit][ai][simulation-tier]") {
             auto settings = Settings();
             settings.maximumAgents = 2;

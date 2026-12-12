@@ -108,6 +108,7 @@ namespace Horo::AI {
     /** @brief Bounded tier state independent of the cold executor and canonical agent storage. */
     struct AiTaskScheduler::RelevanceSlot final {
         std::uint64_t demotionSince{};
+        std::uint64_t trustedWakeSince{};
         AiSimulationTier requested{AiSimulationTier::Full};
         AiSimulationTier current{AiSimulationTier::Full};
         AiSimulationTier demotionTarget{AiSimulationTier::Full};
@@ -596,13 +597,16 @@ namespace Horo::AI {
         reasons = AdmittedWake(tier, reasons);
         if (!reasons.Any())
             return Result<void>::Success();
+        const auto wakeTick = report_.tick == 0 ? 1 : report_.tick;
         if (!relevance_.empty()) {
             auto &state = relevance_[static_cast<std::size_t>(entry - entries_.data())];
+            if (state.trustedWakeSince == 0 && (reasons.perception || reasons.explicitRequest))
+                state.trustedWakeSince = wakeTick;
             state.perceptionWake |= reasons.perception;
             state.explicitWake |= reasons.explicitRequest;
         }
         if (!entry->pending.Any())
-            entry->waitingSince = report_.tick == 0 ? 1 : report_.tick;
+            entry->waitingSince = wakeTick;
         entry->pending.activation |= reasons.activation;
         entry->pending.blackboard |= reasons.blackboard;
         entry->pending.perception |= reasons.perception;
@@ -733,6 +737,7 @@ namespace Horo::AI {
             if (state.next == AiSimulationTier::Suspended && trusted.Any()) {
                 // A due suspension may drop ordinary work, but must still deliver an admitted owner wake.
                 entry.pending = trusted;
+                entry.waitingSince = state.trustedWakeSince;
                 if (state.current != AiSimulationTier::EventOnly)
                     ChangeTier(entry, AiSimulationTier::EventOnly);
             } else {
@@ -871,6 +876,7 @@ namespace Horo::AI {
         entry.pending = {};
         if (!relevance_.empty()) {
             auto &state = relevance_[static_cast<std::size_t>(&entry - entries_.data())];
+            state.trustedWakeSince = 0;
             state.perceptionWake = false;
             state.explicitWake = false;
         }
