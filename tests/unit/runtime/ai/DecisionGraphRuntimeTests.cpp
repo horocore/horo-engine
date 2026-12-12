@@ -97,6 +97,33 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 1);
         }
 
+        TEST_CASE("Nested HSM action failures identify the authored provider in budgeted decision diagnostics",
+                  "[ai][decision-graph-runtime]") {
+            Fixture fixture;
+            auto machine = TransitionChain(2);
+            auto &state = std::get<StateMachineAssetDescriptor>(machine.body).states[2];
+            state.entry = MakeIdentity<TaskId>(6001);
+            state.entryProvider = StateMachineProviderAction{{.id = Node(500), .type = Type(501), .source = Location()}, {}};
+            const std::array sources{CallTree(1, 2, DecisionPlanKind::StateMachine), machine};
+            const auto plan = fixture.Compile(sources, 1);
+            auto instance = fixture.Instance(plan);
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const auto error = MakeError(AIErrors::CapabilityUnavailable, "Entry provider failed.");
+            fixture.probe.startOutcome = Result<AiTaskState>::Failure(error);
+            AiWorkBudget budget{plan->MaximumDecisionWorkUnits().value()};
+            std::optional<DecisionProviderFailure> failure;
+            const auto step = instance->StepBudgeted({1, fixture.binding, snapshot.Value(), {}}, budget, &failure);
+            REQUIRE(step.HasError());
+            REQUIRE(failure.has_value());
+            CHECK(failure->asset == Graph(2));
+            CHECK(failure->node == Node(500));
+            CHECK(failure->error.code.Value() == error.code.Value());
+            CHECK(failure->error.message == error.message);
+            CHECK(fixture.probe.starts == 1);
+            CHECK(fixture.probe.cleanups == 1);
+        }
+
         TEST_CASE("BT to HSM to BT executes real independent parallel call occurrences across committed ticks",
                   "[ai][decision-graph-runtime]") {
             Fixture fixture;

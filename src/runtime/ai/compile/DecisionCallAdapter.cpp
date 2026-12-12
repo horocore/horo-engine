@@ -19,7 +19,7 @@ namespace Horo::AI {
         if (!owner.Available())
             return Unavailable<AiTaskState>();
         auto result = provider->Start(context, operation);
-        ObserveTaskFailure(context.node, result);
+        StepObservation::ObserveTaskFailure(owner, index, context.node, result);
         return result;
     }
 
@@ -28,12 +28,13 @@ namespace Horo::AI {
         if (!owner.Available())
             return Unavailable<AiTaskState>();
         auto result = provider->Resume(context, operation);
-        ObserveTaskFailure(context.node, result);
+        StepObservation::ObserveTaskFailure(owner, index, context.node, result);
         return result;
     }
 
-    /** @copydoc DecisionGraphInstance::CallAdapter::ObserveTaskFailure */
-    void DecisionGraphInstance::CallAdapter::ObserveTaskFailure(DecisionNodeId node, const Result<AiTaskState> &result) const noexcept {
+    /** @copydoc DecisionGraphInstance::StepObservation::ObserveTaskFailure */
+    void DecisionGraphInstance::StepObservation::ObserveTaskFailure(const DecisionGraphInstance &owner, std::size_t index,
+                                                                    DecisionNodeId node, const Result<AiTaskState> &result) noexcept {
         if (!result.HasError() || !owner.input_ || !owner.Available())
             return;
         auto *failure = owner.input_->providerFailure;
