@@ -1,6 +1,8 @@
 #include "Horo/Prefab/PrefabDebugSnapshot.h"
 
+#include "Horo/Prefab/PrefabDiagnostics.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
+#include "PrefabValueOverridesInternal.h"
 
 #include <algorithm>
 #include <new>
@@ -104,15 +106,14 @@ namespace Horo::Prefab {
             (overrides && overrides->sourcePrefab != candidate.RootAsset()) ||
             (!overrides && (!provenance.empty() || redundantRecords != 0)))
             return Return::Failure(MakeError(PrefabErrors::DiagnosticInvalid));
-        // Cardinality checks are constant-time and make the total below overflow-safe without visiting intent bytes.
-        if (overrides && (overrides->records.size() > PrefabHardLimits::OverrideRecords ||
-                          overrides->componentRecords.size() > PrefabHardLimits::OverrideRecords ||
-                          overrides->conflicts.size() > PrefabHardLimits::ConflictAndOrphanRecords ||
-                          overrides->orphans.size() > PrefabHardLimits::ConflictAndOrphanRecords ||
-                          overrides->componentConflicts.size() > PrefabHardLimits::ConflictAndOrphanRecords ||
-                          overrides->componentOrphans.size() > PrefabHardLimits::ConflictAndOrphanRecords))
-            return Return::Failure(MakeError(PrefabErrors::DiagnosticInvalid));
         try {
+            // Even totals-only captures own the revision. Bound its variable text before canonical formatting.
+            if (overrides) {
+                const auto &version = overrides->authoredAgainst.projectVersion;
+                if (version.prerelease.size() > MaximumPrefabDiagnosticIdentityBytes || !Detail::IsCanonicalProjectVersion(version) ||
+                    ValueDetail::ValidateOverrideCounts(*overrides, policy.Policy()).HasError())
+                    return Return::Failure(MakeError(PrefabErrors::DiagnosticInvalid));
+            }
             PrefabDebugSnapshot result;
             result.root_ = candidate.RootAsset();
             result.source_ = candidate.Revision().rootSource;

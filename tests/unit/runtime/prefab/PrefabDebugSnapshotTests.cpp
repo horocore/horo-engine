@@ -141,6 +141,33 @@ namespace Horo::Prefab {
             CHECK(excessive.ErrorValue().code.Value() == PrefabErrors::DiagnosticBudgetExceeded.code.Value());
         }
 
+        TEST_CASE("Totals-only prefab debug capture bounds override metadata before retaining it", "[unit][prefab][debug][boundary]") {
+            const auto source = Source();
+            const auto limits = PrefabLimitProfile::Create({.maximumOverrideRecords = 1}).Value();
+            PrefabValueOverrideSet intent{Asset(), source.Revision().rootSource};
+            intent.records.push_back({.target = Object(), .value = Math::Transform{}});
+            auto &version = intent.authoredAgainst.projectVersion;
+            version.prerelease.assign(58, 'a');  // 1.2.3- and the prerelease fill the 64-byte version limit.
+            const auto retained = CapturePrefabDebugSnapshot(source, limits, {0}, &intent);
+            REQUIRE(retained.HasValue());
+            CHECK(retained.Value().OverrideCoverage().Omitted() == 1);
+            SECTION("the next version byte exceeds the canonical limit") {
+                version.prerelease.push_back('b');
+            }
+            SECTION("unbounded caller text cannot escape through a zero row budget") {
+                version.prerelease.assign(1024 * 1024, 'x');
+            }
+            SECTION("component and value operations consume the same project allowance") {
+                intent.componentRecords.emplace_back(
+                    PrefabRemoveComponentOverride{{Object(), Type(), PrefabComponentInstanceId::Create(1).Value()}, 1, {}});
+            }
+            const auto rejected = CapturePrefabDebugSnapshot(source, limits, {0}, &intent);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DiagnosticInvalid.code.Value());
+            CHECK(retained.Value().Overrides().authoredAgainst.projectVersion.prerelease == std::string(58, 'a'));
+            CHECK(retained.Value().Overrides().componentOperations == 0);
+        }
+
         TEST_CASE("Prefab debug snapshot preserves semantic graph edges and repeated nested identity scopes",
                   "[unit][prefab][debug][identity]") {
             const auto base = Sources().Sources()[0];
