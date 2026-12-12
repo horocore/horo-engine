@@ -1,6 +1,7 @@
 #include "AnimationGraphInstanceTestFixtures.h"
 #include "Horo/Animation/AnimationAssetSource.h"
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 namespace Horo::Animation {
@@ -90,6 +91,32 @@ namespace Horo::Animation {
         CHECK(DeserializeClipAnimationSource(source, identity).HasError());
     }
 
+    TEST_CASE("Offline Clip export honors the complete source envelope parser budget", "[animation][source][assets][limits]") {
+        Test::Instance::Prepared fixture;
+        const auto &clip = fixture.compileClips.front();
+        const auto source = TakeSource(SerializeClipAnimationSource(clip));
+        AnimationAssetSourceLimits limits{source.size(), 0, 0};
+        const auto envelope = nlohmann::json::parse(source, [&limits](int depth, auto, const auto &) {
+            ++limits.values;
+            limits.depth = std::max(limits.depth, static_cast<std::size_t>(depth));
+            return true;
+        });
+        REQUIRE(envelope.is_object());
+        CHECK(TakeSource(SerializeClipAnimationSource(clip, {}, limits)) == source);
+        REQUIRE(DeserializeClipAnimationSource(source, clip.Data().descriptor.id, {}, limits).HasValue());
+
+        SECTION("one level short") {
+            --limits.depth;
+        }
+        SECTION("one parser event short") {
+            --limits.values;
+        }
+        REQUIRE(DeserializeClipAnimationSource(source, clip.Data().descriptor.id, {}, limits).HasError());
+        const auto rejected = SerializeClipAnimationSource(clip, {}, limits);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == AnimationAssetErrors::Capacity.code.Value());
+    }
+
     TEST_CASE("Offline asset source applies cold cancellation and bounded parser policy before native publication",
               "[animation][source][assets][limits]") {
         Test::Instance::Prepared fixture;
@@ -117,5 +144,6 @@ namespace Horo::Animation {
             limits.bytes = 16U * 1024U * 1024U + 1;
         }
         CHECK(DeserializeSkeletonAnimationSource(source, fixture.skeleton->Data().skeleton, context, limits).HasError());
+        CHECK(SerializeSkeletonAnimationSource(*fixture.skeleton, context, limits).HasError());
     }
 }  // namespace Horo::Animation
