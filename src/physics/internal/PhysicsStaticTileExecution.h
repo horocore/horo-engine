@@ -7,8 +7,26 @@
 #include "Horo/Physics/PhysicsStaticTileAdmission.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
+#include <cstddef>
+
 namespace Horo::Physics::Detail {
-    /** @brief Exact cache pin and Scene-owned placement and material evidence for a new tile version. */
+    inline constexpr std::size_t MaximumStaticTileTriangles = 256; /**< Bounded native tile mesh, including grid expansion. */
+
+    /** @brief Expand one verified row-major sample with the same intermediate precision as the HeightField V1 bounds check.
+     * @param grid Cooked grid with validated dimensions and finite samples.
+     * @param index Sample offset in the grid, strictly less than the sample count.
+     * @return Tile-local point in meters before the Scene pose.
+     */
+    [[nodiscard]] inline Math::Vec3 StaticTileSample(const LoadedPhysicsHeightField &grid, std::size_t index) noexcept {
+        return {static_cast<float>(grid.origin.x + static_cast<double>(index % grid.width) * grid.spacingX),
+                static_cast<float>(grid.origin.y + static_cast<double>(grid.samples[index]) * grid.sampleScaleY),
+                static_cast<float>(grid.origin.z + static_cast<double>(index / grid.width) * grid.spacingZ)};
+    }
+
+    /** @brief Exact cache pin and Scene-owned placement and material evidence for a new tile version.
+     * @details Meshes bind one collider per triangle. Heightfields bind one distinct authored collider per
+     * solid cell in row-major order, with the tile subresource and the cell's cooked material slot.
+     */
     struct StaticTilePayload final {
         PhysicsCookedShapeLease lease;
         PhysicsPose pose;
@@ -36,7 +54,7 @@ namespace Horo::Physics::Detail {
     public:
         /** @brief Stages a complete submit, replacement or retirement without editing the live broadphase.
          * @param world Physics authority that issued the producer. @param admission Exact producer registry.
-         * @param receipt Accepted update. @param payload One verified mesh for submit/replace, empty for retire.
+         * @param receipt Accepted update. @param payload One verified mesh or heightfield for submit/replace, empty for retire.
          * @param lifetime Cancelled producer work is discarded before publication.
          * @return An exclusive publication command or an admission failure that leaves the receipt pending.
          */

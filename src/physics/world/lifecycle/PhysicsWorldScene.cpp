@@ -94,40 +94,83 @@ namespace Horo::Physics {
     }
 
     namespace {
-        /** @brief Match the exact cache artifact and the authored triangle-to-material table before native allocation. */
-        Result<void> ValidateTilePayload(const Detail::StaticTilePayload &payload, const PhysicsStaticTileContent &content,
-                                         const PhysicsWorldSettings &settings) {
-            if (!payload.lease || !payload.lease.TriangleMesh())
-                return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported));
-            const auto &mesh = *payload.lease.TriangleMesh();
-            const auto &actual = mesh.descriptor;
-            const auto &expected = content.shape;
-            if (actual.asset != expected.asset || actual.subresource != expected.subresource || actual.kind != expected.kind ||
-                actual.cacheKeyDigest != expected.cacheKeyDigest || actual.payloadDigest != expected.payloadDigest ||
-                actual.target != expected.target || mesh.bounds.minimum != content.bounds.minimum ||
-                mesh.bounds.maximum != content.bounds.maximum)
-                return Result<void>::Failure(MakeError(PhysicsErrors::ShapeArtifactInvalid));
-            if (mesh.triangles.size() > 256 || mesh.vertices.size() > 768)
+        /** @brief Mesh triangles and solid grid cells have exactly one authored material and no additional pose. */
+        bool MatchesTileCollider(const PhysicsSceneColliderBinding &collider, PhysicsShapeSubresourceId subshape,
+                                 PhysicsMaterialSlotId material) noexcept {
+            return collider.subshape == subshape && collider.localPose == PhysicsPose{} && collider.materials.size() == 1 &&
+                   collider.materials.front().slot == material;
+        }
+
+        /** @brief Validate the transformed point against the same hard bounds as body admission. */
+        bool FitsTilePoint(const PhysicsPose &pose, Math::Vec3 point, float extent) noexcept {
+            return Detail::FitsWorldOrigin(pose.translation + pose.rotation.Rotate(point), extent);
+        }
+
+        /** @brief Validate one authored triangle binding per source face before native allocation. */
+        Result<void> ValidateTileMesh(const Detail::StaticTilePayload &payload, const LoadedPhysicsTriangleMesh &mesh, float extent) {
+            if (mesh.triangles.size() > Detail::MaximumStaticTileTriangles || mesh.vertices.size() > 3 * Detail::MaximumStaticTileTriangles)
                 return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
             if (mesh.triangles.empty() || mesh.triangles.size() != payload.collision.colliders.size())
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
             for (std::size_t index = 0; index < mesh.triangles.size(); ++index) {
                 const auto &triangle = mesh.triangles[index];
-                const auto &collider = payload.collision.colliders[index];
-                if (collider.subshape != triangle.subshape || collider.localPose != PhysicsPose{} || collider.materials.size() != 1 ||
-                    collider.materials.front().slot != triangle.materialSlot)
+                if (!MatchesTileCollider(payload.collision.colliders[index], triangle.subshape, triangle.materialSlot))
                     return Result<void>::Failure(MakeError(PhysicsErrors::MaterialDescriptorInvalid));
             }
+            for (const auto vertex : mesh.vertices) {
+                if (!FitsTilePoint(payload.pose, vertex, extent))
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Bound work before scanning holes. A solid cell contributes two faces and one unambiguous Scene slot. */
+        Result<void> ValidateTileGrid(const Detail::StaticTilePayload &payload, const LoadedPhysicsHeightField &grid, float extent) {
+            if (grid.cellHoles.size() > Detail::MaximumStaticTileTriangles / 2)
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+            const auto &colliders = payload.collision.colliders;
+            if (colliders.size() != static_cast<std::size_t>(std::ranges::count(grid.cellHoles, 0)))
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            std::size_t ordinal{};
+            for (std::size_t cell = 0; cell < grid.cellHoles.size(); ++cell) {
+                if (grid.cellHoles[cell])
+                    continue;
+                const auto &collider = colliders[ordinal];
+                if (!MatchesTileCollider(collider, grid.descriptor.subresource, grid.cellMaterials[cell]))
+                    return Result<void>::Failure(MakeError(PhysicsErrors::MaterialDescriptorInvalid));
+                const auto previous = std::span{colliders}.first(ordinal);
+                if (!collider.collider ||
+                    std::ranges::find(previous, collider.collider, &PhysicsSceneColliderBinding::collider) != previous.end())
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+                ++ordinal;
+            }
+            for (std::size_t i = 0; i < grid.samples.size(); ++i) {
+                if (!FitsTilePoint(payload.pose, Detail::StaticTileSample(grid, i), extent))
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Match the exact cache artifact, local bounds and placement before interpreting its tables. */
+        Result<void> ValidateTilePayload(const Detail::StaticTilePayload &payload, const PhysicsStaticTileContent &content,
+                                         const PhysicsWorldSettings &settings) {
+            const auto *mesh = payload.lease.TriangleMesh();
+            const auto *grid = payload.lease.HeightField();
+            if (!mesh && !grid)
+                return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported));
+            const auto &actual = payload.lease.Descriptor();
+            const auto &bounds = mesh ? mesh->bounds : grid->bounds;
+            const auto &expected = content.shape;
+            if (actual.asset != expected.asset || actual.subresource != expected.subresource || actual.kind != expected.kind ||
+                actual.cacheKeyDigest != expected.cacheKeyDigest || actual.payloadDigest != expected.payloadDigest ||
+                actual.target != expected.target || bounds.minimum != content.bounds.minimum || bounds.maximum != content.bounds.maximum)
+                return Result<void>::Failure(MakeError(PhysicsErrors::ShapeArtifactInvalid));
             if (const auto valid = ValidatePhysicsPose(payload.pose); valid.HasError())
                 return valid;
             if (const auto valid = Detail::ValidateWorldOrigin(payload.pose, settings); valid.HasError())
                 return valid;
-            for (const auto vertex : mesh.vertices) {
-                if (!Detail::FitsWorldOrigin(payload.pose.translation + payload.pose.rotation.Rotate(vertex),
-                                             settings.Values().bounds.localHalfExtentMeters))
-                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
-            }
-            return Result<void>::Success();
+            const auto extent = settings.Values().bounds.localHalfExtentMeters;
+            return mesh ? ValidateTileMesh(payload, *mesh, extent) : ValidateTileGrid(payload, *grid, extent);
         }
     }  // namespace
 

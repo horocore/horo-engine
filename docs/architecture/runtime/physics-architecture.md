@@ -676,12 +676,24 @@ safe-point scheduling remain with the Physics execution owner.
 The private `PhysicsStaticTileExecution` consumes an accepted receipt whose
 producer authority matches the active Physics world. The owner resolves the
 exact cache lease and supplies a rigid pose and an ordered Scene collision
-binding. The first implementation accepts verified static triangle meshes
-with up to 256 triangles and 768 vertices. Each triangle has one authored
-subshape and one matching material slot. Native triangle order is private.
-Queries and events recover the corresponding authored evidence from the
-stored ordinal. Heightfields and restart construction profiles require
-separate geometry support and fail admission explicitly.
+binding. Static meshes admit up to 256 triangles and 768 vertices. Each
+triangle has one authored subshape and one matching material slot.
+
+HeightField V1 admits at most 128 cells including holes. The owner expands
+the verified row-major samples with the cook's spacing, origin and vertical
+scale before applying the rigid pose. Each solid cell splits along the
+diagonal from minimum X and Z to maximum X and Z. Both upward-facing
+triangles share one binding. The Scene supplies a distinct nonzero collider
+slot for each solid cell in row-major order, with the tile subresource and
+that cell's cooked material slot. Holes consume no binding and create no
+triangles. Over-budget grids fail before scanning their tables.
+
+Native triangle order is private. Queries and contacts recover the authored
+evidence from each triangle's retained binding ordinal. The original lease
+survives cache eviction. Restart construction profiles remain unsupported.
+Run `HoroPhysicsTests '[heightfield-tile]'` with native Physics enabled to
+check the diagonal, holes, material mapping, capacity, cancellation,
+replacement, retirement and copied contact lifetime.
 
 `Stage` constructs a detached group between joined steps. One world can have
 one pending group. The old version remains queryable while replacement is

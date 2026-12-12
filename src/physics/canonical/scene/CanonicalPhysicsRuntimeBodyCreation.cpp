@@ -177,14 +177,16 @@ namespace Horo::Physics::Detail {
 
         /** @brief Compound metadata must describe the exact admitted native
          * contributors, never a guessed first child. */
-        Result<void> ValidateColliderTopology(const PhysicsSceneCollisionBinding &binding, const JPH::Shape &shape) {
+        Result<void> ValidateColliderTopology(const PhysicsSceneCollisionBinding &binding, const CanonicalSceneShapeRecord &record) {
             if (binding.colliders.empty())
                 return Result<void>::Success();
+            const auto &shape = *record.shape.GetPtr();
+            const std::size_t facesPerCollider = record.tile && record.tile->lease.HeightField() ? 2 : 1;
             if (const auto count = shape.GetSubType() == JPH::EShapeSubType::Mesh ? shape.GetStats().mNumTriangles
                                    : shape.GetType() == JPH::EShapeType::Compound
                                        ? static_cast<const JPH::CompoundShape &>(shape).GetNumSubShapes()
                                        : 1;
-                count != binding.colliders.size())
+                count != binding.colliders.size() * facesPerCollider)
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
             return Result<void>::Success();
         }
@@ -228,7 +230,7 @@ namespace Horo::Physics::Detail {
                                                    const CanonicalSceneShapeRecord &shape) {
             if (auto physical = ValidateColliderEvidence(binding); physical.HasError())
                 return physical;
-            if (auto topology = ValidateColliderTopology(binding, *shape.shape.GetPtr()); topology.HasError())
+            if (auto topology = ValidateColliderTopology(binding, shape); topology.HasError())
                 return topology;
             if (auto authored = ValidateAuthoredCompoundMapping(binding, shape); authored.HasError())
                 return authored;
@@ -566,9 +568,20 @@ namespace Horo::Physics::Detail {
     }  // namespace
 
     namespace {
+        /** @brief Native acceleration may reorder faces, but must preserve every triangle and its authored mapping. */
+        Result<JPH::Ref<JPH::Shape>> BuildTileMesh(JPH::VertexList vertices, JPH::IndexedTriangleList triangles) {
+            using Output = Result<JPH::Ref<JPH::Shape>>;
+            const auto count = triangles.size();
+            JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+            settings.mPerTriangleUserData = true;
+            auto created = settings.Create();
+            if (created.HasError() || created.Get()->GetStats().mNumTriangles != count)
+                return Output::Failure(MakeError(PhysicsErrors::ShapeArtifactInvalid));
+            return Output::Success(created.Get());
+        }
+
         /** @brief Build native acceleration only from the verified cooked vertex and triangle tables. */
         Result<JPH::Ref<JPH::Shape>> BuildTileMesh(const LoadedPhysicsTriangleMesh &mesh) {
-            using Output = Result<JPH::Ref<JPH::Shape>>;
             JPH::VertexList vertices;
             vertices.reserve(mesh.vertices.size());
             for (const auto vertex : mesh.vertices)
@@ -580,12 +593,30 @@ namespace Horo::Physics::Detail {
                 const auto ordinal = static_cast<JPH::uint32>(triangles.size() + 1);
                 triangles.emplace_back(indices[0], indices[1], indices[2], 0, ordinal);
             }
-            JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
-            settings.mPerTriangleUserData = true;
-            auto created = settings.Create();
-            if (created.HasError() || created.Get()->GetStats().mNumTriangles != mesh.triangles.size())
-                return Output::Failure(MakeError(PhysicsErrors::ShapeArtifactInvalid));
-            return Output::Success(created.Get());
+            return BuildTileMesh(std::move(vertices), std::move(triangles));
+        }
+
+        /** @brief Split each solid cell along its minimum-to-maximum XZ diagonal. Both upward faces name the same collider. */
+        Result<JPH::Ref<JPH::Shape>> BuildTileMesh(const LoadedPhysicsHeightField &grid) {
+            JPH::VertexList vertices;
+            vertices.reserve(grid.samples.size());
+            for (std::size_t i = 0; i < grid.samples.size(); ++i) {
+                const auto vertex = StaticTileSample(grid, i);
+                vertices.emplace_back(vertex.x, vertex.y, vertex.z);
+            }
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(2 * grid.cellHoles.size());
+            JPH::uint32 ordinal{};
+            for (JPH::uint32 cell = 0; cell < grid.cellHoles.size(); ++cell) {
+                if (grid.cellHoles[cell])
+                    continue;
+                const auto nearCorner = cell + cell / (grid.width - 1);
+                const auto farCorner = nearCorner + grid.width + 1;
+                ++ordinal;
+                triangles.emplace_back(nearCorner, farCorner, nearCorner + 1, 0, ordinal);
+                triangles.emplace_back(nearCorner, nearCorner + grid.width, farCorner, 0, ordinal);
+            }
+            return BuildTileMesh(std::move(vertices), std::move(triangles));
         }
 
         /** @brief Resolve only the exact prior version, before reserving any new native storage. */
@@ -613,6 +644,8 @@ namespace Horo::Physics::Detail {
         /** @brief Pin the verified cache lease in the shape record for the entire published generation. */
         Result<void> StageMesh(CanonicalSceneBodyBatchState &batch, const PhysicsStaticTileReceipt &receipt, StaticTilePayload &payload) {
             auto created = ObserveCanonicalPhysicsShapeCreation([&payload] {
+                if (const auto *grid = payload.lease.HeightField())
+                    return BuildTileMesh(*grid);
                 return BuildTileMesh(*payload.lease.TriangleMesh());
             });
             if (created.HasError())
