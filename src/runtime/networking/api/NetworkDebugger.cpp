@@ -189,6 +189,8 @@ namespace Horo::Network {
         for (std::size_t i = 0; i < history.size; ++i)
             if (!CompatibleObservation(history.records[i], record))
                 return false;
+        if (!current_.firstDivergence)
+            current_.firstDivergence = record;
         Recent(history, record);
         Capture(NetworkCaptureKind::Prediction, {}, state.tick);
         return true;
@@ -283,6 +285,7 @@ namespace Horo::Network {
                     current_.objects = {};
                     current_.prediction = {};
                     current_.divergence = {};
+                    current_.firstDivergence.reset();
                     current_.scheduling = {};
                     current_.interest = {};
                     current_.capture = {};

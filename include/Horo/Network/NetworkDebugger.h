@@ -11,6 +11,7 @@
 
 #include <array>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace Horo::Network {
@@ -274,6 +275,11 @@ namespace Horo::Network {
         std::uint64_t metricNanoseconds{}; /**< First observation of the current metric revision, independent of capture commands. */
         NetworkTrafficWindow traffic;
         NetworkObjectPage objects;
+        /** @brief First accepted mismatch since Begin or Clear, independent of recent-history eviction and capture pause.
+         * Observation order defines the first mismatch because ticks from different streams need not be comparable.
+         * This redacted copy does not participate in duplicate suppression or retain an input receipt.
+         */
+        std::optional<NetworkPredictionDivergence> firstDivergence;
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {

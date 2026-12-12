@@ -242,6 +242,20 @@ TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][
     harness.Click(pane, "divergence");
     CHECK(harness.visibleText.find("73569") != std::string::npos);
     CHECK(harness.visibleText.find("10–12") != std::string::npos);
+    const auto &published = pane.Projection().snapshot;
+    REQUIRE(published.firstDivergence);
+    auto later = *published.firstDivergence;
+    later.comparison.correctionMicrounits = 16;
+    later.latestMissingTick = 0;
+    for (std::size_t index = 0; index < published.divergence.records.size(); ++index) {
+        ++later.comparison.tick;
+        REQUIRE(producer.Observe(source, later));
+    }
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    REQUIRE(pane.Projection().snapshot.divergence.dropped == 1);
+    CHECK(harness.visibleText.find("İlk sapma") != std::string::npos);
+    CHECK(harness.visibleText.find("73569") != std::string::npos);
     harness.Draw(pane, 180);
     REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
     producer.Detach();

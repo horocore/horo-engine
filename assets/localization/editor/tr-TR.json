@@ -2061,6 +2061,7 @@
     "workspace.global_dock.network.field.dropped": {"text": "Düşürülen"},
     "workspace.global_dock.network.budget": {"text": "Bütçe"},
     "workspace.global_dock.network.divergence": {"text": "Sapma"},
+    "workspace.global_dock.network.first_divergence": {"text": "İlk sapma"},
     "workspace.global_dock.network.field.recipient": {"text": "Alıcı"},
     "workspace.global_dock.network.field.object": {"text": "Nesne (dönem, yuva, nesil)"},
     "workspace.global_dock.network.field.ownership": {"text": "Sahiplik sürümü"},

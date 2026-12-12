@@ -543,10 +543,11 @@ namespace Horo::Editor {
             rowsUsed_ = 0;
             records_.clear();
             ordinals_.clear();
-            const auto append = [this, &context](const auto &history) {
+            const auto append = [this, &context](const auto &history, bool labelFirst = false) {
                 for (std::size_t i = 0; i < std::min(history.size, history.records.size()); ++i) {
                     const auto &record = history.records[i];
-                    const auto &event = RecordEvent(record, context, static_cast<std::size_t>(view_));
+                    const auto &event = labelFirst && i == 0 ? kTextScope.Text(context.localization, "first_divergence")
+                                                             : RecordEvent(record, context, static_cast<std::size_t>(view_));
                     const auto connection = RecordConnection(record);
                     auto summary = DescribeRecord(record, context);
                     if constexpr (requires { history.recipient; })
@@ -595,7 +596,10 @@ namespace Horo::Editor {
                     append(s.capture);
                     break;
                 case View::Divergence:
-                    append(s.divergence);
+                    // Preserve ordinal one when the rolling window advances beyond the first observation.
+                    if (s.firstDivergence && s.divergence.dropped)
+                        append(Network::NetworkDiagnosticHistory<Network::NetworkPredictionDivergence, 1>{{*s.firstDivergence}, 1}, true);
+                    append(s.divergence, s.firstDivergence && !s.divergence.dropped);
                     break;
                 case View::Budget:
                     append(s.scheduling);

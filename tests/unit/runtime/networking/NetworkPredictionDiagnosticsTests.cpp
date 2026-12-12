@@ -106,6 +106,8 @@ namespace Horo::Network {
         REQUIRE(Scenario(false).divergence.size == 0);
         REQUIRE(first.divergence.size == 1);
         REQUIRE(second.divergence.records == first.divergence.records);
+        REQUIRE(first.firstDivergence == first.divergence.records.front());
+        REQUIRE(second.firstDivergence == first.firstDivergence);
         const auto &record = first.divergence.records.front();
         REQUIRE(record.comparison == Comparison(43));
         REQUIRE(record.object == InputGrant(true).binding.object);
@@ -201,6 +203,7 @@ namespace Horo::Network {
         REQUIRE_FALSE(accepted);
         REQUIRE(debugger.Publish(Source, 1));
         REQUIRE(debugger.Snapshot().divergence.size == 0);
+        CHECK_FALSE(debugger.Snapshot().firstDivergence);
         REQUIRE(producer.Observe(grant, 0, receipt, mismatch));
         REQUIRE(debugger.Publish(Source, 2));
         auto direct = debugger.Snapshot().divergence.records.front();
@@ -360,6 +363,38 @@ namespace Horo::Network {
         REQUIRE(saved.capture.size == 34);
     }
 
+    TEST_CASE("The first observed mismatch belongs to its source and clear interval across authority changes",
+              "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        REQUIRE(debugger.Request(Source, debugger.Snapshot().revision, NetworkCaptureAction::Pause));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto initial = Scenario(true).divergence.records.front();
+        auto replacement = initial;
+        replacement.object = NetworkObjectId::Create(Id<ReplicationAuthorityEpoch>(12), 9, 2).Value();
+        replacement.ownership = Id<ReplicationRoleRevision>(6);
+        ++replacement.inputStream;
+        replacement.comparison = Comparison(3);
+        replacement.latestMissingTick = 0;
+        REQUIRE(debugger.Observe(Source, initial));
+        REQUIRE(debugger.Observe(Source, replacement));
+        CHECK_FALSE(debugger.Snapshot().firstDivergence);
+        REQUIRE(debugger.Publish(Source, 2));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.capture.size == 0);
+        CHECK(saved.firstDivergence == initial);
+        REQUIRE(debugger.Request(Source, saved.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Publish(Source, 3));
+        CHECK_FALSE(debugger.Snapshot().firstDivergence);
+        REQUIRE(debugger.Observe(Source, replacement));
+        debugger.Detach();
+        CHECK(debugger.Snapshot().firstDivergence == replacement);
+        constexpr NetworkDiagnosticSource next{2, 4, 6, 9};
+        REQUIRE(debugger.Begin(next, true));
+        CHECK_FALSE(debugger.Snapshot().firstDivergence);
+        CHECK(saved.firstDivergence == initial);
+    }
+
     TEST_CASE("Prediction diagnostics bound allocation and preserve the original capture on overflow", "[network][debugger][prediction]") {
         NetworkDebugger debugger;
         REQUIRE(debugger.Begin(Source, true));
@@ -389,6 +424,12 @@ namespace Horo::Network {
         const auto saved = debugger.Snapshot();
         REQUIRE(saved.divergence.size == 32);
         REQUIRE(saved.divergence.dropped == 268);
+        REQUIRE(saved.firstDivergence);
+        auto first = Comparison(41);
+        first.correctionMicrounits = 5;
+        CHECK(saved.firstDivergence->comparison == first);
+        CHECK(saved.firstDivergence->firstSequence == 1);
+        CHECK(saved.firstDivergence->lastSequence == 1);
         REQUIRE(saved.divergence.records.front().comparison.tick == 309);
         REQUIRE(saved.divergence.records.back().comparison.correctionMicrounits == 1500);
         REQUIRE(saved.capture.records.front().amount == 41);
@@ -403,6 +444,7 @@ namespace Horo::Network {
         REQUIRE(debugger.Publish(Source, 4));
         REQUIRE(debugger.Snapshot().divergence.size == 0);
         REQUIRE(debugger.Snapshot().divergence.dropped == 0);
+        CHECK_FALSE(debugger.Snapshot().firstDivergence);
         REQUIRE(saved.divergence.size == 32);
         debugger.Detach();
         REQUIRE_FALSE(producer.Observe(grant, 301, receipts[301], Comparison(342)));

@@ -2061,6 +2061,7 @@
     "workspace.global_dock.network.field.dropped": {"text": "Dropped"},
     "workspace.global_dock.network.budget": {"text": "Budget"},
     "workspace.global_dock.network.divergence": {"text": "Divergence"},
+    "workspace.global_dock.network.first_divergence": {"text": "First divergence"},
     "workspace.global_dock.network.field.recipient": {"text": "Recipient"},
     "workspace.global_dock.network.field.object": {"text": "Object (epoch, slot, generation)"},
     "workspace.global_dock.network.field.ownership": {"text": "Ownership revision"},

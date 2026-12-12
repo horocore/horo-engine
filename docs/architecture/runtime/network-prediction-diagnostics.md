@@ -54,6 +54,12 @@ sequence endpoints and the latest neutral tick. Contradictions consume no entry.
 Eviction, clear or source replacement removes the corresponding duplicate
 check. The debugger retains no separate index of past simulation ticks.
 
+The first accepted mismatch since Begin or Clear is also stored in
+`firstDivergence`. The panel keeps it at ordinal one after eviction from the
+rolling window. Independent streams may use different tick origins, so the
+first observation wins. This redacted value survives pause and detach and
+does not extend the rolling duplicate check.
+
 The general capture retains prediction tick markers under its existing pause
 and prefix-overflow policy. Live divergence history continues during capture
 pause. A clear command resets records and eviction counts at publication.
