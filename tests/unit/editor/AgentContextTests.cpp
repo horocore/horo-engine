@@ -433,6 +433,63 @@ namespace Horo::Agent {
         CHECK(inspected == retireAt);
     }
 
+    TEST_CASE("The final project lifetime check cannot dispatch a preview from a retired opening", "[agent][context]") {
+        auto project = Project();
+        const auto readers = Readers();
+        constexpr auto local = AgentProviderResidence::Local;
+        const std::array<AgentContextSelection, 1> selected{
+            AgentContextAttachment{AgentContextAttachmentKind::Report, "report", "r1", "reviewed evidence"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, local, 42, 2);
+        REQUIRE(preview.HasValue());
+        AgentPolicy policy;
+        REQUIRE(policy.SetProjectTrust(true, 2));
+        REQUIRE(preview.Value().Grant(policy).Allowed());
+        ModelRequest request{.model = "fake", .messages = {{.role = ModelRole::User, .text = "Explain"}}};
+        const bool reopen = GENERATE(false, true);
+        bool inspected{};
+        project.authorityStopped = [&] {
+            if (inspected) {
+                if (reopen)
+                    ++project.projectGeneration;
+                else
+                    project.projectIdentity = "replacement";
+            }
+            return false;
+        };
+        const auto inspect = [&](const AgentContextProvenance &) {
+            inspected = true;
+            return true;
+        };
+        const auto decision = preview.Value().InsertBeforeDispatch(policy, project, inspect, local, 42, request);
+        CHECK(inspected);
+        CHECK(decision.reason == AgentPolicyReason::StaleAuthority);
+        REQUIRE(request.messages.size() == 1);
+        CHECK(request.messages.front().text == "Explain");
+        CHECK_FALSE(preview.Value().InsertBeforeDispatch(policy, Project(), readers.isCurrent, local, 42, request).Allowed());
+    }
+
+    TEST_CASE("Project cancellation during the final attachment check withholds the preview", "[agent][context]") {
+        CancellationSource lifetime;
+        auto project = Project();
+        project.cancellation = lifetime.Token();
+        auto readers = Readers();
+        unsigned inspections{};
+        readers.isCurrent = [&](const AgentContextProvenance &) {
+            ++inspections;
+            return true;
+        };
+        project.authorityStopped = [&] {
+            if (inspections == 2)
+                lifetime.RequestCancellation();
+            return false;
+        };
+        const std::array<AgentContextSelection, 1> selected{
+            AgentContextAttachment{AgentContextAttachmentKind::Note, "note", "r1", "selected text"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, AgentProviderResidence::Local, 42, 2);
+        REQUIRE(preview.HasError());
+        CHECK(preview.ErrorValue().code.Value() == Platform::ProjectReadErrors::Cancelled.code.Value());
+    }
+
     TEST_CASE("The agent withholds live text when source inspection retires the host generation", "[agent][context]") {
         auto project = Project();
         RecordingModel model;

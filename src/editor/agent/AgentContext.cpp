@@ -29,10 +29,17 @@ namespace Horo::Agent {
             std::string_view identity;
             std::uint64_t generation;
 
+            [[nodiscard]] bool MatchesProject() const noexcept {
+                return context.projectIdentity == identity && context.projectGeneration == generation;
+            }
+
             [[nodiscard]] Result<void> Check() const {
                 if (auto active = Platform::CheckProjectReadContext(context); active.HasError())
                     return active;
-                if (context.projectIdentity != identity || context.projectGeneration != generation)
+                // The host lifetime callback may retire this opening while reporting its prior state.
+                if (context.cancellation.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(Platform::ProjectReadErrors::Cancelled));
+                if (!MatchesProject())
                     return Result<void>::Failure(MakeError(CodeQueryErrors::Stale));
                 return Result<void>::Success();
             }
@@ -315,10 +322,10 @@ namespace Horo::Agent {
                                         const std::function<bool(const AgentContextProvenance &)> &isCurrent) const noexcept {
         if (!isCurrent)
             return false;
+        const CaptureOwner owner{context, project_, generation_};
         const auto projectCurrent = [&] {
-            return policy.ProjectRevision() == trustRevision_ && context.projectIdentity == project_ &&
-                   context.projectGeneration == generation_ && Platform::CheckProjectReadContext(context).HasValue() &&
-                   !context.cancellation.IsCancellationRequested() && policy.ProjectRevision() == trustRevision_;
+            return policy.ProjectRevision() == trustRevision_ && owner.MatchesProject() && owner.Check().HasValue() &&
+                   policy.ProjectRevision() == trustRevision_;
         };
         try {
             return projectCurrent() && std::ranges::all_of(items_, [&](const auto &item) {
