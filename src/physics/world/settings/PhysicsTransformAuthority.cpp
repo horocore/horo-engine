@@ -472,14 +472,16 @@ namespace Horo::Physics {
             return Result<void>::Failure(
                 MakeError(PhysicsErrors::DescriptorInvalid, "Origin rebase requires finite delta and a new generation."));
         for (const auto &body : impl_->bodies) {
-            if (!Math::IsFinite(body.runtimePose.translation - delta) || !Math::IsFinite(body.dynamicState.pose.translation - delta) ||
+            if (!Math::IsFinite(body.runtimePose.translation - delta) ||
+                (body.hasDynamicSnapshot && !Math::IsFinite(body.dynamicState.pose.translation - delta)) ||
                 (body.hasCommittedPose &&
                  (!Math::IsFinite(body.previousPose.translation - delta) || !Math::IsFinite(body.currentPose.translation - delta))))
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Origin rebase would produce a non-finite pose."));
         }
         for (auto &body : impl_->bodies) {
             body.runtimePose.translation = body.runtimePose.translation - delta;
-            body.dynamicState.pose.translation = body.dynamicState.pose.translation - delta;
+            if (body.hasDynamicSnapshot)
+                body.dynamicState.pose.translation = body.runtimePose.translation;
             if (body.hasCommittedPose) {
                 body.previousPose.translation = body.previousPose.translation - delta;
                 body.currentPose.translation = body.currentPose.translation - delta;

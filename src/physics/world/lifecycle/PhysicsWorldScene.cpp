@@ -1,5 +1,6 @@
 #include "../../PhysicsWorldInternal.h"
 #include "../../state/construction/plans/PhysicsStateConstructionPlans.h"
+#include "../settings/PhysicsWorldBindingValidation.h"
 
 #include <new>
 
@@ -99,6 +100,9 @@ namespace Horo::Physics {
             return Preparation::Failure(MakeError(PhysicsErrors::InvalidState));
         if (auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Preparation::Failure(capacity.ErrorValue());
+        for (const auto &descriptor : descriptors)
+            if (const auto origin = Detail::ValidateWorldOrigin(descriptor.body.pose, impl_->settings); origin.HasError())
+                return Preparation::Failure(origin.ErrorValue());
         auto prepared = Detail::PrepareCanonicalSceneBodies(impl_->native, impl_->identity, descriptors);
         if (prepared.HasError())
             return Preparation::Failure(prepared.ErrorValue());
@@ -119,6 +123,9 @@ namespace Horo::Physics {
             return Preparation::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Preparation::Failure(capacity.ErrorValue());
+        for (const auto &body : bodies)
+            if (const auto origin = Detail::ValidateWorldOrigin(body.descriptor.body.pose, impl_->settings); origin.HasError())
+                return Preparation::Failure(origin.ErrorValue());
         try {
             auto recipes = Detail::PrepareGroupConstructionRecipes(impl_->runtime->stateRecipes, shapes);
             if (recipes.HasError())
@@ -191,6 +198,10 @@ namespace Horo::Physics {
         if (const Result<void> valid = ValidatePhysicsBodyDescriptor(descriptor.body, impl_->identity); valid.HasError()) {
             impl_->RecordAdmissionDiagnostic(valid.ErrorValue(), descriptor.sceneEntity);
             return Result<BodyHandle>::Failure(valid.ErrorValue());
+        }
+        if (const auto origin = Detail::ValidateWorldOrigin(descriptor.body.pose, impl_->settings); origin.HasError()) {
+            impl_->RecordAdmissionDiagnostic(origin.ErrorValue(), descriptor.sceneEntity);
+            return Result<BodyHandle>::Failure(origin.ErrorValue());
         }
         if (const auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Result<BodyHandle>::Failure(capacity.ErrorValue());

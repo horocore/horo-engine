@@ -533,6 +533,8 @@ namespace Horo::Physics {
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsQueryFixtureDescriptor(fixture, impl_->identity); valid.HasError())
             return Result<PhysicsQueryFixture>::Failure(valid.ErrorValue());
+        if (const auto origin = Detail::ValidateWorldOrigin(fixture.pose, impl_->settings); origin.HasError())
+            return Result<PhysicsQueryFixture>::Failure(origin.ErrorValue());
         if (const auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Result<PhysicsQueryFixture>::Failure(capacity.ErrorValue());
         auto recipe = Detail::PrepareQueryConstructionRecipe(impl_->runtime->stateRecipes, fixture.shape);

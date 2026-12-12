@@ -1245,17 +1245,45 @@ The workspace publishes those choices and owns validation and commit.
 
 ## Floating Origin Rebasing
 
-The active `PhysicsWorld` executes in local rebased cluster coordinates relative to the dynamic floating origin:
+CanonicalV1 uses local single-precision meters on every supported platform.
+World Streaming owns the integer global frame, shift authorization and exact
+successor generation. The host converts positions relative to the active frame.
+Physics checks the body origin on each axis against the inclusive captured
+`localHalfExtentMeters` (at most 8192 m) for resident bodies, detached batches,
+scene groups, query fixtures and snapshot restore. Restore reconstructs that
+origin from the center of mass and shape offset. Neither the contact-quality
+radius nor the streaming trigger changes this bound. A body mutation has no
+pose field and retains the live solver origin. This admission check alone does
+not confine later motion or test every point of the shape.
 
-- **Local Half-Extent**: Simulation is bounded by $[-R_{\text{physics}}, +R_{\text{physics}}]$ (default $8192\,\text{m}$). This is independent of the rebase trigger $R_{\text{threshold}}$ (default $1000\,\text{m}$). See [Coordinate Precision And Origin Rebasing](./coordinate-precision-and-origin-rebasing.md).
-- **Two-Phase Protocol**: As a registered `IOriginRebaseParticipant`, the physics adapter validates solver lock state during `PrepareRebase` and shifts spatial data during `CommitRebase`.
-- **Position Updates**: Bodies, colliders, broadphase bounding volumes, and raycast caches have $\Delta_{\text{origin}}$ subtracted:
-  $$\vec{x}_{\text{new}} = \vec{x}_{\text{old}} - \Delta_{\text{origin}}$$
-- **Velocity Invariance**: Because origin shifting is an instantaneous coordinate re-indexing, linear velocity $\vec{v}$, angular velocity $\vec{\omega}$, and applied forces $\vec{F}$ remain strictly unchanged ($\Delta \vec{v} = 0, \Delta \vec{\omega} = 0$).
-- **Solver State Continuity**: Contact manifolds retain relative contact points and penetration normals. Sleeping rigid bodies and deactivated islands remain asleep without triggering wake-up spikes or momentum shocks.
-- **Timing Safe Point**: Origin shifts are forbidden while `PhysicsWorld::Step` is executing. Shifts execute only at the declared pre-render frame synchronization safe point.
+**Current support.** `PhysicsCapability::OriginRebasing` is unsupported. Hosts
+requiring a live Physics participant must reject the transaction before frame
+publication. A detached `RebaseInterpolationHistory` operation translates the
+live runtime pose, published dynamic pose and committed endpoints together.
+Old copies retain their generation. This operation cannot authorize a solver
+shift. Recreating bodies would lose contact history and risk waking islands.
+A double-precision solver would require a separately qualified ABI and profile.
 
-See [Coordinate Precision And Origin Rebasing](./coordinate-precision-and-origin-rebasing.md) and [ADR-026](../../adr/026-large-world-precision-and-floating-origin-strategy.md).
+**Required protocol for a future adapter.** Use the existing World Streaming
+`OriginRebaseTransaction` on the owner lane at
+`OriginRebaseCommitPoint::PostSimulation`, after joined Physics work and before
+extraction. For deterministic runs record the authorized tick, exact shift and
+frame generations. During `IOriginRebaseParticipant::Prepare`, validate old and
+new frames, fence pending commands, queries and topology edits, and stage all
+changes in a receipt bound to this transaction and participant revision.
+Failure, cancellation or shutdown before publication must leave the previous
+frame and Physics state intact. The host keeps readers fenced through the
+receipt's no-fail `ApplyPrepared`.
+
+Subtract the same admitted delta from body origins, broadphase proxies, world
+anchors, query positions and both interpolation endpoints. Preserve body-local
+anchors, velocities, forces, impulses, mass, inertia, contact manifolds and
+sleep state. Reject preparation if any invariant or bound cannot be preserved.
+
+See [Coordinate Precision And Origin Rebasing](./coordinate-precision-and-origin-rebasing.md),
+[ADR-026](../../adr/026-large-world-precision-and-floating-origin-strategy.md),
+[ADR-084](../../adr/084-canonical-physics-solver-units-and-tolerances.md)
+and [ADR-088](../../adr/088-physics-determinism-capability-and-support-tiers.md).
 
 ## Debugging And Metrics
 

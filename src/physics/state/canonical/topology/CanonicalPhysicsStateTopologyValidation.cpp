@@ -1,3 +1,4 @@
+#include "../../../world/settings/PhysicsWorldBindingValidation.h"
 #include "../../validation/PhysicsStateValidationInternal.h"
 #include "CanonicalPhysicsStateTopology.h"
 
@@ -111,10 +112,7 @@ namespace Horo::Physics::Detail {
             const JPH::Vec3 center{value.centerOfMass[0], value.centerOfMass[1], value.centerOfMass[2]};
             const JPH::Quat rotation{value.rotation[0], value.rotation[1], value.rotation[2], value.rotation[3]};
             const auto origin = center - rotation * body->GetShape()->GetCenterOfMass();
-            const std::array components{origin.GetX(), origin.GetY(), origin.GetZ()};
-            return std::ranges::all_of(components, [extent](float component) {
-                return std::isfinite(component) && std::abs(component) <= extent;
-            });
+            return FitsWorldOrigin({origin.GetX(), origin.GetY(), origin.GetZ()}, extent);
         }
 
         /** @brief Stable identities and native motion storage presence are complete,

@@ -4,12 +4,54 @@
 #include "state/envelope/PhysicsStateEnvelope.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <thread>
 #include <vector>
 
 namespace Horo::Physics::StateTest {
+    TEST_CASE("Physics admission and restore share the captured inclusive local origin bounds", "[physics][native][state][origin]") {
+        auto settings = StateWorldSettings().Values();
+        constexpr float extent = 16.0F;
+        settings.bounds = {.localHalfExtentMeters = extent, .dynamicContactRadiusMeters = 8.0F};
+        WorldFixture fixture{Take(PhysicsWorldSettings::Capture(settings))};
+        CHECK(fixture.runtime->Capability(PhysicsCapability::OriginRebasing) == PhysicsCapabilitySupport::Unsupported);
+        static_cast<void>(fixture.Configure());
+        const auto checkpoint = fixture.Capture();
+        const auto before = fixture.world->PublishedTick();
+        const float outside = std::nextafter(extent, std::numeric_limits<float>::infinity());
+        PhysicsSceneBodyDescriptor body;
+        body.body.shape = fixture.shapes[1].shape;
+        body.body.pose.translation = {extent, -extent, extent};
+        auto invalid = body;
+        invalid.body.pose.translation.x = outside;
+        Test::RequireError(fixture.world->CreateSceneBody(invalid), PhysicsErrors::DescriptorInvalid);
+        invalid.body.pose.translation = {0, -outside, 0};
+        Test::RequireError(fixture.world->PrepareSceneBodies(std::array{body, invalid}), PhysicsErrors::DescriptorInvalid);
+        const std::array shapes{PhysicsSceneGroupShape{PhysicsShapeDescriptor{PhysicsBoxShape{}}}};
+        invalid.body.pose.translation = {0, 0, outside};
+        Test::RequireError(fixture.world->PrepareSceneGroup(shapes, std::array{PhysicsSceneGroupBody{invalid, 0}}),
+                           PhysicsErrors::DescriptorInvalid);
+        PhysicsQueryFixtureDescriptor query;
+        query.shape = PhysicsSphereShape{.25F};
+        query.pose.translation = {-outside, 0, 0};
+        query.layer = fixture.schema->Layers().front().id;
+        query.profile = fixture.schema->DefaultProfile();
+        query.channel = fixture.schema->QueryChannels().front().id;
+        Test::RequireError(fixture.world->CreateQueryFixture(query), PhysicsErrors::DescriptorInvalid);
+        REQUIRE(SamePublication(fixture.world->PublishedTick(), before));
+        REQUIRE(std::ranges::equal(fixture.Capture()->Bytes(), checkpoint->Bytes()));
+        auto restore = Take(fixture.world->PrepareStateRestore(checkpoint));
+        Check(restore.ValidatePublication());
+        restore.Publish();
+        query.pose.translation = {-extent, 0, 0};
+        const auto admitted = Take(fixture.world->CreateQueryFixture(query));
+        Check(fixture.world->DestroyQueryFixture(admitted));
+        REQUIRE(fixture.world->CreateSceneBody(body).HasValue());
+    }
+
     TEST_CASE("Real Physics restore cancellation preserves last-good state and validation is the explicit same-fence claim",
               "[physics][native][state][cancel]") {
         WorldFixture fixture;
