@@ -1407,6 +1407,122 @@ namespace Horo::Runtime {
                 CHECK(std::ranges::equal(record.object->revision.value(), revision.Value().Bytes()));
             };
 
+            using Choice = Application::CloudSaveConflictChoice;
+            using Outcome = Application::CloudSaveConflictOutcome;
+            using Strategy = Application::CloudSaveConflictStrategy;
+            const auto refresh = [&](const Application::CloudSaveConflictTransaction &transaction, const auto &bytes,
+                                     const Cloud::ProviderObjectRevision &version) {
+                const auto &fresh = transaction.Request().Handle();
+                REQUIRE(backend->requests.MarkRunning(fresh).HasValue());
+                auto owned = Cloud::CloudBlobOwnedBytes::Copy(bytes);
+                REQUIRE(owned.HasValue());
+                const Cloud::CloudObjectHead head{backend->lastCloudRead->key, version, bytes.size(), ComputeSha256(bytes)};
+                REQUIRE(backend->requests.CompleteSuccess(fresh.Id(), fresh.Generation(),
+                            Cloud::CloudBlobReadResult{subject, subject.SessionGeneration(), head, std::move(owned).Value()}).HasValue());
+                const auto snapshot = backend->requests.Query(fresh);
+                REQUIRE(snapshot.HasValue());
+                return snapshot.Value();
+            };
+            SECTION("Resolution rechecks both heads after consent before publishing a causal successor") {
+                const Tests::OwnedTestDirectory directory{"save-cloud-resolution"};
+                auto storage = Platform::CreateNativeImmutableFileStorage(directory.Path(), "evidence");
+                REQUIRE(storage.HasValue());
+                Application::CloudSaveConflictPolicy policy{*storage.Value(), candidate.size() + 128, 1, 0, {"Conflict"}};
+                const auto initial = observe(candidate);
+                const auto review = transport.ReviewConflict(*fixture.owner, download.Value(), initial, target, expected.Value());
+                REQUIRE(review.HasValue());
+                CHECK(review.Value().Comparison().relation == SaveCloudHeadRelation::RemoteAhead);
+                const auto pending = transport.BeginResolution(34, Application::CloudSaveAutomaticDecision{review.Value()},
+                                                               policy.maximumArchiveBytes);
+                REQUIRE(pending.HasValue());
+                const auto resolve = [&](const auto &read, const CancellationToken &stop = {}) {
+                    return transport.ResolveConflict(*fixture.owner, pending.Value(), read, policy, stop);
+                };
+                Cloud::RequireError(resolve(initial), Cloud::RequestErrors::Stale);
+                SECTION("Exact successor keeps recoverable original bytes and cannot replay a stale catalog") {
+                    const auto fresh = refresh(pending.Value(), candidate, revision.Value());
+                    const auto resolved = resolve(fresh);
+                    REQUIRE(resolved.HasValue());
+                    CHECK(resolved.Value().strategy == Strategy::MostRecent);
+                    CHECK(resolved.Value().outcome == Outcome::RemoteApplied);
+                    CHECK(resolved.Value().preferred == target.address.slot);
+                    checkPublished();
+                    Cloud::RequireError(resolve(fresh), SaveErrors::CloudMetadataStale);
+                    std::vector<std::filesystem::path> retained;
+                    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory.Path() / "evidence")) {
+                        if (entry.is_regular_file())
+                            retained.push_back(entry.path());
+                    }
+                    REQUIRE(retained.size() == 1);
+                    const auto bytes = SaveSlotLifecycleTest::DiskBytes(retained.front());
+                    REQUIRE(bytes.size() > original.size() + Sha256Digest{}.bytes.size());
+                    const auto body = std::span{bytes}.first(bytes.size() - Sha256Digest{}.bytes.size());
+                    CHECK(std::ranges::equal(body.last(original.size()), original));
+                }
+                SECTION("Manual confirmation cannot bypass the local catalog publication gate") {
+                    const auto manual = transport.BeginResolution(35, Application::CloudSaveManualConfirmation{review.Value(),
+                                                                                                                Choice::KeepRemote},
+                                                                  policy.maximumArchiveBytes);
+                    REQUIRE(manual.HasValue());
+                    const auto fresh = refresh(manual.Value(), candidate, revision.Value());
+                    fixture.InjectFailure(SaveSlotLifecycleIoStage::Replace, SaveSlotLifecycleFileKind::Catalog);
+                    REQUIRE(transport.ResolveConflict(*fixture.owner, manual.Value(), fresh, policy).HasError());
+                    fixture.fault.enabled = false;
+                    fixture.Reopen();
+                    CHECK(fixture.ExportBytes(10) == original);
+                    CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == expected.Value().Metadata());
+                }
+                SECTION("A new provider revision invalidates even identical bytes") {
+                    const auto changed = Cloud::ProviderObjectRevision::Copy(std::array{std::byte{9}});
+                    REQUIRE(changed.HasValue());
+                    Cloud::RequireError(resolve(refresh(pending.Value(), candidate, changed.Value())),
+                                        Cloud::CloudObjectErrors::RevisionChanged);
+                    CHECK(fixture.ExportBytes(10) == original);
+                }
+                SECTION("Reusing the same provider revision for a recaptured archive invalidates consent") {
+                    ++header.capturedAtUnixMilliseconds;
+                    const auto changed = SaveSlotLifecycleTest::RewriteHeader(archive, header);
+                    Cloud::RequireError(resolve(refresh(pending.Value(), changed, revision.Value())),
+                                        Cloud::CloudObjectErrors::IntegrityMismatch);
+                    CHECK(fixture.ExportBytes(10) == original);
+                }
+                SECTION("Cancellation, failed retention or an intervening local save prevents replacement") {
+                    const auto fresh = refresh(pending.Value(), candidate, revision.Value());
+                    CancellationSource stop;
+                    stop.RequestCancellation();
+                    Cloud::RequireError(resolve(fresh, stop.Token()), SaveErrors::OperationCancelled);
+                    policy.maximumEntries = 0;
+                    Cloud::RequireError(resolve(fresh), FileStorageErrors::Capacity);
+                    CHECK(fixture.ExportBytes(10) == original);
+                    policy.maximumEntries = 1;
+                    fixture.Import(10);
+                    const auto changed = fixture.ExportBytes(10);
+                    Cloud::RequireError(resolve(fresh), SaveErrors::CloudMetadataStale);
+                    CHECK(fixture.ExportBytes(10) == changed);
+                    CHECK_FALSE(std::filesystem::exists(directory.Path() / "evidence" / "conflicts"));
+                }
+            }
+            SECTION("Local successor and identical heads are never implicitly uploaded") {
+                const bool identical = GENERATE(true, false);
+                const auto &bytes = identical ? original : predecessor;
+                const auto review = transport.ReviewConflict(*fixture.owner, download.Value(), observe(bytes), target, expected.Value());
+                REQUIRE(review.HasValue());
+                const auto pending = transport.BeginResolution(34, Application::CloudSaveAutomaticDecision{review.Value()}, bytes.size());
+                REQUIRE(pending.HasValue());
+                const auto fresh = refresh(pending.Value(), bytes, revision.Value());
+                const Tests::OwnedTestDirectory directory{"save-cloud-local"};
+                auto storage = Platform::CreateNativeImmutableFileStorage(directory.Path(), "evidence");
+                REQUIRE(storage.HasValue());
+                const Application::CloudSaveConflictPolicy policy{*storage.Value(), bytes.size(), 1, 0, {"Conflict"}};
+                const auto resolved = transport.ResolveConflict(*fixture.owner, pending.Value(), fresh, policy);
+                REQUIRE(resolved.HasValue());
+                CHECK(resolved.Value().outcome == (identical ? Outcome::AlreadyIdentical : Outcome::LocalUploadPending));
+                CHECK(resolved.Value().preferred == target.address.slot);
+                CHECK_FALSE(resolved.Value().publication);
+                CHECK(fixture.ExportBytes(10) == original);
+                CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == expected.Value().Metadata());
+                CHECK_FALSE(std::filesystem::exists(directory.Path() / "evidence" / "conflicts"));
+            }
             SECTION("The exact remote archive is selected atomically") {
                 const auto applied = complete(candidate);
                 REQUIRE(applied.HasValue());
@@ -1518,6 +1634,53 @@ namespace Horo::Runtime {
                                                       policy, stop);
                 };
                 const auto before = fixture.Index();
+                SECTION("Policies cannot turn a divergent choice into a destructive replacement") {
+                    const auto reviewed = transport.ReviewConflict(*fixture.owner, download.Value(), snapshot, target, expected.Value());
+                    REQUIRE(reviewed.HasValue());
+                    REQUIRE(reviewed.Value().Comparison().relation == SaveCloudHeadRelation::Diverged);
+                    const auto &review = reviewed.Value();
+                    Cloud::RequireError(transport.BeginResolution(34, Application::CloudSaveAutomaticDecision{review, Strategy::Manual},
+                                                                  remote.size()), SaveErrors::OperationInvalid);
+                    const auto strategy = GENERATE(Strategy::PreferLocal, Strategy::PreferCloud, Strategy::MostRecent,
+                                                   Strategy::Manual, Strategy::Project);
+                    const auto decision = [&]() -> Application::CloudSaveConflictCommand {
+                        if (strategy == Strategy::Manual)
+                            return Application::CloudSaveManualConfirmation{review};
+                        if (strategy == Strategy::Project)
+                            return Application::CloudSaveProjectDecision{review, Choice::KeepBoth};
+                        return Application::CloudSaveAutomaticDecision{review, strategy};
+                    };
+                    const auto pending = transport.BeginResolution(34, decision(), remote.size());
+                    REQUIRE(pending.HasValue());
+                    const auto fresh = refresh(pending.Value(), remote, revision.Value());
+                    const auto resolved = transport.ResolveConflict(*fixture.owner, pending.Value(), fresh, policy);
+                    REQUIRE(resolved.HasValue());
+                    const auto &result = resolved.Value();
+                    CHECK(result.strategy == strategy);
+                    CHECK(result.relation == SaveCloudHeadRelation::Diverged);
+                    CHECK(fixture.ExportBytes(10) == original);
+                    if (strategy == Strategy::MostRecent || strategy == Strategy::Manual) {
+                        CHECK(result.choice == Choice::Defer);
+                        CHECK(result.outcome == (strategy == Strategy::Manual ? Outcome::Deferred : Outcome::IncomparableHistory));
+                        CHECK_FALSE(result.preferred);
+                        CHECK_FALSE(result.publication);
+                        CHECK(fixture.Index().entries == before.entries);
+                    } else {
+                        REQUIRE(result.publication);
+                        REQUIRE(result.publication->entry);
+                        const auto &copy = result.publication->entry->publication;
+                        CHECK(copy.slot != target.address.slot);
+                        CHECK(copy.canonicalState == manifest.canonicalState);
+                        CHECK(fixture.Index().entries.size() == before.entries.size() + 1);
+                        if (strategy == Strategy::Project) {
+                            CHECK(result.outcome == Outcome::BothPreserved);
+                            CHECK_FALSE(result.preferred);
+                        } else {
+                            CHECK(result.outcome == Outcome::PreferredCopyUnresolved);
+                            CHECK(result.preferred == (strategy == Strategy::PreferLocal ? target.address.slot : copy.slot));
+                        }
+                    }
+                }
                 SECTION("Cancelled, oversized or stale requests cannot create a copy") {
                     CancellationSource stop;
                     stop.RequestCancellation();
@@ -1628,7 +1791,10 @@ namespace Horo::Runtime {
                 auto reused = archive.Header();
                 ++reused.capturedAtUnixMilliseconds;
                 const auto changed = SaveSlotLifecycleTest::RewriteHeader(archive, reused);
-                const auto rejected = complete(changed);
+                const auto snapshot = observe(changed);
+                Cloud::RequireError(transport.ReviewConflict(*fixture.owner, download.Value(), snapshot, target, expected.Value()),
+                                    SaveErrors::CloudArchiveRejected);
+                const auto rejected = transport.ApplyDownload(*fixture.owner, download.Value(), snapshot, target, expected.Value());
                 Cloud::RequireError(rejected, SaveErrors::CloudArchiveRejected);
                 CHECK(ErrorChainContains(rejected.ErrorValue(), SaveErrors::ArchiveContentHashMismatch.domain,
                                          SaveErrors::ArchiveContentHashMismatch.code));
