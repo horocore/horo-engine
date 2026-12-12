@@ -140,7 +140,7 @@ namespace Horo::Editor {
 
         /** @brief Checks the closed worker envelope before an older accepted intent is superseded. */
         bool ValidCapture(const PCGPreviewRequest &request) {
-            return request.catalog.IsValid() && request.schema && request.maximumPointsPerOutput > 0 &&
+            return request.spatial.IsValid() && request.catalog.IsValid() && request.schema && request.maximumPointsPerOutput > 0 &&
                    request.maximumPointsPerOutput <= 65'536 && request.inputs.size() <= 1024 &&
                    request.catalog.Capabilities().granted.Contains(PCG::PCGCapability::EditorPreview);
         }
@@ -187,6 +187,7 @@ namespace Horo::Editor {
         std::vector<std::weak_ptr<const PCGPreviewOverlay>> retained;
         Assets::AssetId currentAsset;
         std::weak_ptr<const PCG::PCGGraphAsset> currentSource;
+        PCG::PCGSpatialSnapshot::PublicationWitness currentSpatial;
         CancellationToken currentCancellation;
         bool closed{};
     };
@@ -240,6 +241,7 @@ namespace Horo::Editor {
             static_cast<void>(state_->active->job.RequestCancel());
         state_->currentAsset = pending.request.document.asset;
         state_->currentSource = pending.request.document.source;
+        state_->currentSpatial = pending.request.spatial.ObservePublication();
         state_->currentCancellation = pending.request.cancellation;
         state_->pending = std::move(pending);
         state_->view = {.phase = PCGPreviewPhase::Evaluating, .request = state_->pending->id};
@@ -350,7 +352,8 @@ namespace Horo::Editor {
                                 state_->currentSource.lock() == document->source;
         if (!sameSource || (state_->lastPlan && state_->lastPlan->session != document->session))
             state_->lastPlan.reset();
-        const auto current = sameSource && spatial ? std::optional{Fence(*document, *spatial)} : std::nullopt;
+        const bool sameSpatial = spatial && state_->currentSpatial.Matches(*spatial);
+        const auto current = sameSource && sameSpatial ? std::optional{Fence(*document, *spatial)} : std::nullopt;
         const auto *fence = current ? &*current : nullptr;
         if (Obsolete(fence))
             static_cast<void>(Cancel());

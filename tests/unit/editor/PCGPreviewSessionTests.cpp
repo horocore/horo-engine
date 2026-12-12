@@ -22,13 +22,13 @@ namespace Horo::Editor {
             PCGSpatialSnapshot spatial{Spatial()};
             PCGPreviewSession preview{jobs, Id<PCGWorldId>(90), 4};
 
-            static PCGSpatialSnapshot Spatial(std::uint64_t revision = 1) {
+            static PCGSpatialSnapshot Spatial(std::uint64_t revision = 1, std::uint32_t width = 2) {
                 PCGSpatialSnapshotCandidate value;
                 value.snapshot = Id<SpatialSnapshotId>(revision);
                 value.provenance = {Id<SpatialProviderId>(1), Id<SpatialSourceId>(2), Id<SpatialRevision>(revision)};
                 value.bounds = {{-10, -10, -10}, {10, 10, 10}};
                 value.coverage = PCGSpatialCoverage::Complete;
-                value.grids = {{Id<SpatialElementId>(8), {}, {1, 1, 1}, {2, 2, 2}}};
+                value.grids = {{Id<SpatialElementId>(8), {}, {1, 1, 1}, {width, 2, 2}}};
                 return CapturePCGSpatialSnapshot(std::move(value)).Value();
             }
 
@@ -415,6 +415,58 @@ namespace Horo::Editor {
         REQUIRE(retry.overlay);
         CHECK(retry.reusedPlan);
         CHECK(retry.overlay->candidate.Catalog().SharesPublication(fixture.catalog));
+    }
+
+    TEST_CASE("PCG preview revokes spatial results when a provider reopens with identical revision counters",
+              "[unit][editor][pcg][preview][cache][spatial]") {
+        Fixture fixture;
+        const auto retained = fixture.spatial;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto ready = fixture.Complete();
+        REQUIRE(ready.overlay);
+        const auto document = fixture.Snapshot();
+        CHECK(fixture.preview.Advance(&document, &retained).Value().overlay == ready.overlay);
+
+        SECTION("published output") {
+            fixture.spatial = Fixture::Spatial(1, 1);
+            const auto view = fixture.Advance();
+            CHECK(view.phase == PCGPreviewPhase::Cancelled);
+            CHECK_FALSE(view.overlay);
+        }
+        SECTION("outstanding evaluation") {
+            Blocker blocker{fixture.jobs};
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+            fixture.spatial = Fixture::Spatial(1, 1);
+            const auto view = fixture.Advance();
+            CHECK(view.phase == PCGPreviewPhase::Cancelled);
+            blocker.Release();
+            CHECK_FALSE(fixture.Complete().overlay);
+        }
+        auto replacement = fixture.Request();
+        replacement.evaluation.providerContent.bytes[0] = 2;
+        REQUIRE(fixture.preview.Request(std::move(replacement)).HasValue());
+        const auto retry = fixture.Complete();
+        REQUIRE(retry.overlay);
+        CHECK(retry.overlay != ready.overlay);
+        CHECK(retry.reusedPlan);
+        REQUIRE(retry.overlay->candidate.Outputs().size() == 1);
+        CHECK(retry.overlay->candidate.Outputs().front().points->PointCount() == 4);
+        CHECK(ready.overlay->candidate.Outputs().front().points->PointCount() == 8);
+    }
+
+    TEST_CASE("Spatial publication evidence cannot revive a retired capture", "[unit][editor][pcg][preview][spatial]") {
+        PCGSpatialSnapshot::PublicationWitness witness;
+        {
+            auto original = Fixture::Spatial();
+            witness = original.ObservePublication();
+            const auto current = std::move(original);
+            CHECK_FALSE(original.IsValid());
+            CHECK_FALSE(witness.Matches(original));
+            CHECK(witness.Matches(current));
+            CHECK_FALSE(witness.Matches(Fixture::Spatial()));
+        }
+        CHECK_FALSE(witness.Matches(Fixture::Spatial()));
     }
 
     TEST_CASE("An accepted cached preview cannot cross source replacement with equal revision counters",
