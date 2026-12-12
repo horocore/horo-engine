@@ -6,6 +6,7 @@
 #include <map>
 #include <new>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 
 namespace Horo::Application {
@@ -40,11 +41,21 @@ namespace Horo::Application {
                 };
                 enqueue(owner->second);
                 // Every player mount includes a base, even when optional chunks omit that explicit edge.
-                if (bases_.size() == 1)
-                    enqueue(bases_.front());
+                const auto *base = bases_.size() == 1 ? bases_.front() : nullptr;
+                if (base)
+                    enqueue(base);
+                std::optional<Sha256Digest> requiredBase;
                 while (!pending.empty()) {
                     const auto *chunk = pending.back();
                     pending.pop_back();
+                    // A release closure must be mountable against one base, even before its final digest exists.
+                    if (base && chunk->mountPriority < base->mountPriority)
+                        return false;
+                    if (chunk->requiredBaseManifest) {
+                        if (requiredBase && requiredBase != chunk->requiredBaseManifest)
+                            return false;
+                        requiredBase = chunk->requiredBaseManifest;
+                    }
                     for (const auto &id : chunk->dependencies) {
                         const auto required = std::ranges::lower_bound(chunks_, id, {}, &Chunk::id);
                         if (required == chunks_.end() || required->id != id || required->mountPriority > chunk->mountPriority)

@@ -819,6 +819,44 @@ TEST_CASE("Player release archives an admitted model and rejects revoked task de
 
 namespace {
     /** @brief Exercises chunk dependencies against the same immutable release receipt as the promotion check. */
+    void CheckReleaseMountCompatibility(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
+                                         const AssetCookGeneration &frozen, const AssetId dependency) {
+        const auto prepare = [&](const AssetChunkPlan &plan) {
+            return PreparePrefabReleaseContent(fixture.files, cooked, frozen.target, plan, fixture.request.runtimePrefabRoots);
+        };
+        AssetChunkDefinition base{.id = AssetChunkId::Parse("base").Value(), .assets = {fixture.sceneId}};
+        AssetChunkDefinition resources{.id = AssetChunkId::Parse("resources").Value(),
+                                       .kind = AssetChunkKind::Optional,
+                                       .assets = {dependency},
+                                       .requiredBaseManifest = cooked.bytesDigest};
+        AssetChunkDefinition templates{.id = AssetChunkId::Parse("templates").Value(),
+                                       .kind = AssetChunkKind::Dlc,
+                                       .assets = {fixture.prefabId},
+                                       .dependencies = {resources.id},
+                                       .requiredBaseManifest = cooked.bytesDigest};
+        base.dependencies = {templates.id};
+        const auto plan = [&] { return AssetChunkPlan::Create(std::array{templates, resources, base}).Value(); };
+        const std::array selection{templates.id, resources.id, base.id};
+        const auto reject = [&] {
+            const auto invalid = plan();
+            REQUIRE(ResolveAssetChunkMountOrder(invalid, selection, cooked.bytesDigest).HasError());
+            const auto rejected = prepare(invalid);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyUnavailable.code.Value());
+            fixture.AssertRetained(frozen);
+        };
+        resources.mountPriority = -1;
+        reject();
+        resources.mountPriority = 0;
+        resources.requiredBaseManifest->bytes[0] ^= 1;
+        reject();
+        resources.requiredBaseManifest = cooked.bytesDigest;
+        const auto compatible = plan();
+        const auto prepared = prepare(compatible);
+        REQUIRE(prepared.HasValue());
+        REQUIRE(ResolveAssetChunkMountOrder(compatible, selection, cooked.bytesDigest).HasValue());
+    }
+
     void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
                                        const AssetCookGeneration &frozen, const AssetId dependency) {
         const auto prepare = [&](const AssetChunkPlan &plan) {
@@ -903,6 +941,7 @@ TEST_CASE("Player release verifies prefab archive digests and promotes only the 
         return PreparePrefabReleaseContent(fixture.files, cooked.Value(), frozen.Value().target, selected, roots, {}, cancellation);
     };
     CheckReleaseChunkDependencies(fixture, cooked.Value(), frozen.Value(), dependency);
+    CheckReleaseMountCompatibility(fixture, cooked.Value(), frozen.Value(), dependency);
     CHECK(prepare(incomplete.Value(), fixture.request.runtimePrefabRoots).HasError());
     CHECK(prepare(chunks.Value(), {}).HasError());
     CancellationSource stop;
