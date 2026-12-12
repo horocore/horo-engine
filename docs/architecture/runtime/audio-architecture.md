@@ -591,6 +591,10 @@ stream. Only the same asset and processing format are compatible; duration and
 codec may change after ordinary validation. Candidate ports remain unavailable
 until `CommitReplacement` observes valid prefetched media. Failed/cancelled or
 abandoned candidates retire independently and preserve the last good stream.
+Stopping or retiring a predecessor cancels pending replacements for that exact
+generation. A committed successor remains independent. Stop and shutdown
+prevent new port attachments. The host still releases existing retirement
+pins and retires each cancelled candidate after callback detachment.
 The selected baseline policy retains existing voices on their old ports and
 starts new replacement ports at frame zero. Commit never retargets an existing
 voice, fades samples, or releases the predecessor. Voice control owns any explicit

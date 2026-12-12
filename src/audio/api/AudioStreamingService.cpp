@@ -18,6 +18,9 @@ namespace Horo::Audio {
         std::unique_ptr<AudioStreamState> state;
         std::optional<JobHandle> fill;
         std::uint64_t generation{1};
+        bool mayHaveCandidates{}; /**< Control-only hint avoids a scan on ordinary stream shutdown. */
+        /** @brief Notify the job and decoder without joining or releasing any storage. */
+        void Cancel();
         /** @brief Reaps a proved terminal job; returns whether its storage is still in use. */
         bool Reap();
         /** @brief Reconciles completed work before admitting replacement of an active predecessor. */
@@ -293,6 +296,7 @@ namespace Horo::Audio {
             auto *candidate = Find(admitted.Value());
             candidate->replacementOf = previous;
             candidate->staged = true;
+            slots_[previous.slot - 1].mayHaveCandidates = true;
         }
         return admitted;
     }
@@ -312,15 +316,22 @@ namespace Horo::Audio {
             (snapshot.bufferedFrames < state->request.lookaheadFrames && !snapshot.sourceEnded) || snapshot.bufferedFrames == 0)
             return Result<void>::Failure(MakeError(AudioErrors::RuntimeInactive));
         state->staged = false;
-        // A late sibling must never publish over the winner. Keep its storage pinned until explicit retirement.
-        for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
-            auto &slot = slots_[index];
+        state->replacementOf = {};
+        CancelStagedReplacements(previous);
+        return Result<void>::Success();
+    }
+
+    /** @copydoc AudioStreamingService::CancelStagedReplacements */
+    void AudioStreamingService::CancelStagedReplacements(const AudioStreamHandle previous) {
+        if (!std::exchange(slots_[previous.slot - 1].mayHaveCandidates, false))
+            return;
+        // A staged candidate can never itself own replacements. Published ports remain independent.
+        for (auto &slot : slots_) {
             if (!slot.state || !slot.state->staged || slot.state->replacementOf != previous)
                 continue;
             slot.state->replacementOf = {};
-            (void)Stop({index + 1, slot.generation});
+            slot.Cancel();
         }
-        return Result<void>::Success();
     }
 
     /** @copydoc AudioStreamingService::AdmitWithSource */
@@ -389,8 +400,8 @@ namespace Horo::Audio {
         auto *state = Find(handle);
         if (state == nullptr)
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::HandleStale));
-        // A delayed attachment must not acquire a new retirement pin after live playback has been revoked.
-        if (state->portIssued || state->staged || (state->IsLivePcm() && state->stopped.load()))
+        // A delayed first attachment must not acquire a retirement pin during cancellation or shutdown retry.
+        if (closed_ || state->portIssued || state->staged || state->stopped.load())
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::VoiceAdmissionClosed));
         state->portIssued = true;
         state->retainedPort = retained;
@@ -505,13 +516,21 @@ namespace Horo::Audio {
         auto *state = Find(handle);
         if (state == nullptr)
             return Result<void>::Failure(MakeError(AudioErrors::HandleStale));
+        slots_[handle.slot - 1].Cancel();
+        // Shutdown already visits every slot, including unpublished candidates.
+        if (!closed_)
+            CancelStagedReplacements(handle);
+        return Result<void>::Success();
+    }
+
+    /** @copydoc AudioStreamingService::Slot::Cancel */
+    void AudioStreamingService::Slot::Cancel() {
         state->stopped.store(true, std::memory_order_seq_cst);
         state->cancellation.RequestCancellation();
         if (auto *decoder = state->publishedDecoder.load(std::memory_order_seq_cst); decoder != nullptr)
             decoder->Cancel();
-        if (auto &fill = slots_[handle.slot - 1].fill; fill)
+        if (fill)
             (void)fill->RequestCancel();
-        return Result<void>::Success();
     }
 
     /** @copydoc AudioStreamingService::Retire */
