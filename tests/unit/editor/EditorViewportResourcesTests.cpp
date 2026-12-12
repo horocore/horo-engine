@@ -1,10 +1,10 @@
 #include "../../support/renderer/RenderBackendDrainTestSupport.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../runtime/renderer/RenderFrontendTestSupport.h"
 #include "EditorViewportMeshReadiness.h"
 #include "Horo/Runtime/Render/NullBackendModule.h"
 #include "Horo/Runtime/Render/RenderFrontend.h"
 #include "Horo/Runtime/Render/RenderGraph.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/renderer/EditorGraphViewportImageCapture.h"
 #include "editor/renderer/EditorRendererErrors.h"
 #include "editor/renderer/EditorViewportResources.h"
@@ -14,6 +14,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <functional>
 #include <memory>
 
 #ifdef HORO_TEST_VIEWPORT_MCP
@@ -169,16 +170,23 @@ namespace {
         }
 
         /** @brief Returns whether the renderer actually polled for pixels on this boundary. */
-        [[nodiscard]] bool PollFrame() {
-            bool polled = false;
-            const EditorGraphViewportImageCapture::Readback readback{&polled, [](void *owner, std::uint64_t, RenderTimelinePoint,
-                                                                                 std::span<std::byte> pixels) {
-                *static_cast<bool *>(owner) = true;
+        [[nodiscard]] bool PollFrame(const std::function<void()> &beforeCompletion = {}) {
+            struct Probe {
+                const std::function<void()> &beforeCompletion;
+                bool polled{};
+            } probe{beforeCompletion};
+
+            const EditorGraphViewportImageCapture::Readback readback{&probe, [](void *owner, std::uint64_t, RenderTimelinePoint,
+                                                                                std::span<std::byte> pixels) {
+                auto &state = *static_cast<Probe *>(owner);
+                state.polled = true;
                 std::ranges::fill(pixels, std::byte{0x42});
+                if (state.beforeCompletion)
+                    state.beforeCompletion();
                 return Result<bool>::Success(true);
             }};
             capture_.Prepare(frontend_, Source(), readback);
-            return polled;
+            return probe.polled;
         }
 
         Result<void> ExecutePreparedFrame(RenderFrameScope &, std::span<const RenderPassDescriptor>) override {
@@ -311,6 +319,16 @@ TEST_CASE("Approved viewport pixels are published through the workspace and with
         const auto cancelled = execute(read).at("result");
         CHECK(cancelled.at("phase") == "cancelled");
         CHECK_FALSE(cancelled.contains("data"));
+    }
+    SECTION("Starting Play during readback keeps the approved authored capture cancelled") {
+        REQUIRE(viewport.PollFrame([&] {
+            workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::StartPlay});
+        }));
+        const auto cancelled = execute(read).at("result");
+        CHECK(cancelled.at("phase") == "cancelled");
+        CHECK_FALSE(cancelled.contains("data"));
+        CHECK_FALSE(viewport.PollFrame());
+        CHECK(execute(read).at("result").at("phase") == "cancelled");
     }
     SECTION("Completed pixels remain bound to the approved authored source") {
         REQUIRE(viewport.PollFrame());
