@@ -657,8 +657,8 @@ namespace Horo::Editor {
             explicit InspectionTool(std::weak_ptr<const EditorInspectionCommandEndpoint> endpoint) : endpoint_(std::move(endpoint)) {}
 
             JsonResult Invoke(const Json &arguments, const Mcp::McpRequestContext &context) override {
-                const auto endpoint = endpoint_.lock();
-                if (!endpoint || endpoint->owner != std::this_thread::get_id())
+                auto endpoint = endpoint_.lock();
+                if (!endpoint || endpoint->owner != std::this_thread::get_id() || endpoint->lifetime.IsCancellationRequested())
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (context.projectIdentity != endpoint->project || context.authorizationRevision != endpoint->authorizationRevision)
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
@@ -667,7 +667,12 @@ namespace Horo::Editor {
                 const auto request = ReadRequest(arguments);
                 if (request.offset && !request.expected)
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::ToolInputInvalid));
+                const auto lifetime = endpoint->lifetime;
                 const auto page = (endpoint.get()->*Read)(request);
+                // The read can retire the workspace. Release our borrow before checking whether an owner remains.
+                endpoint.reset();
+                if (lifetime.IsCancellationRequested() || endpoint_.expired())
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (page.HasError())
                     return JsonResult::Failure(page.ErrorValue());
                 if (!MatchesInspectionPage(request, page.Value()))

@@ -192,6 +192,35 @@ namespace {
         }
     }
 
+    TEST_CASE("Both inspection transports withdraw numeric results when the workspace retires", "[unit][editor][mcp][inspection]") {
+        CancellationSource lifetime;
+        std::shared_ptr<const EditorInspectionCommandEndpoint> endpoint;
+        unsigned reads{};
+        bool detach{};
+        auto fixture = FixtureEndpoint();
+        fixture.lifetime = lifetime.Token();
+        fixture.readGeometry = [&](const ObjectInspectionRequest &request) {
+            ++reads;
+            if (detach)
+                endpoint.reset();
+            else
+                lifetime.RequestCancellation();
+            return ReadFixture<GeometryInspectionPage>(request, InspectedGeometry{.instances = 1, .vertices = 3, .triangles = 1});
+        };
+        endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(std::move(fixture));
+        const InspectionAdapterPair adapters(endpoint);
+        SECTION("the workspace revokes a retained endpoint during the first read") {}
+        SECTION("the workspace releases its last endpoint during the first read") {
+            detach = true;
+        }
+
+        const auto rejected = adapters.Compare("inspect.rendering", {{"objects", {42}}});
+        CHECK(rejected.at("status") == "failed");
+        CHECK(rejected.at("error").at("code") == "mcp.owner_unavailable");
+        CHECK(rejected.at("result").is_null());
+        CHECK(reads == 1);
+    }
+
     TEST_CASE("Both inspection transports reject results outside the requested object page", "[unit][editor][mcp][inspection]") {
         ComponentInspectionPage page{.scene = Scene, .records = {{.object = 42}}, .nextOffset = 2};
         const auto read = [&](const ObjectInspectionRequest &) {
