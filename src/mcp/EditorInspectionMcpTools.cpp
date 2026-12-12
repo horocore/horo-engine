@@ -1,5 +1,6 @@
 #include "EditorInspectionMcpTools.h"
 
+#include "EditorReviewStaging.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Mcp/McpAuthorization.h"
 #include "Horo/Mcp/McpErrors.h"
@@ -850,14 +851,8 @@ namespace Horo::Editor {
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
                 if (context.IsStopRequested())
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
-                auto authorized = [principal = std::weak_ptr<const Mcp::McpAuthority>{context.authority}] {
-                    const auto active = principal.lock();
-                    return active && !active->IsStopRequested();
-                };
-                const auto result = StageSceneProposal(*endpoint, arguments, std::move(authorized));
-                if (result.HasError())
-                    return JsonResult::Failure(result.ErrorValue());
-                return JsonResult::Success({{"reviewId", std::to_string(result.Value())}});
+                EditorReviewStaging staging{context};
+                return staging.Publish(*endpoint, StageSceneProposal(*endpoint, arguments, staging.Approval(endpoint_)));
             }
 
         private:

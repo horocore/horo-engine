@@ -57,6 +57,8 @@ namespace {
     }
 
     TEST_CASE("MCP transform proposal stages only an approved review for a live client", "[unit][editor][mcp][scene-review]") {
+        std::function<void()> duringStaging;
+        bool stagingFailed{};
         std::function<bool()> retained;
         std::vector<AgentSceneObjectRename> names;
         std::vector<AgentSceneLightUpdate> lights;
@@ -81,6 +83,10 @@ namespace {
             removed.assign(removals.begin(), removals.end());
             created.assign(creations.begin(), creations.end());
             retained = std::move(active);
+            if (duringStaging)
+                duringStaging();
+            if (stagingFailed)
+                return Result<std::uint64_t>::Failure(MakeError(McpErrors::OperationUnavailable));
             return Result<std::uint64_t>::Success(71);
         }});
         auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
@@ -94,6 +100,35 @@ namespace {
         CHECK(effect.Value() == McpToolEffect::PresentationSideEffect);
         const Json transform{{"object", 42}, {"translation", {1, -2, 3}}, {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
         const Json arguments{{"scene", {{"epoch", 6}, {"revision", 19}}}, {"transforms", Json::array({transform})}};
+        SECTION("an unsuccessful staging call cannot leave a live review") {
+            auto tools = MakeEditorInspectionMcpTools(endpoint);
+            REQUIRE(tools.HasValue());
+            const auto tool = std::ranges::find_if(tools.Value(), [](const auto &entry) {
+                return entry.descriptor.id.value == "scene.propose_transforms";
+            });
+            REQUIRE(tool != tools.Value().end());
+            auto context = Test::Context({.clientIdentity = "preview-client",
+                                          .capabilities = {std::string{EditorSceneProposalGrant}},
+                                          .projectIdentity = "project-one",
+                                          .authorizationRevision = 3});
+            SECTION("the request expires while the owner prepares the preview") {
+                duringStaging = [&] {
+                    REQUIRE(retained());
+                    context.deadline = std::chrono::steady_clock::time_point::min();
+                };
+            }
+            SECTION("the owner fails after retaining the callback") {
+                stagingFailed = true;
+            }
+            const auto result = tool->adapter->Invoke(arguments, context);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() ==
+                  (stagingFailed ? McpErrors::OperationUnavailable.code.Value() : McpErrors::RequestCancelled.code.Value()));
+            REQUIRE(retained);
+            CHECK_FALSE(retained());
+            return;
+        }
+        SECTION("the approved client can review both types of proposal") {}
         const auto request = Command("proposal", "scene.propose_transforms", arguments);
         CHECK(session.Client()->Call(request).HasError());
         CHECK_FALSE(retained);
