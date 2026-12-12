@@ -34,6 +34,21 @@ PRIMARY_STEREO_VIEW_COUNT = 2
 class PlanningEvidence(NamedTuple):
     description: str
     nonphysical_observations: set[str]
+    level: str | None = None
+
+
+class ReviewArtifacts(NamedTuple):
+    reserved: frozenset[str]
+    physical: set[str]
+    nonphysical: set[str]
+    synthetic: set[str]
+
+    def check_level(self, artifact: str, level: str) -> None:
+        """A planning artifact cannot establish a real session or device observation it did not measure."""
+        if level == "PhysicalDeviceQualification":
+            require(artifact not in self.nonphysical, f"Review cannot upgrade planning evidence to {level}")
+        elif level == "RuntimeCompatibility":
+            require(artifact not in self.synthetic, f"Review cannot upgrade planning evidence to {level}")
 
 
 class VerifiedClaim(NamedTuple):
@@ -142,8 +157,7 @@ def validate_row(value: object) -> dict:
     return row
 
 
-def verify_review(name: str, value: object, evidence: Evidence, revision: str, reserved_artifacts: frozenset[str],
-                  physical_artifacts: set[str]) -> None:
+def verify_review(name: str, value: object, evidence: Evidence, revision: str, artifacts: ReviewArtifacts) -> None:
     review = fields(value, {"owner", "status", "sourceRevision", "evidenceLevel", "artifactSha256"}, "subsystem review")
     require(is_token(review["owner"]), "Subsystem review needs an owner")
     require(in_set(review["status"], STATUSES), "Invalid subsystem review status")
@@ -151,17 +165,18 @@ def verify_review(name: str, value: object, evidence: Evidence, revision: str, r
     require(review["sourceRevision"] == revision, "Subsystem review is from another source revision")
     require(in_set(review["evidenceLevel"], LEVELS), "Invalid subsystem evidence level")
     require(is_digest(review["artifactSha256"]), "Invalid subsystem review artifact digest")
-    require(review["artifactSha256"] not in reserved_artifacts,
+    require(review["artifactSha256"] not in artifacts.reserved,
             "Subsystem review cannot use a product artifact or XR preflight evidence as its report")
-    require(review["artifactSha256"] not in physical_artifacts,
+    require(review["artifactSha256"] not in artifacts.physical,
             "Subsystem review cannot use physical qualification evidence as its report")
+    artifacts.check_level(review["artifactSha256"], review["evidenceLevel"])
     if name == "interaction":
-        verify_interaction_report(review, evidence, reserved_artifacts | physical_artifacts)
+        verify_interaction_report(review, evidence, artifacts)
     else:
         evidence.verify(review["artifactSha256"])
 
 
-def verify_interaction_report(review: dict, evidence: Evidence, reserved_artifacts: frozenset[str]) -> None:
+def verify_interaction_report(review: dict, evidence: Evidence, artifacts: ReviewArtifacts) -> None:
     digest = review["artifactSha256"]
     with evidence.path(digest).open("rb") as source:
         data = source.read(MAX_RECORD_BYTES + 1)
@@ -178,8 +193,9 @@ def verify_interaction_report(review: dict, evidence: Evidence, reserved_artifac
         require(scenario["status"] == "Passed", f"Interaction scenario {name} has no passing evidence")
         artifact = scenario["artifactSha256"]
         require(is_digest(artifact), f"Invalid artifact digest for interaction scenario {name}")
-        require(artifact != digest and artifact not in reserved_artifacts,
+        require(artifact != digest and artifact not in artifacts.reserved and artifact not in artifacts.physical,
                 f"Interaction scenario {name} must reference its own qualification evidence")
+        artifacts.check_level(artifact, review["evidenceLevel"])
         evidence.verify(artifact)
 
 
@@ -294,13 +310,12 @@ def validate_matrix_rows(raw_rows: object) -> tuple[list[dict], list[dict]]:
     return rows, claims
 
 
-def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str,
-                              reserved_artifacts: frozenset[str], physical_artifacts: set[str]) -> list[str]:
+def subsystem_review_failures(reviews: dict, evidence: Evidence, revision: str, artifacts: ReviewArtifacts) -> list[str]:
     """Check each independent review and retain its failure for the assessment report."""
     failures = []
     for name, review in sorted(reviews.items()):
         try:
-            verify_review(name, review, evidence, revision, reserved_artifacts, physical_artifacts)
+            verify_review(name, review, evidence, revision, artifacts)
         except (OSError, ValueError) as error:
             owner = review.get("owner") if isinstance(review, dict) else None
             label = f"{name} ({owner})" if is_token(owner) else name
@@ -333,7 +348,7 @@ def describe_planning_row(row: dict, evidence: Evidence) -> PlanningEvidence:
     nonphysical = set()
     if record["evidenceLevel"] != "PhysicalDeviceQualification":
         nonphysical = {check["evidenceSha256"] for check in record["checks"].values() if check["status"] in OBSERVED_STATUSES}
-    return PlanningEvidence(f"{description} ({record['evidenceLevel']}, {record['status']})", nonphysical)
+    return PlanningEvidence(f"{description} ({record['evidenceLevel']}, {record['status']})", nonphysical, record["evidenceLevel"])
 
 
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
@@ -359,6 +374,7 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
     messages: dict[str, str] = {}
     failures = reference_tuple_failures(claims)
     nonphysical_observations: set[str] = set()
+    synthetic_observations: set[str] = set()
     claimed_observations: set[str] = set()
     verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
@@ -367,6 +383,8 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             if not row["releaseClaim"]:
                 planning = describe_planning_row(row, evidence)
                 nonphysical_observations.update(planning.nonphysical_observations)
+                if planning.level in {"StaticContract", "DeterministicFake", "SimulatorReplay"}:
+                    synthetic_observations.update(planning.nonphysical_observations)
                 messages[label] = f"{label}: {planning.description}"
                 continue
             check_product_artifact_roles(row, android_diagnostics, desktop_receipts, desktop_components)
@@ -388,7 +406,8 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             del messages[label]
     reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
     physical_artifacts = claimed_observations | host_artifacts | {row["recordSha256"] for row in rows if row["recordSha256"] is not None}
-    failures.extend(subsystem_review_failures(reviews, evidence, revision, reserved_review_artifacts, physical_artifacts))
+    artifacts = ReviewArtifacts(reserved_review_artifacts, physical_artifacts, nonphysical_observations, synthetic_observations)
+    failures.extend(subsystem_review_failures(reviews, evidence, revision, artifacts))
     return list(messages.values()), failures
 
 

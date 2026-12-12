@@ -305,6 +305,44 @@ def test_planning_checks_cannot_supply_physical_observations(release, level, pla
     assert f"WirelessStreaming (xr-platform): Future planning ({level}, PassedWithLimitations)" in result.stdout
 
 
+@pytest.mark.parametrize("review_name", ["input", "interaction"])
+@pytest.mark.parametrize(("source", "level", "accepted"), [
+    ("SimulatorReplay", "SimulatorReplay", True),
+    ("SimulatorReplay", "RuntimeCompatibility", False),
+    ("SimulatorReplay", "PhysicalDeviceQualification", False),
+    ("RuntimeCompatibility", "RuntimeCompatibility", True),
+    ("RuntimeCompatibility", "PhysicalDeviceQualification", False),
+])
+def test_review_cannot_upgrade_planning_evidence(release, review_name, source, level, accepted):
+    matrix, evidence = release
+    planned = make_claim(evidence, "WirelessStreaming", category="Future")
+    planned["releaseClaim"] = False
+    record = json.loads((evidence / planned["recordSha256"]).read_bytes())
+    record["evidenceLevel"] = source
+    observation = store(evidence, b"tracking recovery observation")
+    record["checks"]["recovery"]["evidenceSha256"] = observation
+    planned["recordSha256"] = store(evidence, json.dumps(record).encode())
+    matrix["tuples"].append(planned)
+
+    review = matrix["reviews"][review_name]
+    review["evidenceLevel"] = level
+    if review_name == "interaction":
+        report = store_interaction_report(matrix, evidence)
+        report["scenarios"]["trackingLoss"]["artifactSha256"] = observation
+        store_interaction_report(matrix, evidence, report)
+    else:
+        review["artifactSha256"] = observation
+
+    result = run_matrix(release)
+    if accepted:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert f"{review_name} (xr-{review_name})" in result.stderr
+        assert f"cannot upgrade planning evidence to {level}" in result.stderr
+        assert "XR 1.0 matrix evidence passed" not in result.stdout
+
+
 def test_android_host_scenario_cannot_reuse_simulator_planning_evidence(release):
     matrix, evidence = release
     android = matrix["tuples"][0]
