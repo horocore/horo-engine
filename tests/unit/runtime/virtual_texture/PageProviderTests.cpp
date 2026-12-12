@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetArchive.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/VirtualTexture/PageProvider.h"
 #include "Horo/VirtualTexture/PageProviderSlot.h"
@@ -15,6 +16,27 @@
 
 namespace Horo::VirtualTexture {
     namespace {
+        /** @brief Keeps a single CPU worker busy until the fixture leaves scope, including on assertion failure. */
+        struct HeldCpuWorker final {
+            std::latch entered{1}, release{1};
+            JobHandle job;
+
+            explicit HeldCpuWorker(JobSystem &jobs) {
+                auto submitted = jobs.Submit({}, [this](const CancellationToken &) {
+                    entered.count_down();
+                    release.wait();
+                });
+                REQUIRE(submitted.HasValue());
+                job = std::move(submitted).Value();
+                entered.wait();
+            }
+
+            ~HeldCpuWorker() {
+                release.count_down();
+                (void)job.Wait();
+            }
+        };
+
         struct ProviderFixture {
             TestSupport::RecordingImmutableFiles files;
             Assets::AssetCookCache cache{files};
@@ -101,21 +123,46 @@ namespace Horo::VirtualTexture {
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
 
+    TEST_CASE("Rejected I/O waits keep the queued texture envelope charged until real completion", "[vtx][provider][envelope-wait]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const auto id = fixture.source.asset;
+        Assets::AssetRegistry registry;
+        const Assets::AssetRecord record{id, Assets::AssetTypeId::Parse("core.vtx").Value(),
+                                         ProjectPath::Parse("assets/terrain.vtx").Value(),
+                                         ProjectPath::Parse("assets/terrain.vtx.horo").Value()};
+        REQUIRE(registry.Publish({record}).status == Assets::AssetRegistryBuildStatus::Complete);
+        JobSystem jobs({.workerCount = 1, .ioWorkerCount = 1});
+        Assets::AssetLoadService service{jobs, *provider, 1};
+        Assets::AssetLoadHandle load;
+        {
+            HeldCpuWorker blocker{jobs};
+            load = service.LoadAsync(registry.Snapshot(), id).Value();
+            JobDescriptor io;
+            io.resource = JobResource::Io;
+            auto observer = jobs.SubmitResult(io, [&](const CancellationToken &) { return load.Wait(); });
+            REQUIRE(observer.HasValue());
+            const auto joined = observer.Value().Wait();
+            REQUIRE(joined.HasError());
+            CHECK(joined.ErrorValue().code.Value() == "job.wait_capacity_deadlock");
+            CHECK(load.State() == Assets::AssetLoadState::Queued);
+            const auto overflow = service.LoadAsync(registry.Snapshot(), id);
+            REQUIRE(overflow.HasError());
+            CHECK(overflow.ErrorValue().code.Value() == "asset.load.queue_full");
+        }
+        REQUIRE(load.Wait().HasValue());
+        const auto delivered = load.TakeResult();
+        REQUIRE(delivered.HasValue());
+        CHECK(delivered.Value().bytes == fixture.generation->manifest.envelope);
+        service.Shutdown();
+        CHECK(service.LoadAsync(registry.Snapshot(), id).HasError());
+    }
+
     TEST_CASE("Queued page delivery never waits for the busy CPU worker", "[vtx][provider][async-page]") {
         ProviderFixture fixture;
         const auto provider = fixture.Create();
-        std::latch entered{1}, release{1};
         JobSystem jobs;
-        auto blocker = jobs.Submit({}, [&](const CancellationToken &) {
-            entered.count_down();
-            release.wait();
-        });
-        REQUIRE(blocker.HasValue());
-        struct ReleaseWorker {
-            std::latch &gate;
-            ~ReleaseWorker() { gate.count_down(); }
-        } guard{release};
-        entered.wait();
+        HeldCpuWorker blocker{jobs};
         CancellationSource stop;
         {
             auto job = provider->ReadAsync(jobs, fixture.request, stop.Token()).Value();

@@ -239,9 +239,14 @@ namespace Horo::Assets {
         if (!request_ || !request_->job)
             return Result<void>::Failure(MakeError(AssetErrors::LoadShutdown));
         const Result<void> waited = request_->job->Wait();
-        if (waited.HasError() && request_->state.load() == Queued)
-            request_->state.store(Cancelled);
-        return waited.HasError() && request_->state.load() != Cancelled ? waited : Result<void>::Success();
+        // A rejected join says nothing about the load. Only scheduler cancellation can skip its callback.
+        if (waited.HasError() && IsJobCancelled(waited.ErrorValue())) {
+            auto expected = Queued;
+            request_->state.compare_exchange_strong(expected, Cancelled);
+            if (request_->state.load() == Cancelled)
+                return Result<void>::Success();
+        }
+        return waited;
     }
 
     /** @copydoc AssetLoadHandle::TakeResult */
