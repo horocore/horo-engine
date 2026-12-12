@@ -3249,7 +3249,7 @@ horo_register_catch_test(HoroReleaseSigningBoundaryTests LABELS "release;signing
 add_executable(HoroReleaseCandidateVerificationTests
         unit/application/ReleaseCandidateVerificationTests.cpp)
 target_compile_features(HoroReleaseCandidateVerificationTests PRIVATE cxx_std_20)
-target_link_libraries(HoroReleaseCandidateVerificationTests PRIVATE HoroEngine::ReleaseVerification)
+target_link_libraries(HoroReleaseCandidateVerificationTests PRIVATE HoroSaveReleaseVerification)
 horo_register_catch_test(HoroReleaseCandidateVerificationTests LABELS "release;verification;headless")
 
 add_executable(HoroReleasePublicationTests

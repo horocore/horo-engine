@@ -345,6 +345,13 @@ add_library(HoroEngine::Application ALIAS HoroApplication)
 target_compile_features(HoroApplication PUBLIC cxx_std_20)
 target_link_libraries(HoroApplication PUBLIC HoroEngine::Foundation HoroEngine::ProjectMigrationCore HoroEngine::ReleaseBuild)
 
+add_library(HoroSaveReleaseVerification STATIC application/save_release/SaveRelease.cpp)
+target_compile_features(HoroSaveReleaseVerification PUBLIC cxx_std_20)
+target_include_directories(HoroSaveReleaseVerification PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/application/save_release/include>")
+target_link_libraries(HoroSaveReleaseVerification PUBLIC HoroEngine::Runtime HoroEngine::ReleaseVerification
+        PRIVATE nlohmann_json::nlohmann_json)
+
 add_library(HoroSaveCloudTransport STATIC
         application/cloud_save/CloudSaveMutationJournal.cpp
         application/cloud_save/CloudSaveTransport.cpp

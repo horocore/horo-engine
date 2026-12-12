@@ -1,4 +1,7 @@
+#include "../runtime/save/SaveArchiveReaderTestHelpers.h"
+#include "Horo/Application/SaveRelease.h"
 #include "Horo/Release/ReleaseCandidateVerification.h"
+#include "Horo/Runtime/Save/SaveErrors.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -129,4 +132,151 @@ TEST_CASE("Final candidate verification rejects missing or duplicate required ch
     archive.mutate = true;
     CHECK(VerifyReleaseCandidate(candidate.root, manifest, required, nullptr, probes).HasError());
     CHECK(archive.calls == 1);
+}
+
+TEST_CASE("A runtime-save candidate cannot skip its compatibility gate", "[release][verification][save]") {
+    TemporaryCandidate candidate;
+    auto data = Manifest(false).Data();
+    data.runtimeFeatures.push_back("runtime-save");
+    WriteFile(candidate.root / "bin/game", "game");
+    FakeSmokeProbe archive{ReleaseCandidateSmokeKind::ArchiveReadable};
+    IReleaseCandidateSmokeProbe *probes[]{&archive};
+    const ReleaseCandidateSmokeKind required[]{ReleaseCandidateSmokeKind::ArchiveReadable};
+    for (const bool declared : {false, true}) {
+        if (declared)
+            data.extensions.push_back({"horo.saveCompatibility", 1, "{}"});
+        const auto manifest = ReleaseArtifactManifest::Create(data).Value();
+        WriteFile(candidate.root / "manifest.json", manifest.CanonicalJson());
+        CHECK(VerifyReleaseCandidate(candidate.root, manifest, required, nullptr, probes).HasError());
+    }
+}
+
+namespace {
+    using namespace Horo::Application;
+    namespace Golden = Horo::Runtime::ArchiveReaderTest;
+
+    class PackageReader final : public ISaveReleaseReader {
+    public:
+        Result<SaveReleaseObservation> Observe(const std::filesystem::path &root, const ReleaseArtifactManifest &manifest,
+                                               std::span<const std::byte> bytes) override {
+            ++calls;
+            REQUIRE(std::filesystem::is_regular_file(root / "bin/game"));
+            const auto admitted = Runtime::SaveArchiveReader{}.Read(bytes);
+            REQUIRE(admitted.HasValue());
+            const auto &archive = admitted.Value();
+            const auto record = archive.SelectChunk(archive.Manifest().participants.front().chunks.front());
+            REQUIRE(record.HasValue());
+            REQUIRE(record.Value().has_value());
+            const auto action = migrateLegacy && archive.Preamble().archiveFormatVersion.Value() == 1 ? SaveReleaseAction::Migrate
+                                                                                                      : SaveReleaseAction::Read;
+            return Result<SaveReleaseObservation>::Success(
+                {stale ? Sha256Digest{} : manifest.Digest(), ComputeSha256(bytes), action,
+                 wrongState ? Runtime::CanonicalStateHash{} : archive.Manifest().canonicalState});
+        }
+
+        int calls{};
+        bool stale{};
+        bool wrongState{};
+        bool migrateLegacy{};
+    };
+
+    SaveReleaseProfile Profile(std::span<const SaveReleaseFixture> corpus) {
+        const auto policy = Golden::UnknownPolicy();
+        return {.policy = policy,
+                .writeArchive = policy.archiveVersions.direct.maximum,
+                .writeSchema = policy.saveSchemaVersions.direct.maximum,
+                .product = policy.productVersions.direct.maximum,
+                .catalog = Golden::Digest(42),
+                .corpus = corpus};
+    }
+
+    ReleaseArtifactManifest WithSaves(const SaveReleaseProfile &profile) {
+        auto data = Manifest(false).Data();
+        data.runtimeFeatures.push_back("runtime-save");
+        data.extensions.push_back(SaveReleaseMetadata(profile).Value());
+        return ReleaseArtifactManifest::Create(std::move(data)).Value();
+    }
+}  // namespace
+
+TEST_CASE("Save release verification binds the packaged reader to historical content and the candidate", "[release][save]") {
+    TemporaryCandidate candidate;
+    auto golden = Golden::MakeArchive();
+    const auto digest = ComputeSha256(golden.bytes);
+    CHECK(FormatSha256(digest) == "sha256:e74b08e159bde4ac34adee2b35bd90e6598a4ff803ea9a0fb4154ed4f6cbaaf9");
+    const std::array corpus{SaveReleaseFixture{golden.bytes, digest, SaveReleaseAction::Read, Golden::Manifest().canonicalState}};
+    auto profile = Profile(corpus);
+    const auto manifest = WithSaves(profile);
+    WriteFile(candidate.root / "bin/game", "game");
+    WriteFile(candidate.root / "manifest.json", manifest.CanonicalJson());
+    const auto parsed = ReleaseArtifactManifest::ParseCanonical(manifest.CanonicalJson());
+    REQUIRE(parsed.HasValue());
+    PackageReader reader;
+    SaveReleaseProbe gate(profile, reader);
+    IReleaseCandidateSmokeProbe *probes[]{&gate};
+    const ReleaseCandidateSmokeKind required[]{gate.Kind()};
+    auto verify = [&] {
+        return VerifyReleaseCandidate(candidate.root, parsed.Value(), required, nullptr, probes);
+    };
+    REQUIRE(verify().HasValue());
+    CHECK(reader.calls == 1);
+    SECTION("corrupt golden is rejected before launch") {
+        golden.bytes.back() ^= std::byte{1};
+    }
+    SECTION("replacement artifact fails exact tree check") {
+        WriteFile(candidate.root / "bin/game", "oops");
+    }
+    SECTION("changed catalog invalidates signed metadata") {
+        profile.catalog = Golden::Digest(3);
+    }
+    SECTION("different release cannot replay evidence") {
+        reader.stale = true;
+    }
+    SECTION("content mismatch is typed") {
+        reader.wrongState = true;
+        const auto failed = verify();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == Runtime::SaveErrors::CanonicalStateHashMismatch.code.Value());
+        return;
+    }
+    REQUIRE(verify().HasError());
+    CHECK(reader.calls == (reader.stale ? 2 : 1));
+}
+
+TEST_CASE("The save corpus covers writer and historical migrations without implicit support loss", "[release][save]") {
+    TemporaryCandidate candidate;
+    WriteFile(candidate.root / "bin/game", "game");
+    const auto one = Golden::MakeArchive();
+    const std::vector<std::byte> payload(512, std::byte{3});
+    const auto two = Golden::MakeCompressedArchive(payload);
+    const auto state = Golden::Manifest().canonicalState;
+    std::array corpus{SaveReleaseFixture{one.bytes, ComputeSha256(one.bytes), SaveReleaseAction::Migrate, state},
+                      SaveReleaseFixture{two.bytes, ComputeSha256(two.bytes), SaveReleaseAction::Read, state}};
+    auto profile = Profile(corpus);
+    auto &versions = profile.policy.archiveVersions;
+    versions.migrationSource = versions.direct;
+    profile.writeArchive = Golden::V<Runtime::ArchiveFormatVersion>(2);
+    versions.direct = {profile.writeArchive, profile.writeArchive};
+    profile.migration = SaveReleaseMigration::OneWay;
+    REQUIRE(SaveReleaseMetadata(profile).HasError());
+    profile.decision = Golden::Digest(9);
+    PackageReader reader;
+    SaveReleaseProbe gate(profile, reader);
+    auto verify = [&] {
+        return gate.Check(candidate.root, WithSaves(profile));
+    };
+    REQUIRE(verify().HasError());
+    reader.migrateLegacy = true;
+    REQUIRE(verify().HasValue());
+    profile.corpus = std::span{corpus}.last(1);
+    REQUIRE(verify().HasError());
+    profile.corpus = corpus;
+    profile.decision.reset();
+    profile.migration = SaveReleaseMigration::Unsupported;
+    versions.migrationSource.reset();
+    corpus[0].expected = SaveReleaseAction::Drop;
+    corpus[0].restored = {};
+    REQUIRE(SaveReleaseMetadata(profile).HasError());
+    profile.decision = Golden::Digest(8);
+    REQUIRE(SaveReleaseMetadata(profile).HasValue());
+    REQUIRE(verify().HasError());
 }
