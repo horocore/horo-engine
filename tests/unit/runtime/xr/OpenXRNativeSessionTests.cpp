@@ -997,6 +997,68 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.owner.BorrowFeatureProvider(provider.Value()).HasError());
     }
 
+    TEST_CASE("OpenXR host validation cannot redirect a pending provider registration", "[unit][xr][native][provider]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        const auto api = request.preflight.LoaderApiVersion();
+        const std::array extensions{NativeExtensionRequest{.name = "XR_TEST_route_A", .promotedToCore = api},
+                                    NativeExtensionRequest{.name = "XR_TEST_route_B", .promotedToCore = api}};
+        request.extensions = extensions;
+        REQUIRE(fixture.owner.Create(request).HasValue());
+
+        auto session = request.candidate;
+        std::string name{extensions.front().name};
+        std::string symbol{"xrGetSystem"};
+        SECTION("The extension slot cannot be substituted") {
+            fixture.fence.onValidate = [&] {
+                name.back() = 'B';
+            };
+        }
+        SECTION("The selected dispatch symbol cannot be substituted") {
+            fixture.fence.onValidate = [&] {
+                symbol.back() = 'X';
+            };
+        }
+        SECTION("A caller can reuse its session variable without changing the registered owner") {
+            fixture.fence.onValidate = [&] {
+                ++session.slot.generation;
+            };
+        }
+        const auto provider = fixture.owner.RegisterFeatureProvider(session, {name, {}, symbol});
+        fixture.fence.onValidate = {};
+        REQUIRE(provider.HasValue());
+        const auto borrowed = fixture.owner.BorrowFeatureProvider(provider.Value());
+        REQUIRE(borrowed.HasValue());
+        CHECK(borrowed.Value().function == reinterpret_cast<PFN_xrVoidFunction>(&Script::System));
+        RequireFailureIdentity(fixture.owner.RegisterFeatureProvider(request.candidate, {extensions.front().name, {}, "xrGetSystem"}),
+                               XRErrors::OperationIncompatible);
+        CHECK(fixture.owner.RegisterFeatureProvider(request.candidate, {extensions.back().name, {}, "xrGetSystem"}).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR provider revocation during validation cannot redirect a borrow", "[unit][xr][native][provider]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        const auto api = request.preflight.LoaderApiVersion();
+        const std::array extensions{NativeExtensionRequest{.name = "XR_TEST_route_A", .promotedToCore = api},
+                                    NativeExtensionRequest{.name = "XR_TEST_route_B", .promotedToCore = api}};
+        request.extensions = extensions;
+        REQUIRE(fixture.owner.Create(request).HasValue());
+        const auto first = fixture.owner.RegisterFeatureProvider(request.candidate, {extensions.front().name, {}, "xrGetSystem"});
+        const auto second = fixture.owner.RegisterFeatureProvider(request.candidate, {extensions.back().name, {}, "xrGetSystem"});
+        REQUIRE(first.HasValue());
+        REQUIRE(second.HasValue());
+        auto selected = first.Value();
+        fixture.fence.onValidate = [&] {
+            fixture.owner.RevokeFeatureProvider(first.Value());
+            selected = second.Value();
+        };
+        RequireFailureIdentity(fixture.owner.BorrowFeatureProvider(selected), XRErrors::IdentityStale);
+        fixture.fence.onValidate = {};
+        CHECK(fixture.owner.BorrowFeatureProvider(selected).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR provider receipts reject a backend recreated at the same address", "[unit][xr][native]") {
         Fixture fixture;
         constexpr std::string_view extension = "XR_TEST_recreated_provider";

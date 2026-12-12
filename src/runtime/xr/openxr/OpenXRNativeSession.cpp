@@ -885,14 +885,21 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
 
         const OwnerCallScope scope{registeringProvider_};
-        const auto current = Borrow(session);
+        // Borrow runs host validation callbacks. Resolve borrowed route names first, retaining owner error precedence.
+        const auto admittedSession = session;
+        const bool validName = ValidName(route.extension, XR_MAX_EXTENSION_NAME_SIZE);
+        const auto slot = validName ? ExtensionSlot(route.extension) : extensionEvidenceCount_;
+        std::array<char, XR_MAX_EXTENSION_NAME_SIZE> symbol{};
+        const bool validSymbol =
+            slot < extensionEvidenceCount_ &&
+            CopyPolicyName(extensionEvidence_[slot].admission.coreVersion ? route.coreSymbol : route.extensionSymbol, symbol);
+        const auto current = Borrow(admittedSession);
         if (current.HasError())
             return Outcome::Failure(current.ErrorValue());
         if (current.Value().instance == XR_NULL_HANDLE || (prepared && prepared->incarnation != current.Value().incarnation))
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        if (!ValidName(route.extension, XR_MAX_EXTENSION_NAME_SIZE))
+        if (!validName)
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
-        const auto slot = ExtensionSlot(route.extension);
         if (slot == extensionEvidenceCount_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported, "Native feature provider has no host-admitted route"));
         const auto admission = extensionEvidence_[slot].admission;
@@ -902,15 +909,14 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible, "Native feature provider is already registered"));
         if (providerGeneration_ == std::numeric_limits<std::uint64_t>::max())
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
-        std::array<char, XR_MAX_EXTENSION_NAME_SIZE> symbol{};
-        if (!CopyPolicyName(admission.coreVersion ? route.coreSymbol : route.extensionSymbol, symbol))
+        if (!validSymbol)
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Selected native feature provider has no valid symbol"));
 
         PFN_xrVoidFunction function = prepared ? prepared->function : nullptr;
         const auto result = prepared ? XR_SUCCESS : dispatch_.getProc(current.Value().instance, symbol.data(), &function);
-        if (const auto fenced = Borrow(session); fenced.HasError())
+        if (const auto fenced = Borrow(admittedSession); fenced.HasError())
             return Outcome::Failure(fenced.ErrorValue());
-        if (owner_ != session || nativeSessionIncarnation_ != current.Value().incarnation)
+        if (owner_ != admittedSession || nativeSessionIncarnation_ != current.Value().incarnation)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         const bool ready = result == XR_SUCCESS && function != nullptr;
         auto &provider = featureProviders_[slot];
@@ -923,7 +929,7 @@ namespace Horo::XR::OpenXRInternal {
         if (!providerIssuer_)
             providerIssuer_ = std::make_shared<const NativeFeatureProviderIssuer>();
         provider = {function, ++providerGeneration_};
-        return Outcome::Success({providerIssuer_, session, current.Value().incarnation, slot, provider.generation});
+        return Outcome::Success({providerIssuer_, admittedSession, current.Value().incarnation, slot, provider.generation});
     }
 
     /** @copydoc OpenXRNativeSession::OwnsFeatureProvider */
@@ -938,14 +944,16 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<NativeFeatureProviderBorrow>;
         if (controlThread_ != std::this_thread::get_id())
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (!OwnsFeatureProvider(handle))
+        const auto admitted = handle;
+        if (!OwnsFeatureProvider(admitted))
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        auto current = Borrow(handle.session_);
+        auto current = Borrow(admitted.session_);
         if (current.HasError())
             return Outcome::Failure(std::move(current).ErrorValue());
-        if (!OwnsFeatureProvider(handle))
+        if (!OwnsFeatureProvider(admitted))
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        return Outcome::Success({current.Value(), extensionEvidence_[handle.slot_].admission, featureProviders_[handle.slot_].function});
+        return Outcome::Success(
+            {current.Value(), extensionEvidence_[admitted.slot_].admission, featureProviders_[admitted.slot_].function});
     }
 
     /** @copydoc OpenXRNativeSession::RevokeFeatureProvider */
