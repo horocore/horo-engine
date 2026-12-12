@@ -265,6 +265,49 @@ namespace Horo::Prefab {
             CHECK(snapshot.OverrideRecords().back().kind == PrefabDebugOverrideKind::RemoveComponent);
         }
 
+        TEST_CASE("Nested prefab debug capture rejects provenance from a replaced variant sharing the same base",
+                  "[unit][prefab][debug][variant][lifecycle]") {
+            LayerTest::Graph graph;
+            graph.AddVariant(92, 91, LayerTest::Revision(1), graph.Assign(Asset(), Property(), 3.0));
+            graph.AddVariant(93, 91, LayerTest::Revision(1), graph.Assign(Asset(), Property(), 4.0));
+            const auto owner = LayerTest::Id(94);
+            const auto target = LayerTest::NestedProperty();
+            const auto edit = [&](const EffectivePrefabCandidate &source) {
+                return LayerTest::Take(PreparePrefabValueEdit(source, {}, {PrefabValueEditKind::Assign, target, 5.0},
+                                                              graph.schemas.get(), Limits()));
+            };
+            graph.AddNested(94, 92, LayerTest::Revision(92));
+            const auto prior = edit(graph.Resolve(owner));
+            REQUIRE(prior.effective);
+            const auto retained = CapturePrefabDebugSnapshot(*prior.effective, Limits(), {}, &prior.rebased, prior.provenance);
+            REQUIRE(retained.HasValue());
+
+            // Replace only the variant behind the same stable placement and property address.
+            graph.sources.pop_back();
+            graph.AddNested(94, 93, LayerTest::Revision(93));
+            const auto current = edit(graph.Resolve(owner));
+            REQUIRE(current.effective);
+            const auto capture = [&](const auto &values, const PrefabDebugCaptureLimits limits = {}) {
+                return CapturePrefabDebugSnapshot(*current.effective, Limits(), limits, &current.rebased, values);
+            };
+            REQUIRE(capture(current.provenance).HasValue());
+            const auto property = PrefabValueOverrideTarget{target};
+            const auto oldRow = std::ranges::find(prior.provenance, property, &PrefabValueProvenance::target);
+            REQUIRE(oldRow != prior.provenance.end());
+            auto mixed = current.provenance;
+            const auto row = std::ranges::find(mixed, property, &PrefabValueProvenance::target);
+            REQUIRE(row != mixed.end());
+            REQUIRE(row->sourcePrefab == oldRow->sourcePrefab);
+            REQUIRE(row->originChain != oldRow->originChain);
+            *row = *oldRow;
+            CHECK(capture(mixed, {0}).Value().ValueCoverage().Omitted() == mixed.size());
+            const auto rejected = capture(mixed);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DiagnosticInvalid.code.Value());
+            CHECK(retained.Value().Values().size() == prior.provenance.size());
+            CHECK(capture(current.provenance).HasValue());
+        }
+
         TEST_CASE("Prefab debug capture rejects foreign and malformed retained provenance and honours cancellation",
                   "[unit][prefab][debug][malformed][lifecycle]") {
             const auto source = Source();
