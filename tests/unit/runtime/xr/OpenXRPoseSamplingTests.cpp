@@ -261,6 +261,14 @@ namespace Horo::Tests::OpenXRAction {
 
         XrTime replay = 94;
         SECTION("a fresh-looking sample can still move backwards") {}
+        SECTION("rewinding the cutoff cannot revive expired gaze") {
+            RequireFailureIdentity(sample(106, 95), XRErrors::TrackingSnapshotStale);
+            const auto reads = gaze.locationReads;
+            RequireFailureIdentity(sample(105, 95), XRErrors::TrackingSnapshotStale);
+            CHECK(gaze.locationReads == reads);
+            REQUIRE(sample(106, 106).Value());
+            return;
+        }
         SECTION("an inactive gaze action withdraws earlier samples") {
             gaze.active = XR_FALSE;
             REQUIRE_FALSE(sample(102, 95).Value());

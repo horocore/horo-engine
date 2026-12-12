@@ -89,6 +89,7 @@ namespace Horo::XR::OpenXRInternal {
         request.reset();
         sampledSequence = 0;
         gazeSequence = 0;
+        gazeLastCutoff = {};
         gazeLastSample = {};
         gazeLastLoss = {};
     }
@@ -147,6 +148,8 @@ namespace Horo::XR::OpenXRInternal {
         if (!cutoff.runtimeSample.IsValid() || !cutoff.simulation || !cutoff.simulation->IsValid() || cutoff.renderPrediction ||
             ageLimit <= Duration{})
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        if (cutoff.runtimeSample < tracking_.gazeLastCutoff)
+            return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         const auto markTrackingLoss = [&] {
             tracking_.gazeLastLoss = std::max(tracking_.gazeLastLoss, cutoff.runtimeSample);
         };
@@ -157,6 +160,7 @@ namespace Horo::XR::OpenXRInternal {
             }
             return Tracking::PoseFailure(phase, result);
         };
+        tracking_.gazeLastCutoff = cutoff.runtimeSample;
         tracking_.gazeSequence = syncSequence_;
         const XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, tracking_.gazeAction, XR_NULL_PATH};
         XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};

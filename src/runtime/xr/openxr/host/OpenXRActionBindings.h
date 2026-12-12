@@ -593,6 +593,7 @@ namespace Horo::XR::OpenXRInternal {
             XRCoordinateSpace gazeIdentity;
             mutable std::uint64_t gazeSequence{};
             mutable std::uint64_t gazeObservationRevision{};
+            mutable XRRuntimeTime gazeLastCutoff; /**< Latest sampling cutoff, including reads that returned stale data. */
             mutable XRRuntimeTime gazeLastSample; /**< Latest accepted sample time for the current gaze grant. */
             mutable XRRuntimeTime gazeLastLoss; /**< Cutoff after which a fresh gaze sample is required. */
 
