@@ -1075,6 +1075,16 @@ oldest deferred occurrence per cut enters the debugger's 32-entry schedule
 history, even when no object fits the current token balance. An obsolete
 debugger source cannot redirect observations to a replacement session.
 
+For replaceable full updates, the current authority may return one
+`ReplicationUpdateActivity` per object on each resolution. Each row pins
+the current role, exact committed tick and a positive semantic revision.
+An unchanged object can skip scheduling only after successful handoff. A
+changed revision wakes it immediately. With no acknowledgement of delivery,
+a full refresh becomes eligible again at the supplied interval, bounded by
+the profile starvation limit. Deferred objects keep their age and still
+compete under the same budgets. An empty watch set keeps the original
+per-tick route. This cadence never suppresses lifecycle or control traffic.
+
 ## Testing and Qualification
 
 Required automated coverage includes:

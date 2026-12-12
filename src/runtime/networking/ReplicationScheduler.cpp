@@ -151,6 +151,31 @@ namespace Horo::Network {
                 return Work;
             return item.bytes > tokens ? Tokens : Selected;
         }
+
+        /** @brief Validate the full input before suppressing quiet rows the scheduler would otherwise never see. */
+        Result<void> ValidateWindowRows(InterestQuery cut, const NetworkProjectProfileV1 &profile, ReplicationAllowance allowance,
+                                        std::span<const ReplicationCandidate> eligible,
+                                        std::span<const ReplicationUpdateActivity> activity) {
+            if (!activity.empty() && (activity.size() != eligible.size() || !Valid(cut, eligible)))
+                return Result<void>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+            const auto limits = ClampAllowance(profile, allowance);
+            for (std::size_t i{}; i < eligible.size(); ++i) {
+                const auto &row = eligible[i];
+                if (row.traffic != ReplicationTraffic::State)
+                    return Result<void>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+                if (Limit(row, limits, {}) != NetworkBudgetOutcome::Selected)
+                    return Result<void>::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
+                if (!activity.empty()) {
+                    const auto &watch = activity[i];
+                    if (watch.object != row.object || !watch.role.IsValid() || watch.committedTick != cut.tick ||
+                        !watch.publicationRevision)
+                        return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+                    if (!watch.refreshInterval.IsValid() || watch.refreshInterval > profile.maxEligibleStarvationTicks)
+                        return Result<void>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+                }
+            }
+            return Result<void>::Success();
+        }
     }  // namespace
 
     /** @copydoc ReplicationScheduler::Create */
@@ -293,6 +318,7 @@ namespace Horo::Network {
             return false;
         row->selected = false;
         row->since = 0;
+        row->lastHandoff = tick;
         return true;
     }
 
@@ -303,11 +329,41 @@ namespace Horo::Network {
             pending_.erase(row);
     }
 
+    /** @copydoc ReplicationUpdateWindow::Pending::Advance */
+    bool ReplicationUpdateWindow::Pending::Advance(const ReplicationUpdateActivity &activity, ReplicationUpdateReport &report) noexcept {
+        selected = false;
+        const auto tick = report.cut.tick;
+        if (role.IsValid() && (role != activity.role || revision > activity.publicationRevision))
+            return false;
+        const bool watched = role.IsValid();
+        const bool changed = revision != activity.publicationRevision;
+        if (watched && interval != activity.refreshInterval)
+            ++report.intervalChanges;
+        role = activity.role;
+        revision = activity.publicationRevision;
+        interval = activity.refreshInterval;
+        // Keep every unsent reservation eligible. Local handoff permits only a bounded quiet period.
+        if (watched && !since && lastHandoff) {
+            if (changed)
+                ++report.woken;
+            else if (tick - lastHandoff >= interval.value)
+                ++report.refreshes;
+            else {
+                ++report.quiet;
+                return true;
+            }
+        }
+        if (!since)
+            since = tick;
+        return true;
+    }
+
     /** @copydoc ReplicationUpdateWindow::Select */
     Result<std::vector<std::size_t>> ReplicationUpdateWindow::Select(const NetworkProjectSettings &settings, InterestQuery cut,
                                                                      ReplicationAllowance allowance,
                                                                      std::span<const ReplicationCandidate> eligible,
-                                                                     const ReplicationUpdateProbe &probe) {
+                                                                     const ReplicationUpdateProbe &probe,
+                                                                     std::span<const ReplicationUpdateActivity> activity) {
         using Selection = Result<std::vector<std::size_t>>;
         if (!cut.tick || eligible.size() > settings.Profile().maxRelevantObjectsPerConnection.value)
             return Selection::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
@@ -319,27 +375,39 @@ namespace Horo::Network {
             if (cut.tick == report_.cut.tick)
                 return Selection::Success({});
         }
-        const auto limits = ClampAllowance(settings.Profile(), allowance);
-        for (const auto &row : eligible) {
-            if (row.traffic != ReplicationTraffic::State)
-                return Selection::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
-            if (Limit(row, limits, {}) != NetworkBudgetOutcome::Selected)
-                return Selection::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
-        }
+        if (auto validated = ValidateWindowRows(cut, settings.Profile(), allowance, eligible, activity); validated.HasError())
+            return Selection::Failure(std::move(validated).ErrorValue());
         try {
-            std::vector<ReplicationCandidate> rows(eligible.begin(), eligible.end());
+            ReplicationUpdateReport report{cut, {}};
+            // Stage watches separately until the whole cut succeeds. Ordinary updates reuse the existing storage.
+            std::vector<Pending> next;
+            if (activity.empty())
+                pending_.reserve(eligible.size());
+            else
+                next.reserve(eligible.size());
+            std::vector<ReplicationCandidate> rows;
+            std::vector<std::size_t> selected;
             auto prior = pending_.begin();
-            for (auto &row : rows) {
-                row.eligibleSince = cut.tick;
+            for (std::size_t i{}; i < eligible.size(); ++i) {
+                const auto &row = eligible[i];
                 while (prior != pending_.end() && prior->object < row.object)
                     ++prior;
-                if (prior != pending_.end() && prior->object == row.object && prior->since)
-                    row.eligibleSince = prior->since;
+                auto pending = prior != pending_.end() && prior->object == row.object ? *prior : Pending{row.object};
+                if (!activity.empty()) {
+                    if (!pending.Advance(activity[i], report))
+                        return Selection::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+                    next.push_back(pending);
+                    if (!pending.since)
+                        continue;
+                }
+                if (rows.empty()) {
+                    rows.reserve(eligible.size());
+                    selected.reserve(eligible.size());
+                }
+                rows.emplace_back(row).eligibleSince = pending.since ? pending.since : cut.tick;
+                selected.push_back(i);  // Resolve compacted decisions back to the original caller's ordered inventory.
             }
-            pending_.reserve(rows.size());
             std::vector<ReplicationDecision> decisions(rows.size());
-            std::vector<std::size_t> selected;
-            selected.reserve(rows.size());
             std::unique_ptr<ReplicationScheduler> replacement;
             if (!scheduler_) {
                 auto prepared = ReplicationScheduler::Create(settings, cut, allowance);
@@ -353,25 +421,29 @@ namespace Horo::Network {
                 return Selection::Failure(plan.ErrorValue());
             if (replacement)
                 scheduler_ = std::move(replacement);
-            report_ = {cut, plan.Value()};
+            report.schedule = plan.Value();
+            report_ = report;
             settings_ = settings.Fingerprint();
             allowance_ = allowance;
-            // Keep canonical source order for the full-state decoder; the rank only determines membership.
-            pending_.clear();
-            for (const auto &row : rows)
-                pending_.push_back({row.object, row.eligibleSince});
+            if (activity.empty()) {
+                pending_.clear();
+                for (const auto &row : rows)
+                    pending_.push_back({row.object, row.eligibleSince});
+            } else
+                pending_ = std::move(next);
             // All rows are State records, so the first deferral in dispatch order is the oldest unserved object.
             const ReplicationDecision *oldest{};
             for (const auto &decision : decisions) {
-                pending_[decision.sourceIndex].selected = decision.status == ReplicationSelection::Selected;
+                pending_[selected[decision.sourceIndex]].selected = decision.status == ReplicationSelection::Selected;
                 if (!oldest && decision.status == ReplicationSelection::Deferred)
                     oldest = &decision;
             }
             if (oldest && probe.debugger)
                 (void)probe.debugger->Observe(probe.source, ScheduleRecord(*oldest, rows[oldest->sourceIndex]));
-            for (std::size_t i{}; i < pending_.size(); ++i)
-                if (pending_[i].selected)
-                    selected.push_back(i);
+            // Keep canonical source order for the full-state decoder; the rank only determines membership.
+            std::erase_if(selected, [this](std::size_t index) {
+                return !pending_[index].selected;
+            });
             return Selection::Success(std::move(selected));
         } catch (const std::bad_alloc &) {
             return Selection::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));

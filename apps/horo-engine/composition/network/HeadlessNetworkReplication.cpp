@@ -364,10 +364,22 @@ namespace Horo::Application::Internal {
                                                       profile.maxGlobalSchedulingWorkPerTick.value /
                                                           std::max(profile.maxActiveConnections.value, request.maximumPeers)};
             const auto entries = request.world.Mapping().Entries();
+            std::vector<Net::ReplicationUpdateActivity> activity;
+            if (!grant.activity.empty()) {
+                if (grant.activity.size() != entries.size())
+                    return Selection::Failure(MakeError(Net::NetworkErrors::ReplicationDescriptorIncompatible));
+                activity.reserve(eligible.size());
+            }
             std::vector<Net::ReplicationCandidate> rows;
             rows.reserve(eligible.size());
             for (auto index : eligible) {
                 const auto &entry = entries[index];
+                if (!grant.activity.empty()) {
+                    const auto &watch = grant.activity[index];
+                    if (watch.role != grant.ownership[index].revision)
+                        return Selection::Failure(MakeError(Net::NetworkErrors::ReplicationWorldStale));
+                    activity.push_back(watch);
+                }
                 const auto schema = inventory.serializers->Schemas()->Find(entry.provenance.schema);
                 if (schema.HasError())
                     return Selection::Failure(schema.ErrorValue());
@@ -380,7 +392,7 @@ namespace Horo::Application::Internal {
                 constexpr std::uint64_t workMicrosPerField = 1;
                 rows.push_back({entry.object, Net::ReplicationTraffic::State, tick, 0, 0, bytes, fields, fields * workMicrosPerField});
             }
-            auto chosen = request.window.Select(*limits.scheduling, cut, allowance, rows, limits.probe);
+            auto chosen = request.window.Select(*limits.scheduling, cut, allowance, rows, limits.probe, activity);
             if (chosen.HasError())
                 return chosen;
             auto indices = std::move(chosen).Value();

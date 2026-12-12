@@ -19,6 +19,9 @@ namespace Horo::Application::Internal {
         Network::NetworkPeerId peer;
         std::uint64_t descriptorGeneration{};
         std::vector<Network::ReplicationInitialOwnership> ownership; /**< Complete canonical object order. */
+        /** Optional authority-side refresh hints for replaceable full updates. Return current committed evidence on
+         * every Resolve in ownership order. An empty set keeps ordinary per-tick scheduling. Never cached at join. */
+        std::vector<Network::ReplicationUpdateActivity> activity{};
     };
 
     /** @brief Explicit project host authority for the gameplay identity behind an authenticated channel. */

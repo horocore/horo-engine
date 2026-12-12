@@ -144,6 +144,130 @@ namespace Horo::Network {
         CHECK(probe.debugger->Snapshot().scheduling.size == 0);
     }
 
+    TEST_CASE_METHOD(SchedulingFixture, "Unreliable full updates wake on dirty evidence and refresh after a lost packet",
+                     "[network][schedule][window][cadence]") {
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        const std::array items{Item(1), Item(2)};
+        const auto role = ReplicationRoleRevision::Create(1).Value();
+        std::array activity{ReplicationUpdateActivity{items[0].object, role, 1, 1, {4}},
+                            ReplicationUpdateActivity{items[1].object, role, 1, 1, {4}}};
+        const auto select = [&](std::uint64_t tick) {
+            cut.tick = tick;
+            for (auto &row : activity)
+                row.committedTick = tick;
+            return window.Select(project, cut, limits, items, {}, activity);
+        };
+        REQUIRE(select(1).Value() == std::vector<std::size_t>{0, 1});
+        REQUIRE(window.Confirm(1, items[0].object));
+        // The second send failed locally. It stays eligible even if the source remains unchanged.
+        REQUIRE(select(2).Value() == std::vector<std::size_t>{1});
+        REQUIRE(window.Confirm(2, items[1].object));
+        REQUIRE(select(3).Value().empty());
+        CHECK(window.LastReport().quiet == 2);
+        CHECK(window.LastReport().schedule.bytes == 0);
+        ++activity[1].publicationRevision;
+        REQUIRE(select(4).Value() == std::vector<std::size_t>{1});
+        CHECK(window.LastReport().woken == 1);
+        REQUIRE(window.Confirm(4, items[1].object));
+        // Local acceptance does not prove remote delivery of the unchanged first record.
+        REQUIRE(select(5).Value() == std::vector<std::size_t>{0});
+        CHECK(window.LastReport().refreshes == 1);
+        REQUIRE(window.Confirm(5, items[0].object));
+        activity[1].refreshInterval = {2};
+        REQUIRE(select(6).Value() == std::vector<std::size_t>{1});
+        CHECK(window.LastReport().intervalChanges == 1);
+        CHECK(window.LastReport().refreshes == 1);
+        REQUIRE(window.Confirm(6, items[1].object));
+        window.Revoke(items[1].object);
+        activity[1].role = ReplicationRoleRevision::Create(2).Value();
+        activity[1].publicationRevision = 1;
+        CHECK(select(7).Value() == std::vector<std::size_t>{1});
+        cut.tick = 8;
+        CHECK(window.Select(project, cut, limits, items).Value() == std::vector<std::size_t>{0, 1});
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Repeated dirty revisions preserve age while quiet records consume no allowance",
+                     "[network][schedule][window][cadence]") {
+        limits.messages = 1;
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        const std::array items{Item(1), Item(2), Item(3)};
+        const auto role = ReplicationRoleRevision::Create(1).Value();
+        std::array activity{ReplicationUpdateActivity{items[0].object, role, 1, 1, {60}},
+                            ReplicationUpdateActivity{items[1].object, role, 1, 1, {60}},
+                            ReplicationUpdateActivity{items[2].object, role, 1, 1, {60}}};
+        for (cut.tick = 1; cut.tick <= 20; ++cut.tick) {
+            for (auto &row : activity)
+                row.committedTick = cut.tick;
+            ++activity[0].publicationRevision;
+            ++activity[2].publicationRevision;
+            const auto admitted = window.Select(project, cut, limits, items, {}, activity);
+            REQUIRE(admitted.HasValue());
+            // The first pass serves all three. The two changing objects then alternate.
+            const auto expected = cut.tick <= 3 ? cut.tick - 1 : 2 * (cut.tick % 2);
+            REQUIRE(admitted.Value() == std::vector<std::size_t>{expected});
+            REQUIRE(window.Confirm(cut.tick, items[expected].object));
+            CHECK(window.LastReport().quiet == (cut.tick > 2 ? 1 : 0));
+        }
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Stale activity cannot suppress a refresh or spend a committed cut",
+                     "[network][schedule][window][cadence]") {
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        ReplicationUpdateWindow window;
+        const std::array items{Item(1), Item(2)};
+        const auto role = ReplicationRoleRevision::Create(1).Value();
+        std::array activity{ReplicationUpdateActivity{items[0].object, role, 1, 3, {4}},
+                            ReplicationUpdateActivity{items[1].object, role, 1, 3, {4}}};
+        REQUIRE(window.Select(project, cut, limits, items, {}, activity).Value().size() == 2);
+        for (const auto &item : items)
+            REQUIRE(window.Confirm(cut.tick, item.object));
+        ++cut.tick;
+        for (auto &row : activity)
+            row.committedTick = cut.tick;
+        auto stale = activity;
+        SECTION("older commit") {
+            --stale[1].committedTick;
+        }
+        SECTION("regressed dirty revision") {
+            --stale[1].publicationRevision;
+        }
+        SECTION("another occurrence") {
+            stale[1].object = stale[1].object.NextGeneration().Value();
+        }
+        SECTION("unrevoked role") {
+            stale[1].role = ReplicationRoleRevision::Create(2).Value();
+        }
+        SECTION("zero revision") {
+            stale[1].publicationRevision = 0;
+        }
+        SECTION("zero interval") {
+            stale[1].refreshInterval = {};
+        }
+        SECTION("interval beyond the profile limit") {
+            stale[1].refreshInterval.value = project.Profile().maxEligibleStarvationTicks.value + 1;
+        }
+        SECTION("duplicate quiet rows") {
+            auto duplicate = items;
+            duplicate[1] = duplicate[0];
+            stale[1] = stale[0];
+            CHECK(window.Select(project, cut, limits, duplicate, {}, stale).HasError());
+        }
+        CHECK(window.Select(project, cut, limits, items, {}, stale).HasError());
+        CHECK(window.Select(project, cut, limits, items, {}, std::span{activity}.first(1)).HasError());
+        CHECK(window.LastReport().cut.tick == 1);
+        REQUIRE(window.Select(project, cut, limits, items, {}, activity).Value().empty());
+        CHECK(window.LastReport().quiet == items.size());
+        ++cut.tick;
+        activity[1].committedTick = cut.tick;
+        REQUIRE(window.Select(project, cut, limits, std::span{items}.last(1), {}, std::span{activity}.last(1)).Value().empty());
+        ++cut.tick;
+        for (auto &row : activity)
+            row.committedTick = cut.tick;
+        CHECK(window.Select(project, cut, limits, items, {}, activity).Value() == std::vector<std::size_t>{0});
+    }
+
     TEST_CASE_METHOD(SchedulingFixture, "Full updates preserve canonical order and discard revoked eligibility",
                      "[network][schedule][window]") {
         const auto project = NetworkProjectSettings::Create(input).Value();

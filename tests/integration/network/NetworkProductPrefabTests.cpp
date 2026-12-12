@@ -61,6 +61,7 @@ namespace Horo::Network {
                 Application::Internal::HeadlessInitialRecipient grant{recipient->second, 9, {}};
                 for (const auto &row : world.Mapping().Entries())
                     grant.ownership.push_back({row.object, Id<ReplicationRoleRevision>(owner ? 7 : 6), owner});
+                grant.activity = activity;
                 if (afterResolve)
                     afterResolve();
                 return Grant::Success(std::move(grant));
@@ -69,6 +70,7 @@ namespace Horo::Network {
             using Credential = std::pair<AuthenticationResult, NetworkPeerId>;
             std::vector<Credential> credentials;
             std::optional<NetworkPeerId> owner;
+            std::vector<ReplicationUpdateActivity> activity;
             std::function<void()> afterResolve;
             mutable unsigned resolutions{};
         };
@@ -262,8 +264,10 @@ namespace Horo::Network {
         if (scheduled)
             owners->worldSetup.policy.stateUpdates->maximumMessagesPerTick = 1;
         std::uint64_t fixedTick{};
-        owners->onTransportFixed = [&fixedTick](const Runtime::FixedStepContext &context) {
+        owners->onTransportFixed = [&fixedTick, authority](const Runtime::FixedStepContext &context) {
             fixedTick = context.simulationTick;
+            for (auto &row : authority->activity)
+                row.committedTick = fixedTick;
         };
         auto factories = ComposeHeadlessSceneNetworkServices(definition, input, ProductFactories(owners), selection, admission);
         REQUIRE(factories.HasValue());
@@ -496,10 +500,14 @@ namespace Horo::Network {
                 if (delivered.size() == authoredCount)
                     break;
             }
-            owners->onTransportFlush = {};
-            wire.transport.observeSend = {};
             REQUIRE(live.Mapping().Entries().size() == authoredCount);
             REQUIRE(delivered.size() == authoredCount);
+            const auto nextFrame = [&] {
+                ++now;
+                owners->sessionSource->Advance(Duration::FromNanoseconds(1));
+                clock.Advance(Duration::FromNanoseconds(16'666'667));
+                REQUIRE(host->RunFrame().HasValue());
+            };
             if (scheduled) {
                 const auto &probe = limits->probe;
                 REQUIRE(probe.debugger->Publish(probe.source, 1));
@@ -511,7 +519,33 @@ namespace Horo::Network {
                 CHECK(deferred.recipient == Id<NetworkPeerId>(71));
                 CHECK(deferred.object == delivered.front());
                 CHECK(deferred.reason == NetworkBudgetOutcome::Messages);
+
+                // Enable activity on a live recipient after initial publication. Drop both full updates locally.
+                for (const auto &row : live.Mapping().Entries())
+                    authority->activity.push_back({row.object, Id<ReplicationRoleRevision>(6), fixedTick, 1, {4}});
+                const auto nextObject = [&] {
+                    updates.clear();
+                    nextFrame();
+                    REQUIRE(updates.size() == 1);
+                    REQUIRE(updates.front().first == peer->Connection());
+                    return CheckCommittedSnapshot(updates.front().second, live, Id<NetworkPeerId>(71), fixedTick,
+                                                  InspectHeadlessScene(*sceneOwner).value());
+                };
+                const auto first = nextObject();
+                const auto second = nextObject();
+                REQUIRE(first != second);
+                updates.clear();
+                nextFrame();
+                CHECK(updates.empty());
+                auto dirty = std::ranges::find(authority->activity, second, &ReplicationUpdateActivity::object);
+                REQUIRE(dirty != authority->activity.end());
+                ++dirty->publicationRevision;
+                CHECK(nextObject() == second);
+                CHECK(nextObject() == first);
+                authority->activity.clear();
             }
+            owners->onTransportFlush = {};
+            wire.transport.observeSend = {};
             std::ranges::sort(delivered);
             for (std::size_t i{}; i < authoredCount; ++i)
                 CHECK(delivered[i] == initialEntries[i].object);
@@ -533,12 +567,6 @@ namespace Horo::Network {
             };
             owners->onTransportFlush = [&] {
                 REQUIRE(binding->Flush(now).HasValue());
-            };
-            const auto nextFrame = [&] {
-                ++now;
-                owners->sessionSource->Advance(Duration::FromNanoseconds(1));
-                clock.Advance(Duration::FromNanoseconds(16'666'667));
-                REQUIRE(host->RunFrame().HasValue());
             };
             for (int i = 0; i < 8 && !fresh; ++i)
                 nextFrame();

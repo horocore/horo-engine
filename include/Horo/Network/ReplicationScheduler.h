@@ -158,10 +158,27 @@ namespace Horo::Network {
         bool retired_{};
     };
 
+    /** @brief Optional live evidence for suppressing unchanged, replaceable full snapshots between periodic refreshes.
+     * @details Supply the exact current role and simulation cut. Advance the semantic revision on any change to the
+     * recipient's visible state. Neither a capture attempt nor the committed tick itself is a dirty revision.
+     * Required reliable work must use its own delivery lane.
+     */
+    struct ReplicationUpdateActivity final {
+        NetworkObjectId object;
+        ReplicationRoleRevision role;
+        std::uint64_t committedTick{};
+        std::uint64_t publicationRevision{};
+        NetworkTickCount refreshInterval; /**< Positive and no greater than the project's starvation bound. */
+    };
+
     /** @brief Last accepted full-state cut, including all deferrals and service deadline misses. */
     struct ReplicationUpdateReport final {
         InterestQuery cut;
         ReplicationSchedule schedule;
+        std::uint32_t quiet{};           /**< Unchanged records omitted from this scheduling cut. */
+        std::uint32_t woken{};           /**< Newly eligible dirty records after a prior handoff. */
+        std::uint32_t refreshes{};       /**< Unchanged records becoming eligible again without remote confirmation. */
+        std::uint32_t intervalChanges{}; /**< Changes to the refresh interval on a continuous watch. */
     };
 
     /** @brief Optional owner-thread observation of one oldest deferral per admitted cut. */
@@ -180,12 +197,15 @@ namespace Horo::Network {
          * @param allowance Fixed per-connection allocation after control and lifecycle reservations.
          * @param eligible Authorized records sorted by slot. Eligibility age is maintained here.
          * @param probe Optional bounded observation. A rejected or repeated cut produces no observation.
+         * @param activity Empty for the ordinary per-tick route. Otherwise one current watch for each eligible row in order.
+         * Suppression starts only after local handoff. A change or refresh deadline reopens eligibility until the next handoff.
          * @return Selected input indices in canonical object order. Repeating a commit produces no work.
          */
         [[nodiscard]] Result<std::vector<std::size_t>> Select(const NetworkProjectSettings &settings, InterestQuery cut,
                                                               ReplicationAllowance allowance,
                                                               std::span<const ReplicationCandidate> eligible,
-                                                              const ReplicationUpdateProbe &probe = {});
+                                                              const ReplicationUpdateProbe &probe = {},
+                                                              std::span<const ReplicationUpdateActivity> activity = {});
 
         /** @brief Scheduling reservations only. @return Last accepted cut or a zero tick before first admission. */
         [[nodiscard]] ReplicationUpdateReport LastReport() const noexcept {
@@ -211,7 +231,14 @@ namespace Horo::Network {
         struct Pending final {
             NetworkObjectId object;
             std::uint64_t since{};
+            std::uint64_t lastHandoff{};
+            ReplicationRoleRevision role{};
+            std::uint64_t revision{};
+            NetworkTickCount interval{};
             bool selected{};
+
+            /** @brief Prepare a detached row for the next cut. A zero age origin excludes a quiet record. */
+            [[nodiscard]] bool Advance(const ReplicationUpdateActivity &activity, ReplicationUpdateReport &report) noexcept;
         };
 
         std::vector<Pending> pending_;
