@@ -109,9 +109,11 @@ namespace Horo::Application::Internal {
             return lane;
         Impl::Operation operation{*impl_};
         impl_->committedInputFrame = 0;
-        // The editor window can lose focus independently of the simulated session, including while playback is paused.
-        if (!raw.window.focused && raw.frame == context.frameNumber && impl_->activeInput)
-            impl_->activeInput->lastUnfocusedInputFrame = raw.frame;
+        // Check the committed router state. A modal can take focus without the editor window losing it.
+        const auto observeRouting = [&] {
+            if (raw.frame == context.frameNumber && impl_->activeInput && impl_->input && !impl_->input->RoutingEligible())
+                impl_->activeInput->lastUnfocusedInputFrame = raw.frame;
+        };
         if (impl_->input) {
             const auto refreshed = impl_->composition.router.RefreshPlayerActionCollection(*impl_->input);
             if (refreshed.HasError()) {
@@ -124,6 +126,7 @@ namespace Horo::Application::Internal {
                 if (impl_->activeInput)
                     impl_->activeInput->projection.reset();
                 impl_->composition.router.BeginFrame(raw);
+                observeRouting();
                 if (auto *active = impl_->activeInput.get(); impl_->admitted && active && active->coordinator->Current()) {
                     auto rebound = XRInputProjection::Create(*impl_->input, active->session, *active->coordinator->Current(),
                                                              active->coordinator->Revision());
@@ -139,6 +142,7 @@ namespace Horo::Application::Internal {
         if (const bool sampling = impl_->play == Editor::EditorPlayState::Playing || impl_->pendingStep;
             !impl_->admitted || !impl_->runtime || !impl_->input || !sampling || (impl_->activeInput && !impl_->activeInput->projection)) {
             impl_->composition.router.BeginFrame(raw);
+            observeRouting();
             return Result<void>::Success();
         }
         auto opened = impl_->input->Begin(raw);
@@ -156,6 +160,7 @@ namespace Horo::Application::Internal {
             impl_->Revoke();
             return committed;
         }
+        observeRouting();
         if (sampled.HasValue() && raw.window.focused && raw.frame == context.frameNumber) {
             const auto *published = impl_->runtime->Tracking();
             auto *active = impl_->activeInput.get();

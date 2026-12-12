@@ -287,6 +287,29 @@ namespace {
                 CHECK(hits.front().value == 2);
             }
         }
+        SECTION("a modal takes workspace input while the window and simulator stay focused") {
+            SECTION("the simulator keeps tracking") {}
+            SECTION("the simulator is paused") {
+                Require(fixture.simulator->SetPlayState(EditorPlayState::Paused));
+            }
+            {
+                const auto modal = fixture.router.PushContext(Input::InputContextId{"modal"}, Input::InputContextKind::ModalRoot);
+                fixture.Frame();
+                CHECK(fixture.router.Snapshot().window.focused);
+                CHECK(fixture.model->Snapshot().state.session.admitsActions);
+                CHECK_FALSE(fixture.simulator->ReadSimulatorAim(LeftController));
+                CHECK_FALSE(fixture.simulator->ReadSimulatorAim(RightController));
+            }
+            const auto gapFrame = fixture.router.Snapshot().frame;
+            Require(fixture.simulator->SetPlayState(EditorPlayState::Playing));
+            fixture.Frame();
+            for (const auto &prior : reviewed) {
+                const auto resumed = fixture.simulator->ReadSimulatorAim(prior->role);
+                REQUIRE(resumed);
+                CHECK(resumed->lastUnfocusedInputFrame == gapFrame);
+                CHECK_FALSE(resumed->SharesSource(*prior));
+            }
+        }
         SECTION("a focused Wait gap invalidates both tracked sources") {
             auto missed = controls;
             missed.shouldRender = false;
