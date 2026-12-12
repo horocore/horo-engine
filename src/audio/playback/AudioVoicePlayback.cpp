@@ -1,6 +1,7 @@
 #include "Horo/Audio/AudioVoicePlayback.h"
 
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/Internal/AudioRatePhase.h"
 
 #include <algorithm>
 #include <array>
@@ -108,6 +109,7 @@ namespace Horo::Audio {
         std::uint32_t sourceFrames{};
         AudioVoiceLoop loop;
         AudioVoiceCursor cursor;
+        Detail::AudioRatePhase ratePhase;
         std::uint32_t readFrame{};
         FadeProgress fade;
         AudioVoiceControl pending{AudioVoiceControl::Start};
@@ -156,6 +158,7 @@ namespace Horo::Audio {
         /** @brief Discard discontinuous filter state and start reading at the integer rendered cursor. */
         void Reset() noexcept {
             converter.Reset();
+            ratePhase = {};
             cursor.fraction = 0.0;
             if (loop.enabled && cursor.frame >= loop.end)
                 cursor.frame = loop.begin;
@@ -314,11 +317,20 @@ namespace Horo::Audio {
             return nullptr;
         }
 
-        /** @brief Advance audible source time; look-ahead reads are a separate cursor. */
-        void Advance() noexcept {
+        /** @brief Keep neutral pitch on the resampler's exact rate grid, including while virtual. */
+        std::uint32_t AdvancePhase() noexcept {
+            const auto &format = plan.Descriptor();
+            if (format.pitch == 1.0)
+                return ratePhase.Advance(format, cursor.fraction);
             const double next = cursor.fraction + plan.InputStep();
             const auto whole = static_cast<std::uint32_t>(next);
             cursor.fraction = next - whole;
+            return whole;
+        }
+
+        /** @brief Advance audible source time; look-ahead reads are a separate cursor. */
+        void Advance() noexcept {
+            const auto whole = AdvancePhase();
             const auto frame = static_cast<std::uint64_t>(cursor.frame) + whole;
             if (loop.enabled && frame >= loop.end) {
                 cursor.frame = loop.begin + static_cast<std::uint32_t>((frame - loop.begin) % (loop.end - loop.begin));

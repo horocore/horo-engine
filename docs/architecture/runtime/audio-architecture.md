@@ -1338,6 +1338,10 @@ Zero-length render calls advance neither ramps nor PCM. Malformed buffers leave
 output and state untouched; inactive/paused/terminal output is positive-zero
 silence. Rejected handles and controls allocate nothing and change no state.
 
+At neutral pitch, resident playback and conversion use separate instances of
+the same build-only rate clock. A virtual voice retains its logical remainder
+across realization. A discontinuous seek resets it alongside the converter.
+
 The audible cursor separates a bounded integer source frame and `[0,1)` fraction
 from decoder/resampler look-ahead consumption. Each emitted PCM frame advances by
 the admitted input/output-rate ratio times pitch. Loop intervals are exclusive at

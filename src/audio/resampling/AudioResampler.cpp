@@ -1,5 +1,6 @@
 #include "Horo/Audio/AudioResampler.h"
 
+#include "Horo/Audio/Internal/AudioRatePhase.h"
 #include "ResamplerKernel.h"
 
 #include <algorithm>
@@ -71,7 +72,7 @@ namespace Horo::Audio {
         std::uint32_t oldest{};
         std::uint32_t needed{};
         std::uint32_t padding{};
-        std::uint32_t rateRemainder{};
+        Detail::AudioRatePhase ratePhase;
         bool exactRate{};
         double fraction{};
         double step{};
@@ -92,7 +93,7 @@ namespace Horo::Audio {
             oldest = 0;
             needed = plan.Taps() / 2 + 1;
             padding = plan.Taps();
-            rateRemainder = 0;
+            ratePhase = {};
             exactRate = plan.Descriptor().pitch == 1.0;
             fraction = 0.0;
             targetStep = plan.InputStep();
@@ -178,12 +179,7 @@ namespace Horo::Audio {
             });
             ++progress.produced;
             if (exactRate) {
-                // Both rates are at most 384 kHz. Keep the clock remainder exact at shared frame boundaries.
-                const auto &format = plan.Descriptor();
-                const auto units = rateRemainder + format.inputRate;
-                needed = units / format.outputRate;
-                rateRemainder = units % format.outputRate;
-                fraction = static_cast<double>(rateRemainder) / format.outputRate;
+                needed = ratePhase.Advance(plan.Descriptor(), fraction);
                 progress.sourceAdvance = progress.produced * step;
                 return;
             }
