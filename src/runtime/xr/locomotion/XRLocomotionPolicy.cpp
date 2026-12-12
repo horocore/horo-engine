@@ -85,8 +85,11 @@ namespace Horo::XR {
             if (const auto &head = sample.headSource; head && (!sample.head || !current(*head)))
                 return false;
             const auto &hands = sample.handSources;
-            return !hands ||
-                   (sample.leftHand && sample.rightHand && (*hands)[0] != (*hands)[1] && current((*hands)[0]) && current((*hands)[1]));
+            if (!hands)
+                return true;
+            const auto &[left, right] = *hands;
+            // A replacement generation of one device cannot supply the other hand at the same cutoff.
+            return sample.leftHand && sample.rightHand && current(left) && current(right) && left.slot.index != right.slot.index;
         }
 
         /** @brief A button can remain active without a pose, but never on a disconnected or replaced source. */

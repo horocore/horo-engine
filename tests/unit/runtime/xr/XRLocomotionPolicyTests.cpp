@@ -625,6 +625,28 @@ namespace {
         REQUIRE(Motion(policy, sample, *late).velocityMetersPerSecond == Math::Vec3{});
     }
 
+    TEST_CASE("XR arm swing requires two distinct device slots at one cutoff", "[xr][locomotion]") {
+        auto policy = Policy({XRArmSwingMove{2.0F, 2.0F}, {}, MaxGap});
+        const auto first = Tracking(1, Step);
+        auto sample = Sample(*first, 1);
+        sample.leftHand = sample.rightHand = Math::Vec3{};
+        const XRDeviceId left{TestSession(), {8, 1}};
+        const XRDeviceId right{TestSession(), {9, 1}};
+        sample.handSources = std::array{left, right};
+        REQUIRE(Motion(policy, sample, *first).velocityMetersPerSecond == Math::Vec3{});
+
+        const auto moved = Tracking(2, Step * 2);
+        sample.tick = sample.sequence = 2;
+        sample.scope.tracking = DescribeXRInteractionCutoff(*moved);
+        sample.leftHand = Math::Vec3{0, 0, 0.05F};
+        sample.rightHand = Math::Vec3{0, 0, -0.05F};
+        (*sample.handSources)[1] = XRDeviceId{TestSession(), {8, GENERATE(1U, 2U)}};
+        RequireError(policy.Evaluate(sample, *moved), XRErrors::OperationInvalid);
+
+        (*sample.handSources)[1] = right;
+        CHECK(Motion(policy, sample, *moved).velocityMetersPerSecond == Math::Vec3{0, 0, -2});
+    }
+
     TEST_CASE("XR arm swing follows rotated gameplay heading without consuming motion across controller replacement", "[xr][locomotion]") {
         auto policy = Policy({XRArmSwingMove{2.0F, 2.0F}, {}, MaxGap});
         const auto first = Tracking(1, Step);
