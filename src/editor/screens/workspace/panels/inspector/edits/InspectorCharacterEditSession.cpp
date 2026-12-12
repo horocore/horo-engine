@@ -98,10 +98,11 @@ namespace Horo::Editor {
     /** @copydoc InspectorEditSession::ApplyCharacterEdit */
     InspectorEditAction InspectorEditSession::ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
                                                                  const bool allowCommands) {
-        if (m_baselines.size() != 1 || m_draft.object != object.id || !object.components.characterController ||
-            !m_draft.characterController)
+        if (m_baselines.size() != 1 || m_draft.object != object.id)
             return {};
-        if (edit.cancelRequested) {
+        // A late commit can target the same object after its controller was removed or replaced.
+        const auto &current = object.components.characterController;
+        if (edit.cancelRequested || !current || !m_draft.characterController || m_draft.characterController->id != current->id) {
             ResetCharacterDraft(object);
             return {};
         }
@@ -110,8 +111,7 @@ namespace Horo::Editor {
             m_draft.characterBindings.componentValid =
                 m_draft.characterBindings.valid && Runtime::ValidateCharacterControllerComponent(*m_draft.characterController).HasValue();
         }
-        if (!allowCommands || !edit.committed || !IsCharacterValid() ||
-            *m_draft.characterController == *object.components.characterController)
+        if (!allowCommands || !edit.committed || !IsCharacterValid() || *m_draft.characterController == *current)
             return {};
         return InspectorActions::UpdateCharacter{
             object.id, std::make_shared<const Runtime::CharacterControllerComponent>(*m_draft.characterController)};

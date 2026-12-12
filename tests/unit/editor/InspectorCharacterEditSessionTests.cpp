@@ -63,6 +63,42 @@ namespace Horo::Editor {
         CHECK(session.IsCharacterValid());
     }
 
+    TEST_CASE("Inspector Character commits cannot restore a retired component on the same object",
+              "[editor][inspector][character][identity]") {
+        InspectorEditSession session;
+        auto object = CharacterObject();
+        static_cast<void>(session.BeginObject(object, DocumentRevision{1}));
+        session.Draft().characterController->movement.jumpSpeedMetersPerSecond = 9;
+        session.Draft().characterBindings.text[8] = "8";
+
+        SECTION("A replacement component rejects a late commit and refreshes its typed draft") {
+            object.components.characterController->id = {11};
+            object.components.characterController->movement.maximumContacts = 4;
+            const auto stale = session.ApplyCharacterEdit({.changed = true, .committed = true}, object, true);
+            CHECK(std::holds_alternative<std::monostate>(stale));
+            REQUIRE(session.Draft().characterController == object.components.characterController);
+            CHECK(session.Draft().characterBindings.text[8] == "4");
+            CHECK(session.IsCharacterValid());
+
+            session.Draft().characterBindings.text[8] = "6";
+            const auto accepted = session.ApplyCharacterEdit({.changed = true, .committed = true}, object, true);
+            const auto *changed = std::get_if<InspectorActions::UpdateCharacter>(&accepted);
+            REQUIRE(changed != nullptr);
+            REQUIRE(changed->value);
+            CHECK(changed->value->id == object.components.characterController->id);
+            CHECK(changed->value->movement.maximumContacts == 6);
+            CHECK(object.components.characterController->movement.maximumContacts == 4);
+        }
+        SECTION("Cancellation after removal clears retired bindings even while commands are disabled") {
+            object.components.characterController.reset();
+            const auto cancelled = session.ApplyCharacterEdit({.cancelRequested = true}, object, false);
+            CHECK(std::holds_alternative<std::monostate>(cancelled));
+            CHECK_FALSE(session.Draft().characterController.has_value());
+            CHECK(session.Draft().characterBindings.text[8].empty());
+            CHECK_FALSE(session.IsCharacterValid());
+        }
+    }
+
     TEST_CASE("Inspector Character bindings require complete pairs and single editable selection", "[editor][inspector][character]") {
         InspectorEditSession session;
         const auto first = CharacterObject();
