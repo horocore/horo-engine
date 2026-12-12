@@ -415,6 +415,88 @@ namespace Horo::Physics {
         CHECK(separated.Value().hitCount == 0);
     }
 
+    TEST_CASE("Resident Scene sweeps resolve exact shape generations and filter targets", "[physics][query][native][resident-source]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        const auto identity = PhysicsWorldId::Create(732).Value();
+        REQUIRE(world->Activate(identity).HasValue());
+        const auto box = world->CreateSceneShape(PhysicsBoxShape{{0.5F, 0.5F, 0.5F}}).Value();
+        const auto plane = world->CreateSceneShape(PhysicsStaticPlaneShape{}).Value();
+        const auto target = world->CreateQueryFixture(QueryFixture({0, 0, -6})).Value();
+        AdvanceOneTick(*world);
+
+        auto query = QueryDescriptor(identity, PhysicsSweepQuery{box, {}, {0, 0, -1}, 10}, PhysicsQueryCollection::Closest, 1);
+        std::array<PhysicsQueryHit, 1> hits{};
+        const auto result = world->Query(query, hits);
+        REQUIRE(result.HasValue());
+        REQUIRE(result.Value().hitCount == 1);
+        REQUIRE(hits.front().body == target.body);
+        REQUIRE(hits.front().distanceMeters > 4.99F);
+        REQUIRE(hits.front().distanceMeters < 5.01F);
+        query.filter.excludedBody = target.body;
+        REQUIRE(world->Query(query, hits).Value().hitCount == 0);
+        query.filter.excludedBody.reset();
+
+        hits.front() = Hit(42);
+        auto &source = std::get<PhysicsSweepQuery>(query.geometry).shape;
+        ++source.slot.generation;
+        RequireCode(world->Query(query, hits), PhysicsErrors::HandleStale);
+        source = plane;
+        RequireCode(world->Query(query, hits), PhysicsErrors::OperationUnsupported);
+        REQUIRE(hits.front().distanceMeters == 42);
+    }
+
+    TEST_CASE("Fixture and Scene compounds share the authored sweep and overlap origin", "[physics][query][native][resident-source]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        const auto identity = PhysicsWorldId::Create(733).Value();
+        REQUIRE(world->Activate(identity).HasValue());
+        const PhysicsBoxShape box{{0.5F, 0.5F, 0.5F}};
+        const auto child = world->CreateSceneShape(box).Value();
+        const std::array children{PhysicsSceneShapeInstance{child, {.translation = {4, 0, 0}}},
+                                  PhysicsSceneShapeInstance{child, {.translation = {8, 0, 0}}}};
+        const auto scene = world->CreateSceneCompoundShape(children).Value();
+        auto fixture = QueryFixture({0, 0, 20});
+        fixture.subshape.reset();
+        PhysicsCompoundShapeDescriptor compound;
+        for (const auto &instance : children)
+            compound.children.push_back({.geometry = box,
+                                         .localPose = instance.localPose,
+                                         .subshape = PhysicsShapeSubresourceId::FromValue(compound.children.size() + 1),
+                                         .layer = fixture.layer,
+                                         .profile = fixture.profile,
+                                         .channel = fixture.channel});
+        fixture.shape = compound;
+        const auto resident = world->CreateQueryFixture(fixture).Value();
+        const auto target = world->CreateQueryFixture(QueryFixture({-4, 0, -6})).Value();
+        AdvanceOneTick(*world);
+
+        std::array<PhysicsQueryHit, 1> hits{};
+        const PhysicsPose start{.rotation = {0, 1, 0, 0}};
+        const PhysicsPose end{{0, 0, -6}, start.rotation};
+        for (const auto shape : {resident.shape, scene}) {
+            CAPTURE(shape.slot.index, shape.slot.generation);
+            auto query = QueryDescriptor(identity, PhysicsSweepQuery{shape, start, {0, 0, -1}, 10}, PhysicsQueryCollection::Closest, 1);
+            const auto sweep = world->Query(query, hits);
+            REQUIRE(sweep.HasValue());
+            REQUIRE(sweep.Value().hitCount == 1);
+            REQUIRE(hits.front().body == target.body);
+            query.geometry = PhysicsOverlapQuery{shape, end};
+            const auto overlap = world->Query(query, hits);
+            REQUIRE(overlap.HasValue());
+            REQUIRE(overlap.Value().hitCount == 1);
+            REQUIRE(hits.front().body == target.body);
+        }
+
+        REQUIRE(world->DestroyQueryFixture(resident).HasValue());
+        auto stale = QueryDescriptor(identity, PhysicsOverlapQuery{resident.shape, end}, PhysicsQueryCollection::Closest, 1);
+        hits.front() = Hit(42);
+        RequireCode(world->Query(stale, hits), PhysicsErrors::HandleStale);
+        stale.geometry = PhysicsSweepQuery{resident.shape, start, {0, 0, -1}, 10};
+        RequireCode(world->Query(stale, hits), PhysicsErrors::HandleStale);
+        REQUIRE(hits.front().distanceMeters == 42);
+    }
+
     TEST_CASE("Canonical compound queries return stable child metadata through local transforms", "[physics][query][compound][native]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();

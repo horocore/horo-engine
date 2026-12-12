@@ -188,17 +188,12 @@ namespace Horo::Physics::Detail {
             bool framedOnly_{};
         };
 
-        struct OverlapSource {
-            const JPH::Shape *shape{};
-            bool poseIsBodyOrigin{};
-        };
-
-        /** @brief Resolves either an existing query fixture or an exact retained Scene shape generation. */
-        [[nodiscard]] OverlapSource ResolveOverlapSource(const CanonicalQueryAccess &access, const ShapeHandle shape) {
+        /** @brief Borrows the exact fixture or retained Scene shape generation for one synchronous query. */
+        [[nodiscard]] const JPH::Shape *ResolveQuerySource(const CanonicalQueryAccess &access, const ShapeHandle shape) {
             if (const auto *fixture = FindCanonicalFixture(access, shape))
-                return {fixture->shape.GetPtr(), false};
+                return fixture->shape.GetPtr();
             const auto record = std::ranges::find(access.sceneShapes, shape, &CanonicalSceneShapeRecord::handle);
-            return record == access.sceneShapes.end() ? OverlapSource{} : OverlapSource{record->shape.GetPtr(), true};
+            return record == access.sceneShapes.end() ? nullptr : record->shape.GetPtr();
         }
 
         [[nodiscard]] std::optional<Math::Vec3> RayNormal(const CanonicalQueryAccess &access, const JPH::BodyID body,
@@ -231,25 +226,26 @@ namespace Horo::Physics::Detail {
 
         [[nodiscard]] Result<void> CollectOverlapQuery(const CanonicalQueryAccess &access, const PhysicsOverlapQuery &query,
                                                        CanonicalQueryCollectors &collectors, const QueryBodyFilter &bodyFilter) {
-            const auto source = ResolveOverlapSource(access, query.shape);
-            if (!source.shape)
+            const auto *source = ResolveQuerySource(access, query.shape);
+            if (!source)
                 return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
-            auto transform = ToNativeTransform(query.pose);
-            if (source.poseIsBodyOrigin)
-                transform = transform.PreTranslated(source.shape->GetCenterOfMass());
-            access.system.GetNarrowPhaseQuery().CollideShape(source.shape, JPH::Vec3::sOne(), transform, JPH::CollideShapeSettings{},
+            // CollideShape takes a center-of-mass transform. Query poses name the authored shape origin.
+            const auto transform = ToNativeTransform(query.pose).PreTranslated(source->GetCenterOfMass());
+            access.system.GetNarrowPhaseQuery().CollideShape(source, JPH::Vec3::sOne(), transform, JPH::CollideShapeSettings{},
                                                              JPH::RVec3::sZero(), collectors.overlap, {}, {}, bodyFilter);
             return Result<void>::Success();
         }
 
         [[nodiscard]] Result<void> CollectSweepQuery(const CanonicalQueryAccess &access, const PhysicsSweepQuery &query,
                                                      CanonicalQueryCollectors &collectors, const QueryBodyFilter &bodyFilter) {
-            const auto *source = FindCanonicalFixture(access, query.shape);
+            const auto *source = ResolveQuerySource(access, query.shape);
             if (!source)
                 return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
+            if (source->MustBeStatic())
+                return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported, "Static-only shapes cannot be swept."));
             const JPH::RMat44 transform = ToNativeTransform(query.pose);
-            const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(source->shape, JPH::Vec3::sOne(), transform,
-                                                                              ToNative(query.direction * query.maximumDistanceMeters));
+            const auto cast = JPH::RShapeCast::sFromWorldTransform(source, JPH::Vec3::sOne(), transform,
+                                                                   ToNative(query.direction * query.maximumDistanceMeters));
             access.system.GetNarrowPhaseQuery().CastShape(cast, JPH::ShapeCastSettings{}, JPH::RVec3::sZero(), collectors.sweep, {}, {},
                                                           bodyFilter);
             return Result<void>::Success();
