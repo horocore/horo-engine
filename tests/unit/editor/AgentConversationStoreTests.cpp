@@ -366,6 +366,33 @@ namespace Horo::Agent {
         CHECK(project.Image() == image);
     }
 
+    TEST_CASE("Agent history rejects conflicting response states before recovering an interrupted turn",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        {
+            auto store = project.Open();
+            const auto started = store.BeginTurn({.title = "Pending", .userText = "Prompt", .now = 1});
+            REQUIRE(started.HasValue());
+            const auto &turn = started.Value();
+            REQUIRE(store.Checkpoint(turn.conversation, turn.response, MessageState::Streaming, "unfinished", {}, {}, 2).HasValue());
+        }
+        // Keep the SQLite record length intact while introducing two competing states for the same response.
+        constexpr std::string_view original = R"("state":0,"text":"unfinished")";
+        constexpr std::string_view ambiguous = R"("state":0,"state":1,"text":"")";
+        static_assert(original.size() == ambiguous.size());
+        auto image = project.Image();
+        const auto match = std::ranges::search(image, original);
+        REQUIRE(!match.empty());
+        std::ranges::copy(ambiguous, match.begin());
+        REQUIRE(project.files.WriteDurable(project.Path(), std::as_bytes(std::span{image})).HasValue());
+
+        auto reopened = project.Open();
+        CHECK(reopened.Availability() == Availability::Corrupt);
+        CHECK(reopened.Conversations().empty());
+        RequireError(reopened.Create("New", 3), AgentHistoryErrors::Unavailable);
+        CHECK(project.Image() == image);
+    }
+
     TEST_CASE("Agent history checks the declared reference format before recovering an interrupted turn",
               "[unit][agent][conversation_history]") {
         Project project;

@@ -185,12 +185,19 @@ namespace Horo::Agent {
 
         /** @brief Checks the exact bounded snapshot and all lifetime identities before publication. */
         History DecodeHistory(const std::string_view text, const AgentHistoryLimits &limits, const int version) {
-            bool nestingExceeded{};
-            const auto node = Json::parse(text, [&](const int depth, Json::parse_event_t, const Json &) {
-                nestingExceeded |= depth > 8;
-                return !nestingExceeded;
+            // Duplicate keys collapse in the DOM and can silently change a streaming response into a completed one.
+            std::size_t keys{};
+            std::size_t fields{};
+            const auto node = Json::parse(text, [&](const int depth, const Json::parse_event_t event, const Json &value) {
+                if (depth > 8)
+                    throw std::invalid_argument{"Invalid history nesting"};
+                if (event == Json::parse_event_t::key)
+                    ++keys;
+                else if (event == Json::parse_event_t::object_end)
+                    fields += value.size();
+                return true;
             });
-            if (nestingExceeded || !node.is_object() || node.size() != 3)
+            if (keys != fields || !node.is_object() || node.size() != 3)
                 throw std::invalid_argument{"Invalid history snapshot"};
             const auto &conversations = node.at("conversations");
             History history{ReadUnsigned(node.at("nextConversation")), ReadUnsigned(node.at("nextMessage")), {}};
