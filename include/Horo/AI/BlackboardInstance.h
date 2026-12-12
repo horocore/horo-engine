@@ -351,8 +351,12 @@ namespace Horo::AI {
             return binding_;
         }
 
+        /** @brief Expires retained snapshots when the owner releases the instance without explicit teardown. */
+        ~BlackboardInstance();
         BlackboardInstance(const BlackboardInstance &) = delete;
         BlackboardInstance &operator=(const BlackboardInstance &) = delete;
+        BlackboardInstance(BlackboardInstance &&) = delete;
+        BlackboardInstance &operator=(BlackboardInstance &&) = delete;
 
         /**
          * @brief Constructs validated factory-owned storage; callers use Create.

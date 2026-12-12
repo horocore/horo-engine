@@ -404,6 +404,11 @@ namespace Horo::AI {
         return published;
     }
 
+    /** @copydoc BlackboardInstance::~BlackboardInstance */
+    BlackboardInstance::~BlackboardInstance() {
+        static_cast<void>(TeardownAtBlackboardSync());
+    }
+
     /** @copydoc BlackboardInstance::TeardownAtBlackboardSync */
     Result<void> BlackboardInstance::TeardownAtBlackboardSync() {
         if (publishing_)

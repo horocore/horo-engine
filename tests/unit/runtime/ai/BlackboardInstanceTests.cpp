@@ -434,6 +434,25 @@ namespace Horo::AI {
         CHECK(old.Revision().Value() == 1);
     }
 
+    TEST_CASE("Releasing a blackboard owner expires snapshots even when the binding is reused", "[unit][ai][blackboard-instance]") {
+        const auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
+        const auto key = MakeIdentity<BlackboardKeyId>(1);
+        auto owner = Instance(schema);
+        CommitTrueValues(*owner, {1});
+        const auto retained = owner->Snapshot().Value();
+        REQUIRE(retained.Read(key).Value() == std::optional{Bool(true)});
+
+        auto transferred = std::move(owner);
+        REQUIRE(retained.Revision().Value() == 2);
+        transferred.reset();
+        const auto replacement = Instance(schema);
+        CHECK(replacement->Binding() == retained.Binding());
+        ExpectError(retained.Revision(), AIErrors::BlackboardInstanceStale);
+        ExpectError(retained.Read(key), AIErrors::BlackboardInstanceStale);
+        CHECK(retained.CapturedRevision() == 2);
+        CHECK(replacement->Snapshot().Value().Read(key).Value() == std::optional{Bool(false)});
+    }
+
     TEST_CASE("Blackboard reset and teardown are explicit lifecycle paths", "[unit][ai][blackboard-instance]") {
         auto schema = Schema(
             {Key(1, BlackboardValueKind::Boolean), Key(2, BlackboardValueKind::Boolean, std::nullopt, BlackboardKeyPresence::Optional)});
