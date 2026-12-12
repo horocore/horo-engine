@@ -43,7 +43,7 @@ absence of a test or a native adapter is never such a rationale.
 | Code | Inspected source or recorded result | What it establishes and what remains |
 |---|---|---|
 | C0 | `tests/unit/runtime/ContrastTests.cpp`; `HoroVisualAccessibilityTests` | Numeric unrounded sRGB cases authored; C++ compilation/execution pending. Not a rendered editor assessment. |
-| C1 | `tests/unit/editor/AccessibilityContrastPanelTests.cpp`; `HoroEditorPresentationTests` | Primary text on four opaque built-in token surfaces and native WindowBg pairs authored; excludes muted text, controls, selection, hover/focus and custom themes. Unexecuted. |
+| C1 | `tests/unit/editor/AccessibilityContrastViewTests.cpp` in `HoroEditorAccessibilityContrastViewTests` | Four headless `[theme]` cases passed on Linux with GCC 14. They cover built-in primary text on four opaque token surfaces and native WindowBg, unknown composition under style alpha, and context retirement. Editor still owns rendered checks for muted text, controls, selection, hover, focus and custom themes. |
 | I0 | `tests/unit/runtime/InputAccessibilityRouterTests.cpp`; `tests/unit/editor/InputMappingAccessibilityTests.cpp` | Router lifetimes and explicit profile drafts covered by new source tests; C++ execution and actual keyboard/assistive input review pending. |
 | S0 | `src/editor/widgets/theme/EditorTheme.cpp`, `SetUiScalePercent` | Current function explicitly leaves coherent font/layout/viewport scaling disabled. A desired scale snapshot is not delivered scaling. |
 | A0 | `tests/unit/runtime/ui/UiAccessibility*Tests.cpp`; `UiNullAccessibilityBridgeTests.cpp` | Semantic and bounded-journal test sources exist. Null reports Unsupported. No native platform/AT interoperability result is available. |

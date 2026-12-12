@@ -50,6 +50,9 @@ namespace Horo::Editor {
     /** @copydoc EvaluateThemeContrastPair */
     Result<Accessibility::TextContrast> EvaluateThemeContrastPair(const ThemeContrastPair pair,
                                                                   const Accessibility::ContrastTextSize size) {
+        // Native colors and Theme::U32 both apply style alpha at draw time, after the raw color lookup.
+        if (!ImGui::GetCurrentContext() || ImGui::GetStyle().Alpha != 1.0F)
+            return Result<Accessibility::TextContrast>::Failure(MakeError(Accessibility::ContrastErrors::InvalidColor));
         switch (pair) {
             case ThemeContrastPair::PrimaryRoot:
                 return EvaluateOpaqueContrastPair(Theme::Text(), Theme::Bg0(), size);

@@ -121,6 +121,39 @@ namespace Horo::Editor {
         REQUIRE(EvaluateThemeContrastPair(ThemeContrastPair::NativeTextWindow, category).HasError());
     }
 
+    TEST_CASE("Theme contrast requires opaque rendering in both style layers", "[editor][accessibility][contrast][headless][theme]") {
+        Tests::HeadlessEditorGuiFixture fixture;
+        const auto size = Accessibility::ContrastTextSize::Standard;
+        auto &style = ImGui::GetStyle();
+        style.Colors[ImGuiCol_Text] = {1, 1, 1, 1};
+        style.Colors[ImGuiCol_WindowBg] = {0, 0, 0, 1};
+        constexpr std::array pairs{ThemeContrastPair::PrimaryRoot, ThemeContrastPair::NativeTextWindow};
+        for (const auto pair : pairs)
+            REQUIRE(EvaluateThemeContrastPair(pair, size).HasValue());
+
+        for (const float alpha : {0.0F, 0.5F, 1.1F, std::numeric_limits<float>::quiet_NaN()}) {
+            style.Alpha = alpha;
+            for (const auto pair : pairs)
+                CHECK(EvaluateThemeContrastPair(pair, size).HasError());
+            CHECK(ContrastInspectionDraft{}.Evaluate().Value().meetsAAA);
+        }
+
+        style.Alpha = 1.0F;
+        for (const auto pair : pairs)
+            CHECK(EvaluateThemeContrastPair(pair, size).HasValue());
+    }
+
+    TEST_CASE("Theme contrast retires with its editor context", "[editor][accessibility][contrast][headless][theme]") {
+        const auto size = Accessibility::ContrastTextSize::Standard;
+        {
+            Tests::HeadlessEditorGuiFixture fixture;
+            REQUIRE(EvaluateThemeContrastPair(ThemeContrastPair::PrimaryRoot, size).HasValue());
+        }
+        CHECK(EvaluateThemeContrastPair(ThemeContrastPair::PrimaryRoot, size).HasError());
+        CHECK(EvaluateThemeContrastPair(ThemeContrastPair::NativeTextWindow, size).HasError());
+        CHECK(ContrastInspectionDraft{}.Evaluate().Value().meetsAAA);
+    }
+
     TEST_CASE("Control inspection observes complete editor frames only while enabled", "[editor][accessibility][contrast][headless]") {
         Tests::HeadlessEditorGuiFixture fixture;
         LocalizationService localization{LocaleTag{"en-US"}};
