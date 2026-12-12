@@ -706,6 +706,47 @@ namespace Horo::XR {
             RequireFailureIdentity(scene.Value().ProjectWorldCanvas(canvas, active), XRErrors::OriginRevisionStale);
         }
 
+        TEST_CASE("Bounded stereo canvas plans require both primary eyes and preserve runtime routing",
+                  "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture;
+            constexpr XRViewAdmissionPolicy bounded{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            SECTION("Two views of one eye cannot satisfy stereo readability") {
+                const auto eye = GENERATE(XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight);
+                fixture.views[0].role = fixture.views[1].role = eye;
+                RequireFailureIdentity(fixture.TryCreate(bounded), XRErrors::OperationIncompatible);
+            }
+            SECTION("An auxiliary or inset view cannot replace the right eye") {
+                fixture.views[1].role = GENERATE(XRViewRole::Auxiliary, XRViewRole::FoveatedInsetRight);
+                RequireFailureIdentity(fixture.TryCreate(bounded), XRErrors::OperationIncompatible);
+            }
+            SECTION("A right-first runtime keeps each eye's own color layer and readability threshold") {
+                std::swap(fixture.views[0].role, fixture.views[1].role);
+                std::swap(fixture.targets[0].arrayLayer, fixture.targets[1].arrayLayer);
+                fixture.targets[0].renderRectangle = {0, 0, 512, 512};
+                RequireFailureIdentity(fixture.TryCreate(), XRErrors::OperationIncompatible);
+                const auto plan = fixture.Create(bounded);
+                const auto active = MultiviewOwner(fixture);
+                const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+                const auto scene =
+                    XRMultiviewScene::Create({.plan = plan, .referenceToWorld = origins, .publication = active.renderer}, active);
+                REQUIRE(scene.HasValue());
+                XRWorldCanvasDescriptor canvas{Math::Mat4::Identity(), 129};
+                canvas.worldFromCanvas.values[12] = 3;
+                canvas.worldFromCanvas.values[13] = 1.7F;
+                canvas.worldFromCanvas.values[14] = -2;
+                const auto projected = scene.Value().ProjectWorldCanvas(canvas, active);
+                REQUIRE(projected.HasValue());
+                CHECK_FALSE(projected.Value().drawable);
+                const auto &eyes = projected.Value().views;
+                CHECK(eyes[0].view == fixture.views[0].id);
+                CHECK(eyes[0].arrayLayer == 1);
+                CHECK(Math::NearlyEqual(eyes[0].projectedSpanPixels, 128.0F));
+                CHECK(eyes[1].view == fixture.views[1].id);
+                CHECK(eyes[1].arrayLayer == 0);
+                CHECK(Math::NearlyEqual(eyes[1].projectedSpanPixels, 256.0F));
+            }
+        }
+
         TEST_CASE("XR World canvas eyes must share one exact calibrated World space", "[unit][xr][multiview][world-canvas]") {
             PlanFixture fixture;
             auto &rightEye = fixture.views[1].pose;

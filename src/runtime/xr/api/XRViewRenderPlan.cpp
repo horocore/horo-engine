@@ -103,10 +103,8 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        /** @brief Validates both peripheral/inset pairs while preserving the runtime's full ordering. */
-        [[nodiscard]] bool HasQuadRoles(const std::span<const XRViewDescriptor> views) noexcept {
-            using enum XRViewRole;
-            constexpr std::array roles{PrimaryLeft, PrimaryRight, FoveatedInsetLeft, FoveatedInsetRight};
+        /** @brief Checks the complete eye set while retaining runtime order and each view's target bindings. */
+        [[nodiscard]] bool HasEyeRoles(const std::span<const XRViewDescriptor> views, const std::span<const XRViewRole> roles) noexcept {
             return std::ranges::all_of(roles, [views](const XRViewRole role) {
                 return std::ranges::find(views, role, &XRViewDescriptor::role) != views.end();
             });
@@ -120,7 +118,12 @@ namespace Horo::XR {
                 return views.front().role == XRViewRole::Primary;
             if (mode == PrimaryStereo)
                 return views[0].role == XRViewRole::PrimaryLeft && views[1].role == XRViewRole::PrimaryRight;
-            return descriptor.configuration.type != XRViewConfigurationType::QuadView || HasQuadRoles(views);
+            constexpr std::array stereo{XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight};
+            constexpr std::array quad{XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight, XRViewRole::FoveatedInsetLeft,
+                                      XRViewRole::FoveatedInsetRight};
+            if (descriptor.configuration.type == XRViewConfigurationType::PrimaryStereo)
+                return HasEyeRoles(views, stereo);
+            return descriptor.configuration.type != XRViewConfigurationType::QuadView || HasEyeRoles(views, quad);
         }
 
         /** @brief Finds the runtime order associated with one exact view identity. */
