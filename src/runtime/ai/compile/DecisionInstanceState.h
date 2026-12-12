@@ -8,9 +8,18 @@ namespace Horo::AI {
         std::optional<DecisionProviderFailure> *providerFailure;
         const LocalPolicyUtilityInput *localPolicy;
 
-        /** @brief Retains the first live task callback error from any graph family without changing execution. */
-        static void ObserveTaskFailure(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node,
-                                       const Result<AiTaskState> &result) noexcept;
+        /** @brief Preserves a callback result and records the first live error at its authored node. */
+        template <typename T>
+        static Result<T> Observe(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node, Result<T> result) noexcept {
+            if (result.HasError())
+                ObserveFailure(owner, index, node, result.ErrorValue());
+            return result;
+        }
+
+    private:
+        /** @brief Copies diagnostic evidence while the provider generation is still current. */
+        static void ObserveFailure(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node,
+                                   const Error &error) noexcept;
     };
 
     struct DecisionGraphInstance::OccurrenceState final {

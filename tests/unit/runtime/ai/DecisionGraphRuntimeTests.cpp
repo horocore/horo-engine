@@ -210,6 +210,44 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 1);
         }
 
+        TEST_CASE("Decision diagnostics locate condition and service callback errors", "[ai][decision-graph-runtime]") {
+            Fixture fixture;
+            std::array registrations{Registration(fixture.probe), Registration(fixture.probe, 502), Registration(fixture.probe, 503)};
+            registrations[1].contract.role = DecisionNodeRole::Condition;
+            registrations[2].contract.role = DecisionNodeRole::Service;
+            auto generation = DecisionNodeGeneration::Capture(registrations, fixture.admission);
+            REQUIRE(generation.HasValue());
+            fixture.providers = std::move(generation).Value();
+            auto condition = TreeNode(2, DecisionControlKind::Condition);
+            condition.kind = BehaviorTreeNodeKind::Decorator;
+            condition.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
+            condition.minimumChildren = condition.maximumChildren = 1;
+            auto service = TreeNode(4, DecisionControlKind::Service);
+            service.kind = BehaviorTreeNodeKind::Service;
+            service.type = MakeIdentity<BehaviorTreeNodeTypeId>(503);
+            service.control.intervalTicks = 2;
+            auto attached = Edge(3, 2, 4);
+            attached.kind = BehaviorTreeEdgeKind::ServiceAttachment;
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), condition, TreeNode(3, DecisionControlKind::Task), service},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), attached})};
+            const auto plan = fixture.Compile(sources, 1);
+            auto instance = fixture.Instance(plan);
+            const auto snapshot = fixture.blackboard->Snapshot().Value();
+            const auto error = MakeError(AIErrors::CapabilityUnavailable, "Behavior provider failed.");
+            const bool failService = GENERATE(false, true);
+            (failService ? fixture.probe.serviceFailure : fixture.probe.conditionFailure) = error;
+            AiWorkBudget budget{plan->MaximumDecisionWorkUnits().value()};
+            std::optional<DecisionProviderFailure> failure;
+            const auto step = instance->StepBudgeted({1, fixture.binding, snapshot, {}}, budget, &failure);
+            REQUIRE(step.HasError());
+            CHECK(step.ErrorValue().code.Value() == error.code.Value());
+            REQUIRE(failure);
+            CHECK(failure->asset == Graph(1));
+            CHECK(failure->node == Node(failService ? 4 : 2));
+            CHECK(failure->error.message == error.message);
+            CHECK(fixture.probe.starts == 0);
+        }
+
         TEST_CASE("Nested HSM action failures identify the authored provider in budgeted decision diagnostics",
                   "[ai][decision-graph-runtime]") {
             Fixture fixture;

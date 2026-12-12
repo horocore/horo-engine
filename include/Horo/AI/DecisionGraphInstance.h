@@ -121,7 +121,7 @@ namespace Horo::AI {
          * @param budget Scheduler-owned allowance for the current slice.
          * @param policy Model proposal input and independent inference allowance.
          * @param trace Optional caller-reserved decision evidence.
-         * @param providerFailure Optional advisory destination for the first live task callback error.
+         * @param providerFailure Optional advisory destination for the first live provider callback error.
          * @return The same scheduler slice outcome as the overload without task diagnostics.
          */
         [[nodiscard]] Result<std::optional<AiTaskState>> StepBudgetedWithLocalPolicy(
