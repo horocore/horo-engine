@@ -313,3 +313,30 @@ TEST_CASE("Mixer rejects incompatible reload before staging and preserves last u
     REQUIRE(output.left[0] == before);
     ShutDown(*runtime, output);
 }
+
+TEST_CASE("Reload cannot migrate a larger route reservation under a smaller retained-byte charge", "[audio][mixer][reload]") {
+    auto asset = Asset();
+    asset.routes.push_back({IdOf<AudioRouteId>(99), asset.buses[1].id, asset.buses[2].id, MixerRouteKind::Send,
+                            MixerSendTap::PostFader, 0, false});
+    auto live = Plan(asset);
+    auto replacement = Plan(Asset(), 2);
+    REQUIRE(std::ranges::equal(live->Routes(), replacement->Routes()));
+    REQUIRE(live->StorageBytes() > replacement->StorageBytes());
+    const auto budget = live->StorageBytes() + replacement->StorageBytes();
+    auto runtime = Runtime(Profile(), budget);
+    auto staging = Staging();
+    Block output;
+    const auto swap = Publish(*runtime, staging, live);
+    REQUIRE(runtime->Render(Scope, &swap, {}, output.View()).generation == 1);
+    REQUIRE(runtime->Reconcile().generation == 1);
+    REQUIRE(runtime->PublishReload(replacement, Identity(2), staging, 1, 0).status == AudioCommandStagingStatus::InvalidCommand);
+    REQUIRE(replacement);
+    REQUIRE(staging.Pump(1).published == 0);
+    auto next = Plan(asset, 3);
+    CHECK(runtime->Publish(next, Identity(3), staging).status == AudioCommandStagingStatus::OrdinaryFull);
+    CHECK(runtime->Reconcile().generation == 1);
+    const auto ordinary = Publish(*runtime, staging, replacement);
+    CHECK(runtime->Render(Scope, &ordinary, {}, output.View()).generation == 2);
+    CHECK(runtime->Reconcile().generation == 2);
+    ShutDown(*runtime, output);
+}

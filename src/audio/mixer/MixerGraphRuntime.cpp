@@ -53,7 +53,7 @@ namespace Horo::Audio {
             if (a.automationBound || b.automationBound || a.identity.catalogRevision != b.identity.catalogRevision ||
                 a.identity.profileRevision != b.identity.profileRevision || a.identity.assetRevision >= b.identity.assetRevision ||
                 a.buses.size() != b.buses.size() || a.routes != b.routes || a.storageBytes != b.storageBytes ||
-                a.sampleOperations != b.sampleOperations || fade > MaximumAudioCallbackFrames)
+                a.metadataBytes != b.metadataBytes || a.sampleOperations != b.sampleOperations || fade > MaximumAudioCallbackFrames)
                 return false;
             const auto extra = a.buses.size() * (16ULL + (fade ? 12ULL * a.profile.maximumFrames : 0ULL));
             if (extra > a.profile.maximumSampleOperations - a.sampleOperations)
