@@ -8,6 +8,7 @@
 #include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/TransparentString.h"
@@ -84,6 +85,13 @@ namespace Horo::Assets {
         bool createMetaSidecar{true};       /**< Create .meta sidecar alongside asset. */
         bool overwriteWithoutPrompt{false}; /**< Skip conflict check, overwrite existing. */
         std::uint64_t preparationRevision{}; /**< Admission identity of the current attempt, zero before the first import. */
+        std::shared_ptr<const Error> preparationError; /**< Original typed failure shared by snapshots of this attempt. */
+
+        /** @brief Discards a failed attempt and its presentation diagnostics when settings change or preparation restarts. */
+        void ClearPreparationDiagnostics() noexcept {
+            preparationError.reset();
+            diagnostics.clear();
+        }
     };
 
     /** @brief Bounded snapshot of one import operation, safe for UI consumption. */

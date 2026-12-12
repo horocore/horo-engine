@@ -199,6 +199,8 @@ TEST_CASE("AssetImportOperation diagnostics for unsupported extension", "[native
     auto &item = result.Value().items[0];
     REQUIRE((!item.diagnostics.empty()));
     REQUIRE((item.diagnostics[0].code == "asset.import.no_importer"));
+    REQUIRE(item.preparationError);
+    CHECK(item.preparationError->code.Value() == item.diagnostics.front().code);
 
     const auto importResult = operation.ImportSingleItem(0, cancellation);
     REQUIRE(importResult.HasValue());
@@ -393,9 +395,22 @@ TEST_CASE("Importer exceptions fail the item without exposing provider text and 
     REQUIRE(item.diagnostics.size() == 1);
     CHECK(item.diagnostics.front().code == "asset.import.provider_failed");
     CHECK(item.diagnostics.front().message.find("private-importer-detail") == std::string::npos);
+    REQUIRE(item.preparationError);
+    CHECK(item.preparationError->message == item.diagnostics.front().message);
+    CHECK(operation.SetItemSettings(0, item.settings).Value().items.front().preparationError == item.preparationError);
+    const auto edited = operation.SetItemSettings(0, {{"settings.optimize", "true"}});
+    REQUIRE(edited.HasValue());
+    CHECK_FALSE(edited.Value().items.front().preparationError);
+    CHECK(edited.Value().items.front().diagnostics.empty());
+    REQUIRE(operation.SetItemSettings(0, item.settings).HasValue());
+    REQUIRE(operation.ImportSingleItem(0, {}).Value().items.front().preparationError);
     importer->fail = false;
-    REQUIRE(operation.Start(request, {}).HasValue());
-    CHECK(operation.ImportSingleItem(0, {}).Value().canCommit);
+    const auto retried = operation.ImportSingleItem(0, {});
+    REQUIRE(retried.HasValue());
+    CHECK(retried.Value().canCommit);
+    CHECK_FALSE(retried.Value().items.front().preparationError);
+    CHECK(retried.Value().items.front().diagnostics.empty());
+    CHECK(item.preparationError->code.Value() == "asset.import.provider_failed");
 }
 
 TEST_CASE("Settings replacement invalidates only the affected prepared item and its source evidence", "[native][assets][revision]") {

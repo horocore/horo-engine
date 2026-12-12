@@ -104,8 +104,15 @@ namespace Horo::Editor {
                     encoded = std::to_string(*typed);
                 break;
         }
-        if (!encoded.empty() || setting.kind == Assets::ImportSettingKind::Text)
-            m_snapshot.items[index].settings["settings." + setting.id] = std::move(encoded);
+        if (encoded.empty() && setting.kind != Assets::ImportSettingKind::Text)
+            return;
+        auto &item = m_snapshot.items[index];
+        const auto key = "settings." + setting.id;
+        if (const auto current = item.settings.find(key); current != item.settings.end() && current->second == encoded)
+            return;
+        item.settings.insert_or_assign(key, std::move(encoded));
+        if (item.preparationError)
+            item.ClearPreparationDiagnostics();
     }
 
     /** @copydoc AssetImportModal::AddSourceFiles */

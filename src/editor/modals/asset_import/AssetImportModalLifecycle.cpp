@@ -113,15 +113,6 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
-        /** @brief Recover the latest importer failure when the operation returns a diagnostic snapshot without a payload. */
-        Error ImportFailure(const Assets::AssetImportItem &item) {
-            for (const auto &diagnostic : std::views::reverse(item.diagnostics)) {
-                if (diagnostic.severity == Assets::ImportDiagnostic::Severity::Error && !diagnostic.code.empty())
-                    return Error{.code = ErrorCode{diagnostic.code}, .message = diagnostic.message};
-            }
-            return Error{ErrorCode{"editor.asset_import.no_result"}, ErrorDomainId{"horo.editor"}};
-        }
-
         class FixedAssetIdGenerator final : public Assets::IAssetIdGenerator {
         public:
             explicit FixedAssetIdGenerator(const Assets::AssetId id) noexcept : id_(id) {}
@@ -167,9 +158,19 @@ namespace Horo::Editor {
                     if (!descriptor.includeInPresets)
                         continue;
                     const std::string key = "settings." + descriptor.id;
-                    item.settings.erase(key);
-                    if (const auto value = preset.settings.find(key); value != preset.settings.end())
-                        item.settings.try_emplace(key, value->second);
+                    const auto value = preset.settings.find(key);
+                    const auto current = item.settings.find(key);
+                    if (value == preset.settings.end()) {
+                        if (current == item.settings.end())
+                            continue;
+                        item.settings.erase(current);
+                    } else {
+                        if (current != item.settings.end() && current->second == value->second)
+                            continue;
+                        item.settings.insert_or_assign(key, value->second);
+                    }
+                    if (item.preparationError)
+                        item.ClearPreparationDiagnostics();
                 }
             }
 
@@ -731,7 +732,10 @@ namespace Horo::Editor {
         if (const auto validated = ValidateImportItem(m_snapshot, index, m_operation != nullptr); validated.HasError())
             return validated;
 
-        if (const auto settingsResult = m_operation->SetItemSettings(index, m_snapshot.items[index].settings); settingsResult.HasError()) {
+        auto &targetItem = m_snapshot.items[index];
+        if (targetItem.preparationError)
+            targetItem.ClearPreparationDiagnostics();
+        if (const auto settingsResult = m_operation->SetItemSettings(index, targetItem.settings); settingsResult.HasError()) {
             FailVisibleOperation(settingsResult.ErrorValue(), "import");
             return Result<void>::Failure(settingsResult.ErrorValue());
         }
@@ -747,7 +751,7 @@ namespace Horo::Editor {
         // Merge only the imported item's fields from the operation result,
         // preserving user-modified UI state (e.g. destinationFolder) on other items.
         const auto &opSnapshot = result.Value();
-        auto &targetItem = m_snapshot.items[index];
+        targetItem.preparationError = opSnapshot.items[index].preparationError;
         targetItem.preparationRevision = opSnapshot.items[index].preparationRevision;
         targetItem.diagnostics = opSnapshot.items[index].diagnostics;
         targetItem.result = opSnapshot.items[index].result;
@@ -761,7 +765,8 @@ namespace Horo::Editor {
         m_snapshot.revision = opSnapshot.revision;
 
         if (!targetItem.result) {
-            auto error = ImportFailure(targetItem);
+            auto error = targetItem.preparationError ? *targetItem.preparationError
+                                                     : Error{ErrorCode{"editor.asset_import.no_result"}, ErrorDomainId{"horo.editor"}};
             FailVisibleOperation(error, "import");
             return Result<void>::Failure(std::move(error));
         }

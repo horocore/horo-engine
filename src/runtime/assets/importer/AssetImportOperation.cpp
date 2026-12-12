@@ -97,12 +97,19 @@ namespace Horo::Assets {
             return std::nullopt;
         }
 
+        /** @brief Keep the provider failure intact while exposing one compact summary for the import queue. */
+        void RecordPreparationFailure(AssetImportItem &item, Error error) {
+            const auto line = error.diagnostics.empty() ? 0U : error.diagnostics.front().location.line;
+            item.diagnostics.push_back({.severity = ImportDiagnostic::Severity::Error,
+                                        .code = error.code.Value(),
+                                        .message = error.message,
+                                        .line = line && line <= std::numeric_limits<int>::max()
+                                                    ? std::optional{static_cast<int>(line)} : std::nullopt});
+            item.preparationError = std::make_shared<const Error>(std::move(error));
+        }
+
         void AppendMissingImporterDiagnostic(AssetImportItem &item) {
-            item.diagnostics.push_back(ImportDiagnostic{
-                .severity = ImportDiagnostic::Severity::Error,
-                .code = ImportErrors::NoImporter.code.Value(),
-                .message = "No importer registered for extension ." + item.sourceExtension,
-            });
+            RecordPreparationFailure(item, MakeError(ImportErrors::NoImporter, "No importer registered for extension ." + item.sourceExtension));
             LOG_ERROR("editor.asset_import", "No importer for .%s — %s", item.sourceExtension.c_str(), item.displayName.c_str());
         }
 
@@ -169,7 +176,7 @@ namespace Horo::Assets {
             item.preparationRevision = revision;
             item.result.reset();
             item.resolvedType.reset();
-            item.diagnostics.clear();
+            item.ClearPreparationDiagnostics();
             item.sourceHash.clear();
             item.sourceByteSize = 0;
             item.sourceLastWriteTime = 0;
@@ -266,13 +273,7 @@ namespace Horo::Assets {
                                                                             const CancellationToken &cancellation) {
             if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
                 return Result<AssetImportSnapshot>::Failure(std::move(check).ErrorValue());
-            if (disposition == ImportFailureDisposition::SourceRead) {
-                snapshot.items[index].diagnostics.push_back(ImportDiagnostic{
-                    .severity = ImportDiagnostic::Severity::Error,
-                    .code = error.code.Value(),
-                    .message = error.message,
-                });
-            }
+            RecordPreparationFailure(snapshot.items[index], error);
             MarkFailed(snapshot, revision);
             if (disposition == ImportFailureDisposition::Settings)
                 return Result<AssetImportSnapshot>::Failure(error);
@@ -301,14 +302,9 @@ namespace Horo::Assets {
 
             auto &item = snapshot.items[index];
             if (result.HasError()) {
-                const auto &error = result.ErrorValue();
-                const auto line = error.diagnostics.empty() ? 0U : error.diagnostics.front().location.line;
-                item.diagnostics.push_back({.severity = ImportDiagnostic::Severity::Error,
-                                            .code = error.code.Value(),
-                                            .message = error.message,
-                                            .line = line && line <= std::numeric_limits<int>::max()
-                                                        ? std::optional{static_cast<int>(line)} : std::nullopt});
-                LOG_ERROR("editor.asset_import", "Import failed for %s: %s", pending.displayName.c_str(), error.message.c_str());
+                RecordPreparationFailure(item, std::move(result).ErrorValue());
+                LOG_ERROR("editor.asset_import", "Import failed for %s: %s", pending.displayName.c_str(),
+                          item.preparationError->message.c_str());
                 MarkFailed(snapshot, revision);
                 return Result<AssetImportSnapshot>::Success(snapshot);
             }
