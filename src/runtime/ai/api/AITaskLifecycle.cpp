@@ -114,8 +114,8 @@ namespace Horo::AI {
         const auto boundary = CheckExecutionBoundary(activeAgent);
         if (boundary.HasError())
             return Result<AiTaskTransitionDisposition>::Failure(boundary.ErrorValue());
-        if (boundary.Value() != AiTaskResumeDisposition::Ready)
-            return Result<AiTaskTransitionDisposition>::Success(AlreadyTerminal);
+        if (boundary.Value() == AiTaskResumeDisposition::BecameTerminal)
+            return Result<AiTaskTransitionDisposition>::Success(Applied);
         state_ = failure.has_value() ? AiTaskState::Failed : AiTaskState::Succeeded;
         terminalResult_.emplace(AiTaskTerminalResult{.state = state_, .failure = std::move(failure)});
         return Result<AiTaskTransitionDisposition>::Success(Applied);

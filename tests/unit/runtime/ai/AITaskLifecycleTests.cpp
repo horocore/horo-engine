@@ -151,6 +151,31 @@ namespace Horo::AI {
             CHECK(resume.CompleteSuccess(resumeFixture.agent).Value() == AiTaskTransitionDisposition::AlreadyTerminal);
         }
 
+        TEST_CASE("AI completion reports newly applied cancellation as a mutation", "[unit][ai][task]") {
+            TaskFixture fixture;
+            AiTaskLifecycle lifecycle;
+            REQUIRE(lifecycle.Start(fixture.Context()).HasValue());
+            auto active = fixture.agent;
+            auto reason = AiTaskCancellationReason::ContextCancelled;
+            bool failedCompletion = false;
+            SECTION("a successful worker completion observes context cancellation") {
+                fixture.cancellation.RequestCancellation();
+            }
+            SECTION("a failed worker completion observes agent generation replacement") {
+                ++active.slot.generation;
+                reason = AiTaskCancellationReason::AgentGenerationRetired;
+                failedCompletion = true;
+            }
+            const auto disposition = failedCompletion ? lifecycle.CompleteFailure(active, {AiTaskFailureKind::Execution, ExecutionError()})
+                                                      : lifecycle.CompleteSuccess(active);
+            REQUIRE(disposition.HasValue());
+            CHECK(disposition.Value() == AiTaskTransitionDisposition::Applied);
+            REQUIRE(lifecycle.TerminalResult());
+            CHECK(lifecycle.TerminalResult()->state == AiTaskState::Cancelled);
+            CHECK(lifecycle.TerminalResult()->cancellationReason == reason);
+            CHECK(lifecycle.CompleteSuccess(fixture.agent).Value() == AiTaskTransitionDisposition::AlreadyTerminal);
+        }
+
         TEST_CASE("Retired agent generations fence stale resume and completion", "[unit][ai][task]") {
             TaskFixture fixture;
             const AgentHandle replacement{fixture.incarnation, {fixture.agent.slot.index, fixture.agent.slot.generation + 1}};

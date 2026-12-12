@@ -82,6 +82,22 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("AI task cancellation observed at completion invalidates a staged restore", "[unit][ai][restore]") {
+            RestoreHarness harness;
+            CancellationSource cancellation;
+            const auto capability = harness.runtime.CapabilityAtSafePoint();
+            const auto task = capability.StartTask(harness.handle, {.task = MakeIdentity<TaskId>(42)}, cancellation.Token());
+            REQUIRE(task.HasValue());
+            auto staged = harness.Stage(harness.Capture());
+
+            cancellation.RequestCancellation();
+            REQUIRE(capability.CompleteTask(harness.handle, task.Value()).HasValue());
+            ExpectError(harness.runtime.CommitRestoreAtSafePoint(std::move(staged)), AIErrors::CanonicalRestoreStale);
+            const auto terminal = capability.InspectTask(harness.handle, task.Value());
+            REQUIRE(terminal.HasValue());
+            CHECK(terminal.Value().state == AiTaskState::Cancelled);
+        }
+
         TEST_CASE("Canonical AI restore publishes complete values and restarts fresh transient work", "[unit][ai][restore]") {
             RestoreHarness harness;
             const auto original = harness.Capture();
