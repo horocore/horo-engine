@@ -195,6 +195,52 @@ TEST_CASE("Real adapters assemble tool intents without executing them", "[agent]
     }
 }
 
+TEST_CASE("Local tool batches reject ambiguous replies before delivery and recover after cancellation", "[agent][model][http]") {
+    auto provider = Create(false);
+    auto request = Request("local-tool-pair");
+    request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+    request.tools = {{"scene_query", "Read scene", R"({"type":"object","properties":{}})"}};
+    std::vector<ModelEvent> events;
+    std::stop_source stop;
+    auto expected = ModelErrorCode::Protocol;
+    SECTION("a malformed second call withholds the first intent") {
+        request.model = "local-tool-invalid";
+    }
+    SECTION("the second call fits the transport record but exceeds the tool argument budget") {
+        request.model = "local-tool-oversized";
+    }
+    SECTION("a repeated call ID cannot identify two results") {
+        request.model = "local-tool-duplicate";
+    }
+    SECTION("cancelling after the first validated intent suppresses later events") {
+        expected = ModelErrorCode::Cancelled;
+    }
+    const auto outcome = provider->Stream(request, [&](const ModelEvent &event) {
+        events.push_back(event);
+        if (expected == ModelErrorCode::Cancelled)
+            stop.request_stop();
+        return true;
+    }, stop.get_token());
+    REQUIRE(outcome.error);
+    CHECK(outcome.error->code == expected);
+    CHECK(events.size() == (expected == ModelErrorCode::Cancelled ? 1U : 0U));
+
+    events.clear();
+    request.model = "local-tool-pair";
+    const auto retry = provider->Stream(request, [&](const ModelEvent &event) {
+        events.push_back(event);
+        return true;
+    }, {});
+    REQUIRE(retry.Succeeded());
+    REQUIRE(events.size() == 4);
+    CHECK(events[0].kind == ModelEventKind::ToolIntent);
+    CHECK(events[0].tool.callId == "call-1");
+    CHECK(events[1].kind == ModelEventKind::ToolIntent);
+    CHECK(events[1].tool.callId == "call-2");
+    CHECK(events[2].kind == ModelEventKind::Usage);
+    CHECK(events[3].kind == ModelEventKind::Completed);
+}
+
 TEST_CASE("Real adapters carry the assistant intent and tool result into the next request", "[agent][model][http]") {
     for (const bool cloud : {false, true}) {
         DYNAMIC_SECTION((cloud ? "cloud" : "local")) {

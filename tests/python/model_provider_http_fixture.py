@@ -363,6 +363,16 @@ class Handler(BaseHTTPRequestHandler):
             text = "x" * 32768
             frames = ([{"choices": [{"delta": {"content": text}}]}] if cloud else
                       [{"message": {"content": text}}, {"done": True}])
+        elif not cloud and model in {"local-tool-pair", "local-tool-duplicate", "local-tool-invalid", "local-tool-oversized"}:
+            second_id = "call-1" if model == "local-tool-duplicate" else "call-2"
+            arguments = [] if model == "local-tool-invalid" else {"target": "selection"}
+            if model == "local-tool-oversized":
+                arguments = {"target": "x" * (64 * 1024)}
+            frames = [
+                {"message": {"tool_calls": [{"id": "call-1", "function": {"name": "scene_query", "arguments": {}}}]}},
+                {"message": {"tool_calls": [{"id": second_id, "function": {"name": "scene_query", "arguments": arguments}}]}},
+                {"done": True, "eval_count": 2},
+            ]
         elif model == "tools":
             if cloud:
                 frames = [

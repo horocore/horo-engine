@@ -1,6 +1,7 @@
 #include "ReferenceModelStream.h"
 
 #include <algorithm>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -60,16 +61,24 @@ namespace Horo::Agent::Detail {
             return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
         if (m_error || !m_done)
             return {ModelError{ModelErrorCode::Protocol, "Incomplete or invalid model stream", std::nullopt}};
+        // Validate the entire batch before exposing any intent to the host's approval flow.
+        std::set<std::string_view> callIds;
         for (const auto &[index, tool] : m_tools) {
             (void)index;
-            if (const auto arguments = Json::parse(tool.argumentsJson, nullptr, false);
-                tool.callId.empty() || tool.name.empty() || !arguments.is_object())
-                return {ModelError{ModelErrorCode::Protocol, "Incomplete tool intent", std::nullopt}};
-            if (!Emit({ModelEventKind::ToolIntent, {}, tool, {}}))
-                break;
+            if (m_stop.stop_requested())
+                return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+            if (tool.callId.empty() || tool.callId.size() > 256 || tool.name.empty() || tool.name.size() > 256 ||
+                tool.argumentsJson.size() > ModelToolIntent::MaximumArgumentBytes ||
+                !Json::parse(tool.argumentsJson, nullptr, false).is_object())
+                return {ModelError{ModelErrorCode::Protocol, "Invalid tool intent", std::nullopt}};
+            if (!callIds.insert(tool.callId).second)
+                return {ModelError{ModelErrorCode::Protocol, "Duplicate tool call ID", std::nullopt}};
         }
-        if (m_cancelled)
-            return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+        for (const auto &[index, tool] : m_tools) {
+            (void)index;
+            if (!Emit({ModelEventKind::ToolIntent, {}, tool, {}}))
+                return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+        }
         if ((m_usage.inputTokens.has_value() || m_usage.outputTokens.has_value()) && !Emit({ModelEventKind::Usage, {}, {}, m_usage}))
             return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
         if (!Emit({ModelEventKind::Completed, {}, {}, {}}))
