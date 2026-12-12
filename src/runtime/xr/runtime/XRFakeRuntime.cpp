@@ -66,6 +66,8 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRErrors::CapacityExceeded));
         if (plan.Profile() == XRFeatureProfile::FoveatedInsetProjection && limits.maximumViews != plan.Limits().maximumViews)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationInvalid));
+        if (plan.Decision(XRCapability::SpaceWarp).state == XRFeatureDecisionState::OptionalEnabled)
+            return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnsupported, "Fake XR has no SpaceWarp provider."));
         resources_.failStage = failStage;
 
         struct ResetStage final {

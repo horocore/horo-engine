@@ -27,11 +27,12 @@ namespace Horo::XR {
             return snapshot.Value();
         }
 
-        XRFeaturePlan Plan(const XRCapabilitySnapshot &capabilities) {
+        XRFeaturePlan Plan(const XRCapabilitySnapshot &capabilities, const std::span<const XRFeatureRequest> features = {}) {
             const auto result =
                 NegotiateXRFeatures(capabilities, capabilities.System(), capabilities.Revision(),
                                     {.profile = XRFeatureProfile::Projection1_0,
-                                     .requestedLimits = {.maximumViews = 2, .maximumSpaces = 2, .maximumActions = 4, .maximumDevices = 1}});
+                                     .requestedLimits = {.maximumViews = 2, .maximumSpaces = 2, .maximumActions = 4, .maximumDevices = 1},
+                                     .features = features});
             REQUIRE(result.status == XRFeatureNegotiationStatus::Ok);
             return *result.plan;
         }
@@ -102,6 +103,28 @@ namespace Horo::XR {
             REQUIRE(outcome.viewCount == 2);
             REQUIRE(outcome.actions[0].active);
             REQUIRE(runtime.Step(session).status == XRFrameStatus::Unavailable);
+        }
+
+        TEST_CASE("Fake XR rejects SpaceWarp plans before retiring its current script", "[unit][xr][fake][lifecycle]") {
+            XRFakeRuntime runtime;
+            const auto session = Activate(runtime);
+            const std::array script{Event(XRSessionEvent::Started), Frame(session)};
+            REQUIRE(runtime.LoadScript(session, script) == XRFrameStatus::Ok);
+
+            const auto replacement = Capabilities(2);
+            constexpr std::array requests{
+                XRFeatureRequest{XRCapability::SpaceWarp, XRFeatureRequirementKind::Optional, XRFeatureFallback::BaselineProjection}};
+            const auto unsupported = Plan(replacement, requests);
+            REQUIRE(unsupported.Decision(XRCapability::SpaceWarp).state == XRFeatureDecisionState::OptionalEnabled);
+            const auto rejected = runtime.Activate(replacement, unsupported, {2, 1, 1});
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationUnsupported.code.Value());
+            CHECK(runtime.Snapshot().session == session);
+            REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
+            const auto frame = runtime.Step(session);
+            REQUIRE(frame.status == XRFrameStatus::Ok);
+            CHECK(frame.nextStep == script.size());
+            CHECK(frame.frame.releasedImages == 1);
         }
 
         TEST_CASE("Fake XR loses projection without discarding focused controller samples", "[unit][xr][fake]") {
