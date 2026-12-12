@@ -37,3 +37,11 @@ target_link_libraries(HoroSceneDocumentPersistenceTests PRIVATE
     HoroEngine::EditorScenePersistence HoroEngine::SceneSource HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage)
 add_dependencies(HoroSceneDocumentPersistenceTests HoroEditorDocumentRecoveryPublicHeaderConsumer)
 horo_register_catch_test(HoroSceneDocumentPersistenceTests LABELS "native")
+
+add_executable(HoroEditorPhysicsDebugTests
+    unit/editor/PhysicsDebugGeometryTests.cpp
+    support/AllocationProbe.cpp)
+target_compile_features(HoroEditorPhysicsDebugTests PRIVATE cxx_std_20)
+target_include_directories(HoroEditorPhysicsDebugTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroEditorPhysicsDebugTests PRIVATE HoroEditorPhysicsDebugInternal)
+horo_register_catch_test(HoroEditorPhysicsDebugTests LABELS "unit;editor;physics;headless")

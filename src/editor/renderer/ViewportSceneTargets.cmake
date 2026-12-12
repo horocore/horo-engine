@@ -17,3 +17,14 @@ foreach(header IN ITEMS editor/renderer/EditorViewportScene.h editor/renderer/Ed
     horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/${header}" "${_horo_viewport_scene_headers}/${header}")
 endforeach()
 target_include_directories(HoroEditorViewportScene PUBLIC "$<BUILD_INTERFACE:${_horo_viewport_scene_headers}>")
+
+# Detached diagnostics consume existing viewport batches without adding Physics to ordinary viewport clients.
+add_library(HoroEditorPhysicsDebugInternal STATIC
+    editor/physics/debug/PhysicsDebugGeometry.cpp)
+target_compile_features(HoroEditorPhysicsDebugInternal PUBLIC cxx_std_20)
+target_link_libraries(HoroEditorPhysicsDebugInternal PUBLIC HoroEngine::Physics HoroEngine::EditorViewportScene)
+set(_horo_physics_debug_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/editor-physics-debug")
+foreach(header IN ITEMS PhysicsDebugGeometry.h)
+    horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/physics/debug/${header}" "${_horo_physics_debug_headers}/${header}")
+endforeach()
+target_include_directories(HoroEditorPhysicsDebugInternal PUBLIC "$<BUILD_INTERFACE:${_horo_physics_debug_headers}>")
