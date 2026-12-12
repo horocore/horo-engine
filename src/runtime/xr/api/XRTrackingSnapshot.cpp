@@ -149,6 +149,25 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
+        /** @brief Fence one controller's Grip, Aim and Palm to one simulation cutoff and one meaning per space slot. */
+        Result<void> ValidateControllerPose(const XRTrackedPoseRecord &pose, const std::span<const XRTrackedPoseRecord> previous) {
+            using HandTrackingInternal::SpaceConflict;
+            const auto &source = pose.sample.Source();
+            const auto &target = pose.sample.Target();
+            if (SpaceConflict(source, target))
+                return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+            // Canonical device/kind order bounds this scan to at most two preceding poses.
+            for (auto it = previous.rbegin(); it != previous.rend() && it->device == pose.device; ++it) {
+                const auto &prior = it->sample;
+                if (prior.Time() != pose.sample.Time())
+                    return Reject<void>(XRErrors::TimeDomainIncompatible);
+                if (SpaceConflict(prior.Source(), source) || SpaceConflict(prior.Target(), source) ||
+                    SpaceConflict(prior.Source(), target) || SpaceConflict(prior.Target(), target))
+                    return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Validates canonical pose evidence against the referenced device records. */
         [[nodiscard]] Result<void> ValidatePoses(const XRTrackingSnapshotDescriptor &descriptor, const XRSessionId &activeSession,
                                                  const XRWorldOriginRevision activeOriginRevision) {
@@ -162,8 +181,8 @@ namespace Horo::XR {
                     !(std::pair{descriptor.poses[index - 1].device, descriptor.poses[index - 1].kind} < std::pair{pose.device, pose.kind}))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
 
-                if (const auto *device = FindDevice(descriptor.devices, pose.device);
-                    device == nullptr || device->state != XRTrackedDeviceState::Tracked || !RoleSupportsPose(device->role, pose.kind) ||
+                const auto *device = FindDevice(descriptor.devices, pose.device);
+                if (device == nullptr || device->state != XRTrackedDeviceState::Tracked || !RoleSupportsPose(device->role, pose.kind) ||
                     !device->capabilities.Has(RequiredCapability(pose.kind)))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
                 if (pose.sample.Session() != descriptor.session || pose.sample.Purpose() != XRPosePurpose::SimulationInput ||
@@ -178,6 +197,10 @@ namespace Horo::XR {
                                                         activeSession, activeOriginRevision);
                     current.HasError())
                     return Result<void>::Failure(current.ErrorValue());
+                if (device->role == XRTrackedDeviceRole::LeftController || device->role == XRTrackedDeviceRole::RightController) {
+                    if (auto coherent = ValidateControllerPose(pose, descriptor.poses.first(index)); coherent.HasError())
+                        return coherent;
+                }
             }
             return Result<void>::Success();
         }

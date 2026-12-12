@@ -348,6 +348,60 @@ namespace Horo::XR {
                                  XRErrors::OperationInvalid));
     }
 
+    TEST_CASE("One controller publishes Grip Aim and Palm against consistent space slots and simulation time",
+              "[unit][xr][tracking-snapshot]") {
+        TrackingFixture fixture;
+        fixture.devices.back().capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = true;
+        const auto base = fixture.poses.back().sample;
+        XRPoseDescriptor grip{.session = fixture.session,
+                              .source = TrackingSpace(fixture.session, XRSpaceKind::Action, 13),
+                              .target = base.Target(),
+                              .time = base.Time(),
+                              .components = base.Components()};
+        auto aim = grip;
+        aim.source.id.slot = {14, 2};
+        auto palm = grip;
+        palm.source.id.slot = {15, 3};
+        bool valid = false;
+        auto expected = XRErrors::CoordinateSpaceIncompatible;
+        SECTION("independent source slots may have different generations") {
+            valid = true;
+        }
+        SECTION("a shared source remains valid") {
+            aim.source = grip.source;
+            valid = true;
+        }
+        SECTION("Aim retains a retired Grip source") {
+            aim.source.id.slot.index = grip.source.id.slot.index;
+        }
+        SECTION("Aim targets a replaced reference") {
+            ++aim.target.id.slot.generation;
+        }
+        SECTION("Aim reuses its target slot under a different generation") {
+            aim.source.id.slot.index = aim.target.id.slot.index;
+        }
+        SECTION("Palm aliases a nonadjacent Grip source as its target") {
+            palm.target.id = grip.source.id;
+        }
+        SECTION("one runtime sample cannot represent two simulation cutoffs") {
+            aim.time.simulation = Horo::Tests::IdentityValue<XRSimulationTime>(81);
+            expected = XRErrors::TimeDomainIncompatible;
+        }
+        fixture.poses.pop_back();
+        const auto append = [&](const XRTrackedPoseKind kind, const XRPoseDescriptor &pose) {
+            const auto sample = XRPoseSample::Create(pose, fixture.session, fixture.origin);
+            REQUIRE(sample.HasValue());
+            fixture.poses.emplace_back(XRTrackedPoseRecord{fixture.controller.id, kind, sample.Value()});
+        };
+        append(XRTrackedPoseKind::Grip, grip);
+        append(XRTrackedPoseKind::Aim, aim);
+        append(XRTrackedPoseKind::Palm, palm);
+        if (valid)
+            CHECK(SnapshotHasValue(fixture.Descriptor(), fixture));
+        else
+            CHECK(SnapshotHasError(fixture.Descriptor(), fixture, expected));
+    }
+
     TEST_CASE("Controller Grip and Aim produce distinct geometry from the same XR cutoff", "[xr][interaction]") {
         TrackingFixture fixture;
         const Math::Vec3 grip{1, 2, 3};
