@@ -595,6 +595,7 @@ target_link_libraries(HoroPlayTopologyPublicHeaderConsumer PRIVATE HoroEngine::P
 add_test(NAME HoroPlayTopologyPublicHeaderConsumer COMMAND HoroPlayTopologyPublicHeaderConsumer)
 
 add_executable(HoroNetworkDebuggerTests
+    unit/runtime/networking/PredictionQualificationTests.cpp
     support/AllocationProbe.cpp
     unit/runtime/networking/NetworkPreviewControlTests.cpp
     unit/runtime/networking/NetworkPredictionDiagnosticsTests.cpp
