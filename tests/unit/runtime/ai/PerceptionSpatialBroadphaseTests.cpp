@@ -117,6 +117,38 @@ namespace Horo::AI {
             CHECK(snapshot.Value()->Query(query).Value().count == 0);
         }
 
+        TEST_CASE("Perception broadphase narrows listener layers before spending candidate slots", "[unit][ai][perception][spatial]") {
+            auto scene = MakeScene(3);
+            const auto view = scene->View();
+            auto listener = Listener(Entity(view, 1));
+            listener.filtering.mask = 0b101;
+            const std::array sources{Source(Entity(view, 2), 1000, 0b110), Source(Entity(view, 3), 2000, 0b001)};
+            PerceptionSpatialBroadphase broadphase;
+            const auto snapshot = broadphase.Publish(view, 1, std::span{&listener, 1}, sources);
+            REQUIRE(snapshot.HasValue());
+            auto query = SightQuery(listener.entity);
+            query.maximumCandidates = 1;
+            query.visibleLayers = 0b011;
+            const auto selected = snapshot.Value()->Query(query);
+            REQUIRE(selected.HasValue());
+            REQUIRE(selected.Value().count == 1);
+            CHECK(selected.Value().candidates.front().entity == sources[1].entity);
+            CHECK_FALSE(selected.Value().truncated);
+
+            query.visibleLayers = 0b010;
+            const auto disjoint = snapshot.Value()->Query(query);
+            REQUIRE(disjoint.HasValue());
+            CHECK(disjoint.Value().count == 0);
+            CHECK(disjoint.Value().examinedSources == 0);
+
+            query.visibleLayers = 0b100;
+            const auto allowed = snapshot.Value()->Query(query);
+            REQUIRE(allowed.HasValue());
+            REQUIRE(allowed.Value().count == 1);
+            CHECK(allowed.Value().candidates.front().entity == sources[0].entity);
+            CHECK(allowed.Value().candidates.front().layers == sources[0].layers);
+        }
+
         TEST_CASE("Perception broadphase publishes spawn and despawn together at the safe point", "[unit][ai][perception][spatial]") {
             auto scene = MakeScene(2);
             const auto before = scene->View();

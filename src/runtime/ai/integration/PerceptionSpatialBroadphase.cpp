@@ -290,8 +290,11 @@ namespace Horo::AI {
         if (!Supports(*listener, query.sense))
             return Result<PerceptionSpatialResult>::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
         PerceptionSpatialResult result;
-        if (!nodes_.empty())
-            Visit(0, *listener, query, result);
+        // A multilayer source must match the query and the listener on the same layer.
+        auto narrowed = query;
+        narrowed.visibleLayers &= listener->filtering.mask;
+        if (narrowed.visibleLayers != 0 && !nodes_.empty())
+            Visit(0, *listener, narrowed, result);
         if (!authorization_->IsCurrent() || listener->ownerCancellation.IsCancellationRequested())
             return Result<PerceptionSpatialResult>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         return Result<PerceptionSpatialResult>::Success(std::move(result));
