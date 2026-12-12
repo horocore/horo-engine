@@ -155,11 +155,6 @@ namespace Horo::Audio {
     /** @copydoc AudioVoiceRenderRuntime::State::RenderVirtualStream */
     AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::RenderVirtualStream(const std::uint32_t frames) noexcept {
         auto &logical = streamPlayback;
-        if (stream->IsStopped()) {
-            (void)registry->TryCancel(voice);
-            logical.terminalReported = true;
-            return {.terminal = true};
-        }
         if (!logical.loop.enabled && logical.cursor.frame == sourceFrames)
             return FinishVirtualStream();
         bool rendered{};
@@ -184,18 +179,19 @@ namespace Horo::Audio {
             streamPlayback.terminalReported = true;
             return {.terminal = first};
         }
-        if (!sourceFrames && stream->IsStopped())
-            return CancelLiveStream(frames);
+        // Paused voices and buffered playback can skip ring reads, so observe stop before dispatch.
+        if (stream->IsStopped())
+            return CancelStoppedStream(frames);
         if (callback.streamState == AudioVoiceState::Virtual)
             return RenderVirtualStream(frames);
         if (callback.streamState != AudioVoiceState::Playing)
             return {};
         const auto rendered = RenderStreamPcm(frames);
-        return !sourceFrames && stream->IsStopped() ? CancelLiveStream(frames) : rendered;
+        return !sourceFrames && stream->IsStopped() ? CancelStoppedStream(frames) : rendered;
     }
 
-    /** @copydoc AudioVoiceRenderRuntime::State::CancelLiveStream */
-    AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::CancelLiveStream(const std::uint32_t frames) noexcept {
+    /** @copydoc AudioVoiceRenderRuntime::State::CancelStoppedStream */
+    AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::CancelStoppedStream(const std::uint32_t frames) noexcept {
         if (callback.streamState != AudioVoiceState::Cancelled)
             (void)registry->TryCancel(voice);
         callback.streamState = AudioVoiceState::Cancelled;

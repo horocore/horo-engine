@@ -313,6 +313,54 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime, 0);
     }
 
+    TEST_CASE("Service stop cancels paused and buffered package voices before the lifecycle barrier",
+              "[audio][voice_render][stream][lifecycle][qualification]") {
+        for (const bool paused : {false, true}) {
+            CAPTURE(paused);
+            StreamRig rig;
+            auto runtime = rig.Create();
+            auto plan = Plan(Asset());
+            auto staging = Staging();
+            StreamRig::Publish(*runtime, *plan, staging);
+            StreamRig::Start(*runtime, staging);
+            REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+            const auto first = runtime->Render(1);
+            REQUIRE(first.error == nullptr);
+            REQUIRE(first.input.samples.planes[0][0] > 0.0F);
+            runtime->EndBlock();
+            REQUIRE(runtime->Reconcile().applied);
+            if (paused)
+                StreamRig::Control(*runtime, staging, AudioVoiceControl::Pause);
+            const auto cursor = runtime->Cursor();
+            REQUIRE(rig.service->Stop(rig.stream).HasValue());
+
+            const auto allocations = AllocationProbe::Count();
+            const auto frees = AllocationProbe::FreeCount();
+            const auto stopped = runtime->Render(1);
+            const auto allocationEnd = AllocationProbe::Count();
+            const auto freeEnd = AllocationProbe::FreeCount();
+            REQUIRE(stopped.error == nullptr);
+            CHECK(stopped.terminal);
+            CHECK(stopped.input.samples.planes[0][0] == 0.0F);
+            CHECK(stopped.input.samples.planes[1][0] == 0.0F);
+            CHECK(runtime->Cursor().frame == cursor.frame);
+            CHECK(allocationEnd == allocations);
+            CHECK(freeEnd == frees);
+            runtime->EndBlock();
+
+            const auto barrier = paused ? staging.StageReset() : staging.StageSceneUnload(Scope.scene);
+            REQUIRE(barrier.status == AudioCommandStagingStatus::Ok);
+            REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+            CHECK_FALSE(runtime->Render(1).terminal);
+            runtime->EndBlock();
+            CHECK(rig.service->Retire(rig.stream).HasError());
+            rig.Finish(*runtime);
+            const auto terminal = runtime->TerminalSnapshot();
+            REQUIRE(terminal.has_value());
+            CHECK(terminal->terminalReason == AudioVoiceTerminalReason::Cancelled);
+        }
+    }
+
     TEST_CASE("Virtual stream observes service stop during pending realization exactly once", "[audio][virtualization][stream]") {
         StreamRig rig{true};
         auto plan = Plan(Asset());
