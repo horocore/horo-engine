@@ -869,6 +869,7 @@ target_link_libraries(HoroNetworkStreamingInterest PUBLIC HoroEngine::NetworkRun
 
 add_library(HoroPlayTopologyApplication STATIC
         application/network/PlayPreviewWorkspace.cpp
+        application/network/PlayPreviewSession.cpp
         application/network/PlayTopology.cpp
         application/network/PlayTopologyCodec.cpp
         application/network/PlayTopologyStore.cpp)

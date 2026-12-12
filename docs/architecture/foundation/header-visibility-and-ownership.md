@@ -1835,6 +1835,14 @@ hosts opt into complete capability preflight and revision/generation revalidatio
 as described in Networking Architecture. The generated staged header consumer and
 `HoroPlayTopologyPublicHeaderConsumer` verify this additive target boundary.
 
+## NET-008.4 Multiplayer preview process ownership
+
+`HoroEngine::PlayTopologyApplication` owns `Horo/Application/PlayPreviewSession.h`.
+The process runner is forward declared. Only host composition selects the
+runner, compatible targets and an independent admission channel. Existing
+profile users require no new execution capability. The generated consumer
+and `HoroPlayTopologyPublicHeaderConsumer` cover the new contract.
+
 ## NET-008.5 Preview workspace ownership
 
 `HoroEngine::PlayTopologyApplication` owns `Horo/Application/PlayPreviewWorkspace.h`.

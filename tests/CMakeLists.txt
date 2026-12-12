@@ -585,9 +585,19 @@ if(HORO_BUILD_NETWORK_GNS)
     target_link_libraries(HoroNetworkTransportGnsTests PRIVATE HoroEngine::NetworkTransportGNS)
     horo_register_catch_test(HoroNetworkTransportGnsTests LABELS "unit;network;gns;socket")
 endif()
+add_executable(HoroPlayPreviewTestChild support/PlayPreviewTestChild.cpp)
+target_compile_features(HoroPlayPreviewTestChild PRIVATE cxx_std_20)
+if(MINGW)
+    target_link_options(HoroPlayPreviewTestChild PRIVATE -municode)
+endif()
+
 add_executable(HoroPlayTopologyTests
+    unit/application/PlayPreviewNativeTests.cpp
+    unit/application/PlayPreviewSessionTests.cpp
     unit/application/PlayPreviewWorkspaceTests.cpp
     unit/application/PlayTopologyTests.cpp)
+add_dependencies(HoroPlayTopologyTests HoroPlayPreviewTestChild)
+target_compile_definitions(HoroPlayTopologyTests PRIVATE HORO_PREVIEW_TEST_CHILD="$<TARGET_FILE:HoroPlayPreviewTestChild>")
 target_compile_features(HoroPlayTopologyTests PRIVATE cxx_std_20)
 target_link_libraries(HoroPlayTopologyTests PRIVATE HoroEngine::PlayTopologyApplication HoroEngine::Platform nlohmann_json::nlohmann_json)
 horo_register_catch_test(HoroPlayTopologyTests LABELS "unit;network;play_topology;headless")

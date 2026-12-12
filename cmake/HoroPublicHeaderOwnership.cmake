@@ -603,6 +603,7 @@ horo_configure_target_header_boundary(HoroUiTemplateHost PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroPlayTopologyApplication PUBLIC_HEADERS
     Horo/Application/PlayTopology.h
     Horo/Application/PlayPreviewWorkspace.h
+    Horo/Application/PlayPreviewSession.h
 )
 
 horo_configure_target_header_boundary(HoroNetworkDebuggerApplication PUBLIC_HEADERS

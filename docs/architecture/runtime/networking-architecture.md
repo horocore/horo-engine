@@ -1554,6 +1554,42 @@ filesystem and shared GUI context until modal shutdown; the modal owns the store
 and draft and copies committed projections. Cancellation discards only the draft.
 Existing single-session Play behavior remains its own lifecycle authority.
 
+#### Multiplayer preview process ownership
+
+`PlayPreviewWorkspace::Acquire` validates the complete plan before claiming
+a unique generation and run under a private machine scratch root outside
+the project. The listener marker serializes cooperating previews using the
+same root and port. The operating system still arbitrates listener binding.
+Only the host can attest read-only access to project inputs and correct use
+of each child's settings, cache, save, working and diagnostic destinations.
+Closing a panel has no effect on a run.
+
+The application host retains a `PlayPreviewSession`, an `IPlayPreviewHost`
+and a concurrent `IExternalProcessRunner`. Start checks every argument list
+and revalidates the plan before dispatching the listening participant.
+Arguments remain individual UTF-8 strings. The process receives a replacement
+environment with its private writable roots. Diagnostics carry run identity,
+ordinal, role and stream counts. Neither command lines nor raw child output
+enter presentation. The host pumps the owner independently of panel lifetime,
+including while admission is pending. Only independent readiness evidence
+from the exact listener run permits client launch. Every participant must
+be admitted before the group becomes running.
+
+Any exit requests group cancellation. Owner stop, startup timeout, refusal,
+changed preflight evidence and destruction drain all dispatched process trees
+before releasing the listener. Empty temporary directories are pruned. Written
+content, diagnostics and the used run identity remain. If the runner throws
+without confirming termination, the listener marker stays quarantined.
+Recovery requires all owners stopped and independent confirmation of descendant
+exit as documented in `PlayPreviewWorkspace.h`.
+
+The headless native fixture exercises three real processes under the platform
+runner with a test-only readiness channel. The default executable lacks
+a multiplayer admission provider and a matching readiness channel. It
+remains unavailable to this coordinator. The topology editor does not launch
+a gameplay process or infer readiness from stdout.
+
+
 ### Admission provider containment and synchronous event observation
 
 The runtime admission provider boundary catches both standard and non-standard
