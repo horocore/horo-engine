@@ -134,6 +134,8 @@ namespace Horo::AI {
             (void)batch_->Cancel();
         batch_.reset();
         policyAuthorization_.reset();
+        listenerLifetime_ = {};
+        sourceLifetimes_ = {};
         sceneIdentity_ = {};
         history_ = {};
         result_ = {};
@@ -164,16 +166,24 @@ namespace Horo::AI {
     }
 
     /** @copydoc PerceptionSight::ValidateWindow */
-    Result<Math::WorldCoordinate64> PerceptionSight::ValidateWindow(const Runtime::RuntimeSceneView &scene,
-                                                                    const PerceptionSpatialSnapshot &spatial,
-                                                                    const PerceptionSightFrame &frame, const PerceptionSightPolicy &policy,
-                                                                    const std::uint64_t simulationTick) const {
+    Result<const PerceptionSpatialListener *> PerceptionSight::ValidateWindow(const Runtime::RuntimeSceneView &scene,
+                                                                              const PerceptionSpatialSnapshot &spatial,
+                                                                              const PerceptionSightFrame &frame,
+                                                                              const PerceptionSightPolicy &policy,
+                                                                              const std::uint64_t simulationTick) const {
+        using Listener = Result<const PerceptionSpatialListener *>;
         if (batch_ || !ValidConePolicy(policy) || !ValidHistoryPolicy(policy) || !ValidFrame(frame) ||
             (started_ && (simulationTick <= result_.simulationTick || policy != policy_)))
-            return Result<Math::WorldCoordinate64>::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
+            return Listener::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
         if (!ListenerBindingCurrent(scene, spatial, frame))
-            return Result<Math::WorldCoordinate64>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
-        return spatial.ListenerPosition(frame.listener);
+            return Listener::Failure(MakeError(AIErrors::PerceptionSpatialStale));
+        const auto listeners = spatial.Inputs().listeners;
+        const auto found = std::ranges::lower_bound(listeners, frame.listener, {}, &PerceptionSpatialListener::entity);
+        if (found == listeners.end() || found->entity != frame.listener)
+            return Listener::Failure(MakeError(AIErrors::PerceptionSpatialListenerMissing));
+        if (found->ownerCancellation.IsCancellationRequested())
+            return Listener::Failure(MakeError(AIErrors::PerceptionSpatialStale));
+        return Listener::Success(&*found);
     }
 
     /** @copydoc PerceptionSight::Begin */
@@ -181,10 +191,10 @@ namespace Horo::AI {
                                                          const Physics::PhysicsQueryEventCapability &physics,
                                                          const PerceptionSightFrame &frame, const PerceptionSightPolicy &policy,
                                                          PerceptionSightBudget &budget) {
-        const auto listenerPosition = ValidateWindow(scene, spatial, frame, policy, budget.simulationTick);
-        if (listenerPosition.HasError())
-            return Result<PerceptionSightResult>::Failure(listenerPosition.ErrorValue());
-        const auto eye = listenerPosition.Value().Millimeters();
+        const auto listener = ValidateWindow(scene, spatial, frame, policy, budget.simulationTick);
+        if (listener.HasError())
+            return Result<PerceptionSightResult>::Failure(listener.ErrorValue());
+        const auto eye = listener.Value()->position.Millimeters();
         const auto origin = frame.physicsOrigin.Millimeters();
         for (std::size_t axis = 0; axis < eye.size(); ++axis)
             if (std::abs(DeltaMeters(eye[axis], origin[axis])) > 1024.0)
@@ -203,7 +213,7 @@ namespace Horo::AI {
         const auto identity = physics.Identity();
         // An inert Physics capability permits geometric and budget diagnostics, but cannot confirm sight.
         const auto coincident = [&](const PerceptionSpatialCandidate &candidate) {
-            const auto ray = MakeRay(candidate, frame, policy, listenerPosition.Value());
+            const auto ray = MakeRay(candidate, frame, policy, listener.Value()->position);
             return ray && ray->maximumDistanceMeters == 0;
         };
         if (identity.world.IsValid() ||
@@ -221,9 +231,18 @@ namespace Horo::AI {
         InitializeWindow(candidates.Value(), spatial.Revision(), identity, frame, policy, budget.simulationTick);
         result_.listener = frame.listener;
         result_.spatialAuthorization = spatial.ReadAuthorization();
+        // Gameplay can retire a sensor or target while its Scene entity and the spatial publication remain live.
+        const auto sources = spatial.Inputs().sources;
+        listenerLifetime_ = listener.Value()->ownerCancellation;
+        sourceLifetimes_ = {};
         for (std::size_t index = 0; index < result_.count; ++index) {
-            if (const auto error = PrepareCandidate(scene, candidates.Value().candidates[index], listenerPosition.Value(), previous, index,
-                                                    budget.remainingRaycasts);
+            const auto &candidate = candidates.Value().candidates[index];
+            const auto source = std::ranges::lower_bound(sources, candidate.entity, {}, &PerceptionSpatialSource::entity);
+            if (source == sources.end() || source->entity != candidate.entity || source->ownerCancellation.IsCancellationRequested())
+                return Fail(MakeError(AIErrors::PerceptionSpatialStale));
+            sourceLifetimes_[index] = source->ownerCancellation;
+            if (const auto error =
+                    PrepareCandidate(scene, candidate, listener.Value()->position, previous, index, budget.remainingRaycasts);
                 error)
                 return Fail(*error);
         }
@@ -324,11 +343,12 @@ namespace Horo::AI {
 
     /** @copydoc PerceptionSight::Revalidate */
     bool PerceptionSight::Revalidate(const Runtime::RuntimeSceneView &scene, const bool publicationCurrent) {
-        const bool listenerCurrent =
-            publicationCurrent && scene.IsCurrent() && scene.SameIncarnation(sceneIdentity_) && scene.Get(frame_.listener).HasValue();
+        const bool listenerCurrent = publicationCurrent && !listenerLifetime_.IsCancellationRequested() && scene.IsCurrent() &&
+                                     scene.SameIncarnation(sceneIdentity_) && scene.Get(frame_.listener).HasValue();
         bool allCurrent = listenerCurrent;
         for (std::size_t index = 0; index < result_.count; ++index) {
-            if (!listenerCurrent || scene.Get(result_.observations[index].source).HasError()) {
+            if (!listenerCurrent || sourceLifetimes_[index].IsCancellationRequested() ||
+                scene.Get(result_.observations[index].source).HasError()) {
                 result_.observations[index].evidence = PerceptionSightEvidence::Stale;
                 result_.observations[index].visible = false;
                 history_[index] = {};

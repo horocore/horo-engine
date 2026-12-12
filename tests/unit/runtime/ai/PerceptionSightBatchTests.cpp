@@ -3,10 +3,60 @@
 
 #include <algorithm>
 #include <array>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace Horo::AI {
     namespace {
         using namespace SightTest;
+
+        TEST_CASE("Sight retires observations when Gameplay revokes a live endpoint", "[unit][ai][sight][lifetime]") {
+            SightScene scene;
+            CancellationSource lifetime;
+            auto listener = scene.spatial->Inputs().listeners.front();
+            auto source = scene.spatial->Inputs().sources.front();
+            const bool retireListener = GENERATE(true, false);
+            CAPTURE(retireListener);
+            if (retireListener)
+                listener.ownerCancellation = lifetime.Token();
+            else
+                source.ownerCancellation = lifetime.Token();
+            const auto view = scene.scene->View();
+            const auto publication = scene.broadphase.Publish(view, ++scene.revision, std::span{&listener, 1}, std::span{&source, 1});
+            REQUIRE(publication.HasValue());
+            scene.spatial = publication.Value();
+            PerceptionSight sight;
+#if HORO_TEST_PHYSICS_NATIVE
+            SightWorld physics;
+            const auto frame = physics.Queue(sight, scene);
+            const auto current = Publication(physics.capability, frame);
+            SECTION("outstanding rays are cancelled") {
+                REQUIRE(PerceptionSightTestAccess::Pending(sight));
+            }
+            SECTION("completed rays are discarded before consumption") {
+                REQUIRE(physics.world->ProcessQueryBatch().HasValue());
+            }
+            SECTION("a previously visible result is withdrawn on a later read") {
+                REQUIRE(physics.world->ProcessQueryBatch().HasValue());
+                REQUIRE(sight.Poll(view, scene.revision, current).Value().observations[0].visible);
+            }
+#else
+            const Physics::PhysicsQueryEventCapability unavailable;
+            const auto frame = Frame(scene.listener);
+            const auto current = Publication(unavailable, frame);
+            PerceptionSightBudget budget{.simulationTick = 1};
+            REQUIRE(sight.Begin(view, *scene.spatial, unavailable, frame, {}, budget).HasValue());
+#endif
+            lifetime.RequestCancellation();
+            REQUIRE(scene.spatial->ReadAuthorization()->IsCurrent());
+            REQUIRE(view.Get(scene.target).HasValue());
+            REQUIRE(view.Get(scene.listener).HasValue());
+            const auto retired = sight.Poll(view, scene.revision, current);
+            REQUIRE(retired.HasValue());
+            CHECK_FALSE(PerceptionSightTestAccess::Pending(sight));
+            REQUIRE(retired.Value().count == 1);
+            CHECK(retired.Value().observations[0].evidence == PerceptionSightEvidence::Stale);
+            CHECK_FALSE(retired.Value().observations[0].visible);
+        }
 
 #if HORO_TEST_PHYSICS_NATIVE
         TEST_CASE("Sight batches canonical LOS and distinguishes overlap from blocking occlusion", "[unit][ai][sight][canonical]") {
