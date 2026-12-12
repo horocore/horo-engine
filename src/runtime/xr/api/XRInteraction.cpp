@@ -34,7 +34,7 @@ namespace Horo::XR {
             const auto &stage = *referenceSpaces.stage;
             const auto &view = referenceSpaces.view;
             if (!view.id.IsValid() || view.id.session != cutoff.session || !stage.id.IsValid() || stage.id.session != cutoff.session ||
-                view.kind != XRSpaceKind::View || stage.kind != XRSpaceKind::Stage)
+                view.kind != XRSpaceKind::View || stage.kind != XRSpaceKind::Stage || view.id.slot.index == stage.id.slot.index)
                 return Reject<XRStageBounds>(XRErrors::CoordinateSpaceIncompatible);
             if (view.worldOriginRevision != cutoff.origin || stage.worldOriginRevision != cutoff.origin)
                 return Reject<XRStageBounds>(XRErrors::OriginRevisionStale);

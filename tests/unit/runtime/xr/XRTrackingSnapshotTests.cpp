@@ -117,6 +117,25 @@ namespace Horo::XR {
         }
     }  // namespace
 
+    TEST_CASE("XR Stage advice cannot combine two generations of one reference slot", "[xr][tracking-snapshot][comfort]") {
+        TrackingFixture fixture;
+        const auto view = TrackingSpace(fixture.session, XRSpaceKind::View, 11);
+        auto stage = TrackingSpace(fixture.session, XRSpaceKind::Stage, 11);
+        ++stage.id.slot.generation;
+        const XRReferenceSpaceSnapshot references{fixture.session, view, TrackingSpace(fixture.session, XRSpaceKind::Local, 13), stage,
+                                                  XRStageBounds{4, 6}};
+        const auto &prior = fixture.poses.front().sample;
+        auto head = XRPoseSample::Create({fixture.session, view, stage, prior.Purpose(), prior.Time(), prior.Components()}, fixture.session,
+                                         fixture.origin);
+        REQUIRE(head.HasValue());
+        fixture.poses.front().sample = head.Value();
+        const auto snapshot = fixture.Snapshot();
+        const auto advisory = QueryXRStageBoundary(snapshot, DescribeXRInteractionCutoff(snapshot), references, 0.25F);
+        CHECK(HasErrorIdentity(advisory, XRErrors::CoordinateSpaceIncompatible));
+        CHECK(HasErrorIdentity(ClassifyXRStageBoundary(head.Value(), references, fixture.sampledAt, 0.25F),
+                               XRErrors::CoordinateSpaceIncompatible));
+    }
+
     TEST_CASE("XR Stage boundary proximity requires exact current Stage-relative tracking", "[xr][tracking-snapshot][comfort]") {
         TrackingFixture fixture;
         const XRReferenceSpaceSnapshot referenceSpaces{fixture.session, TrackingSpace(fixture.session, XRSpaceKind::View, 11),
