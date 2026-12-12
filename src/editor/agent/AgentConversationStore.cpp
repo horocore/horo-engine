@@ -178,6 +178,10 @@ namespace Horo::Agent {
                     (message.state == MessageState::Streaming && (conversation.archived || index + 1 != messages.size())) ||
                     (!conversation.messages.empty() && message.id <= conversation.messages.back().id))
                     throw std::invalid_argument{"Invalid history sequence"};
+                // Both formats allocate an odd prompt ID and its immediate successor atomically.
+                // Deletion and interleaving may leave gaps between turns, never inside a turn.
+                if (expected == Role::User ? message.id.value % 2 == 0 : message.id.value != conversation.messages.back().id.value + 1)
+                    throw std::invalid_argument{"Invalid history turn identity"};
                 conversation.messages.push_back(std::move(message));
             }
             return conversation;
@@ -201,7 +205,7 @@ namespace Horo::Agent {
                 throw std::invalid_argument{"Invalid history snapshot"};
             const auto &conversations = node.at("conversations");
             History history{ReadUnsigned(node.at("nextConversation")), ReadUnsigned(node.at("nextMessage")), {}};
-            if (history.nextConversation == 0 || history.nextMessage == 0 || !conversations.is_array() ||
+            if (history.nextConversation == 0 || history.nextMessage % 2 == 0 || !conversations.is_array() ||
                 conversations.size() > limits.conversations)
                 throw std::invalid_argument{"Invalid history limits"};
             std::vector<AgentHistoryMessageId> messageIds;

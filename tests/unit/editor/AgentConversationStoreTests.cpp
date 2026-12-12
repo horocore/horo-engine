@@ -366,6 +366,53 @@ namespace Horo::Agent {
         CHECK(project.Image() == image);
     }
 
+    TEST_CASE("Agent history recovers gaps between turns but rejects broken message pairs", "[unit][agent][conversation_history]") {
+        Project project;
+        {
+            auto store = project.Open();
+            const auto first = store.RecordCompleted({.title = "Keep", .userText = "First", .now = 1}, {"Done", {}});
+            REQUIRE(first.HasValue());
+            const auto removed = store.RecordCompleted({.title = "Other", .userText = "Second", .now = 2}, {"Done", {}});
+            REQUIRE(removed.HasValue());
+            REQUIRE(store.Delete(removed.Value().conversation).HasValue());
+            const auto pending = store.BeginTurn(first.Value().conversation, "Third", {}, 3);
+            REQUIRE(pending.HasValue());
+            REQUIRE(pending.Value().value == 6);
+        }
+
+        auto image = project.Image();
+        const auto replaceDigit = [&](const std::string_view field, const char digit) {
+            const auto match = std::ranges::search(image, field);
+            REQUIRE(!match.empty());
+            match.back() = static_cast<std::uint8_t>(digit);
+        };
+        SECTION("a deleted prompt cannot claim a different response") {
+            replaceDigit(R"("id":5)", '3');
+        }
+        SECTION("a response identity cannot begin a turn") {
+            replaceDigit(R"("id":5)", '4');
+            replaceDigit(R"("id":6)", '5');
+        }
+        SECTION("the next turn cannot begin with a response identity") {
+            replaceDigit(R"("nextMessage":7)", '8');
+        }
+        SECTION("deleted turns may leave a gap before a valid interrupted turn") {
+            auto reopened = project.Open();
+            REQUIRE(reopened.Availability() == Availability::Recovered);
+            REQUIRE(reopened.Conversations().size() == 1);
+            const auto &messages = reopened.Conversations().front().messages;
+            REQUIRE(messages.size() == 4);
+            CHECK(messages.back().id.value == 6);
+            CHECK(messages.back().state == MessageState::Incomplete);
+            return;
+        }
+        REQUIRE(project.files.WriteDurable(project.Path(), std::as_bytes(std::span{image})).HasValue());
+        auto reopened = project.Open();
+        CHECK(reopened.Availability() == Availability::Corrupt);
+        CHECK(reopened.Conversations().empty());
+        CHECK(project.Image() == image);
+    }
+
     TEST_CASE("Agent history rejects conflicting response states before recovering an interrupted turn",
               "[unit][agent][conversation_history]") {
         Project project;
