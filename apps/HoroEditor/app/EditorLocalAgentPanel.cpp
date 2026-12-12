@@ -1390,15 +1390,12 @@ namespace Horo::Editor {
                 return ReviewButton(locale, keys[index], sourceReviewButtons_[index], enabled);
             }
 
-            [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, bool enabled) {
-                const auto &visible = LocalizedText(locale, key);
-                buttonLabel_.assign(visible).append("###").append(key);
-                const bool clicked =
-                    Ui::Button({.label = buttonLabel_.c_str(), .enabled = enabled, .style = {.width = Ui::StyleWidth::FillAvailable}});
-                if ((ImGui::IsItemFocused() || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) &&
-                    ImGui::CalcTextSize(visible.c_str()).x + 2.0F * ImGui::GetStyle().FramePadding.x > ImGui::GetItemRectSize().x)
-                    Ui::ShowTooltip(visible.c_str());
-                return clicked;
+            /** @brief Reuse wrapped labels across composer and attachment actions, including repeated file rows. */
+            [[nodiscard]] bool Button(const ILocalizationService &locale, const char *key, const bool enabled) {
+                auto action = buttonLabels_.find(key);
+                if (action == buttonLabels_.end())
+                    action = buttonLabels_.try_emplace(key).first;
+                return ReviewButton(locale, key, action->second, enabled);
             }
 
             /** @brief Tracks only the chat's own active text widgets. */
@@ -3617,7 +3614,7 @@ namespace Horo::Editor {
             std::string prompt_;
             std::string response_;
             std::optional<ModelUsage> modelUsage_;
-            std::string buttonLabel_; /**< Scratch for immediate-mode localized text and stable widget IDs. */
+            std::map<std::string, ReviewButtonPresentation, std::less<>> buttonLabels_;
             std::shared_ptr<EditorCloudModelProfileStore> cloudProfiles_;
             bool cloudMode_{};
             bool cloudProfileBusy_{};

@@ -1339,6 +1339,48 @@ namespace {
         return {};
     }
 
+    TEST_CASE("Chat attachment actions wrap across dock resizes and retain keyboard selection", "[editor][agent][gui][source]") {
+        LocalAgentFixture fixture{"tr-TR", [](PanelContext &context) {
+            context.openSourceSnapshots = [] {
+                return std::span<const SourceDocumentSnapshot>{};
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Review an open file");
+        const auto button = [&](const std::string &text, const char *key) {
+            return FindLoggedButton(text, fixture.gui.localization.Get("editor", key));
+        };
+        constexpr auto offer = "workspace.local_agent.context_file_offer";
+        const auto wide = fixture.DrawnText(720);
+        REQUIRE_FALSE(button(wide, offer).empty());
+        CHECK(button(wide, offer).find('\n') == std::string_view::npos);
+
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        constexpr float width = 185;
+        fixture.Draw(width);
+        const auto narrow = fixture.DrawnText(width);
+        for (const auto *key :
+             {offer, "workspace.local_agent.context_clipboard_report", "workspace.local_agent.context_active_build_diagnostics_offer"}) {
+            CAPTURE(key);
+            CHECK(button(narrow, key).find('\n') != std::string_view::npos);
+        }
+        auto *chat = fixture.ChatWindow();
+        REQUIRE(chat);
+        ImGui::FocusWindow(chat);
+        ImGui::ActivateItemByID(chat->GetID("###context_file_offer"));
+        fixture.Draw(width);
+        const auto picker = fixture.DrawnText(width);
+        CHECK(button(picker, offer).empty());
+        CHECK(button(picker, "workspace.local_agent.context_cancel").find('\n') != std::string_view::npos);
+        ImGui::ActivateItemByID(chat->GetID("###context_cancel"));
+        fixture.Draw(width);
+        const auto restored = fixture.DrawnText(720);
+        CHECK_FALSE(button(restored, offer).empty());
+        CHECK(button(restored, offer).find('\n') == std::string_view::npos);
+    }
+
     TEST_CASE("Narrow Turkish Play pointing buttons wrap and retain their keyboard identity", "[editor][agent][gui][play]") {
         CancellationSource selectionLifetime;
         using Pointing = EditorLocalAgentXrPointingPort;
@@ -1880,7 +1922,7 @@ namespace {
         fixture.Draw(420);
         fixture.Activate("###cloud_use");
         const auto cloud = fixture.DrawnText(330);
-        CHECK(cloud.find("Yerel model kullan") != std::string::npos);
+        CHECK_FALSE(FindLoggedButton(cloud, "Yerel model kullan").empty());
         CHECK_FALSE(FindLoggedButton(cloud, "Play modundaki güncel seçimi incele").empty());
         CHECK(reads == 0);
 
@@ -2080,7 +2122,9 @@ namespace {
             const auto rendered = fixture.DrawnText(width);
             const auto first = rendered.find(label("context_review"));
             REQUIRE(first != std::string::npos);
-            const auto last = rendered.find(label("context_cancel"), first);
+            const auto cancel = FindLoggedButton(std::string_view{rendered}.substr(first), label("context_cancel"));
+            REQUIRE_FALSE(cancel.empty());
+            const auto last = rendered.find(cancel, first);
             REQUIRE(last != std::string::npos);
             CHECK(rendered.find(label("session_model_budget_usage") + " 0/2") != std::string::npos);
             return rendered.substr(first, last - first);
