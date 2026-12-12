@@ -1127,6 +1127,34 @@ namespace Horo::AI {
             cancelled.RequestCancellation();
             REQUIRE(retired->Sync(tick + 1));
             CHECK(retired->Published()->status == QueryExecutionStatus::Cancelled);
+
+            auto incompatible = *published;
+            SECTION("retained result names another generator") {
+                incompatible.generator.generator = MakeIdentity<QueryGeneratorId>(998);
+            }
+            SECTION("retained result exceeds candidate capacity") {
+                incompatible.generated = 10;
+            }
+            SECTION("retained result exceeds the shortlist count") {
+                incompatible.winners.push_back(incompatible.winners.front());
+            }
+            SECTION("retained result claims more evaluations than generated items") {
+                incompatible.evaluated = incompatible.generated + 1;
+            }
+            // Version 1 key for a request with nine candidates and one winner.
+            const std::array canonical{std::byte{1}, std::byte{0}, std::byte{9}, std::byte{0}, std::byte{1}};
+            const QueryCacheKey key{plan.Id(), artifact, canonical, {}, true, true};
+            const QueryExecutionInputs originalInputs{agent, published->sourceContext.lock()};
+            ExecutionProbe probe;
+            const ExecutionSource provider(probe);
+            REQUIRE(cache->Store(view, originalInputs, provider, key, incompatible, tick).Value());
+            auto miss = admit(tick, 1200, {cache, artifact});
+            REQUIRE_FALSE(miss->Sync(tick + 1));
+            RunPointQuery(*miss, tick + 1);
+            REQUIRE(miss->Published());
+            CHECK(miss->Published()->status == QueryExecutionStatus::Completed);
+            CHECK(miss->Published()->winners.size() == 1);
+            CHECK(miss->Published()->generator.generator == published->generator.generator);
         }
 
         TEST_CASE("Adaptive native EQS keeps lease-bearing queries out of its result cache", "[unit][ai][eqs][cache]") {

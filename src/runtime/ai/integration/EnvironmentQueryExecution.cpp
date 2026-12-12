@@ -629,6 +629,13 @@ namespace Horo::AI {
         }
         if (!retained)
             return false;
+        // A retained shortlist must fit the current execution and name its exact generator route.
+        const auto &generator = retained->generator;
+        const auto &admitted = result_.generator;
+        if (generator.stage != admitted.stage || generator.generator != admitted.generator || generator.provider != admitted.provider ||
+            retained->generated > items_.size() || retained->evaluated > retained->generated ||
+            retained->winners.size() > retained->evaluated || retained->winners.size() > settings_.bestCount)
+            return false;
         // The lookup has revalidated source authority. Keep the new submission's provenance and publication tick.
         result_.generated = retained->generated;
         result_.evaluated = retained->evaluated;
