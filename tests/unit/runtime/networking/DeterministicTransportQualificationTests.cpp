@@ -548,6 +548,30 @@ namespace Horo::Network::Qualification {
         }
     }
 
+    TEST_CASE("Explicit closure fences only the selected slot across scheduled restarts", "[network][qualification][chaos]") {
+        const auto closed = ConnectionHandle::Create(1, 3).Value();
+        const auto other = ConnectionHandle::Create(0, 5).Value();
+        const auto next = other.NextGeneration().Value();
+        const std::array topology{closed, other};
+        const std::array timeline{NetworkChaosAction{1, NetworkChaosActionKind::Restart, other},
+                                  NetworkChaosAction{2, NetworkChaosActionKind::Restart, next},
+                                  NetworkChaosAction{3, NetworkChaosActionKind::Restart, closed}};
+        auto descriptor = ChaosDescriptor(topology, timeline);
+        descriptor.transport.budgetCapacity.maximumConnections = 2;
+        descriptor.transport.budgetPolicy.maximumActiveConnections = 2;
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        std::array<DeterministicTransportEvent, 16> events{};
+        REQUIRE(scenario.Close(ChaosScope(), closed).HasValue());
+        REQUIRE(scenario.Advance(ChaosScope(), 1, events).Value() == 2);
+        REQUIRE(scenario.RestartedConnection(ChaosScope(), other).Value() == next);
+        REQUIRE(scenario.Close(ChaosScope(), other).HasError());
+        REQUIRE(scenario.Advance(ChaosScope(), 2, events).Value() == 1);
+        CHECK(scenario.RestartedConnection(ChaosScope(), next).Value() == next.NextGeneration().Value());
+        REQUIRE(scenario.Advance(ChaosScope(), 3, events).HasError());
+        CHECK(scenario.Evidence().actions == 2);
+        CHECK(scenario.Advance(ChaosScope(), 4, events).HasError());
+    }
+
     TEST_CASE("Overlapping generation actions terminalize an undrained restart deterministically", "[network][qualification][chaos]") {
         const auto old = ConnectionHandle::Create(0, 1).Value();
         const std::array topology{old};

@@ -137,6 +137,46 @@ namespace Horo::Application::Internal {
             caps.conditionTimeline = false;
             CHECK(open().HasError());
         }
+        SECTION("an explicit owner close cannot be undone by a later authored restart") {
+            const PlayTopologyUserSettings overrides{.presets = project.presets};
+            const auto local = ParsePlayTopologyOverrides(SerializePlayTopologyOverrides(overrides).Value()).Value();
+            project.presets.front().timeline = {{1, Disconnect}};
+            const auto catalog = ParsePlayTopologies(SerializePlayTopologies(project).Value()).Value();
+            const auto selected = PreflightPlayTopology(catalog, local, profile.id, caps).Value();
+            auto closed = CreateCustomPreviewLink(selected, catalog, local, caps, grant, descriptor).Value();
+            const std::array otherTopology{ConnectionHandle::Create(1, 1).Value()};
+            auto otherDescriptor = descriptor;
+            otherDescriptor.topology = otherTopology;
+            const NetworkPreviewConditionGrant other{grant.scope, otherTopology.front()};
+            auto independent = CreateCustomPreviewLink(selected, catalog, local, caps, other, otherDescriptor).Value();
+            for (std::uint64_t tick = 1; tick <= 8; ++tick) {
+                REQUIRE(closed.Advance(grant.scope, tick, events).HasValue());
+                REQUIRE(independent.Advance(grant.scope, tick, events).HasValue());
+            }
+            REQUIRE(closed.Evidence().disconnects == 1);
+            REQUIRE(closed.Close(grant.scope, grant.connection).HasValue());
+            auto moved = std::move(closed);
+            const auto rejected = moved.Advance(grant.scope, 9, events);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == NetworkChaosErrors::Invalid.code.Value());
+            CHECK(moved.RestartedConnection(grant.scope, grant.connection).HasError());
+            const NetworkPreviewConditionGrant successor{grant.scope, grant.connection.NextGeneration().Value()};
+            CHECK_FALSE(moved.AcceptsPreviewGrant(successor));
+            CHECK_FALSE(NetworkPreviewControl(service, moved, successor).Status().enabled);
+
+            // The identical timeline on the independent endpoint may still complete both restarts.
+            for (std::uint64_t tick = 9; tick <= 11; ++tick)
+                REQUIRE(independent.Advance(grant.scope, tick, events).HasValue());
+            const auto restarted = other.connection.NextGeneration().Value();
+            const NetworkPreviewConditionGrant current{other.scope, restarted.NextGeneration().Value()};
+            NetworkPreviewControl control{service, independent, current};
+            REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Blackout));
+            REQUIRE(control.ApplyPending(current, 12, events).HasValue());
+            const std::array payload{std::byte{1}};
+            CHECK(independent.Send(grant.scope, current.connection, ChannelId{}, TransportTrafficClass::Reliable, 0, payload)
+                      .Value()
+                      .copyCount == 0);
+        }
         SECTION("fixed seed, exact disconnects, active generation and subsequent owner command") {
             for (int repeat = 0; repeat < 2; ++repeat) {
                 auto result = open();

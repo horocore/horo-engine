@@ -178,9 +178,10 @@ namespace Horo::Network {
 
     NetworkChaosScenario::NetworkChaosScenario(NetworkChaosScenario &&other) noexcept
         : descriptor_(other.descriptor_), transport_(std::move(other.transport_)), topology_(other.topology_), timeline_(other.timeline_),
-          checkpoints_(other.checkpoints_), disconnected_(other.disconnected_), pendingRestarts_(other.pendingRestarts_),
-          restarted_(other.restarted_), previewConnection_(other.previewConnection_), evidence_(other.evidence_),
-          nextAction_(other.nextAction_), nextCheckpoint_(other.nextCheckpoint_), stalled_(other.stalled_), terminal_(other.terminal_) {
+          checkpoints_(other.checkpoints_), disconnected_(other.disconnected_), closedByOwner_(other.closedByOwner_),
+          pendingRestarts_(other.pendingRestarts_), restarted_(other.restarted_), previewConnection_(other.previewConnection_),
+          evidence_(other.evidence_), nextAction_(other.nextAction_), nextCheckpoint_(other.nextCheckpoint_), stalled_(other.stalled_),
+          terminal_(other.terminal_) {
         RebindViews();
         other.terminal_ = true;
     }
@@ -254,7 +255,8 @@ namespace Horo::Network {
 
     Result<void> NetworkChaosScenario::ApplyLifecycleAction(const NetworkChaosAction &action) {
         const auto index = TopologyIndex(action.connection);
-        if (index == descriptor_.topology.size() || pendingRestarts_[index].next.IsValid())
+        if (index == descriptor_.topology.size() || pendingRestarts_[index].next.IsValid() ||
+            (action.kind == NetworkChaosActionKind::Restart && closedByOwner_[index]))
             return Fail<void>(NetworkChaosErrors::Invalid);
         if (const auto closed = transport_.Close(action.connection); closed.HasError())
             return Result<void>::Failure(closed.ErrorValue());
@@ -398,6 +400,7 @@ namespace Horo::Network {
             previewConnection_ = {};
             const auto index = TopologyIndex(connection);
             if (index != descriptor_.topology.size()) {
+                closedByOwner_[index] = true;
                 restarted_[index] = {};
                 if (pendingRestarts_[index].previous == connection)
                     pendingRestarts_[index] = {};

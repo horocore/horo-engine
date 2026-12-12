@@ -190,7 +190,7 @@ namespace Horo::Network {
         [[nodiscard]] Result<ConnectionHandle> RestartedConnection(NetworkChaosScope scope, ConnectionHandle previous) const;
 
         /** @brief Cancels one exact selected connection and any deferred restart of that occurrence.
-         * Subsequent incompatible timeline work fails terminally.
+         * An explicit close also blocks future scheduled restarts of that slot. Incompatible timeline work fails terminally.
          * @param scope Exact pinned host/session correlation.
          * @param connection Exact active generation.
          * @return Discarded deliveries or typed stale/terminal failure. */
@@ -229,6 +229,7 @@ namespace Horo::Network {
         std::array<NetworkChaosCheckpoint, 64> checkpoints_{};
         // Owner-thread state only: a next generation cannot open before the previous terminal event is drained.
         std::array<ConnectionHandle, 16> disconnected_{};
+        std::array<bool, 16> closedByOwner_{}; /**< A scripted disconnect is restartable. Explicit owner closure is final. */
         std::array<PendingRestart, 16> pendingRestarts_{};
         std::array<PendingRestart, 16> restarted_{};
         ConnectionHandle previewConnection_{}; /**< Only an active, isolated preview link may accept live commands. */
