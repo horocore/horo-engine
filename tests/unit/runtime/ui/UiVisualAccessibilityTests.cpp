@@ -7,12 +7,22 @@
 #include <limits>
 
 namespace Horo::Runtime::Ui {
+    namespace {
+        ConfigurationSchema VisualUiSchema(const bool validate = true) {
+            ConfigurationSchema schema;
+            for (auto descriptor : MakeUiVisualAccessibilityContribution().settings) {
+                if (!validate)
+                    descriptor.validation = {};
+                REQUIRE(schema.Register(descriptor).HasValue());
+            }
+            REQUIRE(schema.Seal().HasValue());
+            return schema;
+        }
+    }  // namespace
+
     TEST_CASE("UI visual preferences capture scale and contrast atomically and preserve readable typography",
               "[runtime_ui][accessibility][visual]") {
-        ConfigurationSchema schema;
-        for (const auto &descriptor : MakeUiVisualAccessibilityContribution().settings)
-            REQUIRE(schema.Register(descriptor).HasValue());
-        REQUIRE(schema.Seal().HasValue());
+        const auto schema = VisualUiSchema();
         ConfigurationResolutionRequest inputs;
         const auto first = UiVisualAccessibilitySnapshot::Capture(ConfigurationResolver::Resolve(schema, inputs, 1).Value());
         REQUIRE(first.HasValue());
@@ -31,7 +41,35 @@ namespace Horo::Runtime::Ui {
         REQUIRE(first.Value().TextSize(std::numeric_limits<float>::quiet_NaN()).HasError());
         REQUIRE(first.Value().TextSize(std::numeric_limits<float>::max()).HasError());
         inputs.user[SettingKey{"accessibility.visual.ui.ui_scale"}].value = std::int64_t{3001};
-        REQUIRE(UiVisualAccessibilitySnapshot::Capture(ConfigurationResolver::Resolve(schema, inputs, 3).Value()).HasError());
+        REQUIRE(ConfigurationResolver::Resolve(schema, inputs, 3).HasError());
+        const auto malformed = ConfigurationResolver::Resolve(VisualUiSchema(false), inputs, 3);
+        REQUIRE(malformed.HasValue());
+        REQUIRE(UiVisualAccessibilitySnapshot::Capture(malformed.Value()).HasError());
+    }
+
+    TEST_CASE("Invalid UI scale leaves the published contrast and scale unchanged", "[runtime_ui][accessibility][visual]") {
+        ConfigurationService service{VisualUiSchema()};
+        const auto initial = service.Snapshot();
+        const SettingKey scale{"accessibility.visual.ui.ui_scale"};
+        const SettingKey contrast{"accessibility.visual.ui.high_contrast"};
+        ConfigurationDraft draft{.baseRevision = initial.Revision(),
+                                 .proposedValues = {{scale, std::int64_t{3000}}, {contrast, true}},
+                                 .source = ConfigurationSource::User};
+        for (const std::int64_t invalid : {499, 3001}) {
+            auto rejected = draft;
+            rejected.proposedValues.at(scale) = invalid;
+            REQUIRE(service.Commit(rejected).HasError());
+            const auto retained = UiVisualAccessibilitySnapshot::Capture(service.Snapshot());
+            REQUIRE(retained.HasValue());
+            CHECK(retained.Value().Revision() == initial.Revision());
+            CHECK(retained.Value().UiScale() == 1);
+            CHECK_FALSE(retained.Value().HighContrast());
+        }
+        REQUIRE(service.Commit(draft).HasValue());
+        const auto accepted = UiVisualAccessibilitySnapshot::Capture(service.Snapshot());
+        REQUIRE(accepted.HasValue());
+        CHECK(accepted.Value().UiScale() == 3);
+        CHECK(accepted.Value().HighContrast());
     }
 
     TEST_CASE("Visual state indicators use distinct shapes and preserve exact presentation scopes", "[runtime_ui][accessibility][visual]") {

@@ -4,6 +4,9 @@
 
 namespace Horo::Accessibility {
     namespace {
+        constexpr std::int64_t ShakeUnit = 1000;
+        constexpr SettingIntegerRange ShakeMultiplierRange{0, ShakeUnit};
+
         /** @brief Inert safety metadata initialized during host contribution composition. */
         const std::array<SettingKey, 3> &Keys() {
             static const std::array<SettingKey, 3> keys{SettingKey{"accessibility.visual.safety.reduce_motion"},
@@ -20,13 +23,14 @@ namespace Horo::Accessibility {
         const auto &keys = Keys();
         for (std::size_t i = 0; i < keys.size(); ++i) {
             const bool boolean = i < 2;
-            const SettingValue value = boolean ? SettingValue{false} : SettingValue{std::int64_t{1000}};
+            const SettingValue value = boolean ? SettingValue{false} : SettingValue{ShakeUnit};
             contribution.settings.push_back(
                 {keys[i], boolean ? SettingValueType::Boolean : SettingValueType::Integer, value, SettingScope::User,
                  ReloadPolicy::NextFrame, SettingSensitivity::Public,
                  ConfigurationSourcePolicy{ConfigurationSourceMask::User | ConfigurationSourceMask::Session |
                                                ConfigurationSourceMask::Invocation | ConfigurationSourceMask::PackagedProfile,
-                                           false}});
+                                           false},
+                 false, boolean ? SettingValidation{} : SettingValidation{ShakeMultiplierRange}});
         }
         return contribution;
     }
@@ -40,11 +44,11 @@ namespace Horo::Accessibility {
         const auto *motion = motionEntry ? std::get_if<bool>(&motionEntry->value) : nullptr;
         const auto *flash = flashEntry ? std::get_if<bool>(&flashEntry->value) : nullptr;
         const auto *shake = shakeEntry ? std::get_if<std::int64_t>(&shakeEntry->value) : nullptr;
-        if (!motion || !flash || !shake || *shake < 0 || *shake > 1000)
+        if (!motion || !flash || !shake || *shake < ShakeMultiplierRange.minimum || *shake > ShakeMultiplierRange.maximum)
             return Result<VisualSafetySnapshot>::Failure(MakeError(VisualSafetyErrors::InvalidSettings));
         const bool reduceMotion = *motion;
         const bool suppressFlash = *flash;
-        const float multiplier = static_cast<float>(*shake) / 1000;
+        const float multiplier = static_cast<float>(*shake) / ShakeUnit;
         return Result<VisualSafetySnapshot>::Success(VisualSafetySnapshot{std::move(snapshot), reduceMotion, suppressFlash, multiplier});
     }
 
