@@ -86,11 +86,6 @@ add_library(HoroEngine::AudioPlayback ALIAS HoroAudioPlayback)
 target_compile_features(HoroAudioPlayback PUBLIC cxx_std_20)
 target_link_libraries(HoroAudioPlayback PUBLIC HoroEngine::AudioDsp HoroEngine::AudioApi HoroEngine::AudioCommands)
 
-# Only these processing owners share the non-installed rational clock interface.
-foreach(target IN ITEMS HoroAudioDsp HoroAudioPlayback)
-    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/resampling/include")
-endforeach()
-
 add_library(HoroAudioMemory STATIC
         audio/memory/AudioMemoryPool.cpp
         audio/memory/AudioScratchArena.cpp
@@ -154,6 +149,10 @@ add_library(HoroAudioVoiceRender STATIC
         audio/playback/AudioVoiceRenderState.h)
 add_library(HoroEngine::AudioVoiceRender ALIAS HoroAudioVoiceRender)
 target_compile_features(HoroAudioVoiceRender PUBLIC cxx_std_20)
+# Only these processing owners share the non-installed rational clock interface.
+foreach(target IN ITEMS HoroAudioDsp HoroAudioPlayback HoroAudioVoiceRender)
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/resampling/include")
+endforeach()
 target_link_libraries(HoroAudioVoiceRender PUBLIC HoroEngine::AudioPlayback HoroEngine::AudioMixer PRIVATE HoroEngine::SecureMemory)
 
 add_library(HoroAudioMetrics STATIC

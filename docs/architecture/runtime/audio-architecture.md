@@ -1340,9 +1340,11 @@ Zero-length render calls advance neither ramps nor PCM. Malformed buffers leave
 output and state untouched; inactive/paused/terminal output is positive-zero
 silence. Rejected handles and controls allocate nothing and change no state.
 
-At neutral pitch, resident playback and conversion use separate instances of
+At neutral pitch, resident playback, streamed voices and conversion use separate instances of
 the same build-only rate clock. A virtual voice retains its logical remainder
 across realization. A discontinuous seek resets it alongside the converter.
+During a stream pitch ramp the cursor follows the actual displacement reported
+by the converter. A return to neutral pitch preserves that fractional position.
 
 The audible cursor separates a bounded integer source frame and `[0,1)` fraction
 from decoder/resampler look-ahead consumption. Each emitted PCM frame advances by

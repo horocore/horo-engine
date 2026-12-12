@@ -1,6 +1,8 @@
 #include "AudioStreamingTestFixture.h"
 #include "AudioVoiceRenderTestFixture.h"
 
+#include <catch2/generators/catch_generators.hpp>
+
 namespace Horo::Tests::VoiceRenderFixture {
     /** @brief Own the real stream's jobs/package/service in dependency order, sharing admission and detached cleanup assertions. */
     struct StreamRig final {
@@ -9,8 +11,7 @@ namespace Horo::Tests::VoiceRenderFixture {
         std::shared_ptr<AudioStreamingService> service{Audio::StreamingTests::Service(jobs, package)};
         AudioStreamHandle stream;
 
-        explicit StreamRig(const bool seekable = false) {
-            auto request = Audio::StreamingTests::Request();
+        explicit StreamRig(const bool seekable = false, AudioStreamRequest request = Audio::StreamingTests::Request()) {
             request.decoder.seekable = seekable;
             auto admitted = service->Admit(request);
             REQUIRE(admitted.HasValue());
@@ -176,6 +177,107 @@ namespace Horo::Tests::VoiceRenderFixture {
         CHECK(rendered.input.samples.planes[0][0] == 1.0F);
         CHECK(runtime->Cursor().frame == 1);
         rig.Finish(*runtime);
+    }
+
+    TEST_CASE("A stream returning to neutral pitch retains the actual ramp displacement", "[audio][stream][stream-rate]") {
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.frameCount = 64;
+        request.ringFrames = request.lookaheadFrames = 32;
+        StreamRig rig{true, request};
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        auto runtime = rig.Create();
+        auto publication = Request();
+        publication.source.playback.pitch = 2.0F;
+        REQUIRE(runtime->Publish(publication, *plan, staging).Value().status == AudioCommandStagingStatus::Ok);
+        REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+        REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 16));
+        StreamRig::Start(*runtime, staging);
+        REQUIRE(runtime->Render(1).error == nullptr);
+        REQUIRE(runtime->Cursor().frame == 2);
+        runtime->EndBlock();
+        (void)runtime->Reconcile();
+
+        publication.source.playback.pitch = 1.0F;
+        publication.spatial.smoothingFrames = 4;
+        REQUIRE(runtime->Publish(publication, *plan, staging).Value().status == AudioCommandStagingStatus::Ok);
+        REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+        REQUIRE(runtime->Render(4).error == nullptr);
+        // 2 + 1.75 + 1.5 + 1.25 + 1.0. The final target alone cannot reconstruct the ramp.
+        CHECK(runtime->Cursor().frame == 7);
+        CHECK(runtime->Cursor().fraction == 0.5);
+        rig.Finish(*runtime);
+    }
+
+    TEST_CASE("Stream voices agree on the ten millisecond boundary through virtual and physical execution",
+              "[audio][virtualization][stream][stream-rate]") {
+        const auto rate = GENERATE(32'000U, 44'100U, 48'000U);
+        const auto block = GENERATE(7U, 16U);
+        CAPTURE(rate, block);
+        const auto frames = rate / 100;
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.outputFormat.sampleRate = rate;
+        request.decoder.frameCount = frames;
+        request.ringFrames = request.lookaheadFrames = 512;
+        StreamRig rig{true, request};
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        auto conversion = StreamRig::Conversion();
+        conversion.inputRate = rate;
+        auto prepared =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), rig.service, rig.stream, conversion, CoefficientBytes, Descriptor());
+        REQUIRE(prepared.HasValue());
+        auto runtime = std::move(prepared).Value();
+        StreamRig::Publish(*runtime, *plan, staging);
+        StreamRig::Control(*runtime, staging, AudioVoiceControl::StartVirtual);
+
+        // A 48 kHz mixer reaches 10 ms after 480 output frames. Observe the final frame separately.
+        const auto prefix = [&] {
+            for (auto remaining = 479U; remaining != 0;) {
+                const auto count = std::min(block, remaining);
+                const auto rendered = runtime->Render(count);
+                REQUIRE(rendered.error == nullptr);
+                REQUIRE_FALSE(rendered.terminal);
+                remaining -= count;
+            }
+        };
+        SECTION("virtual EOF needs no worker or extra output frame") {
+            prefix();
+            CHECK(runtime->Render(1).terminal);
+            CHECK(runtime->Cursor().frame == frames);
+            CHECK(runtime->Cursor().fraction == 0.0);
+            CHECK_FALSE(runtime->Render(1).terminal);
+            rig.Finish(*runtime, 0);
+        }
+        SECTION("realization seeks to the first sample after an exact virtual wrap") {
+            const AudioVoiceControlRequest loop{
+                .voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 0, frames}};
+            REQUIRE(staging.Submit({Scope, loop}).status == AudioCommandStagingStatus::Ok);
+            REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+            prefix();
+            CHECK_FALSE(runtime->Render(1).terminal);
+            CHECK(runtime->Cursor().frame == 0);
+            CHECK(runtime->Cursor().fraction == 0.0);
+            StreamRig::Control(*runtime, staging, AudioVoiceControl::Realize);
+            REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+            const auto first = runtime->Render(1);
+            REQUIRE(first.error == nullptr);
+            CHECK(first.input.samples.planes[0][0] == 1.0F);
+            rig.Finish(*runtime);
+        }
+        SECTION("realized PCM reaches EOF with the same logical cursor") {
+            StreamRig::Control(*runtime, staging, AudioVoiceControl::Realize);
+            REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, frames));
+            prefix();
+            const auto last = runtime->Render(1);
+            REQUIRE(last.error == nullptr);
+            CHECK(last.input.samples.planes[0][0] > 0.0F);
+            CHECK(runtime->Cursor().frame == frames);
+            CHECK(runtime->Cursor().fraction == 0.0);
+            CHECK(runtime->Render(1).terminal);
+            CHECK_FALSE(runtime->Render(1).terminal);
+            rig.Finish(*runtime);
+        }
     }
 
     TEST_CASE("Realization supersedes a seek suspended before its worker fill", "[audio][virtualization][stream][gapless]") {

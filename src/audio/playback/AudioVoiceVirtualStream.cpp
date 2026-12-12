@@ -79,6 +79,10 @@ namespace Horo::Audio {
         }
         if (!streamPlayback.virtualMode && !stream->RequestPosition(next.frame, loop))
             return &AudioErrors::VoiceAdmissionClosed;
+        if (next.fraction == 0.0) {
+            streamPlayback.ratePhase = {};
+            streamPlayback.exactRate = !callback.active || callback.active->target.pitch == 1.0;
+        }
         streamPlayback.cursor = next;
         streamPlayback.loop = loop;
         callback.buffered = 0;
@@ -105,11 +109,17 @@ namespace Horo::Audio {
     }
 
     /** @copydoc AudioVoiceRenderRuntime::State::AdvanceStream */
-    void AudioVoiceRenderRuntime::State::AdvanceStream(const double sourceAdvance) noexcept {
+    void AudioVoiceRenderRuntime::State::AdvanceStream(const double sourceAdvance, const std::uint32_t outputFrames) noexcept {
         auto &position = streamPlayback.cursor;
-        const double advanced = position.fraction + sourceAdvance;
-        const auto whole = static_cast<std::uint64_t>(advanced);
-        position.fraction = advanced - static_cast<double>(whole);
+        std::uint64_t whole{};
+        if (streamPlayback.exactRate) {
+            whole = streamPlayback.ratePhase.Advance(conversion, position.fraction, outputFrames);
+        } else {
+            // A spatial pitch ramp advances by its measured steps, not by the last target.
+            const double advanced = position.fraction + sourceAdvance;
+            whole = static_cast<std::uint64_t>(advanced);
+            position.fraction = advanced - static_cast<double>(whole);
+        }
         const auto frame = position.frame + std::min(whole, std::numeric_limits<std::uint64_t>::max() - position.frame);
         if (const auto loop = streamPlayback.loop; loop.enabled && frame >= loop.end)
             position.frame = loop.begin + (frame - loop.begin) % (loop.end - loop.begin);
@@ -166,7 +176,7 @@ namespace Horo::Audio {
             return realized;
         const double step = static_cast<double>(conversion.inputRate) / conversion.outputRate * callback.active->target.pitch;
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
-            AdvanceStream(step);
+            AdvanceStream(step, 1);
             if (!logical.loop.enabled && logical.cursor.frame == sourceFrames)
                 return FinishVirtualStream();
         }
@@ -263,7 +273,7 @@ namespace Horo::Audio {
             return progress;
         for (std::uint32_t channel = 0; channel < 2; ++channel)
             std::copy_n(scratch.converted[channel].samples.begin(), progress.produced, scratch.output[channel].samples.begin() + produced);
-        AdvanceStream(progress.sourceAdvance);
+        AdvanceStream(progress.sourceAdvance, progress.produced);
         callback.buffered -= progress.consumed;
         for (std::uint32_t channel = 0; channel < conversion.channels; ++channel)
             std::move(scratch.raw[channel].samples.begin() + progress.consumed,

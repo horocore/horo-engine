@@ -2,6 +2,7 @@
 
 /** @file AudioVoiceRenderState.h @brief Target-private retained publication, callback state and fixed render storage. */
 #include "Horo/Audio/AudioVoiceRenderRuntime.h"
+#include "Horo/Audio/Internal/AudioRatePhase.h"
 
 #include <array>
 #include <atomic>
@@ -80,6 +81,8 @@ namespace Horo::Audio {
         /** @brief Exclusive callback logical time and worker realization handshake. */
         struct StreamPlayback final {
             AudioVoiceCursor cursor;
+            Detail::AudioRatePhase ratePhase;
+            bool exactRate{true}; /**< Only until a pitch change leaves the rational grid, or an explicit position reset. */
             AudioVoiceLoop loop;
             bool virtualMode{};
             bool realizing{};
@@ -145,7 +148,7 @@ namespace Horo::Audio {
         /** @brief Discard bounded preparation lag and resume physical execution only when current PCM is available. */
         AudioVoiceMixRenderResult TryRealizeStream(std::uint32_t frames, bool &rendered) noexcept;
         /** @brief Advance source time, preserving exclusive loop phase and bounded fractional state. */
-        void AdvanceStream(double sourceAdvance) noexcept;
+        void AdvanceStream(double sourceAdvance, std::uint32_t outputFrames) noexcept;
         /** @brief Silence-only virtual work and bounded catch-up of a worker-positioned ring. */
         AudioVoiceMixRenderResult RenderVirtualStream(std::uint32_t frames) noexcept;
         /** @brief Render owned resident PCM once, then apply the prepared spatial matrix without double rate conversion. */
