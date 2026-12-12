@@ -4,6 +4,8 @@ target_sources(HoroAudioApiPublicHeaderConsumer PRIVATE support/AudioStreamingFa
 target_sources(HoroAudioSceneModelPublicHeaderConsumer PRIVATE support/AudioSpatialPublicContract.cpp)
 
 set(audio_test_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/audio-core")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/audio/api/AudioMiddlewareBanks.h"
+    "${audio_test_headers}/AudioMiddlewareBanks.h")
 horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/audio/api/AudioMiddlewareEventBridge.h"
     "${audio_test_headers}/AudioMiddlewareEventBridge.h")
 horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/audio/api/AudioHandleRegistry.h"
@@ -24,6 +26,7 @@ add_executable(HoroAudioApiTests
         unit/runtime/audio/AudioAcousticDebugTests.cpp
         unit/runtime/audio/AudioMiddlewareVoiceBudgetTests.cpp
         unit/runtime/audio/AudioMiddlewareEventBridgeTests.cpp
+        unit/runtime/audio/AudioMiddlewareBanksTests.cpp
         unit/runtime/audio/AudioAcousticGeometryTests.cpp
         unit/runtime/audio/AudioAcousticBakeTests.cpp
         unit/runtime/audio/AudioAcousticPathsTests.cpp

@@ -3211,6 +3211,19 @@ decision. No native driver is opened as a fallback. The host must keep the
 session and adapter pinned until `Close` confirms detachment, even after
 partial initialization. A replacement needs a fresh grant and session.
 
+AUD-016.4 uses the private `AudioMiddlewareBanks` owner for EventBridge package activation.
+The package host supplies verified identities, license approval and strong leases for a complete
+generation of up to 32 assets. A neutral initialization bank roots the dependency graph. Localized
+event banks and streamed media match the selected language or use neutral content. Every registered
+event has one owning event bank. Activation checks target, version, revision, digest and peak resident
+cost including reload overlap before publishing the registry. Failed loads preserve the previous leases.
+An idle device rebind keeps the exact mapping and content generation.
+
+Unload closes ordinary submissions and allows stops, cancellations and retirement observations.
+The owner keeps all pins until proxy voices, tails and external readers have drained. A busy owner
+must be retained. Release runs in reverse dependency order. The package host and trusted adapter
+remain responsible for file verification, bank parsing, stream preparation and quiescence evidence.
+
 For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
 through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
 numeric observation. When the slot is occupied the newer observation is
