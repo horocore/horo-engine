@@ -608,8 +608,12 @@ namespace Horo::Editor {
             return {AmbiguousTiming, {}};
         if (PointingSourceRetired())
             return {InvalidSpatialEvidence, {}};
-        if (count_ == 0 && unlocatedCount_ == 0)
+        if (count_ == 0 && unlocatedCount_ == 0) {
+            // Speech alone may omit XR evidence. A supplied publication must still belong to this session.
+            if (cutoff != XR::XRInteractionCutoff{} && !ValidCutoff(cutoff, context_->Identity().xrSession))
+                return {StaleEvidence, {}};
             return ImmersiveCommandEnvelope::Assemble(*context_, speech);
+        }
         // A sealed, nonempty batch gets its own lifetime before it can be published.
         return ImmersiveCommandEnvelope::Assemble(*context_, speech,
                                                   ImmersiveSpatialHistoryView{*context_, cutoff, std::span{observations_}.first(count_),

@@ -560,8 +560,14 @@ namespace Horo::Editor {
             ImmersiveSpatialCapture emptyCapture;
             emptyCapture.Begin(context);
             emptyCapture.Seal();
-            for (const auto invalid : {missingOrigin, missingTracking, missingTimestamp}) {
+            CHECK(emptyCapture.Assemble(speech, cutoff).status == SpeechOnly);
+            CHECK(emptyCapture.Assemble(speech, {}).status == SpeechOnly);
+            CHECK_FALSE(emptyCapture.AssemblePreview(speech, {}).envelope);
+            for (const auto invalid : {foreign, missingOrigin, missingTracking, missingTimestamp}) {
                 CHECK_FALSE(speechOnly.envelope->IsCurrent(invalid));
+                const auto rejected = emptyCapture.Assemble(speech, invalid);
+                CHECK(rejected.status == StaleEvidence);
+                CHECK_FALSE(rejected.envelope);
                 CHECK_FALSE(emptyCapture.AssemblePreview(speech, invalid).envelope);
                 CHECK_FALSE(ImmersiveCommandEnvelope::Assemble(context, speech, ImmersiveSpatialHistoryView{context, invalid, {}}).envelope);
             }
