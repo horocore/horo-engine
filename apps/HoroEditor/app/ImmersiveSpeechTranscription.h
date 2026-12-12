@@ -262,6 +262,7 @@ namespace Horo::Editor {
         std::stop_source release_{std::nostopstate}; /**< Revocation source for the last published hypothesis. */
         std::unique_ptr<ISpeechProviderStream> stream_;
         std::unique_ptr<ProviderWindow> providerWindow_;
+        std::function<void(SpeechTranscriptionStatus)> onFailure_; /**< Nonthrowing worker notification before provider shutdown. */
         std::chrono::steady_clock::time_point deadline_{};
         std::chrono::milliseconds providerBudget_;
         std::uint64_t nextFrame_{};

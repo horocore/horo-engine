@@ -206,6 +206,29 @@ namespace Horo::Editor {
             CHECK_FALSE(completed.evidence);
         }
 
+        TEST_CASE("Speech worker stops listening while a rejected audio block is still tearing down", "[agent][immersive][speech]") {
+            RetirementGate gate;
+            SpeechWorkerFixture fixture;
+            fixture.Start(0.9F, false, false, "Both blocks", nullptr, &gate);
+            // The fixture expects 0.25 for the first block and rejects this otherwise valid sample.
+            const std::array<Audio::AudioSample, 1> pcm{0.5F};
+            const Capture::AudioCapturedBlock first{.start = {5, 1'000'000}, .firstFrame = 0, .sequence = 1, .frames = 1};
+            REQUIRE(fixture.worker.Submit(first, pcm) == Accepted);
+            REQUIRE(gate.entered.try_acquire_for(std::chrono::seconds{2}));
+            CHECK(fixture.worker.Busy());
+            CHECK_FALSE(fixture.worker.ReadProgress());
+            const Capture::AudioCapturedBlock second{.start = {5, 1'020'833}, .firstFrame = 1, .sequence = 2, .frames = 1};
+            CHECK(fixture.worker.Submit(second, pcm) == ProviderUnavailable);
+            auto tail = Capture::AudioCaptureBuffer::Create(fixture.source);
+            REQUIRE(tail.HasValue());
+            CHECK(fixture.worker.Seal(std::move(tail).Value()) == ProviderUnavailable);
+            gate.release.release();
+            const auto update = WaitForUpdate(fixture.worker);
+            CHECK(update.status == ProviderUnavailable);
+            CHECK_FALSE(update.evidence);
+            CHECK_FALSE(fixture.worker.Busy());
+        }
+
         TEST_CASE("Speech worker drains live PCM before its sealed tail and preserves lease revocation", "[agent][immersive][speech]") {
             std::promise<void> retired;
             const auto providerReleased = retired.get_future();

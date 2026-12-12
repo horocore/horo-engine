@@ -424,6 +424,8 @@ namespace Horo::Editor {
 
     SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
         status_ = status;
+        if (onFailure_)
+            onFailure_(status);
         release_.request_stop();
         RetireProvider();
         return status_;

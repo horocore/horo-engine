@@ -238,6 +238,10 @@ namespace Horo::Editor {
                 ImmersiveSpeechTranscription::Prepare(owner, context, source, locale, minimumConfidence, shared->cancel.get_token());
             if (!prepared.stream)
                 return prepared.status;
+            // Provider cancellation may block after a failed append. Stop accepting microphone input immediately.
+            prepared.stream->onFailure_ = [shared](const SpeechTranscriptionStatus status) noexcept {
+                shared->failure.store(status);
+            };
             if (!worker_.Start(Agent::AgentBackgroundTurn<SpeechTranscriptionUpdate>::Operation{
                     [shared, provider = std::move(provider), stream = std::move(prepared.stream)](std::stop_token stop) {
                 auto update = shared->Run(*stream, *provider, stop);
