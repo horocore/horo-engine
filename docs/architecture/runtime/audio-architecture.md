@@ -3129,6 +3129,17 @@ third-party C++ ABI. Packaged middleware negotiates ADR-069/ADR-072 versioned C
 tables and is wrapped by a private Horo adapter target. STL, exceptions, vendor SDK
 types and allocator ownership do not cross that binary seam.
 
+For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
+through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
+numeric observation. When the slot is occupied the newer observation is
+dropped and the transport counter increases. The adapter's own drop total
+remains separate. Missing and unsupported counters are distinct from a measured
+zero. Control consumes each revision once and maps the optional producer time
+with the ordinary sample-clock correlation. A stale mapping cannot replace the
+measured cursor. Only telemetry uses this path. Fault recovery and lifecycle
+acknowledgements retain their normal delivery guarantees. Quiesce the bridge
+on any scope change. Vendor queries and private labels stay outside the bridge.
+
 Backend replacement may bypass Horo's native `MixerGraph` and `VoiceRegistry`,
 but it must still consume normalized frontend frames, apply the effective Horo
 budget/profile and publish bounded observations/stats. Native Horo source/bus/DSP/

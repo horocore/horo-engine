@@ -225,6 +225,7 @@ add_executable(HoroAudioMetricsTests
     support/AllocationProbe.cpp
     unit/runtime/audio/AudioMetricExtractionTests.cpp
     unit/runtime/audio/AudioProfilerCaptureTests.cpp
+    unit/runtime/audio/AudioMiddlewareStatsTests.cpp
     unit/runtime/audio/AudioMetricsTests.cpp
 )
 target_include_directories(HoroAudioMetricsTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)

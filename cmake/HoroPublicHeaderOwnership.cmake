@@ -915,6 +915,7 @@ horo_configure_target_header_boundary(HoroAudioApi PUBLIC_HEADERS
     Horo/Audio/AudioFailureRecovery.h
     Horo/Audio/AudioConcurrencyGroup.h
     Horo/Audio/AudioVoiceAdmission.h
+    Horo/Audio/AudioMiddlewareModel.h
     Horo/Audio/AudioVoiceStateMachine.h
     Horo/Audio/AudioVoiceControls.h
     Horo/Audio/AudioResamplerPlan.h
@@ -1007,6 +1008,7 @@ horo_configure_target_header_boundary(HoroAudioCommands PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroAudioMetrics PUBLIC_HEADERS
     Horo/Audio/AudioMetricExtraction.h
     Horo/Audio/AudioProfilerCapture.h
+    Horo/Audio/AudioMiddlewareStats.h
     Horo/Audio/AudioMetrics.h
 )
 horo_configure_target_header_boundary(HoroAndroidInputIntegration PUBLIC_HEADERS

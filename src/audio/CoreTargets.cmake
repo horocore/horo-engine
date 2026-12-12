@@ -140,6 +140,7 @@ target_link_libraries(HoroAudioVoiceRender PUBLIC HoroEngine::AudioPlayback Horo
 add_library(HoroAudioMetrics STATIC
         audio/metrics/AudioMetricExtraction.cpp
         audio/metrics/AudioProfilerCapture.cpp
+        audio/metrics/AudioMiddlewareStats.cpp
         audio/metrics/AudioMetrics.cpp
         audio/metrics/AudioMetricTelemetry.cpp
 )
