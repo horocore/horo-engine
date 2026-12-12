@@ -843,10 +843,10 @@ namespace Horo::AI {
                                                                                          BlackboardInstance &blackboard,
                                                                                          const std::uint64_t simulationTick) {
         using PublicationResult = Result<PerceptionPublicationSnapshot>;
-        const auto spatial = filtering.Current();
         const auto view = scene.View();
-        if (!spatial || spatial->Scene() != view.RuntimeId() || !MatchesBinding(view, blackboard) ||
-            memory.SceneIncarnation() != view.RuntimeId().value || binding_.agent != memory.Agent())
+        const auto spatial = filtering.CurrentFor(view);
+        if (!spatial || !MatchesBinding(view, blackboard) || memory.SceneIncarnation() != view.RuntimeId().value ||
+            binding_.agent != memory.Agent())
             return PublicationResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (current_ && (simulationTick < current_->simulationTick || current_->revision == std::numeric_limits<std::uint64_t>::max()))
             return PublicationResult::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
@@ -885,7 +885,7 @@ namespace Horo::AI {
     Result<PerceptionPublicationSnapshot> PerceptionPublication::Current(const Runtime::RuntimeSceneView &scene,
                                                                          const PerceptionSpatialBroadphase &filtering,
                                                                          const BlackboardInstance &blackboard) const {
-        if (!current_ || filtering.Current() != filtering_ || !MatchesBinding(scene, blackboard))
+        if (!current_ || filtering.CurrentFor(scene) != filtering_ || !MatchesBinding(scene, blackboard))
             return Result<PerceptionPublicationSnapshot>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (blackboard.RevisionAtSafePoint() != current_->blackboardRevision)
             return Result<PerceptionPublicationSnapshot>::Failure(MakeError(AIErrors::PerceptionSpatialStale));

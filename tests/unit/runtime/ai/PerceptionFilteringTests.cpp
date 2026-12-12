@@ -262,6 +262,35 @@ namespace Horo::AI {
                     .count == 0);
         }
 
+        TEST_CASE("Perception publication rejects filtering from a different Scene with the same IDs", "[unit][ai][perception][filter]") {
+            PublicationFixture owner;
+            PublicationFixture foreign;
+            const auto view = owner.scene->View();
+            REQUIRE(view.RuntimeId() == foreign.scene->View().RuntimeId());
+            REQUIRE_FALSE(view.SameIncarnation(foreign.scene->View()));
+            REQUIRE(owner.listener.entity == foreign.listener.entity);
+            REQUIRE(owner.source.entity == foreign.source.entity);
+            foreign.source.visibility = PerceptionGameplayVisibility::Hidden;
+            foreign.Publish(2);
+
+            const auto publishForeign = [&](const std::uint64_t tick) {
+                return owner.Publication().PublishAtBlackboardSync(*owner.scene, foreign.broadphase, owner.memory, *owner.blackboard, tick);
+            };
+            const auto initialRevision = owner.blackboard->RevisionAtSafePoint();
+            ExpectError(publishForeign(1), AIErrors::PerceptionSpatialStale);
+            CHECK(owner.blackboard->RevisionAtSafePoint() == initialRevision);
+            const auto admitted = owner.Sync();
+            REQUIRE(admitted.HasValue());
+            REQUIRE(admitted.Value().memory.count == 1);
+
+            ExpectError(publishForeign(2), AIErrors::PerceptionSpatialStale);
+            CHECK(owner.blackboard->RevisionAtSafePoint() == admitted.Value().blackboardRevision);
+            const auto current = owner.Publication().Current(view, owner.broadphase, *owner.blackboard);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value().revision == admitted.Value().revision);
+            CHECK(owner.Read(owner.keys.sources).count == 1);
+        }
+
         TEST_CASE("EQS perceived candidates use only current authorized actors in stable order", "[unit][ai][eqs][generator]") {
             PublicationFixture fixture(3);
             auto view = fixture.scene->View();
