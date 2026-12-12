@@ -243,4 +243,26 @@ namespace {
         REQUIRE(replay == std::array{Status::Ready, Status::Rendered});
         CHECK(two.right == reference);
     }
+
+    TEST_CASE("A foreign runtime cannot open a local generator gate or consume its request", "[generator][qualification]") {
+        const auto plan = Compile(0);
+        auto pool = GeneratorVoicePool::Prepare(plan, Resources(), Limits(plan)).Value();
+        Block block;
+        const MixerVoiceInput input{{Owner, 1, 1}, 1, 0, block.View()};
+        REQUIRE(pool.Start(input.voice, Seed) == Status::Ready);
+        const auto owner = IdOf<AudioRuntimeId>(18);
+        const AudioCommandScope foreign{owner, Scope.epoch, {owner, 1, 1}};
+        const AudioSampleClock clock{owner, foreign.epoch, 2, 1, 128, 48'000, {1, 1}};
+        auto batch = Opening(input.voice, 1);
+        for (auto &item : std::span{batch.commands}.first(batch.commandCount))
+            item.scope = foreign;
+        CHECK(Checked([&] { return pool.ApplyBatch(foreign, clock, batch).status; }) == Status::InvalidBlock);
+        REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+        CHECK(std::ranges::all_of(block.left, [](float value) { return value == 0; }));
+
+        const AudioSampleClock local{Owner, Scope.epoch, 2, 1, 144, 48'000, {1, 1}};
+        batch = Opening(input.voice, 1);
+        batch.target.sampleFrame = local.sampleFrame;
+        CHECK(Checked([&] { return pool.ApplyBatch(Scope, local, batch).status; }) == Status::Ready);
+    }
 }  // namespace

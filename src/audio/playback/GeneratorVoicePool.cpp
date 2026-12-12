@@ -359,7 +359,7 @@ namespace Horo::Audio {
         const auto &request = first->request;
         completion.request = request;
         const auto &target = batch.target;
-        if (!state_ ||
+        if (!state_ || scope.owner != state_->limits.owner ||
             target.kind != AudioCommandTargetKind::ExactSampleFrame || !target.clockGeneration || !target.discontinuityRevision ||
             target.sampleFrame != clock.sampleFrame || target.clockGeneration != clock.generation ||
             target.discontinuityRevision != clock.discontinuityRevision || clock.state != AudioSampleClockState::Running ||
