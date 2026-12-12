@@ -5,6 +5,8 @@
  */
 #include "Horo/Physics/CharacterWorld.h"
 
+#include <vector>
+
 namespace Horo::Character::Detail {
     /** @brief Matches one attempt within the exact borrowed Character owner. */
     struct CharacterSceneTickAttempt final {
@@ -20,6 +22,38 @@ namespace Horo::Character::Detail {
         CharacterRootMotionIntent intent;
     };
 
+    /** @brief Host-owned, same-generation movement history. Storage is reserved before the first tick. */
+    class CharacterMovementJournal final {
+        friend class CharacterSceneFixedAccess;
+
+        struct Frame final {
+            CharacterWorldDescriptor owner;
+            std::uint64_t tick{};
+            Duration delta;
+            std::size_t offset{};
+            std::size_t count{};
+        };
+
+        CharacterMovementJournal(std::uint32_t frames, std::uint32_t commands) : frameLimit_(frames), commandLimit_(commands) {
+            frames_.reserve(frames);
+            commands_.resize(commands);
+        }
+
+        const std::uint32_t frameLimit_;
+        const std::uint32_t commandLimit_;
+        std::vector<Frame> frames_;
+        std::vector<CharacterMovementRequest> commands_;
+
+    public:
+        CharacterMovementJournal(const CharacterMovementJournal &) = delete;
+        CharacterMovementJournal &operator=(const CharacterMovementJournal &) = delete;
+
+        /** @brief Number of complete frames, including explicit empty ticks. */
+        [[nodiscard]] std::size_t Size() const noexcept {
+            return frames_.size();
+        }
+    };
+
     /** @brief Synchronous input from the paired Scene Physics owner. */
     struct CharacterSceneFixedInput final {
         Duration delta;
@@ -30,11 +64,27 @@ namespace Horo::Character::Detail {
         std::optional<CharacterTeleportRequest> teleport; /**< Exclusive placement for one controller in this attempt. */
         CancellationToken teleportLifetime;               /**< A revoked source cannot publish its staged placement. */
         bool skipUnavailableTeleport{}; /**< Keep the tick when placement is obstructed or another motion source owns it. */
+        const CharacterMovementJournal *history{}; /**< When present, replaces live movement input for this attempt only. */
     };
 
     /** @brief Splits the existing command solver from its publication for scheduler-owned composition. */
     class CharacterSceneFixedAccess final {
     public:
+        /** @brief Reserves a finite coordinator-owned journal within the world's command capacity.
+         * @param world Active owner. @param frames Maximum ticks. @param commands Total movement records.
+         * @return Empty journal or a typed capacity or lifecycle failure.
+         */
+        [[nodiscard]] static Result<std::unique_ptr<CharacterMovementJournal>> PrepareJournal(const CharacterWorld &world,
+                                                                                              std::uint32_t frames, std::uint32_t commands);
+
+        /** @brief Copies one complete host-provided movement frame before staging it.
+         * @param world Exact active owner. @param history Destination retained by the coordinator.
+         * @param tick Next local tick. @param delta Fixed quantum. @param commands All sequences, including replacements.
+         * @return Success or a typed error without advancing the journal or modifying the world.
+         */
+        [[nodiscard]] static Result<void> Record(const CharacterWorld &world, CharacterMovementJournal &history, std::uint64_t tick,
+                                                 Duration delta, std::span<const CharacterMovementRequest> commands);
+
         /** @brief Freezes the exact queue and resolves movement without publishing. The world owns one live candidate.
          * @param world Exact paired Character owner. @param attempt The scheduler's current attempt for the local tick.
          * @param input Fixed quantum and paired Physics evidence borrowed for this call.

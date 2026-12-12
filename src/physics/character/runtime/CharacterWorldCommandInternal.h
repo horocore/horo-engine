@@ -188,6 +188,57 @@ namespace Horo::Character::Detail {
         impl.pendingCommands.store(static_cast<std::uint32_t>(impl.fastPath.Commands().size()));
     }
 
+    /** @brief Requires every sequence in the journal, including commands superseded in the same tick. */
+    [[nodiscard]] Result<void> ValidateRecordedCommands(const auto &impl, std::uint64_t tick,
+                                                        std::span<const CharacterMovementRequest> commands) {
+        const CharacterMovementRequest *prior{};
+        for (const auto &command : commands) {
+            if (command.tick != tick)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Movement belongs to a different tick."));
+            if (auto valid = ValidateAdmissionRequest(impl, command); valid.HasError())
+                return valid;
+            if (auto routed = ValidateLockedCommandRouting(impl, command); routed.HasError())
+                return routed;
+            const auto record = impl.controllers.Resolve(command.controller);
+            if (record.HasError())
+                return Result<void>::Failure(record.ErrorValue());
+            if (auto state = ValidateCommandMutationState(*record.Value(), command); state.HasError())
+                return state;
+            const auto previous =
+                prior && prior->controller == command.controller ? prior->sequence : impl.closedSequences[command.controller.slot.index];
+            if (command.sequence <= previous)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Duplicate or stale movement sequence."));
+            if (command.sequence - previous != 1)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Missing movement sequence."));
+            prior = &command;
+        }
+        return Result<void>::Success();
+    }
+
+    /** @brief Freezes an immutable journal frame without mixing in producer arrivals or discarding live work. */
+    [[nodiscard]] Result<void> FreezeRecordedFrame(auto &impl, const CharacterFixedTickInput &input,
+                                                   std::span<const CharacterMovementRequest> commands) {
+        if (const auto targets = ValidatePlatformTargets(impl, input); targets.HasError())
+            return targets;
+        const auto queueLock = impl.synchronization.LockCommands();
+        if (!impl.fastPath.Commands().empty())
+            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState, "Movement replay requires an empty live queue."));
+        if (commands.size() > impl.settings.Values().work.maximumCommandsPerTick)
+            return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        if (auto valid = ValidateRecordedCommands(impl, input.tick, commands); valid.HasError())
+            return valid;
+        auto &scratch = impl.fastPath.CommandScratch();
+        scratch.clear();
+        for (const auto &command : commands)
+            scratch.push_back({command});
+        if (auto valid = ValidateFrozenCommands(impl); valid.HasError())
+            return valid;
+        // The recorded frame has no live entries against which a future producer could check sequence order.
+        // Close all admissions until the ordinary Scene commit or abort releases the fence.
+        impl.frozenSceneTick.store(std::numeric_limits<std::uint64_t>::max());
+        return Result<void>::Success();
+    }
+
     /** @brief Canonicalizes the eligible frame and freezes it to producers under the queue lock. */
     [[nodiscard]] Result<void> FreezeCommandFrame(auto &impl, const CharacterFixedTickInput &input, const bool retainForScene = false) {
         if (const auto targets = ValidatePlatformTargets(impl, input); targets.HasError())

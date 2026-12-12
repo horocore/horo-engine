@@ -532,6 +532,97 @@ namespace Horo::Character {
             CHECK(world.PublishedTick().completedTick == 1);
         }
 
+        TEST_CASE("Character movement journal owns complete ordered frames and retries through the ordinary Scene solver",
+                  "[physics][character][journal]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            const auto delta = FixedTick(1).fixedDelta;
+            auto journal = Access::PrepareJournal(world, 2, 2).Value();
+            std::array commands{Movement(spawned.controller, 1, 2), Movement(spawned.controller, 1, 1)};
+            commands[0].desiredVelocityMetersPerSecond = Math::Vec3{6, 0, 0};
+            const Detail::CharacterSceneFixedInput input{.delta = delta, .history = journal.get()};
+            CHECK(Access::Stage(world, {1, 1}, input).HasError());
+            const auto before = Tests::AllocationProbe::Count();
+            const auto recorded = Access::Record(world, *journal, 1, delta, commands);
+            const auto after = Tests::AllocationProbe::Count();
+            REQUIRE(recorded.HasValue());
+            CHECK(after == before);
+            CHECK(journal->Size() == 1);
+            CHECK(Access::Record(world, *journal, 1, delta, commands).HasError());
+            commands[0].desiredVelocityMetersPerSecond = Math::Vec3{30, 0, 0};
+            REQUIRE(Access::Stage(world, {1, 2}, input).HasValue());
+            CHECK(world.QueueMovementCommand(Movement(spawned.controller, 2, 1)).HasError());
+            const auto staged = Access::ReadMovement(world, {1, 2}, spawned.controller);
+            REQUIRE(staged.HasValue());
+            REQUIRE(staged.Value());
+            CHECK(staged.Value()->finalPosition.x == Catch::Approx(0.1F));
+            Access::Abort(world, {1, 2});
+            CHECK(world.PublishedTick().completedTick == 0);
+            CHECK(world.TickStatistics().pendingCommands == 0);
+            REQUIRE(Access::Stage(world, {1, 3}, input).HasValue());
+            Access::Commit(world, {1, 3});
+            REQUIRE(world.PublishedTick().appliedCommands == 1);
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.1F));
+            CHECK(world.QueueMovementCommand(Movement(spawned.controller, 2, 2)).HasError());
+            const auto next = Movement(spawned.controller, 2, 3);
+            const auto full = Access::Record(world, *journal, 2, delta, std::array{next});
+            REQUIRE(full.HasError());
+            CHECK(full.ErrorValue().code.Value() == CharacterErrors::CapacityExceeded.code.Value());
+            REQUIRE(Access::Record(world, *journal, 2, delta, {}).HasValue());
+            REQUIRE(Access::Stage(world, {2, 4}, input).HasValue());
+            Access::Commit(world, {2, 4});
+            CHECK(world.PublishedTick().appliedCommands == 0);
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.1F));
+            CHECK(Access::Record(world, *journal, 3, delta, {}).HasError());
+        }
+
+        TEST_CASE("Character movement journal rejects incomplete history and stale routing without consuming live input",
+                  "[physics][character][journal]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            const auto delta = FixedTick(1).fixedDelta;
+            auto journal = Access::PrepareJournal(world, 2, 2).Value();
+            const auto first = Movement(spawned.controller, 1, 1);
+            CHECK(Access::Record(world, *journal, 2, delta, {}).HasError());
+            CHECK(Access::Record(world, *journal, 1, delta, std::array{first, first}).HasError());
+            const auto gap = Movement(spawned.controller, 1, 3);
+            CHECK(Access::Record(world, *journal, 1, delta, std::array{first, gap}).HasError());
+            CHECK(journal->Size() == 0);
+            REQUIRE(Access::Record(world, *journal, 1, delta, std::array{first}).HasValue());
+            const Detail::CharacterSceneFixedInput input{.delta = delta, .history = journal.get()};
+            SECTION("A reused slot never receives its previous generation's command") {
+                auto prepared = PreparedWorld(1);
+                const auto descriptor = ControllerDescriptor(prepared->Descriptor());
+                const auto old = prepared->CreateController(descriptor).Value();
+                REQUIRE(prepared->DestroyController(old).HasValue());
+                const auto replacement = prepared->CreateController(descriptor).Value();
+                CHECK(replacement.slot.index == old.slot.index);
+                CHECK(replacement.slot.generation != old.slot.generation);
+                REQUIRE(prepared->Activate().HasValue());
+                auto recorded = Access::PrepareJournal(*prepared, 1, 1).Value();
+                RequireError(Access::Record(*prepared, *recorded, 1, delta, std::array{Movement(old, 1, 1)}), CharacterErrors::HandleStale);
+                CHECK(recorded->Size() == 0);
+                REQUIRE(Access::Record(*prepared, *recorded, 1, delta, std::array{Movement(replacement, 1, 1)}).HasValue());
+            }
+            SECTION("Live commands remain available after rejected replay") {
+                REQUIRE(world.QueueMovementCommand(first).HasValue());
+                CHECK(Access::Stage(world, {1, 1}, input).HasError());
+                CHECK(world.TickStatistics().pendingCommands == 1);
+                REQUIRE(Access::Stage(world, {1, 2}, {.delta = delta}).HasValue());
+                Access::Commit(world, {1, 2});
+                CHECK(world.PublishedTick().appliedCommands == 1);
+            }
+            SECTION("Mismatched quantum and world identity never stage") {
+                CHECK(Access::Stage(world, {1, 1}, {.delta = Duration::FromNanoseconds(1), .history = journal.get()}).HasError());
+                auto foreign = SpawnedActiveWorldWithController();
+                CHECK(Access::Stage(*foreign.world, {1, 1}, input).HasError());
+                CHECK(world.PublishedTick().completedTick == 0);
+                CHECK(foreign.world->PublishedTick().completedTick == 0);
+            }
+        }
+
         TEST_CASE("Scene Character root feedback stays private until the exact attempt commits", "[physics][character][root-motion]") {
             using Detail::CharacterSceneFixedAccess;
             auto spawned = SpawnedActiveWorldWithController();

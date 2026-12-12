@@ -224,6 +224,58 @@ namespace Horo::Character {
         return Result<void>::Success();
     }
 
+    /** @copydoc Detail::CharacterSceneFixedAccess::PrepareJournal */
+    Result<std::unique_ptr<Detail::CharacterMovementJournal>> Detail::CharacterSceneFixedAccess::PrepareJournal(const CharacterWorld &world,
+                                                                                                                std::uint32_t frames,
+                                                                                                                std::uint32_t commands) {
+        using Output = Result<std::unique_ptr<CharacterMovementJournal>>;
+        const auto &impl = *world.impl_;
+        if (const auto owner = RequireOwnerThread(impl.ownerThread); owner.HasError())
+            return Output::Failure(owner.ErrorValue());
+        if (impl.state.load() != CharacterWorldState::Active || impl.ticking.load())
+            return Output::Failure(MakeError(CharacterErrors::InvalidState));
+        const auto limit = impl.settings.Values().capacities.maximumQueuedCommands;
+        if (frames == 0 || frames > limit || commands > limit)
+            return Output::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        try {
+            return Output::Success(std::unique_ptr<CharacterMovementJournal>(new CharacterMovementJournal(frames, commands)));
+        } catch (const std::bad_alloc &) {
+            return Output::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        }
+    }
+
+    /** @copydoc Detail::CharacterSceneFixedAccess::Record */
+    Result<void> Detail::CharacterSceneFixedAccess::Record(const CharacterWorld &world, CharacterMovementJournal &history,
+                                                           std::uint64_t tick, Duration delta,
+                                                           std::span<const CharacterMovementRequest> commands) {
+        auto &impl = *world.impl_;
+        if (auto owner = RequireOwnerThread(impl.ownerThread); owner.HasError())
+            return owner;
+        const CharacterFixedTickInput input{.tick = tick, .sceneGeneration = impl.descriptor.sceneGeneration, .fixedDelta = delta};
+        if (auto valid = ValidateTickAdmission(impl, input); valid.HasError())
+            return valid;
+        if (!history.frames_.empty()) {
+            const auto &last = history.frames_.back();
+            if (last.owner.identity != impl.descriptor.identity)
+                return Result<void>::Failure(MakeError(CharacterErrors::HandleWorldMismatch));
+            if (last.tick != tick - 1 || last.delta != delta)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+        }
+        const auto offset = history.frames_.empty() ? 0U : history.frames_.back().offset + history.frames_.back().count;
+        if (history.frames_.size() == history.frameLimit_ || commands.size() > history.commandLimit_ - offset ||
+            commands.size() > impl.settings.Values().work.maximumCommandsPerTick)
+            return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        auto copied = std::span{history.commands_}.subspan(offset, commands.size());
+        std::ranges::copy(commands, copied.begin());
+        std::ranges::sort(copied, CommandLess);
+        const auto queueLock = impl.synchronization.LockCommands();
+        const auto registryLock = impl.synchronization.LockRegistry();
+        if (auto valid = ValidateRecordedCommands(impl, tick, copied); valid.HasError())
+            return valid;
+        history.frames_.push_back({impl.descriptor, tick, delta, offset, copied.size()});
+        return Result<void>::Success();
+    }
+
     /** @copydoc Detail::CharacterSceneFixedAccess::Stage */
     Result<void> Detail::CharacterSceneFixedAccess::Stage(CharacterWorld &world, const CharacterSceneTickAttempt attempt,
                                                           const CharacterSceneFixedInput &source) {
@@ -250,7 +302,19 @@ namespace Horo::Character {
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         const auto &teleport = prepared.Value();
-        if (const auto frozen = FreezeCommandFrame(impl, input, true); frozen.HasError())
+        if (const auto *history = source.history) {
+            const auto &frames = history->frames_;
+            if (frames.empty() || attempt.tick < frames.front().tick || attempt.tick > frames.back().tick)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Movement frame is missing."));
+            const auto &frame = frames[static_cast<std::size_t>(attempt.tick - frames.front().tick)];
+            if (frame.owner != impl.descriptor)
+                return Result<void>::Failure(MakeError(CharacterErrors::CapabilityStale));
+            if (frame.delta != input.fixedDelta)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+            const auto commands = std::span{history->commands_}.subspan(frame.offset, frame.count);
+            if (auto frozen = FreezeRecordedFrame(impl, input, commands); frozen.HasError())
+                return frozen;
+        } else if (auto frozen = FreezeCommandFrame(impl, input, true); frozen.HasError())
             return frozen;
         if (const auto merged = ApplySceneRootMotion(impl, attempt, source.rootMotion); merged.HasError())
             return merged;

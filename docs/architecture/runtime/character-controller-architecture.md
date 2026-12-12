@@ -248,6 +248,24 @@ coordinator separately owns complete ordered producer command histories and repl
 the ordinary fixed-tick pipeline. History exhaustion or missing input ends the
 rewind horizon explicitly.
 
+The Scene coordinator can reserve a process-local `CharacterMovementJournal`
+before the first frame. Frame count and total command storage are bounded
+independently by the world's captured command capacity. `Record` copies the
+complete next movement frame, including replacements and explicit empty ticks.
+It orders by controller and sequence and checks continuity from each committed
+watermark. Sparse or duplicate sequences fail recording even when ordinary
+live input could replace an earlier intent. A rejected frame consumes no slot.
+
+For reapplication the coordinator supplies the journal to the ordinary
+`CharacterSceneFixedAccess::Stage` transaction. The exact owner, Physics
+revision, tick, quantum and controller generations must match. A nonempty
+live queue rejects the attempt. During replay the producer fence covers all
+ticks until commit or abort. External Physics queries, platform targets,
+teleports and Animation packets remain separately coordinated inputs.
+The journal holds no producer callbacks or borrowed requests. It grants no
+permission to revive revoked clients, reconstruct a different world or
+restore a standalone Character checkpoint.
+
 [ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md)
 uses this contract only for an explicitly admitted `RollbackResimulation` provider
 closure. `NonPredicted` and `LocalPrediction` do not construct Character checkpoint
