@@ -138,8 +138,7 @@ namespace Horo::Runtime {
             return true;
         }
 
-        /** @brief Hashes only the canonical transitive closure used by this cell,
-         * including projected navigation dependencies. */
+        /** @brief Hashes the cell's canonical transitive closure, including projected navigation and canvas assets. */
         Result<void> HashDependencies(CellCookDetail::ContentHasher &hash, const SceneCellPayloadSource &source,
                                       const DependencyGraph &graph, const CancellationToken &cancellation) {
             std::vector<std::size_t> stack;
@@ -148,6 +147,9 @@ namespace Horo::Runtime {
                 if (!QueueDependency(dependency.id, graph, visited, stack))
                     return Failure<void>(SceneCellPayloadErrors::Invalid);
             for (const auto &entity : source.entities) {
+                const auto &canvas = entity.components.uiCanvas;
+                if (canvas && !QueueDependency(canvas->canvas.asset, graph, visited, stack))
+                    return Failure<void>(SceneCellPayloadErrors::Invalid);
                 const auto &surface = entity.components.navigationSurface;
                 if (surface && surface->enabled && !QueueDependency(surface->definition, graph, visited, stack))
                     return Failure<void>(SceneCellPayloadErrors::Invalid);
