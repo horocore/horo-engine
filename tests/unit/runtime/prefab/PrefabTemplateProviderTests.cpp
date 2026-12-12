@@ -165,6 +165,44 @@ namespace Horo::Prefab {
         CHECK(fixture.provider.TakeResult(wrongHandle).HasError());
     }
 
+    TEST_CASE("Cancelled template releases partial payloads while the dependency worker still owns its slot",
+              "[prefab][provider][lifetime]") {
+        Fixture fixture({.maximumOutstanding = 1, .maximumConcurrentLoads = 1, .maximumTemplates = 1});
+        fixture.bytes.Block(Test::Asset(2));
+        auto pending = fixture.Load();
+        fixture.PumpUntil([&fixture] {
+            return fixture.bytes.Entered();
+        });
+        REQUIRE(fixture.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+        const auto *reason = &PrefabErrors::Cancelled;
+        SECTION("Caller cancellation") {
+            pending.RequestCancel();
+        }
+        SECTION("Registry replacement") {
+            REQUIRE(fixture.registry.Publish(fixture.records).status == Assets::AssetRegistryBuildStatus::Complete);
+            reason = &PrefabErrors::ResolutionStale;
+        }
+        REQUIRE(fixture.provider.Advance().HasValue());
+        CHECK(fixture.provider.PayloadSnapshot().residentEntries == 0);
+        CHECK(fixture.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+        CHECK(pending.State() == PrefabTemplateLoadState::Loading);
+        const auto denied = fixture.provider.LoadAsync({Test::Asset(), Digest(fixture.root), Target()});
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == PrefabErrors::AdmissionRejected.code.Value());
+
+        fixture.bytes.Release();
+        fixture.PumpUntil([&pending] {
+            return pending.State() != PrefabTemplateLoadState::Loading;
+        });
+        const auto cancelled = fixture.provider.TakeResult(pending);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == reason->code.Value());
+        const auto retry = fixture.Ready();
+        CHECK(retry.Artifact().Digest() == Digest(fixture.root));
+        REQUIRE(retry.Dependencies().size() == 1);
+        CHECK(retry.Dependencies().front().artifact.Digest() == Digest(fixture.dependency));
+    }
+
     TEST_CASE("Dropped observation cannot refund a still-running load slot", "[prefab][provider]") {
         Fixture fixture({.maximumOutstanding = 1, .maximumConcurrentLoads = 1});
         fixture.bytes.Block();
@@ -230,7 +268,8 @@ namespace Horo::Prefab {
         auto replaced = fixture.Load();
         auto retained = fixture.Load(Test::Asset(3));
         fixture.PumpUntil([&fixture] {
-            return fixture.bytes.Entered();
+            // A queued cancellation can release capacity immediately. Both workers must be running here.
+            return fixture.bytes.Entered(2);
         });
         replaced = std::move(retained);
         REQUIRE(fixture.provider.Advance().HasValue());
