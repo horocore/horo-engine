@@ -280,6 +280,37 @@ namespace Horo::Physics::Detail {
         InvokeCanonicalDiagnosticCallbackForTesting({}, CanonicalDiagnosticKind::Validation, "ignored after retirement");
     }
 
+    TEST_CASE("Canonical callback contention retains severity and drains loss within one generation",
+              "[physics][native][diagnostics][contention]") {
+        DiagnosticInbox inbox;
+        // Hold the text slot to exercise contention deterministically without depending on thread scheduling.
+        REQUIRE_FALSE(inbox.lock.test_and_set());
+        inbox.Submit(CanonicalDiagnosticKind::Validation, "lost validation");
+        inbox.lock.clear();
+        const auto warning = inbox.Drain();
+        REQUIRE(warning.has_value());
+        REQUIRE(warning->code.Value() == PhysicsErrors::SolverValidationMessage.code.Value());
+        REQUIRE(warning->message.find("additional messages dropped") == std::string::npos);
+        REQUIRE_FALSE(inbox.Drain().has_value());
+
+        inbox.Submit(CanonicalDiagnosticKind::Validation, "next generation");
+        const auto next = inbox.Drain();
+        REQUIRE(next.has_value());
+        REQUIRE(next->message == "next generation");
+
+        inbox.Submit(CanonicalDiagnosticKind::Assertion, "retained assertion");
+        REQUIRE_FALSE(inbox.lock.test_and_set());
+        inbox.Submit(static_cast<CanonicalDiagnosticKind>(255), "unknown classification");
+        inbox.Submit(CanonicalDiagnosticKind::Validation, "lower priority");
+        inbox.lock.clear();
+        const auto fatal = inbox.Drain();
+        REQUIRE(fatal.has_value());
+        REQUIRE(fatal->code.Value() == PhysicsErrors::SolverFatalCondition.code.Value());
+        REQUIRE(fatal->message.ends_with("[2 additional messages dropped]"));
+        REQUIRE(fatal->message.size() <= MaximumPhysicsDiagnosticMessageBytes);
+        REQUIRE_FALSE(inbox.Drain().has_value());
+    }
+
     TEST_CASE("Canonical contact callbacks copy stable evidence before native route retirement", "[physics][native][events]") {
         const auto created = CreateCanonicalRuntime();
         REQUIRE(created.HasValue());

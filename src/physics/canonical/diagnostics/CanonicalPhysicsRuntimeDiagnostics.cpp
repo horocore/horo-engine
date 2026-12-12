@@ -118,7 +118,9 @@ namespace Horo::Physics::Detail {
     }
 
     void DiagnosticInbox::RetainEmergency(const CanonicalDiagnosticKind kind) noexcept {
-        const auto desired = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kind) + std::uint8_t{1});
+        // Zero means no pending callback. Unknown kinds must fail closed even when their ordinal is UINT8_MAX.
+        const auto severity = std::min(kind, CanonicalDiagnosticKind::Fatal);
+        const auto desired = static_cast<std::uint8_t>(static_cast<std::uint8_t>(severity) + std::uint8_t{1});
         std::uint8_t current = emergencyKind.load();
         while (current < desired && !emergencyKind.compare_exchange_weak(current, desired)) {
             // A producer changed the priority; retry only while this condition is more
@@ -129,8 +131,7 @@ namespace Horo::Physics::Detail {
     void DiagnosticInbox::Submit(const CanonicalDiagnosticKind kind, const std::string_view message) noexcept {
         if (lock.test_and_set()) {
             dropped.fetch_add(1);
-            if (kind != CanonicalDiagnosticKind::Validation)
-                RetainEmergency(kind);
+            RetainEmergency(kind);
             return;
         }
         if (!occupied || kind > retainedKind) {
@@ -156,15 +157,15 @@ namespace Horo::Physics::Detail {
             lock.clear();
             return std::nullopt;
         }
-        CanonicalDiagnosticKind kind = occupied ? retainedKind : static_cast<CanonicalDiagnosticKind>(emergency - 1);
-        std::string message = occupied ? std::string{text.data(), size}
-                                       : std::string{"Native solver fatal evidence was "
-                                                     "bounded by callback contention."};
-        if (occupied && emergency > static_cast<std::uint8_t>(kind) + 1) {
-            kind = static_cast<CanonicalDiagnosticKind>(emergency - 1);
-            message = "Native solver fatal evidence was bounded by callback contention.";
-        }
-        AppendDroppedSummary(message, dropped.exchange(0));
+        const bool useEmergency = !occupied || emergency > static_cast<std::uint8_t>(retainedKind) + 1;
+        const auto kind = useEmergency ? static_cast<CanonicalDiagnosticKind>(emergency - 1) : retainedKind;
+        std::string message = useEmergency ? std::string{"Native solver diagnostic text was lost to callback contention."}
+                                           : std::string{text.data(), size};
+        auto lost = dropped.exchange(0);
+        // With no retained text, one contested callback is represented by the diagnostic itself.
+        if (!occupied && lost != 0)
+            --lost;
+        AppendDroppedSummary(message, lost);
         occupied = false;
         size = 0;
         lock.clear();
