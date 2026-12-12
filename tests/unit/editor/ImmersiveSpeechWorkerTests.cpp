@@ -190,6 +190,15 @@ namespace Horo::Editor {
                 fixture.owner.Revoke();
                 expected = StaleContext;
             }
+            // The one-shot result still needs draining, but no speech work is progressing.
+            REQUIRE(fixture.worker.Busy());
+            CHECK_FALSE(fixture.worker.ReadProgress());
+            const std::array<Audio::AudioSample, 1> pcm{0.25F};
+            const Capture::AudioCapturedBlock block{.start = {5, 1'000'000}, .firstFrame = 0, .sequence = 1, .frames = 1};
+            CHECK(fixture.worker.Submit(block, pcm) == expected);
+            auto tail = Capture::AudioCaptureBuffer::Create(fixture.source);
+            REQUIRE(tail.HasValue());
+            CHECK(fixture.worker.Seal(std::move(tail).Value()) == expected);
             const auto completed = WaitForUpdate(fixture.worker);
             CHECK(completed.status == expected);
             CHECK_FALSE(completed.evidence);
@@ -255,8 +264,10 @@ namespace Horo::Editor {
                 CHECK(finishing->admittedAudio >= live->admittedAudio);
             }
             std::optional<ImmersiveSpeechProgress> ready;
+            REQUIRE(providerReleased.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+            if (expected != Finished)
+                CHECK_FALSE(fixture.worker.ReadProgress());
             if (expected == Finished) {
-                REQUIRE(providerReleased.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
                 ready = fixture.worker.ReadProgress();
                 REQUIRE(ready);
                 REQUIRE(ready->closingInput);

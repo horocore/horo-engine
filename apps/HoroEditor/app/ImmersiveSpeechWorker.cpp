@@ -61,6 +61,7 @@ namespace Horo::Editor {
         std::stop_callback<RevokeWorker> revoke;
         std::optional<Capture::AudioCaptureBuffer> tail;
         std::atomic<bool> sealed{};
+        std::atomic<SpeechTranscriptionStatus> failure{Accepted};
         std::uint64_t liveSequence{};
         std::mutex partialMutex;
         std::optional<SpeechTranscriptionUpdate> partial;
@@ -99,11 +100,17 @@ namespace Horo::Editor {
             return progress;
         }
 
-        /** @brief Checks both microphone and authoring lifetimes before accepting more input on the control lane. */
-        [[nodiscard]] SpeechTranscriptionStatus CaptureAdmission() const noexcept {
+        /** @brief Checks whether the control lane may deliver an update, including a terminal failure. */
+        [[nodiscard]] SpeechTranscriptionStatus DeliveryAdmission() const noexcept {
             if (cancel.stop_requested())
                 return Cancelled;
             return context.IsCurrent() ? Accepted : StaleContext;
+        }
+
+        /** @brief Stop accepting PCM or reporting live timings as soon as the worker fails. */
+        [[nodiscard]] SpeechTranscriptionStatus CaptureAdmission() const noexcept {
+            const auto admitted = DeliveryAdmission();
+            return admitted == Accepted ? failure.load() : admitted;
         }
 
         /** @brief Scrubs the block after each synchronous provider operation. */
@@ -143,7 +150,7 @@ namespace Horo::Editor {
         /** @brief Rechecks the lease before handing a retired worker's result to the caller. */
         SpeechTranscriptionUpdate Complete(std::optional<SpeechTranscriptionUpdate> reply) {
             RetirePcm();
-            if (const auto admitted = CaptureAdmission(); admitted != Accepted)
+            if (const auto admitted = DeliveryAdmission(); admitted != Accepted)
                 return {admitted, {}};
             if (!reply)
                 return {ProviderUnavailable, {}};
@@ -233,7 +240,11 @@ namespace Horo::Editor {
                 return prepared.status;
             if (!worker_.Start(Agent::AgentBackgroundTurn<SpeechTranscriptionUpdate>::Operation{
                     [shared, provider = std::move(provider), stream = std::move(prepared.stream)](std::stop_token stop) {
-                return shared->Run(*stream, *provider, stop);
+                auto update = shared->Run(*stream, *provider, stop);
+                // The worker slot stays busy through provider release and until the editor drains the future.
+                if (update.status != Finished)
+                    shared->failure.store(update.status);
+                return update;
             }}))
                 return ProviderUnavailable;
             state_ = std::move(shared);
@@ -288,8 +299,10 @@ namespace Horo::Editor {
         if (!lock || !state_->partial)
             return {Pending, {}};
         auto update = std::exchange(state_->partial, std::nullopt);
-        if (const auto admitted = state_->CaptureAdmission(); admitted != Accepted)
+        if (const auto admitted = state_->DeliveryAdmission(); admitted != Accepted)
             return {admitted, {}};
+        if (state_->failure.load() != Accepted)
+            return {Pending, {}};
         if (const auto &evidence = update->evidence; evidence && !evidence->IsCurrent()) {
             const bool draftWithdrawn = evidence->Context().IsCurrent() && !evidence->stop_.stop_requested();
             return {draftWithdrawn ? DraftWithdrawn : StaleContext, {}};
@@ -299,7 +312,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpeechWorker::ReadProgress */
     std::optional<ImmersiveSpeechProgress> ImmersiveSpeechWorker::ReadProgress() const noexcept {
-        if (!state_ || state_->cancel.stop_requested() || !state_->context.IsCurrent() || (!Busy() && !state_->finalDelivered))
+        if (!state_ || state_->CaptureAdmission() != Accepted || (!Busy() && !state_->finalDelivered))
             return std::nullopt;
         return state_->ReadProgress();
     }
