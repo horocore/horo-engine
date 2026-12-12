@@ -199,6 +199,37 @@ namespace Horo::Audio {
             CHECK_FALSE(playlist.Render(1).terminal);
         }
 
+        TEST_CASE("Cancelling a retained outro terminates the playlist before further consumption", "[audio][music][playlist]") {
+            PlaylistRig rig;
+            auto playlist = rig.Prepare(2);
+            REQUIRE(playlist.Apply(rig.timeline, Start) == Status::Ok);
+            const auto outro = rig.sections.back().stream;
+            AudioMusicCursor expected{};
+            SECTION("a pending intro position cannot mask cancellation during seek") {
+                REQUIRE(rig.service->Stop(outro).HasValue());
+                CHECK(playlist.Apply(rig.timeline, Seek, {1, 0}) == Status::Cancelled);
+            }
+            SECTION("a paused overlap retains both streams") {
+                rig.Fill();
+                REQUIRE(playlist.Render(6).produced == 6);
+                expected = {1, 3};
+                REQUIRE(playlist.Apply(rig.timeline, Pause) == Status::Ok);
+                REQUIRE(rig.service->Stop(outro).HasValue());
+            }
+            SECTION("a prepared intro cannot advance after cancellation") {
+                rig.Fill();
+                REQUIRE(rig.service->Stop(outro).HasValue());
+            }
+            const auto result = playlist.Render(3);
+            CHECK(result.state == Playback::Cancelled);
+            CHECK(result.terminal);
+            CHECK(result.cursor == expected);
+            CHECK(result.produced == 0);
+            for (const auto *plane : result.output.planes)
+                CHECK(std::ranges::all_of(std::span{plane, 3}, [](const auto value) { return value == 0.0F; }));
+            CHECK_FALSE(playlist.Render(1).terminal);
+        }
+
         TEST_CASE("A reanchored score marker locates the first outro sample after a paused loop seek",
                   "[audio][transport-integration]") {
             PlaylistRig rig;

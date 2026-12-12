@@ -95,15 +95,22 @@ namespace Horo::Audio {
                 entry.port.SuspendFills(true);
         }
 
+        /** @brief Each retained stream belongs to the same transport, including paused and pending sections. */
+        bool HasStoppedStream() const noexcept {
+            return std::ranges::any_of(entries, [](const Entry &entry) {
+                return entry.port.IsStopped();
+            });
+        }
+
         /** @brief Position both sides of any overlap and rewind later sections for backwards seeks. */
         Status Seek(const AudioMusicCursor target) noexcept {
             if (target.section >= entries.size() || target.frame >= Duration(entries[target.section].section))
                 return Status::Invalid;
+            if (HasStoppedStream()) {
+                End(Playback::Cancelled);
+                return Status::Cancelled;
+            }
             for (const auto &entry : entries) {
-                if (entry.port.IsStopped()) {
-                    End(Playback::Cancelled);
-                    return Status::Cancelled;
-                }
                 if (!entry.port.PositionReady())
                     return Status::Busy;
             }
@@ -237,7 +244,7 @@ namespace Horo::Audio {
         auto &state = *state_;
         std::uint32_t produced{};
         auto status = Status::Ok;
-        if (state.playback < Playback::Finished && state.entries[state.cursor.section].port.IsStopped())
+        if (state.playback < Playback::Finished && state.HasStoppedStream())
             status = Status::Cancelled;
         while (state.playback == Playback::Playing && status == Status::Ok && produced < frames)
             status = state.RenderChunk(produced, frames);
