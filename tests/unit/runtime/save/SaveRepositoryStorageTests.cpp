@@ -181,5 +181,78 @@ namespace Horo::Runtime {
                     CHECK(OpenSaveRepository(storage, Authority()).HasError());
                 }
         }
+
+        TEST_CASE("Offline repository recovery preserves an earlier cut, fenced receipts and later live progress",
+                  "[save][repository][backup]") {
+            for (auto layout : layouts) {
+                SaveFilesystemTest::TemporaryDirectory temporary;
+                SaveRepositoryStorage live{temporary.Path() / "live.db", layout};
+                auto store = OpenSaveRepository(live, Authority()).Value();
+                const auto initial = store->Health().head;
+                auto published = Deliver(*store, initial, Batch(1));
+                const auto head = store->Fence(published.head).Value();
+                SaveRepositoryCopyTarget backup{temporary.Path() / u8"yedek-ü"};
+                CHECK(BackupSaveRepository(live, head, backup).HasError());
+                store.reset();
+                CHECK(BackupSaveRepository(live, published.head, backup).HasError());
+                REQUIRE_FALSE(std::filesystem::exists(backup.directory));
+                auto retained = BackupSaveRepository(live, head, backup);
+                REQUIRE(retained.HasValue());
+                CHECK(retained.Value().history != Sha256Digest{});
+                CHECK(BackupSaveRepository(live, head, backup).HasError());
+                store = OpenSaveRepository(live, Authority()).Value();
+                auto later = Deliver(*store, head, Batch(2)).head;
+                REQUIRE(later.revision == head.revision + 1);
+                SaveRepositoryCopyTarget restore{temporary.Path() / "recovery"};
+                auto copy = RestoreSaveRepositoryBackup(retained.Value(), restore);
+                REQUIRE(copy.HasValue());
+                auto recovered = OpenSaveRepository(copy.Value(), Authority()).Value();
+                REQUIRE(recovered->Health().head == head);
+                CHECK(Deliver(*recovered, head, Batch(1).mutation).head == published.head);
+                CHECK(Deliver(*recovered, head, Batch(2).mutation).status == Status::UnknownMutation);
+                CHECK(Deliver(*recovered, head, SaveRepositoryQuery{}).records.at(0).bytes == Batch(1).records.at(0).bytes);
+                CHECK(Deliver(*store, later, SaveRepositoryQuery{}).records.at(0).bytes == Batch(2).records.at(0).bytes);
+                REQUIRE(Deliver(*recovered, head, Batch(3)).status == Status::Published);
+                auto unchanged = OpenSaveRepository(retained.Value().storage, Authority()).Value();
+                CHECK(unchanged->Health().head == head);
+                CHECK(Deliver(*unchanged, head, Batch(3).mutation).status == Status::UnknownMutation);
+            }
+        }
+
+        TEST_CASE("Repository copy rejects missing, cancelled, over-budget and divergent sources without replacing data",
+                  "[save][repository][backup]") {
+            SaveFilesystemTest::TemporaryDirectory temporary;
+            SaveRepositoryStorage source{temporary.Path() / "source.db"};
+            SaveRepositoryCopyTarget target{temporary.Path() / "backup"};
+            SaveRepositoryHead empty{Authority(), 1, 1};
+            CHECK(BackupSaveRepository(source, empty, target).HasError());
+            CHECK_FALSE(std::filesystem::exists(source.file));
+            auto first = OpenSaveRepository(source, Authority()).Value();
+            auto head = Deliver(*first, empty, Batch(1)).head;
+            first.reset();
+            CancellationSource stop;
+            stop.RequestCancellation();
+            auto cancelled = target;
+            cancelled.stop = stop.Token();
+            CHECK(BackupSaveRepository(source, head, cancelled).HasError());
+            auto tiny = target;
+            tiny.maximumBytes = 1;
+            CHECK(BackupSaveRepository(source, head, tiny).HasError());
+            CHECK_FALSE(std::filesystem::exists(target.directory));
+            auto backup = BackupSaveRepository(source, head, target).Value();
+            SaveRepositoryStorage other{temporary.Path() / "other.db"};
+            auto divergent = OpenSaveRepository(other, Authority()).Value();
+            CHECK(Deliver(*divergent, empty, Batch(2)).head == head);
+            divergent.reset();
+            auto switched = backup;
+            switched.storage = other;
+            SaveRepositoryCopyTarget restore{temporary.Path() / "restored"};
+            CHECK(RestoreSaveRepositoryBackup(switched, restore).HasError());
+            CHECK_FALSE(std::filesystem::exists(restore.directory));
+            FixtureSql(backup.storage, "UPDATE records SET content=x'00'");
+            CHECK(RestoreSaveRepositoryBackup(backup, restore).HasError());
+            CHECK_FALSE(std::filesystem::exists(restore.directory));
+            CHECK(OpenSaveRepository(source, Authority()).Value()->Health().head == head);
+        }
     }  // namespace
 }  // namespace Horo::Runtime

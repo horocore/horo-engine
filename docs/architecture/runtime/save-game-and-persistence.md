@@ -2353,3 +2353,26 @@ and mismatched layouts fail closed. For future migrations, create and
 verify a separate copy with a version-specific reader, rebuild indexes
 and retain the old store through cutover. No automatic compaction,
 distributed failover or in-place schema upgrade is provided.
+
+### Repository backup and recovery drill
+
+Drain accepted work and release the local repository connection before
+calling `BackupSaveRepository`. Pass the last observed head, a byte budget
+and a fresh directory name under a host-owned private root. The worker
+opens an existing database under an exclusive lease, verifies its history
+and copies pages in bounded steps. It then independently reopens the copy,
+replays every committed batch and checks the exact head and ordered receipt
+digests. A missing source is never initialized. The copy operation refuses
+an existing target directory.
+
+Store the returned receipt in the host backup catalog only after the
+deployment has synchronized the containing directory. Failed or cancelled
+jobs may leave an unregistered scratch directory. The host owns cleanup
+and must never select a directory by discovery alone. The receipt digest
+covers the logical history, including writer epochs and mutation identity.
+Use `RestoreSaveRepositoryBackup` with that retained receipt and another
+fresh directory for a drill. The replica preserves the original scope,
+including the timeline. Keep it isolated from active commands. The product
+must independently validate gameplay, rebind any timeline-specific data
+and authorize a fresh timeline before routing live operations. The drill
+neither rewinds the active writer nor discards newer mutations.

@@ -40,14 +40,14 @@ PRAGMA user_version=1;
             return hash.Finalize();
         }
 
-        bool Initialize(sqlite3 *db, SaveRepositoryHead &head, Layout layout) {
+        bool Initialize(sqlite3 *db, SaveRepositoryHead &head, Layout layout, bool create) {
             Statement version(db, "PRAGMA user_version");
             if (version.Step() != SQLITE_ROW)
                 return false;
             auto format = version.Number(0);
             if (!version.Run())
                 return false;
-            if (format == 0) {
+            if (format == 0 && create) {
                 Statement empty(db, "SELECT count(*) FROM sqlite_schema");
                 if (empty.Step() != SQLITE_ROW || empty.Number(0) != 0 || !empty.Run() || !Execute(db, schema))
                     return false;
@@ -112,8 +112,8 @@ PRAGMA user_version=1;
         /** @brief A single locked database owns either complete indexed rows or manifests over immutable objects. */
         class LocalJournal final : public RepositoryDetail::Journal {
         public:
-            explicit LocalJournal(const SaveRepositoryStorage &storage)
-                : file_(storage.file.u8string()), layout_(storage.layout), remaining_(storage.historyBytes) {}
+            explicit LocalJournal(const SaveRepositoryStorage &storage, const SaveRepositoryCopyTarget *copy = nullptr)
+                : file_(storage.file.u8string()), layout_(storage.layout), remaining_(storage.historyBytes), copy_(copy) {}
 
             ~LocalJournal() override {
                 if (db_)
@@ -127,16 +127,29 @@ PRAGMA user_version=1;
                 limits_ = limits;
                 if (file_.find(u8'\0') != std::u8string::npos ||
                     sqlite3_open_v2(reinterpret_cast<const char *>(file_.c_str()), &db_,
-                                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nullptr) != SQLITE_OK)
+                                    SQLITE_OPEN_READWRITE | (copy_ ? 0 : SQLITE_OPEN_CREATE) | SQLITE_OPEN_NOFOLLOW, nullptr) != SQLITE_OK)
                     return false;
                 sqlite3_limit(db_, SQLITE_LIMIT_LENGTH, static_cast<int>(limits.payloadBytes + 4096));
                 if (!Execute(db_, "PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;"))
                     return false;
                 Transaction create(db_);
-                return create && Initialize(db_, head, layout_) && create.Commit();
+                if (!create || !Initialize(db_, head, layout_, !copy_) || !create.Commit())
+                    return false;
+                if (copy_) {
+                    Statement count(db_, "PRAGMA page_count");
+                    Statement bytes(db_, "PRAGMA page_size");
+                    if (count.Step() != SQLITE_ROW || bytes.Step() != SQLITE_ROW || bytes.Number(0) == 0 ||
+                        count.Number(0) > copy_->maximumBytes / bytes.Number(0))
+                        return false;
+                    const auto hash = HeadHash(head, layout_);
+                    (void)history_.Update(std::as_bytes(std::span{hash.bytes}));
+                }
+                return true;
             }
 
             bool Read(SaveRepositoryHead &prior, SaveRepositoryTransaction &batch, Sha256Digest &digest) override {
+                if (copy_ && copy_->stop.IsCancellationRequested())
+                    return false;
                 Statement receipt(db_, "SELECT epoch,mutation,digest FROM receipts WHERE revision=?");
                 SaveIdentityDetail::Bytes raw;
                 if (!receipt.Bind(1, prior.revision) || receipt.Step() != SQLITE_ROW || !receipt.Copy(1, raw) ||
@@ -160,6 +173,8 @@ PRAGMA user_version=1;
                     if (batch.records.size() >= limits_.batchRecords || !DecodeRow(rows, batch.records.emplace_back(), budget, layout_))
                         return false;
                 }
+                if (copy_)
+                    (void)history_.Update(std::as_bytes(std::span{digest.bytes}));
                 remaining_ -= initial - budget;
                 return result == SQLITE_DONE;
             }
@@ -200,6 +215,28 @@ PRAGMA user_version=1;
                 return write && Advance(prior, true) && write.Commit();
             }
 
+            Sha256Digest History() noexcept {
+                return history_.Finalize();
+            }
+
+            bool CopyPages(const std::filesystem::path &destination) const {
+                const auto file = destination.u8string();
+                sqlite3 *raw{};
+                const int code = sqlite3_open_v2(reinterpret_cast<const char *>(file.c_str()), &raw,
+                                                 SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nullptr);
+                std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> db{raw, sqlite3_close_v2};
+                if (code != SQLITE_OK || !Execute(raw, "PRAGMA synchronous=FULL"))
+                    return false;
+                auto *backup = sqlite3_backup_init(raw, "main", db_, "main");
+                if (!backup)
+                    return false;
+                int step = SQLITE_OK;
+                while (step == SQLITE_OK && !copy_->stop.IsCancellationRequested())
+                    step = sqlite3_backup_step(backup, 64);
+                const auto finish = sqlite3_backup_finish(backup);
+                return finish == SQLITE_OK && step == SQLITE_DONE;
+            }
+
         private:
             bool Advance(const SaveRepositoryHead &prior, bool fence) noexcept {
                 auto next = prior;
@@ -215,10 +252,70 @@ PRAGMA user_version=1;
             std::u8string file_;
             Layout layout_;
             std::size_t remaining_;
+            const SaveRepositoryCopyTarget *copy_;
+            Sha256Builder history_;
             SaveRepositoryLimits limits_;
             sqlite3 *db_{};
         };
+
+        using CopyResult = Result<SaveRepositoryBackup>;
+
+        /** @brief Keep the exclusive source lease through readback. A failed candidate is never catalogued. */
+        CopyResult Copy(const SaveRepositoryStorage &source, SaveRepositoryHead expected, const SaveRepositoryCopyTarget &target,
+                        std::optional<Sha256Digest> retained) {
+            if (!expected.IsValid() || !source.file.is_absolute() || source.layout > Layout::ImmutableBlobs || source.historyBytes == 0 ||
+                !target.directory.is_absolute() || target.directory.filename().empty() ||
+                target.directory.native().find(std::filesystem::path::value_type{}) != std::filesystem::path::string_type::npos ||
+                target.maximumBytes == 0 || retained == Sha256Digest{})
+                return CopyResult::Failure(MakeError(SaveErrors::CompositionInvalid));
+            auto failure = [&]() {
+                return CopyResult::Failure(
+                    MakeError(target.stop.IsCancellationRequested() ? SaveErrors::OperationCancelled : SaveErrors::LifecycleUnavailable));
+            };
+            if (target.stop.IsCancellationRequested())
+                return failure();
+            try {
+                auto journal = std::make_unique<LocalJournal>(source, &target);
+                auto *reader = journal.get();
+                auto lease = RepositoryDetail::Open(expected.scope, target.limits, std::move(journal));
+                if (!lease.HasValue())
+                    return failure();
+                if (lease.Value()->Health().head != expected)
+                    return CopyResult::Failure(MakeError(SaveErrors::GenerationStale));
+                const auto digest = reader->History();
+                if (retained && *retained != digest)
+                    return CopyResult::Failure(MakeError(SaveErrors::ArchiveContentHashMismatch));
+                SaveRepositoryStorage copy{target.directory / "repository.db", source.layout, source.historyBytes};
+                if (target.stop.IsCancellationRequested() || !std::filesystem::create_directory(target.directory) ||
+                    !reader->CopyPages(copy.file))
+                    return failure();
+                auto check = std::make_unique<LocalJournal>(copy, &target);
+                auto *replica = check.get();
+                auto verified = RepositoryDetail::Open(expected.scope, target.limits, std::move(check));
+                if (!verified.HasValue() || target.stop.IsCancellationRequested())
+                    return failure();
+                if (verified.Value()->Health().head != expected || replica->History() != digest)
+                    return CopyResult::Failure(MakeError(SaveErrors::ArchiveContentHashMismatch));
+                return CopyResult::Success({std::move(copy), expected, digest});
+            } catch (const std::bad_alloc &) {
+                return CopyResult::Failure(MakeError(SaveErrors::OperationAllocationFailed));
+            } catch (const std::filesystem::filesystem_error &) {
+                return failure();
+            }
+        }
     }  // namespace
+
+    CopyResult BackupSaveRepository(const SaveRepositoryStorage &source, SaveRepositoryHead expected,
+                                    const SaveRepositoryCopyTarget &target) {
+        return Copy(source, expected, target, {});
+    }
+
+    Result<SaveRepositoryStorage> RestoreSaveRepositoryBackup(const SaveRepositoryBackup &backup, const SaveRepositoryCopyTarget &target) {
+        auto result = Copy(backup.storage, backup.head, target, backup.history);
+        if (result.HasError())
+            return Result<SaveRepositoryStorage>::Failure(result.ErrorValue());
+        return Result<SaveRepositoryStorage>::Success(std::move(result).Value().storage);
+    }
 
     OpenResult OpenSaveRepository(const SaveRepositoryStorage &storage, SaveRepositoryScope scope, SaveRepositoryLimits limits) {
         if (!storage.file.is_absolute() || storage.layout > Layout::ImmutableBlobs || storage.historyBytes == 0)
