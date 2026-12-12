@@ -1227,9 +1227,10 @@ namespace {
         y.component = 1;
         const std::array actions{ActionDescriptor{move, ActionValueType::Axis2D, contextId, true, {x, y}}};
         REQUIRE(ValidateBindingProfile(actions, {}).IsValid());
-        const auto read = [&](std::vector<InputBinding> bindings) {
+        const auto read = [&](std::vector<InputBinding> bindings, const ModifierState modifiers = {}) {
             RawInputCollector collector;
             collector.BeginFrame(1);
+            collector.SetModifiers(modifiers);
             const auto pad = collector.ConnectGamepad("stick");
             REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftX, 1.0F));
             REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftY, 1.0F));
@@ -1240,6 +1241,40 @@ namespace {
             return router.ReadActionEvidence(context, move).meaningful;
         };
         CHECK(read({x, y}));
+        const auto validate = [&](const InputBinding &horizontal, const InputBinding &vertical) {
+            return ValidateBindingProfile(actions, {.overrides = {{move, {horizontal, vertical}}}});
+        };
+        SECTION("different modifier combinations cannot form a diagonal") {
+            auto modified = y;
+            modified.requiredModifiers.control = true;
+            CHECK_FALSE(read({x, modified}));
+            CHECK_FALSE(read({x, modified}, modified.requiredModifiers));
+            const auto split = validate(x, modified);
+            REQUIRE(split.diagnostics.size() == 1);
+            CHECK(split.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+            auto matching = x;
+            matching.requiredModifiers = modified.requiredModifiers;
+            CHECK(read({matching, modified}, modified.requiredModifiers));
+            CHECK(validate(matching, modified).IsValid());
+        }
+        SECTION("an unconditional radial threshold applies even when its axis scale is zero") {
+            auto strict = y;
+            strict.deadzone = 0.8F;
+            auto relaxed = x;
+            relaxed.deadzone = 0.25F;
+            CHECK_FALSE(read({relaxed, strict}));
+            const auto masked = validate(relaxed, strict);
+            REQUIRE(masked.diagnostics.size() == 1);
+            CHECK(masked.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+            strict.scale = 0.0F;
+            CHECK_FALSE(read({relaxed, strict}));
+            CHECK_FALSE(validate(relaxed, strict).IsValid());
+            strict.chord[0] = Key::K;
+            strict.chordSize = 1;
+            CHECK(read({relaxed, strict}));
+            CHECK(validate(relaxed, strict).IsValid());
+        }
+
         CHECK_FALSE(read({x}));
         x.scale = y.scale = 0.25F;
         CHECK_FALSE(read({x, y}));

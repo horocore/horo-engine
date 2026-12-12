@@ -410,29 +410,51 @@ namespace Horo::Input {
             }
         }
 
-        /** @brief Rejects only proven silent mappings. Independent axis limits may combine into a usable diagonal. */
-        bool HasEffectiveBinding(const ActionValueType type, const std::span<const InputBinding> bindings) noexcept {
-            if (type == ActionValueType::Digital)
-                return !bindings.empty();  // Press/release edges are independent of scale.
-            double maximumX = 0;
-            double maximumY = 0;
-            float minimumDeadzone = 1.0F;
-            for (const auto &binding : bindings) {
+        /** @brief Upper bound on radial output for one exact modifier combination. */
+        struct RadialReach {
+            double maximumX{};
+            double maximumY{};
+            float minimumDeadzone{1.0F};
+            float mandatoryDeadzone{};
+
+            /** @brief Mirrors the routed maximum deadzone while allowing optional key chords to be absent. */
+            void Include(const InputBinding &binding) noexcept {
+                if (binding.chordSize == 0)
+                    mandatoryDeadzone = std::max(mandatoryDeadzone, binding.deadzone);
                 if (binding.scale == 0.0F)
-                    continue;
-                if (type != ActionValueType::Axis2D || binding.deadzoneKind != DeadzoneKind::Radial ||
-                    (binding.kind != BindingControlKind::GamepadAxis && binding.kind != BindingControlKind::RawGamepadAxis))
-                    return true;
-                // Chords may enable a subset. Its threshold cannot be lower than the smallest contributing deadzone.
+                    return;
                 minimumDeadzone = std::min(minimumDeadzone, binding.deadzone);
                 auto &limit = binding.component == 0 ? maximumX : maximumY;
                 limit = std::min(1.0, limit + std::abs(binding.scale));
             }
-            ActionValue reach{};
-            reach.x = static_cast<float>(maximumX);
-            reach.y = static_cast<float>(maximumY);
-            ApplyRadialDeadzone(reach, minimumDeadzone);
-            return reach.x != 0.0F || reach.y != 0.0F;
+
+            /** @brief Tests whether the most favorable admitted vector can survive radial filtering. */
+            [[nodiscard]] bool CanContribute() const noexcept {
+                ActionValue reach{};
+                reach.x = static_cast<float>(maximumX);
+                reach.y = static_cast<float>(maximumY);
+                ApplyRadialDeadzone(reach, std::max(minimumDeadzone, mandatoryDeadzone));
+                return reach.x != 0.0F || reach.y != 0.0F;
+            }
+        };
+
+        /** @brief Rejects only proven silent mappings. A diagonal requires simultaneously eligible components. */
+        bool HasEffectiveBinding(const ActionValueType type, const std::span<const InputBinding> bindings) noexcept {
+            if (type == ActionValueType::Digital)
+                return !bindings.empty();  // Press/release edges are independent of scale.
+            std::array<RadialReach, 16> groups{};
+            for (const auto &binding : bindings) {
+                if (type != ActionValueType::Axis2D || binding.deadzoneKind != DeadzoneKind::Radial ||
+                    (binding.kind != BindingControlKind::GamepadAxis && binding.kind != BindingControlKind::RawGamepadAxis)) {
+                    if (binding.scale != 0.0F)
+                        return true;
+                    continue;
+                }
+                const auto &mods = binding.requiredModifiers;
+                const auto index = mods.control | (mods.shift << 1) | (mods.alt << 2) | (mods.command << 3);
+                groups[index].Include(binding);
+            }
+            return std::ranges::any_of(groups, &RadialReach::CanContribute);
         }
 
         void AppendEffectiveBindings(BindingValidationReport &report, std::vector<EffectiveBinding> &effective,

@@ -774,8 +774,10 @@ same layer precedence and registered action projection as reload. An explicit
 empty override of a required action appears as a missing binding in the check.
 A required axis needs at least one binding with a nonzero scale. For a 2D
 axis driven entirely by radial gamepad axes, validation also checks that the
-maximum combined deflection can exceed the smallest contributing deadzone.
-This preserves controls that require diagonal input. Digital actions still
+combined deflection can exceed the radial deadzone for at least one exact
+modifier combination. Axes requiring different modifiers cannot form a
+diagonal. Within each combination, an axis without a key chord always
+contributes its deadzone, even at zero scale. Digital actions still
 deliver press and release edges when the scale is zero. The editor clears a
 saved-profile verdict when the router configuration changes.
 
