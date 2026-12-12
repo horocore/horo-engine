@@ -30,3 +30,36 @@ Failures capture the world and publication revision, plus the reader index for
 the unload race. The owner alone executes queries and retires the world.
 Workers only poll copied results. This procedure does not qualify off-thread
 solver access or immutable broadphase snapshots.
+
+## Mixed query gate
+
+Run the following case on each desktop build with native Physics enabled. Use
+the same single-configuration build as above and record the platform, compiler,
+build type and commit with the output.
+
+```sh
+build/check/tests/HoroPhysicsTests '[physics][native][query-batch][mixed-gate]'
+```
+
+`PhysicsQueryEventCapabilityTests.cpp` uses world 9260 and scene generation 7.
+It runs 120 fixed ticks of 16,666,667 ns with two boxes of half extent 0.5 m
+at Z = 5 m and Z = −5 m. The positive box supplies the sweep and overlap shape.
+The ray and sweep start at the origin and travel 10 m along negative Z.
+The overlap starts at the target center.
+
+| Check | Pass condition |
+| --- | --- |
+| Immediate and queued results | Each command returns one hit on the current target body and shape at the exact tick and revision. |
+| Distance | Ray, sweep and overlap give 4.5, 4 and 0 m within 0.01 m. The two paths agree exactly in the same run. |
+| Queue budget | Three commands complete in one owner pump. A fourth fails with `CapacityExceeded` until the next tick. |
+| Replacement before tick 61 | The previous revision fails with `QuerySnapshotStale`. The new body has a distinct handle. |
+| Allocation | Each group of three synchronous submissions makes zero owner-thread C++ allocation requests. |
+
+The allocation probe excludes queued result storage, other threads and direct
+native allocation. For performance comparisons run five fresh processes on
+the same machine. The `PHYSICS_MIXED_QUERY` line reports cumulative immediate
+submission time for 360 commands and the slowest three-command interval, both
+in nanoseconds. Compare median throughput (`360 × 10⁹ / immediate_ns` commands
+per second) and the largest `max_triple_ns` across runs. Timing includes the
+first invocation. The gate enforces correctness, work and allocation limits.
+Wall-clock measurements require a platform-specific baseline.

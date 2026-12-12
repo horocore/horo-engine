@@ -1,10 +1,16 @@
+#include "AllocationProbe.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "PhysicsTestUtils.h"
 
+#include <algorithm>
 #include <array>
 #include <barrier>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <cmath>
+#include <iostream>
 #include <memory>
+#include <span>
 #include <optional>
 #include <thread>
 #include <type_traits>
@@ -531,6 +537,109 @@ namespace Horo::Physics {
         lifetime.RequestCancellation();
         Test::RequireError(overflow.Poll(), PhysicsErrors::CapacityExceeded);
         REQUIRE(batch.Poll().Value() == result);
+    }
+
+    namespace {
+        /** @brief Measures synchronous submission only, excluding Catch2 checks and owned batch storage. */
+        struct MixedQuerySample final {
+            std::chrono::nanoseconds elapsed{};
+            std::chrono::nanoseconds slowest{};
+
+            /** @brief Times a ray, sweep and overlap inside a single allocation probe. */
+            auto Submit(const PhysicsQueryEventCapability &access, const std::array<PhysicsQueryCommand, 3> &commands,
+                        std::array<PhysicsQueryHit, 3> &hits) {
+                Tests::AllocationProbe::Measurement allocations;
+                const auto measured = [&] {
+                    const Tests::AllocationProbe::ScopedMeasurement probe;
+                    const auto start = std::chrono::steady_clock::now();
+                    const std::array results{access.Submit(commands[0], std::span{hits}.subspan(0, 1)),
+                                             access.Submit(commands[1], std::span{hits}.subspan(1, 1)),
+                                             access.Submit(commands[2], std::span{hits}.subspan(2, 1))};
+                    const auto cost = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+                    allocations = probe.Snapshot();
+                    elapsed += cost;
+                    slowest = std::max(slowest, cost);
+                    return results;
+                }();
+                CAPTURE(allocations.requestedBytes);
+                REQUIRE(allocations.requests == 0);
+                return measured;
+            }
+        };
+
+        /** @brief Requires exact agreement between immediate and queued hits on a single publication. */
+        void CheckMixedHits(const PhysicsPublishedTick &published, const PhysicsQueryFixture &target,
+                            const std::array<Result<PhysicsQueryCompletion>, 3> &direct, const std::array<PhysicsQueryHit, 3> &hits,
+                            const PhysicsQueryBatchCompletion &batch) {
+            constexpr std::array distances{4.5F, 4.0F, 0.0F};
+            for (std::size_t index{}; index < hits.size(); ++index) {
+                CAPTURE(index);
+                REQUIRE(direct[index].HasValue());
+                REQUIRE(direct[index].Value().completedTick == published.completedTick);
+                REQUIRE(direct[index].Value().publicationRevision == published.publicationRevision);
+                REQUIRE(direct[index].Value().result.hitCount == 1);
+                REQUIRE(hits[index].body == target.body);
+                REQUIRE(hits[index].shape == target.shape);
+                REQUIRE(std::abs(hits[index].distanceMeters - distances[index]) < 0.01F);
+                const auto &entry = batch.entries[index];
+                REQUIRE(entry.completion.completedTick == published.completedTick);
+                REQUIRE(entry.completion.publicationRevision == published.publicationRevision);
+                REQUIRE(entry.completion.result.hitCount == 1);
+                REQUIRE(entry.hits.size() == 1);
+                REQUIRE(entry.hits.front().body == target.body);
+                REQUIRE(entry.hits.front().shape == target.shape);
+                REQUIRE(entry.hits.front().distanceMeters == hits[index].distanceMeters);
+            }
+        }
+    }  // namespace
+
+    TEST_CASE("Native mixed queries retain exact hits and bounded work across fixed ticks and fixture replacement",
+              "[physics][native][query-batch][mixed-gate]") {
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.budgets.maximumQueries = 3;
+        settings.budgets.maximumQueriesPerTick = 3;
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(9260).Value()).HasValue());
+        const auto source = CreateQueryFixture(*world, 5);
+        auto target = CreateQueryFixture(*world, -5);
+        const auto access = world->IssueQueryEventCapability().Value();
+        MixedQuerySample sample;
+        constexpr std::uint64_t ticks = 120;
+        for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
+            CAPTURE(access.Identity().world.Value(), tick);
+            if (tick == 61) {
+                const auto old = target;
+                const auto obsolete = RayAt(access, world->PublishedTick());
+                REQUIRE(world->DestroyQueryFixture(old).HasValue());
+                target = CreateQueryFixture(*world, -5);
+                REQUIRE(target.body != old.body);
+                std::array<PhysicsQueryHit, 1> hits{};
+                Test::RequireError(access.Submit(obsolete, hits), PhysicsErrors::QuerySnapshotStale);
+            }
+            PublishTick(*world, tick);
+            const auto published = world->PublishedTick();
+            REQUIRE(published.completedTick == tick);
+            CAPTURE(published.publicationRevision, target.body.slot.index, target.body.slot.generation);
+            const auto ray = RayAt(access, published);
+            std::array commands{ray, ray, ray};
+            commands[1].descriptor.geometry = PhysicsSweepQuery{source.shape, {}, {0, 0, -1}, 10};
+            commands[2].descriptor.geometry = PhysicsOverlapQuery{source.shape, {{0, 0, -5}, {}}};
+            std::array<PhysicsQueryHit, 3> hits{};
+            const auto direct = sample.Submit(access, commands, hits);
+            const auto submitted = access.SubmitBatch(commands);
+            REQUIRE(submitted.HasValue());
+            REQUIRE(world->ProcessQueryBatch().HasValue());
+            const auto batch = submitted.Value().Poll();
+            REQUIRE(batch.HasValue());
+            REQUIRE(batch.Value());
+            REQUIRE(batch.Value()->entries.size() == commands.size());
+            Test::RequireError(access.SubmitBatch(std::array{ray}), PhysicsErrors::CapacityExceeded);
+            CheckMixedHits(published, target, direct, hits, *batch.Value());
+        }
+        REQUIRE(world->UnloadScene().HasValue());
+        std::cout << "PHYSICS_MIXED_QUERY commands=" << ticks * 3 << " immediate_ns=" << sample.elapsed.count()
+                  << " max_triple_ns=" << sample.slowest.count() << '\n';
     }
 
     TEST_CASE("Revocation and shutdown terminate queued Physics batches without native retention", "[physics][query-batch]") {
