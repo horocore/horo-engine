@@ -231,4 +231,95 @@ namespace Horo::Application {
         CHECK(result.ErrorValue().code.Value() == "asset.import.effect.graph");
         REQUIRE(result.ErrorValue().diagnostics.size() == 1);
     }
+
+    TEST_CASE("Effect graph planning admits an exact-capacity chain and rejects one excess record", "[assets][vfx][graph][budget]") {
+        GraphFixture f;
+        using enum EffectGraphContext;
+        auto &graph = f.graph;
+        graph.nodes = {{1, 1, 1, Spawn, 1}};
+        graph.connections.clear();
+        for (std::uint32_t id = 2; id <= EffectGraphSource::MaximumNodes; ++id) {
+            const bool last = id == EffectGraphSource::MaximumNodes;
+            graph.nodes.push_back({id, last ? 3U : 2U, 1, last ? Output : Update, id});
+            graph.connections.push_back({id - 1, 5, id, 4, id});
+        }
+        auto &inputs = f.catalog[1].inputs;
+        for (std::uint32_t i = 1; i < EffectGraphSource::MaximumPortsPerDirection; ++i)
+            inputs.push_back({4 + i, EffectPortType::Particles});
+        for (std::uint32_t id = 2; graph.connections.size() < EffectGraphSource::MaximumConnections; ++id) {
+            for (std::size_t i = 1; i < inputs.size() && graph.connections.size() < EffectGraphSource::MaximumConnections; ++i)
+                graph.connections.push_back({1, 5, id, inputs[i].id, id});
+        }
+        std::ranges::reverse(graph.nodes);
+        std::ranges::reverse(graph.connections);
+        const auto plan = PlanEffectGraph(graph, f.catalog);
+        REQUIRE(plan.HasValue());
+        REQUIRE(plan.Value().size() == EffectGraphSource::MaximumNodes);
+        CHECK(std::ranges::is_sorted(plan.Value()));
+        SECTION("excess node") { graph.nodes.push_back(graph.nodes.front()); }
+        SECTION("excess connection") { graph.connections.push_back(graph.connections.front()); }
+        SECTION("excess input") { inputs.push_back({100, EffectPortType::Particles}); }
+        SECTION("excess catalog") { f.catalog.resize(EffectGraphSource::MaximumNodes + 1); }
+        const auto rejected = PlanEffectGraph(graph, f.catalog);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == "assets.source.limit");
+    }
+
+    TEST_CASE("Full graph cycle and cancellation return no partial plan", "[assets][vfx][graph][budget]") {
+        GraphFixture f;
+        auto &graph = f.graph;
+        graph.nodes.clear();
+        graph.connections.clear();
+        constexpr std::uint32_t count = EffectGraphSource::MaximumNodes;
+        for (std::uint32_t id = 1; id <= count; ++id) {
+            graph.nodes.push_back({id, 2, 1, EffectGraphContext::Update, id});
+            graph.connections.push_back({id, 5, id % count + 1, 4, id});
+        }
+        const auto cycle = PlanEffectGraph(graph, f.catalog);
+        REQUIRE(cycle.HasError());
+        REQUIRE(cycle.ErrorValue().diagnostics.size() == 1);
+        CHECK(cycle.ErrorValue().diagnostics.front().path == "/nodes/1");
+        CancellationSource stop;
+        stop.RequestCancellation();
+        const auto cancelled = PlanEffectGraph(graph, f.catalog, stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == "assets.source.cancelled");
+    }
+
+    TEST_CASE("An incompatible effect graph is terminal before the catalog import can commit", "[assets][vfx][graph][operation]") {
+        Tests::OwnedTestDirectory temp{"graph-import"};
+        const auto source = temp.Path() / "smoke.vfx";
+        std::ofstream{source} << "fixture";
+        GraphFixture f;
+        int expectedLine = 42;
+        SECTION("node provider version mismatch") { ++f.graph.nodes[1].version; }
+        SECTION("required connection removed") {
+            f.graph.connections.erase(f.graph.connections.begin());
+            expectedLine = 71;
+        }
+        const auto strategy = std::make_shared<VfxEffectImporter>(AssetRegistrySnapshot{}, Decode({{7}, {}, f.graph}), f.catalog);
+        AssetImporterCatalog catalog;
+        REQUIRE(catalog.Register({.contributionId = "test.graph",
+                                  .packageId = "test",
+                                  .moduleId = "test",
+                                  .moduleVersion = "1.0.0",
+                                  .version = "1.0.0",
+                                  .fileExtensions = {"vfx"},
+                                  .assetTypes = {AssetTypeId::Parse("core.vfx.effect").Value()},
+                                  .strategy = strategy}).HasValue());
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetImportOperation operation{jobs, catalog.Publish().Value()};
+        REQUIRE(operation.Start({.projectRoot = temp.Path(), .sourceFiles = {source}}, {}).HasValue());
+        const auto failed = operation.ImportSingleItem(0, {});
+        REQUIRE(failed.HasValue());
+        CHECK_FALSE(failed.Value().canCommit);
+        REQUIRE(failed.Value().phase == AssetImportPhase::Failed);
+        REQUIRE(failed.Value().items.size() == 1);
+        const auto &item = failed.Value().items.front();
+        CHECK_FALSE(item.result);
+        CHECK(item.absoluteSourcePath == source);
+        REQUIRE(item.diagnostics.size() == 1);
+        CHECK(item.diagnostics.front().code == "asset.import.effect.graph");
+        CHECK(item.diagnostics.front().line == expectedLine);
+    }
 }  // namespace Horo::Application
