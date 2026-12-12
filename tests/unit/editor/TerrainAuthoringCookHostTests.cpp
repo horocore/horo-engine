@@ -1,6 +1,7 @@
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Application/TerrainAuthoringCook.h"
 #include "Horo/Assets/AssetCookOutput.h"
+#include "Horo/Assets/AssetCookService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "NativeCacheFiles.h"
 #include "OwnedTestDirectory.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <semaphore>
 #include <thread>
 
 using namespace Horo;
@@ -102,6 +104,55 @@ TEST_CASE("Terrain cook completion remains owned until consumed and survives exp
     REQUIRE(completed->result.HasValue());
     CheckGeometry(project, completed->result.Value());
     CHECK_FALSE(project.host->Poll().has_value());
+}
+
+TEST_CASE("Idle terrain cook hosts drain safely during control thread startup", "[terrain][cook-host]") {
+    CookProject project;
+    const auto environment = project.Environment();
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        auto host = TerrainAuthoringCookHost::Create(environment);
+        REQUIRE(host.HasValue());
+        host.Value()->Drain();
+        CHECK_FALSE(host.Value()->IsRunning());
+        CHECK_FALSE(host.Value()->Poll().has_value());
+    }
+}
+
+TEST_CASE("Terrain cook retirement cancels pending publication and drain preserves its receipt", "[terrain][cook-host]") {
+    CookProject project;
+    const auto prior = project.Cook();
+    const std::array updatedToolchain{std::byte{3}};
+    project.profile.artifacts.tiles.toolchainDigest = ComputeSha256(updatedToolchain);
+    std::binary_semaphore entered{0};
+    std::binary_semaphore resume{0};
+    auto environment = project.Environment();
+    environment.newPublicationOperationId = [&] {
+        entered.release();
+        if (!resume.try_acquire_for(std::chrono::seconds{10}))
+            return Result<Assets::AssetId>::Failure(MakeError(TerrainAuthoringCookErrors::Failed));
+        return Result<Assets::AssetId>::Success(Asset(20));
+    };
+    auto host = TerrainAuthoringCookHost::Create(std::move(environment));
+    REQUIRE(host.HasValue());
+    const auto request = project.Request();
+    REQUIRE(host.Value()->Start(request).HasValue());
+    REQUIRE(entered.try_acquire_for(std::chrono::seconds{10}));
+    host.Value()->Retire();
+    CHECK(host.Value()->IsRunning());
+    resume.release();
+    host.Value()->Drain();
+    CHECK_FALSE(host.Value()->IsRunning());
+    auto completed = host.Value()->Poll();
+    REQUIRE(completed.has_value());
+    CHECK(completed->fence == request.fence);
+    REQUIRE(completed->result.HasError());
+    CHECK(completed->result.ErrorValue().code.Value() == Assets::CookErrors::Cancelled.code.Value());
+    CHECK_FALSE(host.Value()->Poll().has_value());
+    const auto current = Assets::ResolveCurrentCookGeneration(project.files, request.cookedRoot, project.profile.assets);
+    REQUIRE(current.HasValue());
+    CHECK(current.Value().generationRoot == prior.generation.generationRoot);
+    const auto recovered = project.Cook();
+    CHECK(recovered.generation.generationRoot != prior.generation.generationRoot);
 }
 
 TEST_CASE("Terrain cook rejects changed saved source without replacing the prior generation", "[terrain][cook-host]") {

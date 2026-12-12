@@ -78,19 +78,20 @@ namespace Horo::Application::TerrainCookTestSupport {
                                                                std::move(encoded).Value()}}};
             ProjectAssetImportCommitter publisher{mutations, files, &registry};
             REQUIRE(publisher.CommitAuthored(batch).HasValue());
-            auto created =
-                TerrainAuthoringCookHost::Create({.jobs = &jobs,
-                                                  .registry = &registry,
-                                                  .mutations = &mutations,
-                                                  .cacheFiles = TestSupport::NativeCacheFiles(directory.Path() / "cache"),
-                                                  .publicationFiles = std::shared_ptr<DurableFileSystem>(&files,
-                                                                                                         [](DurableFileSystem *) {
-            }),
-                                                  .newPublicationOperationId = [this] {
-                return Result<Assets::AssetId>::Success(Asset(operation++));
-            }});
+            auto created = TerrainAuthoringCookHost::Create(Environment());
             REQUIRE(created.HasValue());
             host = std::move(created).Value();
+        }
+
+        TerrainAuthoringCookEnvironment Environment() {
+            return {.jobs = &jobs,
+                    .registry = &registry,
+                    .mutations = &mutations,
+                    .cacheFiles = TestSupport::NativeCacheFiles(directory.Path() / "cache"),
+                    .publicationFiles = std::shared_ptr<DurableFileSystem>(&files, [](DurableFileSystem *) {}),
+                    .newPublicationOperationId = [this] {
+                return Result<Assets::AssetId>::Success(Asset(operation++));
+            }};
         }
 
         std::filesystem::path SourcePath() const {
