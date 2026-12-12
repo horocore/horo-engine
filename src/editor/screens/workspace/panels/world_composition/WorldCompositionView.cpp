@@ -8,6 +8,12 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Keeps the action's keyboard identity stable when the displayed language changes. */
+        bool Action(const char *key, const bool enabled, const EditorGuiContext &context) {
+            const auto label = WorldCompositionView::kTextScope.Text(context.localization, key) + "###" + key;
+            return Ui::Button({.label = label.c_str(), .enabled = enabled, .font = context.theme.fonts.sans});
+        }
+
         /** @brief Returns whether this frame already contains a request from the panel. */
         [[nodiscard]] bool HasRequest(const WorldCompositionRequest &request) {
             return !std::holds_alternative<std::monostate>(request);
@@ -86,7 +92,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc WorldCompositionView::DrawAdmission */
-    bool WorldCompositionView::DrawAdmission(const WorldCompositionFrame &frame, WorldCompositionRequest &request,
+    bool WorldCompositionView::DrawAdmission(const WorldCompositionFrame &frame, WorldCompositionRequest &request, const bool blocked,
                                              const EditorGuiContext &context) {
         const auto text = [&](const char *key) -> const std::string & {
             return kTextScope.Text(context.localization, key);
@@ -96,7 +102,7 @@ namespace Horo::Editor {
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("world.source_hint"), Theme::Muted(), fonts);
         static_cast<void>(Ui::InputTextControl("##world_source", path_, 4096, fonts,
                                                {.hint = text("world.path").c_str(), .componentSize = Ui::ComponentSize::Medium}));
-        if (Ui::Button({.label = text("world.open_source").c_str(), .enabled = !path_.empty(), .font = fonts.sans}))
+        if (Action("world.open_source", !blocked && !path_.empty(), context))
             request = WorldCompositionOpenSource{path_, frame.document ? std::optional{frame.document->fence} : std::nullopt};
         if (frame.documentError) {
             Ui::ErrorText(text("world.error").c_str(), fonts);
@@ -123,7 +129,7 @@ namespace Horo::Editor {
         ImGui::BeginDisabled(blocked);
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, frame.documentSource, Theme::Text(), fonts);
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, text("world.authoring_status"), Theme::Muted(), fonts);
-        if (Ui::Button({.label = text("world.close_source").c_str(), .enabled = !blocked, .font = fonts.sans}))
+        if (Action("world.close_source", !blocked, context))
             request = WorldCompositionCloseSource{frame.document->fence};
         ImGui::EndDisabled();
         const bool filtersBlocked = blocked || HasRequest(request);
@@ -161,9 +167,9 @@ namespace Horo::Editor {
         ImGui::BeginDisabled(blocked);
         static_cast<void>(Ui::InputTextControl("##streaming_index", indexPath_, 4097, fonts,
                                                {.hint = text("streaming.index_path").c_str(), .componentSize = Ui::ComponentSize::Medium}));
-        if (Ui::Button({.label = text("streaming.mount").c_str(), .enabled = !blocked, .font = fonts.sans}))
+        if (Action("streaming.mount", !blocked, context))
             request = WorldCompositionMountPreview{indexPath_, frame.document->fence};
-        if (Ui::Button({.label = text("streaming.unmount").c_str(), .enabled = !blocked && !HasRequest(request), .font = fonts.sans}))
+        if (Action("streaming.unmount", !blocked && !HasRequest(request), context))
             request = WorldCompositionUnmountPreview{frame.document->fence};
         ImGui::EndDisabled();
         if (frame.streamingPreparing)
@@ -216,11 +222,11 @@ namespace Horo::Editor {
         };
         const auto &fonts = context.theme.fonts;
         const bool available = !blocked && frame.bakeAvailable && !frame.bakeOperation;
-        if (Ui::Button({.label = text("world.bake").c_str(), .enabled = available, .font = fonts.sans}))
+        if (Action("world.bake", available, context))
             request = WorldCompositionBake{WorldCompositionBake::Mode::Bake, frame.document->fence};
-        if (Ui::Button({.label = text("world.validate").c_str(), .enabled = available && !HasRequest(request), .font = fonts.sans}))
+        if (Action("world.validate", available && !HasRequest(request), context))
             request = WorldCompositionBake{WorldCompositionBake::Mode::Validate, frame.document->fence};
-        if (frame.bakeOperation && Ui::Button({.label = text("world.cancel_bake").c_str(), .enabled = !blocked, .font = fonts.sans}))
+        if (frame.bakeOperation && Action("world.cancel_bake", !blocked, context))
             request = WorldCompositionCancelBake{*frame.bakeOperation, frame.document->fence};
         const char *bakeStatusKey = "world.bake_needed";
         if (frame.bakeOperation)
@@ -234,7 +240,7 @@ namespace Horo::Editor {
     WorldCompositionRequest WorldCompositionView::Draw(const WorldCompositionFrame &frame, const bool documentActionsBlocked,
                                                        const EditorGuiContext &context) {
         WorldCompositionRequest request;
-        if (!DrawAdmission(frame, request, context))
+        if (!DrawAdmission(frame, request, documentActionsBlocked, context))
             return request;
         const auto blocked = [&] {
             return documentActionsBlocked || HasRequest(request);

@@ -56,7 +56,9 @@ namespace Horo::Editor::Tests {
             }
 
             WorldCompositionRequest Press(const WorldCompositionFrame &frame, const std::string_view key, const bool blocked = false) {
-                Activate(WorldCompositionView::kTextScope.Text(localization, key).c_str());
+                const auto label = key.starts_with("world_layers.") ? WorldCompositionView::kTextScope.Text(localization, key)
+                                                                    : "###" + std::string{key};
+                Activate(label.c_str());
                 return Draw(frame, blocked);
             }
 
@@ -86,6 +88,41 @@ namespace Horo::Editor::Tests {
             return std::get<T>(std::move(request));
         }
     }  // namespace
+
+    TEST_CASE("World source activation keeps keyboard focus through a locale switch and respects pending commands",
+              "[unit][editor][world_browser][keyboard]") {
+        CompositionGui gui;
+        auto &io = ImGui::GetIO();
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/tr-TR.json"));
+        const WorldBrowserQuery query;
+        const WorldCompositionFrame frame{.browserQuery = query};
+        gui.Draw(frame);
+        REQUIRE(std::holds_alternative<std::monostate>(gui.Type(frame, "##world_source", "World source.horoworld")));
+        SECTION("A pending workspace command cannot be replaced") {
+            CHECK(std::holds_alternative<std::monostate>(gui.Press(frame, "world.open_source", true)));
+            CHECK(RequireRequest<WorldCompositionOpenSource>(gui.Press(frame, "world.open_source")).path == "World source.horoworld");
+        }
+        SECTION("Tab and Space activate the same source after switching languages") {
+            io.AddKeyEvent(ImGuiKey_Tab, true);
+            gui.Draw(frame);
+            io.AddKeyEvent(ImGuiKey_Tab, false);
+            gui.Draw(frame);
+            const auto *context = ImGui::GetCurrentContext();
+            REQUIRE(context->NavIdIsAlive);
+            const auto focused = context->NavId;
+            REQUIRE(gui.localization.Prepare(LocaleTag{"tr-TR"}));
+            REQUIRE(gui.localization.ActivatePrepared());
+            CHECK(std::holds_alternative<std::monostate>(gui.Draw(frame)));
+            CHECK(context->NavId == focused);
+            CHECK(context->NavIdIsAlive);
+            io.AddKeyEvent(ImGuiKey_Space, true);
+            const auto opened = RequireRequest<WorldCompositionOpenSource>(gui.Draw(frame));
+            CHECK(opened.path == "World source.horoworld");
+            io.AddKeyEvent(ImGuiKey_Space, false);
+            CHECK(std::holds_alternative<std::monostate>(gui.Draw(frame)));
+        }
+    }
 
     TEST_CASE("World Composition captures source, filter, and preview requests from the displayed publication",
               "[unit][editor][world_browser]") {

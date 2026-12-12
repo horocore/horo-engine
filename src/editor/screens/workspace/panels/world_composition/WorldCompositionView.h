@@ -117,7 +117,7 @@ namespace Horo::Editor {
 
     private:
         /** @brief Draws source admission and error state; returns whether a source is available. */
-        [[nodiscard]] bool DrawAdmission(const WorldCompositionFrame &frame, WorldCompositionRequest &request,
+        [[nodiscard]] bool DrawAdmission(const WorldCompositionFrame &frame, WorldCompositionRequest &request, bool blocked,
                                          const EditorGuiContext &context);
         /** @brief Draws close and filters for the displayed source. */
         void DrawFilters(const WorldCompositionFrame &frame, WorldCompositionRequest &request, bool blocked,
