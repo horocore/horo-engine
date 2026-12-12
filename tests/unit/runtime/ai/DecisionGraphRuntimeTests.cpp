@@ -575,6 +575,79 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("HSM subplan callbacks cannot publish after cancellation or blackboard retirement",
+                  "[ai][decision-graph-runtime][state-machine]") {
+            struct Adapter final : StateMachineActions {
+                CancellationSource *cancelOnEntry{};
+                CancellationSource *cancelOnUpdate{};
+                BlackboardInstance *retireOnUpdate{};
+                unsigned updates{};
+                unsigned cancellations{};
+
+                bool SupportsSubplans() const noexcept override {
+                    return true;
+                }
+
+                Result<void> Invoke(const StateMachineActionInvocation &) noexcept override {
+                    return Result<void>::Success();
+                }
+
+                Result<void> EnterState(const StateMachineStateInvocation &) noexcept override {
+                    if (cancelOnEntry)
+                        cancelOnEntry->RequestCancellation();
+                    return Result<void>::Success();
+                }
+
+                Result<AiTaskState> UpdateState(const StateMachineStateInvocation &) noexcept override {
+                    ++updates;
+                    if (cancelOnUpdate)
+                        cancelOnUpdate->RequestCancellation();
+                    if (retireOnUpdate)
+                        static_cast<void>(retireOnUpdate->TeardownAtBlackboardSync());
+                    return Result<AiTaskState>::Success(AiTaskState::Running);
+                }
+
+                void CancelState(DecisionNodeId, AiTaskCancellationReason) noexcept override {
+                    ++cancellations;
+                }
+            };
+
+            Fixture fixture;
+            const std::array sources{CallingMachine(1, 2, DecisionPlanKind::BehaviorTree), TaskTree(2)};
+            const auto plan = fixture.Compile(sources, 1);
+            const auto root = std::ranges::find(plan->Graphs(), plan->Root(), &DecisionCompiledGraph::asset);
+            REQUIRE(root != plan->Graphs().end());
+            const auto machine = std::get<std::shared_ptr<const CookedStateMachinePlan>>(root->execution);
+            auto instance = StateMachineInstance::Create(machine, fixture.binding, fixture.RuntimeBinding().operation);
+            REQUIRE(instance.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            Adapter adapter;
+            SECTION("entry cancellation releases the unpublished child") {
+                adapter.cancelOnEntry = &fixture.cancellation;
+                REQUIRE(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter).HasError());
+                REQUIRE(instance.Value()->TerminalResult());
+                CHECK(instance.Value()->TerminalResult()->state == AiTaskState::Cancelled);
+                CHECK(adapter.updates == 0);
+            }
+            SECTION("the last running child cancels the operation") {
+                adapter.cancelOnUpdate = &fixture.cancellation;
+                REQUIRE(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter).HasError());
+                REQUIRE(instance.Value()->TerminalResult());
+                CHECK(instance.Value()->TerminalResult()->state == AiTaskState::Cancelled);
+                CHECK(adapter.updates == 1);
+            }
+            SECTION("the last running child retires the snapshot") {
+                adapter.retireOnUpdate = fixture.blackboard.get();
+                TestSupport::ExpectError(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter),
+                                         AIErrors::BlackboardInstanceStale);
+                CHECK(adapter.updates == 1);
+            }
+            CHECK(adapter.cancellations == 1);
+            CHECK_FALSE(instance.Value()->ActiveState().IsValid());
+            CHECK(instance.Value()->CommittedTransitions().empty());
+        }
+
         TEST_CASE("HSM normal exit cancels a running child before invoking its actual exit provider", "[ai][decision-graph-runtime]") {
             Fixture fixture;
             fixture.probe.succeedTick = 100;

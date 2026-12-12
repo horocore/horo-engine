@@ -223,6 +223,8 @@ namespace Horo::AI {
             return Result<void>::Failure(result.ErrorValue());
         if (result.Value() < Running || result.Value() > Cancelled)
             return Result<void>::Failure(MakeError(AIErrors::TaskFailureInvalid));
+        if (auto ready = CheckBoundary(blackboard); ready.HasError())
+            return ready;
         childOutcomes_[index] = result.Value();
         return Result<void>::Success();
     }
@@ -262,7 +264,9 @@ namespace Horo::AI {
             const auto index = phase == StateMachineActionPhase::Exit ? path[end - 1 - (offset - begin)] : path[offset];
             auto result = RunState(plan_->source_.states[index], index, phase, blackboard, tick, actions);
             if (result.HasError()) {
-                StopCalls(path, begin, end, actions, AiTaskCancellationReason::Requested);
+                // Fail owns the active path. Only an unpublished entry prefix needs separate cleanup.
+                if (phase == StateMachineActionPhase::Entry)
+                    StopCalls(path, begin, offset + 1, actions, AiTaskCancellationReason::Requested);
                 return result;
             }
         }
@@ -317,10 +321,15 @@ namespace Horo::AI {
         if (auto exited = RunActions(path_, common, depth_, StateMachineActionPhase::Exit, blackboard, tick, actions); exited.HasError())
             return exited;
         if (auto entered = RunActions(candidate, common, candidateDepth, StateMachineActionPhase::Entry, blackboard, tick, actions);
-            entered.HasError())
+            entered.HasError()) {
+            depth_ = common;
             return entered;
-        if (auto ready = CheckBoundary(blackboard); ready.HasError())
+        }
+        if (auto ready = CheckBoundary(blackboard); ready.HasError()) {
+            depth_ = common;
+            StopCalls(candidate, common, candidateDepth, actions, AiTaskCancellationReason::Requested);
             return ready;
+        }
         path_ = candidate;
         depth_ = candidateDepth;
         return Result<void>::Success();
