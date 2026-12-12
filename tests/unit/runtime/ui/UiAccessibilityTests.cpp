@@ -238,6 +238,48 @@ namespace Horo::Runtime::Ui {
             RequireError(ValidateUiAccessibilityActionRequest(snapshot, stale), UiErrors::AccessibilityActionStale);
         }
 
+        TEST_CASE("Accessibility slider requests respect the published inclusive range", "[runtime_ui][accessibility][actions]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            ProjectionFixture fixture;
+            auto &slider = fixture.nodes[2];
+            slider.range = {-1.25, 2.75, 0.5, 0.0};
+            UiAccessibilityValueInput low, high, below, above;
+            SECTION("finite numbers at either end") {
+                low = {.kind = UiAccessibilityValueKind::Number, .number = -1.25};
+                high = {.kind = UiAccessibilityValueKind::Number, .number = 2.75};
+                below = {.kind = UiAccessibilityValueKind::Number, .number = -1.26};
+                above = {.kind = UiAccessibilityValueKind::Number, .number = 2.76};
+            }
+            SECTION("integer bounds round inward") {
+                fixture.sliderActions[2].argumentKind = UiAccessibilityActionValueKind::Integer;
+                low = {.kind = UiAccessibilityValueKind::Integer, .integer = -1};
+                high = {.kind = UiAccessibilityValueKind::Integer, .integer = 2};
+                below = {.kind = UiAccessibilityValueKind::Integer, .integer = -2};
+                above = {.kind = UiAccessibilityValueKind::Integer, .integer = 3};
+            }
+            SECTION("adjacent integers beyond the exact precision of a double") {
+                fixture.sliderActions[2].argumentKind = UiAccessibilityActionValueKind::Integer;
+                constexpr std::int64_t bound = std::int64_t{1} << 53;
+                slider.range = {-static_cast<double>(bound), static_cast<double>(bound), 0.5, 0.0};
+                low = {.kind = UiAccessibilityValueKind::Integer, .integer = -bound};
+                high = {.kind = UiAccessibilityValueKind::Integer, .integer = bound};
+                below = {.kind = UiAccessibilityValueKind::Integer, .integer = -bound - 1};
+                above = {.kind = UiAccessibilityValueKind::Integer, .integer = bound + 1};
+            }
+            const auto snapshot = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+            const auto &owner = snapshot.Descriptor();
+            const auto validate = [&](const UiAccessibilityValueInput &argument) {
+                return ValidateUiAccessibilityActionRequest(snapshot, {owner.instance, owner.canvas, owner.document, owner.documentRevision,
+                                                                        owner.treeRevision, owner.interactionRevision, owner.semanticRevision,
+                                                                        snapshot.Find(slider.element).Value(), Action(3), argument});
+            };
+            CHECK(validate(low).HasValue());
+            CHECK(validate(high).HasValue());
+            RequireError(validate(below), UiErrors::AccessibilityActionRejected);
+            RequireError(validate(above), UiErrors::AccessibilityActionRejected);
+        }
+
         TEST_CASE("Runtime UI accessibility reload and shutdown retain last-good leases", "[runtime_ui][accessibility][lifecycle]") {
             auto tree = MakeTree();
             auto extractor = MakeExtractor(tree, 2);

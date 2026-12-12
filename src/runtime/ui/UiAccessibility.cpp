@@ -98,6 +98,19 @@ namespace Horo::Runtime::Ui {
             return ValidateText(error.message, error.kind == UiAccessibilityErrorKind::None);
         }
 
+        /** @brief Keeps integer requests exact when adjacent values would round to the same double. */
+        [[nodiscard]] bool InSliderRange(const UiAccessibilityValueInput &value, const UiAccessibilityRange &range) noexcept {
+            if (value.kind == UiAccessibilityValueKind::Number)
+                return value.number >= range.minimum && value.number <= range.maximum;
+
+            constexpr double first = static_cast<double>(std::numeric_limits<std::int64_t>::min());
+            constexpr double pastLast = -first;
+            if (range.minimum >= pastLast || range.maximum < first)
+                return false;
+            return (range.minimum <= first || value.integer >= static_cast<std::int64_t>(std::ceil(range.minimum))) &&
+                   (range.maximum >= pastLast || value.integer <= static_cast<std::int64_t>(std::floor(range.maximum)));
+        }
+
         [[nodiscard]] Result<void> ValidateActionArgument(const UiAccessibilityActionInput &action) {
             using ActionKind = UiAccessibilityActionKind;
             using ValueKind = UiAccessibilityActionValueKind;
@@ -513,6 +526,8 @@ namespace Horo::Runtime::Ui {
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (const auto value = ValidateValue(request.argument); value.HasError())
             return value;
+        if (found->kind == UiAccessibilityActionKind::SetValue && !InSliderRange(request.argument, node.range))
+            return Failure<void>(UiErrors::AccessibilityActionRejected);
         return Result<void>::Success();
     }
 
