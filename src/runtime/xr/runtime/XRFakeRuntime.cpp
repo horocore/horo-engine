@@ -197,7 +197,7 @@ namespace Horo::XR {
             return XRFrameStatus::Shutdown;
         if (!session.IsValid())
             return XRFrameStatus::InvalidInput;
-        if (session != sessions_.Snapshot().session)
+        if (session != sessions_.ownedSession_ || sessions_.Snapshot().state == XRSessionState::Lost)
             return XRFrameStatus::StaleSession;
         if (steps.size() > XRFakeLimits::MaximumSteps)
             return XRFrameStatus::CapacityExceeded;
@@ -303,7 +303,8 @@ namespace Horo::XR {
             outcome.status = XRFrameStatus::Shutdown;
         else if (!session.IsValid())
             outcome.status = XRFrameStatus::InvalidInput;
-        else if (session != outcome.session.session)
+        // Idle withdraws the frame publication, but Ready still addresses the retained native owner.
+        else if (session != sessions_.ownedSession_ || outcome.session.state == XRSessionState::Lost)
             outcome.status = XRFrameStatus::StaleSession;
         else
             outcome.status = XRFrameStatus::Ok;

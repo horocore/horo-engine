@@ -333,6 +333,34 @@ namespace Horo::XR {
             REQUIRE(unavailable.consumed);
         }
 
+        TEST_CASE("Fake XR can resume the same retained session after Idle", "[unit][xr][fake][lifecycle]") {
+            XRFakeRuntime runtime;
+            const auto session = Activate(runtime);
+            const std::array script{Event(XRSessionEvent::Started), Event(XRSessionEvent::Stopping), Event(XRSessionEvent::Idle),
+                                    Event(XRSessionEvent::Ready),   Event(XRSessionEvent::Started),  Frame(session)};
+            REQUIRE(runtime.LoadScript(session, script) == XRFrameStatus::Ok);
+            REQUIRE(runtime.Step(session).session.state == XRSessionState::Running);
+            REQUIRE(runtime.Step(session).session.state == XRSessionState::Stopping);
+            const auto idle = runtime.Step(session);
+            REQUIRE(idle.session.state == XRSessionState::Inactive);
+            CHECK_FALSE(idle.session.session.IsValid());
+            SECTION("the queued script resumes") {}
+            SECTION("the script can be replaced while Idle") {
+                REQUIRE(runtime.LoadScript(session, std::span{script}.subspan(3)) == XRFrameStatus::Ok);
+            }
+            auto foreign = session;
+            ++foreign.slot.generation;
+            CHECK(runtime.Step(foreign).status == XRFrameStatus::StaleSession);
+            const auto ready = runtime.Step(session);
+            REQUIRE(ready.status == XRFrameStatus::Ok);
+            CHECK(ready.session.state == XRSessionState::Ready);
+            CHECK(ready.session.session == session);
+            REQUIRE(runtime.Step(session).session.state == XRSessionState::Running);
+            const auto frame = runtime.Step(session);
+            CHECK(frame.status == XRFrameStatus::Ok);
+            CHECK(frame.frame.frame.session == session);
+        }
+
         TEST_CASE("Fake XR runtime restart fences old scripts and shutdown permanently closes admission", "[unit][xr][fake]") {
             XRFakeRuntime runtime;
             const auto first = Activate(runtime);
