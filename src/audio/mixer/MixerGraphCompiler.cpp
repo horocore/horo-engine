@@ -336,6 +336,9 @@ namespace Horo::Audio {
                 if (auto result = PlanDelay(s, delay, frames, channels, work); result.HasError())
                     return result;
                 bus.latencyFrames = aligned;
+                // A late detector sample can retrigger an active insert after its main input falls silent.
+                if (!insert.effect.bypassed)
+                    bus.tailFrames = std::max(bus.tailFrames, source.tailFrames);
             }
             const auto latency = insert.descriptor.latencyFrames;
             if (latency > s.profile.maximumLatencyFrames - bus.latencyFrames)

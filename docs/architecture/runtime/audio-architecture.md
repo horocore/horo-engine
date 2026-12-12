@@ -857,7 +857,8 @@ skips an authored effect. Bounded insert history survives ordinary blocks; graph
 replacement and shutdown explicitly cancel that generation's tails, with no
 implicit overlap or migration. For natural completion, render with no voices
 until `drainFrames` reaches zero. This conservative bound includes serial
-tails and the longest aligned path. DSP faults invalidate all delay history.
+tails and the longest aligned path. Active sidechain inserts also account for
+the detector tail before adding their own response. DSP faults invalidate all delay history.
 Pause suppresses direct voice input
 but preserves routing; the voice owner remains responsible for paused clocks.
 
