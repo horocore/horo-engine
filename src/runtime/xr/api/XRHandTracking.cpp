@@ -104,14 +104,19 @@ namespace Horo::XR {
                 return joint.device != source.device;
             });
             const auto count = static_cast<std::size_t>(end - joints.begin());
-            if (const auto classified = policy.Classify(joints.first(count))) {
+            const auto hand = joints.first(count);
+            joints = joints.subspan(count);
+            if (std::ranges::all_of(hand, [](const XRHandJointRecord &joint) {
+                return joint.sample->Components().loss == XRTrackingLossState::FullyLost;
+            }))
+                continue;
+            if (const auto classified = policy.Classify(hand)) {
                 const auto [kind, confidence] = *classified;
                 if (kind >= XRHandGestureKind::Count || confidence == XRTrackingConfidence::None ||
                     confidence >= XRTrackingConfidence::Count || output.count_ == output.values_.size())
                     return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
                 output.values_[output.count_++] = {source.device, source.hand, kind, confidence};
             }
-            joints = joints.subspan(count);
         }
         return Outcome::Success(output);
     }

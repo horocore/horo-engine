@@ -114,6 +114,7 @@ namespace Horo::XR {
         virtual ~IXRHandGesturePolicy() = default;
         /** @brief Classifies an immutable, canonical hand at one simulation cutoff.
          * @param joints Detached records for one active hand, borrowed only through this call.
+         * @details Derivation skips hands with no located joints. Partial hands retain all their joint validity evidence.
          * @return A confidence-tagged candidate or absence. Policy execution must avoid allocation and blocking work.
          */
         [[nodiscard]] virtual std::optional<std::pair<XRHandGestureKind, XRTrackingConfidence>> Classify(
@@ -131,7 +132,7 @@ namespace Horo::XR {
     /** @brief Evaluates a typed policy through the exact focused snapshot fence.
      * @param snapshot Immutable joint evidence. @param session Current active owner.
      * @param revision Current tracking revision. @param origin Current origin revision. @param policy Composed classifier.
-     * @return Bounded candidates, empty when unfocused, or typed stale/invalid evidence failure.
+     * @return Bounded candidates, empty when unfocused, or typed stale/invalid evidence failure. Fully lost hands skip classification.
      */
     [[nodiscard]] Result<XRHandGestureCandidates> DeriveXRHandGestures(const XRTrackingSnapshot &snapshot, const XRSessionId &session,
                                                                        XRGeneration<XRTrackingSnapshotRevisionTag> revision,

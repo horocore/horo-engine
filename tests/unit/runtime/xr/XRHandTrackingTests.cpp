@@ -299,6 +299,63 @@ namespace Horo::XR {
         CHECK(noTip.Value().Candidates().empty());
     }
 
+    TEST_CASE("Gesture policies cannot turn a fully lost hand into a candidate", "[xr][hands][gesture]") {
+        struct Policy final : IXRHandGesturePolicy {
+            mutable std::size_t calls{};
+            mutable std::size_t records{};
+            bool malformed{};
+
+            std::optional<std::pair<XRHandGestureKind, XRTrackingConfidence>> Classify(
+                std::span<const XRHandJointRecord> input) const noexcept override {
+                records = input.size();
+                ++calls;
+                return std::pair{XRHandGestureKind::Pinch, malformed ? XRTrackingConfidence::None : XRTrackingConfidence::High};
+            }
+        } policy;
+
+        HandFixture fixture;
+        auto right = fixture.device;
+        ++right.id.slot.index;
+        right.role = XRTrackedDeviceRole::RightHand;
+        const std::array devices{fixture.device, right};
+        std::array joints{fixture.joints.front(), Joint(fixture.session, right.id, XRHandedness::Right, XRHandJoint::Palm),
+                          Joint(fixture.session, right.id, XRHandedness::Right, XRHandJoint::IndexTip)};
+        const auto lost = XRPoseSample::Create(Pose(fixture.session, 100, false), fixture.session, Origin());
+        REQUIRE(lost.HasValue());
+        joints.front().sample = lost.Value();
+        joints[1].sample = lost.Value();
+        SECTION("neither hand supplies a location") {
+            joints.back().sample = lost.Value();
+        }
+        SECTION("the right hand still has one tracked position") {
+            auto pose = Pose(fixture.session);
+            pose.components.orientation = {};
+            pose.components.loss = XRTrackingLossState::OrientationLost;
+            joints.back().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        }
+        SECTION("a malformed classification from the tracked hand fails") {
+            policy.malformed = true;
+        }
+        auto descriptor = fixture.Descriptor();
+        descriptor.devices = devices;
+        descriptor.handJoints = joints;
+        const auto snapshot = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
+        REQUIRE(snapshot.HasValue());
+        const auto expected = joints.back().sample->Components().loss == XRTrackingLossState::FullyLost ? 0U : 1U;
+        const auto result = DeriveXRHandGestures(snapshot.Value(), fixture.session, descriptor.revision, Origin(), policy);
+        CHECK(policy.calls == expected);
+        CHECK(policy.records == (expected == 0 ? 0U : 2U));
+        if (policy.malformed)
+            CHECK(ErrorIs(result, XRErrors::TrackingSnapshotInvalid));
+        else {
+            REQUIRE(result.HasValue());
+            const auto candidates = result.Value().Candidates();
+            REQUIRE(candidates.size() == expected);
+            if (!candidates.empty())
+                CHECK(candidates.front().device == right.id);
+        }
+    }
+
     TEST_CASE("XR contact policy rejects mixed hand provenance even for overlapping tips", "[xr][hands][gesture]") {
         HandFixture fixture;
         XRContactPinchGesturePolicy contact;
