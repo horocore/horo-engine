@@ -175,8 +175,19 @@ namespace Horo::AI {
             auto completion = PerceptionSightTestAccess::Completion(sight);
             REQUIRE(completion.entries.size() == 2);
             REQUIRE(completion.entries[0].hits.empty());
-            ++completion.entries[1].completion.publicationRevision;
-            CHECK(PerceptionSightTestAccess::Consume(sight, completion).HasError());
+            auto &second = completion.entries[1].completion;
+            SECTION("the publication changed") {
+                ++second.publicationRevision;
+            }
+            SECTION("the same publication reports two broadphase generations") {
+                ++second.result.broadphaseSnapshotGeneration;
+            }
+            SECTION("the same publication reports two filter generations") {
+                ++second.result.filterSchemaGeneration;
+            }
+            const auto consumed = PerceptionSightTestAccess::Consume(sight, completion);
+            REQUIRE(consumed.HasError());
+            CHECK(consumed.ErrorValue().code.Value() == Physics::PhysicsErrors::QuerySnapshotStale.code.Value());
             CHECK_FALSE(PerceptionSightTestAccess::Pending(sight));
             const auto failed = PerceptionSightTestAccess::Current(sight);
             for (std::size_t index = 0; index < failed.count; ++index) {

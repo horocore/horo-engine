@@ -399,11 +399,17 @@ namespace Horo::AI {
 
     /** @copydoc PerceptionSight::Consume */
     Result<PerceptionSightResult> PerceptionSight::Consume(const Physics::PhysicsQueryBatchCompletion &completion) {
-        if (completion.entries.size() != rayCount_)
+        if (completion.entries.empty() || completion.entries.size() != rayCount_)
             return Fail(MakeError(AIErrors::PerceptionSpatialInvalid));
+        const auto &snapshot = completion.entries.front().completion.result;
         std::array<PerceptionSightEvidence, PerceptionSpatialLimits::CandidatesPerQuery> evidence{};
         for (std::size_t ray = 0; ray < rayCount_; ++ray) {
-            const auto validated = ValidateEntry(completion.entries[ray], commands_[ray].descriptor);
+            const auto &entry = completion.entries[ray];
+            const auto &result = entry.completion.result;
+            if (result.broadphaseSnapshotGeneration != snapshot.broadphaseSnapshotGeneration ||
+                result.filterSchemaGeneration != snapshot.filterSchemaGeneration)
+                return Fail(MakeError(Physics::PhysicsErrors::QuerySnapshotStale));
+            const auto validated = ValidateEntry(entry, commands_[ray].descriptor);
             if (validated.HasError())
                 return Fail(validated.ErrorValue());
             evidence[ray] = validated.Value();
