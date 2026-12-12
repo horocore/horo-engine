@@ -503,21 +503,25 @@ namespace Horo::Editor {
         if (prepared.HasError())
             return Result<ReplacementPreview>::Failure(prepared.ErrorValue());
         ReplacementPreview preview;
-        if (!prepared.Value()->history) {
-            changes.clear();
-        } else {
+        if (prepared.Value()->history) {
             const auto &edit = prepared.Value()->history->undo.back();
             preview.impact_ = DescribeReplacementImpact(std::get<SceneObjectsReplacedDelta>(edit.delta));
-            std::erase_if(changes, [&edit](const SceneObjectReplacement &change) {
-                return std::ranges::find(edit.affectedObjects, change.object) == edit.affectedObjects.end();
-            });
+            // Moving a vector preserves the caller's mutable references, including nested string buffers.
+            // Copy only effective operations in the order retained by CaptureReplacements.
+            preview.changes_.reserve(edit.affectedObjects.size());
+            for (const auto &change : changes) {
+                const auto next = preview.changes_.size();
+                if (next < edit.affectedObjects.size() && change.object == edit.affectedObjects[next])
+                    preview.changes_.push_back(change);
+            }
+            if (preview.changes_.size() != edit.affectedObjects.size())
+                return Result<ReplacementPreview>::Failure(Rejected(SceneTransactionFailure::Invalid));
         }
         if (auto valid = ValidatePrepared(*prepared.Value()); valid.HasError())
             return Result<ReplacementPreview>::Failure(valid.ErrorValue());
         preview.owner_ = lifetime_;
         preview.context_ = context;
         preview.limits_ = limits;
-        preview.changes_ = std::move(changes);
         return Result<ReplacementPreview>::Success(std::move(preview));
     }
 

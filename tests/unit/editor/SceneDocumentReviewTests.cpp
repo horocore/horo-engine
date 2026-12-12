@@ -2,6 +2,7 @@
 #include "editor/core/document/SceneDocument.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
@@ -64,6 +65,26 @@ namespace {
             REQUIRE(redone.objects.size() == 2);
             CHECK(redone.objects[0].name == "Renamed");
             CHECK(redone.objects[1].name == "Added");
+        }
+        SECTION("a transferred proposal cannot retain mutable aliases into the pending review") {
+            auto submitted = changes;
+            submitted.front().desired->name = "Reviewed name long enough to own a separate text buffer";
+            const auto expected = submitted.front().desired->name;
+            // Keep only addresses, never touch a potentially retired allocation after the transfer.
+            const auto operations = reinterpret_cast<std::uintptr_t>(submitted.data());
+            const auto name = reinterpret_cast<std::uintptr_t>(submitted.front().desired->name.data());
+            auto detached = owner.PreviewReplacements(opening, std::move(submitted));
+            REQUIRE(detached.HasValue());
+            const auto visible = detached.Value().Changes();
+            REQUIRE(visible.size() == changes.size());
+            REQUIRE(visible.front().desired);
+            CHECK(reinterpret_cast<std::uintptr_t>(visible.data()) != operations);
+            CHECK(reinterpret_cast<std::uintptr_t>(visible.front().desired->name.data()) != name);
+            CHECK(visible.front().desired->name == expected);
+            REQUIRE(owner.ApplyReviewedReplacements(opening, std::move(detached).Value()).HasValue());
+            const auto applied = owner.Snapshot().Value();
+            REQUIRE(applied.objects.size() == 2);
+            CHECK(applied.objects.front().name == expected);
         }
         SECTION("approval may be denied") {
             auto declined = opening;
