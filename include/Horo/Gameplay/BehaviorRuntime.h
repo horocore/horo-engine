@@ -114,7 +114,7 @@ namespace Horo::Gameplay {
          * @details Reentry on this runtime is rejected before rotating events or sampling a different set of preferences.
          * @param input Current tick input. @param delta Validated fixed step.
          * @param evidence Optional fresh diagnostic storage, valid only for this call. Ignore it on failure.
-         * @param assists Optional desired preferences from the host's authoritative snapshot for this dispatch.
+         * @param assists Optional preferences from the host snapshot. Invalid sets are withheld for the entire dispatch.
          * @param colorAccessibility Optional immutable color preferences borrowed for the complete dispatch.
          *        Unknown modes and non-normalized severity withhold the query without blocking gameplay.
          * @return Success or a lifecycle/callback error. */

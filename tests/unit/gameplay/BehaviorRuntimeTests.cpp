@@ -209,6 +209,41 @@ TEST_CASE("Gameplay withholds malformed color preferences until a valid dispatch
     CHECK(observed == std::vector<bool>{true, true, false, false, true, true});
 }
 
+TEST_CASE("Invalid host assist preferences are withheld as a unit for one fixed tick", "[gameplay][accessibility]") {
+    Recorder recorder;
+    auto registry = Registry(recorder, true);
+    auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+    constexpr GameplayAssistPreferences limits{1.0F, true, 1.0F, 10.0F, true, 60.0F, 10.0F};
+    auto preferences = limits;
+    SECTION("invalid aim") {
+        preferences.aimAssist = std::numeric_limits<float>::quiet_NaN();
+    }
+    SECTION("negative reduction") {
+        preferences.aggressionReduction = -0.01F;
+    }
+    SECTION("faster reaction") {
+        preferences.reactionTimeMultiplier = 0.99F;
+    }
+    SECTION("unbounded invulnerability") {
+        preferences.postHitInvulnerabilitySeconds = std::numeric_limits<float>::infinity();
+    }
+    SECTION("excessive damage") {
+        preferences.damageMultiplier = 10.01F;
+    }
+    std::vector<bool> present;
+    recorder.onFixed = [&](const BehaviorContext &context) {
+        present.push_back(context.AssistPreferences().has_value());
+        preferences = limits;
+    };
+    const auto update = [&] { return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences); };
+    REQUIRE(update().HasValue());
+    REQUIRE(update().HasValue());
+    CHECK(present == std::vector<bool>{false, false, true, true});
+}
+
 TEST_CASE("Gameplay assist changes during a callback reach every behavior on the next tick", "[gameplay][accessibility]") {
     Recorder recorder;
     auto registry = Registry(recorder, true);

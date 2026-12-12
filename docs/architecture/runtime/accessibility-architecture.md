@@ -659,6 +659,10 @@ integer and boolean values. At the next tick boundary,
 `GameplayAssistTickSnapshot::Capture` converts thousandths into strengths and
 multipliers and milliseconds into seconds. For example, an aim assist setting
 of `750` becomes `0.75` and an invulnerability setting of `250` becomes `0.25` seconds.
+A direct host supplying `GameplayAssistPreferences` to `BehaviorRuntime::FixedUpdate`
+uses those same limits in converted units. If any value is nonfinite or outside its
+range, all callbacks run without the optional preferences for that tick. A corrected
+set can be admitted on the next tick.
 
 ### Provenance And Synchronization
 

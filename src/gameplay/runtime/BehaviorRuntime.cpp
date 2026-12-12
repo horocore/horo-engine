@@ -123,7 +123,7 @@ namespace Horo::Gameplay {
             return Result<void>::Success();
         // A callback can change the host's storage. Every behavior must observe the same tick-start values.
         const auto preferences = assists ? *assists : GameplayAssistPreferences{};
-        const auto *const tickView = assists ? &preferences : nullptr;
+        const auto *const tickView = assists && preferences.IsValid() ? &preferences : nullptr;
         const auto *const colorView = AdmittedColorQuery(colorAccessibility);
         Runtime::SceneCommandBuffer commands;
         for (std::size_t index = 0; index < impl_->instances.size(); ++index)
