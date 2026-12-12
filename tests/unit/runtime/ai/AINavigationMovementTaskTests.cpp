@@ -156,6 +156,50 @@ namespace Horo::AI {
         }
     }
 
+    TEST_CASE("AI motion failure retains Navigation retirement at safe publication", "[ai][navigation][movement]") {
+        Fixture fixture;
+        CancellationSource caller;
+        auto request = fixture.Move();
+        request.cancellation = caller.Token();
+        const auto current = fixture.At(1);
+        auto bound = AiNavigationMovementTask::Start(fixture.capability, fixture.agent, fixture.task, *fixture.movement, request, current);
+        REQUIRE(bound.HasValue());
+        auto task = std::move(bound).Value();
+        const auto intent = task.Advance(current);
+        REQUIRE(intent.HasValue());
+        REQUIRE(intent.Value());
+
+        SECTION("caller cancellation reaches the task as cancellation") {
+            caller.RequestCancellation();
+            const auto checked = fixture.movement->ValidateIntentAtSafePoint(*intent.Value(), current);
+            TestSupport::ExpectError(checked, NavigationErrors::QueryCancelled);
+            CHECK(task.FailMotion(checked.ErrorValue()).code.Value() == NavigationErrors::QueryCancelled.code.Value());
+            const auto snapshot = fixture.capability.InspectTask(fixture.agent, fixture.task).Value();
+            REQUIRE(snapshot.terminal);
+            CHECK(snapshot.state == AiTaskState::Cancelled);
+            CHECK(snapshot.terminal->cancellationReason == AiTaskCancellationReason::ContextCancelled);
+            CHECK_FALSE(snapshot.terminal->failure);
+        }
+        SECTION("a late failure cannot replace supersession or cancel the new operation") {
+            const auto replacement = fixture.movement->Start(fixture.Move(), current);
+            REQUIRE(replacement.HasValue());
+            (void)task.FailMotion(MakeError(NavigationErrors::StaleSnapshot));
+            const auto snapshot = fixture.capability.InspectTask(fixture.agent, fixture.task).Value();
+            REQUIRE(snapshot.terminal);
+            CHECK(snapshot.terminal->cancellationReason == AiTaskCancellationReason::Superseded);
+            CHECK(fixture.movement->Status().id == replacement.Value().accepted);
+            CHECK(fixture.movement->Status().state == NavigationMovementState::Querying);
+        }
+        SECTION("a live operation receives the original solver failure") {
+            (void)task.FailMotion(MakeError(NavigationErrors::ProviderFailed));
+            const auto snapshot = fixture.capability.InspectTask(fixture.agent, fixture.task).Value();
+            REQUIRE(snapshot.terminal);
+            REQUIRE(snapshot.terminal->failure);
+            CHECK(snapshot.terminal->failure->kind == AiTaskFailureKind::Execution);
+            CHECK(snapshot.terminal->failure->cause.code.Value() == NavigationErrors::ProviderFailed.code.Value());
+        }
+    }
+
     TEST_CASE("AI movement retains a typed unreachable result on the exact execution", "[ai][navigation][movement]") {
         Fixture fixture(true);
         auto bound = AiNavigationMovementTask::Start(fixture.capability, fixture.agent, fixture.task, *fixture.movement, fixture.Move(),

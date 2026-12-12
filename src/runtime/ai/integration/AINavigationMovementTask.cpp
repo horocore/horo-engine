@@ -237,8 +237,17 @@ namespace Horo::AI {
 
     /** @copydoc AiNavigationMovementTask::FailMotion */
     Error AiNavigationMovementTask::FailMotion(Error cause) {
-        if (!movement_ || owner_ != std::this_thread::get_id())
-            return MakeError(AIErrors::RuntimeUnavailable);
+        const auto active = CanAdvance();
+        if (active.HasError())
+            return active.ErrorValue();
+        if (!active.Value())
+            return cause;
+        // Safe-motion validation can retire Navigation before the host reports the failed publication.
+        if (movement_->Status().state >= N::NavigationMovementState::Arrived) {
+            if (auto outcome = ResolveOutcome(); outcome.HasError())
+                return std::move(outcome).ErrorValue();
+            return cause;
+        }
         return RecordFailure(AiTaskFailureKind::Execution, std::move(cause));
     }
 
