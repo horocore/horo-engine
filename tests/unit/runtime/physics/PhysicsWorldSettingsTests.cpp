@@ -43,6 +43,26 @@ namespace Horo::Physics {
         static_assert(!std::is_move_assignable_v<PhysicsWorldSettings>);
     }
 
+    TEST_CASE("World settings reject small gravity components beyond the exact magnitude limit", "[physics][settings][gravity]") {
+        PhysicsWorldSettingsDescriptor project;
+        project.world.gravity = {12, -16, 0};
+        const auto original = PhysicsWorldSettings::Capture(project);
+        REQUIRE(original.HasValue());
+
+        constexpr float excess = 1.0e-7F;
+        for (const auto gravity : {Math::Vec3{20, excess, 0}, Math::Vec3{excess, 0, -20}, Math::Vec3{12, -16, excess},
+                                   Math::Vec3{-excess, 12, 16}, Math::Vec3{16, excess, 12}}) {
+            project.world.gravity = gravity;
+            const auto rebuilt = PhysicsWorldSettings::Capture(project);
+            REQUIRE(rebuilt.HasError());
+            CHECK(rebuilt.ErrorValue().code.Value() == PhysicsErrors::DescriptorInvalid.code.Value());
+            CHECK(project.world.gravity == gravity);
+        }
+        CHECK(original.Value().Values().world.gravity == Math::Vec3{12, -16, 0});
+        project.world.gravity = {std::nextafter(20.0F, 0.0F), excess, 0};
+        REQUIRE(PhysicsWorldSettings::Capture(project).HasValue());
+    }
+
     TEST_CASE("World settings identity has an independently encoded default fixture", "[physics][settings]") {
         const auto result = PhysicsWorldSettings::Capture({});
         REQUIRE(result.HasValue());

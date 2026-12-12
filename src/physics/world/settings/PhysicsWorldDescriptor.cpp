@@ -1,5 +1,6 @@
 #include "Horo/Physics/PhysicsWorldDescriptor.h"
 
+#include "../../model/body/PhysicsVectorLimitsInternal.h"
 #include "Horo/Physics/PhysicsErrors.h"
 
 #include <cmath>
@@ -14,12 +15,9 @@ namespace Horo::Physics {
                    capacity.maximumPlanBytes <= MaximumPhysicsPlanBytes;
         }
 
-        /** @brief Double intermediates safely cover every finite float gravity vector before the magnitude check. */
+        /** @brief Check the complete gravity vector against the project magnitude limit. */
         bool ValidGravity(const Math::Vec3 gravity) noexcept {
-            const double x = gravity.x;
-            const double y = gravity.y;
-            const double z = gravity.z;
-            return Math::IsFinite(gravity) && x * x + y * y + z * z <= MaximumPhysicsGravityMagnitude * MaximumPhysicsGravityMagnitude;
+            return Math::IsFinite(gravity) && Detail::WithinMagnitudeLimit(gravity.x, gravity.y, gravity.z, MaximumPhysicsGravityMagnitude);
         }
 
         /** @brief Reject underflow/subnormal or overflowing native delta before any double-to-float conversion. */

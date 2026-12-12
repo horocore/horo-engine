@@ -67,7 +67,7 @@ until a qualified profile names them; native defaults never silently widen this 
 The snapshot also owns gravity, all world/resource limits, the `8192 m` local hard
 half-extent, the `4096 m` dynamic-contact radius, and the selected non-finite policy.
 
-Settings identity is SHA-256 over schema 2's fixed ordered field words encoded as
+Settings identity is SHA-256 over schema 3's fixed ordered field words encoded as
 little-endian 64-bit values; float bit patterns are widened and signed zero is
 canonicalized. It never hashes structure padding or native state. Diagnostics and
 reference fixtures retain this identity, but checkpoint compatibility additionally
