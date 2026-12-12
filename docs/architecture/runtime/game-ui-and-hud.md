@@ -1283,9 +1283,14 @@ wall-clock assertion, and validates accepted evidence or transactional refusal.
 
 The `[accessibility][reference]` case in `HoroRuntimeUiAccessibilityTests`
 checks detached layout and semantic snapshots for desktop and portrait
-viewport evidence with different DPI, safe-area insets and supplied localized
-labels. Its expected geometry and semantic fields are independent of native
-renderers. The separate Metal UI paint smoke suite measures native pixels of
+viewports with different DPI, safe-area insets, user scales and text scales.
+English, Turkish and right-to-left Arabic cases verify slider hit geometry,
+the accessible label relationship and reading order after shutdown. Fixed
+text metrics exercise wrapping without claiming native font shaping. Each
+case retries a rejected malformed UTF-8 label at the same semantic revision
+and checks that an unchanged projection emits no changes.
+
+The separate Metal UI paint smoke suite measures native pixels of
 rounded masks, opacity and nested groups when its cooked shader fixture and a
 Metal device are available. Cross-backend reference images require the same
 paint features to be available in each participating native renderer.

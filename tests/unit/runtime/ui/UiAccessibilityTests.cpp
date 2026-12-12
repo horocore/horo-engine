@@ -4,6 +4,7 @@
 #include "Horo/Runtime/Ui/UiLayout.h"
 #include "UiAccessibilityTestUtils.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -69,24 +70,103 @@ namespace Horo::Runtime::Ui {
             REQUIRE(snapshot.Nodes()[2].value.number == 0.5);
         }
 
+        /** @brief Fixed text metrics isolate layout and wrapping from native fonts and platform shaping. */
+        struct ReferenceLabelMetrics final : UiLayoutIntrinsicProvider {
+            Result<UiLayoutIntrinsicMeasurement> MeasureText(const UiLayoutIntrinsicRequest &request) const override {
+                const auto scaled = [&](const std::uint32_t dips) {
+                    return static_cast<UiScalar>(dips * UiScalarUnitsPerDip * request.fontScale.numerator / request.fontScale.denominator);
+                };
+                const auto width = scaled(256);
+                const auto lines = width > request.available.width ? 2 : 1;
+                return Result<UiLayoutIntrinsicMeasurement>::Success(
+                    {{std::min(width, request.available.width), scaled(16) * lines}, NoUiBaseline, true, false});
+            }
+
+            Result<UiLayoutIntrinsicMeasurement> MeasureImage(const UiLayoutIntrinsicRequest &) const override {
+                return Result<UiLayoutIntrinsicMeasurement>::Failure(MakeError(UiErrors::LayoutInvalid));
+            }
+        };
+
+        struct SemanticReference final {
+            UiCanvasViewportEvidence viewport;
+            std::string_view label;
+            std::string_view volume;
+            UiCanvasLogicalExtent logicalExtent;
+            UiCanvasScaleFactor fontScale;
+            UiLayoutInlineDirection direction;
+            UiLogicalRect slider;
+        };
+
+        /** @brief Checks semantic replay, failure recovery and retained evidence for one arranged screen. */
+        void CheckSemanticReference(const UiElementTree &tree, const UiLayoutSnapshot &layout, const SemanticReference &entry) {
+            ProjectionFixture source;
+            source.nodes.front().name = {entry.label, UiAccessibilityTextSource::ResolvedMessage};
+            source.nodes[1].name = {entry.volume, UiAccessibilityTextSource::ResolvedMessage};
+            source.nodes[2].name = {};
+            for (auto &node : source.nodes) {
+                const auto handle = tree.Find(node.element);
+                REQUIRE(handle.HasValue());
+                const auto record = layout.Get(handle.Value());
+                REQUIRE(record.HasValue());
+                node.bounds = record.Value().arrangement.hitTest;
+            }
+            const auto &hit = source.nodes[2].bounds;
+            CAPTURE(hit.origin.x, hit.origin.y, hit.extent.width, hit.extent.height);
+            REQUIRE(hit == entry.slider);
+            auto extractor = MakeExtractor(tree);
+            const auto first = extractor.Extract(tree, Descriptor(tree), source.View());
+            REQUIRE(first.HasValue());
+            auto publisher = MakePublisher(tree);
+            REQUIRE(publisher.Publish(first.Value()).HasValue());
+            source.nodes[1].name.text = "\xC3";
+            RequireError(extractor.Extract(tree, Descriptor(tree, 2), source.View()), UiErrors::AccessibilityTextInvalid);
+            CHECK(publisher.IsCurrentSnapshot(first.Value()));
+            source.nodes[1].name.text = entry.volume;
+            const auto second = extractor.Extract(tree, Descriptor(tree, 2), source.View());
+            REQUIRE(second.HasValue());
+            REQUIRE(publisher.Publish(second.Value()).HasValue());
+            CHECK(publisher.Changes().empty());
+            publisher.Retire();
+            extractor.Close();
+            REQUIRE(second.Value().ReadingOrder().size() == 4);
+            const auto &slider = second.Value().Nodes()[2];
+            CHECK(slider.bounds == entry.slider);
+            CHECK(second.Value().ReadingOrder()[2] == slider.id);
+            const auto relations = second.Value().Relations(slider);
+            REQUIRE(relations.size() == 1);
+            REQUIRE(relations.front().kind == UiAccessibilityRelationKind::LabelledBy);
+            const auto label = second.Value().Get(relations.front().target);
+            REQUIRE(label.HasValue());
+            CHECK(second.Value().Text(label.Value().name) == entry.volume);
+            const auto &initial = first.Value().Nodes().front();
+            const auto &refreshed = second.Value().Nodes().front();
+            CHECK(initial.elementId == refreshed.elementId);
+            CHECK(initial.role == UiAccessibilityRole::Screen);
+            CHECK(initial.role == refreshed.role);
+            CHECK(initial.bounds == source.nodes.front().bounds);
+            CHECK(initial.bounds == refreshed.bounds);
+            CHECK(first.Value().Text(initial.name) == entry.label);
+            CHECK(second.Value().Text(refreshed.name) == entry.label);
+        }
+
         TEST_CASE("Semantic reference snapshots preserve accessible labels across viewport evidence",
                   "[runtime_ui][accessibility][reference]") {
-            struct Case final {
-                UiCanvasViewportEvidence viewport;
-                std::string_view label;
-                UiCanvasLogicalExtent logicalExtent;
-            };
-
+            using enum UiLayoutInlineDirection;
+            using Case = SemanticReference;
             constexpr std::array cases{
-                Case{{{1280, 720}, {192, 96}, {0, 0, 0, 0}}, "Main menu", {640 * 64, 360 * 64}},
-                Case{{{900, 1600}, {144, 96}, {30, 90, 30, 70}}, "Ana menü", {560 * 64, 960 * 64}},
+                Case{{{1280, 720}, {192, 96}, {}}, "Main menu", "Volume", {640 * 64, 360 * 64}, {1, 1}, LeftToRight,
+                     {{0, 16 * 64}, {120 * 64, 12 * 64}}},
+                Case{{{900, 1600}, {144, 96}, {30, 90, 30, 70}, {1, 1}, 24}, "Ana menü", "Ses", {560 * 64, 960 * 64}, {3, 2},
+                     LeftToRight, {{0, 24 * 64}, {120 * 64, 24 * 64}}},
+                Case{{{1200, 1920}, {192, 96}, {24, 36, 24, 84}, {3, 2}, 64}, "القائمة", "الصوت", {384 * 64, 600 * 64}, {2, 1},
+                     RightToLeft, {{264 * 64, 64 * 64}, {120 * 64, 64 * 64}}},
             };
-            const UiCanvasDescriptor canvas{.id = Stable<UiCanvasId>(2),
-                                            .rootElement = Stable<UiElementId>(1),
-                                            .renderMode = UiRenderMode::ScreenSpaceOverlay,
-                                            .referenceResolution = {640, 360},
-                                            .scaleMode = UiScaleMode::ConstantPhysicalSize,
-                                            .presentation = {.safeArea = UiSafeAreaMode::Inset}};
+            UiCanvasDescriptor canvas{.id = Stable<UiCanvasId>(2),
+                                      .rootElement = Stable<UiElementId>(1),
+                                      .renderMode = UiRenderMode::ScreenSpaceOverlay,
+                                      .referenceResolution = {640, 360},
+                                      .scaleMode = UiScaleMode::ConstantPhysicalSize,
+                                      .presentation = {.safeArea = UiSafeAreaMode::Inset}};
             auto tree = MakeTree();
             std::array<UiElementHandle, 8> handles{};
             const auto traversed = tree.Preorder(handles);
@@ -95,8 +175,10 @@ namespace Horo::Runtime::Ui {
             std::array<UiLayoutElementDescriptor, 5> descriptors{};
             for (std::size_t index = 0; index < descriptors.size(); ++index)
                 descriptors[index].element = handles[index];
-            const auto evaluator = UiDeclarativeLayoutEvaluator::Create(descriptors);
-            REQUIRE(evaluator.HasValue());
+            const ReferenceLabelMetrics metrics;
+            descriptors[1].intrinsic = {UiLayoutIntrinsicKind::Text, true, {}};
+            descriptors[2].style.width = UiLength::Dip(120 * UiScalarUnitsPerDip);
+            descriptors[2].style.height = UiLength::Dip(12 * UiScalarUnitsPerDip);
             const auto interaction = UiInteractionRevision::Create(7).Value();
             const UiLayoutSourceRevisions revisions{tree.SourceDocumentRevision(),
                                                     tree.Revision(),
@@ -106,38 +188,27 @@ namespace Horo::Runtime::Ui {
                                                     UiLayoutCanvasRevision::Create(1).Value(),
                                                     UiLayoutPolicyRevision::Create(1).Value()};
             for (const auto &entry : cases) {
-                CAPTURE(entry.label);
+                CAPTURE(entry.label, entry.viewport.pixelExtent.width, entry.viewport.minimumControlTargetDips);
+                canvas.presentation.fontScale = entry.fontScale;
                 const auto resolved = ResolveUiScreenCanvasWithEvidence(canvas, entry.viewport);
                 REQUIRE(resolved.HasValue());
                 REQUIRE(resolved.Value().logicalExtent == entry.logicalExtent);
-                ProjectionFixture source;
-                source.nodes.front().name = {entry.label, UiAccessibilityTextSource::ResolvedMessage};
+                descriptors[2].minimumInteractiveExtent =
+                    static_cast<UiScalar>(entry.viewport.minimumControlTargetDips) * UiScalarUnitsPerDip;
+                const auto evaluator = UiDeclarativeLayoutEvaluator::Create(descriptors, &metrics);
+                REQUIRE(evaluator.HasValue());
                 const auto &extent = resolved.Value().logicalExtent;
                 const UiLogicalExtent logical{extent.width, extent.height};
                 const auto layout = UiLayoutEngine::Create({tree.Instance(), tree.Canvas(), tree.SourceDocument(), 8, 8, 2, interaction});
                 REQUIRE(layout.HasValue());
-                const auto arranged =
-                    layout.Value().Update(tree, {revisions, {{}, logical}, {{}, logical}, &evaluator.Value(), resolved.Value().fontScale});
+                const auto arranged = layout.Value().Update(
+                    tree, {revisions, {{}, logical}, {{}, logical}, &evaluator.Value(), resolved.Value().fontScale, entry.direction});
                 REQUIRE(arranged.HasValue());
                 REQUIRE(arranged.Value().Descriptor().interaction == interaction);
                 const auto root = arranged.Value().Get(handles.front());
                 REQUIRE(root.HasValue());
                 CHECK(root.Value().arrangement.borderBox == UiLogicalRect{{}, logical});
-                source.nodes.front().bounds = root.Value().arrangement.borderBox;
-                auto extractor = MakeExtractor(tree);
-                const auto first = extractor.Extract(tree, Descriptor(tree), source.View());
-                REQUIRE(first.HasValue());
-                const auto second = extractor.Extract(tree, Descriptor(tree, 2), source.View());
-                REQUIRE(second.HasValue());
-                const auto &initial = first.Value().Nodes().front();
-                const auto &refreshed = second.Value().Nodes().front();
-                CHECK(initial.elementId == refreshed.elementId);
-                CHECK(initial.role == UiAccessibilityRole::Screen);
-                CHECK(initial.role == refreshed.role);
-                CHECK(initial.bounds == source.nodes.front().bounds);
-                CHECK(initial.bounds == refreshed.bounds);
-                CHECK(first.Value().Text(initial.name) == entry.label);
-                CHECK(second.Value().Text(refreshed.name) == entry.label);
+                CheckSemanticReference(tree, arranged.Value(), entry);
             }
         }
 
