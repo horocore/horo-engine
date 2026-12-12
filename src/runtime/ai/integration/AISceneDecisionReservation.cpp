@@ -193,6 +193,8 @@ namespace Horo::AI {
                                            capture->executor == this && !capture->observed
                                        ? capture->trace
                                        : nullptr;
+                if (trace)
+                    capture->evaluationStarted = true;
                 const bool selectWithModel = model_ && decision_->NeedsUtilityPreference();
                 const auto step = selectWithModel ? StepModel(input, budget, trace.get()) : StepGraph(input, budget, trace.get());
                 if (trace && capture && capture->trace == trace) {

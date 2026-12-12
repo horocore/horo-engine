@@ -1974,15 +1974,17 @@ namespace Horo::AI {
             }
         };
 
-        TEST_CASE("Cooked decision replay cannot adopt a resource transaction published after evaluation",
+        TEST_CASE("Cooked decision replay cannot adopt a resource transaction published after evaluation starts",
                   "[unit][ai][scene][decision_reservation][replay]") {
             enum class Boundary {
                 Observed,
+                Evaluating,
                 Armed,
                 Inspection,
                 Rejected
             };
-            const auto boundary = GENERATE(Boundary::Observed, Boundary::Armed, Boundary::Inspection, Boundary::Rejected);
+            const auto boundary =
+                GENERATE(Boundary::Observed, Boundary::Evaluating, Boundary::Armed, Boundary::Inspection, Boundary::Rejected);
             Fixture fixture;
             auto source = TaskTree(11);
             source.executionTask = MakeIdentity<TaskId>(9000);
@@ -2034,7 +2036,7 @@ namespace Horo::AI {
                 REQUIRE(scheduler->EvaluateAtDecision(fixedTick).Value().evaluated == 1);
                 REQUIRE(scheduler->CommitAtIntentDispatch(fixedTick).HasValue());
             };
-            if (boundary != Boundary::Armed)
+            if (boundary != Boundary::Armed && boundary != Boundary::Evaluating)
                 evaluate(tick);
 
             const auto revision = original->StructuralRevision();
@@ -2044,7 +2046,15 @@ namespace Horo::AI {
             REQUIRE(replacement.CreateGroup({{.info = {.authoredObject = Runtime::SceneObjectId{2}}}}, {}, admission).HasValue());
             const auto tracked = scenes.QueueTrackedStructuralCommands(std::move(replacement));
             REQUIRE(tracked.HasValue());
-            cutoff(2);
+            if (boundary == Boundary::Evaluating) {
+                fixture.probe.onStart = [&] {
+                    cutoff(2);
+                };
+                evaluate(tick);
+                fixture.probe.onStart = {};
+            } else {
+                cutoff(2);
+            }
             const auto current = scenes.ActiveScene();
             REQUIRE(current);
             REQUIRE(current->SameIncarnation(*original));
@@ -2064,7 +2074,7 @@ namespace Horo::AI {
 
             if (boundary == Boundary::Armed)
                 evaluate(tick);
-            if (boundary == Boundary::Observed) {
+            if (boundary == Boundary::Observed || boundary == Boundary::Evaluating) {
                 TestSupport::ExpectError(runtime.CaptureDecisionReplayAtSafePoint(*current, tick, canonicalBudget),
                                          AIErrors::CanonicalRestoreStale);
                 REQUIRE(runtime.TakeDecisionTraceAtSafePoint(*current, agent, tick).HasValue());

@@ -135,7 +135,7 @@ namespace Horo::AI::Detail {
                 state->lastAgentIdentity = lastAgentIdentity;
                 state->nextTaskSlot = nextTaskSlot;
                 ++state->revision;
-                if (auto &pending = state->decisionReplay; pending && pending->replay && pending->observed)
+                if (auto &pending = state->decisionReplay; pending && pending->replay && pending->evaluationStarted)
                     pending->resourcePublicationChanged = true;
                 if (perception)
                     perception->Publish();

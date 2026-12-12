@@ -80,7 +80,8 @@ namespace Horo::AI::Detail {
         std::shared_ptr<DecisionStepTrace> trace;
         std::optional<AiReplayDecisionObservation> observed;
         bool replay{};
-        bool resourcePublicationChanged{}; /**< A committed Scene resource transaction followed this replay observation. */
+        bool evaluationStarted{};          /**< The selected Decision began evaluating its frozen input. */
+        bool resourcePublicationChanged{}; /**< A Scene resource transaction committed after evaluation began. */
     };
 
     /** @brief Complete spatial candidate prepared against the current owner and detached entity evidence. */
