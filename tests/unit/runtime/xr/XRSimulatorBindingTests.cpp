@@ -3,6 +3,7 @@
 #include "support/AllocationProbe.h"
 #include "support/xr/XRSimulatorTestSupport.h"
 
+#include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
 #include <utility>
 
@@ -339,13 +340,77 @@ namespace {
         }
     }
 
+    /** @brief Adds left aim between left grip and right grip in the default controller layout. */
+    XRSimulatorStep WithLeftAim(XRSimulatorStep step) {
+        step.sources[3] = step.sources[2];
+        step.sources[2] = step.sources[1];
+        step.sources[2].kind = XRTrackedPoseKind::Aim;
+        ++step.sourceCount;
+        return step;
+    }
+
+    TEST_CASE("Controller aim discovery replaces grip and action ownership once during capture and replay",
+              "[xr][simulator][bindings][capabilities]") {
+        BoundHost host;
+        const auto grip = host.Controls();
+        const auto both = WithLeftAim(grip);
+        const std::array steps{grip, both, both};
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        for (const bool replay : {false, true}) {
+            XRDeviceId original;
+            XRDeviceId replacement;
+            for (std::size_t index = 0; index < steps.size(); ++index) {
+                CAPTURE(replay, index);
+                if (!replay)
+                    REQUIRE(host.runtime->SetControls(steps[index]).HasValue());
+                const auto cutoff = Cutoff(index + 1);
+                const auto advance = replay ? host.runtime->Tick(cutoff) : host.runtime->Step(cutoff);
+                REQUIRE(advance.HasValue());
+                REQUIRE(advance.Value().consumed);
+                const auto *snapshot = host.runtime->Tracking();
+                REQUIRE(snapshot);
+                REQUIRE(snapshot->Actions().size() == 1);
+                const auto &action = snapshot->Actions().front();
+                REQUIRE(action.active);
+                const auto devices = snapshot->Devices();
+                const auto left = std::ranges::find(devices, XRTrackedDeviceRole::LeftController, &XRTrackedDeviceRecord::role);
+                REQUIRE(left != devices.end());
+                CHECK(action.device == left->id);
+                CHECK(left->capabilities.Has(XRTrackedDeviceCapability::AimPose) == (index != 0));
+                const auto pose = [&](const XRDeviceId &device, const XRTrackedPoseKind kind) {
+                    return QueryXRTrackedPose(*snapshot, device, kind, snapshot->Session(), snapshot->Revision(),
+                                              snapshot->WorldOriginRevision());
+                };
+                const auto currentGrip = pose(action.device, XRTrackedPoseKind::Grip);
+                REQUIRE(currentGrip.HasValue());
+                CHECK(currentGrip.Value().Source().id.slot.generation == action.device.slot.generation);
+                if (index == 0) {
+                    original = action.device;
+                    continue;
+                }
+                if (index == 1)
+                    replacement = action.device;
+                CHECK(action.device == replacement);
+                CHECK(action.device.slot.index == original.slot.index);
+                CHECK(action.device.slot.generation > original.slot.generation);
+                CHECK(pose(original, XRTrackedPoseKind::Grip).HasError());
+                const auto aim = pose(action.device, XRTrackedPoseKind::Aim);
+                REQUIRE(aim.HasValue());
+                CHECK(aim.Value().Source().id.slot.generation == action.device.slot.generation);
+            }
+            if (!replay) {
+                REQUIRE(host.runtime->StopCapture().HasValue());
+                const auto recording = host.runtime->RecordedScenario();
+                REQUIRE(recording.HasValue());
+                REQUIRE(host.runtime->LoadScenario(recording.Value()).HasValue());
+                REQUIRE(host.runtime->Replay().HasValue());
+            }
+        }
+    }
+
     TEST_CASE("Simulator replay preserves independent grip and aim loss on the same controller", "[xr][simulator][bindings][loss]") {
         BoundHost host;
-        auto tracked = host.Controls();
-        tracked.sources[3] = tracked.sources[2];
-        tracked.sources[2] = tracked.sources[1];
-        tracked.sources[2].kind = XRTrackedPoseKind::Aim;
-        ++tracked.sourceCount;
+        const auto tracked = WithLeftAim(host.Controls());
         auto partial = tracked;
         const auto lost = GENERATE(XRTrackedPoseKind::Grip, XRTrackedPoseKind::Aim);
         auto &lostSource = partial.sources[lost == XRTrackedPoseKind::Grip ? 1 : 2];
