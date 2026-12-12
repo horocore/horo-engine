@@ -138,12 +138,29 @@ namespace Horo::Prefab {
 
         /** @brief Retains both revisions only for explicitly admitted authoring rebases. */
         Result<void> AppendRevisionSkew(EdgeCapture &capture, const PrefabDocumentData &owner, Assets::AssetId target,
-                                        PrefabDependencyKind kind, std::optional<LocalObjectId> placement,
+                                        PrefabDependencyKind kind, std::optional<std::size_t> placementIndex,
                                         const PrefabSourceRevision &authored, const PrefabSourceRevision &actual) {
             if (authored == actual)
                 return Result<void>::Success();
-            if (capture.policy == PrefabSourceRevisionPolicy::RequireExact)
-                return Result<void>::Failure(MakeError(PrefabErrors::DependencyRevisionMismatch));
+            std::optional<LocalObjectId> placement;
+            if (placementIndex)
+                placement = owner.composition->nestedPlacements[*placementIndex].placementLocalId;
+            if (capture.policy == PrefabSourceRevisionPolicy::RequireExact) {
+                auto error = MakeError(PrefabErrors::DependencyRevisionMismatch);
+                const auto role = placement ? std::format("NestedPlacement {}", placement->value) : "VariantParent";
+                error.message += std::format(" {} of {} targets {}.", role, owner.assetId.ToString(), target.ToString());
+                auto message = std::format("Authored against {} ({}), resolved {} ({}).",
+                                           Application::FormatHoroVersion(authored.projectVersion), FormatSha256(authored.contentDigest),
+                                           Application::FormatHoroVersion(actual.projectVersion), FormatSha256(actual.contentDigest));
+                auto path = placementIndex ? std::format("/composition/nestedPlacements/{}/authoredAgainst", *placementIndex)
+                                           : "/composition/variantAuthoredAgainst";
+                error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
+                                             .severity = DiagnosticSeverity::Note,
+                                             .message = std::move(message),
+                                             .location = {.source = owner.assetId.ToString()},
+                                             .path = std::move(path)});
+                return Result<void>::Failure(std::move(error));
+            }
             if (auto charged = Charge(capture.budget); charged.HasError())
                 return charged;
             capture.skews.emplace_back(owner.assetId, target, kind, placement, authored, actual);
@@ -156,12 +173,14 @@ namespace Horo::Prefab {
             const auto &composition = *document.composition;
             if (kind == PrefabDependencyKind::VariantParent)
                 return AppendRevisionSkew(capture, document, target, kind, {}, *composition.variantAuthoredAgainst, actual);
-            for (const auto &placement : composition.nestedPlacements)
-                if (placement.sourcePrefab.Asset() == target)
-                    if (auto accepted = AppendRevisionSkew(capture, document, target, kind, placement.placementLocalId,
-                                                           placement.authoredAgainst, actual);
-                        accepted.HasError())
-                        return accepted;
+            for (std::size_t index = 0; index < composition.nestedPlacements.size(); ++index) {
+                const auto &placement = composition.nestedPlacements[index];
+                if (placement.sourcePrefab.Asset() != target)
+                    continue;
+                auto accepted = AppendRevisionSkew(capture, document, target, kind, index, placement.authoredAgainst, actual);
+                if (accepted.HasError())
+                    return accepted;
+            }
             return Result<void>::Success();
         }
 

@@ -102,6 +102,39 @@ namespace Horo::Prefab {
             REQUIRE(error.code.Value() == descriptor.code.Value());
         }
 
+        TEST_CASE("Stale variant revisions identify the serialized source member without blocking authoring rebase",
+                  "[unit][prefab][dependency]") {
+            const auto variant = Asset(1);
+            const auto base = Asset(2);
+            Assets::AssetRegistry registry;
+            PublishRegistry(registry, {Record(variant, "core.prefab", "assets/variant.prefab"),
+                                       Record(base, "core.prefab", "assets/base.prefab")});
+            auto authored = Revision(2);
+            authored.projectVersion = Application::ParseHoroVersion("1.2.2").Value();
+            const auto source = Variant(variant, base, authored).SerializeCanonical().Value();
+            const auto parsed = PrefabDocument::Parse(source, Limits());
+            REQUIRE(parsed.HasValue());
+            const std::vector<PrefabDependencySource> sources{{parsed.Value(), Revision(1)}, {Concrete(base), Revision(2)}};
+            const auto stale = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
+            REQUIRE(stale.HasError());
+            RequireCode(stale.ErrorValue(), PrefabErrors::DependencyRevisionMismatch);
+            REQUIRE(stale.ErrorValue().diagnostics.size() == 1);
+            const auto &note = stale.ErrorValue().diagnostics.front();
+            CHECK(note.location.source == variant.ToString());
+            CHECK(note.path == "/composition/variantAuthoredAgainst");
+            CHECK(stale.ErrorValue().message.find(base.ToString()) != std::string::npos);
+            CHECK(stale.ErrorValue().message.find(variant.ToString()) != std::string::npos);
+            CHECK(note.message.find("1.2.2") != std::string::npos);
+            CHECK(note.message.find("1.2.3") != std::string::npos);
+
+            const auto rebase = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits(), {},
+                                                           PrefabSourceRevisionPolicy::PreserveLayerRebase);
+            REQUIRE(rebase.HasValue());
+            REQUIRE(rebase.Value().RevisionSkews().size() == 1);
+            CHECK(rebase.Value().RevisionSkews().front().authored == authored);
+            CHECK(rebase.Value().RevisionSkews().front().actual == Revision(2));
+        }
+
         TEST_CASE("Prefab dependency graph is canonical revision-pinned and deduplicated", "[unit][prefab][dependency]") {
             const Assets::AssetId outer = Asset(1);
             const Assets::AssetId nested = Asset(2);
@@ -317,6 +350,15 @@ namespace Horo::Prefab {
                                                     Limits());
             REQUIRE(stale.HasError());
             RequireCode(stale.ErrorValue(), PrefabErrors::DependencyRevisionMismatch);
+
+            REQUIRE(stale.ErrorValue().diagnostics.size() == 1);
+            const auto &note = stale.ErrorValue().diagnostics.front();
+            CHECK(note.location.source == outer.ToString());
+            CHECK(note.path == "/composition/nestedPlacements/0/authoredAgainst");
+            CHECK(stale.ErrorValue().message.find(nested.ToString()) != std::string::npos);
+            CHECK(stale.ErrorValue().message.find("NestedPlacement 1") != std::string::npos);
+            CHECK(note.message.find(FormatSha256(Revision(9).contentDigest)) != std::string::npos);
+            CHECK(note.message.find(FormatSha256(Revision(2).contentDigest)) != std::string::npos);
 
             PrefabSourceRevision wrongProjectVersion = Revision(1);
             wrongProjectVersion.projectVersion = Application::ParseHoroVersion("1.2.4").Value();
