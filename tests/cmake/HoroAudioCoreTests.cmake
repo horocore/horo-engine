@@ -138,6 +138,7 @@ add_executable(HoroAudioMixerTests
         unit/runtime/audio/MixerGraphRuntimeTests.cpp
         unit/runtime/audio/MixerRenderPlanTests.cpp
         unit/runtime/audio/MixerSidechainTests.cpp
+        unit/runtime/audio/AlgorithmicReverbNodeTests.cpp
         unit/runtime/audio/MixerTestFixture.h
         support/AllocationProbe.cpp)
 target_include_directories(HoroAudioMixerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
