@@ -556,7 +556,8 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::CanAdvance */
     bool QueryExecution::CanAdvance(const std::uint64_t tick) const noexcept {
-        return !inPhase_ && !published_ && !cancelled_ && !result_.error && !pending_ && tick == lastSync_ && tick > lastAdvance_;
+        return !inPhase_ && !inspecting_ && !published_ && !cancelled_ && !result_.error && !pending_ && tick == lastSync_ &&
+               tick > lastAdvance_;
     }
 
     /** @brief Gives cancellation precedence when the adapter revokes authority during its input check. */
@@ -647,7 +648,7 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::Sync */
     bool QueryExecution::Sync(const std::uint64_t tick, const bool finishEarly) {
-        if (inPhase_ || published_ || tick <= settings_.submittedTick || tick <= lastSync_)
+        if (inPhase_ || inspecting_ || published_ || tick <= settings_.submittedTick || tick <= lastSync_)
             return false;
         const QueryPhaseGuard guard{inPhase_};
         ValidateTickSequence(tick);
@@ -771,8 +772,10 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::ReadDebugSnapshot */
     std::optional<QueryDebugSnapshot> QueryExecution::ReadDebugSnapshot(const Runtime::RuntimeSceneView &scene) const {
-        if (!debug_)
+        if (!debug_ || inPhase_ || inspecting_)
             return std::nullopt;
+        // Authority checks can call back into this query. Block phase entry while keeping cancellation immediate.
+        const QueryPhaseGuard guard{inspecting_};
         auto snapshot = *debug_;
         snapshot.observedTick = std::max(lastSync_, settings_.submittedTick);
         snapshot.generated = result_.generated;

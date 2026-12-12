@@ -325,7 +325,7 @@ namespace Horo::AI {
         [[nodiscard]] const QueryExecutionResult *Published() const noexcept;
         /** @brief Copies the current preview on the owner lane and marks stale source authority at read time.
          * @param scene Current scene view used to validate captured actor generations.
-         * @return Owned snapshot, or empty when capture was disabled.
+         * @return Owned snapshot, or empty when disabled or reentered during execution or inspection.
          * @details No actor handle, raw metric, context value or provider error text is projected. Stale previews
          * expose no point geometry. For read-authorized outputs, the snapshot contains aggregate counts and terminal diagnostics.
          * The snapshot carries historical evidence only and grants no navigation authority.
@@ -409,6 +409,7 @@ namespace Horo::AI {
         bool stale_{};
         bool published_{};
         bool scoringReserved_{};
+        mutable bool inspecting_{};
     };
 
     /** @brief Owner-provided point generator with a pinned source publication and bounded execution. */

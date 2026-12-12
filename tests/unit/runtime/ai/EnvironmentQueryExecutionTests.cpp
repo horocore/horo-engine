@@ -2262,6 +2262,42 @@ namespace Horo::AI {
             CHECK_FALSE(stale->candidates[0].point);
         }
 
+        TEST_CASE("EQS debug inspection cannot run query phases through provider callbacks", "[unit][ai][eqs][debug]") {
+            auto scene = MakeScene();
+            const auto view = scene->View();
+            ExecutionProbe probe;
+            auto query = MakeExecution(probe, *scene, false, false, nullptr, {1, true});
+            REQUIRE_FALSE(query->Sync(5));
+            AiWorkBudget budget{32};
+            bool entered{};
+            probe.onCurrent = [&] {
+                if (std::exchange(entered, true))
+                    return;
+                CHECK_FALSE(query->ReadDebugSnapshot(view));
+                query->Advance(5, {budget, budget, budget});
+                CHECK_FALSE(query->Sync(6, true));
+            };
+            const auto preview = query->ReadDebugSnapshot(view);
+            REQUIRE(preview);
+            CHECK(entered);
+            CHECK_FALSE(preview->terminalStatus);
+            CHECK(budget.Remaining() == 32);
+            CHECK(probe.attempts == 0);
+            CHECK(probe.polls == 0);
+
+            probe.onCurrent = {};
+            probe.onTestStart = [&] { CHECK_FALSE(query->ReadDebugSnapshot(view)); };
+            query->Advance(5, {budget, budget, budget});
+            REQUIRE(probe.attempts == 1);
+            probe.onCurrent = [&] { query->Cancel(); };
+            const auto cancelled = query->ReadDebugSnapshot(view);
+            REQUIRE(cancelled);
+            CHECK(cancelled->stale);
+            CHECK(probe.cancelled == 1);
+            REQUIRE(query->Sync(6));
+            CHECK(query->Published()->status == QueryExecutionStatus::Cancelled);
+        }
+
         TEST_CASE("EQS debug samples large sets evenly and redacts provider values", "[unit][ai][eqs][debug]") {
             auto scene = MakeScene();
             ExecutionProbe probe{.pointCount = 129, .filter = false};
