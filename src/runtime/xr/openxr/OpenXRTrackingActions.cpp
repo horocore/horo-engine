@@ -100,9 +100,9 @@ namespace Horo::XR::OpenXRInternal {
             info.subactionPaths = &context.Hands()[role];
             actions.emplace_back(path.set, path.role, path.kind);
             const auto result = context.DispatchTable().createAction(set->native, &info, &actions.back().native);
-            if (XR_FAILED(result) || actions.back().native == XR_NULL_HANDLE)
+            if (result != XR_SUCCESS || actions.back().native == XR_NULL_HANDLE)
                 return Result<void>::Failure(
-                    PoseActionFailure("create pose action", XR_FAILED(result) ? result : XR_ERROR_RUNTIME_FAILURE));
+                    PoseActionFailure("create pose action", result != XR_SUCCESS ? result : XR_ERROR_RUNTIME_FAILURE));
         }
         return Result<void>::Success();
     }
@@ -123,9 +123,9 @@ namespace Horo::XR::OpenXRInternal {
             const std::string component{path.path};
             XrPath native{};
             if (const auto result = context.DispatchTable().stringToPath(context.Native().instance, component.c_str(), &native);
-                XR_FAILED(result) || native == XR_NULL_PATH)
+                result != XR_SUCCESS || native == XR_NULL_PATH)
                 return Result<std::uint32_t>::Failure(
-                    PoseActionFailure("resolve pose path", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+                    PoseActionFailure("resolve pose path", result != XR_SUCCESS ? result : XR_ERROR_PATH_INVALID));
             output[count++] = {action->native, native};
         }
         return Result<std::uint32_t>::Success(count);

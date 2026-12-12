@@ -21,6 +21,8 @@ namespace Horo::Tests::OpenXRAction {
         std::vector<std::string> actionNames;
         std::array<XrPath, 2> currentProfiles{};
         XrResult profileResult{XR_SUCCESS};
+        XrResult poseActionResult{XR_SUCCESS};
+        XrResult posePathResult{XR_SUCCESS};
         XrStructureType profileStateType{XR_TYPE_INTERACTION_PROFILE_STATE};
         std::function<void()> onProfile;
         unsigned liveSets{};
@@ -124,7 +126,7 @@ namespace Horo::Tests::OpenXRAction {
                 found = std::prev(active->paths.end());
             }
             *result = found->second;
-            return XR_SUCCESS;
+            return std::string_view{path}.ends_with("/grip/pose") ? active->posePathResult : XR_SUCCESS;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL CreateSet(XrInstance, const XrActionSetCreateInfo *info, XrActionSet *set) {
@@ -168,7 +170,9 @@ namespace Horo::Tests::OpenXRAction {
                 REQUIRE(std::string_view{info->localizedActionName} == expected);
             }
             active->actionNames.emplace_back(info->actionName);
-            const auto result = Script::Record("create-action");
+            auto result = Script::Record("create-action");
+            if (result == XR_SUCCESS && info->actionType == XR_ACTION_TYPE_POSE_INPUT && !gaze)
+                result = active->poseActionResult;
             if (XR_SUCCEEDED(result)) {
                 *action = NativeHandle<XrAction>(200 + ++active->liveActions);
                 if (info->actionType == XR_ACTION_TYPE_VIBRATION_OUTPUT) {

@@ -93,6 +93,24 @@ namespace Horo::Tests::OpenXRAction {
 
     }  // namespace
 
+    TEST_CASE("OpenXR pose preparation rolls back unconfirmed native action or path output", "[xr][native][poses]") {
+        TrackingFixture fixture;
+        auto &script = fixture.actions.script;
+        SECTION("pose action creation returns a handle without confirming success") {
+            script.poseActionResult = XR_TIMEOUT_EXPIRED;
+        }
+        SECTION("pose path lookup returns a path without confirming success") {
+            script.posePathResult = XR_TIMEOUT_EXPIRED;
+        }
+
+        REQUIRE(fixture.Prepare().HasError());
+        CHECK(script.liveActions == 0);
+        CHECK(script.liveSets == 0);
+        CHECK(script.tracking.spaces == 0);
+        CHECK(script.attaches == 0);
+        REQUIRE(fixture.actions.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR retains pose and gaze actions when destruction is unconfirmed", "[xr][native][poses]") {
         const bool gaze = GENERATE(false, true);
         TrackingFixture fixture;
