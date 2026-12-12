@@ -255,6 +255,68 @@ namespace {
         REQUIRE(builder.Consume(8) == GameplayInputFrame{.tick = 8});
     }
 
+    TEST_CASE("Accessible remapping fences pending tick commands and preserves deterministic replay",
+              "[unit][runtime][input][accessibility][rebinding][replay]") {
+        InputService input;
+        auto &router = input.Router();
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        auto original = KeyBinding(Key::Space);
+        original.accessibility.digital.toggle = true;
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, true, {original}}}).HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{{}, {}, jump, {}};
+        VirtualGamepad pad{input.Collector()};
+        input.BeginFrame(1, InputSampleTime{0});
+        const auto device = pad.Connect();
+        static_cast<void>(input.CommitFrame());
+        REQUIRE(router.AssignGamepad(0, device));
+        builder.Capture(router, context, 0);
+        const auto capture = [&](FrameNumber frame, std::uint64_t time, bool key, bool button) {
+            router.EndFrame();
+            input.BeginFrame(frame, InputSampleTime{time});
+            input.Collector().SetKey(Key::Space, key);
+            REQUIRE((button ? pad.Press(GamepadButton::South) : pad.Release(GamepadButton::South)));
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(router, context, 0);
+            REQUIRE(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+        };
+        capture(2, 10, true, false);  // Queue a toggle with no fixed tick yet.
+        InputBinding replacement{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        replacement.accessibility.digital.holdMicroseconds = 50;
+        bool retained{};
+        SECTION("Rejected profile retains the pending keyboard edge") {
+            REQUIRE(router.SetProfile({.overrides = {{jump, {replacement, replacement}}}}).HasError());
+            retained = true;
+        }
+        SECTION("Applied profile retires the pending keyboard edge") {
+            REQUIRE(router.SetProfile({.overrides = {{jump, {replacement}}}}).HasValue());
+        }
+        capture(3, 20, false, false);
+        GameplayInputRecording recording;
+        recording.Record(builder.Consume(100));
+        if (retained)
+            REQUIRE(router.SetProfile({.overrides = {{jump, {replacement}}}}).HasValue());
+        // The retiring toggle delivers its release before the replacement can observe neutral input.
+        capture(4, 25, false, false);
+        capture(5, 30, false, false);
+        capture(6, 40, false, true);
+        capture(7, 89, false, true);
+        recording.Record(builder.Consume(101));
+        capture(8, 90, false, true);
+        capture(9, 91, false, true);
+        recording.Record(builder.Consume(102));
+        recording.Record(builder.Consume(103));
+        for (int pass = 0; pass < 2; ++pass) {
+            recording.ResetReplay();
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 100, .jumpPressed = retained});
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 101});
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 102, .jumpPressed = true});
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 103});
+            CHECK_FALSE(recording.Next());
+        }
+    }
+
     TEST_CASE("Gameplay Capture Preserves Clock Failures And Clears Previously Latched Commands", "[unit][runtime][input][accessibility]") {
         InputService input;
         const InputContextId gameplayId{"gameplay"};

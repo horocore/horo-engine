@@ -44,6 +44,7 @@ already captured `GameplayInputFrame`; no new raw-device access was introduced.
 | Context priority, focus, pointer capture and central modal ownership | `HoroInputTests`, `HoroEditorModalHostTests`, `HoroGuiScreenHostLifecycleTests` |
 | Text/IME delivery and window-local adapter filtering | `HoroInputTests`, `HoroInputSdlTests`, `HoroAndroidInputTests`, `HoroRuntimeUiInputTests` |
 | Tick-assigned commands, zero-tick presentation frames, catch-up and recorded command replay | `HoroInputTests`, including `GameplayInputFrameTests.cpp` |
+| Keyboard toggle awaiting a tick, rejected and accepted remaps, gamepad hold threshold and catch-up replay | `HoroInputTests "[accessibility][rebinding][replay]"` compares the recorded commands twice, including the neutral tick after each activation |
 | Strict schema integers/chords, bounded reads, last-valid profile retention and failed publication | `HoroInputTests`, including `InputTests.cpp` |
 | Project/global/project-user precedence, scoped keyboard/pointer/gamepad commits and new-session reload | `HoroInputTests`, including `InputTests.cpp` and `InputRebindingTests.cpp` |
 | Runtime pause/editor capture, focus/modal/device cancellation and allocation-free normal polling | `HoroInputTests`, including `InputRebindingTests.cpp` |
