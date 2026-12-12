@@ -1753,6 +1753,15 @@ discontinuity requires a new timeline and anchor. The mapper admits up to 256
 tempo points and 1024 requested boundaries without changing existing command or
 serialized formats.
 
+`AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
+streams at its sample rate. Equal-length half-open loop regions may start at
+different trim offsets. All physical stems consume the common readable prefix
+with zero frames of relative drift. Starvation holds the shared cursor and
+silences the suffix. Muted stems still advance. Virtual stems suspend future
+fills and realize at the current loop phase. Missing stems reject preparation.
+A stopped stem cancels the group. The host splits blocks at control boundaries,
+pumps workers and retires streams after detached destruction.
+
 `AudioMusicPlaylist` in HoroAudioPlayback renders an ordered list of up to 64
 prepared stereo package streams at the timeline rate. The host resolves encoder
 delay, padding and authored trims to half-open decoded frame intervals and admits

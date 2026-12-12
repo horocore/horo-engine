@@ -54,6 +54,7 @@ target_link_libraries(HoroAudioDsp PUBLIC HoroEngine::AudioApi)
 add_library(HoroAudioPlayback STATIC
     audio/playback/AudioVoicePlayback.cpp
     audio/playback/AudioMusicPlaylist.cpp
+    audio/playback/AudioMusicStemGroup.cpp
     audio/playback/AudioRepeatedPlayback.cpp
     audio/playback/AudioRepeatedPlaybackState.h
     audio/playback/PlaybackVariation.h
