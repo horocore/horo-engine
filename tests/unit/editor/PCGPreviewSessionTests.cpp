@@ -416,4 +416,50 @@ namespace Horo::Editor {
         CHECK(retry.reusedPlan);
         CHECK(retry.overlay->candidate.Catalog().SharesPublication(fixture.catalog));
     }
+
+    TEST_CASE("An accepted cached preview cannot cross source replacement with equal revision counters",
+              "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().overlay);
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().reusedPlan);
+        auto current = fixture.Snapshot();
+        SECTION("source lease lost") { current.source.reset(); }
+        SECTION("different asset") { current.asset = Asset(8); }
+        SECTION("a new immutable source root with identical bytes") {
+            current.source = std::make_shared<const PCGGraphAsset>(*current.source);
+        }
+        const auto observed = fixture.preview.Advance(&current, &fixture.spatial);
+        REQUIRE(observed.HasValue());
+        CHECK(observed.Value().phase == PCGPreviewPhase::Cancelled);
+        CHECK_FALSE(observed.Value().overlay);
+        CHECK_FALSE(observed.Value().reusedPlan);
+    }
+
+    TEST_CASE("A queued cached preview cannot publish through a stale source or shutdown", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().overlay);
+        Blocker blocker{fixture.jobs};
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+        SECTION("lost source") {
+            auto current = fixture.Snapshot();
+            current.source.reset();
+            const auto view = fixture.preview.Advance(&current, &fixture.spatial);
+            REQUIRE(view.HasValue());
+            CHECK(view.Value().phase == PCGPreviewPhase::Cancelled);
+            blocker.Release();
+            CHECK_FALSE(fixture.Complete().overlay);
+        }
+        SECTION("shutdown") {
+            blocker.Release();
+            REQUIRE(fixture.preview.Shutdown(Duration::FromMilliseconds(5000)).HasValue());
+            const auto view = fixture.Advance();
+            CHECK(view.phase == PCGPreviewPhase::Closed);
+            CHECK_FALSE(view.overlay);
+            CHECK_FALSE(view.reusedPlan);
+        }
+    }
 }  // namespace Horo::Editor

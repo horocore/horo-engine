@@ -134,7 +134,8 @@ namespace Horo::Editor {
 
         /** @brief Checks the exact immutable document owner independently from executable/provider memory. */
         bool ValidDocument(const PCGDocumentSnapshot &document) {
-            return document.source && document.session.IsValid() && document.revision != 0 && document.catalogRevision != 0;
+            return document.source && document.asset.IsValid() && document.session.IsValid() &&
+                   document.revision != 0 && document.catalogRevision != 0;
         }
 
         /** @brief Checks the closed worker envelope before an older accepted intent is superseded. */
@@ -184,6 +185,8 @@ namespace Horo::Editor {
         PCGPreviewSnapshot view;
         PlanLease lastPlan;
         std::vector<std::weak_ptr<const PCGPreviewOverlay>> retained;
+        Assets::AssetId currentAsset;
+        std::weak_ptr<const PCG::PCGGraphAsset> currentSource;
         CancellationToken currentCancellation;
         bool closed{};
     };
@@ -235,6 +238,8 @@ namespace Horo::Editor {
         State::Pending pending{state_->view.request + 1, fence, std::move(request)};
         if (state_->active)
             static_cast<void>(state_->active->job.RequestCancel());
+        state_->currentAsset = pending.request.document.asset;
+        state_->currentSource = pending.request.document.source;
         state_->currentCancellation = pending.request.cancellation;
         state_->pending = std::move(pending);
         state_->view = {.phase = PCGPreviewPhase::Evaluating, .request = state_->pending->id};
@@ -340,9 +345,12 @@ namespace Horo::Editor {
     Result<PCGPreviewSnapshot> PCGPreviewSession::Advance(const PCGDocumentSnapshot *document, const PCG::PCGSpatialSnapshot *spatial) {
         if (auto access = CheckAccess(); access.HasError())
             return Result<PCGPreviewSnapshot>::Failure(access.ErrorValue());
-        if (!document || (state_->lastPlan && state_->lastPlan->session != document->session))
+        // An identical state hash and revision do not authorize a different immutable source root.
+        const bool sameSource = document && document->source && state_->currentAsset == document->asset &&
+                                state_->currentSource.lock() == document->source;
+        if (!sameSource || (state_->lastPlan && state_->lastPlan->session != document->session))
             state_->lastPlan.reset();
-        const auto current = document && spatial ? std::optional{Fence(*document, *spatial)} : std::nullopt;
+        const auto current = sameSource && spatial ? std::optional{Fence(*document, *spatial)} : std::nullopt;
         const auto *fence = current ? &*current : nullptr;
         if (Obsolete(fence))
             static_cast<void>(Cancel());
