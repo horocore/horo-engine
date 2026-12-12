@@ -78,6 +78,20 @@ namespace Horo::Character::Detail {
     /** @brief Splits the existing command solver from its publication for scheduler-owned composition. */
     class CharacterSceneFixedAccess final {
     public:
+        /** @brief Applies the Character portion of a joined origin shift with no tick or query in flight.
+         * @param world Active world with every controller spawned.
+         * @param expected Exact pre-shift owner, origin, filter and Physics publication.
+         * @param publication Exact completed Character tick before the host's exclusive safe point.
+         * @param delta New origin minus old origin in meters, shared with the paired Physics participant.
+         * @param origin New origin generation.
+         * @param revision New paired Physics snapshot revision for subsequent queries.
+         * @return Success for the complete roster or a typed rejection before any mutation.
+         * @pre The host fences readers and producers and supplies a matching translated Physics view.
+         */
+        [[nodiscard]] static Result<void> Rebase(CharacterWorld &world, CharacterWorldDescriptor expected,
+                                                 CharacterPublishedTick publication, Math::Vec3 delta, std::uint64_t origin,
+                                                 std::uint64_t revision);
+
         /** @brief Reserves a finite coordinator-owned journal within the world's command capacity.
          * @param world Active owner. @param frames Maximum ticks. @param commands Total movement records.
          * @return Empty journal or a typed capacity or lifecycle failure.

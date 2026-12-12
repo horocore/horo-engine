@@ -96,6 +96,17 @@ namespace Horo::Character::Detail {
             committedMetadata_[index] = metadata;
         }
 
+        /** @brief Translate retained probe origins without changing their source ticks or Physics stamps. */
+        void RebaseCommitted(Math::Vec3 delta) noexcept {
+            for (std::size_t slot = 0; slot < committedMetadata_.size(); ++slot) {
+                const auto offset = static_cast<std::size_t>(capacity_) * slot;
+                for (std::size_t index = 0; index < committedMetadata_[slot].count; ++index) {
+                    auto &probe = committed_[offset + index];
+                    probe.position = probe.position - delta;
+                }
+            }
+        }
+
         /** @brief Returns exact committed stamps on the world owner thread. */
         [[nodiscard]] const CharacterDebugTraceMetadata &Metadata(const std::uint32_t index) const noexcept {
             return committedMetadata_[index];

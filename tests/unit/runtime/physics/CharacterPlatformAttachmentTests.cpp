@@ -224,6 +224,122 @@ namespace Horo::Character {
             REQUIRE(scenario.probe.bodyReads == 3);
         }
 
+        TEST_CASE("Joined origin shifts translate every retained world point once and preserve local support",
+                  "[physics][character][platform][origin-shift]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            PlatformScenario scene;
+            REQUIRE(scene.Tick(1).HasValue());
+            auto &world = *scene.world;
+            const auto prior = scene.Snapshot();
+            REQUIRE(prior.movement.platformAttachment);
+            const auto before = world.Descriptor();
+            const auto tick = world.PublishedTick();
+            const auto capture = [&] {
+                return world.CaptureDebugSnapshot(
+                    {scene.controller, before.physicsWorld, before.collisionFilterGeneration, world.Descriptor().originGeneration});
+            };
+            const auto trace = capture();
+            REQUIRE(trace.snapshot);
+            REQUIRE_FALSE(trace.snapshot->Probes().empty());
+            const auto event = [&] {
+                std::array<CharacterMovementEvent, 4> events{};
+                std::array<CharacterEventTerminalState, 1> terminal{};
+                const auto frame = world.CaptureEvents({before.sceneGeneration, before.identity, 0}, events, terminal);
+                REQUIRE(frame.copiedEvents == 1);
+                REQUIRE(events[0].contact);
+                return events[0];
+            };
+            const auto landed = event();
+            const Math::Vec3 delta{512, -4, 1024};
+            const auto shift = [&] {
+                return Access::Rebase(world, before, tick, delta, before.originGeneration + 1, before.physicsSnapshotRevision + 1);
+            };
+            REQUIRE(shift().HasValue());
+            RequireError(shift(), CharacterErrors::QuerySnapshotStale);
+            CHECK(world.PublishedTick() == tick);
+            CHECK(world.Descriptor().originGeneration == before.originGeneration + 1);
+            CHECK(world.Descriptor().physicsSnapshotRevision == before.physicsSnapshotRevision + 1);
+            const auto after = scene.Snapshot();
+            CHECK(after.transform.position == prior.transform.position - delta);
+            CHECK(after.transform.heading == prior.transform.heading);
+            CHECK(after.transform.up == prior.transform.up);
+            CHECK(after.movement.groundPoint == prior.movement.groundPoint - delta);
+            CHECK(after.movement.achievedVelocityMetersPerSecond == prior.movement.achievedVelocityMetersPerSecond);
+            REQUIRE(after.movement.platformAttachment);
+            const auto &base = *after.movement.platformAttachment;
+            const auto &oldBase = *prior.movement.platformAttachment;
+            CHECK(base.localRoot == oldBase.localRoot);
+            CHECK(base.localContactPoint == oldBase.localContactPoint);
+            CHECK(base.sampledBodyPose.translation == oldBase.sampledBodyPose.translation - delta);
+            CHECK(base.physicsSnapshotRevision == oldBase.physicsSnapshotRevision);
+            REQUIRE(after.movement.contactCount == prior.movement.contactCount);
+            for (std::size_t i = 0; i < after.movement.contactCount; ++i)
+                CHECK(after.movement.contacts[i].point == prior.movement.contacts[i].point - delta);
+            const auto rebasedEvent = event();
+            CHECK(rebasedEvent.contact->point == landed.contact->point - delta);
+            CHECK(rebasedEvent.streamPublicationRevision == landed.streamPublicationRevision);
+            const auto shifted = capture();
+            REQUIRE(shifted.snapshot);
+            const auto probes = shifted.snapshot->Probes();
+            REQUIRE(probes.size() == trace.snapshot->Probes().size());
+            for (std::size_t i = 0; i < probes.size(); ++i)
+                CHECK(probes[i].position == trace.snapshot->Probes()[i].position - delta);
+
+            scene.probe.body.pose = base.sampledBodyPose;
+            scene.probe.ground.point = after.movement.groundPoint;
+            SECTION("Support moves relative to its new origin without adding the shift to achieved velocity") {
+                const Math::Vec3 travel{0, 0, 1};
+                scene.probe.body.pose.translation = scene.probe.body.pose.translation + travel;
+                scene.probe.ground.point = scene.probe.ground.point + travel;
+                REQUIRE(scene.Tick(2).HasValue());
+                const auto moved = scene.Snapshot();
+                REQUIRE(moved.movement.platformAttached);
+                RequireNear(moved.transform.position, after.transform.position + travel);
+                RequireNear(moved.movement.platformCarriedDisplacement, travel);
+                RequireNear(moved.movement.platformAttachment->localContactPoint, oldBase.localContactPoint);
+            }
+            SECTION("The first post-shift support read diagnoses a vanished generation") {
+                scene.probe.bodyPresent = false;
+                REQUIRE(scene.Tick(2).HasValue());
+                const auto stale = scene.Snapshot();
+                CHECK_FALSE(stale.movement.platformAttachment);
+                CHECK(stale.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Stale);
+                CHECK(stale.movement.platformCarriedDisplacement == Math::Vec3{});
+            }
+        }
+
+        TEST_CASE("Character origin shift rejects stale cuts and unsafe endpoints before changing any controller",
+                  "[physics][character][platform][origin-shift]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            PlatformScenario scene(false, 64, true);
+            auto &world = *scene.world;
+            REQUIRE(scene.Tick(1, false, {}, false, {60, 0, 0}).HasValue());
+            const auto before = world.Descriptor();
+            const auto tick = world.PublishedTick();
+            const auto initial = scene.Snapshot();
+            const auto other = world.ControllerTransform(scene.secondController).Value();
+            const auto attempt = [&](Math::Vec3 delta) {
+                return Access::Rebase(world, before, tick, delta, before.originGeneration + 1, before.physicsSnapshotRevision + 1);
+            };
+            RequireError(attempt({std::numeric_limits<float>::quiet_NaN(), 0, 0}), CharacterErrors::PlacementInvalid);
+            // The first root would fit after translation. Only the second slot makes the entire shift invalid.
+            REQUIRE(initial.transform.position.x > 0.5F);
+            REQUIRE(other.position.x == 0.F);
+            RequireError(attempt({8192.5F, 0, 0}), CharacterErrors::PlacementInvalid);
+            RequireError(Access::Rebase(world, before, {}, {}, before.originGeneration + 1, before.physicsSnapshotRevision + 1),
+                         CharacterErrors::QuerySnapshotStale);
+            RequireError(Access::Rebase(world, before, tick, {}, before.originGeneration, before.physicsSnapshotRevision + 1),
+                         CharacterErrors::QuerySnapshotStale);
+            RequireError(Access::Rebase(world, before, tick, {}, before.originGeneration + 1, before.physicsSnapshotRevision),
+                         CharacterErrors::QuerySnapshotStale);
+            const auto input = scene.QueuedTick(2);
+            RequireError(attempt({5, 0, 0}), CharacterErrors::InvalidState);
+            CHECK(world.Descriptor() == before);
+            CHECK(scene.Snapshot().transform.position == initial.transform.position);
+            CHECK(world.ControllerTransform(scene.secondController).Value().position == other.position);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+        }
+
         TEST_CASE("Rotating support transports the root while preserving body local contact and Character up",
                   "[physics][character][platform]") {
             PlatformScenario scenario;

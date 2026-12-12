@@ -701,6 +701,18 @@ even when the two motions cancel. The same binding can be acquired again on a la
 tick. A different valid support can be acquired immediately. A mismatched origin
 generation rejects the tick before the support read and preserves committed state.
 
+The internal `CharacterSceneFixedAccess::Rebase` hook handles the Character
+participant of a joined origin shift. The host must fence readers and command
+production and provide the matching shifted Physics view. The hook requires the
+exact pre-shift descriptor and completed publication, a newer origin and Physics
+revision, no queued input and a fully spawned roster. It validates every translated
+root and attachment before changing any slot. Subtract the same delta from roots,
+active contacts, ground points, sampled support poses, retained event points and
+debug probe origins. Local attachment frames, velocities, source stamps, authored
+spawn defaults and simulation tick remain unchanged. The next movement checks
+the actual support generation and reports a stale or vanished base before carry.
+The hook does not shift live solver bodies or schedule a streaming transaction.
+
 This adds Horo-only data to existing Character contracts. Existing aggregate callers
 keep their default no-transfer policy; hosts supplying kinematic motion must forward
 the same admitted target inventory to Character and Physics. There is no second

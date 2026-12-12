@@ -287,6 +287,13 @@ namespace Horo::Character::Detail {
             return status;
         }
 
+        /** @brief Keep historical event contact points in the current origin without emitting a new occurrence. */
+        void RebasePublishedContacts(Math::Vec3 delta) noexcept {
+            for (auto &event : publishedEvents_)
+                if (event.contact)
+                    event.contact->point = event.contact->point - delta;
+        }
+
         /** @brief Reuse prepared buffers for an attempted stream publication; no failed attempt alters the committed journal. */
         void BeginEventFrame() noexcept {
             events_.assign(publishedEvents_.begin(), publishedEvents_.end());
