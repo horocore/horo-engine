@@ -210,9 +210,14 @@ namespace Horo::Editor {
         if (index >= keys.size())
             return;
         const bool canArm = state == Ready;
+        const bool offerRendering = canArm && preview.CanArmEyeGazeRendering();
         if (!canArm)
             gazeRejected_ = false;
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keys[index]), Theme::Muted(), fonts);
+        if (offerRendering)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_render_scope"), Theme::Muted(), fonts);
+        if (!canArm && state != Unavailable)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_revoke_scope"), Theme::Muted(), fonts);
         if (gazeRejected_)
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_rejected"), Theme::Muted(), fonts);
         if (state != Unavailable && Ui::Button({.label = Text(canArm ? "gaze_allow" : "gaze_revoke").c_str(),
@@ -226,7 +231,7 @@ namespace Horo::Editor {
                 gazeRejected_ = false;
             }
         }
-        if (canArm && preview.CanArmEyeGazeRendering() &&
+        if (offerRendering &&
             Ui::Button({.label = Text("gaze_render_allow").c_str(),
                         .variant = Ui::ButtonVariant::Secondary,
                         .font = fonts.sans,

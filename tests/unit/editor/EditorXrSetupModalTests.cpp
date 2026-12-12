@@ -82,6 +82,8 @@ namespace {
     struct GazePort final : IEditorXrEyeGazePreview {
         EditorXrEyeGazeState state{EditorXrEyeGazeState::Ready};
         bool reject{true};
+        bool offerRendering{};
+        bool renderingArmed{};
 
         EditorXrEyeGazeState ReadEyeGazeState() const noexcept override {
             return state;
@@ -94,7 +96,20 @@ namespace {
             return Result<void>::Success();
         }
 
+        bool CanArmEyeGazeRendering() const noexcept override {
+            return offerRendering;
+        }
+
+        bool ArmEyeGazeRendering() override {
+            if (!offerRendering || reject)
+                return false;
+            renderingArmed = true;
+            state = EditorXrEyeGazeState::Armed;
+            return true;
+        }
+
         void RevokeEyeGaze() noexcept override {
+            renderingArmed = false;
             state = EditorXrEyeGazeState::Ready;
         }
     };
@@ -211,6 +226,11 @@ namespace {
         CHECK(rejected.find(fixture.Label("gaze_scope")) != std::string::npos);
         CHECK(rejected.find("private gaze detail") == std::string::npos);
 
+        const auto revoke = [&] {
+            fixture.PressControl("##XrSetupBody", "gaze_revoke");
+            CHECK(preview.state == EditorXrEyeGazeState::Ready);
+            CHECK(fixture.Draw().find(fixture.Label("gaze_rejected")) == std::string::npos);
+        };
         SECTION("A replacement preview does not inherit the rejection") {
             fixture.setup.gaze = nullptr;
             static_cast<void>(fixture.Draw());
@@ -218,22 +238,43 @@ namespace {
             const auto restored = fixture.Draw();
             CHECK(restored.find(fixture.Label("gaze_scope")) != std::string::npos);
             CHECK(restored.find(fixture.Label("gaze_rejected")) == std::string::npos);
-            return;
         }
         SECTION("A new grant replaces the failure") {
             preview.reject = false;
             fixture.PressControl("##XrSetupBody", "gaze_allow");
             CHECK(fixture.Draw().find(fixture.Label("gaze_armed")) != std::string::npos);
+            revoke();
         }
         SECTION("The host reports a current sample after a separate grant") {
             preview.state = EditorXrEyeGazeState::Tracking;
             const auto tracking = fixture.Draw();
             CHECK(tracking.find(fixture.Label("gaze_tracking")) != std::string::npos);
             CHECK(tracking.find(fixture.Label("gaze_rejected")) == std::string::npos);
+            revoke();
         }
+    }
+
+    TEST_CASE("XR Setup offers separate gaze rendering consent and withdraws both uses together", "[editor][xr][gaze]") {
+        GazePort preview;
+        SetupFixture fixture;
+        fixture.setup.gaze = &preview;
+        CHECK(fixture.Draw().find(fixture.Label("gaze_render_scope")) == std::string::npos);
+        preview.offerRendering = true;
+        REQUIRE(fixture.Draw().find(fixture.Label("gaze_render_scope")) != std::string::npos);
+        fixture.PressControl("##XrSetupBody", "gaze_render_allow");
+        const auto rejected = fixture.Draw();
+        CHECK(rejected.find(fixture.Label("gaze_rejected")) != std::string::npos);
+        CHECK(rejected.find(fixture.Label("gaze_render_scope")) != std::string::npos);
+        CHECK_FALSE(preview.renderingArmed);
+        preview.reject = false;
+        fixture.PressControl("##XrSetupBody", "gaze_render_allow");
+        REQUIRE(preview.renderingArmed);
+        const auto armed = fixture.Draw();
+        CHECK(armed.find(fixture.Label("gaze_rejected")) == std::string::npos);
+        CHECK(armed.find(fixture.Label("gaze_revoke_scope")) != std::string::npos);
         fixture.PressControl("##XrSetupBody", "gaze_revoke");
+        CHECK_FALSE(preview.renderingArmed);
         CHECK(preview.state == EditorXrEyeGazeState::Ready);
-        CHECK(fixture.Draw().find(fixture.Label("gaze_rejected")) == std::string::npos);
     }
 
     TEST_CASE("XR Setup does not cancel vibration without a receipt", "[editor][xr][setup][haptics]") {
