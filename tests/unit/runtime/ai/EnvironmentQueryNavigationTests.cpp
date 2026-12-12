@@ -324,6 +324,12 @@ namespace Horo::AI {
                 REQUIRE(unordered.HasError());
                 CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
             }
+            SECTION("a candidate must carry a canonical polygon identity") {
+                samples.samples.back().provenance.polygonIndex = NavigationPathNoPolygon;
+                const auto malformed = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(malformed.HasError());
+                CHECK(malformed.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
             SECTION("bounded provider truncation") {
                 samples.truncated = true;
                 CHECK(GenerateQueryNavigationSurface(input, current, output).HasError());
