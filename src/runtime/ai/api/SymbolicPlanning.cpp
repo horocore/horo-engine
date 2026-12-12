@@ -161,8 +161,10 @@ namespace Horo::AI {
             if (!source.action.IsValid() || source.cost == 0 || !task || (task->blackboard && task->blackboard != blackboard) || !before ||
                 !after)
                 return Domain::Failure(MakeError(AIErrors::TaskContextInvalid));
-            result.actions_[result.actionCount_++] = {
-                {source.action, source.task, task->blackboard, task->authoring}, source.cost, *before, *after};
+            result.actions_[result.actionCount_++] = {{source.action, source.task, task->blackboard, task->authoring},
+                                                      source.cost,
+                                                      *before,
+                                                      *after};
         }
         const auto identity = [](const Action &action) {
             return action.identity.action;
@@ -197,11 +199,14 @@ namespace Horo::AI {
             const auto current = queue.Pop();
             if (current == NoNode)
                 return Frontier::Stopped(queue.minimumOmittedCost ? BudgetExhausted : NoPlan);
-            // Positive action costs prevent an omitted route from beating any strictly cheaper queued state.
-            if (queue.minimumOmittedCost && queue.labels[current].cost >= *queue.minimumOmittedCost)
+            const auto cost = queue.labels[current].cost;
+            if (queue.minimumOmittedCost && cost > *queue.minimumOmittedCost)
                 return Frontier::Stopped(BudgetExhausted);
             if (required->Matches(queue.labels[current].state))
                 return queue.Complete(current, actions, budget, cancellation, operation);
+            // Positive action costs put every successor of a tied state above the omitted cost bound.
+            if (queue.minimumOmittedCost && cost == *queue.minimumOmittedCost)
+                continue;
             if (const auto stopped = queue.Expand(current, actions, budget, cancellation, operation))
                 return Frontier::Stopped(*stopped);
         }

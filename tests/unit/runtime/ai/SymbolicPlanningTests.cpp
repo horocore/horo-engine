@@ -54,13 +54,15 @@ namespace Horo::AI {
                                           .nodes = {{.id = Id<DecisionNodeId>(1), .source = source, .intrinsic = root},
                                                     {.id = Id<DecisionNodeId>(2), .type = providerType, .source = source},
                                                     {.id = Id<DecisionNodeId>(3),
-                                                     .type = second == DecisionControlKind::Unspecified ? providerType : DecisionNodeTypeId{},
+                                                     .type =
+                                                         second == DecisionControlKind::Unspecified ? providerType : DecisionNodeTypeId{},
                                                      .source = source,
                                                      .intrinsic = second}},
                                           .source = source};
-            const std::array descriptors{DecisionNodeDescriptor{.type = providerType,
-                                                                .origin = {DecisionDescriptorSourceKind::Native, Id<DecisionProviderId>(501), 1},
-                                                                .source = source}};
+            const std::array descriptors{
+                DecisionNodeDescriptor{.type = providerType,
+                                       .origin = {DecisionDescriptorSourceKind::Native, Id<DecisionProviderId>(501), 1},
+                                       .source = source}};
             auto compiled = DecisionAssetCompiler::Compile(asset, {}, descriptors, std::array{scene.schema});
             REQUIRE(compiled.HasValue());
             REQUIRE(compiled.Value().IsValid());
@@ -128,7 +130,7 @@ namespace Horo::AI {
             CHECK(plan.Cost() == 3);
         }
 
-        TEST_CASE("A full GOAP frontier still admits a provably cheaper queued goal", "[ai][planning]") {
+        TEST_CASE("A full GOAP frontier still admits a queued goal with provably minimum cost", "[ai][planning]") {
             const DomainFixture input;
             std::array<SymbolicFactId, 9> facts;
             std::array<SymbolicLiteral, facts.size()> effects;
@@ -162,6 +164,17 @@ namespace Horo::AI {
             CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
             CHECK(exhausted.Steps().empty());
             CHECK(exhausted.Cost() == 0);
+
+            // The shortcut occupies a slot, so the first omitted state now costs four actions.
+            // Reaching the goal at that same cost still proves it is optimal.
+            withShortcut.back().cost = 4;
+            const auto tiedDomain = SymbolicDomain::Capture(facts, withShortcut, input.Registry());
+            REQUIRE(tiedDomain.HasValue());
+            const auto tied = tiedDomain.Value().Search({}, effects, SymbolicDomain::MaximumWork);
+            REQUIRE(tied.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(tied.Steps().size() == 1);
+            CHECK(tied.Steps().front().action == withShortcut.back().action);
+            CHECK(tied.Cost() == withShortcut.back().cost);
         }
 
         TEST_CASE("Symbolic searches distinguish cancellation, no plan and work exhaustion", "[ai][planning]") {
@@ -218,18 +231,21 @@ namespace Horo::AI {
             DomainFixture input;
             using enum SymbolicPlanStatus;
             const auto expected = GENERATE(Solved, NoPlan, BudgetExhausted);
-            const auto actions = expected == NoPlan ? std::span<const SymbolicActionSource>{} : std::span<const SymbolicActionSource>{input.actions};
+            const auto actions =
+                expected == NoPlan ? std::span<const SymbolicActionSource>{} : std::span<const SymbolicActionSource>{input.actions};
             auto domain = SymbolicDomain::Capture(input.facts, actions, input.Registry());
             REQUIRE(domain.HasValue());
             const auto job = SymbolicPlanningJob::Create(std::make_shared<const SymbolicDomain>(std::move(domain).Value()), {}, input.goal,
-                                                        expected == BudgetExhausted ? 1 : 1024);
+                                                         expected == BudgetExhausted ? 1 : 1024);
             REQUIRE(job.HasValue());
             const auto incarnation = Id<AiRuntimeIncarnation>(1);
-            AiTaskOperationContext operation{.taskDefinition = input.openTask, .task = {incarnation, {2, 1}}, .agent = {incarnation, {1, 1}}};
+            AiTaskOperationContext operation{.taskDefinition = input.openTask,
+                                             .task = {incarnation, {2, 1}},
+                                             .agent = {incarnation, {1, 1}}};
             CancellationToken worker;
-            const auto scope = GENERATE(&AiTaskOperationContext::cancellation, &AiTaskOperationContext::capabilityCancellation,
-                                        &AiTaskOperationContext::ownerCancellation,
-                                        static_cast<CancellationToken AiTaskOperationContext::*>(nullptr));
+            const auto scope =
+                GENERATE(&AiTaskOperationContext::cancellation, &AiTaskOperationContext::capabilityCancellation,
+                         &AiTaskOperationContext::ownerCancellation, static_cast<CancellationToken AiTaskOperationContext::*>(nullptr));
             CancellationSource owner;
             (scope ? operation.*scope : worker) = owner.Token();
             REQUIRE(job.Value()->Run(operation, worker).HasValue());
