@@ -1677,6 +1677,18 @@ real-time path.
 
 ## Music Transport And Cross-System Ownership
 
+`AudioMusicTransitionScheduler` in HoroAudioCommands adds one control-owned pending
+transition per transport timeline. Existing command and persisted formats are unchanged.
+The Audio owner supplies a nondecreasing window of at most 1024 mapped sample points
+for the exact definition, output epoch and clock revision. Beat, bar and marker points
+may coincide. The first matching segment at or after the requested frame must allow
+the requested prefetch lead from the current sample. Only explicit next-boundary
+fallback may skip a late or underprepared point. The result distinguishes each miss.
+Cancel or hand off the pending batch before admitting another sequence. Handoff
+rechecks the clock and transfers ordinary scheduled-batch storage, publication retry
+and acknowledgement to the host. A discontinuity requires a new lane. Transport
+mapping, media preparation and gameplay decisions remain with their existing owners.
+
 [ADR-068](../../adr/068-music-transport-and-cross-system-ownership.md) is the
 single normative owner of the sample-clock music transport and its Gameplay,
 Cinematic, Animation, Localization, Accessibility, and Save boundaries. Audio
