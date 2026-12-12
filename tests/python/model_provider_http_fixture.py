@@ -363,6 +363,15 @@ class Handler(BaseHTTPRequestHandler):
             text = "x" * 32768
             frames = ([{"choices": [{"delta": {"content": text}}]}] if cloud else
                       [{"message": {"content": text}}, {"done": True}])
+        elif not cloud and model in {"local-scene-plan", "local-scene-plan-malformed"}:
+            arguments = {"scene": {"epoch": 5, "revision": 0}, "renames": [{"object": 42, "name": "Reviewed"}]}
+            proposal = {"id": "edit-1", "function": {"name": "scene.propose_edits", "arguments": arguments}}
+            extra = dict(proposal, id="edit-2") if model == "local-scene-plan-malformed" else None
+            frames = [
+                {"message": {"tool_calls": [proposal]}},
+                {"message": {"tool_calls": extra}},
+                {"done": True, "eval_count": 2},
+            ]
         elif not cloud and model in {"local-tool-pair", "local-tool-duplicate", "local-tool-invalid", "local-tool-oversized"}:
             second_id = "call-1" if model == "local-tool-duplicate" else "call-2"
             arguments = [] if model == "local-tool-invalid" else {"target": "selection"}

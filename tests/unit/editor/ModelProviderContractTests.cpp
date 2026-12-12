@@ -195,6 +195,35 @@ TEST_CASE("Real adapters assemble tool intents without executing them", "[agent]
     }
 }
 
+TEST_CASE("A malformed local tool batch withholds the entire scene plan before inspection", "[agent][model][http][plan]") {
+    auto provider = Create(false);
+    auto request = Request("local-scene-plan-malformed");
+    request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+    request.tools = {{"scene.propose_edits", "Review scene edits", R"({"type":"object"})"}};
+    AgentTurnRuntime runtime;
+    std::size_t inspections{};
+    const AgentPlanToolValidator inspect = [&](const ModelToolIntent &intent) {
+        ++inspections;
+        CHECK(intent.name == "scene.propose_edits");
+        return AgentPlanToolInspection{AgentTurnStatus::Completed, AgentPlannedTool{AgentPlannedEffect::Presentation}};
+    };
+    const auto rejected = runtime.Plan(*provider, 1, request, {}, inspect);
+    CHECK(rejected.status == AgentTurnStatus::ProviderFailed);
+    CHECK(rejected.providerError == ModelErrorCode::Protocol);
+    CHECK_FALSE(rejected.draft);
+    CHECK(rejected.tools.empty());
+    CHECK(inspections == 0);
+
+    request.model = "local-scene-plan";
+    const auto retry = runtime.Plan(*provider, 2, request, {}, inspect);
+    REQUIRE(retry.status == AgentTurnStatus::Completed);
+    REQUIRE(retry.draft);
+    REQUIRE(retry.draft->toolIntents.size() == 1);
+    CHECK(retry.draft->toolIntents.front().callId == "edit-1");
+    CHECK(retry.tools.size() == 1);
+    CHECK(inspections == 1);
+}
+
 TEST_CASE("Local tool batches reject ambiguous replies before delivery and recover after cancellation", "[agent][model][http]") {
     auto provider = Create(false);
     auto request = Request("local-tool-pair");

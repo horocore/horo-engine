@@ -120,13 +120,13 @@ namespace Horo::Agent::Detail {
         }
         if (frame.contains("message") && frame["message"].is_object()) {
             const auto &message = frame["message"];
+            if (const auto calls = message.find("tool_calls"); calls != message.end() && !calls->is_null() && !OllamaTools(*calls))
+                return false;
             if (message.contains("content") && message["content"].is_string()) {
                 const std::string text = message["content"].get<std::string>();
                 if (!text.empty() && !Emit({ModelEventKind::TextDelta, text, {}, {}}))
                     return false;
             }
-            if (message.contains("tool_calls") && message["tool_calls"].is_array() && !OllamaTools(message["tool_calls"]))
-                return false;
         }
         if (frame.contains("done") && !frame["done"].is_boolean()) {
             m_error = true;
@@ -142,6 +142,11 @@ namespace Horo::Agent::Detail {
 
     /** @copydoc StreamParser::OllamaTools */
     bool StreamParser::OllamaTools(const Json &calls) {
+        // A malformed later batch must invalidate the entire proposal, including previously buffered calls.
+        if (!calls.is_array()) {
+            m_error = true;
+            return false;
+        }
         for (const auto &call : calls) {
             if (!call.is_object() || !call.contains("function") || !call["function"].is_object()) {
                 m_error = true;
