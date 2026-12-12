@@ -97,9 +97,9 @@ namespace Horo::Character {
             snapshot.tick == 0 || snapshot.tick <= lastTick_)
             return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
         if (snapshot.activeControllers > limits_.maximumControllers || snapshot.queries > limits_.maximumQueriesPerTick ||
-            snapshot.movementIterations > static_cast<std::uint64_t>(limits_.maximumQueriesPerTick) * limits_.maximumMovementIterations ||
+            snapshot.movementIterations > static_cast<std::uint64_t>(snapshot.activeControllers) * limits_.maximumMovementIterations ||
             snapshot.movementIterations > snapshot.queries ||
-            snapshot.contacts > static_cast<std::uint64_t>(limits_.maximumControllers) * limits_.maximumContactsPerMovement ||
+            snapshot.contacts > static_cast<std::uint64_t>(snapshot.activeControllers) * limits_.maximumContactsPerMovement ||
             snapshot.overflows < lastOverflows_ ||
             (snapshot.failed ? snapshot.publicationRevision != 0
                              : snapshot.publicationRevision <= lastPublicationRevision_ || !std::ranges::all_of(snapshot.phaseCompleted,

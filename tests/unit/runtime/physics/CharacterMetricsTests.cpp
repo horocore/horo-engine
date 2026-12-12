@@ -2,6 +2,7 @@
 #include "CharacterWorldTestHelpers.h"
 #include "Horo/Physics/CharacterMetrics.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <memory>
@@ -138,6 +139,103 @@ namespace Horo::Character {
         REQUIRE(binding.Publish(malformed, 6).HasError());
         REQUIRE(binding.Close().HasValue());
         REQUIRE(binding.Publish(malformed, 7).HasError());
+    }
+
+    TEST_CASE("Character metrics bound movement and contact totals by active controllers", "[physics][character][metrics][pressure]") {
+        auto active = TestDetail::ActiveWorldWithControllers();
+        auto &world = *active.world;
+        auto binding = OffBinding(world).Value();
+        const auto &work = world.Settings().Values().work;
+        CharacterMetricSnapshot snapshot{.world = world.Descriptor().identity,
+                                         .sceneGeneration = world.Descriptor().sceneGeneration,
+                                         .tick = 1,
+                                         .publicationRevision = 1,
+                                         .activeControllers = 1,
+                                         .queries = work.maximumQueriesPerTick,
+                                         .movementIterations = work.maximumMovementIterations,
+                                         .contacts = work.maximumContactsPerMovement,
+                                         .phaseCompleted = {true, true, true}};
+        auto excessive = snapshot;
+        ++excessive.movementIterations;
+        TestDetail::RequireError(binding.Publish(excessive, 7), CharacterErrors::DescriptorInvalid);
+        excessive = snapshot;
+        ++excessive.contacts;
+        TestDetail::RequireError(binding.Publish(excessive, 7), CharacterErrors::DescriptorInvalid);
+        REQUIRE(binding.Publish(snapshot, 7).HasValue());
+    }
+
+    TEST_CASE("Many-controller fixed ticks enforce aggregate query capacity without partial publication",
+              "[physics][character][metrics][pressure]") {
+        constexpr std::uint32_t count = 64;
+        constexpr std::uint32_t queries = 4 * count;
+        for (const bool shortBudget : {false, true}) {
+            CAPTURE(shortBudget);
+            CharacterWorldSettingsDescriptor settings;
+            settings.capacities.maximumControllers = count;
+            settings.capacities.maximumQueuedCommands = count;
+            settings.capacities.maximumQueuedQueries = queries;
+            settings.capacities.maximumRetainedContacts = count;
+            settings.work.maximumCommandsPerTick = count;
+            settings.work.maximumContactsPerMovement = 1;
+            settings.work.maximumMovementIterations = 2;
+            settings.work.maximumQueriesPerTick = shortBudget ? queries - 1 : queries;
+            settings.work.scratchBytes = 1024;
+            auto world = CharacterWorld::Prepare(TestDetail::WorldDescriptor(), CharacterWorldSettings::Capture(settings).Value()).Value();
+            auto descriptor = TestDetail::ControllerDescriptor(world->Descriptor());
+            descriptor.maximumContacts = 1;
+            std::array<CharacterControllerHandle, count> controllers{};
+            for (auto &handle : controllers)
+                handle = world->CreateController(descriptor).Value();
+            TestDetail::RequireError(world->CreateController(descriptor), CharacterErrors::CapacityExceeded);
+            REQUIRE(world->Activate().HasValue());
+            for (const auto &handle : controllers) {
+                TestDetail::OverlapProbe placement;
+                REQUIRE(world->SpawnController(handle, placement.Context(world->Descriptor())).HasValue());
+            }
+
+            auto binding = OffBinding(*world).Value();
+            for (std::uint64_t tick = 1; tick <= 16; ++tick) {
+                CAPTURE(tick);
+                SweepProbe probe;
+                CharacterMetricCapture capture;
+                auto input = TestDetail::FixedTick(tick);
+                input.metrics = &capture;
+                input.query = probe.Context(world->Descriptor(), tick);
+                for (const auto &handle : controllers) {
+                    auto command = TestDetail::Movement(handle, tick, tick);
+                    command.desiredVelocityMetersPerSecond = Math::Vec3{1, 0, 0};
+                    REQUIRE(world->QueueMovementCommand(command).Value().status == CharacterCommandAdmissionStatus::Deferred);
+                }
+                const auto extra = TestDetail::Movement(controllers.back(), tick + 1, tick + 1);
+                REQUIRE(world->QueueMovementCommand(extra).Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+                const auto previous = world->PublishedTick();
+                const auto before = Tests::AllocationProbe::Count();
+                const auto advanced = world->AdvanceFixedTick(input);
+                const auto after = Tests::AllocationProbe::Count();
+                const auto &sample = capture.snapshot;
+                REQUIRE(sample.activeControllers == count);
+                REQUIRE(sample.queries == settings.work.maximumQueriesPerTick);
+                REQUIRE(sample.queries == probe.calls);
+                REQUIRE(sample.movementIterations == 2 * count);
+                REQUIRE(sample.overflows == tick);
+                REQUIRE(binding.Publish(sample, 7).HasValue());
+                if (shortBudget) {
+                    TestDetail::RequireError(advanced, CharacterErrors::CapacityExceeded);
+                    REQUIRE(sample.failed);
+                    REQUIRE(world->PublishedTick().publicationRevision == previous.publicationRevision);
+                    for (const auto &handle : controllers)
+                        REQUIRE_FALSE(world->ControllerLocomotionSnapshot(handle).HasValue());
+                    break;
+                }
+                REQUIRE(advanced.HasValue());
+                REQUIRE(after == before);
+                REQUIRE(world->TickStatistics().pendingCommands == 0);
+                for (const auto duration : sample.phaseSeconds)
+                    REQUIRE(duration < 1.0);
+                for (const auto &handle : controllers)
+                    REQUIRE(world->ControllerLocomotionSnapshot(handle).Value().tick == tick);
+            }
+        }
     }
 
     TEST_CASE("Character telemetry prebinds bounded subsystem series outside the tick", "[physics][character][metrics]") {
