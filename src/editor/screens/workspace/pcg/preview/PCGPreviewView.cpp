@@ -56,13 +56,15 @@ namespace Horo::Editor {
                                     const ILocalizationService &localization, const Theme::Fonts &fonts) {
         auto action = PCGPreviewAction::None;
         Ui::ScopedCard card("##pcg_preview", {ImGui::GetContentRegionAvail().x, 220.0F * Theme::GetActiveTokens().sizes.uiScale});
-        if (Ui::Button({.label = localization.Get("editor", "workspace.pcg.preview.refresh").c_str(),
+        const auto refresh = localization.Get("editor", "workspace.pcg.preview.refresh") + "###pcg_preview_refresh";
+        if (Ui::Button({.label = refresh.c_str(),
                         .enabled = preview.phase != PCGPreviewPhase::Closed,
                         .font = fonts.sans}))
             action = PCGPreviewAction::Refresh;
         if (ImGui::GetContentRegionAvail().x > 240.0F * Theme::GetActiveTokens().sizes.uiScale)
             ImGui::SameLine();
-        if (Ui::Button({.label = localization.Get("editor", "workspace.pcg.preview.cancel").c_str(),
+        const auto cancel = localization.Get("editor", "workspace.pcg.preview.cancel") + "###pcg_preview_cancel";
+        if (Ui::Button({.label = cancel.c_str(),
                         .variant = Ui::ButtonVariant::Secondary,
                         .enabled = preview.phase == PCGPreviewPhase::Evaluating || preview.overlay != nullptr,
                         .font = fonts.sans}))
