@@ -419,10 +419,10 @@ namespace Horo::AI {
             CHECK(fixture.host.admissions == 0);
         }
 
-        TEST_CASE("EQS authored binding refuses a stale result version or an ambiguous output", "[unit][ai][eqs][task]") {
+        TEST_CASE("EQS authored binding refuses incompatible versions or an ambiguous output", "[unit][ai][eqs][task]") {
             QueryTaskFixture fixture;
             QueryFixture source;
-            const auto registry = source.Registry();
+            auto registry = source.Registry();
             const auto plan = source.Plan(registry);
             const auto tree = fixture.BuildTree(BlackboardValueKind::WorldCoordinate);
             BehaviorTreeQueryOutput output{plan.Id(),
@@ -434,6 +434,11 @@ namespace Horo::AI {
             DecisionNodeConfiguration authored{fixture.node};
             SECTION("a saved version must match the admitted query") {
                 ++output.resultVersion;
+            }
+            SECTION("a replacement registry retains the item ID and kind but exceeds the admitted item version") {
+                source.items.front().origin.version = 2;
+                source.generator.outputItemVersion = {2, 2};
+                registry = source.Registry();
             }
             SECTION("a node cannot choose between two output declarations") {
                 authored.properties.emplace_back(MakeIdentity<BehaviorTreePropertyId>(1), "First", BehaviorTreePropertyKind::QueryOutput,

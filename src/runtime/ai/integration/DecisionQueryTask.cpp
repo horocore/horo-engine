@@ -55,7 +55,7 @@ namespace Horo::AI {
                 descriptor.itemType != result.itemType)
                 return std::nullopt;
             const auto *item = registry.Find(result.itemType);
-            if (!item)
+            if (!item || !result.itemVersion.Contains(item->origin.version))
                 return std::nullopt;
             if (item->kind == QueryItemKind::Point)
                 return BlackboardValueKind::WorldCoordinate;
