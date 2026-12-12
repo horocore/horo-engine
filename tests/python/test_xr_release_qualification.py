@@ -385,6 +385,19 @@ def test_review_cannot_upgrade_planning_evidence(release, review_name, source, l
         assert "XR 1.0 matrix evidence passed" not in result.stdout
 
 
+@pytest.mark.parametrize("level", ["DeterministicFake", "SimulatorReplay"])
+def test_interaction_execution_cannot_reuse_static_review_output(release, level):
+    matrix, evidence = release
+    matrix["reviews"]["interaction"]["evidenceLevel"] = level
+    report = store_interaction_report(matrix, evidence)
+    matrix["reviews"]["input"].update(evidenceLevel="StaticContract",
+                                      artifactSha256=report["scenarios"]["trackingLoss"]["artifactSha256"])
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert f"interaction (xr-interaction): Review cannot upgrade subsystem evidence to {level}" in result.stderr
+
+
 @pytest.mark.parametrize(("source", "target", "accepted"), [
     ("SimulatorReplay", "RuntimeCompatibility", False),
     ("DeterministicFake", "PhysicalDeviceQualification", False),

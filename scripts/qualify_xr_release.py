@@ -43,6 +43,7 @@ class EvidenceLevels:
     def __init__(self) -> None:
         self.nonphysical: set[str] = set()
         self.synthetic: set[str] = set()
+        self.static: set[str] = set()
 
     def record(self, digests: set[str], level: str | None) -> None:
         if level is None or level == "PhysicalDeviceQualification":
@@ -50,12 +51,16 @@ class EvidenceLevels:
         self.nonphysical.update(digests)
         if level != "RuntimeCompatibility":
             self.synthetic.update(digests)
+        if level == "StaticContract":
+            self.static.update(digests)
 
     def check_level(self, digests: set[str], level: str, source: str, *, target: str = "Review") -> None:
         if level == "PhysicalDeviceQualification":
             require(digests.isdisjoint(self.nonphysical), f"{target} cannot upgrade {source} evidence to {level}")
         elif level == "RuntimeCompatibility":
             require(digests.isdisjoint(self.synthetic), f"{target} cannot upgrade {source} evidence to {level}")
+        elif level in {"DeterministicFake", "SimulatorReplay"}:
+            require(digests.isdisjoint(self.static), f"{target} cannot upgrade {source} evidence to {level}")
 
 
 class ReviewArtifacts(NamedTuple):
