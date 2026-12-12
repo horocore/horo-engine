@@ -677,9 +677,12 @@ target_link_libraries(HoroReplicationStateCodecTests PRIVATE HoroEngine::Network
 horo_register_catch_test(HoroReplicationStateCodecTests LABELS "unit;network;headless;replication_codec")
 
 add_executable(HoroReplicationInboundApplyTests
+        support/AllocationProbe.cpp
+        unit/runtime/networking/ReplicationLifecycleQualificationTests.cpp
         unit/runtime/networking/ReplicationInboundApplyTests.cpp
         unit/runtime/networking/NetworkInitialStateStreamTests.cpp
 )
+target_include_directories(HoroReplicationInboundApplyTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroReplicationInboundApplyTests PRIVATE cxx_std_20)
 target_link_libraries(HoroReplicationInboundApplyTests PRIVATE HoroEngine::NetworkRuntime HoroEngine::NetworkTransportNull HoroEngine::NetworkChaosHarness)
 horo_register_catch_test(HoroReplicationInboundApplyTests LABELS "unit;network;headless;replication_apply")
