@@ -236,6 +236,7 @@
     "workspace.local_agent.xr_edit_plan_offer": {"text": "Review XR Edit plan request"},
     "workspace.local_agent.xr_edit_plan_session_required": {"text": "Enable Scene proposals in the MCP Commands panel to prepare an XR Edit plan."},
     "workspace.local_agent.xr_edit_plan_consent": {"text": "The editor sends the listed Scene context, prompt, and proposal tool definition to the configured local model service."},
+    "workspace.local_agent.xr_edit_plan_invalid_destination": {"text": "Cannot show the local model address. Decline this request and correct the address before sending Scene context."},
     "workspace.local_agent.xr_edit_plan_destination": {"text": "Local model service address"},
     "workspace.local_agent.xr_edit_plan_allowed_tool": {"text": "Proposal tool sent"},
     "workspace.local_agent.xr_edit_plan_scene_revision": {"text": "Scene opening {0} · revision {1}"},

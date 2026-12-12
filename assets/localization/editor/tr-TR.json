@@ -234,6 +234,7 @@
     "workspace.local_agent.xr_edit_plan_offer": {"text": "XR Düzenleme planı isteğini incele"},
     "workspace.local_agent.xr_edit_plan_session_required": {"text": "XR Düzenleme planı hazırlamak için MCP Komutları panelinde Sahne önerilerini etkinleştir."},
     "workspace.local_agent.xr_edit_plan_consent": {"text": "Düzenleyici, listelenen Sahne bağlamını, istemi ve öneri aracı tanımını yapılandırılmış yerel model hizmetine gönderir."},
+    "workspace.local_agent.xr_edit_plan_invalid_destination": {"text": "Yerel model adresi gösterilemiyor. Sahne bağlamını göndermeden önce bu isteği reddedin ve adresi düzeltin."},
     "workspace.local_agent.xr_edit_plan_destination": {"text": "Yerel model hizmeti adresi"},
     "workspace.local_agent.xr_edit_plan_allowed_tool": {"text": "Gönderilecek öneri aracı"},
     "workspace.local_agent.xr_edit_plan_scene_revision": {"text": "Sahne açılışı {0} · revizyon {1}"},

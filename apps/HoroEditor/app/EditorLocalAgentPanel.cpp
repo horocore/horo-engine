@@ -1848,8 +1848,11 @@ namespace Horo::Editor {
                     Ui::WrappedText(width, value, Theme::Text(), fonts);
                 };
                 Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_consent"), Theme::Text(), fonts);
-                if (IsReviewableOllamaEndpoint(offer.endpoint))
+                const bool destinationVisible = IsReviewableOllamaEndpoint(offer.endpoint);
+                if (destinationVisible)
                     field("xr_edit_plan_destination", offer.endpoint);
+                else
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_invalid_destination"), Theme::Text(), fonts);
                 field("model", offer.request.model);
                 field("xr_edit_plan_allowed_tool", EditorSceneEditsTool);
                 const auto &scene = offer.scene;
@@ -1877,7 +1880,7 @@ namespace Horo::Editor {
                                  std::make_format_args(XrEditPlanLimits.maximumRounds, XrEditPlanLimits.maximumToolCalls));
                 Ui::WrappedText(width, planLimits, Theme::Muted(), fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, CanRunTurn() && !exhausted))
+                if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, destinationVisible && CanRunTurn() && !exhausted))
                     SendEditPlan();
             }
 

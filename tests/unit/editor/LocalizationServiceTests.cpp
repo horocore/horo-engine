@@ -299,6 +299,7 @@ namespace {
             "workspace.local_agent.xr_edit_plan_offer",
             "workspace.local_agent.xr_edit_plan_session_required",
             "workspace.local_agent.xr_edit_plan_consent",
+            "workspace.local_agent.xr_edit_plan_invalid_destination",
             "workspace.local_agent.xr_edit_plan_destination",
             "workspace.local_agent.xr_edit_plan_allowed_tool",
             "workspace.local_agent.xr_edit_plan_scene_revision",

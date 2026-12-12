@@ -2428,9 +2428,14 @@ namespace {
             REQUIRE(cardEnd != std::string::npos);
             const auto card = std::string_view{review}.substr(cardStart, cardEnd - cardStart);
             CHECK(card.find(undisclosed) == std::string_view::npos);
+            CHECK(card.find("Cannot show the local model address") != std::string_view::npos);
             CHECK(card.find("editor-xr-edit-plan") != std::string_view::npos);
             CHECK(card.find("Selected object ID 42") != std::string_view::npos);
             CHECK(review.find("Planning the Scene proposal") == std::string::npos);
+            fixture.Activate("###xr_edit_plan_send");
+            const auto blocked = fixture.DrawnText();
+            CHECK(blocked.find("Cannot show the local model address") != std::string::npos);
+            CHECK(blocked.find("Editor session AI operations 0/1") != std::string::npos);
             fixture.Activate("###xr_edit_plan_deny");
             CHECK(fixture.DrawnText().find("Editor session AI operations 0/1") != std::string::npos);
             CHECK(stageAttempts == 0);
