@@ -24,7 +24,7 @@ namespace Horo::XR {
         [[nodiscard]] bool ConsistentEvidence(const XRLoaderProbeEvidence &evidence) noexcept {
             using enum XRLoaderAvailability;
             if (evidence.loader == Absent || evidence.loader == OpenFailed) {
-                return !evidence.loaderApiVersion.IsValid() && evidence.runtime == XRRuntimeAvailability::Unavailable &&
+                return evidence.loaderApiVersion == XRLoaderApiVersion{} && evidence.runtime == XRRuntimeAvailability::Unavailable &&
                        evidence.system == XRSystemAvailability::Unsupported && !evidence.runtimeGeneration.IsValid();
             }
             if (evidence.loader == Incompatible) {

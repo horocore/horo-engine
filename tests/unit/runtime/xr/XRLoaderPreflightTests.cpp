@@ -137,6 +137,14 @@ namespace Horo::XR {
                 evidence.loader = XRLoaderAvailability::Count;
                 RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(request, evidence), XRErrors::LoaderPreflightInvalid);
             }
+            SECTION("an unopened loader cannot report a partial API version") {
+                for (const auto loader : {XRLoaderAvailability::Absent, XRLoaderAvailability::OpenFailed}) {
+                    for (const auto version : {XRLoaderApiVersion{0, 1, 0}, XRLoaderApiVersion{0, 0, 1}}) {
+                        evidence = {.attempt = request.attempt, .loader = loader, .loaderApiVersion = version, .consumedProbeSteps = 1};
+                        RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(request, evidence), XRErrors::LoaderPreflightInvalid);
+                    }
+                }
+            }
             SECTION("zero work") {
                 evidence.consumedProbeSteps = 0;
                 RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(request, evidence), XRErrors::LoaderPreflightInvalid);
