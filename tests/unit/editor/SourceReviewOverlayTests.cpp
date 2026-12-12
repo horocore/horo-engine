@@ -218,6 +218,38 @@ TEST_CASE("Source review shows and navigates only changed bytes in the editing s
     CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
 }
 
+TEST_CASE("Inline review preserves complete line endings in markers and keyboard readouts", "[editor][source][review][keyboard]") {
+    WidgetFixture fixture;
+    const auto source = fixture.Open("code.cpp", "a\r\nb\nc\r\n");
+    const auto overlay = Overlay(source, {{1, "\r\n", "\n"}, {4, "\n", "\r\n"}, {6, "\r\n", "\r"}});
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 3);
+    fixture.first.Publish(source);
+    REQUIRE(fixture.first.PresentReview(overlay));
+    const auto check = [&](const std::size_t index, const std::size_t begin, const std::size_t end, const std::string_view description) {
+        CHECK(changes[index].kind == SourceReviewKind::Modified);
+        CHECK(changes[index].begin == begin);
+        CHECK(changes[index].end == end);
+        REQUIRE(fixture.first.NavigateReview(true));
+        CHECK(fixture.first.Selection().caret == begin);
+        CHECK(fixture.first.ReviewReadout() == description);
+    };
+    check(0, 1, 3, "- \\r\\n\n+ \\n");
+    check(1, 4, 5, "- \\n\n+ \\r\\n");
+    check(2, 6, 8, "- \\r\\n\n+ \\r");
+    CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+}
+
+TEST_CASE("Inline review distinguishes control bytes from literal source escapes", "[editor][source][review]") {
+    WidgetFixture fixture;
+    const auto source = fixture.Open("code.cpp", "a\nb\tvalue");
+    const auto overlay = Overlay(source, {{1, "\n", R"(\n)"}, {3, "\t", R"(\t)"}});
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].description == "- \\n\n+ \\\\n");
+    CHECK(changes[1].description == "- \\t\n+ \\\\t");
+}
+
 TEST_CASE("Inline review navigates adjacent changes that trim to the same caret", "[editor][source][review][keyboard]") {
     WidgetFixture fixture;
     const auto source = fixture.Open("code.cpp", "foobar = 1;");

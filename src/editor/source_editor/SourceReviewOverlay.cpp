@@ -9,12 +9,24 @@
 
 namespace Horo::Editor {
     namespace {
-        /** @brief Keeps a tooltip on one logical line without splitting UTF-8. */
-        std::string Excerpt(const std::string_view text) {
-            auto end = std::min({text.size(), std::size_t{160}, text.find_first_of("\r\n\t\f")});
-            while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U)
+        /** @brief Keeps a tooltip on one logical line without hiding a leading line ending or indentation. */
+        std::string Excerpt(std::string_view text) {
+            constexpr std::size_t MaximumBytes = 160;
+            std::string excerpt;
+            while (!text.empty() && excerpt.size() + 2 <= MaximumBytes) {
+                // Escape a leading literal backslash too, so source text such as "\n" differs from a newline.
+                const auto escape = std::string_view{"\r\n\t\f\\"}.find(text.front());
+                if (escape == std::string_view::npos)
+                    break;
+                excerpt.push_back('\\');
+                excerpt.push_back("rntf\\"[escape]);
+                text.remove_prefix(1);
+            }
+            const auto bounded = text.substr(0, MaximumBytes - excerpt.size());
+            auto end = std::min(bounded.size(), bounded.find_first_of("\r\n\t\f"));
+            while (end > 0 && end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U)
                 --end;
-            auto excerpt = std::string{text.substr(0, end)};
+            excerpt.append(text.substr(0, end));
             if (end < text.size())
                 excerpt += "…";
             return excerpt;
@@ -49,7 +61,15 @@ namespace Horo::Editor {
         /** @brief Trims unchanged bytes while keeping the remaining review range on source boundaries. */
         SourceReviewChange ChangedBytes(const SourceDocumentSnapshot &source, const std::size_t offset, const std::string_view before,
                                         const std::string_view after) {
-            const auto [prefix, suffix] = SourceWidgetText::Compare(before, after);
+            auto [prefix, suffix] = SourceWidgetText::Compare(before, after);
+            const auto splitsCrLf = [](const std::string_view text, const std::size_t at) {
+                return at > 0 && at < text.size() && text[at - 1] == '\r' && text[at] == '\n';
+            };
+            // Keep both sides of a changed line ending visible, even when they share the CR or LF byte.
+            if (splitsCrLf(before, prefix) || splitsCrLf(after, prefix))
+                --prefix;
+            if (splitsCrLf(before, before.size() - suffix) || splitsCrLf(after, after.size() - suffix))
+                --suffix;
             return Change(source, offset + prefix, before.substr(prefix, before.size() - prefix - suffix),
                           after.substr(prefix, after.size() - prefix - suffix));
         }
