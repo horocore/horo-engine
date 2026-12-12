@@ -123,13 +123,13 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::SpatialAnchors::Release(Slot &slot) {
         if (slot.space != XR_NULL_HANDLE) {
             const auto status = destroySpace(slot.space);
-            if (XR_FAILED(status))
+            if (status != XR_SUCCESS)
                 return Result<void>::Failure(AnchorFailure("xrDestroySpace", status));
             slot.space = XR_NULL_HANDLE;
         }
         if (slot.anchor != XR_NULL_HANDLE) {
             const auto status = destroy(slot.anchor);
-            if (XR_FAILED(status))
+            if (status != XR_SUCCESS)
                 return Result<void>::Failure(AnchorFailure("xrDestroySpatialAnchorMSFT", status));
         }
         slot = {};

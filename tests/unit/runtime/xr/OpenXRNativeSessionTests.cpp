@@ -216,6 +216,7 @@ namespace Horo::Tests::OpenXR {
         const std::array extensions{NativeExtensionRequest{advertised.front()}};
         bool requested = true;
         std::string_view destroyFailure;
+        XrResult destroyFailureStatus{XR_ERROR_RUNTIME_FAILURE};
         bool malformedLocation{};
         bool withdrawNativeFence{};
         SECTION("advertisement alone grants no native access") {
@@ -227,6 +228,14 @@ namespace Horo::Tests::OpenXR {
         }
         SECTION("individual retirement retries only the remaining anchor release") {
             destroyFailure = "destroy-anchor";
+        }
+        SECTION("unexpected nonnegative status keeps the anchor space for retry") {
+            destroyFailure = "destroy-anchor-space";
+            destroyFailureStatus = XR_TIMEOUT_EXPIRED;
+        }
+        SECTION("unexpected nonnegative status keeps only the anchor for retry") {
+            destroyFailure = "destroy-anchor";
+            destroyFailureStatus = XR_TIMEOUT_EXPIRED;
         }
         SECTION("contradictory tracked flags withdraw an earlier pose") {
             malformedLocation = true;
@@ -300,6 +309,7 @@ namespace Horo::Tests::OpenXR {
         }
         if (!destroyFailure.empty()) {
             fixture.script.fail = destroyFailure;
+            fixture.script.failureResult = destroyFailureStatus;
             RequireFailureIdentity(fixture.owner.RetireSpatialAnchor(scope, world, anchor.Value()), XRErrors::OperationUnavailable);
             RequireFailureIdentity(publication->Read(scope, anchor.Value(), interruptedAt), XRErrors::IdentityStale);
             RequireFailureIdentity(fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), interruptedAt), XRErrors::IdentityStale);
@@ -321,7 +331,7 @@ namespace Horo::Tests::OpenXR {
         RequireFailureIdentity(fixture.owner.SampleSpatialAnchor(scope, world, replacement.Value(), revokedAt), XRErrors::PermissionDenied);
         RequireFailureIdentity(publication->Read(scope, replacement.Value(), revokedAt), XRErrors::PermissionDenied);
         fixture.script.fail = "destroy-anchor-space";
-        fixture.script.failureResult = XR_ERROR_RUNTIME_FAILURE;
+        fixture.script.failureResult = destroyFailureStatus;
         RequireFailureIdentity(fixture.owner.Close(), XRErrors::OperationUnavailable);
         CHECK(fixture.script.liveSessions == 1);
         fixture.script.fail = {};
