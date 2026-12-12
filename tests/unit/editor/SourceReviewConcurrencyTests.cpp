@@ -426,10 +426,26 @@ namespace {
         SourceReviewCommand apply;
         REQUIRE(QueueSourceReview(policy.Project(), decisions, policy, plan, lifetime.Token(), apply));
         REQUIRE(reviews.Process(apply, open.Documents(), &jobs, project.directory, &files, &open));
-        bool occupied{};
+        std::optional<std::filesystem::path> occupied;
         SECTION("Late arrival cancels staging before tab admission") {
             project.Put("user file", path.Value().c_str());
-            occupied = true;
+            occupied = native;
+        }
+        SECTION("A portable alias created after worker preparation prevents single-file staging") {
+            const auto snapshot = jobs.SnapshotIfChanged(0);
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->jobs.size() == 1);
+            const auto preparation = snapshot->jobs.front().id;
+            const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            auto prepared = jobs.Find(preparation);
+            while (prepared && !prepared->terminalResult && std::chrono::steady_clock::now() < timeout) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                prepared = jobs.Find(preparation);
+            }
+            REQUIRE(prepared);
+            REQUIRE(prepared->state == JobState::Succeeded);
+            project.Put("user file", "New.cpp");
+            occupied = project.directory / "New.cpp";
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
         while (reviews.Status().feedback == SourceTransactionFeedback::Preparing && std::chrono::steady_clock::now() < deadline) {
@@ -440,7 +456,10 @@ namespace {
         if (occupied) {
             CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
             CHECK_FALSE(id);
-            CHECK(std::filesystem::file_size(native) == 9);
+            CHECK(host.DocumentTabs().empty());
+            CHECK_FALSE(reviews.Status().audit);
+            std::ifstream existing(*occupied, std::ios::binary);
+            CHECK((std::string{std::istreambuf_iterator<char>{existing}, {}} == "user file"));
             return;
         }
         REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Applied);

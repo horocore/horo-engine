@@ -676,7 +676,7 @@ namespace Horo::Editor {
         auto &review = std::get<Proposals::PreparedSourceReview>(**preparation.output);
         if (auto operation = std::move(review).TakeSingleFileOperation()) {
             if (auto *creation = std::get_if<Proposals::PreparedSourceCreate>(&*operation))
-                return CommitDraft(*creation, open, host, preparation.lifetime);
+                return CommitDraft(*creation, open, host, *files, preparation.lifetime);
             if (auto *rename = std::get_if<Proposals::PreparedSourceRename>(&*operation))
                 return CommitRename(*rename, open, *files, mutations, preparation.lifetime);
             return CommitDelete(std::get<Proposals::PreparedSourceDelete>(*operation), open, *files, mutations, preparation.lifetime);
@@ -725,10 +725,17 @@ namespace Horo::Editor {
 
     /** @copydoc SourceReviewTransactions::CommitDraft */
     bool SourceReviewTransactions::CommitDraft(Proposals::PreparedSourceCreate &creation, SourceFileOpenService *open,
-                                               WorkspacePanelHost *host, const CancellationToken &lifetime) {
+                                               WorkspacePanelHost *host, const DurableFileSystem &files,
+                                               const CancellationToken &lifetime) {
         feedback_ = Feedback::ApplyFailed;
         if (!open)
             return false;
+        // A portable alias or redirected parent can appear after the worker observed a vacant path.
+        if (Proposals::ObserveSourceDestination(creation.file.path, open->ProjectRoot(), files, lifetime) !=
+            Proposals::SourcePathState::Absent) {
+            feedback_ = lifetime.IsCancellationRequested() ? Feedback::Cancelled : Feedback::Conflict;
+            return false;
+        }
         const DocumentOpenKey key{DocumentKind::Source, creation.file.path};
         auto staged = open->StageNew(creation.file.path, std::move(creation.file.text), lifetime);
         if (staged.HasError()) {

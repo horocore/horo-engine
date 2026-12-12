@@ -159,7 +159,7 @@ namespace Horo::Editor {
                                 const DurableFileSystem *files, const CancellationToken &lifetime);
         /** @brief Stages and presents one draft or retires the draft if the workspace rejects its tab. */
         bool CommitDraft(Proposals::PreparedSourceCreate &creation, SourceFileOpenService *open, WorkspacePanelHost *host,
-                         const CancellationToken &lifetime);
+                         const DurableFileSystem &files, const CancellationToken &lifetime);
         /** @brief Moves an explicitly confirmed clean source to project Trash before closing its tab. */
         bool CommitDelete(Proposals::PreparedSourceDelete &deletion, SourceFileOpenService *open, DurableFileSystem &files,
                           const ProjectMutationCoordinator *mutations, const CancellationToken &lifetime);
