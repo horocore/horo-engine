@@ -481,6 +481,8 @@ namespace Horo::Animation {
         const auto &old = state_->identity;
         if (state_->closed || state_->candidate.tick.IsValid() || Detail::ClipNotifyBacklog(*state_))
             return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::StateInvalid}));
+        if (state_->ownerCancellation.IsCancellationRequested())
+            return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}));
         if (!ReplacementIdentity(old, context.instance))
             return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::HandleStale}));
         if (!assets.program || assets.program->Source() != state_->program->Source())
@@ -488,6 +490,8 @@ namespace Horo::Animation {
         auto candidate = Create(assets, context);
         if (candidate.HasError())
             return Result<void>::Failure(std::move(candidate).ErrorValue());
+        if (state_->ownerCancellation.IsCancellationRequested() || context.cancellation.IsCancellationRequested())
+            return Result<void>::Failure(DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}));
         state_ = std::move(candidate).Value().state_;
         return Result<void>::Success();
     }

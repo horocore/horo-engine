@@ -231,7 +231,8 @@ namespace Horo::Animation {
          * @param context Same owner/component/slot and next non-wrapping instance
          * generation.
          * @return Success retires old pose handles; failure retains all old state and
-         * publications.
+         * publications. Cancellation of either the current owner or the incoming
+         * candidate rejects the swap. A cancelled owner must be retired.
          * @pre Owner thread, no pending tick; may allocate, never call from frame-hot
          * evaluation.
          */
