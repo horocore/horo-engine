@@ -287,7 +287,8 @@ namespace Horo::Audio {
             return false;
         if (!Known(kind) || !std::isfinite(value) || value < 0.0)
             return Invalid();
-        if ((kind == StreamFillRatio || kind == BusPeakRatio || kind == BusRmsRatio) && value > 1.0)
+        // Bus amplitude can exceed nominal full scale before output limiting (ADR-063).
+        if (kind == StreamFillRatio && value > 1.0)
             return Invalid();
         SetGauge(kind, value);
         return true;

@@ -6,10 +6,12 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <ranges>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Horo::Audio {
@@ -64,6 +66,10 @@ namespace Horo::Audio {
                     .payload = AudioStartVoiceCommand{.voice = {.owner = Owner(), .slot = slot, .generation = 1}}};
         }
 
+        // A repeating +2, 0, -2, 0 waveform on a floating-point bus before the output limiter.
+        constexpr double BusPeak = 2.0;
+        constexpr double BusRms = std::numbers::sqrt2;
+
         class MetricSink final : public Telemetry::ISink {
         public:
             void Export(const Telemetry::Record &record, const Telemetry::InstrumentDescriptor *descriptor) override {
@@ -74,6 +80,12 @@ namespace Horo::Audio {
                 bounded &= descriptor->maxSeries == 1 && descriptor->dimensions.empty();
                 if (descriptor->name == "audio.device.sample_rate")
                     hertz &= descriptor->unit == Telemetry::MetricUnit::Hertz;
+                if (descriptor->name == "audio.bus.peak")
+                    peak = descriptor->unit == Telemetry::MetricUnit::Ratio &&
+                           std::get<Telemetry::MetricRecord>(record.payload).value == BusPeak;
+                if (descriptor->name == "audio.bus.rms")
+                    rms = descriptor->unit == Telemetry::MetricUnit::Ratio &&
+                          std::get<Telemetry::MetricRecord>(record.payload).value == BusRms;
             }
 
             void Flush() override {}
@@ -82,6 +94,8 @@ namespace Horo::Audio {
             std::vector<std::string> names;
             bool bounded{true};
             bool hertz{true};
+            bool peak{};
+            bool rms{};
         };
 
         bool HasCoreSamples(MetricSink &sink) {
@@ -90,15 +104,19 @@ namespace Horo::Audio {
                 if (std::ranges::find(sink.names, name) == sink.names.end())
                     return false;
             }
-            return sink.bounded && sink.hertz;
+            return sink.bounded && sink.hertz && sink.peak && sink.rms;
         }
 
         void PublishObservedSample(AudioMetrics &metrics, AudioMetricPublisher &publisher, const std::uint32_t sequence) {
             REQUIRE(metrics.ObserveEventQueue(1, {.depth = 3, .droppedTelemetry = sequence}));
             REQUIRE(metrics.ObserveGauge(AudioMetricGauge::DeviceSampleRate, 48'000 + sequence));
             REQUIRE(metrics.ObserveTiming(AudioMetricTiming::CallbackDuration, 0.003));
+            REQUIRE(metrics.ObserveGauge(AudioMetricGauge::BusPeakRatio, BusPeak));
+            REQUIRE(metrics.ObserveGauge(AudioMetricGauge::BusRmsRatio, BusRms));
             REQUIRE(metrics.Publish());
-            REQUIRE(publisher.Publish(metrics.Snapshot()));
+            const auto snapshot = metrics.Snapshot();
+            REQUIRE(publisher.Publish(snapshot));
+            REQUIRE_FALSE(publisher.Publish(snapshot));
             REQUIRE(Telemetry::Runtime::Flush());
         }
     }  // namespace
@@ -308,6 +326,10 @@ namespace Horo::Audio {
         const auto first = metrics.Snapshot();
         REQUIRE(first.gaugeAvailable[Index(AudioMetricGauge::DeviceSampleRate)]);
         REQUIRE(first.timingSequence[Index(AudioMetricTiming::MixerDuration)] == 0);
+        auto overfilled = first;
+        overfilled.gaugeAvailable[Index(AudioMetricGauge::StreamFillRatio)] = true;
+        overfilled.gauges[Index(AudioMetricGauge::StreamFillRatio)] = 1.01;
+        REQUIRE_FALSE(publisher.Publish(overfilled));
         REQUIRE(publisher.Publish(first));
         REQUIRE_FALSE(publisher.Publish(first));
         auto rollback = first;
@@ -326,7 +348,39 @@ namespace Horo::Audio {
         REQUIRE_FALSE(publisher.Publish(metrics.Snapshot()));
     }
 
-    TEST_CASE("audio OBS bridge exports fixed single-series names and correct Hertz unit", "[audio][metrics][telemetry]") {
+    TEST_CASE("audio profiler retains bus amplitudes above full scale across invalid observations", "[audio][metrics][profiler]") {
+        using enum AudioMetricGauge;
+        using enum AudioProfilerSampleState;
+        AudioMetrics metrics{37, true};
+        AudioProfilerFrame frame;
+        CHECK(metrics.ObserveGauge(BusPeakRatio, BusPeak));
+        CHECK(metrics.ObserveGauge(BusRmsRatio, BusRms));
+        REQUIRE(metrics.Publish());
+        REQUIRE(metrics.TryRefresh(frame));
+        CHECK(frame.gauges[Index(BusPeakRatio)].state == Current);
+        CHECK(frame.gauges[Index(BusRmsRatio)].state == Current);
+        CHECK(frame.invalidObservations == 0);
+
+        CHECK_FALSE(metrics.ObserveGauge(BusPeakRatio, std::numeric_limits<double>::infinity()));
+        CHECK_FALSE(metrics.ObserveGauge(BusRmsRatio, -1.0));
+        CHECK_FALSE(metrics.ObserveGauge(StreamFillRatio, 1.01));
+        REQUIRE(metrics.Publish());
+        REQUIRE(metrics.TryRefresh(frame));
+        CHECK(frame.gauges[Index(BusPeakRatio)].state == Stale);
+        CHECK(frame.gauges[Index(BusRmsRatio)].state == Stale);
+        CHECK(frame.gauges[Index(BusPeakRatio)].value == BusPeak);
+        CHECK(frame.gauges[Index(BusRmsRatio)].value == BusRms);
+        CHECK(frame.invalidObservations == 3);
+
+        REQUIRE(metrics.ObserveGauge(BusPeakRatio, 0.0));
+        REQUIRE(metrics.Publish());
+        REQUIRE(metrics.TryRefresh(frame));
+        CHECK(frame.gauges[Index(BusPeakRatio)].state == Current);
+        CHECK(frame.gauges[Index(BusPeakRatio)].value == 0.0);
+        CHECK(frame.gauges[Index(BusRmsRatio)].state == Stale);
+    }
+
+    TEST_CASE("audio OBS bridge exports single-series Hertz and unclipped bus ratios", "[audio][metrics][telemetry]") {
         Telemetry::Runtime::Shutdown();
         auto sink = std::make_shared<MetricSink>();
         REQUIRE(

@@ -79,6 +79,9 @@ namespace Horo::Audio {
         }
 
         [[nodiscard]] bool ValidGauges(const AudioMetricSnapshot &next) noexcept {
+            constexpr auto fill = static_cast<std::size_t>(AudioMetricGauge::StreamFillRatio);
+            if (next.gaugeAvailable[fill] && next.gauges[fill] > 1.0)
+                return false;
             for (std::size_t index = 0; index < AudioMetricGaugeCount; ++index) {
                 if (next.gaugeAvailable[index] && (!std::isfinite(next.gauges[index]) || next.gauges[index] < 0.0))
                     return false;
