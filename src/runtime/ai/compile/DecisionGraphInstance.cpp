@@ -316,7 +316,7 @@ namespace Horo::AI {
             return left.node == right.node && left.properties == right.properties;
         }))
             return Retained::Success(false);
-        const auto admitTree = [](const BehaviorTreeInstance &live, const std::shared_ptr<const BehaviorTreeExecutionPlan> &tree) {
+        const auto admitTree = [](BehaviorTreeInstance &live, const std::shared_ptr<const BehaviorTreeExecutionPlan> &tree) {
             if (!live.plan_->IsCompatible(*tree))
                 return Retained::Success(false);
             if (auto admitted = live.AdmitReplacement(tree, nullptr); admitted.HasError())

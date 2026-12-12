@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
 #include <limits>
 #include <utility>
 
@@ -59,6 +60,7 @@ namespace Horo::AI::BehaviorTreeTestSupport {
         std::atomic_bool *withdrawOnStart{};
         std::atomic_bool *withdrawOnResume{};
         AiTaskContinuation *captureContinuation{};
+        std::function<void()> onSupportsSubplans;
         bool invalidOutput{};
 
         Probe() {
@@ -77,6 +79,12 @@ namespace Horo::AI::BehaviorTreeTestSupport {
 
         ~Executor() override {
             ++probe_->destroyed;
+        }
+
+        bool SupportsSubplans() const noexcept override {
+            if (probe_->onSupportsSubplans)
+                probe_->onSupportsSubplans();
+            return false;
         }
 
         Result<AiTaskState> Start(const BehaviorTreeEvaluationContext &context, const AiTaskOperationContext &operation) noexcept override {

@@ -673,11 +673,12 @@ namespace Horo::AI {
 
     /** @copydoc BehaviorTreeInstance::AdmitReplacement */
     Result<void> BehaviorTreeInstance::AdmitReplacement(const std::shared_ptr<const BehaviorTreeExecutionPlan> &candidate,
-                                                        const IBehaviorTreeExecutor *replacementExecutor) const {
+                                                        const IBehaviorTreeExecutor *replacementExecutor) {
         if (!candidate || shutdown_ || evaluating_)
             return Failure<void>(AIErrors::DecisionAssetActivationInvalid);
         if (candidate->Bindings().BlackboardSchema() != plan_->Bindings().BlackboardSchema())
             return Failure<void>(AIErrors::DecisionAssetSchemaIncompatible);
+        const EvaluationGuard guard(evaluating_);
         const auto &executor = replacementExecutor ? *replacementExecutor : *executor_;
         if (!ValidInstanceTasks(binding_, *candidate) || !SupportsCalls(*candidate, executor))
             return Failure<void>(AIErrors::TaskContextInvalid);

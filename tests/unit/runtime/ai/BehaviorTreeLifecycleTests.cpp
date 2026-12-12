@@ -60,6 +60,32 @@ namespace Horo::AI {
             REQUIRE(fixture.Evaluate(*instance, 2) == Running);
         }
 
+        TEST_CASE("Tree replacement prevents executor capability checks from retiring the live tree", "[unit][ai][bt_runtime]") {
+            using enum BehaviorTreeOperation;
+            using enum AiTaskState;
+            const auto replaceExecutor = GENERATE(false, true);
+            Fixture fixture({Node(1, Task)});
+            fixture.probe->outcome[1] = Running;
+            auto instance = fixture.Instance();
+            REQUIRE(fixture.Evaluate(*instance, 1) == Running);
+            const auto original = fixture.probe->handles[1];
+            unsigned capabilities{};
+            fixture.probe->onSupportsSubplans = [&] {
+                ++capabilities;
+                instance->Shutdown();
+            };
+            const auto replacement =
+                instance->Replace(fixture.Plan(), replaceExecutor ? std::make_unique<Executor>(fixture.probe) : nullptr);
+            fixture.probe->onSupportsSubplans = {};
+
+            REQUIRE(replacement.HasValue());
+            CHECK(replacement.Value() == !replaceExecutor);
+            CHECK(capabilities == 1);
+            CHECK(fixture.probe->aborts[1] == (replaceExecutor ? 1 : 0));
+            REQUIRE(fixture.Evaluate(*instance, 2) == Running);
+            CHECK((fixture.probe->handles[1] == original) == !replaceExecutor);
+        }
+
         TEST_CASE("Generation retirement cancellation and shutdown prevent any later callback", "[unit][ai][bt_runtime]") {
             using enum AiTaskState;
             for (const bool generation : {true, false}) {
