@@ -343,6 +343,31 @@ def test_review_cannot_upgrade_planning_evidence(release, review_name, source, l
         assert "XR 1.0 matrix evidence passed" not in result.stdout
 
 
+@pytest.mark.parametrize(("source", "target", "accepted"), [
+    ("SimulatorReplay", "RuntimeCompatibility", False),
+    ("DeterministicFake", "PhysicalDeviceQualification", False),
+    ("RuntimeCompatibility", "PhysicalDeviceQualification", False),
+    ("SimulatorReplay", "SimulatorReplay", True),
+    ("RuntimeCompatibility", "RuntimeCompatibility", True),
+])
+@pytest.mark.parametrize("source_review", ["input", "interaction"])
+def test_subsystem_reviews_cannot_upgrade_another_reviews_observation(release, source, target, accepted, source_review):
+    matrix, evidence = release
+    target_review = "interaction" if source_review == "input" else "input"
+    matrix["reviews"][source_review]["evidenceLevel"] = source
+    matrix["reviews"][target_review]["evidenceLevel"] = target
+    report = store_interaction_report(matrix, evidence)
+    matrix["reviews"]["input"]["artifactSha256"] = report["scenarios"]["trackingLoss"]["artifactSha256"]
+
+    result = run_matrix(release)
+    if accepted:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert f"{target_review} (xr-{target_review}): Review cannot upgrade subsystem evidence to {target}" in result.stderr
+        assert "XR 1.0 matrix evidence passed" not in result.stdout
+
+
 def test_android_host_scenario_cannot_reuse_simulator_planning_evidence(release):
     matrix, evidence = release
     android = matrix["tuples"][0]
