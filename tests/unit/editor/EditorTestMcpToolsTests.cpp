@@ -498,6 +498,8 @@ namespace {
         auto publication = std::make_shared<const bool>(true);
         auto expiresAt = std::chrono::steady_clock::now() + 30s;
         std::function<bool()> authorized;
+        std::function<void()> duringSourceRead;
+        std::function<void()> duringStart;
         EditorDebugImageSource source{6, 19, 2, 3, 640, 480};
         const auto endpoint = std::make_shared<const EditorDebugCaptureEndpoint>(EditorDebugCaptureEndpoint{
             .project = "project-one",
@@ -517,6 +519,8 @@ namespace {
         },
             .readImageSource =
                 [&] {
+            if (duringSourceRead)
+                duringSourceRead();
             return std::optional{source};
         },
             .startImage =
@@ -524,6 +528,8 @@ namespace {
             CHECK(expected == source);
             CHECK(requested == region);
             authorized = std::move(active);
+            if (duringStart)
+                duringStart();
             return Result<std::uint64_t>::Success(12);
         },
             .readImage = [&](std::uint64_t id) -> std::optional<EditorViewportImageSnapshot> {
@@ -548,6 +554,45 @@ namespace {
             return result["result"];
         };
         Json crop{{"source", readSource()}, {"x", 1}, {"y", 2}, {"width", 256}, {"height", 3}};
+        enum class Expiry {
+            None,
+            SourceRead,
+            Start
+        };
+        const auto expiry = GENERATE(Expiry::None, Expiry::SourceRead, Expiry::Start);
+        if (expiry != Expiry::None) {
+            auto registrations = MakeEditorDebugCaptureMcpTools(endpoint);
+            REQUIRE(registrations.HasValue());
+            const auto tool = std::ranges::find_if(registrations.Value(), [](const auto &entry) {
+                return entry.descriptor.id.value == "viewport.capture_image";
+            });
+            REQUIRE(tool != registrations.Value().end());
+            auto context = Test::Context({.clientIdentity = "capture-client",
+                                          .capabilities = {std::string{EditorDebugCaptureGrant}},
+                                          .projectIdentity = "project-one",
+                                          .authorizationRevision = 3});
+            const auto expire = [&] {
+                context.deadline = std::chrono::steady_clock::time_point::min();
+            };
+            if (expiry == Expiry::SourceRead) {
+                duringSourceRead = expire;
+            } else {
+                duringStart = expire;
+            }
+            const auto result = tool->adapter->Invoke(crop, context);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == McpErrors::RequestCancelled.code.Value());
+            if (duringStart) {
+                REQUIRE(authorized);
+                CHECK_FALSE(authorized());
+                CHECK(phase == EditorViewportImagePhase::Cancelled);
+                CHECK_FALSE(publication);
+            } else {
+                CHECK_FALSE(authorized);
+                CHECK(phase == EditorViewportImagePhase::Pending);
+            }
+            return;
+        }
         const auto stale = Command("stale-image", "viewport.capture_image", crop);
         Approve(session, stale);
         ++source.viewportRevision;

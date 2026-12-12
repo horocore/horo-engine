@@ -39,8 +39,8 @@ namespace Horo::Editor {
             }
         };
 
-        auto RetainedAuthority(const Mcp::McpRequestContext &context) {
-            return [principal = std::weak_ptr<const Mcp::McpAuthority>{context.authority}, cancellation = context.cancellation] {
+        auto RetainedAuthority(const Mcp::McpRequestContext &context, CancellationToken admission) {
+            return [principal = std::weak_ptr<const Mcp::McpAuthority>{context.authority}, cancellation = std::move(admission)] {
                 const auto active = principal.lock();
                 return active && !cancellation.IsCancellationRequested() && !active->IsStopRequested();
             };
@@ -279,7 +279,7 @@ namespace Horo::Editor {
 
             Output Invoke(const Json &arguments, const Mcp::McpRequestContext &context) override {
                 const auto endpoint = endpoint_.lock();
-                if (!endpoint || endpoint->owner != std::this_thread::get_id())
+                if (!endpoint || endpoint->owner != std::this_thread::get_id() || endpoint->lifetime.IsCancellationRequested())
                     return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (context.projectIdentity != endpoint->project || context.authorizationRevision != endpoint->authorizationRevision)
                     return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
@@ -311,23 +311,40 @@ namespace Horo::Editor {
             }
 
             Output Start(const EditorDebugCaptureEndpoint &endpoint, const Json &arguments, const Mcp::McpRequestContext &context) {
+                CancellationSource admission{context.cancellation};
+                auto authorized = RetainedAuthority(context, admission.Token());
                 EditorViewportImageRegion region{};
                 EditorDebugCaptureRequest trace{};
                 const auto result = [&] {
                     if (kind_ == CaptureKind::Telemetry) {
                         trace = {arguments.at("target").get<std::uint64_t>(), arguments.at("samples").get<std::uint32_t>(),
                                  arguments.at("intervalMs").get<std::uint32_t>()};
-                        return endpoint.start(trace, RetainedAuthority(context));
+                        return endpoint.start(trace, std::move(authorized));
                     }
                     region = {arguments.at("x").get<std::uint32_t>(), arguments.at("y").get<std::uint32_t>(),
                               arguments.at("width").get<std::uint32_t>(), arguments.at("height").get<std::uint32_t>()};
                     const auto source = DecodeImageSource(arguments.at("source"));
                     if (!region.Fits(source.width, source.height) || endpoint.readImageSource() != source)
                         return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
-                    return endpoint.startImage(source, region, RetainedAuthority(context));
+                    if (endpoint.lifetime.IsCancellationRequested())
+                        return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+                    if (context.IsStopRequested())
+                        return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
+                    return endpoint.startImage(source, region, std::move(authorized));
                 }();
-                if (result.HasError())
+                // The owner can retire or the request can expire while the backend is admitting the capture.
+                if (result.HasError()) {
+                    admission.RequestCancellation();
                     return Output::Failure(result.ErrorValue());
+                }
+                if (endpoint.lifetime.IsCancellationRequested() || context.IsStopRequested()) {
+                    admission.RequestCancellation();
+                    if (endpoint.lifetime.IsCancellationRequested())
+                        return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+                    const auto &cancel = kind_ == CaptureKind::Image ? endpoint.cancelImage : endpoint.cancel;
+                    cancel(result.Value());
+                    return Output::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
+                }
                 *owner_ = {result.Value(), context.session, context.authority, region, trace};
                 return Output::Success({{"captureId", std::to_string(result.Value())}});
             }
