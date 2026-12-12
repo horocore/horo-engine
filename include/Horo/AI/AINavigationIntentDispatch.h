@@ -43,6 +43,7 @@ namespace Horo::AI {
             Navigation::NavigationMovementRequest request;
             std::uint64_t tick{};
             std::optional<AiTaskTerminalResult> rejected;
+            bool admitting{}; /**< The original request is in the host callback until this slot is replaced. */
         };
 
         AiNavigationIntentDispatch(std::size_t agents, Admit admit);

@@ -226,6 +226,46 @@ namespace Horo::AI {
         CHECK(fixture.capability.InspectTask(fixture.agent, fixture.task).Value().state == AiTaskState::Running);
     }
 
+    TEST_CASE("Navigation dispatch retains a replacement staged during host admission", "[ai][navigation][scheduler]") {
+        const bool rejected = GENERATE(false, true);
+        BehaviorTreeAsyncTestSupport::StartedTask running;
+        const auto task = running.async->continuations[1];
+        const auto agent = task.Operation().agent;
+        const AiDecisionSliceContext first{.agent = agent, .tick = 1, .dispatchTick = 1};
+        const AiDecisionSliceContext second{.agent = agent, .tick = 2, .dispatchTick = 2};
+        std::shared_ptr<AiNavigationIntentDispatch> dispatch;
+        unsigned admissions{};
+        dispatch = AiNavigationIntentDispatch::Create(agent.slot.index + 1, [&](const AiTaskContinuation &admitted,
+                                                                                NavigationMovementRequest request, std::uint64_t tick) {
+            ++admissions;
+            if (tick == 1 && admissions == 1) {
+                CHECK(request.destination.x == 1);
+                AiWorkBudget nestedBudget{1};
+                const auto nested = dispatch->Commit(first, nestedBudget);
+                CHECK(nested.HasValue());
+                if (nested.HasValue())
+                    CHECK_FALSE(nested.Value());
+                CHECK(nestedBudget.Remaining() == 1);
+                dispatch->Discard(agent);
+                CHECK(admitted.Operation().task == task.Operation().task);
+                REQUIRE(dispatch->Stage(task, 2, {.destination = {2, 0, 0}}).HasValue());
+                if (rejected)
+                    return Result<void>::Failure(MakeError(NavigationErrors::AdmissionRejected));
+            } else if (tick == 2) {
+                CHECK(request.destination.x == 2);
+                CHECK(admitted.Operation().task == task.Operation().task);
+            }
+            return Result<void>::Success();
+        }).Value();
+        REQUIRE(dispatch->Stage(task, 1, {.destination = {1, 0, 0}}).HasValue());
+        AiWorkBudget budget{2};
+        REQUIRE(dispatch->Commit(first, budget).Value());
+        REQUIRE(dispatch->Commit(second, budget).Value());
+        CHECK(admissions == 2);
+        CHECK(budget.Remaining() == 0);
+        CHECK(running.fixture.Evaluate(*running.instance, 2) == AiTaskState::Running);
+    }
+
     TEST_CASE("Cooked decisions stage navigation during evaluation and admit it within intent dispatch", "[ai][navigation][scheduler]") {
         namespace Cook = DecisionGraphTestSupport;
         enum class Admission {

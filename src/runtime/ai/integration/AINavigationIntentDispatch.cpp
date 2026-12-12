@@ -3,6 +3,7 @@
 #include "Horo/Navigation/NavigationErrors.h"
 
 #include <new>
+#include <utility>
 
 namespace Horo::AI {
     AiNavigationIntentDispatch::AiNavigationIntentDispatch(const std::size_t agents, Admit admit)
@@ -44,6 +45,8 @@ namespace Horo::AI {
             entry = {};
             return Result<bool>::Success(true);
         }
+        if (entry.admitting)
+            return Result<bool>::Success(false);
         if (entry.tick != context.tick || context.dispatchTick < entry.tick)
             return Result<bool>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         if (!budget.Consume())
@@ -58,8 +61,11 @@ namespace Horo::AI {
     /** @copydoc AiNavigationIntentDispatch::InvokeAdmission */
     Result<void> AiNavigationIntentDispatch::InvokeAdmission(Entry &entry, const std::uint64_t dispatchTick) {
         try {
-            return admit_(entry.task, std::move(entry.request), dispatchTick);
+            const auto task = entry.task;
+            return admit_(task, std::move(entry.request), dispatchTick);
         } catch (const std::bad_alloc &) {
+            if (entry.admitting)
+                entry = {};
             throw;
         } catch (...) {
             const auto &failure = Navigation::NavigationErrors::ProviderFailed;
@@ -70,7 +76,11 @@ namespace Horo::AI {
     /** @copydoc AiNavigationIntentDispatch::Publish */
     Result<bool> AiNavigationIntentDispatch::Publish(Entry &entry, const std::uint64_t dispatchTick) {
         if (!entry.rejected) {
+            entry.admitting = true;
             auto admitted = InvokeAdmission(entry, dispatchTick);
+            // Discard and Stage may replace this slot while the original request is with the host.
+            if (!std::exchange(entry.admitting, false))
+                return Result<bool>::Success(true);
             if (admitted.HasValue()) {
                 entry = {};
                 return Result<bool>::Success(true);
