@@ -634,6 +634,8 @@ namespace Horo::AI {
             state.lastTick = 0;
             state.outcome = AiTaskState::Idle;
             state.active = false;
+            // Descendants are ready for their first call in this iteration. BeginCall must not restart them again.
+            state.started = current == index;
         }
         return Result<void>::Success();
     }

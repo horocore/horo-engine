@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
+#include <limits>
 #include <thread>
 
 namespace Horo::AI {
@@ -231,6 +232,39 @@ namespace Horo::AI {
             CHECK(fixture.Step(*instance, 3) == AiTaskState::Succeeded);
             CHECK(fixture.probe.resumes == 2);
             CHECK(fixture.probe.cleanups == 2);
+        }
+
+        TEST_CASE("A repeated tree call advances its nested state machine generation once per iteration",
+                  "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            auto loop = TreeNode(2, DecisionControlKind::Loop);
+            loop.kind = BehaviorTreeNodeKind::Decorator;
+            loop.minimumChildren = 1;
+            loop.maximumChildren = 1;
+            loop.control.iterations = 2;
+            auto call = TreeNode(3, DecisionControlKind::Subplan);
+            call.call = DecisionSubplanCall{Graph(2), DecisionPlanKind::BehaviorTree, {1, 1}};
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), loop, call}, {Edge(1, 1, 2), Edge(2, 2, 3)}),
+                                     CallTree(2, 3, DecisionPlanKind::StateMachine), TerminalMachine(3)};
+            auto binding = fixture.RuntimeBinding();
+            binding.firstTaskGeneration = std::numeric_limits<std::uint32_t>::max() - 1;
+            auto instance = DecisionGraphInstance::Create(fixture.Compile(sources, 1), fixture.providers, binding);
+            REQUIRE(instance.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            DecisionStepTrace trace;
+            for (std::uint32_t iteration = 0; iteration < 2; ++iteration) {
+                const auto step = instance.Value()->StepWithTrace({iteration + 1, fixture.binding, snapshot.Value(), {}}, trace);
+                REQUIRE(step.HasValue());
+                CHECK(step.Value() == (iteration == 0 ? AiTaskState::Running : AiTaskState::Succeeded));
+                const auto records = trace.Records();
+                const auto machine = std::ranges::find_if(records, [](const auto &record) {
+                    return record.kind == DecisionStepRecordKind::StateMachineStep;
+                });
+                REQUIRE(machine != records.end());
+                CHECK(machine->occurrence.graph == Graph(3));
+                CHECK(machine->handle.slot.generation == binding.firstTaskGeneration + iteration);
+            }
         }
 
         TEST_CASE("Composed decision wakes include the active descendant and expire after retirement", "[ai][decision-graph-runtime]") {
