@@ -32,10 +32,8 @@ namespace Horo::Editor {
         /** @brief Requests a one-shot focus after the workspace accepts the element selection.
          * @param source Exact preview carrying the current diagnostic.
          * @param element Authored element named by the diagnostic.
-         * @param property Exact inline override named by the resolver.
          */
-        void QueueStyleProblemFocus(const UiCanvasWorkspaceDocument &source, Runtime::Ui::UiElementId element,
-                                    Runtime::Ui::UiStylePropertyId property) noexcept;
+        void QueueProblemFocus(const UiCanvasWorkspaceDocument &source, Runtime::Ui::UiElementId element) noexcept;
         /** @brief Draws a selected canonical element and emits one fenced command on Apply.
          * @param source Immutable cached host projection. @param context Shared design/localization context.
          * @param output Typed gesture receiver; drawing never mutates the document owner.
@@ -61,9 +59,11 @@ namespace Horo::Editor {
         /** @brief Cache local typed and retained-text validity on input events. */
         void Validate();
         /** @brief Draw detached fields with actual capability availability. @param context Shared context.
-         * @param stylesAvailable Whether the real style producer is available. @return Whether any retained field changed.
+         * @param stylesAvailable Whether the real style producer is available.
+         * @param focusAccessibility Reveal the semantic controls for an accepted diagnostic.
+         * @return Whether any retained field changed.
          */
-        bool DrawFields(const EditorGuiContext &context, bool stylesAvailable);
+        bool DrawFields(const EditorGuiContext &context, bool stylesAvailable, bool focusAccessibility);
         /** @brief Draw registry namespace IDs. @param context Shared controls. @return Whether values changed. */
         bool DrawResources(const EditorGuiContext &context);
         /** @brief Draw bounded class references. @param context Shared controls. @return Whether values changed. */
@@ -78,7 +78,7 @@ namespace Horo::Editor {
         void Emit(const UiCanvasSetPresentation &command, UiCanvasWorkspaceAction &output) const;
 
         /** @brief Detached focus intent fenced to one document state and style-resource publication. */
-        struct StyleProblemFocus final {
+        struct ProblemFocus final {
             DocumentInstanceId document;
             UiCanvasDocumentStateId state;
             Runtime::Ui::UiElementId element;
@@ -86,7 +86,7 @@ namespace Horo::Editor {
             std::uint64_t resourcePublication{};
         };
 
-        std::optional<StyleProblemFocus> styleProblemFocus_;
+        std::optional<ProblemFocus> problemFocus_;
         std::optional<UiInspectorContext> context_;
         Runtime::Ui::UiElementPresentation baseline_;
         Runtime::Ui::UiElementPresentation presentation_;

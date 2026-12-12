@@ -58,8 +58,8 @@ namespace Horo::Editor {
         std::unique_ptr<PresentationState> m_presentation;
         mutable std::optional<Gesture> m_gesture;
 
-        /** @brief Emits preview gestures and returns an inline override only for an explicit diagnostic click. */
-        Runtime::Ui::UiStylePropertyId DrawPreview(const UiCanvasWorkspaceDocument &document, UiCanvasWorkspaceAction &output) const;
+        /** @brief Emits preview gestures and returns true only for an explicit diagnostic click. */
+        bool DrawPreview(const UiCanvasWorkspaceDocument &document, UiCanvasWorkspaceAction &output) const;
         /** @brief Begin an exact source/selection-fenced gesture or emit a bounded guide/selection intent. */
         void HandlePress(const UiCanvasWorkspaceDocument &document, ImVec2 viewportExtent, ImVec2 origin, float scale, bool changed,
                          UiCanvasWorkspaceAction &output) const;

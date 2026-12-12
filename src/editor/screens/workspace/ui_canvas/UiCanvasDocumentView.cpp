@@ -13,7 +13,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <span>
 #include <utility>
 
 namespace Horo::Editor {
@@ -474,8 +473,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiCanvasDocumentView::DrawPreview */
-    Runtime::Ui::UiStylePropertyId UiCanvasDocumentView::DrawPreview(const UiCanvasWorkspaceDocument &document,
-                                                                     UiCanvasWorkspaceAction &output) const {
+    bool UiCanvasDocumentView::DrawPreview(const UiCanvasWorkspaceDocument &document, UiCanvasWorkspaceAction &output) const {
         auto state = document.preview.state;
         const auto label = [&](const char *key) {
             return m_context.localization.Get("editor", key).c_str();
@@ -490,24 +488,20 @@ namespace Horo::Editor {
             Ui::ErrorText(label("workspace.ui_canvas.preview.unavailable"), m_context.theme.fonts);
             if (const auto &problem = document.preview.problem) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, problem->code.Value().c_str(), Theme::Muted(), m_context.theme.fonts);
-                for (const auto &field : std::span{problem->correlation}.first(problem->correlationCount)) {
-                    const auto *element = std::get_if<Runtime::Ui::UiElementId>(&field.value);
-                    if (field.key != Runtime::Ui::UiDiagnosticCorrelationKey::Element || !element)
-                        continue;
+                if (const auto element = document.preview.ProblemElement(); element.IsValid()) {
                     const auto target = document.preview.problemStyleProperty;
                     const auto *action = target.IsValid() ? "workspace.ui_canvas.preview.inspect_problem_property"
                                                           : "workspace.ui_canvas.preview.inspect_problem_element";
                     if (Ui::Button({.label = Text(m_context, action).c_str(), .font = m_context.theme.fonts.sans})) {
                         output.kind = UiCanvasActionKind::Select;
-                        output.element = *element;
+                        output.element = element;
                         m_gesture.reset();
-                        return target;
+                        return true;
                     }
-                    break;
                 }
             }
             m_gesture.reset();
-            return {};
+            return false;
         }
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, label("workspace.ui_canvas.preview.hint"), Theme::Muted(), m_context.theme.fonts);
         // Wrapped controls may exhaust a narrow pane; retain a scrollable preview instead of removing its interaction surface.
@@ -517,7 +511,7 @@ namespace Horo::Editor {
         const auto viewportExtent = ImGui::GetWindowSize();
         if (!ImGui::BeginChild("canvas_preview", {0, height})) {
             ImGui::EndChild();
-            return {};
+            return false;
         }
         const auto start = ImGui::GetCursorScreenPos();
         const auto available = ImGui::GetContentRegionAvail();
@@ -533,7 +527,7 @@ namespace Horo::Editor {
         HandlePress(document, viewportExtent, geometry.origin, geometry.scale, changed, output);
         FinishGesture(document, output);
         ImGui::EndChild();
-        return {};
+        return false;
     }
 
     /** @copydoc UiCanvasDocumentView::Draw */
@@ -545,7 +539,7 @@ namespace Horo::Editor {
         ImGui::PushID(static_cast<int>(document->identity.instance.Value()));
         DrawToolbar(m_context, *document, outCommand);
         DrawPalette(m_context, *document, outCommand);
-        const auto problemProperty = DrawPreview(*document, outCommand);
+        const bool inspectProblem = DrawPreview(*document, outCommand);
         const auto problemElement = outCommand.element;
         const float available = ImGui::GetContentRegionAvail().x;
         if (const float minimumColumn = ImGui::CalcTextSize(Text(m_context, "workspace.ui_inspector.title").c_str()).x +
@@ -566,8 +560,8 @@ namespace Horo::Editor {
             ImGui::EndChild();
         }
         ImGui::PopID();
-        if (problemProperty.IsValid() && outCommand.kind == UiCanvasActionKind::Select && outCommand.element == problemElement)
-            m_presentation->inspector.QueueStyleProblemFocus(*document, problemElement, problemProperty);
+        if (inspectProblem && outCommand.kind == UiCanvasActionKind::Select && outCommand.element == problemElement)
+            m_presentation->inspector.QueueProblemFocus(*document, problemElement);
         if (outCommand.kind != UiCanvasActionKind::None) {
             outCommand.document = document->identity.instance;
             outCommand.state = document->state;

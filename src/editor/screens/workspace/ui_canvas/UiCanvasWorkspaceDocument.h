@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace Horo::Editor {
@@ -29,6 +30,19 @@ namespace Horo::Editor {
         std::optional<Error> diagnostic;
         std::optional<Runtime::Ui::UiDiagnosticRecord> problem;
         Runtime::Ui::UiStylePropertyId problemStyleProperty;
+
+        /** @brief Returns the typed navigation target, or an invalid ID for unscoped or malformed evidence. */
+        [[nodiscard]] Runtime::Ui::UiElementId ProblemElement() const noexcept {
+            if (!problem || problem->correlationCount > problem->correlation.size())
+                return {};
+            for (std::size_t i = 0; i < problem->correlationCount; ++i) {
+                const auto &field = problem->correlation[i];
+                if (field.key == Runtime::Ui::UiDiagnosticCorrelationKey::Element)
+                    if (const auto *element = std::get_if<Runtime::Ui::UiElementId>(&field.value))
+                        return *element;
+            }
+            return {};
+        }
     };
 
     /** @brief Cached immutable hierarchy presentation; no source data is rebuilt during drawing. */

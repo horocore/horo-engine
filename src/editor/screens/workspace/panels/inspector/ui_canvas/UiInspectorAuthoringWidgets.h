@@ -56,9 +56,11 @@ namespace Horo::Editor {
         void Capture(const Runtime::Ui::UiElementPresentation &source);
         /** @brief Draw canonical state/localization/accessibility controls without mutating document storage.
          * @param context Shared context. @param kind Selected core kind. @param value Detached canonical record.
+         * @param focusAccessibility Reveal and focus the first semantic field once.
          * @return Whether fields changed, including invalid retained text.
          */
-        bool Draw(const EditorGuiContext &context, Runtime::Ui::UiElementKind kind, Runtime::Ui::UiElementPresentation &value);
+        bool Draw(const EditorGuiContext &context, Runtime::Ui::UiElementKind kind, Runtime::Ui::UiElementPresentation &value,
+                  bool focusAccessibility = false);
         /** @brief Checks all retained text without reparsing on unchanged frames. @return Whether Apply is permitted locally. */
         [[nodiscard]] bool IsValid() const noexcept;
 

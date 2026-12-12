@@ -120,7 +120,7 @@ namespace Horo::Editor {
 
     /** @copydoc UiCanvasInspectorPanel::Clear */
     void UiCanvasInspectorPanel::Clear() noexcept {
-        styleProblemFocus_.reset();
+        problemFocus_.reset();
         if (!context_)
             return;
         sourceElement_ = {};
@@ -374,7 +374,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiCanvasInspectorPanel::DrawFields */
-    bool UiCanvasInspectorPanel::DrawFields(const EditorGuiContext &context, const bool stylesAvailable) {
+    bool UiCanvasInspectorPanel::DrawFields(const EditorGuiContext &context, const bool stylesAvailable, const bool focusAccessibility) {
         Ui::FieldLabel(Label(context, "title"), context.theme.fonts);
         bool changed = UiInspectorWidgets::Layout(context, draft_.Values().layout, layoutText_);
         changed = DrawIntrinsic(context) || changed;
@@ -385,7 +385,7 @@ namespace Horo::Editor {
         changed = DrawStyle(context) || changed;
         ImGui::EndDisabled();
         if (const auto *type = Runtime::Ui::UiElementCatalog::Find(sourceElement_.type.Value()))
-            changed = authoring_.Draw(context, type->kind, presentation_) || changed;
+            changed = authoring_.Draw(context, type->kind, presentation_, focusAccessibility) || changed;
         return changed;
     }
 
@@ -424,17 +424,19 @@ namespace Horo::Editor {
         return true;
     }
 
-    /** @copydoc UiCanvasInspectorPanel::QueueStyleProblemFocus */
-    void UiCanvasInspectorPanel::QueueStyleProblemFocus(const UiCanvasWorkspaceDocument &source, const Runtime::Ui::UiElementId element,
-                                                        const Runtime::Ui::UiStylePropertyId property) noexcept {
-        styleProblemFocus_ =
-            StyleProblemFocus{source.identity.instance, source.state, element, property, source.inspectorResourcePublication};
+    /** @copydoc UiCanvasInspectorPanel::QueueProblemFocus */
+    void UiCanvasInspectorPanel::QueueProblemFocus(const UiCanvasWorkspaceDocument &source, const Runtime::Ui::UiElementId element) noexcept {
+        const auto &preview = source.preview;
+        problemFocus_.reset();
+        if (preview.problemStyleProperty.IsValid() || (preview.problem && preview.problem->category == UiDiagnosticCategory::Accessibility))
+            problemFocus_ = ProblemFocus{source.identity.instance, source.state, element, preview.problemStyleProperty,
+                                         source.inspectorResourcePublication};
     }
 
     /** @copydoc UiCanvasInspectorPanel::Draw */
     void UiCanvasInspectorPanel::Draw(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context,
                                       UiCanvasWorkspaceAction &output) {
-        const auto focus = std::exchange(styleProblemFocus_, std::nullopt);
+        const auto focus = std::exchange(problemFocus_, std::nullopt);
         if (DrawTheme(source, context, output))
             return;
         if (!source.selectedElement || source.selectionRevision == std::numeric_limits<std::uint64_t>::max()) {
@@ -457,11 +459,17 @@ namespace Horo::Editor {
         }
         if (!context_ || *context_ != current)
             Capture(source, current);
+        bool focusAccessibility = false;
         if (focus && !dirty_ && focus->document == current.document && focus->state == current.state && focus->element == current.element &&
             focus->resourcePublication == current.resourcePublication && source.preview.problemStyleProperty == focus->property) {
-            const auto found = std::ranges::find(presentation_.inlineStyle, focus->property, &UiStyleAssignment::property);
-            if (found != presentation_.inlineStyle.end())
-                SelectProperty(static_cast<int>(found - presentation_.inlineStyle.begin()));
+            if (focus->property.IsValid()) {
+                const auto found = std::ranges::find(presentation_.inlineStyle, focus->property, &UiStyleAssignment::property);
+                if (found != presentation_.inlineStyle.end())
+                    SelectProperty(static_cast<int>(found - presentation_.inlineStyle.begin()));
+            } else {
+                focusAccessibility = source.preview.problem && source.preview.problem->category == UiDiagnosticCategory::Accessibility &&
+                                     source.preview.ProblemElement() == current.element;
+            }
         }
         const auto &id = current.element.Bytes();
         ImGui::PushID(reinterpret_cast<const char *>(id.data()), reinterpret_cast<const char *>(id.data() + id.size()));
@@ -470,7 +478,7 @@ namespace Horo::Editor {
             DrawEvaluatedExtent(context, "layout_content_dip", layout->bounds.extent);
             DrawFocusOrder(context, source.preview);
         }
-        const bool changed = DrawFields(context, source.inspectorStyles.IsValid());
+        const bool changed = DrawFields(context, source.inspectorStyles.IsValid(), focusAccessibility);
         if (changed) {
             dirty_ = true;
             Validate();

@@ -183,7 +183,7 @@ TEST_CASE("UI canvas inspector follows an exact diagnostic override only in the 
                                                          {property, UiStyleValueSource::Token({asset, token}), false}};
     source.preview.problemStyleProperty = property;
     UiCanvasInspectorPanel panel;
-    panel.QueueStyleProblemFocus(source, source.selection, property);
+    panel.QueueProblemFocus(source, source.selection);
     bool expectedTokenField = true;
     SECTION("the accepted diagnostic selects the token override") {}
     SECTION("resource replacement abandons the stale focus") {
@@ -192,6 +192,53 @@ TEST_CASE("UI canvas inspector follows an exact diagnostic override only in the 
     }
     DrawSource(panel, source, harness);
     CHECK(harness.localization.Saw("workspace.ui_inspector.token_asset") == expectedTokenField);
+}
+
+TEST_CASE("Canvas accessibility problem navigation focuses the inspector only for the accepted target",
+          "[editor][ui][canvas][diagnostics][accessibility]") {
+    UiRenderHarness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    const auto element = source.selection;
+    auto &problem = source.preview.problem.emplace();
+    problem.category = UiDiagnosticCategory::Accessibility;
+    problem.code = Horo::DiagnosticCode{"runtime_ui.accessibility.name_missing"};
+    problem.correlation[0] = {UiDiagnosticCorrelationKey::Element, element};
+    problem.correlationCount = 1;
+    UiCanvasDocumentView view{harness.context};
+    const auto &inspect = harness.localization.Get("editor", "workspace.ui_canvas.preview.inspect_problem_element");
+    REQUIRE(DrawCanvas(view, source, inspect.c_str()).kind == UiCanvasActionKind::None);
+    const auto action = DrawCanvas(view, source);
+    REQUIRE(action.kind == UiCanvasActionKind::Select);
+    REQUIRE(action.element == element);
+    bool focus = true;
+    SECTION("same diagnostic and source") {}
+    SECTION("replacement resource generation") {
+        ++source.inspectorResourcePublication;
+        focus = false;
+    }
+    SECTION("diagnostic cleared") {
+        source.preview.problem.reset();
+        focus = false;
+    }
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    auto *context = ImGui::GetCurrentContext();
+    auto *inspector = context->NavWindow;
+    if (!focus) {
+        CHECK_FALSE((inspector && std::string_view{inspector->Name}.find("ui_inspector") != std::string_view::npos));
+        return;
+    }
+    REQUIRE(inspector);
+    REQUIRE(std::string_view{inspector->Name}.find("ui_inspector") != std::string_view::npos);
+    const auto &bytes = element.Bytes();
+    const auto seed = ImHashStr(reinterpret_cast<const char *>(bytes.data()), bytes.size(), inspector->IDStack.front());
+    const auto &label = harness.localization.Get("editor", "workspace.ui_inspector.accessibility_enabled");
+    CHECK(context->NavId == ImHashStr(label.c_str(), 0, seed));
+    CHECK(context->NavIdIsAlive);
+    CHECK(inspector->Scroll.y > 0);
 }
 
 TEST_CASE("UI canvas inspector host surface captures and releases exact selected source frames", "[editor][ui][inspector][render]") {

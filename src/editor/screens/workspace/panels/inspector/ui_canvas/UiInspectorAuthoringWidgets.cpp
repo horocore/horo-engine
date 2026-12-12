@@ -384,10 +384,15 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiInspectorAuthoringWidgets::Draw */
-    bool UiInspectorAuthoringWidgets::Draw(const EditorGuiContext &context, const UiElementKind kind, UiElementPresentation &value) {
+    bool UiInspectorAuthoringWidgets::Draw(const EditorGuiContext &context, const UiElementKind kind, UiElementPresentation &value,
+                                           const bool focusAccessibility) {
         bool changed = DrawState(context, kind, value.state);
         if (kind == UiElementKind::Text)
             changed = content_.Draw(context, "workspace.ui_inspector.localized_content", value.localizedText) || changed;
+        if (focusAccessibility) {
+            ImGui::SetScrollFromPosY(ImGui::GetCursorPosY(), 0.15F);
+            ImGui::SetKeyboardFocusHere();
+        }
         return DrawAccessibility(context, kind, value.accessibility) || changed;
     }
 
