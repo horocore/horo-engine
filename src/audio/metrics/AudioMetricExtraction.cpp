@@ -34,6 +34,7 @@ namespace Horo::Audio {
 
         /** @brief Producer-owned cumulative values, published together at each callback boundary. */
         struct ProducerTotals final {
+            std::uint32_t cursor{};
             std::uint64_t published{};
             std::uint64_t coalesced{};
             std::uint64_t dropped{};
@@ -41,7 +42,7 @@ namespace Horo::Audio {
         };
     }  // namespace
 
-    /** @brief Each side owns its plain cursor; sequentially consistent shared cursors publish ring-slot handoff. */
+    /** @brief The callback publishes the written cursor and all pressure counters together at each flush. */
     struct AudioMetricExtractionQueue::State final {
         AudioExtractionDescriptor descriptor;
         std::vector<AudioExtractionRecord> records;
@@ -49,28 +50,31 @@ namespace Horo::Audio {
         std::array<bool, KindCount> hasPending{};
         std::array<std::uint64_t, KindCount> lastDiagnosticFrame{};
         std::array<bool, KindCount> hasPublishedDiagnostic{};
-        std::uint32_t producerCursor{};
-        alignas(64) std::atomic<std::uint32_t> write{};
-        std::uint32_t consumerCursor{};
+        ProducerTotals producerTotals;
+        std::array<ProducerTotals, 3> pages{};
+        static constexpr std::uint32_t Pending = 4;
+        std::uint32_t writer{1};
+        alignas(64) std::atomic<std::uint32_t> exchange{2};
+        std::uint32_t reader{};
         alignas(64) std::atomic<std::uint32_t> read{};
         std::atomic<bool> closed{};
         bool producerClosed{};
-        ProducerTotals producerTotals;
-        std::atomic<std::uint64_t> published{};
-        std::atomic<std::uint64_t> coalesced{};
-        std::atomic<std::uint64_t> dropped{};
-        std::atomic<std::uint64_t> rateLimited{};
         const std::thread::id ownerThread{std::this_thread::get_id()};
 
         State(const AudioExtractionDescriptor &value, std::vector<AudioExtractionRecord> storage) noexcept
             : descriptor(value), records(std::move(storage)) {}
 
-        /** @brief Makes producer-owned totals visible only at a completed callback boundary. */
+        /** @brief Release the completed page and reuse only a skipped or reader-released page. */
         void PublishStats() noexcept {
-            published.store(producerTotals.published);
-            coalesced.store(producerTotals.coalesced);
-            dropped.store(producerTotals.dropped);
-            rateLimited.store(producerTotals.rateLimited);
+            pages[writer] = producerTotals;
+            writer = exchange.exchange(writer | Pending) & ~Pending;
+        }
+
+        /** @brief Only control clears Pending. A racing callback can only offer a newer completed flush. */
+        const ProducerTotals &Latest() noexcept {
+            if (exchange.load() & Pending)
+                reader = exchange.exchange(reader) & ~Pending;
+            return pages[reader];
         }
     };
 
@@ -111,8 +115,8 @@ namespace Horo::Audio {
         const auto kind = static_cast<std::size_t>(record.kind);
         if (kind >= KindCount || !MatchesAudioDeviceEpoch(state.descriptor.epoch, record.epoch) || record.samples != 1 ||
             !std::isfinite(record.seconds) || record.seconds < 0.0 ||
-            (record.kind == AudioExtractionKind::AllocationAttempt || record.kind == AudioExtractionKind::LockAttempt) &&
-                record.seconds != 0.0)
+            (record.seconds != 0.0 &&
+             (record.kind == AudioExtractionKind::AllocationAttempt || record.kind == AudioExtractionKind::LockAttempt)))
             return Invalid;
         if (state.hasPending[kind] && record.sampleFrame < state.pending[kind].sampleFrame)
             return Invalid;
@@ -150,15 +154,14 @@ namespace Horo::Audio {
         for (std::size_t kind = 0; kind < KindCount; ++kind) {
             if (!state.hasPending[kind])
                 continue;
-            const auto producer = state.producerCursor;
+            const auto producer = state.producerTotals.cursor;
             const auto consumer = state.read.load();
             const auto &record = state.pending[kind];
             if (producer - consumer >= state.descriptor.slots) {
                 Increment(state.producerTotals.dropped, record.samples);
             } else {
                 state.records[producer & (state.descriptor.slots - 1)] = record;
-                state.producerCursor = producer + 1;
-                state.write.store(state.producerCursor);
+                state.producerTotals.cursor = producer + 1;
                 Increment(state.producerTotals.published);
                 if (IsDiagnostic(record.kind)) {
                     state.lastDiagnosticFrame[kind] = record.sampleFrame;
@@ -186,12 +189,11 @@ namespace Horo::Audio {
         if (!state_ || std::this_thread::get_id() != state_->ownerThread)
             return false;
         auto &state = *state_;
-        const auto consumer = state.consumerCursor;
-        if (consumer == state.write.load())
+        const auto consumer = state.read.load();
+        if (consumer == state.Latest().cursor)
             return false;
         record = state.records[consumer & (state.descriptor.slots - 1)];
-        state.consumerCursor = consumer + 1;
-        state.read.store(state.consumerCursor);
+        state.read.store(consumer + 1);
         return true;
     }
 
@@ -199,13 +201,12 @@ namespace Horo::Audio {
     AudioExtractionStats AudioMetricExtractionQueue::Stats() const noexcept {
         if (!state_ || std::this_thread::get_id() != state_->ownerThread)
             return {};
-        const auto consumed = state_->read.load();
-        const auto produced = state_->write.load();
-        return {.depth = std::min(produced - consumed, state_->descriptor.slots),
-                .published = state_->published.load(),
-                .coalesced = state_->coalesced.load(),
-                .dropped = state_->dropped.load(),
-                .rateLimited = state_->rateLimited.load()};
+        const auto &totals = state_->Latest();
+        return {.depth = totals.cursor - state_->read.load(),
+                .published = totals.published,
+                .coalesced = totals.coalesced,
+                .dropped = totals.dropped,
+                .rateLimited = totals.rateLimited};
     }
 
     /** @copydoc AudioMetricExtractionQueue::IsDrained */
@@ -214,6 +215,6 @@ namespace Horo::Audio {
             return true;
         if (std::this_thread::get_id() != state_->ownerThread)
             return false;
-        return state_->closed.load() && state_->read.load() == state_->write.load();
+        return state_->closed.load() && state_->read.load() == state_->Latest().cursor;
     }
 }  // namespace Horo::Audio
