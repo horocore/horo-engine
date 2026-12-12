@@ -8,14 +8,12 @@ namespace Horo::AI {
     namespace {
         /** @brief Requires canonical distinct nonzero authored IDs. */
         template <typename Id> bool CanonicalIds(std::span<const Id> ids) noexcept {
-            return (ids.empty() || ids.front().IsValid()) && std::ranges::is_sorted(ids) &&
-                   std::ranges::adjacent_find(ids) == ids.end();
+            return (ids.empty() || ids.front().IsValid()) && std::ranges::is_sorted(ids) && std::ranges::adjacent_find(ids) == ids.end();
         }
 
         /** @brief Validates every source field identity and its order before projection. */
         bool CanonicalFacts(std::span<const NpcDialogueFact> facts) noexcept {
-            return (facts.empty() || facts.front().field.IsValid()) &&
-                   std::ranges::is_sorted(facts, {}, &NpcDialogueFact::field) &&
+            return (facts.empty() || facts.front().field.IsValid()) && std::ranges::is_sorted(facts, {}, &NpcDialogueFact::field) &&
                    std::ranges::adjacent_find(facts, {}, &NpcDialogueFact::field) == facts.end();
         }
 
@@ -25,16 +23,15 @@ namespace Horo::AI {
         }
 
         /** @brief Requires nonzero local identity, route and deadline for the declared turn. */
-        bool ValidTurnIdentity(const NpcDialogueRequestIdentity &identity, const NpcDialogueRoute &route,
-                               std::uint64_t deadline) noexcept {
+        bool ValidTurnIdentity(const NpcDialogueRequestIdentity &identity, const NpcDialogueRoute &route, std::uint64_t deadline) noexcept {
             return identity.agent.IsValid() && identity.providerGeneration != 0 && identity.turn != 0 && deadline != 0 &&
                    route.provider.IsValid() && route.destination.IsValid() && route.version != 0;
         }
 
         /** @brief Checks identities and the owner's bounded authored input before copying anything. */
         Result<void> ValidateTurn(const NpcDialogueRequestIdentity &identity, const NpcDialogueRoute &route,
-                                  std::span<const NpcDialogueFact> facts, std::span<const NpcDialogueCueId> cues,
-                                  NpcDialogueCueId fallback, std::uint64_t deadline) {
+                                  std::span<const NpcDialogueFact> facts, std::span<const NpcDialogueCueId> cues, NpcDialogueCueId fallback,
+                                  std::uint64_t deadline) {
             if (facts.size() > NpcDialogueTurn::MaximumFacts || cues.size() > NpcDialogueTurn::MaximumCues)
                 return Result<void>::Failure(MakeError(AIErrors::DescriptorLimitExceeded));
             if (!ValidTurnIdentity(identity, route, deadline) || !CanonicalFacts(facts) || !CanonicalIds(cues) ||
@@ -85,29 +82,31 @@ namespace Horo::AI {
     /** @copydoc NpcDialogueTurn::NpcDialogueTurn */
     NpcDialogueTurn::NpcDialogueTurn(NpcDialogueTurn &&other) noexcept
         : identity_(other.identity_), route_(other.route_), deadlineTick_(other.deadlineTick_), facts_(other.facts_), cues_(other.cues_),
-          factCount_(other.factCount_), cueCount_(other.cueCount_), fallback_(other.fallback_), consumed_(std::exchange(other.consumed_, true)) {}
+          factCount_(other.factCount_), cueCount_(other.cueCount_), fallback_(other.fallback_),
+          consumed_(std::exchange(other.consumed_, true)) {}
 
     /** @copydoc NpcDialogueTurn::AllowsProjection */
     bool NpcDialogueTurn::AllowsProjection(const NpcDialogueGrant &grant) const noexcept {
         return Grants(grant, route_, identity_.providerGeneration) &&
                std::ranges::all_of(std::span{facts_}.first(factCount_), [&grant](const NpcDialogueFact &fact) {
-                   return std::ranges::binary_search(grant.fields, fact.field);
-               });
+            return std::ranges::binary_search(grant.fields, fact.field);
+        });
     }
 
     /** @copydoc NpcDialogueTurn::Context */
     std::optional<std::span<const NpcDialogueFact>> NpcDialogueTurn::Context(const NpcDialogueRequestIdentity &current,
-                                                                           const NpcDialogueGrant &grant, std::uint64_t tick,
-                                                                           const CancellationToken &cancellation) const noexcept {
-        if (consumed_ || current != identity_ || tick >= deadlineTick_ || cancellation.IsCancellationRequested() || !AllowsProjection(grant))
+                                                                             const NpcDialogueGrant &grant, std::uint64_t tick,
+                                                                             const CancellationToken &cancellation) const noexcept {
+        if (consumed_ || current != identity_ || tick >= deadlineTick_ || cancellation.IsCancellationRequested() ||
+            !AllowsProjection(grant))
             return std::nullopt;
         return std::span{facts_}.first(factCount_);
     }
 
     /** @copydoc NpcDialogueTurn::Resolve */
     NpcDialogueOutcome NpcDialogueTurn::Resolve(const NpcDialogueRequestIdentity &current, const NpcDialogueGrant &grant,
-                                                 std::uint64_t tick, const CancellationToken &cancellation,
-                                                 const std::optional<NpcDialogueReply> &reply) noexcept {
+                                                std::uint64_t tick, const CancellationToken &cancellation,
+                                                const std::optional<NpcDialogueReply> &reply) noexcept {
         using enum NpcDialogueStatus;
         if (current != identity_ || (reply && reply->origin != identity_))
             return {Stale};
@@ -152,8 +151,9 @@ namespace Horo::AI {
 
     /** @copydoc NpcDialogueJob::Start */
     Result<NpcDialogueJob> NpcDialogueJob::Start(const JobSystem &jobs, NpcDialogueTurn &&turn, const NpcDialogueRequestIdentity &current,
-                                                 const NpcDialogueGrant &grant, const NpcDialogueProviderBinding &binding, std::uint64_t tick,
-                                                 std::chrono::steady_clock::time_point deadline, const CancellationToken &cancellation) {
+                                                 const NpcDialogueGrant &grant, const NpcDialogueProviderBinding &binding,
+                                                 std::uint64_t tick, std::chrono::steady_clock::time_point deadline,
+                                                 const CancellationToken &cancellation) {
         using Accepted = Result<NpcDialogueJob>;
         if (!binding.provider || !binding.imageLease || binding.route != grant.route || binding.generation != grant.providerGeneration ||
             binding.approval == CancellationToken{} || binding.approval.IsCancellationRequested())
@@ -171,15 +171,16 @@ namespace Horo::AI {
             });
             if (job.HasError())
                 return Accepted::Failure(std::move(job).ErrorValue());
-            return Accepted::Success(NpcDialogueJob{std::move(turn), std::move(job).Value(), std::move(work)});
+            return Accepted::Success(NpcDialogueJob{std::move(turn), std::move(job).Value(), std::move(work), tick});
         } catch (const std::bad_alloc &) {
             return Accepted::Failure(MakeError(AIErrors::TaskCapacityExceeded));
         }
     }
 
     /** @brief Takes ownership of a successfully queued turn and its scheduler receipt. */
-    NpcDialogueJob::NpcDialogueJob(NpcDialogueTurn &&turn, JobHandle &&job, std::shared_ptr<Work> work) noexcept
-        : turn_(std::move(turn)), job_(std::move(job)), work_(std::move(work)) {}
+    NpcDialogueJob::NpcDialogueJob(NpcDialogueTurn &&turn, JobHandle &&job, std::shared_ptr<Work> work,
+                                   const std::uint64_t submittedTick) noexcept
+        : turn_(std::move(turn)), job_(std::move(job)), work_(std::move(work)), lastTick_(submittedTick) {}
 
     /** @copydoc NpcDialogueJob::~NpcDialogueJob */
     NpcDialogueJob::~NpcDialogueJob() {
@@ -193,6 +194,12 @@ namespace Horo::AI {
         using enum JobState;
         if (!work_)
             return NpcDialogueOutcome{NpcDialogueStatus::Consumed};
+        if (tick < lastTick_) {
+            work_->cancellation.RequestCancellation();
+            work_.reset();
+            return NpcDialogueOutcome{NpcDialogueStatus::Stale};
+        }
+        lastTick_ = tick;
         const auto token = work_->cancellation.Token();
         if (work_->binding.approval.IsCancellationRequested() || !turn_.Context(current, grant, tick, token) ||
             std::chrono::steady_clock::now() >= work_->deadline) {

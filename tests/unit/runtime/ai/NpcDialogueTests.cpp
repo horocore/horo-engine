@@ -271,6 +271,40 @@ namespace Horo::AI {
         CHECK(provider->worker == std::thread::id{});
     }
 
+    TEST_CASE("Queued NPC dialogue retires when the owner tick goes backwards", "[ai][npc-dialogue][jobs]") {
+        const Scenario scenario;
+        std::promise<void> release;
+        JobSystem jobs({.ioWorkerCount = 1});
+        const auto blocker = jobs.Submit({.resource = JobResource::Io}, [ready = release.get_future().share()](const CancellationToken &) {
+            static_cast<void>(ready.wait_for(2s));
+        });
+        REQUIRE(blocker.HasValue());
+        const auto provider = std::make_shared<ScriptedDialogueProvider>();
+        CancellationSource approval;
+        const NpcDialogueProviderBinding binding{scenario.route, scenario.request.providerGeneration, std::make_shared<int>(1), provider,
+                                                 approval.Token()};
+        auto captured = scenario.Capture();
+        REQUIRE(captured.HasValue());
+        auto queued = NpcDialogueJob::Start(jobs, std::move(captured).Value(), scenario.request, scenario.grant, binding, 2,
+                                            std::chrono::steady_clock::now() + 5s, {});
+        REQUIRE(queued.HasValue());
+        auto job = std::move(queued).Value();
+        std::uint64_t staleTick = 1;
+        SECTION("the first poll predates submission") {}
+        SECTION("a subsequent poll predates the last observed tick") {
+            CHECK_FALSE(job.Poll(scenario.request, scenario.grant, 4));
+            staleTick = 3;
+        }
+        const auto outcome = job.Poll(scenario.request, scenario.grant, staleTick);
+        release.set_value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(outcome);
+        CHECK(outcome->status == NpcDialogueStatus::Stale);
+        CHECK_FALSE(outcome->cue.IsValid());
+        CHECK(provider->worker == std::thread::id{});
+        CHECK(job.Poll(scenario.request, scenario.grant, 4)->status == NpcDialogueStatus::Consumed);
+    }
+
     TEST_CASE("An approved NPC dialogue reply cannot overrun the owner presentation deadline", "[ai][npc-dialogue][jobs]") {
         const Scenario scenario;
         JobSystem jobs({.ioWorkerCount = 1});
