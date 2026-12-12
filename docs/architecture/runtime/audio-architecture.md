@@ -1833,6 +1833,16 @@ discontinuity requires a new timeline and anchor. The mapper admits up to 256
 tempo points and 1024 requested boundaries without changing existing command or
 serialized formats.
 
+`AdaptiveMusicDefinition` is owned orchestration data with a stable asset
+identity and revision, entry state, up to 64 states and 64 segments, 16 aligned
+clip stems per segment, 32 parameters and 256 rules. `SelectAdaptiveMusicRule`
+is a pure control-side lookup for a supplied source and destination. Missing
+values use defaults. All inclusive bands must match. Highest priority wins,
+then lowest stable rule ID. Selection returns a detached musical target,
+destination segment, fallback, lead and rule ID. Gameplay or the package
+retains state, values and submission. Audio owns media admission and sample
+scheduling.
+
 `AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
 streams at its sample rate. Equal-length half-open loop regions may start at
 different trim offsets. All physical stems consume the common readable prefix

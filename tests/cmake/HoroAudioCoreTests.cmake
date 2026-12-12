@@ -192,6 +192,7 @@ horo_register_catch_test(HoroAudioMemoryTests LABELS "unit;audio;headless")
 add_executable(HoroAudioCommandTests
     unit/runtime/audio/AudioClockTests.cpp
     unit/runtime/audio/AudioParameterAutomationTests.cpp
+    unit/runtime/audio/AdaptiveMusicDefinitionTests.cpp
     unit/runtime/audio/AudioPlaybackEventBridgeTests.cpp
     unit/runtime/audio/AudioMusicTransitionTests.cpp
     unit/runtime/audio/AudioMusicClockTests.cpp
