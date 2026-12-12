@@ -41,6 +41,44 @@ namespace Horo::XR {
         }
     }  // namespace
 
+    TEST_CASE("A tracked palm and its own joints cannot disagree on a live space slot", "[xr][hands][tracking-snapshot]") {
+        HandFixture fixture;
+        fixture.device.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = true;
+        auto pose = Pose(fixture.session);
+        bool compatible = false;
+        SECTION("shared palm and joint space") {
+            compatible = true;
+        }
+        SECTION("separate slots can use independent generations") {
+            pose.source.id.slot = {4, 2};
+            compatible = true;
+        }
+        SECTION("palm retains a replaced joint source") {
+            ++pose.source.id.slot.generation;
+        }
+        SECTION("palm retains a replaced target") {
+            ++pose.target.id.slot.generation;
+        }
+        SECTION("palm source reuses a joint target with different meaning") {
+            pose.source.id = pose.target.id;
+            pose.target.id.slot.index = 4;
+        }
+        SECTION("palm target reuses a joint source") {
+            pose.target.id = pose.source.id;
+            pose.source.id.slot.index = 4;
+        }
+        const auto sample = XRPoseSample::Create(pose, fixture.session, Origin());
+        REQUIRE(sample.HasValue());
+        const XRTrackedPoseRecord palm{fixture.device.id, XRTrackedPoseKind::Palm, sample.Value()};
+        auto descriptor = fixture.Descriptor();
+        descriptor.poses = {&palm, 1};
+        const auto result = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
+        if (compatible)
+            CHECK(result.HasValue());
+        else
+            CHECK(ErrorIs(result, XRErrors::CoordinateSpaceIncompatible));
+    }
+
     TEST_CASE("Canonical XR hands are bounded owned anatomical evidence with allocation free queries", "[xr][hands]") {
         HandFixture fixture;
         const auto descriptor = fixture.Descriptor();

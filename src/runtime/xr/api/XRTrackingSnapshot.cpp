@@ -244,7 +244,9 @@ namespace Horo::XR {
                 }
                 const auto end = index + 1;
                 if (end == descriptor.handJoints.size() || descriptor.handJoints[end].hand != joint.hand) {
-                    if (!HandTrackingInternal::ConsistentHandSpaces(descriptor.handJoints.subspan(handStart, end - handStart)))
+                    const auto *palm = FindPose(descriptor.poses, joint.device, XRTrackedPoseKind::Palm);
+                    const auto hand = descriptor.handJoints.subspan(handStart, end - handStart);
+                    if (!HandTrackingInternal::ConsistentHandSpaces(hand, palm ? &palm->sample : nullptr))
                         return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
                     handStart = end;
                 }
