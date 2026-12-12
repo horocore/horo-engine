@@ -1272,6 +1272,22 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(cause);
                 CHECK(cause->code.Value() == XRErrors::IdentityStale.code.Value());
             }
+            SECTION("failed snapshot cleanup cannot retain planes that stopped tracking") {
+                const bool allPaused = GENERATE(false, true);
+                geometry.noTracking = allPaused;
+                geometry.pauseFirstPlane = !allPaused;
+                script.snapshotDestroyResult = XR_ERROR_RUNTIME_FAILURE;
+                const auto failed = advance(122);
+                CHECK(script.hasSnapshot);
+                RequireFailureIdentity(failed, XRErrors::OperationUnavailable);
+                CHECK(first.Planes().empty());
+                CHECK_FALSE(first.IsAuthorized());
+                RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::OperationUnavailable);
+                script.snapshotDestroyResult = XR_SUCCESS;
+                REQUIRE(capture.Close().HasValue());
+                CHECK_FALSE(script.hasSnapshot);
+                CHECK_FALSE(script.hasContext);
+            }
             SECTION("snapshot cleanup distinguishes access loss from a transient provider failure") {
                 const auto [status, expected] = GENERATE(Catch::Generators::table<XrResult, const ErrorCodeDescriptor *>(
                     {{XR_ERROR_PERMISSION_INSUFFICIENT, &XRErrors::PermissionDenied},

@@ -45,6 +45,12 @@ namespace Horo::XR::OpenXRInternal {
                    code == XRErrors::OperationUnsupported.code.Value();
         }
 
+        /** @brief A completed scan withdraws any previously tracked entity absent from the new geometry. */
+        bool LostPlane(std::span<const NativeSpatialPlane> planes, XrSpatialEntityIdEXT entity) noexcept {
+            return entity != XR_NULL_SPATIAL_ENTITY_ID_EXT &&
+                   std::ranges::find(planes, entity, &NativeSpatialPlane::entity) == planes.end();
+        }
+
         /** @brief Resolves one enabled native symbol from the exact instance's loader. */
         template <typename Function> bool Load(const NativeDiscoveryBorrow &owner, const char *name, Function &output) {
             PFN_xrVoidFunction function{};
@@ -301,9 +307,15 @@ namespace Horo::XR::OpenXRInternal {
         if (batch.HasError() && ObservationAccessLost(batch.ErrorValue()))
             publication_.Revoke();
         auto destroyed = ReleaseSnapshot();
-        if (destroyed.HasError())
+        if (destroyed.HasError()) {
+            // Cleanup debt prevents publishing the replacement, but cannot keep lost geometry readable.
+            if (batch.HasValue() && std::ranges::any_of(slots_, [&](const PlaneSlot &slot) {
+                return LostPlane(batch.Value().Planes(), slot.entity);
+            }))
+                publication_.Revoke();
             return Outcome::Failure(batch.HasError() ? WithCause(std::move(destroyed).ErrorValue(), batch.ErrorValue())
                                                      : std::move(destroyed).ErrorValue());
+        }
         if (auto withdrawn = CheckWithdrawal(batch.HasError() ? &batch.ErrorValue() : nullptr))
             return Outcome::Failure(std::move(*withdrawn));
         if (batch.HasError())
@@ -317,7 +329,7 @@ namespace Horo::XR::OpenXRInternal {
         auto slots = slots_;
         const auto planes = batch.Planes();
         for (auto &slot : slots)
-            if (std::ranges::find(planes, slot.entity, &NativeSpatialPlane::entity) == planes.end())
+            if (LostPlane(planes, slot.entity))
                 slot.entity = XR_NULL_SPATIAL_ENTITY_ID_EXT;
         std::array<XRPlaneObservation, XRPlaneSnapshot::MaximumPlanes> observations{};
         std::size_t count{};

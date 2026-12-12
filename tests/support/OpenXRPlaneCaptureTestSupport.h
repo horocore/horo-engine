@@ -13,6 +13,7 @@ namespace Horo::Tests::OpenXR {
         bool malformed{};
         bool countMismatch{};
         bool noTracking{};
+        bool pauseFirstPlane{};
         std::uint32_t calls{};
         std::uint32_t labelCalls{};
         std::function<void()> onQuery;
@@ -58,6 +59,8 @@ namespace Horo::Tests::OpenXR {
                 current->noTracking ? XR_SPATIAL_ENTITY_TRACKING_STATE_PAUSED_EXT : XR_SPATIAL_ENTITY_TRACKING_STATE_TRACKING_EXT;
             output->entityStates[1] = XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT;
             output->entityStates[2] = output->entityStates[0];
+            if (current->pauseFirstPlane)
+                output->entityStates[0] = XR_SPATIAL_ENTITY_TRACKING_STATE_PAUSED_EXT;
             rectangles.bounds[0] = {{.orientation = {0, 0, 0, 1}, .position = {1, 2, 3}}, {4, 5}};
             rectangles.bounds[2] = {{.orientation = {0, 0, 0, 1}, .position = {7, 8, 9}}, {current->malformed ? 0.0F : 4.0F, 5}};
             return XR_SUCCESS;
