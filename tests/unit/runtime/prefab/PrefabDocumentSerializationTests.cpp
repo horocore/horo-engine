@@ -266,6 +266,36 @@ namespace Horo::Prefab {
         CHECK(parsed.Data().composition->nestedPlacements == std::vector{first, second});
     }
 
+    TEST_CASE("Nested prefab placements round-trip at the exact dynamic source payload limit", "[unit][prefab][serialization]") {
+        const auto child = PrefabAssetReference::Create(Asset(2)).Value();
+        const PrefabComposition composition{
+            .nestedPlacements = {{.placementLocalId = {7}, .sourcePrefab = child, .authoredAgainst = Revision()},
+                                 {.placementLocalId = {9}, .sourcePrefab = child, .authoredAgainst = Revision()}}};
+        const PrefabDocumentData data{.projectVersion = kProjectVersion,
+                                      .assetId = Asset(1),
+                                      .objects = {Root()},
+                                      .composition = composition,
+                                      .referencedAssets = {child.Asset()}};
+        PrefabProjectPolicy policy;
+        policy.maximumSourcePayloadBytes = data.objects.front().name.size() + child.Asset().Bytes().size();
+        const auto exact = PrefabLimitProfile::Create(policy).Value();
+        const auto document = PrefabDocument::Create(data, exact);
+        REQUIRE(document.HasValue());
+        const auto encoded = document.Value().SerializeCanonical();
+        REQUIRE(encoded.HasValue());
+
+        --policy.maximumSourcePayloadBytes;
+        const auto lowered = PrefabLimitProfile::Create(policy).Value();
+        CHECK(document.Value().ValidateLimits(lowered).HasError());
+        const auto rejected = PrefabDocument::Parse(encoded.Value(), lowered);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::PayloadTooLarge.code.Value());
+
+        const auto restored = PrefabDocument::Parse(encoded.Value(), exact);
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().Data() == data);
+    }
+
     TEST_CASE("Prefab variant composition serializes and parses its exact parent revision", "[unit][prefab][serialization]") {
         PrefabDocumentData data = CanonicalData();
         data.objects.clear();
