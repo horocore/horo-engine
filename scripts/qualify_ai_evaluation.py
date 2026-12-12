@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import UTC, date, datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -65,10 +66,12 @@ def read_bounded(path: Path, limit: int) -> bytes:
 
 
 def decode(data: bytes) -> object:
-    def reject_constant(_value: str) -> None:
-        raise _EvidenceError("Nonfinite JSON number")
+    def finite_number(token: str) -> float:
+        number = float(token)
+        require(math.isfinite(number), "Nonfinite JSON number")
+        return number
 
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members, parse_constant=reject_constant)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members, parse_float=finite_number, parse_constant=finite_number)
 
 
 def exact_fields(value: object, names: set[str], label: str) -> dict:

@@ -566,6 +566,20 @@ def test_rejects_malformed_replay_even_if_approved(export, data):
     assert not result.out and PRIVATE not in result.err
 
 
+@pytest.mark.parametrize("window", [False, True])
+@pytest.mark.parametrize(("score", "expected"), [("1e308", 0), ("1e309", 1), ("-1e309", 1)])
+def test_redacted_scores_must_be_finite_in_every_replay_format(export, window, score, expected):
+    first = frame(3, 2)
+    first["decision"]["records"][0]["score"] = "numeric-placeholder"
+    replay = {"format": evaluation.REPLAY_FORMAT, "version": 2, "frames": [first, frame(4, 3)]} if window else first
+    data = json.dumps(replay).replace('"numeric-placeholder"', score).encode()
+    status, result = export(data, approval_for(data))
+    assert status == expected
+    assert PRIVATE not in result.out + result.err
+    if expected:
+        assert not result.out
+
+
 @pytest.mark.parametrize(("frame_bytes", "status"), [
     (evaluation.MAX_FRAME_BYTES - 1, 0),
     (evaluation.MAX_FRAME_BYTES, 1),
