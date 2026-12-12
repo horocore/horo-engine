@@ -87,16 +87,18 @@ namespace Horo::XR {
 
         ResetStage reset{resources_};
 
-        auto activated = sessions_.Activate(capabilities, capabilities.System(), capabilities.Revision(), plan);
+        // Resource callbacks may reuse the caller's capability and plan variables for the next activation.
+        const auto evidence = capabilities;
+        auto activated = sessions_.Activate(evidence, evidence.System(), evidence.Revision(), plan);
         resources_.failStage.reset();
         if (!activated.HasValue())
             return activated;
         frames_.ResetAfterQuiescence();
         const XRViewConfigurationId configuration{activated.Value(), {.index = 1, .generation = 1}};
-        const auto bound = frames_.BindConfiguration(configuration, capabilities, limits);
+        const auto bound = frames_.BindConfiguration(configuration, evidence, limits);
         HORO_INVARIANT(bound == XRFrameStatus::Ok);
         limits_ = limits;
-        plan_ = plan;
+        plan_ = sessions_.AcceptedPlan();
         script_.clear();
         cursor_ = 0;
         timeline_ = {};

@@ -105,6 +105,52 @@ namespace Horo::XR::RuntimeInternal {
             CHECK(count == 1);
     }
 
+    TEST_CASE("Fake activation retains the admitted frame evidence and action budget across preparation callbacks",
+              "[xr][fake][lifecycle]") {
+        Children children;
+        XRFakeRuntimeHostComposition host{&children};
+        auto evidence = Capabilities();
+        const auto admitted = NegotiateXRFeatures(evidence, evidence.System(), evidence.Revision(),
+                                                   {.profile = XRFeatureProfile::Projection1_0, .requestedLimits = {2, 8, 1, 5}});
+        REQUIRE(admitted.plan);
+        auto plan = *admitted.plan;
+        const auto wider = Plan(evidence, false);
+        SECTION("the caller stages a wider plan for the next activation") {
+            children.callback = [&](const XRSessionId &) {
+                plan = wider;
+            };
+        }
+        SECTION("the caller stages a new capability generation") {
+            XRCapabilityDescriptor descriptor{.system = evidence.System(),
+                                               .revision = Value<XRCapabilityRevision>(2),
+                                               .limits = evidence.Limits()};
+            descriptor.states.fill(XRCapabilityState::Available);
+            children.callback = [&, next = XRCapabilitySnapshot::Create(descriptor).Value()](const XRSessionId &) {
+                evidence = next;
+            };
+        }
+
+        const auto activated = host.Activate(evidence, plan, {2, 1, 1}, {5, 7, 1, 0}, Origin());
+        REQUIRE(activated.HasValue());
+        children.callback = {};
+        const auto session = activated.Value();
+        CHECK(host.Snapshot().capabilityRevision == admitted.plan->Revision());
+        Focus(host, session);
+        auto step = Frame(session);
+        step.actionCount = 2;
+        step.actions[0] = {{session, {1, 1}}, XRFakeActionKind::Boolean, {1, 0}, true};
+        step.actions[1] = {{session, {2, 1}}, XRFakeActionKind::Boolean, {0, 0}, true};
+        const auto denied = host.Step(session, step);
+        REQUIRE(denied.HasValue());
+        CHECK(denied.Value().status == XRFrameStatus::CapacityExceeded);
+        CHECK_FALSE(denied.Value().consumed);
+        step.actionCount = 1;
+        const auto retry = host.Step(session, step);
+        REQUIRE(retry.HasValue());
+        CHECK(retry.Value().status == XRFrameStatus::Ok);
+        CHECK(retry.Value().actionCount == 1);
+    }
+
     TEST_CASE("Fake tracking candidate failure and exception rollback preserve prior active publication", "[xr][fake][rollback]") {
         for (const int failureMode : {0, 1, 2}) {
             Children children;
