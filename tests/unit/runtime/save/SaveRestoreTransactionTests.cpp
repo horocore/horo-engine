@@ -95,6 +95,10 @@ namespace Horo::Runtime {
             std::vector<std::string> rolledBack;
             std::vector<std::string> dependencies;
             bool probeDiagnostics{};
+            unsigned rollbackCalls{};
+            StagedRestoreTransaction *retryDuringRollback{};
+            StagedRestoreActivationEvidence retryEvidence{};
+            bool retryRejected{};
         };
 
         class PreparedState final : public ICanonicalRestorePreparedState {};
@@ -147,6 +151,9 @@ namespace Horo::Runtime {
             }
 
             void RollbackPrepared() noexcept override {
+                ++log_.rollbackCalls;
+                if (auto *transaction = std::exchange(log_.retryDuringRollback, nullptr))
+                    log_.retryRejected = transaction->Activate(log_.retryEvidence).HasError();
                 Finalize(false);
             }
 
@@ -238,7 +245,9 @@ namespace Horo::Runtime {
             Reject,
             Cancel,
             Throw,
-            Reenter
+            Reenter,
+            RollbackThenReject,
+            RollbackThenAllow
         };
 
         /** @brief Protocol fixture for the actual transaction gate, not native Physics proof. */
@@ -247,9 +256,11 @@ namespace Horo::Runtime {
             Result<void> ValidateAndArm() override {
                 ++checks;
                 checkedBeforePublication = log->published.empty() && !published;
+                if (mode == FinalClaimMode::RollbackThenAllow || mode == FinalClaimMode::RollbackThenReject)
+                    transaction->Rollback(MakeError(SaveErrors::RestoreActivationStale));
                 if (mode == FinalClaimMode::Throw)
                     throw std::runtime_error{"final owner validation failed"};
-                if (mode == FinalClaimMode::Reject)
+                if (mode == FinalClaimMode::Reject || mode == FinalClaimMode::RollbackThenReject)
                     return Result<void>::Failure(MakeError(SaveErrors::CompositionInjectedFailure));
                 if (mode == FinalClaimMode::Cancel)
                     static_cast<void>(handle.RequestCancellation());
@@ -291,6 +302,7 @@ namespace Horo::Runtime {
             CHECK(final.checks == 1);
             CHECK(final.checkedBeforePublication);
             if (failure) {
+                CHECK(log.rollbackCalls == 1);
                 RequireError(activated, *failure);
                 CHECK_FALSE(final.published);
                 CHECK(log.published.empty());
@@ -330,6 +342,32 @@ namespace Horo::Runtime {
             }
             CHECK(Log::Logger::Statistics().emergencyRecords == before);
             CHECK_FALSE(Log::DiagnosticsSuppressed());
+        }
+
+        TEST_CASE("Explicit rollback inside final validation owns the only failure and rollback", "[unit][save][restore][final-gate]") {
+            CheckFinalClaim(FinalClaimMode::RollbackThenReject, &SaveErrors::RestoreActivationStale);
+            CheckFinalClaim(FinalClaimMode::RollbackThenAllow, &SaveErrors::RestoreActivationStale);
+        }
+
+        TEST_CASE("A rollback callback cannot reactivate rejected staging with previously valid evidence",
+                  "[unit][save][restore][final-gate]") {
+            const auto registry = Registry({Descriptor("h.p", 1)});
+            ParticipantLog log;
+            auto operation = Operation();
+            const auto handle = operation.Handle();
+            std::vector<std::unique_ptr<IStagedRestoreParticipant>> staged;
+            staged.push_back(Candidate("h.p", log));
+            auto transaction =
+                StagedRestoreTransaction::Create(Context(registry), std::move(operation), registry, std::move(staged)).Value();
+            REQUIRE(transaction.Prepare().HasValue());
+            log.retryDuringRollback = &transaction;
+            log.retryEvidence = Activation(registry);
+            RequireError(transaction.Activate(Activation(registry, 18)), SaveErrors::RestoreActivationStale);
+            CHECK(log.retryRejected);
+            CHECK(log.rollbackCalls == 1);
+            CHECK(log.published.empty());
+            CHECK(transaction.State() == StagedRestoreTransactionState::Failed);
+            CHECK(Snapshot(handle).commit == SaveOperationCommitOutcome::NotCommitted);
         }
 
         TEST_CASE("Final owner claim rejects before any existing restore publication", "[unit][save][restore][final-gate]") {
