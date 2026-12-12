@@ -187,6 +187,45 @@ namespace Horo::Runtime::Ui {
         CHECK(log.Entry(1)->Name().empty());
     }
 
+    TEST_CASE("Accessibility review preserves opt-in item selection changes without duplicate checked flags",
+              "[runtime_ui][accessibility][review]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        auto publisher = MakePublisher(tree);
+        ProjectionFixture fixture;
+        auto &item = fixture.nodes[3];
+        item.hasSelection = true;
+        item.selection = {UiAccessibilitySelectionMode::Single, false, 1, 3};
+        SECTION("Radio") {
+            item.role = UiAccessibilityRole::Radio;
+        }
+        SECTION("Tab") {
+            item.role = UiAccessibilityRole::TabItem;
+        }
+
+        UiAccessibilityReviewLog log;
+        log.SetEnabled(true, true);
+        const auto initial = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        REQUIRE(publisher.Publish(initial).HasValue());
+        REQUIRE(log.Record(initial, publisher).Value() == 4);
+        CHECK(log.Entry(3)->valueKind == UiAccessibilityValueKind::Boolean);
+        CHECK_FALSE(log.Entry(3)->boolean);
+
+        item.selection.selected = true;
+        item.state = UiAccessibilityStateFlag::Selected;
+        const auto selected = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+        REQUIRE(publisher.Publish(selected).HasValue());
+        REQUIRE(log.Record(selected, publisher).Value() == 1);
+        CHECK(log.Entry(4)->valueKind == UiAccessibilityValueKind::Boolean);
+        CHECK(log.Entry(4)->boolean);
+        CHECK_FALSE(log.Entry(3)->boolean);
+
+        log.SetEnabled(true);
+        REQUIRE(log.Record(selected, publisher).Value() == 1);
+        CHECK_FALSE(log.Entry(0)->boolean);
+        CHECK(log.Entry(0)->Name().empty());
+    }
+
     TEST_CASE("Accessibility QA preserves announcement identity and priority without text consent",
               "[runtime_ui][accessibility][review]") {
         auto tree = MakeTree();

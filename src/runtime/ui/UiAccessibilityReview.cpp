@@ -19,14 +19,16 @@ namespace Horo::Runtime::Ui {
             bytes = static_cast<std::uint16_t>(source.size());
         }
 
-        /** @brief Controls may publish a range or check state without duplicating it in the optional typed value. */
+        /** @brief Controls may publish range, selection or check state without duplicating it in the optional typed value. */
         UiAccessibilityValue ReviewValue(const UiAccessibilityNode &node) noexcept {
             if (node.value.kind != UiAccessibilityValueKind::None)
                 return node.value;
             if (node.hasRange)
                 return {.kind = UiAccessibilityValueKind::Number, .number = node.range.current};
-            if (AccessibilityInternal::AllowsChecked(node.role))
-                return {.kind = UiAccessibilityValueKind::Boolean, .boolean = node.state.Has(UiAccessibilityStateFlag::Checked)};
+            const bool selectable = node.hasSelection && node.selection.mode != UiAccessibilitySelectionMode::None;
+            if (selectable || AccessibilityInternal::AllowsChecked(node.role))
+                return {.kind = UiAccessibilityValueKind::Boolean,
+                        .boolean = node.state.Has(UiAccessibilityStateFlag::Checked) || (selectable && node.selection.selected)};
             return {};
         }
 
