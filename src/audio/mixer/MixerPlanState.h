@@ -24,6 +24,7 @@ namespace Horo::Audio {
             std::unique_ptr<IAudioDSPNode> node;
             AudioDSPNodeDescriptor descriptor;
             std::vector<AudioDSPParameterValue> parameters;
+            std::optional<std::size_t> detectorBus; /**< Earlier bus in the same execution order. */
             std::size_t stateOffset{};
         };
 

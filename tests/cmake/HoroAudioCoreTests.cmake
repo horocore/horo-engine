@@ -122,6 +122,7 @@ target_sources(HoroAudioDspPublicHeaderConsumer PRIVATE support/CoreStereoSpatia
 add_executable(HoroCoreAudioDspTests
     support/AllocationProbe.cpp
     unit/runtime/audio/CoreAudioDSPNodeTests.cpp
+    unit/runtime/audio/SidechainDuckNodeTests.cpp
     unit/runtime/audio/CoreStereoSpatialRendererTests.cpp
 )
 target_include_directories(HoroCoreAudioDspTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
@@ -135,11 +136,12 @@ add_executable(HoroAudioMixerTests
         unit/runtime/audio/MixerGraphCompilerTests.cpp
         unit/runtime/audio/MixerGraphRuntimeTests.cpp
         unit/runtime/audio/MixerRenderPlanTests.cpp
+        unit/runtime/audio/MixerSidechainTests.cpp
         unit/runtime/audio/MixerTestFixture.h
         support/AllocationProbe.cpp)
 target_include_directories(HoroAudioMixerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioMixerTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::AudioMixer Threads::Threads)
+target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::AudioMixer HoroEngine::AudioDsp Threads::Threads)
 if(TARGET HoroEngine::Platform)
     add_executable(HoroMixerAllocationFailureWorker
             unit/runtime/audio/MixerAllocationFailureWorker.cpp

@@ -43,6 +43,7 @@ namespace Horo::Audio {
     struct MixerDSPStrategy final {
         std::unique_ptr<IAudioDSPNode> node;
         std::uint64_t maximumOperationsPerFrame{}; /**< Positive bound includes all channels and private DSP work. */
+        std::optional<AudioBusId> sidechainSource{}; /**< Required second input reads this bus's current post-fader tap. */
     };
 
     /** @brief Explicit off-callback construction port; returned nodes own every provider/code lease.
@@ -135,7 +136,7 @@ namespace Horo::Audio {
      * @param factory Control-only DSP construction port; null admits only effect-free graphs.
      * @return Owned prepared plan or typed failure; no invalid/partial plan escapes.
      * Matching layouts, single-main-input/output inserts and zero-latency nodes are supported.
-     * Extra ports/control dependencies and layout conversion fail explicitly. Insert tails are bounded
+     * One required sidechain may read a matching post-fader tap. Cyclic dependencies fail compilation. Insert tails are bounded
      * by the DSP declaration and cancelled on graph replacement; no implicit migration/overlap occurs.
      * Disabled routes remain structurally validated but are omitted from execution.
      */

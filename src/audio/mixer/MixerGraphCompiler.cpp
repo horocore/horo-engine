@@ -80,26 +80,61 @@ namespace Horo::Audio {
             std::vector<std::uint32_t> fanOut;
         };
 
+        using Strategies = std::unordered_map<const MixerEffectDescriptor *, MixerDSPStrategy>;
+
+        /** @brief Count detector reads against the same dependency budgets as audible sends. */
+        Result<void> AddEdge(Topology &t, const MixerCompileProfile &profile, const std::uint32_t src, const std::uint32_t dst) {
+            if (t.canonical[src]->layout != t.canonical[dst]->layout)
+                return Invalid("Mixer dependency requires an unavailable explicit layout conversion.");
+            t.adjacency[src].push_back(dst);
+            ++t.indegree[dst];
+            ++t.fanOut[src];
+            if (t.indegree[dst] > profile.maximumFanIn || t.fanOut[src] > profile.maximumFanOut)
+                return Invalid("Mixer route fan budget exceeded.");
+            return Result<void>::Success();
+        }
+
+        /** @brief Discover detector dependencies once, retaining the exact strategy that declared them. */
+        Result<void> RecordInserts(Topology &t, const MixerCompileProfile &profile, IMixerDSPFactory *factory, Strategies &strategies) {
+            for (const auto *bus : t.canonical) {
+                for (const auto &effect : bus->effects) {
+                    if (!factory)
+                        return Invalid("Mixer effect requires an explicit prepared DSP factory.");
+                    auto created = factory->Create(effect, {profile.sampleRate, bus->layout});
+                    if (created.HasError())
+                        return Result<void>::Failure(WrapError(AudioErrors::GraphBuildFailed, created.ErrorValue()));
+                    auto &strategy = strategies.emplace(&effect, std::move(created).Value()).first->second;
+                    if (!strategy.sidechainSource)
+                        continue;
+                    const auto source = t.indices.find(strategy.sidechainSource->Value());
+                    if (source == t.indices.end())
+                        return Invalid("Unknown mixer sidechain source.");
+                    if (auto edge = AddEdge(t, profile, source->second, t.indices.at(bus->id.Value())); edge.HasError())
+                        return edge;
+                }
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Resolve every route once and validate semantic layouts and declared fan budgets. */
         Result<void> RecordEdges(const MixerAssetSchema &asset, const MixerCompileProfile &profile, Topology &t) {
             for (const MixerRouteDescriptor &route : asset.routes) {
                 const std::uint32_t src = t.indices.at(route.source.Value());
                 const std::uint32_t dst = t.indices.at(route.destination.Value());
-                if (t.canonical[src]->layout != t.canonical[dst]->layout)
-                    return Invalid("Mixer route requires an unavailable explicit layout conversion.");
-                if (!route.enabled)
+                if (!route.enabled) {
+                    if (t.canonical[src]->layout != t.canonical[dst]->layout)
+                        return Invalid("Mixer route requires an unavailable explicit layout conversion.");
                     continue;
-                t.adjacency[src].push_back(dst);
-                ++t.indegree[dst];
-                ++t.fanOut[src];
-                if (t.indegree[dst] > profile.maximumFanIn || t.fanOut[src] > profile.maximumFanOut)
-                    return Invalid("Mixer route fan budget exceeded.");
+                }
+                if (auto edge = AddEdge(t, profile, src, dst); edge.HasError())
+                    return edge;
             }
             return Result<void>::Success();
         }
 
         /** @brief Kahn order with canonical stable-ID tie breaking, independent of source array order. */
-        Result<std::vector<const MixerBusDescriptor *>> Order(const MixerAssetSchema &asset, const MixerCompileProfile &profile) {
+        Result<std::vector<const MixerBusDescriptor *>> Order(const MixerAssetSchema &asset, const MixerCompileProfile &profile,
+                                                               IMixerDSPFactory *factory, Strategies &strategies) {
             Topology t;
             for (const MixerBusDescriptor &bus : asset.buses)
                 t.canonical.push_back(&bus);
@@ -113,6 +148,8 @@ namespace Horo::Audio {
                 t.indices.emplace(t.canonical[i]->id.Value(), i);
             if (const Result<void> edges = RecordEdges(asset, profile, t); edges.HasError())
                 return Result<std::vector<const MixerBusDescriptor *>>::Failure(edges.ErrorValue());
+            if (auto inserts = RecordInserts(t, profile, factory, strategies); inserts.HasError())
+                return Result<std::vector<const MixerBusDescriptor *>>::Failure(inserts.ErrorValue());
             std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> ready;
             for (std::uint32_t i = 0; i < t.indegree.size(); ++i)
                 if (t.indegree[i] == 0)
@@ -131,24 +168,30 @@ namespace Horo::Audio {
             return Result<std::vector<const MixerBusDescriptor *>>::Success(std::move(order));
         }
 
-        /** @brief Reject additional ports and optional main inputs before accessing singular bindings. */
-        bool MainPorts(const AudioDSPNodeDescriptor &d) noexcept {
-            return d.inputs.size() == 1 && d.outputs.size() == 1 && d.inputs.front().kind == AudioDSPPortKind::Main &&
+        /** @brief Admit a required detector only when the strategy also declared its source. */
+        bool SupportedPorts(const AudioDSPNodeDescriptor &d, const bool detector) noexcept {
+            if (d.inputs.size() != (detector ? 2U : 1U))
+                return false;
+            if (detector && (d.inputs.back().kind != AudioDSPPortKind::Sidechain || d.inputs.back().optional))
+                return false;
+            return d.outputs.size() == 1 && d.inputs.front().kind == AudioDSPPortKind::Main &&
                    d.outputs.front().kind == AudioDSPPortKind::Main && !d.inputs.front().optional;
         }
 
         /** @brief Match all node/port frame limits to the admitted semantic bus format. */
         bool CompatiblePorts(const AudioDSPNodeDescriptor &d, const AudioProcessingFormat &format, const std::uint32_t frames) noexcept {
-            return d.inputs.front().format == format && d.outputs.front().format == format && d.maximumFrames >= frames &&
-                   d.inputs.front().maximumFrames >= frames && d.outputs.front().maximumFrames >= frames;
+            const auto compatible = [&](const AudioDSPPortDescriptor &port) {
+                return port.format == format && port.maximumFrames >= frames;
+            };
+            return d.maximumFrames >= frames && compatible(d.outputs.front()) && std::ranges::all_of(d.inputs, compatible);
         }
 
         /** @brief Admit only fully declared same-format single-main-port strategies and explicit finite tails. */
         Result<void> ValidateInsert(const AudioDSPNodeDescriptor &d, const AudioProcessingFormat &format, const std::uint32_t frames,
-                                    const bool bypassed) {
+                                    const bool bypassed, const bool detector) {
             if (const Result<void> valid = ValidateAudioDSPNodeDescriptor(d); valid.HasError())
                 return valid;
-            if (!MainPorts(d))
+            if (!SupportedPorts(d, detector))
                 return Invalid("Mixer insert requires unsupported ports or same-block control dependencies.");
             if (!CompatiblePorts(d, format, frames))
                 return Invalid("Mixer insert format or frame bound differs from its bus.");
@@ -159,11 +202,7 @@ namespace Horo::Audio {
 
         /** @brief Construct one owned node and plan its fixed state before any callback publication. */
         Result<void> BuildInsert(MixerRenderPlan::State &s, MixerDetail::BusState &bus, const MixerEffectDescriptor &effect,
-                                 IMixerDSPFactory &factory, std::uint64_t &work) {
-            auto created = factory.Create(effect, bus.format);
-            if (created.HasError())
-                return Result<void>::Failure(WrapError(AudioErrors::GraphBuildFailed, created.ErrorValue()));
-            MixerDSPStrategy strategy = std::move(created).Value();
+                                 MixerDSPStrategy strategy, std::uint64_t &work) {
             if (!strategy.node || strategy.maximumOperationsPerFrame == 0 ||
                 strategy.maximumOperationsPerFrame > s.profile.maximumSampleOperations / s.profile.maximumFrames)
                 return Invalid("Mixer factory returned no strategy or no bounded work declaration.");
@@ -171,9 +210,16 @@ namespace Horo::Audio {
             insert.descriptor = strategy.node->Descriptor();
             insert.node = std::move(strategy.node);
             insert.effect = effect;
-            if (const Result<void> valid = ValidateInsert(insert.descriptor, bus.format, s.profile.maximumFrames, effect.bypassed);
+            if (const Result<void> valid = ValidateInsert(insert.descriptor, bus.format, s.profile.maximumFrames, effect.bypassed,
+                                                         strategy.sidechainSource.has_value());
                 valid.HasError())
                 return valid;
+            if (strategy.sidechainSource) {
+                const auto source = std::ranges::find(s.buses, *strategy.sidechainSource, &MixerCompiledBus::id);
+                if (source == s.buses.end() || source->id == s.buses.back().id)
+                    return Invalid("Sidechain tap must precede its target.");
+                insert.detectorBus = static_cast<std::size_t>(source - s.buses.begin());
+            }
             const std::uint64_t insertWork = strategy.maximumOperationsPerFrame + bus.format.layout.orderedChannels.size() * 2;
             if (const Result<void> charged = ChargeWork(work, insertWork * s.profile.maximumFrames, s.profile); charged.HasError())
                 return charged;
@@ -189,7 +235,7 @@ namespace Horo::Audio {
         }
 
         /** @brief Reserve three disjoint planar taps/work areas and immutable bus metadata. */
-        Result<void> BuildBus(MixerRenderPlan::State &s, const MixerBusDescriptor &bus, IMixerDSPFactory *factory, std::uint64_t &work) {
+        Result<void> BuildBus(MixerRenderPlan::State &s, const MixerBusDescriptor &bus, Strategies &strategies, std::uint64_t &work) {
             if (bus.role == MixerBusRole::MasterOutput && bus.layout != s.profile.outputLayout)
                 return Invalid("Mixer Master layout differs from the admitted output.");
             auto gain = Gain(bus.defaults.gainDb);
@@ -210,10 +256,8 @@ namespace Horo::Audio {
             MixerDetail::BusState processing{.format = {s.profile.sampleRate, bus.layout},
                                              .gain = gain.Value(),
                                              .muted = bus.defaults.muted};
-            if (!bus.effects.empty() && factory == nullptr)
-                return Invalid("Mixer effect requires an explicit prepared DSP factory.");
             for (const MixerEffectDescriptor &effect : bus.effects) {
-                if (const Result<void> valid = BuildInsert(s, processing, effect, *factory, work); valid.HasError())
+                if (const Result<void> valid = BuildInsert(s, processing, effect, std::move(strategies.at(&effect)), work); valid.HasError())
                     return valid;
             }
             s.processing.push_back(std::move(processing));
@@ -295,7 +339,8 @@ namespace Horo::Audio {
             if (const Result<void> valid = ValidateMixerAssetSchema(asset, s.profile.schema); valid.HasError())
                 return Result<void>::Failure(
                     WrapError(AudioErrors::GraphBuildFailed, valid.ErrorValue(), MixerDetail::CycleEvidence(asset)));
-            auto order = Order(asset, s.profile);
+            Strategies strategies;
+            auto order = Order(asset, s.profile, factory, strategies);
             if (order.HasError())
                 return Result<void>::Failure(order.ErrorValue());
             std::uint64_t work =
@@ -305,7 +350,7 @@ namespace Horo::Audio {
             if (const Result<void> bound = ChargeWork(work, 0, s.profile); bound.HasError())
                 return bound;
             for (const auto *bus : order.Value()) {
-                if (const Result<void> built = BuildBus(s, *bus, factory, work); built.HasError())
+                if (const Result<void> built = BuildBus(s, *bus, strategies, work); built.HasError())
                     return built;
             }
             if (const Result<void> routes = BuildRoutes(s, asset, work); routes.HasError())

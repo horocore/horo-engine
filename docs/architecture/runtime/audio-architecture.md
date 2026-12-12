@@ -834,10 +834,9 @@ state is per insert; scratch is reused only across sequential inserts. Profile
 limits bound schema sizes, frames, voice count, fan-in/out, aligned backing storage,
 scratch and declared callback work before preparation succeeds.
 
-The initial capability admits matching semantic layouts, one main input/output
-per insert, and zero declared latency. Conversion, sidechain/auxiliary/control
-dependencies and latency compensation fail explicitly until their owning contracts
-exist. An explicit control-only factory translates persisted effects into owned
+Inserts admit matching semantic layouts, one main input/output, an optional
+second port for a required sidechain signal and zero declared latency. Conversion,
+auxiliary ports, other control dependencies and latency compensation fail explicitly. An explicit control-only factory translates persisted effects into owned
 prepared `IAudioDSPNode` strategies and declares bounded operations per frame;
 returned nodes retain their provider/code leases. A missing factory never silently
 skips an authored effect. Bounded insert history survives ordinary blocks; graph
@@ -1076,31 +1075,18 @@ by packaged games; stale results are discarded when the document revision change
 
 ### Bus Sidechain And Auto-Ducking
 
-Bus-to-bus automatic ducking (for example, dialogue ducking music when a voice
-line starts) is not part of the core mixer. The snapshot system supports
-manually triggered ducking through gameplay code. Automatic sidechain ducking
-is provided as a package/extension DSP node:
+A host opts into automatic ducking by returning a `SidechainDuckNode` and
+`MixerDSPStrategy::sidechainSource` from its insert factory. The source bus
+must have the same layout as the target. Its post-fader tap feeds a required
+second input on the insert. This dependency counts toward fan limits and
+participates in cycle detection and execution order without adding a mix send.
 
-```cpp
-struct AudioSidechainDescriptor {
-    AudioBusId sourceBus;     // bus whose level is measured
-    AudioBusId targetBus;     // bus whose gain is modulated
-    float thresholdDb;
-    float attackMs;
-    float releaseMs;
-    float duckAmountDb;
-};
-
-class IAudioSidechainDuckNode : public IAudioDSPNode {
-public:
-    virtual void Configure(const AudioSidechainDescriptor& desc) = 0;
-};
-```
-
-The node reads a buffered RMS/peak measurement from the source bus, computes a
-control signal off-thread, and applies gain reduction to the target bus on the
-real-time path. Core ships no built-in sidechain; packages provide the node when
-a project needs broadcast-style auto-ducking.
+For each frame the node compares the largest absolute detector sample across
+channels with its threshold. Attack and release smooth one linked linear gain
+on the target. Both detection and gain run in the callback on the current
+block, including when automation renders one frame at a time. Bypass freezes
+the envelope and reset restores unity. Manual mix changes remain available
+through snapshots.
 
 ## Voice Model
 

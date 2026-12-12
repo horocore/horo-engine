@@ -87,9 +87,13 @@ namespace Horo::Audio::MixerDetail {
             AudioPlanarBlockView input = Block(bus, bus.pre, frames, s.profile.maximumFrames);
             AudioPlanarBlockView output = Block(bus, bus.work, frames, s.profile.maximumFrames);
             for (Insert &insert : bus.inserts) {
-                std::array<AudioDSPPortBuffer, 1> inputs{{{true, input}}};
+                std::array<AudioDSPPortBuffer, 2> inputs{{{true, input}, {}}};
+                if (insert.detectorBus) {
+                    const BusState &source = s.processing[*insert.detectorBus];
+                    inputs[1] = {true, Block(source, source.post, frames, s.profile.maximumFrames)};
+                }
                 std::array<AudioDSPPortBuffer, 1> outputs{{{true, output}}};
-                const AudioDSPProcessContext context{inputs,
+                const AudioDSPProcessContext context{std::span(inputs).first(insert.descriptor.inputs.size()),
                                                      outputs,
                                                      insert.parameters,
                                                      {s.storage.get() + insert.stateOffset, insert.descriptor.memory.stateBytes},
