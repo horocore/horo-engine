@@ -306,6 +306,30 @@ namespace Horo::XR {
             CHECK(hits.Value().Hits().front().intersection.distance == 0.0F);
         }
 
+        TEST_CASE("XR placement points remain on the observed surface when ray distance rounds", "[unit][xr][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const auto now = XRRuntimeTime::Create(100).Value();
+            const XRPlaneObservation plane{.id = {session, {1, 1}},
+                                           .centerMeters = {1, 0.01F, 2},
+                                           .extentMeters = {2, 2},
+                                           .confidence = XRTrackingConfidence::High};
+            XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)}).HasValue());
+            REQUIRE(publication.Publish(scope, now, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication.Read(scope, now);
+            REQUIRE(snapshot.HasValue());
+            const XRSpatialHitRequest request{scope, {{1.5F, 1000, 1.5F}, {0, -1, 0}, 0, 1000}, now, Duration::FromNanoseconds(30), 1};
+            const auto hits = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hits.HasValue());
+            REQUIRE(hits.Value().Hits().size() == 1);
+            const auto &hit = hits.Value().Hits().front().intersection;
+            CHECK(hit.position == Math::Vec3{1.5F, plane.centerMeters.y, 1.5F});
+            CHECK(hit.distance == 999.99F);
+        }
+
         TEST_CASE("Retained XR plane copies cannot outlive their observation policy or grant", "[unit][xr][planes][spatial]") {
             const auto session = MakeSession(MakeSystem());
             const XRPlaneScope scope{session,

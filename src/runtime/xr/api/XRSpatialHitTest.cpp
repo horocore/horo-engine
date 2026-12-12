@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -47,11 +48,15 @@ namespace Horo::XR {
             if (std::abs(localX) > plane.extentMeters.x * 0.5 || std::abs(localZ) > plane.extentMeters.y * 0.5)
                 return Outcome::Success(std::nullopt);
 
-            const auto hitDistance = static_cast<float>(distance);
-            const auto position = ray.origin + ray.direction * hitDistance;
-            if (!Math::IsFinite(position))
+            // Rounding the distance before evaluating the ray can move a placement preview off its surface.
+            const double worldX = ray.origin.x + distance * ray.direction.x;
+            const double worldY = ray.origin.y + distance * ray.direction.y;
+            const double worldZ = ray.origin.z + distance * ray.direction.z;
+            constexpr auto limit = std::numeric_limits<float>::max();
+            if (std::abs(worldX) > limit || std::abs(worldY) > limit || std::abs(worldZ) > limit)
                 return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-            return Outcome::Success(Math::RayHit{hitDistance, position, normal});
+            const Math::Vec3 position{static_cast<float>(worldX), static_cast<float>(worldY), static_cast<float>(worldZ)};
+            return Outcome::Success(Math::RayHit{static_cast<float>(distance), position, normal});
         }
     }  // namespace
 
