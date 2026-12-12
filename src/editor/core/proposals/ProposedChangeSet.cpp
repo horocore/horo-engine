@@ -58,12 +58,14 @@ namespace Horo::Editor::Proposals {
             });
         }
 
-        /** @brief Recognizes the numbered Windows COM/LPT device stems. */
+        /** @brief Windows treats superscript one, two and three as COM/LPT device numbers too. */
         bool NumberedDeviceStem(const std::string_view stem) noexcept {
-            if (stem.size() != 4 || stem[3] < '1' || stem[3] > '9')
-                return false;
             const auto prefix = stem.substr(0, 3);
-            return StemEquals(prefix, "com") || StemEquals(prefix, "lpt");
+            if (!StemEquals(prefix, "com") && !StemEquals(prefix, "lpt"))
+                return false;
+            const auto number = stem.substr(3);
+            return (number.size() == 1 && number.front() >= '1' && number.front() <= '9') || number == "\xc2\xb9" || number == "\xc2\xb2" ||
+                   number == "\xc2\xb3";
         }
 
         /** @brief Checks the portable reserved-name and trailing-character rules for one path segment. */
@@ -71,7 +73,8 @@ namespace Horo::Editor::Proposals {
             if (segment.back() == '.' || segment.back() == ' ')
                 return false;
             const auto stem = segment.substr(0, segment.find('.'));
-            if (StemEquals(stem, "con") || StemEquals(stem, "prn") || StemEquals(stem, "aux") || StemEquals(stem, "nul"))
+            if (StemEquals(stem, "con") || StemEquals(stem, "prn") || StemEquals(stem, "aux") || StemEquals(stem, "nul") ||
+                StemEquals(stem, "clock$") || StemEquals(stem, "conin$") || StemEquals(stem, "conout$"))
                 return false;
             return !NumberedDeviceStem(stem);
         }

@@ -487,6 +487,25 @@ TEST_CASE("Source proposal policy admits only canonical portable paths and colli
     CHECK(ProjectPolicy::Capture("p", 0, {{Path("src"), true}}).HasError());
 }
 
+TEST_CASE("Source proposals exclude portable device aliases from policy and operation paths", "[editor][proposal]") {
+    Fixture fixture;
+    for (const auto text :
+         {"src/ConIn$", "src/CONOUT$.cpp", "src/clock$/child.cpp", "src/coM\xc2\xb9.cpp", "src/LPT\xc2\xb2/sub.cpp", "src/com\xc2\xb3"}) {
+        const auto path = Path(text);
+        CHECK_FALSE(fixture.policy.Allows(path));
+        CHECK(ProjectPolicy::Capture("p", 1, {{path, false}}).HasError());
+        auto draft = fixture.Values();
+        draft.files = {CreateFile{path, "text"}};
+        CHECK(ChangeSet::Capture(fixture.policy, draft).HasError());
+        draft.files = {RenameFile{FileBase::Capture(fixture.old).Value(), path, {}}};
+        const auto proposal = ChangeSet::Capture(fixture.policy, std::move(draft));
+        REQUIRE(proposal.HasError());
+        CHECK(proposal.ErrorValue().code.Value() == Errors::PolicyDenied.code.Value());
+    }
+    for (const auto text : {"src/com10.cpp", "src/CONIN$-copy", "src/lpt\xc2\xb2-extra.cpp", "src/clock.cpp"})
+        CHECK(fixture.policy.Allows(Path(text)));
+}
+
 TEST_CASE("Workspace planning reapplies narrower proposal text limits before copying hunks", "[editor][proposal][plan]") {
     Fixture fixture;
     auto draft = fixture.Values();
