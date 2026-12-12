@@ -208,7 +208,6 @@ namespace Horo::AI {
         if (auto cleaned = lifecycle.Value()->CompleteCleanup(); cleaned.HasError())
             return Result<void>::Failure(cleaned.ErrorValue());
         slot.Value()->task.reset();
-        slot.Value()->record.hasRunningTask = false;
         ++state.Value()->revision;
         return Result<void>::Success();
     }

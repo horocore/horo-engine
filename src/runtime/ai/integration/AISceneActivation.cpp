@@ -44,6 +44,13 @@ namespace Horo::AI {
         using Detail::FindAgent;
         using Detail::ShutdownStateContents;
 
+        /** @brief Copies the agent record with the task lifecycle's current execution state. */
+        [[nodiscard]] AiAgentRuntimeRecord InspectRecord(const AgentRuntimeState &slot) {
+            auto record = slot.record;
+            record.hasRunningTask = slot.task && slot.task->State() == AiTaskState::Running;
+            return record;
+        }
+
         [[nodiscard]] const AiControllerDescriptor *FindDescriptor(const std::span<const AiControllerDescriptor> descriptors,
                                                                    const ControllerTypeId controller) noexcept {
             const auto found = std::ranges::find(descriptors, controller, &AiControllerDescriptor::controller);
@@ -110,7 +117,6 @@ namespace Horo::AI {
                 (void)agent.blackboard->TeardownAtBlackboardSync();
                 agent.blackboard.reset();
             }
-            agent.record.hasRunningTask = false;
             agent.record.hasBlackboard = false;
             agent.record.stagedCapabilities = {};
         }
@@ -682,7 +688,7 @@ namespace Horo::AI {
                 if (slot.retired)
                     continue;
                 snapshot.slotLookup_[slotIndex] = snapshot.agents_.size();
-                snapshot.agents_.push_back(slot.record);
+                snapshot.agents_.push_back(InspectRecord(slot));
             }
         } catch (const std::bad_alloc &) {
             return Failure<AiSceneSnapshot>(AIErrors::AgentCapacityExceeded, "AI scene snapshot storage exceeded its bounded capacity.");
@@ -699,7 +705,7 @@ namespace Horo::AI {
         const AgentRuntimeState *slot = FindAgent(*active_, agent);
         if (slot == nullptr)
             return Failure<AiAgentRuntimeRecord>(AIErrors::HandleInvalid, "The AI agent handle is stale or retired.");
-        return Result<AiAgentRuntimeRecord>::Success(slot->record);
+        return Result<AiAgentRuntimeRecord>::Success(InspectRecord(*slot));
     }
 
     /** @copydoc AiSceneRuntime::ActiveBinding */
@@ -852,7 +858,6 @@ namespace Horo::AI::Detail {
         ++state.nextTaskSlot;
         ++state.revision;
         slot->task = std::move(lifecycle);
-        slot->record.hasRunningTask = true;
         return Result<TaskHandle>::Success(task);
     }
 
