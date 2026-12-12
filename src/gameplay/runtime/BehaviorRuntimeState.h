@@ -660,6 +660,7 @@ namespace Horo::Gameplay {
         bool shutdown{};
         bool structuralPending{};
         bool shutdownRequested{};
+        bool fixedDispatchActive{}; /**< Fences the event queue and preference snapshot during fixed callbacks. */
     };
 
 }  // namespace Horo::Gameplay

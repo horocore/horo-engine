@@ -184,6 +184,37 @@ TEST_CASE("Gameplay assist changes during a callback reach every behavior on the
     REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}).HasValue());
 }
 
+TEST_CASE("Gameplay assist changes cannot start a second fixed dispatch from a behavior callback",
+          "[gameplay][accessibility][fixed]") {
+    Recorder recorder;
+    auto registry = Registry(recorder, true);
+    auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+    GameplayAssistPreferences preferences{.reactionTimeMultiplier = 2.0F};
+    const auto update = [&] { return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences); };
+    std::vector<float> observed;
+    recorder.onFixed = [&](const BehaviorContext &context) {
+        observed.push_back(context.AssistPreferences().value().reactionTimeMultiplier);
+        if (observed.size() == 1) {
+            preferences.reactionTimeMultiplier = 3.0F;
+            CHECK(update().HasError());
+        }
+    };
+    REQUIRE(update().HasValue());
+    CHECK(observed == std::vector<float>{2.0F, 2.0F});
+    SECTION("Normal next tick") {}
+    SECTION("A failed callback releases the dispatch guard") {
+        const auto observer = recorder.onFixed;
+        recorder.onFixed = [](const BehaviorContext &) { throw std::runtime_error{"fixed callback interrupted"}; };
+        REQUIRE_THROWS_AS(update(), std::runtime_error);
+        recorder.onFixed = observer;
+    }
+    REQUIRE(update().HasValue());
+    CHECK(observed == std::vector<float>{2.0F, 2.0F, 3.0F, 3.0F});
+}
+
 TEST_CASE("Gameplay group preparation never constructs callbacks and preserves the existing runner", "[prefab][gameplay]") {
     Recorder recorder;
     BehaviorRegistry registry = Registry(recorder);

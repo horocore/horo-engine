@@ -105,11 +105,13 @@ namespace Horo::Gameplay {
 
         /** @brief Copies the genuine latest VFX source transaction's Scene publication witness.
          * @return Read-only tracked receipt, or empty for a source tick with no structural commands.
-         * @details Cleared before every FixedUpdate attempt. This is not a commit grant; the host must inspect its actual outcome.
+         * @details Cleared before every non-reentrant FixedUpdate attempt. The host must inspect the receipt's
+         * actual outcome to establish commitment.
          */
         [[nodiscard]] std::shared_ptr<const Runtime::SceneStructuralReceipt> VfxStructuralReceipt() const noexcept;
 
         /** @brief Delivers queued events/input, runs one deterministic tick, and commits mutations.
+         * @details Reentry on this runtime is rejected before rotating events or sampling a different set of preferences.
          * @param input Current tick input. @param delta Validated fixed step.
          * @param evidence Optional fresh diagnostic storage, valid only for this call. Ignore it on failure.
          * @param assists Optional desired preferences from the host's authoritative snapshot for this dispatch.
