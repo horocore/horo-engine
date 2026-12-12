@@ -76,6 +76,10 @@ namespace Horo::Editor {
                                        const EnvironmentQueryPreviewPhysics *physics, const EnvironmentQueryPreviewNavigation *navigation)
             : latticeFactory(factory), contextAccess(contexts), previewPhysics(physics), previewNavigation(navigation) {}
 
+        /** @brief Checks both saved files against the exact document opening before preview or candidate navigation. */
+        [[nodiscard]] bool MatchesSavedPreviewInput(const EnvironmentQueryWorkspaceDocument &document,
+                                                    const Assets::AssetCookInputSnapshot &input) const;
+
         /** @brief Captures detached Navigation evaluation for one exact authoring Scene and query stage.
          * @param workspace Controller owning the matching document and registry pin.
          * @param scene Current committed editor preview Scene.

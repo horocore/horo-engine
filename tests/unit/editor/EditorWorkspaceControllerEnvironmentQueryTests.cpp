@@ -339,6 +339,12 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     bool framePoint = false;
     bool frameWinner = false;
     bool editBeforeFrame = false;
+    bool sidecarBeforeFrame = false;
+    const auto changeSidecar = [&] {
+        std::ofstream sidecar(project.root / (std::string{Project::Path} + ".horo"), std::ios::binary | std::ios::app);
+        sidecar << '\n';
+        REQUIRE(static_cast<bool>(sidecar));
+    };
     bool movedFilterEarlier = false;
     SECTION("registered provider choices are named and used only with the host grants") {
         auto selection = location;
@@ -514,6 +520,10 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
             framePoint = true;
             editBeforeFrame = true;
         }
+        SECTION("a changed identity sidecar revokes a delayed frame action") {
+            framePoint = true;
+            sidecarBeforeFrame = true;
+        }
     }
     SECTION("a winning point outside the even sample retains its score and can be framed") {
         frameWinner = true;
@@ -551,6 +561,13 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
         submit(pinned);
         expected = Stale;
     }
+    SECTION("sidecar edits after opening prevent preview submission") {
+        changeSidecar();
+        submit(pinned);
+        expected = Stale;
+        REQUIRE(document.preview.diagnostic);
+        CHECK(document.preview.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+    }
     SECTION("only verified saved inputs publish after the ranking worker finishes") {
         submit(pinned);
         REQUIRE(document.preview.status == Running);
@@ -573,9 +590,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
             expected = Stale;
         }
         SECTION("the identity sidecar changes before the owner can verify the completed ranking") {
-            std::ofstream sidecar(project.root / (std::string{Project::Path} + ".horo"), std::ios::binary | std::ios::app);
-            sidecar << '\n';
-            REQUIRE(static_cast<bool>(sidecar));
+            changeSidecar();
             expected = Stale;
         }
         controller.UpdateEnvironmentQueryPreview();
@@ -649,6 +664,16 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
         navigation.action = EnvironmentQueryPreviewAction::FocusCandidate;
         navigation.previewEvidence = document.preview.snapshot;
         navigation.candidate = sample.index;
+        if (sidecarBeforeFrame) {
+            changeSidecar();
+            submit(navigation);
+            CHECK(model.viewportCamera.target == initialTarget);
+            CHECK(document.preview.status == Stale);
+            CHECK_FALSE(document.preview.snapshot);
+            REQUIRE(document.preview.diagnostic);
+            CHECK(document.preview.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+            return;
+        }
         if (editBeforeFrame) {
             transform.translation.x += 1;
             controller.ProcessCommand(

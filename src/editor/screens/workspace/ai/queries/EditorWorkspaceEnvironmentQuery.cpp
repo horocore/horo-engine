@@ -706,6 +706,20 @@ namespace Horo::Editor {
             {projectRoot, asset->id, definition.Value(), scene, actor.Value().entity, actor.Value().point, stage});
     }
 
+    /** @copydoc EnvironmentQueryWorkspaceState::MatchesSavedPreviewInput */
+    bool EditorWorkspaceController::EnvironmentQueryWorkspaceState::MatchesSavedPreviewInput(
+        const EnvironmentQueryWorkspaceDocument &document, const Assets::AssetCookInputSnapshot &input) const {
+        const auto draft = drafts.find(document.identity.instance);
+        const auto *source = input.Find(document.asset);
+        if (document.dirty || document.conflict || draft == drafts.end() || !source || source->sourceDigest != document.source ||
+            source->bytes.size() != draft->second.acceptedBytes)
+            return false;
+        // The cook metadata digest omits byte-level edits that invalidate the editor's saved identity.
+        const auto sidecar = EnvironmentQueryWorkspaceSource::CaptureQuerySidecar(input.SourceRoot(), source->record);
+        return sidecar.HasValue() && sidecar.Value().exists && sidecar.Value().digest == draft->second.sidecar &&
+               input.VerifyUnchanged().HasValue();
+    }
+
     /** @copydoc EditorWorkspaceController::StartEnvironmentQueryPreview */
     Result<void> EditorWorkspaceController::StartEnvironmentQueryPreview(EnvironmentQueryWorkspaceDocument &document,
                                                                          const EnvironmentQueryPreviewRequest &request) {
@@ -725,7 +739,7 @@ namespace Horo::Editor {
         auto captured = CaptureQuerySource(ProjectRoot(), m_assetRegistry, document.asset);
         if (captured.HasError())
             return Result<void>::Failure(captured.ErrorValue());
-        if (captured.Value().Sources().front().sourceDigest != request.source || captured.Value().VerifyUnchanged().HasError())
+        if (!m_environmentQuery->MatchesSavedPreviewInput(document, captured.Value()))
             return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
 
         auto plan = AI::EnvironmentQueryPlan::Compile(*document.query, *m_querySchema);
@@ -837,8 +851,7 @@ namespace Horo::Editor {
             return;
         }
         const auto source = CaptureQuerySource(ProjectRoot(), m_assetRegistry, document.asset);
-        if (source.HasError() || source.Value().Sources().front().sourceDigest != request.source ||
-            source.Value().VerifyUnchanged().HasError()) {
+        if (source.HasError() || !m_environmentQuery->MatchesSavedPreviewInput(document, source.Value())) {
             preview = {.status = EnvironmentQueryPreviewStatus::Stale, .diagnostic = MakeError(Assets::AssetSourceErrors::Conflict)};
             return;
         }
