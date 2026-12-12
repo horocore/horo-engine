@@ -9,7 +9,7 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
-#include <stdexcept>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 
@@ -193,8 +193,10 @@ namespace Horo::Assets {
                 result = Result<AssetLoadResult>::Failure(MakeError(AssetErrors::LoadCancelled));
                 state.store(Cancelled);
             } else if (loaded.HasError()) {
-                const bool wasCancelled = loaded.ErrorValue().code.Value() == "asset.load.cancelled";
-                result = Result<AssetLoadResult>::Failure(loaded.ErrorValue());
+                const auto &error = loaded.ErrorValue();
+                const bool wasCancelled = error.domain.Value() == AssetErrors::LoadCancelled.domain.Value() &&
+                                          error.code.Value() == AssetErrors::LoadCancelled.code.Value();
+                result = Result<AssetLoadResult>::Failure(error);
                 state.store(wasCancelled ? Cancelled : Failed);
             } else {
                 result = Result<AssetLoadResult>::Success(AssetLoadResult{id, revision, std::move(loaded).Value()});
@@ -324,7 +326,7 @@ namespace Horo::Assets {
             try {
                 Result<std::vector<std::uint8_t>> loaded = provider->Load(request->id, cancellation);
                 request->Complete(loaded, cancellation);
-            } catch (const std::exception &) {  // NOSONAR(cpp:S1181)
+            } catch (...) {  // NOSONAR(cpp:S1181) Provider exceptions must leave the accepted request terminal.
                 request->Fail(AssetErrors::ProviderReadFailed);
             }
         });

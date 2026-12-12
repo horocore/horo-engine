@@ -120,6 +120,54 @@ namespace {
         REQUIRE((loaded.ErrorValue().code.Value() == "asset.provider.read_failed"));
     }
 
+    TEST_CASE("Async provider failures publish once and release bounded capacity", "[unit][runtime][assets][provider-fault]") {
+        struct FaultProvider final : IAssetProvider {
+            enum class Fault { ForeignException, UnrelatedCode, Cancellation };
+            Fault fault{Fault::ForeignException};
+
+            Result<bool> Exists(AssetId, const CancellationToken &) const override {
+                return Result<bool>::Success(true);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(AssetId, const CancellationToken &) const override {
+                if (fault == Fault::ForeignException)
+                    throw 17;
+                const auto domain = fault == Fault::Cancellation ? "horo.asset" : "test.provider";
+                return Result<std::vector<std::uint8_t>>::Failure(
+                    Error{ErrorCode{"asset.load.cancelled"}, ErrorDomainId{domain}, ErrorSeverity::Error, "provider error", {}});
+            }
+        } provider;
+        SECTION("Foreign exception") {
+            provider.fault = FaultProvider::Fault::ForeignException;
+        }
+        SECTION("Same code in an unrelated domain") {
+            provider.fault = FaultProvider::Fault::UnrelatedCode;
+        }
+        SECTION("Typed cancellation") {
+            provider.fault = FaultProvider::Fault::Cancellation;
+        }
+
+        const AssetId id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetLoadService service{jobs, provider, 1};
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto submitted = service.LoadAsync(registry.Snapshot(), id);
+            REQUIRE(submitted.HasValue());
+            auto handle = std::move(submitted).Value();
+            CHECK(handle.Wait().HasValue());
+            const bool cancelled = provider.fault == FaultProvider::Fault::Cancellation;
+            CHECK(handle.State() == (cancelled ? AssetLoadState::Cancelled : AssetLoadState::Failed));
+            const auto result = handle.TakeResult();
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == (provider.fault == FaultProvider::Fault::ForeignException
+                                                          ? "asset.provider.read_failed"
+                                                          : "asset.load.cancelled"));
+            CHECK(handle.TakeResult().ErrorValue().code.Value() == "asset.load.consumed");
+        }
+    }
+
     TEST_CASE("Async Loads Capture Revision And Enforce Bounds", "[unit][runtime][assets]") {
         const AssetId id = Id("00112233-4455-6677-8899-aabbccddeeff");
         AssetRegistry registry;
