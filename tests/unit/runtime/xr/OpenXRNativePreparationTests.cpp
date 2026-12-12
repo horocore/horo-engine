@@ -1,6 +1,7 @@
 #include "support/OpenXRNativeTestSupport.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <thread>
 
 namespace Horo::Tests::OpenXR {
@@ -29,7 +30,11 @@ namespace Horo::Tests::OpenXR {
                 return graphics_.RequiredExtension();
             }
 
+            bool throwOnValidation{};
+
             Result<void> ValidatePreparation() const override {
+                if (throwOnValidation)
+                    throw std::runtime_error("scripted graphics validation failure");
                 return graphics_.ValidatePreparation();
             }
 
@@ -135,6 +140,31 @@ namespace Horo::Tests::OpenXR {
             CHECK(fixture.owner.Session() == fixture.Request().candidate);
         }
         REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR staged graphics validation exceptions preserve the prepared owner for retry", "[unit][xr][native]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        MutatingGraphics graphics{fixture.graphics, request};
+        OpenXRNativeSession owner{fixture.library, graphics, fixture.fence};
+        REQUIRE(owner.PrepareDiscovery(Discovery(fixture)).HasValue());
+        const auto preparation = Preparation(fixture);
+        graphics.throwOnValidation = true;
+        RequireFailureIdentity(owner.PreparedSystem(preparation), XRErrors::OperationUnavailable);
+        RequireFailureIdentity(owner.PrepareSession(preparation), XRErrors::OperationUnavailable);
+        CHECK(fixture.script.liveInstances == 1);
+        CHECK(fixture.script.liveSessions == 0);
+
+        graphics.throwOnValidation = false;
+        REQUIRE(owner.PrepareSession(preparation).HasValue());
+        graphics.throwOnValidation = true;
+        RequireFailureIdentity(owner.BorrowPreparedSession(preparation), XRErrors::OperationUnavailable);
+        CHECK(fixture.script.liveSessions == 1);
+        graphics.throwOnValidation = false;
+        REQUIRE(owner.BorrowPreparedSession(preparation).HasValue());
+        REQUIRE(owner.Close().HasValue());
+        CHECK(fixture.script.liveSessions == 0);
+        CHECK(fixture.script.liveInstances == 0);
     }
 
     TEST_CASE("OpenXR session creation rejects an unexpected success status and retires the returned child", "[unit][xr][native]") {

@@ -110,8 +110,10 @@ namespace Horo::XR::OpenXRInternal {
             (retainedPreflight_ && request.preflight.RuntimeGeneration() != retainedPreflight_->RuntimeGeneration()) ||
             (preparing_.IsValid() && preparing_.system.runtime != request.preflight.RuntimeGeneration()))
             return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightStale));
-        admitted = fence_->ValidatePreparation(request.preflight, request.activeAttempt);
-        return admitted.HasError() ? admitted : graphics_->ValidatePreparation();
+        return CapturePreparation([this, &request] {
+            auto current = fence_->ValidatePreparation(request.preflight, request.activeAttempt);
+            return current.HasError() ? current : graphics_->ValidatePreparation();
+        });
     }
 
     /** @copydoc OpenXRNativeSession::PrepareSession */
