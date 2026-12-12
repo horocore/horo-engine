@@ -19,6 +19,16 @@ namespace Horo::Audio::Backend::Sdl3Detail {
         [[nodiscard]] std::optional<std::uint64_t> Timestamp(std::uint64_t firstFrame, std::uint32_t frames, std::uint32_t rate,
                                                              std::uint64_t arrival, bool requireCorrelation) noexcept;
 
+        /** @brief Checks whether speech could still be waiting for its next callback at the requested stop.
+         * @param nextFrame Frame immediately after the final published block.
+         * @param maximumFrames Maximum frames in one pending callback.
+         * @param rate Sample rate in frames per second.
+         * @param cutoff Host clock immediately before detaching the producer.
+         * @return False when even the longest admitted callback is overdue beyond the speech clock tolerance.
+         */
+        [[nodiscard]] bool SpeechTailCurrent(std::uint64_t nextFrame, std::uint32_t maximumFrames, std::uint32_t rate,
+                                             std::uint64_t cutoff) const noexcept;
+
     private:
         std::optional<std::uint64_t> origin_;
     };

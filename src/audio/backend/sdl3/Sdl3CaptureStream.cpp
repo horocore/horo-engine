@@ -95,6 +95,19 @@ namespace Horo::Audio::Backend::Sdl3Detail {
         return origin + *start;
     }
 
+    /** @copydoc CaptureClock::SpeechTailCurrent */
+    bool CaptureClock::SpeechTailCurrent(const std::uint64_t nextFrame, const std::uint32_t maximumFrames, const std::uint32_t rate,
+                                         const std::uint64_t cutoff) const noexcept {
+        constexpr auto Maximum = std::numeric_limits<std::uint64_t>::max();
+        if (!origin_ || !rate || !maximumFrames || nextFrame > Maximum - maximumFrames)
+            return false;
+        const auto offset = SampleOffset(nextFrame + maximumFrames, rate);
+        if (!offset || *offset > Maximum - *origin_)
+            return false;
+        const auto latest = *origin_ + *offset;
+        return cutoff <= latest || cutoff - latest <= MaximumSpeechClockSkew;
+    }
+
     /** @copydoc CapturePermission */
     AudioCapturePermission CapturePermission() noexcept {
         const auto driver = CaptureDriver();
@@ -126,7 +139,14 @@ namespace Horo::Audio::Backend::Sdl3Detail {
 
     /** @copydoc CaptureStream::Finish */
     AudioCaptureBuffer CaptureStream::Finish() noexcept {
+        const auto cutoff = purpose_ == Sdl3CapturePurpose::Speech ? SDL_GetTicksNS() : 0;
         Detach();
+        // Only after detachment are the callback's clock and frame count stable. A stalled producer may never publish another block.
+        if (purpose_ == Sdl3CapturePurpose::Speech && firstFrame_ != 0) {
+            const auto &descriptor = *buffer_.Descriptor();
+            if (!clock_.SpeechTailCurrent(firstFrame_, descriptor.maximumFrames, descriptor.format.sampleRate, cutoff))
+                activity_.store(Sdl3CaptureActivityState::Faulted);
+        }
         return std::move(buffer_);
     }
 

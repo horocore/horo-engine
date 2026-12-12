@@ -64,6 +64,22 @@ namespace Horo::Audio::Backend {
             CHECK_FALSE(clock.Timestamp(std::numeric_limits<std::uint64_t>::max(), Frames, Rate, 2'000'000'000, true));
         }
 
+        TEST_CASE("SDL speech sealing rejects a stalled callback even without a later sample", "[audio][sdl3][capture]") {
+            Sdl3Detail::CaptureClock clock;
+            constexpr std::uint32_t rate = 48'000;
+            constexpr std::uint32_t frames = 480;
+            constexpr std::uint64_t stop = 1'270'000'001;
+            CHECK_FALSE(clock.SpeechTailCurrent(frames, frames, rate, stop));
+            REQUIRE(clock.Timestamp(0, frames, rate, 1'010'000'000, true));
+            // The next 10 ms block can be in flight, plus the same 250 ms skew allowed for an arriving callback.
+            CHECK(clock.SpeechTailCurrent(frames, frames, rate, stop - 1));
+            CHECK_FALSE(clock.SpeechTailCurrent(frames, frames, rate, stop));
+            CHECK_FALSE(clock.SpeechTailCurrent(std::numeric_limits<std::uint64_t>::max(), frames, rate, stop));
+            CHECK_FALSE(clock.SpeechTailCurrent(frames, frames, 0, stop));
+            REQUIRE(clock.Timestamp(frames, frames, rate, 1'020'000'000, true));
+            CHECK(clock.SpeechTailCurrent(2 * frames, frames, rate, stop));
+        }
+
         /** @brief Creates an independent capture backend for the SDL dummy driver selected by CTest. */
         std::unique_ptr<Sdl3AudioBackend> MakeBackend() {
             const Sdl3AudioBackendConfig config{.owner = AudioRuntimeId::Create(731).Value(), .clockDomain = 4};
