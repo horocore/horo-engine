@@ -397,6 +397,23 @@ namespace Horo::Tests::OpenXR {
                                XRErrors::OperationUnavailable);
         REQUIRE(fixture.owner.SampleSpatialAnchor(scope, world, anchor.Value(), observedAt).HasValue());
 
+        SECTION("undocumented store close status keeps the connection for retirement") {
+            fixture.script.fail = "anchor-store-close";
+            fixture.script.failureResult = XR_TIMEOUT_EXPIRED;
+            const auto closed = fixture.owner.CloseSpatialAnchorStore(scope);
+            const auto retired = fixture.owner.RetireSession();
+            fixture.script.fail = {};
+
+            CHECK(closed.HasError());
+            CHECK(retired.HasError());
+            CHECK(fixture.script.liveSessions == 1);
+            CHECK(std::ranges::count(fixture.script.calls, "anchor-store-close") == 2);
+            REQUIRE(fixture.owner.RetireSession().HasValue());
+            CHECK(std::ranges::count(fixture.script.calls, "anchor-store-close") == 3);
+            CHECK(fixture.script.liveSessions == 0);
+            REQUIRE(fixture.owner.Close().HasValue());
+            return;
+        }
         SECTION("one event batch cannot restore a withdrawn anchor or store grant") {
             InterruptAnchorFocus(fixture.owner, *lifecycle, fixture.script.lastSession);
             RequireFailureIdentity(publication->Read(scope, anchor.Value(), observedAt), XRErrors::IdentityStale);
