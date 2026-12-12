@@ -1736,6 +1736,10 @@ a fresh transaction, not a half-old/half-new binding.
 
 ## Host Environments, Account State And Cloud
 
+[ADR-183](../../adr/183-persistent-world-scope-and-consistency.md) proposes the
+consistency and recovery contract for optional persistent server worlds. Ordinary
+local profiles and checkpoint captures remain independent of repository services.
+
 The host owns one `CloudSaveConflictPresenter` per review surface. Publish a new
 status whenever a binding, policy, provider observation or catalog changes. Only
 the immutable `CloudSavePanelView` goes to the panel. Local and remote generation,
