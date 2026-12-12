@@ -1578,6 +1578,16 @@ An unavailable optional provider can use the existing core stereo fallback
 only if stereo panning satisfies the requested capability. A hard binaural
 requirement fails admission in that case.
 
+`SpatialObjectPlan::Preflight` binds up to 128 mono voices to a verified
+provider, device epoch and capability revision. Mandatory objects rank first,
+then higher priority and lower stable voice slot. Insufficient mandatory capacity
+rejects the generation. Only explicitly optional stereo-panning voices can fall
+back through the ordinary static bed. Projection validates the speaker bed and
+moving signals each block, returning borrowed Horo PCM, listener-relative metres
+and logical slot order. Device or capability changes invalidate the packet and
+require a fresh preflight. The private test endpoint simulates this contract.
+Platform object support remains subject to native provider qualification.
+
 `AudioSpatialProviderRegistry` binds a trusted output epoch and prepares
 first-party HRTF or explicitly compatible core stereo plus required acoustic
 capabilities before publication. Generation, epoch or requirement failures

@@ -54,6 +54,7 @@ add_library(HoroAudioDsp STATIC
         audio/dsp/AcousticReflectionRenderer.cpp
         audio/dsp/DisjointAudioDSPStorage.h
         audio/dsp/SpatialVoiceProvider.cpp
+        audio/dsp/SpatialObjectOutput.cpp
         audio/dsp/AudioSpatialProviderRegistry.cpp
         audio/dsp/HrtfVoice.cpp
         audio/dsp/SoundGeneratorCompiler.cpp
