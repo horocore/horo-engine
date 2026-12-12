@@ -1,5 +1,6 @@
 add_executable(HoroAudioEditorPreviewTests
     support/AllocationProbe.cpp
+    unit/runtime/audio/AudioBackendAllocationProbe.cpp
     unit/runtime/audio/AudioFrontendTests.cpp
     unit/runtime/audio/AudioCinematicTests.cpp
     unit/runtime/audio/AudioGeneratorControlTests.cpp

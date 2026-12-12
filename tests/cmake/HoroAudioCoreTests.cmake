@@ -125,6 +125,7 @@ horo_register_catch_test(HoroAudioDspTests LABELS "unit;audio;headless")
 target_sources(HoroAudioPlaybackPublicHeaderConsumer PRIVATE support/AudioRepeatedPlaybackPublicContract.cpp)
 add_executable(HoroAudioPlaybackTests
     support/AllocationProbe.cpp
+    unit/runtime/audio/AudioBackendAllocationProbe.cpp
     unit/runtime/audio/AudioVoicePlaybackTests.cpp
     unit/runtime/audio/AudioMusicPlaylistTests.cpp
     unit/runtime/audio/AudioMusicStemGroupTests.cpp
@@ -145,6 +146,7 @@ horo_register_catch_test(HoroAudioPlaybackTests LABELS "unit;audio;headless")
 target_sources(HoroAudioVoiceRenderPublicHeaderConsumer PRIVATE support/AudioVoiceRenderPublicContract.cpp)
 add_executable(HoroAudioVoiceRenderTests
     support/AllocationProbe.cpp
+    unit/runtime/audio/AudioBackendAllocationProbe.cpp
     unit/runtime/audio/AudioVoiceRenderRuntimeTests.cpp
     unit/runtime/audio/AudioDialogueTests.cpp
     unit/runtime/audio/GeneratorVoicePoolTests.cpp

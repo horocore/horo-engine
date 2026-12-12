@@ -1,5 +1,6 @@
 #include "AudioStreamingTestFixture.h"
 #include "AudioVoiceRenderTestFixture.h"
+#include "Horo/Audio/AudioErrors.h"
 
 #include <charconv>
 #include <cstdlib>
@@ -140,6 +141,27 @@ namespace Horo::Tests::VoiceRenderFixture {
             REQUIRE(service->Shutdown().HasValue());
             REQUIRE(package.opens.load() == 2);
             REQUIRE(package.releases.load() == package.opens.load());
+        }
+
+        TEST_CASE("Null backend allocations honor one-shot failure and recover on the next epoch", "[audio][headless][allocation]") {
+            const auto failed = [] {
+                AllocationProbe::ScopedFailure failNext;
+                return Backend::CreateNullAudioBackend({Owner, 1, 1, 1});
+            }();
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == Audio::AudioErrors::MemoryAllocationFailed.code.Value());
+
+            const auto allocations = AllocationProbe::Count();
+            const auto frees = AllocationProbe::FreeCount();
+            {
+                auto retry = Backend::CreateNullAudioBackend({Owner, 1, 2, 1});
+                if (retry.HasError())
+                    FAIL("Backend construction did not recover");
+            }
+            const auto requests = AllocationProbe::Count() - allocations;
+            const auto releases = AllocationProbe::FreeCount() - frees;
+            CHECK(requests != 0);
+            CHECK(requests == releases);
         }
 
         TEST_CASE("Headless audio soak retires callbacks graphs voices and stream workers", "[audio][soak][headless]") {
