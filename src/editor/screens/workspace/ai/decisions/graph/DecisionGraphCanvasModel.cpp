@@ -58,12 +58,20 @@ namespace Horo::Editor {
                 }
             }
             out.links.reserve(tree.Edges().size());
+            AI::BehaviorTreeNodeId parent;
+            std::size_t childRank{};
             for (const auto &edge : tree.Edges()) {
                 const bool child = edge.kind == AI::BehaviorTreeEdgeKind::Child;
                 out.links.push_back({child ? GraphLinkRole::Child : GraphLinkRole::Service, edge.id.Value(), pins.at(edge.sourcePin),
                                      pins.at(edge.targetPin)});
-                if (child)
-                    out.nodes[nodes.at(edge.targetNode)].incomingOrder = edge.order;
+                if (!child)
+                    continue;
+                // Edges are canonical by source, kind and order. Authored order keys can have gaps after edits.
+                if (parent != edge.sourceNode) {
+                    parent = edge.sourceNode;
+                    childRank = 0;
+                }
+                out.nodes[nodes.at(edge.targetNode)].incomingOrder = childRank++;
             }
         }
 
