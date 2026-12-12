@@ -1393,6 +1393,46 @@ namespace {
         CHECK(ValidateBindingProfile(actions, mixed).IsValid());
     }
 
+    TEST_CASE("An essential digital action cannot rely solely on wheel impulses with a hold threshold",
+              "[unit][runtime][input][accessibility]") {
+        const auto kind = GENERATE(BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
+        const bool sticky = GENERATE(false, true);
+        CAPTURE(kind, sticky);
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        InputBinding wheel{.kind = kind, .requiredModifiers = {.control = sticky}};
+        wheel.accessibility = {.digital = {.toggle = sticky, .holdMicroseconds = 10}, .stickyModifiers = sticky};
+        InputService input;
+        auto &router = input.Router();
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, false, {wheel}}}).HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        const auto sample = [&](const FrameNumber frame, const bool scroll) {
+            input.BeginFrame(frame, InputSampleTime{frame * 20});
+            input.Collector().SetModifiers({.control = sticky && scroll});
+            if (scroll)
+                input.Collector().AddPointerWheel(1.0F, 1.0F);
+            static_cast<void>(input.CommitFrame());
+            return router.ReadAction(context, jump);
+        };
+        REQUIRE_FALSE(sample(1, false).down);
+        CHECK_FALSE(sample(2, true).pressed);
+        CHECK_FALSE(sample(3, true).pressed);
+        CHECK_FALSE(sample(4, false).down);
+
+        const auto key = KeyBinding(Key::K);
+        const std::array actions{ActionDescriptor{jump, ActionValueType::Digital, play, true, {key}}};
+        const auto report = ValidateBindingProfile(actions, {.overrides = {{jump, {wheel}}}});
+        CHECK(report.diagnostics.size() == 1);
+        if (!report.diagnostics.empty())
+            CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+        CHECK(ValidateBindingProfile(actions, {.overrides = {{jump, {wheel, key}}}}).IsValid());
+        wheel.accessibility.digital.holdMicroseconds = 0;
+        CHECK(ValidateBindingProfile(actions, {.overrides = {{jump, {wheel}}}}).IsValid());
+        REQUIRE(router.SetProfile({.overrides = {{jump, {wheel}}}}).HasValue());
+        REQUIRE_FALSE(sample(5, false).down);
+        CHECK(sample(6, true).pressed);
+    }
+
     TEST_CASE("A zero scale preserves the press edge of a required digital action", "[unit][runtime][input]") {
         const InputContextId contextId{"gameplay"};
         const ActionId action{"jump"};

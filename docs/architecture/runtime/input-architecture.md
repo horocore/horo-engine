@@ -790,8 +790,10 @@ modifier combination. Axes requiring different modifiers cannot form a
 diagonal. A chord-gated axis can contribute only when its own deadzone
 also applies. Axes requiring a subset of the same keys, including no
 keys, impose their deadzones even at zero scale. Digital actions still
-deliver press and release edges when the scale is zero. The editor clears a
-saved-profile verdict when the router configuration changes.
+deliver press and release edges when the scale is zero. Each wheel impulse
+starts a new press, so a wheel binding with a positive hold duration cannot
+satisfy a required digital action on its own. The editor clears a saved-profile
+verdict when the router configuration changes.
 
 Keyboard/pointer player ownership is explicit through `AssignKeyboardMouse`.
 Player zero owns those controls initially. Player-filtered reads exclude other

@@ -447,7 +447,12 @@ namespace Horo::Input {
         /** @brief Rejects only proven silent mappings. A diagonal requires simultaneously eligible components. */
         bool HasEffectiveBinding(const ActionValueType type, const std::span<const InputBinding> bindings) noexcept {
             if (type == ActionValueType::Digital)
-                return !bindings.empty();  // Press/release edges are independent of scale.
+                return std::ranges::any_of(bindings, [](const InputBinding &binding) {
+                    // Every wheel impulse starts a fresh press, so it cannot satisfy a positive hold duration.
+                    using enum BindingControlKind;
+                    const bool wheel = binding.kind == PointerWheelX || binding.kind == PointerWheelY;
+                    return !wheel || binding.accessibility.digital.holdMicroseconds == 0;
+                });
             for (const auto &binding : bindings) {
                 if (binding.scale == 0.0F)
                     continue;
