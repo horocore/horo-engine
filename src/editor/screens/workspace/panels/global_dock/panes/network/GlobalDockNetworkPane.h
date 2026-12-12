@@ -32,6 +32,7 @@ namespace Horo::Editor {
             const Application::INetworkDebuggerQuery *query{};
             Application::INetworkDebuggerControl *control{};
             Application::INetworkPreviewControl *preview{};
+            Application::INetworkObjectNavigation *navigation{};
         };
 
         /** @brief Bind an ordered preview roster. A source change takes effect on the next frame.
@@ -68,13 +69,15 @@ namespace Horo::Editor {
             Divergence,
             Budget,
             RpcLog,
+            Objects,
             Count
         };
         void DrawToolbar(float width, const EditorGuiContext &context);
         /** @brief Copied typed evidence retained independently of a producer ring slot. */
         using Record = std::variant<Network::NetworkConnectionRecord, Network::NetworkReplicationRecord, Network::NetworkRpcRecord,
                                     Network::NetworkPredictionRecord, Network::NetworkInterestRecord, Network::NetworkCaptureRecord,
-                                    Network::NetworkPredictionDivergence, Network::NetworkScheduleRecord, Network::NetworkRpcEvent>;
+                                    Network::NetworkPredictionDivergence, Network::NetworkScheduleRecord, Network::NetworkRpcEvent,
+                                    Network::NetworkObjectRecord>;
 
         /** @brief Pins one record to its exact source and publication revision. */
         struct Selection {
@@ -84,6 +87,9 @@ namespace Horo::Editor {
             Record record;
         };
 
+        void RefreshObjectSelection(const Network::NetworkDebuggerSnapshot &next);
+        void DrawObjectDetails(float width, const EditorGuiContext &context, const Network::NetworkObjectRecord &record) const;
+        void DrawPageControls(float width, const EditorGuiContext &context);
         void DrawOverview(float width, const EditorGuiContext &context) const;
         void DrawEvidence(float width, const EditorGuiContext &context);
         void DrawDetails(float width, const EditorGuiContext &context);

@@ -1342,6 +1342,19 @@ accepted through the commands.
 
 #### Published evidence
 
+For object inspection, call `InspectReplicationObjects` before each debugger
+publication with one live world lease and the selected recipient's sorted,
+authorized routing evidence. Keep the optional capture and selected baseline
+alive through the call only. The projector checks the exact mapping and role
+publication. A page copies up to 32 occurrences and eight field IDs per matching
+schema. It reports both totals, retaining neither values nor mapping or capture
+pins. An absent or different schema version leaves the mapping visible as unknown.
+A publication without inspection clears the page. A changed world or recipient
+resets paging. The panel searches the displayed page. Row selection follows the
+exact epoch, slot and generation and is cleared on recipient or source changes.
+Optional navigation is an editor host capability. Re-resolve the exact selected
+object against the stamped revision before revealing an entity or authored source.
+
 An independent 64-event RPC log records registered peer receipts, gameplay
 execution and retirement. Global size, session and thread guards still run before
 instrumentation. The registered peer supplies sender identity and direction.

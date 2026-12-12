@@ -70,7 +70,7 @@ namespace {
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
             for (const auto *key :
-                 {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget", "rpc_log"}) {
+                 {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget", "rpc_log", "objects"}) {
                 if (target == "next_source" || target == key)
                     break;
                 const std::string full = std::string{"workspace.global_dock.network."} + key;
@@ -417,4 +417,84 @@ TEST_CASE("Preview chips submit only against the authorized live application sou
     harness.Click(pane, "preview.clear");
     CHECK(preview.submissions == 1);
     pane.Detach();
+}
+
+TEST_CASE("Object inspection refreshes details by exact occurrence through row changes and reuse", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(88, 5, true));
+    const auto source = service.Producer().Source();
+    NetworkObjectPage page;
+    page.session = NetworkSessionGeneration::Create(91).Value();
+    page.recipient = NetworkPeerId::Create(52).Value();
+    page.mappingRevision = 1;
+    page.size = page.total = 1;
+    auto &item = page.records[0];
+    const auto epoch = ReplicationAuthorityEpoch::Create(14).Value();
+    item.object = NetworkObjectId::Create(epoch, 84, 1).Value();
+    item.entityGeneration = 3;
+    item.schema = ReplicationSchemaId::Create(99234).Value();
+    item.version = {1, 0};
+    item.role = ReplicationExecutionRole::AuthorityServer;
+    item.cadence = NetworkObjectCadence::Dormant;
+    item.groups = 0x40;
+    item.lastUpdate = 47351;
+    const auto publish = [&] {
+        REQUIRE(service.Producer().Observe(source, page));
+        REQUIRE(service.Publish(source));
+    };
+    publish();
+    pane.Attach(&service, &service);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "objects");
+    harness.Draw(pane);
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("14:84:1") != std::string::npos);
+    CHECK(harness.visibleText.find("Dormant") != std::string::npos);
+    CHECK(harness.visibleText.find("0x40") != std::string::npos);
+    auto &tables = ImGui::GetCurrentContext()->Tables;
+    REQUIRE(tables.GetAliveCount() == 1);
+    auto *table = tables.GetByIndex(0);
+    REQUIRE(table);
+    auto &io = ImGui::GetIO();
+    io.AddMousePosEvent(table->OuterRect.Min.x + 10, (table->RowPosY1 + table->RowPosY2) * 0.5F);
+    harness.Draw(pane);
+    io.AddMouseButtonEvent(0, true);
+    harness.Draw(pane);
+    io.AddMouseButtonEvent(0, false);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    INFO(harness.visibleText);
+    REQUIRE(harness.visibleText.find("Unknown descriptor") != std::string::npos);
+    CHECK(harness.visibleText.find("47351") != std::string::npos);
+    page.size = page.total = 2;
+    ++page.mappingRevision;
+    auto &moved = page.records[1];
+    moved = item;
+    moved.descriptorKnown = true;
+    moved.fields[0] = FieldId::Create(37456).Value();
+    moved.fieldCount = 1;
+    moved.lastUpdate = 47352;
+    item.object = NetworkObjectId::Create(epoch, 1, 1).Value();
+    publish();
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("37456") != std::string::npos);
+    CHECK(harness.visibleText.find("47352") != std::string::npos);
+    CHECK(harness.visibleText.find("Uykuda") != std::string::npos);
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    moved.object = moved.object.NextGeneration().Value();
+    ++page.mappingRevision;
+    publish();
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("37456") == std::string::npos);
+    CHECK(harness.visibleText.find("14:84:2") != std::string::npos);
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("14:84:2") == std::string::npos);
 }

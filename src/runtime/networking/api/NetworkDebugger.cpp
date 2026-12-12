@@ -79,6 +79,7 @@ namespace Horo::Network {
         sequence_ = 0;
         std::scoped_lock lock{mutex_};
         commandCount_ = 0;
+        objectOffset_ = 0;
         published_ = current_;
         return true;
     }
@@ -189,6 +190,45 @@ namespace Horo::Network {
         return true;
     }
 
+    /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkObjectPage &page) noexcept {
+        if (!Admits(source) || !page.session.IsValid() || !page.recipient.IsValid() || !page.mappingRevision || page.first > page.total ||
+            page.first % page.records.size() != 0 || page.size != std::min(page.records.size(), page.total - page.first))
+            return false;
+        for (std::size_t i = 0; i < page.size; ++i) {
+            const auto &r = page.records[i];
+            if (!r.object.IsValid() || !r.schema.IsValid() || !r.version.IsValid() || !r.entityGeneration ||
+                r.cadence >= NetworkObjectCadence::Count || r.role > ReplicationExecutionRole::Count ||
+                (!r.descriptorKnown && r.fieldCount) ||
+                (i && (r.object.Epoch() != page.records[0].object.Epoch() || r.object.Slot() <= page.records[i - 1].object.Slot())))
+                return false;
+            for (std::size_t j = 0; j < std::min(r.fieldCount, r.fields.size()); ++j)
+                if (!r.fields[j].IsValid() || (j && r.fields[j] <= r.fields[j - 1]))
+                    return false;
+        }
+        current_.objects = page;
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::RequestObjects */
+    bool NetworkDebugger::RequestObjects(const NetworkDiagnosticSource &source, std::uint64_t revision, bool next) {
+        std::scoped_lock lock{mutex_};
+        const auto &page = published_.objects;
+        if (!published_.attached || !published_.enabled || published_.source != source || published_.revision != revision || !page.size)
+            return false;
+        if (next ? page.size >= page.total - page.first : page.first == 0)
+            return false;
+        objectOffset_ = next ? page.first + page.size : page.first - page.records.size();
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::ObjectOffset */
+    std::size_t NetworkDebugger::ObjectOffset(NetworkSessionGeneration session, NetworkPeerId recipient) const {
+        std::scoped_lock lock{mutex_};
+        const auto &page = published_.objects;
+        return page.session == session && page.recipient == recipient ? objectOffset_ : 0;
+    }
+
     /** @copydoc NetworkDebugger::Publish */
     bool NetworkDebugger::Publish(const NetworkDiagnosticSource &source, const std::uint64_t now,
                                   const NetworkMetricSnapshot *metrics) noexcept {
@@ -215,6 +255,7 @@ namespace Horo::Network {
                     current_.replication = {};
                     current_.rpc = {};
                     current_.rpcEvents = {};
+                    current_.objects = {};
                     current_.prediction = {};
                     current_.divergence = {};
                     current_.scheduling = {};
@@ -231,7 +272,11 @@ namespace Horo::Network {
         }
         current_.publishedNanoseconds = now;
         ++current_.revision;
+        if (current_.objects.session != published_.objects.session || current_.objects.recipient != published_.objects.recipient ||
+            objectOffset_ >= current_.objects.total)
+            objectOffset_ = current_.objects.first;
         published_ = current_;
+        current_.objects = {};
         return true;
     }
 
@@ -260,6 +305,7 @@ namespace Horo::Network {
             ++current_.revision;
         std::scoped_lock lock{mutex_};
         commandCount_ = 0;
+        objectOffset_ = 0;
         published_ = current_;
     }
 }  // namespace Horo::Network

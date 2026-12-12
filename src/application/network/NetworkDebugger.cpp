@@ -65,4 +65,9 @@ namespace Horo::Application {
             return false;
         return producer_.Request(source, revision, action);
     }
+
+    /** @copydoc NetworkDebuggerService::RequestObjects */
+    bool NetworkDebuggerService::RequestObjects(const Network::NetworkDiagnosticSource &source, std::uint64_t revision, bool next) {
+        return Query().state == NetworkDebuggerState::Live && producer_.RequestObjects(source, revision, next);
+    }
 }  // namespace Horo::Application

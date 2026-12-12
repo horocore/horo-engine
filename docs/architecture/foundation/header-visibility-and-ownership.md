@@ -1673,6 +1673,14 @@ NetworkRuntime and WorldStreaming retain their independent dependency boundaries
 Existing non-streaming hosts require no changes. The generated consumer and
 streaming interest tests exercise the opt-in adapter.
 
+## NET-008.9 Replication inspection boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationInspection.h`.
+Hosts opt in by projecting a page of recipient-authorized objects from the current
+read lease at publication. The Net pane sees only fixed-size identity metadata.
+Existing replication callers need no changes. Rebuild consumers of the debugger
+snapshot and application controls. The mode consumer covers the runtime include.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

@@ -68,6 +68,18 @@ namespace Horo::Application {
         [[nodiscard]] virtual bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t revision, NetworkPreviewAction action) = 0;
     };
 
+    /** @brief Optional editor host selection. Implementations re-resolve the exact occurrence before navigation. */
+    class INetworkObjectNavigation {
+    public:
+        virtual ~INetworkObjectNavigation() = default;
+        /** @brief Reveal an entity or its authored source without editing simulation data.
+         * @param source Exact display lifetime. @param revision Displayed publication.
+         * @param session World generation. @param object Stable occurrence. @param authored Select authored source when true.
+         * @return Whether the host accepted the exact current selection. */
+        [[nodiscard]] virtual bool Reveal(Network::NetworkDiagnosticSource source, std::uint64_t revision,
+                                          Network::NetworkSessionGeneration session, Network::NetworkObjectId object, bool authored) = 0;
+    };
+
     /** @brief Read-only capability injected into the Net pane. */
     class INetworkDebuggerQuery {
     public:
@@ -86,6 +98,13 @@ namespace Horo::Application {
          * @param action Capture operation. @return True when queued; false for stale/disabled/detached evidence or backpressure. */
         [[nodiscard]] virtual bool Request(const Network::NetworkDiagnosticSource &source, std::uint64_t revision,
                                            Network::NetworkCaptureAction action) = 0;
+
+        /** @brief Request an adjacent object page if supported.
+         * @param source Displayed lifetime. @param revision Displayed publication. @param next Forward when true.
+         * @return True when accepted. Capture-only controls decline by default. */
+        [[nodiscard]] virtual bool RequestObjects(const Network::NetworkDiagnosticSource &, std::uint64_t, bool) {
+            return false;
+        }
     };
 
     /** @brief Host-owned application bridge; producer lifetime is owned here and outlives composed adapters.
@@ -112,6 +131,8 @@ namespace Horo::Application {
         /** @copydoc INetworkDebuggerControl::Request */
         [[nodiscard]] bool Request(const Network::NetworkDiagnosticSource &source, std::uint64_t revision,
                                    Network::NetworkCaptureAction action) override;
+        /** @copydoc INetworkDebuggerControl::RequestObjects */
+        [[nodiscard]] bool RequestObjects(const Network::NetworkDiagnosticSource &source, std::uint64_t revision, bool next) override;
         /** @brief Assesses immutable evidence using supplied monotonic time, for host adapters and deterministic tests.
          * @param snapshot Coherent producer evidence. @param nowNanoseconds Current process monotonic time.
          * @param staleAfterNanoseconds Positive maximum publication age. @return Explicit provenance state. */

@@ -219,6 +219,42 @@ namespace Horo::Network {
         std::uint64_t receivedBytes{};
     };
 
+    /** @brief Optional recipient cadence, separate from authority state. */
+    enum class NetworkObjectCadence : std::uint8_t {
+        Unknown,
+        Irrelevant,
+        Active,
+        Reduced,
+        Dormant,
+        Count
+    };
+
+    /** @brief Metadata for a mapped occurrence. No values, serializer pins, template intents or entity pointers. */
+    struct NetworkObjectRecord final {
+        NetworkObjectId object;
+        ReplicationSchemaId schema;
+        ReplicationSchemaVersion version;
+        std::uint32_t entityIndex{}, entityGeneration{};
+        std::uint64_t authoredObject{};
+        ReplicationExecutionRole role{ReplicationExecutionRole::Count};
+        NetworkPeerId owner{};
+        std::uint64_t groups{};
+        NetworkObjectCadence cadence{};
+        std::uint64_t lastUpdate{}, baselineRevision{};
+        bool descriptorKnown{};
+        std::array<FieldId, 8> fields{};
+        std::size_t fieldCount{}; /**< Total declared fields. Only the leading identifiers fit in fields. */
+    };
+
+    /** @brief A bounded, occurrence-sorted page of one recipient's relevant set at one mapping revision. */
+    struct NetworkObjectPage final {
+        NetworkSessionGeneration session;
+        NetworkPeerId recipient;
+        std::uint64_t mappingRevision{};
+        std::size_t first{}, total{}, size{};
+        std::array<NetworkObjectRecord, 32> records{};
+    };
+
     /** @brief Complete safe-point copy. Retaining this value never retains a runtime owner or mutable state. */
     struct NetworkDebuggerSnapshot final {
         NetworkDiagnosticSource source{};
@@ -237,6 +273,7 @@ namespace Horo::Network {
         NetworkDiagnosticHistory<NetworkScheduleRecord, 32> scheduling;
         std::uint64_t metricNanoseconds{}; /**< First observation of the current metric revision, independent of capture commands. */
         NetworkTrafficWindow traffic;
+        NetworkObjectPage objects;
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {
@@ -290,6 +327,17 @@ namespace Horo::Network {
         /** @brief Record one selected object's scheduler outcome.
          * @param source Exact producer lifetime. @param record One bounded decision. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkScheduleRecord &record) noexcept;
+        /** @brief Replace the pending inspection page for this publication only.
+         * @param source Pinned debugger identity. @param page Exact bounded recipient metadata. @return Whether accepted. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkObjectPage &page) noexcept;
+        /** @brief Select the adjacent inspection page without changing simulation.
+         * @param source Pinned identity. @param revision Displayed publication. @param next Forward when true.
+         * @return Whether a valid page transition was requested. */
+        [[nodiscard]] bool RequestObjects(const NetworkDiagnosticSource &source, std::uint64_t revision, bool next);
+        /** @brief Retrieve the display cursor on the owner thread.
+         * @param session Authoritative world. @param recipient Exact peer.
+         * @return Zero for a new selection, otherwise the requested first index. */
+        [[nodiscard]] std::size_t ObjectOffset(NetworkSessionGeneration session, NetworkPeerId recipient) const;
         /** @brief Publishes at an owner safe point and consumes bounded typed commands.
          * @param source Exact producer lifetime. @param nowNanoseconds Monotonic host time.
          * @param metrics Optional already-published metric evidence. @return False on invalid/stale input. */
@@ -318,6 +366,7 @@ namespace Horo::Network {
         NetworkDebuggerSnapshot published_;
         std::array<Command, 8> commands_{};
         std::size_t commandCount_{};
+        std::size_t objectOffset_{};
         std::uint64_t sequence_{};
     };
 
