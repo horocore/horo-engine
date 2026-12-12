@@ -94,6 +94,40 @@ namespace Horo::Physics {
             return durable;
         }
 
+#if HORO_TEST_PHYSICS_NATIVE
+        TEST_CASE("Empty solver scenes require a current project collision capture before publication",
+                  "[physics][authoring][journey][collision][empty-project]") {
+            Collision::Project project;
+            auto session = project.Open();
+            const auto document = session->Snapshot().Value();
+            auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+            PhysicsSceneActivationAuthority authority;
+            const auto definition = Definition();
+            auto scene = RequireScene(definition);
+            auto settings = PlaySettings(*document);
+            PhysicsSceneActivationParticipant original{*runtime, authority, settings};
+            auto pending = original.Prepare(definition, scene->View());
+            REQUIRE(pending.HasValue());
+            REQUIRE(pending.Value()->ValidatePublication().HasValue());
+            REQUIRE(authority.AdvanceCollisionFilterGeneration().HasValue());
+            Test::RequireError(pending.Value()->ValidatePublication(), PhysicsErrors::QuerySnapshotStale);
+            pending.Value()->Shutdown();
+            const auto current = authority.Capture();
+            const auto capture = document->Capture(current.collisionFilterGeneration);
+            REQUIRE(capture.HasValue());
+            settings.simulation = capture.Value();
+            Test::RequireError(original.Prepare(definition, scene->View()), PhysicsErrors::QuerySnapshotStale);
+            PhysicsSceneActivationParticipant refreshed{*runtime, authority, settings};
+            auto retry = refreshed.Prepare(definition, scene->View());
+            REQUIRE(retry.HasValue());
+            REQUIRE(retry.Value()->ValidatePublication().HasValue());
+            retry.Value()->Publish();
+            retry.Value()->Shutdown();
+            CHECK(authority.Capture() == current);
+            CHECK_FALSE(session->IsDirty());
+        }
+#endif
+
         TEST_CASE("Saved collision defaults reach a new Play session without replacing the old capture",
                   "[physics][authoring][journey][collision]") {
             Collision::Project project{InitialProject()};
