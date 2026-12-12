@@ -1965,6 +1965,7 @@ namespace {
         writeAsset("Z.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0f", package);
         writeAsset("A.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0e", package);
         writeAsset("Other.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0d", "com.horo.other");
+        writeAsset("Unowned.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0b", "");
 
         const auto oldRequest = fixture.Read("packages.json");
         const auto oldLock = fixture.Read("packages.lock");
@@ -1981,7 +1982,9 @@ namespace {
         CHECK(fixture.Read("packages.lock") == oldLock);
         CHECK_FALSE(std::filesystem::exists(policy.projectRoot / ".horo/local/package-metadata.pending"));
 
-        writeAsset("Invalid.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0c", 23);
+        const auto invalidOwner = GENERATE(nlohmann::json(23), nlohmann::json("com.horo..broken"),
+                                           nlohmann::json(std::string(256, 'x')));
+        writeAsset("Invalid.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0c", invalidOwner);
         const auto incomplete =
             PublishPackageProjectRemoval(policy, expected.Value(), fixture.graph.package, fixture.files, fixture.RemovalSources(*assets));
         REQUIRE(incomplete.HasError());
