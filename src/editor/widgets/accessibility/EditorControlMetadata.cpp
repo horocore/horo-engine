@@ -1,6 +1,7 @@
 #include "EditorControlMetadata.h"
 
 #include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +37,24 @@ namespace Horo::Editor::Detail {
                     return std::string_view{label, size};
             }
             return std::nullopt;
+        }
+
+        /** @brief Excludes spacing, directional controls and presentation selectors from otherwise empty ImGui labels. */
+        bool HasLabelContent(std::string_view label) noexcept {
+            while (!label.empty()) {
+                unsigned int scalar{};
+                const int bytes = ImTextCharFromUtf8(&scalar, label.data(), label.data() + label.size());
+                if (bytes <= 0)
+                    return false;
+                label.remove_prefix(static_cast<std::size_t>(bytes));
+                if (scalar <= 0x20 || (scalar >= 0x7F && scalar <= 0xA0) || scalar == 0xAD || scalar == 0x61C ||
+                    scalar == 0x1680 || (scalar >= 0x2000 && scalar <= 0x200F) || (scalar >= 0x2028 && scalar <= 0x202F) ||
+                    (scalar >= 0x205F && scalar <= 0x206F) || scalar == 0x3000 || (scalar >= 0xFE00 && scalar <= 0xFE0F) ||
+                    scalar == 0xFEFF || (scalar >= 0xE0100 && scalar <= 0xE01EF))
+                    continue;
+                return true;
+            }
+            return false;
         }
 
         /** @brief Validates real item geometry and the schema's closed role/state/value vocabulary. */
@@ -169,15 +188,18 @@ namespace Horo::Editor::Detail {
                                                        ? UiAccessibilityTextRef{0, 0, effective.text.source}
                                                        : UiAccessibilityTextRef{};
         UiAccessibilityValue owned{effective.kind, effective.boolean, effective.integer, effective.number, provisional};
-        if (!ValidFacts(*context, role, extra, owned) || effective.text.source > UiAccessibilityTextSource::UserContent ||
+        if (!ValidFacts(*context, role, extra, owned) || !IsValidUtf8ScalarSequence(*name) ||
+            (effective.kind == UiAccessibilityValueKind::Text && !IsValidUtf8ScalarSequence(effective.text.text)) ||
+            effective.text.source > UiAccessibilityTextSource::UserContent ||
             labelKind > EditorControlLabelKind::ResolvedText || !buffer.AdmitIdentity(window->ID, item.ID)) {
             buffer.status = EditorControlMetadataStatus::InvalidInput;
             return;
         }
         if (effective.kind == UiAccessibilityValueKind::Text)
             owned.text = buffer.Copy(effective.text.text, effective.text.source);
-        const auto copiedName = buffer.Copy(*name, UiAccessibilityTextSource::ResolvedMessage);
-        buffer.missingNames += name->empty();
+        const auto meaningful = HasLabelContent(*name) ? *name : std::string_view{};
+        const auto copiedName = buffer.Copy(meaningful, UiAccessibilityTextSource::ResolvedMessage);
+        buffer.missingNames += meaningful.empty();
         buffer.controls[buffer.count++] = {window->ID,
                                            item.ID,
                                            role,

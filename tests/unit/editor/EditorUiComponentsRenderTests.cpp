@@ -1431,6 +1431,47 @@ TEST_CASE("Shared controls produce owned versioned observations without retainin
     CHECK(Metadata::EditorControlMetadataFrame{}.Text({.offset = 0, .size = 0}).empty());
 }
 
+TEST_CASE("Shared controls require meaningful accessible names after framework suffix removal",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    RenderMetadataFrame([] {
+        static_cast<void>(Ui::Button({.label = "  ##first"}));
+        static_cast<void>(Ui::Button({.label = "\u00A0\u3000###second"}));
+        static_cast<void>(Ui::IconButton({.id = "blank", .tooltip = "\u2068\u200B\u2069"}));
+        static_cast<void>(Ui::Button({.label = "\u2068Aç\u2069##valid"}));
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 4);
+    CHECK(frame.missingNames == 3);
+    for (std::size_t index = 0; index < 3; ++index)
+        CHECK(frame.Text(frame.controls[index].name).empty());
+    CHECK(frame.Text(frame.controls[3].name) == "\u2068Aç\u2069");
+}
+
+TEST_CASE("Invalid control metadata text rejects the frame without inspecting redacted fields",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const bool malformedLabel = GENERATE(false, true);
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::Button({.label = "First"}));
+        static_cast<void>(ImGui::Button("Second"));
+        Metadata::ObserveEditorControl(UiAccessibilityRole::TextField, malformedLabel ? "A\xFF" : "Valid", {},
+                                       {.kind = UiAccessibilityValueKind::Text, .text = {"\xFF", UiAccessibilityTextSource::UserContent}},
+                                       malformedLabel);
+    });
+    CHECK(capture.Frame().status == Metadata::EditorControlMetadataStatus::InvalidInput);
+    CHECK(capture.Frame().controls.empty());
+    CHECK(capture.Frame().text.empty());
+}
+
 TEST_CASE("Metadata redaction and focus observation cannot be overridden by caller supplied facts and allocate no storage",
           "[unit][editor][gui][accessibility][metadata][allocation]") {
     using namespace Horo::Editor;
