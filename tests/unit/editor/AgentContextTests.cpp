@@ -118,6 +118,45 @@ namespace Horo::Agent {
         CHECK(queryReads == 1);
     }
 
+    TEST_CASE("Agent context pins the complete bounded selection before the first read", "[agent][context]") {
+        std::array<AgentContextSelection, 2> selected{AgentContextTextRequest{AgentContextKind::SourceRange, "src/app.cpp", "r1", 0, 5},
+                                                      AgentContextAttachment{AgentContextAttachmentKind::Note, "chosen", "r2",
+                                                                             "original note"}};
+        auto readers = Readers();
+        std::size_t reads{};
+        readers.existingText = [&](auto path, const auto &context) {
+            ++reads;
+            auto &range = std::get<AgentContextTextRequest>(selected.front());
+            range.offset = 6;
+            range.length = 6;
+            selected.back() = AgentContextAttachment{AgentContextAttachmentKind::Report, "other", "r3", "replacement"};
+            using Snapshot = std::optional<Platform::ProjectReadTextSnapshot>;
+            return Result<Snapshot>::Success(Platform::ProjectReadTextSnapshot{context.projectIdentity, context.projectGeneration,
+                                                                               std::string{path}, "r1",
+                                                                               std::make_shared<const std::string>("first second")});
+        };
+        SECTION("An editor selection change cannot redirect the current range or replace a later attachment") {
+            const auto preview = AgentContextPreview::Capture(selected, readers, Project(), AgentProviderResidence::Local, 42, 2);
+            REQUIRE(preview.HasValue());
+            CHECK(reads == 1);
+            const auto items = preview.Value().Items();
+            REQUIRE(items.size() == 2);
+            CHECK(items.front().provenance.offset == 0);
+            CHECK(items.front().provenance.capturedBytes == 5);
+            CHECK(items.front().candidate.text.ends_with("first"));
+            CHECK(items.back().provenance.origin == "chosen");
+            CHECK(items.back().provenance.revision == "r2");
+            CHECK(items.back().candidate.text.ends_with("original note"));
+        }
+        SECTION("An oversized later attachment rejects the entire selection before any read") {
+            std::get<AgentContextAttachment>(selected.back()).text.assign(AgentPolicyLimits{}.maximumItemBytes + 1, 'x');
+            const auto preview = AgentContextPreview::Capture(selected, readers, Project(), AgentProviderResidence::Local, 42, 2);
+            REQUIRE(preview.HasError());
+            CHECK(preview.ErrorValue().code.Value() == CodeQueryErrors::Capacity.code.Value());
+            CHECK(reads == 0);
+        }
+    }
+
     TEST_CASE("Agent context withholds a preview invalidated by a later attachment", "[agent][context]") {
         using enum AgentContextAttachmentKind;
         using enum AgentProviderResidence;

@@ -72,6 +72,40 @@ namespace Horo::Agent {
             return !text.empty() && text.size() <= 256 && IsText(text) && text.find_first_of("\r\n\t") == std::string_view::npos;
         }
 
+        /** @brief Bounds a source selection before the request list is copied. */
+        Result<void> ValidateSelection(const AgentContextTextRequest &request) {
+            using enum AgentContextKind;
+            const bool range = request.kind == SourceRange;
+            if (!IsLabel(request.path) || !Platform::IsSafeProjectReadPath(request.path))
+                return Result<void>::Failure(MakeError(CodeQueryErrors::UnsafePath));
+            if (!IsLabel(request.revision) || (range ? request.length == 0 : request.kind != File || request.offset || request.length))
+                return Result<void>::Failure(MakeError(CodeQueryErrors::Invalid));
+            return Result<void>::Success();
+        }
+
+        /** @brief Bounds the query and any supplied continuation revision before copying. */
+        Result<void> ValidateSelection(const AgentContextQueryRequest &request) {
+            const auto &query = request.query;
+            const bool diagnostic = query.kind == CodeQueryKind::Diagnostics;
+            if ((!diagnostic && query.kind != CodeQueryKind::BuildStatus) || !query.pattern.empty() || !IsLabel(request.revision) ||
+                (!query.path.empty() && (!diagnostic || !IsLabel(query.path) || !Platform::IsSafeProjectReadPath(query.path))) ||
+                query.limit == 0 || query.limit > MaximumQueryRows ||
+                (query.expectedRevision && *query.expectedRevision != request.revision))
+                return Result<void>::Failure(MakeError(CodeQueryErrors::Invalid));
+            return Result<void>::Success();
+        }
+
+        /** @brief Bounds the owned attachment and checks its text before copying. */
+        Result<void> ValidateSelection(const AgentContextAttachment &attachment) {
+            if (!IsLabel(attachment.origin) || !IsLabel(attachment.revision))
+                return Result<void>::Failure(MakeError(CodeQueryErrors::Invalid));
+            if (attachment.text.size() > ContextLimits.maximumItemBytes)
+                return Result<void>::Failure(MakeError(CodeQueryErrors::Capacity));
+            if (!IsText(attachment.text))
+                return Result<void>::Failure(MakeError(CodeQueryErrors::Binary));
+            return Result<void>::Success();
+        }
+
         /** @brief Reads only the caller-selected existing snapshot, or a file through the explicit rooted capability. */
         Result<Platform::ProjectReadTextSnapshot> ReadText(const AgentContextTextRequest &request, const AgentContextReaders &readers,
                                                            const CaptureOwner &owner) {
@@ -95,12 +129,7 @@ namespace Horo::Agent {
         /** @brief Validates the exact snapshot before selecting a complete UTF-8 byte range or complete file. */
         CaptureResult CaptureItem(const AgentContextTextRequest &request, const AgentContextReaders &readers, const CaptureOwner &owner) {
             const auto &context = owner.context;
-            using enum AgentContextKind;
-            const bool range = request.kind == SourceRange;
-            if (!IsLabel(request.path) || !Platform::IsSafeProjectReadPath(request.path))
-                return CaptureResult::Failure(MakeError(CodeQueryErrors::UnsafePath));
-            if (!IsLabel(request.revision) || (range ? request.length == 0 : request.kind != File || request.offset || request.length))
-                return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
+            const bool range = request.kind == AgentContextKind::SourceRange;
             const auto snapshot = ReadText(request, readers, owner);
             if (snapshot.HasError())
                 return CaptureResult::Failure(snapshot.ErrorValue());
@@ -129,11 +158,6 @@ namespace Horo::Agent {
             const auto &context = owner.context;
             const auto &query = request.query;
             const bool diagnostic = query.kind == CodeQueryKind::Diagnostics;
-            if ((!diagnostic && query.kind != CodeQueryKind::BuildStatus) || !query.pattern.empty() || !IsLabel(request.revision) ||
-                (!query.path.empty() && (!diagnostic || !IsLabel(query.path) || !Platform::IsSafeProjectReadPath(query.path))) ||
-                query.limit == 0 || query.limit > MaximumQueryRows ||
-                (query.expectedRevision && *query.expectedRevision != request.revision))
-                return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
             if (!readers.readOnlyQuery)
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Unavailable));
             auto exact = query;
@@ -193,12 +217,8 @@ namespace Horo::Agent {
         /** @brief Admits owned typed text attachments without acquiring any additional editor or file data. */
         CaptureResult CaptureItem(const AgentContextAttachment &attachment, const AgentContextReaders &, const CaptureOwner &) {
             const auto kind = AttachmentKind(attachment.kind);
-            if (!kind || !IsLabel(attachment.origin) || !IsLabel(attachment.revision))
+            if (!kind)
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
-            if (attachment.text.size() > ContextLimits.maximumItemBytes)
-                return CaptureResult::Failure(MakeError(CodeQueryErrors::Capacity));
-            if (!IsText(attachment.text))
-                return CaptureResult::Failure(MakeError(CodeQueryErrors::Binary));
             const auto dataClass = *kind == AgentContextKind::Selection ? AgentDataClass::SceneData : AgentDataClass::SensitiveProjectData;
             return CaptureResult::Success({{*kind, attachment.origin, attachment.revision, 0, attachment.text.size(), attachment.truncated},
                                            dataClass,
@@ -287,8 +307,17 @@ namespace Horo::Agent {
             trustRevision == 0 || (provider != Local && provider != Cloud) || !readers.redact || !readers.isCurrent)
             return Preview::Failure(MakeError(Application::CodeQueryErrors::Invalid));
         try {
+            // A host callback can replace the editor's selection, including items we have not read yet.
+            for (const auto &selected : selection) {
+                const auto valid = std::visit([](const auto &item) {
+                    return ValidateSelection(item);
+                }, selected);
+                if (valid.HasError())
+                    return Preview::Failure(valid.ErrorValue());
+            }
+            const std::vector<AgentContextSelection> requests{selection.begin(), selection.end()};
             AgentContextPreview preview;
-            preview.items_.reserve(selection.size());
+            preview.items_.reserve(requests.size());
             preview.project_ = context.projectIdentity;
             preview.generation_ = context.projectGeneration;
             preview.requestId_ = requestId;
@@ -296,7 +325,7 @@ namespace Horo::Agent {
             preview.provider_ = provider;
             const CaptureOwner owner{context, preview.project_, preview.generation_};
             std::size_t totalBytes{};
-            for (const auto &selected : selection) {
+            for (const auto &selected : requests) {
                 auto captured = CapturePreviewItem(selected, readers, owner, ContextLimits.maximumContextBytes - totalBytes);
                 if (captured.HasError())
                     return Preview::Failure(captured.ErrorValue());
