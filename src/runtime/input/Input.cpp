@@ -1684,18 +1684,25 @@ namespace Horo::Input {
     }
 
     bool InputRouter::AssignGamepad(const PlayerId player, const GamepadDeviceId gamepad) {
-        if (Snapshot().FindGamepad(gamepad) == nullptr || !impl_->assignments.Assign(player, gamepad))
+        if (Snapshot().FindGamepad(gamepad) == nullptr)
+            return false;
+        const auto displaced = impl_->assignments.GamepadFor(player);
+        if (displaced == gamepad)
+            return true;
+        if (!impl_->assignments.Assign(player, gamepad))
             return false;
         AdvanceRevision(impl_->assignmentRevision);
-        impl_->accessibility.CancelDevices();
+        impl_->accessibility.CancelDevices(gamepad, displaced);
         for (auto &context : impl_->contexts)
             context.sticky.Reset();
         return true;
     }
 
     void InputRouter::UnassignGamepad(const GamepadDeviceId gamepad) noexcept {
+        if (!impl_->assignments.PlayerFor(gamepad))
+            return;
         impl_->assignments.Unassign(gamepad);
-        impl_->accessibility.CancelDevices();
+        impl_->accessibility.CancelDevices(gamepad);
         for (auto &context : impl_->contexts)
             context.sticky.Reset();
         AdvanceRevision(impl_->assignmentRevision);

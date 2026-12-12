@@ -113,8 +113,11 @@ namespace Horo::Input::Detail {
                                       const InputDeviceAssignments &assignments) noexcept;
         /** @brief Retires all mappings while retaining pending releases for their original owner. */
         void CancelAll() noexcept;
-        /** @brief Retires device-bound mappings after a device authority change. */
-        void CancelDevices() noexcept;
+        /** @brief Retires only mappings whose device authority changed.
+         * @param changed Exact device generation assigned or removed.
+         * @param displaced Previous gamepad of the destination player, if any.
+         */
+        void CancelDevices(GamepadDeviceId changed, std::optional<GamepadDeviceId> displaced = {}) noexcept;
         /** @brief Retires one context's mappings; removed owners transfer release through TryDequeueRetired.
          * @param context Exact non-reusable context identity. @param ownerRemoved Whether its live token has ended.
          */

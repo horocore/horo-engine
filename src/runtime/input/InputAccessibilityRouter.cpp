@@ -88,9 +88,9 @@ namespace Horo::Input::Detail {
     }
 
     /** @copydoc InputAccessibilityRouter::CancelDevices */
-    void InputAccessibilityRouter::CancelDevices() noexcept {
+    void InputAccessibilityRouter::CancelDevices(const GamepadDeviceId changed, const std::optional<GamepadDeviceId> displaced) noexcept {
         for (auto &cell : cells_)
-            if (cell.device)
+            if (cell.device && (cell.device == changed || cell.device == displaced))
                 Cancel(cell);
     }
 

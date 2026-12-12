@@ -60,8 +60,11 @@ Accessibility sticky modifiers, hold/repeat thresholds and toggle actions are
 semantic interpretation in `InputMapping`/router after collection; they never
 rewrite physical transitions in `RawInputSnapshot`. Focus loss, disconnect,
 binding replacement and context removal release synthetic action state before it
-can leak into another context. Mapping adds no per-event allocations or unbounded
-waits. See [Accessibility Architecture](./accessibility-architecture.md).
+can leak into another context. Gamepad reassignment retires mappings for the
+transferred and displaced controllers while preserving other players' toggles.
+Confirming the same assignment or removing an unassigned generation leaves the
+assignment revision and action state unchanged. Mapping adds no per-event
+allocations or unbounded waits. See [Accessibility Architecture](./accessibility-architecture.md).
 
 ## Raw Snapshot
 

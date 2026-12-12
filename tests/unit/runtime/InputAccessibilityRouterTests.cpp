@@ -1,6 +1,7 @@
 #include "Horo/Runtime/InputAccessibility.h"
 #include "support/AllocationProbe.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 
 namespace Horo::Input {
@@ -460,6 +461,60 @@ namespace Horo::Input {
         REQUIRE(fresh.value.down);
         REQUIRE(fresh.source.has_value());
         REQUIRE(fresh.source->gamepad == replacement);
+
+        SampleSouthButton(input, pad, 9, false);
+        const auto revision = input.Router().RoutingState(context).assignmentRevision;
+        SECTION("Late cleanup for the retired device") {
+            input.Router().UnassignGamepad(oldDevice);
+        }
+        SECTION("Host confirms the same assignment") {
+            REQUIRE(input.Router().AssignGamepad(1, replacement));
+        }
+        CHECK(input.Router().RoutingState(context).assignmentRevision == revision);
+        const auto latched = input.Router().ReadAction(context, action, 1);
+        CHECK(latched.down);
+        CHECK_FALSE(latched.released);
+    }
+
+    TEST_CASE("Gamepad reassignment retires only toggles on transferred and displaced devices",
+              "[input][accessibility][router][device]") {
+        InputService input;
+        auto &router = input.Router();
+        VirtualGamepad first{input.Collector()}, second{input.Collector()}, peer{input.Collector()};
+        InputBinding binding{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        binding.accessibility.digital.toggle = true;
+        const ActionId action{"play.toggle"};
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Digital, InputContextId{"play"}, true, {binding}}}).HasValue());
+        auto context = router.PushContext(InputContextId{"play"}, InputContextKind::Gameplay);
+        input.BeginFrame(1);
+        const std::array devices{first.Connect(), second.Connect(), peer.Connect()};
+        static_cast<void>(input.CommitFrame());
+        for (PlayerId player = 0; player < devices.size(); ++player)
+            REQUIRE(router.AssignGamepad(player, devices[player]));
+        for (PlayerId player = 0; player < devices.size(); ++player)
+            REQUIRE_FALSE(router.ReadAction(context, action, player).down);
+        router.EndFrame();
+        input.BeginFrame(2);
+        for (auto *pad : {&first, &second, &peer})
+            REQUIRE(pad->Press(GamepadButton::South));
+        static_cast<void>(input.CommitFrame());
+        for (PlayerId player = 0; player < devices.size(); ++player)
+            REQUIRE(router.ReadAction(context, action, player).down);
+        router.EndFrame();
+        input.BeginFrame(3);
+        for (auto *pad : {&first, &second, &peer})
+            REQUIRE(pad->Release(GamepadButton::South));
+        static_cast<void>(input.CommitFrame());
+
+        REQUIRE(router.AssignGamepad(1, first.Id()));
+        CHECK(router.ReadAction(context, action, 0).released);
+        CHECK(router.ReadAction(context, action, 1).released);
+        const auto retained = router.ReadAction(context, action, 2);
+        CHECK(retained.down);
+        CHECK_FALSE(retained.released);
+        router.UnassignGamepad(peer.Id());
+        CHECK(router.ReadAction(context, action, 2).released);
+        CHECK_FALSE(router.ReadAction(context, action, 2).released);
     }
 
     TEST_CASE("Mapping capacity refusal rolls back consumed raw edges and every uncommitted candidate",
