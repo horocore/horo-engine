@@ -78,6 +78,27 @@ namespace {
         }
     };
 
+    /** @brief Simulates a redacted consent state without sampling a device. */
+    struct GazePort final : IEditorXrEyeGazePreview {
+        EditorXrEyeGazeState state{EditorXrEyeGazeState::Ready};
+        bool reject{true};
+
+        EditorXrEyeGazeState ReadEyeGazeState() const noexcept override {
+            return state;
+        }
+
+        Result<void> ArmEyeGaze() override {
+            if (reject)
+                return Result<void>::Failure(MakeError(XR::XRErrors::PermissionDenied, "private gaze detail"));
+            state = EditorXrEyeGazeState::Armed;
+            return Result<void>::Success();
+        }
+
+        void RevokeEyeGaze() noexcept override {
+            state = EditorXrEyeGazeState::Ready;
+        }
+    };
+
     /** @brief Records the cold commands submitted through the production modal's setup port. */
     struct SetupPort final : IEditorXrSetup {
         EditorXrSetupReport report;
@@ -89,6 +110,11 @@ namespace {
 
         AnchorConsent anchors;
         HapticPort *haptics{};
+        GazePort *gaze{};
+
+        IEditorXrEyeGazePreview *EyeGazePreview() noexcept override {
+            return gaze;
+        }
 
         IEditorXrHapticPreview *HapticPreview() noexcept override {
             return haptics;
@@ -173,6 +199,42 @@ namespace {
             PressControl("##ModalFooter", "run_test");
         }
     };
+
+    TEST_CASE("XR Setup retains the consent scope on retry and follows current eye tracking after rejection", "[editor][xr][gaze]") {
+        GazePort preview;
+        SetupFixture fixture;
+        fixture.setup.gaze = &preview;
+        static_cast<void>(fixture.Draw());
+        fixture.PressControl("##XrSetupBody", "gaze_allow");
+        const auto rejected = fixture.Draw();
+        REQUIRE(rejected.find(fixture.Label("gaze_rejected")) != std::string::npos);
+        CHECK(rejected.find(fixture.Label("gaze_scope")) != std::string::npos);
+        CHECK(rejected.find("private gaze detail") == std::string::npos);
+
+        SECTION("A replacement preview does not inherit the rejection") {
+            fixture.setup.gaze = nullptr;
+            static_cast<void>(fixture.Draw());
+            fixture.setup.gaze = &preview;
+            const auto restored = fixture.Draw();
+            CHECK(restored.find(fixture.Label("gaze_scope")) != std::string::npos);
+            CHECK(restored.find(fixture.Label("gaze_rejected")) == std::string::npos);
+            return;
+        }
+        SECTION("A new grant replaces the failure") {
+            preview.reject = false;
+            fixture.PressControl("##XrSetupBody", "gaze_allow");
+            CHECK(fixture.Draw().find(fixture.Label("gaze_armed")) != std::string::npos);
+        }
+        SECTION("The host reports a current sample after a separate grant") {
+            preview.state = EditorXrEyeGazeState::Tracking;
+            const auto tracking = fixture.Draw();
+            CHECK(tracking.find(fixture.Label("gaze_tracking")) != std::string::npos);
+            CHECK(tracking.find(fixture.Label("gaze_rejected")) == std::string::npos);
+        }
+        fixture.PressControl("##XrSetupBody", "gaze_revoke");
+        CHECK(preview.state == EditorXrEyeGazeState::Ready);
+        CHECK(fixture.Draw().find(fixture.Label("gaze_rejected")) == std::string::npos);
+    }
 
     TEST_CASE("XR Setup does not cancel vibration without a receipt", "[editor][xr][setup][haptics]") {
         HapticPort preview;

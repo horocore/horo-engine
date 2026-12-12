@@ -209,8 +209,12 @@ namespace Horo::Editor {
         const auto index = static_cast<std::size_t>(state);
         if (index >= keys.size())
             return;
-        Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(gazeRejected_ ? "gaze_rejected" : keys[index]), Theme::Muted(), fonts);
         const bool canArm = state == Ready;
+        if (!canArm)
+            gazeRejected_ = false;
+        Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keys[index]), Theme::Muted(), fonts);
+        if (gazeRejected_)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_rejected"), Theme::Muted(), fonts);
         if (state != Unavailable && Ui::Button({.label = Text(canArm ? "gaze_allow" : "gaze_revoke").c_str(),
                                                 .variant = Ui::ButtonVariant::Secondary,
                                                 .font = fonts.sans,
@@ -382,6 +386,8 @@ namespace Horo::Editor {
             DrawAnchorStorageConsent(*consent);
         if (auto *preview = setup_ ? setup_->EyeGazePreview() : nullptr)
             DrawEyeGazePreview(*preview);
+        else
+            gazeRejected_ = false;
         if (auto *preview = setup_ ? setup_->PassthroughPreview() : nullptr)
             DrawPassthroughPreview(*preview);
         ImGui::EndChild();
