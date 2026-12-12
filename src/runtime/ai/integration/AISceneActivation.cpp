@@ -768,7 +768,8 @@ namespace Horo::AI {
         lastPublishedIncarnation_ = binding.incarnation;
         if (previous != nullptr)
             ShutdownStateContents(*previous);
-        return true;
+        // Retirement callbacks can publish a newer scene or shut down this runtime.
+        return active_ && lastPublishedToken_ == publicationToken;
     }
 
     void AiSceneRuntime::ShutdownState(Detail::AiSceneRuntimeState &state) const noexcept {

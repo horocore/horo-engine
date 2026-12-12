@@ -1949,6 +1949,52 @@ namespace Horo::AI {
             CHECK_FALSE(runtime.ReadDecisionFailureAtSafePoint(scene.Value()->View()).Value());
         }
 
+        TEST_CASE("An outgoing decision cannot overwrite the newest Scene perception publication during teardown",
+                  "[unit][ai][scene][decision_reservation][perception]") {
+            Fixture fixture;
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto first = SceneFixture(fixture, *plan);
+            first.descriptor.cookedPlan = plan;
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            auto publication = TestSupport::Publish(runtime, first);
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            REQUIRE(scheduler->EvaluateAtDecision(1).Value().evaluated == 1);
+            REQUIRE(scheduler->CommitAtIntentDispatch(1).HasValue());
+            REQUIRE(fixture.probe.continuation.IsCurrent());
+
+            const auto definition = Runtime::SceneDefinitionBuilder{{31}, {1}}.Build();
+            REQUIRE(definition.HasValue());
+            const auto second = Runtime::RuntimeScene::Create(definition.Value(), {31});
+            const auto third = Runtime::RuntimeScene::Create(definition.Value(), {32});
+            REQUIRE(second.HasValue());
+            REQUIRE(third.HasValue());
+            PerceptionSpatialBroadphase spatial;
+            const AiScenePerceptionActivationInput perception{spatial, {}, [](const Runtime::RuntimeSceneView &) {
+                return Result<std::vector<AiScenePerceptionPosition>>::Success({});
+            }};
+            AiSceneActivationParticipant participant{runtime, {}, perception};
+            auto next = participant.Prepare(definition.Value(), second.Value()->View());
+            auto newest = participant.Prepare(definition.Value(), third.Value()->View());
+            REQUIRE(next.HasValue());
+            REQUIRE(newest.HasValue());
+            REQUIRE(next.Value()->ValidatePublication().HasValue());
+            REQUIRE(newest.Value()->ValidatePublication().HasValue());
+            fixture.probe.onAbort = [&] {
+                newest.Value()->Publish();
+            };
+            next.Value()->Publish();
+            fixture.probe.onAbort = {};
+            CHECK(fixture.probe.aborts == 1);
+            REQUIRE(runtime.ActiveBinding(third.Value()->View()).HasValue());
+            CHECK_FALSE(spatial.CurrentFor(second.Value()->View()));
+            CHECK(spatial.CurrentFor(third.Value()->View()));
+            next.Value()->Shutdown();
+            CHECK(spatial.CurrentFor(third.Value()->View()));
+        }
+
         TEST_CASE("Canonical restore publishes the population before retiring scheduler callbacks",
                   "[unit][ai][scene][scheduler][restore]") {
             Fixture fixture;
