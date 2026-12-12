@@ -1,4 +1,5 @@
 #include "Horo/Editor/SceneDocumentTransaction.h"
+#include "editor/core/document/SceneDocument.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <span>
@@ -144,6 +145,43 @@ namespace {
         CHECK(after.objects[3].name == other.name);
         CHECK_FALSE(after.dirty);
         CHECK(owner.Replay(context, false).HasError());
+    }
+
+    TEST_CASE("Reviewed Scene creation reserves snapshot capacity for existing child scenes", "[unit][editor][scene-review]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        SceneDocument document;
+        EditorHistory history;
+        const SceneSource::SceneChildReference child{{1}, Assets::AssetId::FromBytes({2})};
+        const SceneSource::SceneObjectSnapshot first{.id = {1}, .name = "First"};
+        const SceneSource::SceneObjectSnapshot added{.id = {2}, .name = "Added"};
+        REQUIRE(document.LoadSaved({first}, {}, {child}).HasValue());
+        auto bound = SceneDocumentTransactions::Bind(document, history, {Assets::AssetId::FromBytes({1}), 1});
+        REQUIRE(bound.HasValue());
+        auto owner = std::move(bound).Value();
+        SceneTransactionLimits limits{.maximumSnapshotObjects = 2};
+        const auto opening = owner.Snapshot(limits);
+        REQUIRE(opening.HasValue());
+        const auto &base = opening.Value();
+        const SceneTransactionContext context{base.session, base.revision, base.state, true, {}};
+        const std::vector<SceneObjectReplacement> changes{{.object = added.id, .desired = added}};
+        const auto rejected = owner.PreviewReplacements(context, changes, limits);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Capacity).code.Value());
+        CHECK(owner.Execute(context, changes, limits).HasError());
+        CHECK(document.Revision().value == base.revision);
+        CHECK_FALSE(document.IsDirty());
+        CHECK_FALSE(history.CanUndo());
+
+        limits.maximumSnapshotObjects = 3;
+        auto preview = owner.PreviewReplacements(context, changes, limits);
+        REQUIRE(preview.HasValue());
+        REQUIRE(owner.ApplyReviewedReplacements(context, std::move(preview).Value()).HasValue());
+        const auto committed = owner.Snapshot(limits);
+        REQUIRE(committed.HasValue());
+        CHECK(committed.Value().objects.size() == 2);
+        CHECK(committed.Value().childScenes == base.childScenes);
+        CHECK(history.CanUndo());
     }
 
     TEST_CASE("Scene replacement review derives impact from effective edits", "[unit][editor][scene-review]") {
