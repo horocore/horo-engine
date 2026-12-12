@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <new>
+#include <optional>
+#include <utility>
 
 namespace Horo::Animation::CookedInternal {
     namespace {
@@ -151,6 +153,7 @@ namespace Horo::Animation::CookedInternal {
             std::uint64_t bytes{};
             std::vector<AnimationCookedDependency> bindings;
             bindings.reserve(roles.size());
+            std::optional<std::pair<Assets::AssetId, Sha256Digest>> skeleton;
             for (std::size_t index = 0; index < roles.size(); ++index) {
                 if (roles[index].id != inputs[index].metadata.id || roles[index].expectedType != inputs[index].metadata.expectedType)
                     return Return::Failure(MakeError(AnimationAssetErrors::Malformed));
@@ -159,9 +162,17 @@ namespace Horo::Animation::CookedInternal {
                 bytes += inputs[index].payload.size();
                 const auto kind = roles[index].expectedType.Value() == "core.animation.skeleton" ? AnimationCookedKind::Skeleton
                                                                                                  : AnimationCookedKind::Clip;
-                if (auto checked = ReadSections(inputs[index].payload, kind, roles[index].id, context); checked.HasError())
+                auto checked = InspectAnimationPayloadBindings(inputs[index].payload, kind, roles[index].id, 1, context);
+                if (checked.HasError())
                     return Return::Failure(checked.ErrorValue());
                 bindings.emplace_back(roles[index], ComputeSha256(std::as_bytes(inputs[index].payload)));
+
+                // Canonical asset order may put a clip before the skeleton. Each validated clip has one skeleton binding.
+                const auto &binding = kind == AnimationCookedKind::Skeleton ? bindings.back() : checked.Value().front();
+                const auto identity = std::pair{binding.metadata.id, binding.payloadDigest};
+                if (skeleton && *skeleton != identity)
+                    return Return::Failure(MakeError(AnimationAssetErrors::Malformed));
+                skeleton = identity;
             }
             return Return::Success(std::move(bindings));
         }
