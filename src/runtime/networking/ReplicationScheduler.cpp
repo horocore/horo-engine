@@ -8,12 +8,12 @@ namespace Horo::Network {
     namespace {
         /** @brief Reject foreign occurrences and ambiguous multiple records before sorting. */
         bool Valid(const InterestQuery &cut, const std::span<const ReplicationCandidate> records) noexcept {
-            NetworkObjectId previous;
+            std::uint64_t previousSlot{};
             for (const auto &item : records) {
-                if (!item.object.IsValid() || item.object.Epoch() != cut.authority || item.object <= previous ||
+                if (!item.object.IsValid() || item.object.Epoch() != cut.authority || item.object.Slot() <= previousSlot ||
                     item.traffic > ReplicationTraffic::Cosmetic || item.eligibleSince > cut.tick || !item.bytes || !item.workMicros)
                     return false;
-                previous = item.object;
+                previousSlot = item.object.Slot();
             }
             return true;
         }

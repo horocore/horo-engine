@@ -51,6 +51,24 @@ namespace Horo::Network {
         REQUIRE(scheduler.Schedule(cut, items, output).Value().selected == 2);
     }
 
+    TEST_CASE_METHOD(SchedulingFixture, "A scheduling cut admits only one generation per object slot", "[network][schedule]") {
+        input.profile.targetBytesPerConnection.value = 10;
+        input.profile.burstBytesPerConnection.value = 10;
+        auto scheduler = Make();
+        std::array items{Item(1), Item(1)};
+        items[1].object = NetworkObjectId::Create(cut.authority, 1, 2).Value();
+        REQUIRE(scheduler.Schedule(cut, items, output).HasError());
+        CHECK_FALSE(output[0].object.IsValid());
+        CHECK_FALSE(output[1].object.IsValid());
+
+        items[0] = items[1];
+        items[1] = Item(2);
+        const auto retry = scheduler.Schedule(cut, items, output);
+        REQUIRE(retry.HasValue());
+        CHECK(retry.Value().selected == 2);
+        CHECK(retry.Value().tokensRemaining == 0);
+    }
+
     TEST_CASE_METHOD(SchedulingFixture, "Fractional bandwidth recovers without starving a pending spawn", "[network][schedule]") {
         input.profile.networkTickRate.value = 3;
         input.profile.targetBytesPerConnection.value = 5;
