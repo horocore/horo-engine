@@ -12,9 +12,11 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <thread>
+#include <utility>
 
 namespace {
     using namespace Horo;
@@ -667,6 +669,14 @@ namespace {
             bool failAfterCommit{};
             bool replaceSourceBeforeRollback{};
             bool failEveryDirectorySync{};
+            mutable std::function<void()> onPayloadCheck;
+
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                auto result = native.InspectEntry(path);
+                if (onPayloadCheck && path.filename() == "payload")
+                    std::exchange(onPayloadCheck, {})();
+                return result;
+            }
 
             Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
                                              std::filesystem::perms mode) override {
@@ -717,6 +727,7 @@ namespace {
             None,
             Original,
             Collision,
+            DraftCollision,
             ReplacedPayload,
             FailedDurability
         };
@@ -744,6 +755,9 @@ namespace {
         }
         SECTION("Review undo preserves a case alias that now occupies the original name") {
             restoration = Restoration::Collision;
+        }
+        SECTION("Review undo preserves a draft staged while validating the Trash payload") {
+            restoration = Restoration::DraftCollision;
         }
         SECTION("Review undo rejects a replaced Trash payload") {
             restoration = Restoration::ReplacedPayload;
@@ -811,6 +825,23 @@ namespace {
                 REQUIRE(reviews.QueueUndo(lifetime.Token(), revert));
                 REQUIRE(reviews.Process(revert, open.Documents(), &jobs, project.directory, &files, &open, &mutations));
             };
+            if (restoration == Restoration::DraftCollision) {
+                std::optional<SourceDocumentSnapshot> draft;
+                files.onPayloadCheck = [&] {
+                    auto staged = open.StageNew(identity.key.source, "new draft");
+                    if (staged.HasValue())
+                        draft = std::move(staged).Value();
+                };
+                undo();
+                REQUIRE(draft);
+                CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+                CHECK(reviews.Status().canUndo);
+                CHECK(draft->IsCurrent());
+                CHECK(draft->Dirty());
+                CHECK_FALSE(std::filesystem::exists(native));
+                CHECK(std::filesystem::is_regular_file(payload));
+                REQUIRE(open.CloseDocument(draft->Identity().instance, true).HasValue());
+            }
             if (restoration == Restoration::FailedDurability) {
                 files.failAfterCommit = true;
                 undo();

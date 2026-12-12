@@ -1155,7 +1155,8 @@ namespace Horo::Editor {
         if (lease.HasError())
             return Feedback::UndoFailed;
         const auto trash = deleted.payload.parent_path();
-        if (!available() || TrashFileIdentity(files, deleted.payload) != deleted.payloadIdentity)
+        // Filesystem callbacks can stage an unsaved draft while the original disk path is still vacant.
+        if (!available() || TrashFileIdentity(files, deleted.payload) != deleted.payloadIdentity || open.DocumentRegistry().Find(key))
             return lifetime.IsCancellationRequested() ? Feedback::Cancelled : Feedback::Conflict;
         if (lifetime.IsCancellationRequested())
             return Feedback::Cancelled;
