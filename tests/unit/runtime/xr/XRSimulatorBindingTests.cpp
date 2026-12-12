@@ -25,6 +25,7 @@ namespace {
         std::unique_ptr<XRSimulatorRuntime> runtime;
         bool throwQuery{};
         bool shutdownOnQuery{};
+        bool shutdownOnReplacement{};
         bool reenterOnQuery{};
         mutable bool reentryDenied{};
 
@@ -74,8 +75,11 @@ namespace {
             if (candidate && candidate->Session() == session) {
                 candidate.reset();
                 candidate = std::move(previous);
-            } else if (previous && previous->Session() == session)
+            } else if (previous && previous->Session() == session) {
                 previous.reset();
+                if (shutdownOnReplacement)
+                    runtime->Shutdown();
+            }
         }
 
         XRSimulatorBindingFingerprint Fingerprint() const {
@@ -555,6 +559,40 @@ namespace {
         REQUIRE(advanced.Value().consumed);
         REQUIRE(after == before);
         REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+    }
+
+    TEST_CASE("Simulator replacement cannot report success after outgoing input requests shutdown",
+              "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        const auto artifact = host.Artifact();
+        REQUIRE(host.runtime->LoadScenario(artifact).HasValue());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        REQUIRE(host.runtime->Tracking()->Actions().front().active);
+
+        host.shutdownOnReplacement = true;
+        const auto rejected = [](const Result<void> &result) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+        };
+        SECTION("reset") {
+            rejected(host.runtime->Reset());
+        }
+        SECTION("load") {
+            rejected(host.runtime->LoadScenario(artifact));
+        }
+        SECTION("replay") {
+            rejected(host.runtime->Replay());
+        }
+        CHECK_FALSE(host.previous);
+        CHECK_FALSE(host.candidate);
+        CHECK(host.runtime->Tracking() == nullptr);
+        CHECK(host.runtime->Snapshot().playback == XRSimulatorPlayback::Stopped);
+        CHECK(host.runtime->Snapshot().capture.state == XRSimulatorCaptureState::Partial);
+        CHECK(host.runtime->Run().HasError());
     }
 
     TEST_CASE("Simulator trusted query contains reentry and deferred shutdown", "[xr][simulator][bindings][lifecycle]") {

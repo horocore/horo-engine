@@ -146,6 +146,9 @@ namespace Horo::XR {
                                                  {5, 7, budget, XRHandTrackingHardLimits::MaximumJoints}, Value<XRWorldOriginRevision>(1));
             activated.HasError())
             return Result<void>::Failure(activated.ErrorValue());
+        // Releasing the outgoing input owner can request shutdown after candidate preparation succeeds.
+        if (shutdownRequested)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         activeBindings = candidateBindings;
         candidateBindings = {};
         if (auto started = Bootstrap(initial); started.HasError())
