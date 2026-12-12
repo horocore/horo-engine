@@ -53,6 +53,11 @@ namespace Horo::Editor {
                                                                               Input::InputRouter *input,
                                                                               const InputMappingProfileSource &source,
                                                                               const EditorGuiContext &context) {
+        if (checkedProfile_ && (!input || checkedProfile_->owner != input || !checkedProfile_->revision ||
+                                input->RoutingState({}).configurationRevision != checkedProfile_->revision)) {
+            checkedProfile_.reset();
+            status_.clear();
+        }
         // The frame that completes capture must not activate any other panel control.
         const bool capturing = capture_.has_value();
         ImGui::BeginDisabled(capturing);
@@ -82,6 +87,7 @@ namespace Horo::Editor {
     void InputMappingPresentation::CancelPresentation() noexcept {
         capture_.reset();
         view_.CancelDrafts();
+        checkedProfile_.reset();
         status_.clear();
     }
 
@@ -166,6 +172,7 @@ namespace Horo::Editor {
             status_ = applied.HasError() ? applied.ErrorValue().message : kInputMappingTextScope.Text(localization, "profile_loaded");
         } else {
             const auto checked = input.ValidateSavedProfile(paths.Value());
+            checkedProfile_ = CheckedProfile{&input, input.RoutingState({}).configurationRevision};
             status_ = checked.HasError() ? checked.ErrorValue().message : SavedProfileStatus(checked.Value(), localization);
         }
     }
@@ -174,6 +181,10 @@ namespace Horo::Editor {
     std::optional<GyroscopeBindingEditRequest> InputMappingPresentation::ApplyIntent(InputMappingIntent intent, Input::InputRouter &input,
                                                                                      const InputMappingProfileSource &source,
                                                                                      const ILocalizationService &localization) {
+        if (checkedProfile_ && !std::holds_alternative<std::monostate>(intent)) {
+            checkedProfile_.reset();
+            status_.clear();
+        }
         if (auto *gyro = std::get_if<GyroscopeBindingEditRequest>(&intent)) {
             capture_.reset();
             return std::move(*gyro);

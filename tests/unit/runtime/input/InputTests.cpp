@@ -1214,6 +1214,45 @@ namespace {
         }
     }
 
+    TEST_CASE("Required radial controls must reach beyond the deadzone as a vector", "[unit][runtime][input][accessibility]") {
+        const InputContextId contextId{"gameplay"};
+        const ActionId move{"move"};
+        InputBinding x{.kind = BindingControlKind::GamepadAxis,
+                       .gamepadAxis = GamepadAxis::LeftX,
+                       .scale = -0.5F,
+                       .deadzoneKind = DeadzoneKind::Radial,
+                       .deadzone = 0.5F};
+        auto y = x;
+        y.gamepadAxis = GamepadAxis::LeftY;
+        y.component = 1;
+        const std::array actions{ActionDescriptor{move, ActionValueType::Axis2D, contextId, true, {x, y}}};
+        REQUIRE(ValidateBindingProfile(actions, {}).IsValid());
+        const auto read = [&](std::vector<InputBinding> bindings) {
+            RawInputCollector collector;
+            collector.BeginFrame(1);
+            const auto pad = collector.ConnectGamepad("stick");
+            REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftX, 1.0F));
+            REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftY, 1.0F));
+            InputRouter router;
+            REQUIRE(router.SetActionMap({{move, ActionValueType::Axis2D, contextId, false, std::move(bindings)}}).HasValue());
+            auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+            router.BeginFrame(collector.Commit());
+            return router.ReadActionEvidence(context, move).meaningful;
+        };
+        CHECK(read({x, y}));
+        CHECK_FALSE(read({x}));
+        x.scale = y.scale = 0.25F;
+        CHECK_FALSE(read({x, y}));
+        for (const auto &bindings : {std::vector{actions.front().defaultBindings.front()}, std::vector{x, y}}) {
+            const InputBindingProfile muted{.overrides = {{move, bindings}}};
+            const auto report = ValidateBindingProfile(actions, muted);
+            REQUIRE(report.diagnostics.size() == 1);
+            CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+        }
+        const InputBindingProfile mixed{.overrides = {{move, {x, KeyBinding(Key::W, 1.0F, 1)}}}};
+        CHECK(ValidateBindingProfile(actions, mixed).IsValid());
+    }
+
     TEST_CASE("A zero scale preserves the press edge of a required digital action", "[unit][runtime][input]") {
         const InputContextId contextId{"gameplay"};
         const ActionId action{"jump"};

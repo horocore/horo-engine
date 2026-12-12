@@ -230,6 +230,41 @@ namespace {
         CHECK(Input::LoadBindingProfile(paths.Value().editorUser).Value() == saved);
     }
 
+    TEST_CASE("Input Mapping withdraws a saved profile verdict when required actions change", "[editor][input][gui]") {
+        MappingFixture fixture;
+        const Input::ActionId action{"test.interact"};
+        const Input::InputBinding key{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space};
+        Input::ActionDescriptor descriptor{action, Input::ActionValueType::Digital, Input::InputContextId{"workspace"}, false, {key}};
+        REQUIRE(fixture.gui.input.SetActionMap({descriptor}).HasValue());
+        const auto paths = fixture.resolvePaths({});
+        REQUIRE(paths.HasValue());
+        const Input::InputBindingProfile saved{.overrides = {{action, {}}}};
+        REQUIRE(Input::SaveBindingProfileAtomically(paths.Value().editorUser, saved).HasValue());
+
+        constexpr float Width = 260.0F;
+        fixture.SelectPage(2, Width);
+        fixture.Draw(Width);
+        fixture.ActivateButton("check_saved_profile");
+        std::string rendered;
+        fixture.Draw(Width, false, &rendered);
+        const auto &valid = kInputMappingTextScope.Text(fixture.gui.localization, "saved_profile_valid");
+        REQUIRE(rendered.find(valid) != std::string::npos);
+        fixture.Draw(Width, false, &rendered);
+        CHECK(rendered.find(valid) != std::string::npos);
+
+        descriptor.required = true;
+        REQUIRE(fixture.gui.input.SetActionMap({descriptor}).HasValue());
+        const auto report = fixture.gui.input.ValidateSavedProfile(paths.Value());
+        REQUIRE(report.HasValue());
+        REQUIRE_FALSE(report.Value().IsValid());
+        fixture.Draw(Width, false, &rendered);
+        CHECK(rendered.find(valid) == std::string::npos);
+        fixture.ActivateButton("check_saved_profile");
+        fixture.Draw(Width, false, &rendered);
+        CHECK(rendered.find(action.Value()) != std::string::npos);
+        CHECK(fixture.gui.input.Profile().overrides.empty());
+    }
+
     TEST_CASE("Input Mapping replaces one composite binding and persists the other controls", "[editor][input][gui]") {
         MappingFixture fixture;
         const Input::ActionId action{"move"};

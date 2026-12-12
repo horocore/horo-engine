@@ -772,8 +772,12 @@ revive a stale embedded profile.
 Input Mapping offers a read-only validation of saved profile layers. The check uses the
 same layer precedence and registered action projection as reload. An explicit
 empty override of a required action appears as a missing binding in the check.
-A required axis also needs at least one binding with a nonzero scale. Digital
-actions still deliver press and release edges when the scale is zero.
+A required axis needs at least one binding with a nonzero scale. For a 2D
+axis driven entirely by radial gamepad axes, validation also checks that the
+maximum combined deflection can exceed the smallest contributing deadzone.
+This preserves controls that require diagonal input. Digital actions still
+deliver press and release edges when the scale is zero. The editor clears a
+saved-profile verdict when the router configuration changes.
 
 Keyboard/pointer player ownership is explicit through `AssignKeyboardMouse`.
 Player zero owns those controls initially. Player-filtered reads exclude other

@@ -398,6 +398,43 @@ namespace Horo::Input {
             const InputBinding *binding;
         };
 
+        void ApplyRadialDeadzone(ActionValue &value, const float radialDeadzone) {
+            const float magnitude = std::sqrt(value.x * value.x + value.y * value.y);
+            if (magnitude <= radialDeadzone || magnitude <= std::numeric_limits<float>::epsilon()) {
+                value.y = 0.0F;
+                value.x = 0.0F;
+            } else {
+                const float remapped = std::min(1.0F, (magnitude - radialDeadzone) / (1.0F - radialDeadzone));
+                value.x = value.x / magnitude * remapped;
+                value.y = value.y / magnitude * remapped;
+            }
+        }
+
+        /** @brief Rejects only proven silent mappings. Independent axis limits may combine into a usable diagonal. */
+        bool HasEffectiveBinding(const ActionValueType type, const std::span<const InputBinding> bindings) noexcept {
+            if (type == ActionValueType::Digital)
+                return !bindings.empty();  // Press/release edges are independent of scale.
+            double maximumX = 0;
+            double maximumY = 0;
+            float minimumDeadzone = 1.0F;
+            for (const auto &binding : bindings) {
+                if (binding.scale == 0.0F)
+                    continue;
+                if (type != ActionValueType::Axis2D || binding.deadzoneKind != DeadzoneKind::Radial ||
+                    (binding.kind != BindingControlKind::GamepadAxis && binding.kind != BindingControlKind::RawGamepadAxis))
+                    return true;
+                // Chords may enable a subset. Its threshold cannot be lower than the smallest contributing deadzone.
+                minimumDeadzone = std::min(minimumDeadzone, binding.deadzone);
+                auto &limit = binding.component == 0 ? maximumX : maximumY;
+                limit = std::min(1.0, limit + std::abs(binding.scale));
+            }
+            ActionValue reach{};
+            reach.x = static_cast<float>(maximumX);
+            reach.y = static_cast<float>(maximumY);
+            ApplyRadialDeadzone(reach, minimumDeadzone);
+            return reach.x != 0.0F || reach.y != 0.0F;
+        }
+
         void AppendEffectiveBindings(BindingValidationReport &report, std::vector<EffectiveBinding> &effective,
                                      const ActionDescriptor &action, const std::vector<InputBinding> &bindings) {
             using enum BindingDiagnosticCode;
@@ -408,11 +445,7 @@ namespace Horo::Input {
                 (bindings.size() > MaximumAccessibilityBindingsPerAction || action.id.Value().size() > MaximumAccessibilityActionIdBytes))
                 report.diagnostics.emplace_back(InvalidAccessibility, action.id,
                                                 "Accessibility mapping exceeds its bounded action identity or binding inventory.");
-            // Zero scale suppresses axis values but leaves digital press and release edges intact.
-            const auto contributes = [&action](const InputBinding &binding) {
-                return action.valueType == ActionValueType::Digital || binding.scale != 0.0F;
-            };
-            if (action.required && std::ranges::none_of(bindings, contributes))
+            if (action.required && !HasEffectiveBinding(action.valueType, bindings))
                 report.diagnostics.emplace_back(RequiredActionUnbound, action.id,
                                                 std::format("Required action '{}' has no effective binding in context '{}'.",
                                                             action.id.Value(), action.context.Value()));
@@ -1432,18 +1465,6 @@ namespace Horo::Input {
                     return EvaluateGamepadBinding(binding, snapshot, impl.previousSnapshot, impl.assignments, impl.previousPlayerDevices,
                                                   player, impl.consumed.gamepadTransitions, consume, preferred);
                 }
-            }
-        }
-
-        void ApplyRadialDeadzone(ActionValue &value, const float radialDeadzone) {
-            const float magnitude = std::sqrt(value.x * value.x + value.y * value.y);
-            if (magnitude <= radialDeadzone || magnitude <= std::numeric_limits<float>::epsilon()) {
-                value.y = 0.0F;
-                value.x = 0.0F;
-            } else {
-                const float remapped = std::min(1.0F, (magnitude - radialDeadzone) / (1.0F - radialDeadzone));
-                value.x = value.x / magnitude * remapped;
-                value.y = value.y / magnitude * remapped;
             }
         }
 

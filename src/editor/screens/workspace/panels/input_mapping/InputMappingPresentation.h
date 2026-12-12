@@ -4,8 +4,10 @@
 
 #include "InputMappingView.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 struct ImVec2;
@@ -63,6 +65,11 @@ namespace Horo::Editor {
 
         InputMappingView view_;
         std::optional<Capture> capture_;
+        struct CheckedProfile final {
+            const Input::InputRouter *owner; /**< Identity only, never dereferenced. */
+            std::uint64_t revision;
+        };
+        std::optional<CheckedProfile> checkedProfile_;
         std::string status_;
     };
 }  // namespace Horo::Editor
