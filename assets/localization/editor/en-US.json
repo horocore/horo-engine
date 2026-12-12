@@ -1984,6 +1984,9 @@
     "workspace.play_topology.user_port": {
       "text": "This machine’s port (0 uses project default)"
     },
+    "workspace.play_topology.save_compact": {
+      "text": "Save"
+    },
     "workspace.play_topology.save_project": {
       "text": "Save project profile"
     },

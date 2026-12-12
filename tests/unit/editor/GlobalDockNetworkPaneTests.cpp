@@ -635,3 +635,72 @@ TEST_CASE("RPC source navigation requires the selected live redacted occurrence"
     harness.Draw(pane);
     CHECK_FALSE(details->Active);
 }
+
+TEST_CASE("Localized stale evidence keeps keyboard search usable in narrow high DPI panes", "[unit][editor][gui][network][net_ux]") {
+    Harness harness;
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    Application::NetworkDebuggerService service{std::chrono::nanoseconds{0}};
+    REQUIRE(service.Begin(55, 1, true));
+    const auto source = service.Producer().Source();
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, &service);
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Theme::ApplyUiScale(100, 2.0F);
+    io.DisplayFramebufferScale = {2, 2};
+    harness.Draw(pane, 220);
+    harness.Draw(pane, 220);
+    auto *root = ImGui::FindWindowByName("Network test");
+    REQUIRE(root);
+    const auto id = root->GetID("##NetworkSearch");
+    ImGui::ActivateItemByID(id);
+    harness.Draw(pane, 220);
+    REQUIRE(ImGui::GetActiveID() == id);
+    io.AddInputCharactersUTF8("123");
+    harness.Draw(pane, 220);
+    const auto *state = ImGui::GetInputTextState(id);
+    REQUIRE(state);
+    CHECK(std::string_view(state->TextA.Data) == "123");
+    CHECK(state->Scroll.x == 0);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Stale);
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    harness.Draw(pane, 220);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    harness.Draw(pane, 220);
+    CHECK(ImGui::GetActiveID() != id);
+    Theme::ApplyUiScale(100, 1.0F);
+}
+
+TEST_CASE("Capture overflow and clear follow owner publication and source replacement", "[unit][editor][gui][network][net_ux]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(55, 1, true));
+    const auto source = service.Producer().Source();
+    const auto connection = ConnectionHandle::Create(0, 1).Value();
+    for (std::uint64_t amount = 1; amount <= 259; ++amount)
+        REQUIRE(service.Producer().Observe(source, NetworkConnectionRecord{connection, NetworkTransportEventKind::PacketReceived, amount}));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, &service);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Dropped: 3") != std::string::npos);
+    REQUIRE(pane.Projection().snapshot.capture.size == 256);
+    CHECK(pane.Projection().snapshot.capture.records.back().amount == 256);
+    REQUIRE(harness.Toolbar());
+    ImGui::ActivateItemByID(ImHashStr("##chip", 0, harness.Toolbar()->GetID("NetworkClear")));
+    harness.Draw(pane);
+    CHECK(pane.Projection().snapshot.capture.size == 256);
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    CHECK(pane.Projection().snapshot.capture.size == 0);
+    CHECK(pane.Projection().snapshot.capture.dropped == 0);
+    REQUIRE(service.Begin(56, 2, false));
+    REQUIRE(service.Publish(service.Producer().Source()));
+    harness.Draw(pane);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
+    CHECK(harness.visibleText.find("Dropped: 3") == std::string::npos);
+}

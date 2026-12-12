@@ -142,6 +142,7 @@ TEST_CASE("Play profile modal supports narrow localized cancelled and shutdown l
                                 "stale",
                                 "storage",
                                 "save_project",
+                                "save_compact",
                                 "save_user",
                                 "user_hint",
                                 "clients",
@@ -339,5 +340,61 @@ TEST_CASE("A network profile without a preset cannot accidentally author conditi
         harness.Activate("##TopologyBody", action, true);
         CHECK_FALSE(harness.Window("##ConditionBody"));
         CHECK(harness.Window("##TopologyBody"));
+    }
+}
+
+TEST_CASE("Play profile footer actions remain reachable at high display scale", "[editor][gui][network][play_topology][net_ux]") {
+    Harness harness;
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Open();
+    for (const float scale : {1.0F, 1.25F, 2.0F}) {
+        CAPTURE(scale);
+        Theme::ApplyUiScale(100, scale);
+        ImGui::GetIO().DisplayFramebufferScale = {scale, scale};
+        harness.Draw({500, 900});
+        harness.Draw({500, 900});
+        auto *footer = harness.Window("##ModalFooter");
+        REQUIRE(footer);
+        CHECK(footer->ScrollMax.x == 0);
+        CHECK(footer->DC.CursorMaxPos.y <= footer->Pos.y + footer->Size.y);
+        auto *body = harness.Window("##TopologyBody");
+        REQUIRE(body);
+        CHECK(body->ScrollMax.x == 0);
+    }
+    Theme::ApplyUiScale(100, 1.0F);
+}
+
+TEST_CASE("Keyboard port edits cannot publish invalid values or change user overrides", "[editor][gui][network][play_topology][net_ux]") {
+    Harness harness;
+    harness.Seed();
+    Application::PlayTopologyStore disk(harness.files, harness.root / "project.json", harness.root / "user.json");
+    REQUIRE(disk.Reload().HasValue());
+    auto expected = disk.Project();
+    const auto user = disk.User();
+    for (const char *text : {"0", "65536", "65535"}) {
+        CAPTURE(text);
+        auto *body = harness.Window("##TopologyBody");
+        REQUIRE(body);
+        ImGui::SetScrollY(body, body->ScrollMax.y * 0.5F);
+        harness.Draw();
+        const auto id = body->GetID("##TopologyPort");
+        ImGui::ActivateItemByID(id);
+        harness.Draw();
+        REQUIRE(ImGui::GetActiveID() == id);
+        auto *input = ImGui::GetInputTextState(id);
+        REQUIRE(input);
+        input->SelectAll();
+        ImGui::GetIO().AddInputCharactersUTF8(text);
+        harness.Draw();
+        REQUIRE(std::string_view(input->TextA.Data) == text);
+        harness.Activate("##ModalFooter", "save_project");
+        REQUIRE(disk.Reload().HasValue());
+        if (std::string_view(text) == "65535") {
+            ++expected.revision;
+            expected.profiles.front().port = 65535;
+        }
+        CHECK(disk.Project() == expected);
+        CHECK(disk.User() == user);
     }
 }

@@ -1984,6 +1984,9 @@
     "workspace.play_topology.user_port": {
       "text": "Bu makinenin bağlantı noktası (0: proje varsayılanı)"
     },
+    "workspace.play_topology.save_compact": {
+      "text": "Kaydet"
+    },
     "workspace.play_topology.save_project": {
       "text": "Proje profilini kaydet"
     },

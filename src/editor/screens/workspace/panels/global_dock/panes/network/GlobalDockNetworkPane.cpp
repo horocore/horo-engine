@@ -301,7 +301,10 @@ namespace Horo::Editor {
         const auto &status = kTextScope.Text(context.localization, statusKey);
         const float statusWidth =
             MeasureGlobalDockTextWidth(context.theme.fonts.sansCompact, Theme::TextPx::Caption(), status) + 30 * scale;
-        const float searchWidth = std::max(1.0F, width - metrics.contentPadding * 2 - statusWidth - metrics.toolbarGap);
+        const float innerWidth = std::max(1.0F, width - metrics.contentPadding * 2);
+        // Keep a useful input area even when the localized status is wider than the remaining toolbar.
+        const bool stacked = innerWidth - statusWidth - metrics.toolbarGap < metrics.controlHeight * 3;
+        const float searchWidth = stacked ? innerWidth : innerWidth - statusWidth - metrics.toolbarGap;
         ImGui::SetCursorScreenPos(
             {filterOrigin.x + metrics.contentPadding, filterOrigin.y + (metrics.toolbarHeight - metrics.controlHeight) * 0.5F});
         if (Ui::InputTextControl("##NetworkSearch", search_.data(), search_.size(), context.theme.fonts,
@@ -310,13 +313,18 @@ namespace Horo::Editor {
                                   .componentSize = Ui::ComponentSize::Small,
                                   .surface = Ui::InputTextSurface::BottomDockToolbar}))
             rowsDirty_ = true;
-        (void)DrawGlobalDockStatePill({filterOrigin.x + width - metrics.contentPadding - statusWidth,
-                                       filterOrigin.y + (metrics.toolbarHeight - 22 * scale) * 0.5F},
-                                      status,
-                                      projection_.state == Application::NetworkDebuggerState::Live ? GlobalDockTone::Positive
-                                                                                                   : GlobalDockTone::Neutral,
-                                      context.theme.fonts);
-        ImGui::SetCursorScreenPos({filterOrigin.x, filterOrigin.y + metrics.toolbarHeight});
+        const auto tone = projection_.state == Application::NetworkDebuggerState::Live ? GlobalDockTone::Positive : GlobalDockTone::Neutral;
+        float evidenceY = filterOrigin.y + metrics.toolbarHeight;
+        if (stacked) {
+            ImGui::SetCursorScreenPos({filterOrigin.x + metrics.contentPadding, evidenceY});
+            DrawGlobalDockWrappedText(innerWidth, status, tone, context.theme.fonts);
+            evidenceY = ImGui::GetCursorScreenPos().y;
+        } else {
+            (void)DrawGlobalDockStatePill({filterOrigin.x + width - metrics.contentPadding - statusWidth,
+                                           filterOrigin.y + (metrics.toolbarHeight - 22 * scale) * 0.5F},
+                                          status, tone, context.theme.fonts);
+        }
+        ImGui::SetCursorScreenPos({filterOrigin.x, evidenceY});
         DrawEvidence(width, context);
     }
 

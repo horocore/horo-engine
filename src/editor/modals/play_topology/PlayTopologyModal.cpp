@@ -123,7 +123,7 @@ namespace Horo::Editor {
     namespace {
         /** @brief Uses equal field columns when both can retain readable labels; narrow forms stack in source order. */
         template <typename Left, typename Right> void FieldPair(const char *id, Left &&left, Right &&right) {
-            if (ImGui::GetContentRegionAvail().x < 500.0F) {
+            if (ImGui::GetContentRegionAvail().x < 500.0F * Theme::GetActiveTokens().sizes.uiScale) {
                 left();
                 right();
                 return;
@@ -377,9 +377,13 @@ namespace Horo::Editor {
         Theme::ScopedTextStyle text(fonts.sans, metrics.fontSize, Theme::FontPx::Sans);
         const bool editing = page_ != Page::Profile;
         const auto &closeText = Text(editing ? "back" : "close");
-        const auto &saveText = Text(editing ? "save_conditions" : "save_project");
-        const float closeWidth = ImGui::CalcTextSize(closeText.c_str()).x + metrics.paddingX * 2;
-        const float saveWidth = ImGui::CalcTextSize(saveText.c_str()).x + metrics.paddingX * 2;
+        const auto buttonWidth = [&metrics](const std::string &label) {
+            return ImGui::CalcTextSize(label.c_str()).x + metrics.paddingX * 2;
+        };
+        const auto &fullLabel = Text(editing ? "save_conditions" : "save_project");
+        const auto &saveText = buttonWidth(fullLabel) > ImGui::GetContentRegionAvail().x ? Text("save_compact") : fullLabel;
+        const float closeWidth = buttonWidth(closeText);
+        const float saveWidth = buttonWidth(saveText);
         const float total = closeWidth + saveWidth + ImGui::GetStyle().ItemSpacing.x;
         const bool stacked = total > ImGui::GetContentRegionAvail().x;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0F, ImGui::GetContentRegionAvail().x - (stacked ? closeWidth : total)));
@@ -423,7 +427,9 @@ namespace Horo::Editor {
                                     .minimumHeight = 240,
                                     .headerHeight = 38,
                                     .headerHorizontalPadding = 13,
-                                    .footerHeight = ImGui::GetMainViewport()->WorkSize.x < 500 ? 100.0F : 60.0F,
+                                    .footerHeight = ImGui::GetMainViewport()->WorkSize.x < 500.0F * Theme::GetActiveTokens().sizes.uiScale
+                                                        ? 100.0F
+                                                        : 60.0F,
                                     .foregroundBorder = true,
                                     .closeButtonVariant = Ui::CloseButtonVariant::Compact,
                                     .titleFontSize = Theme::TextPx::Label()},
