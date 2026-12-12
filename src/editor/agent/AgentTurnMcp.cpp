@@ -255,7 +255,15 @@ namespace Horo::Agent {
             if (auto outcome = ReadToolOutcome(std::move(state).Value()))
                 return std::move(*outcome);
             if (pump_) {
-                if (const auto pumped = pump_(); pumped.HasError()) {
+                auto pumped = Result<void>::Success();
+                try {
+                    pumped = pump_();
+                } catch (...) {
+                    // The owner can still drain this request after the turn reports a bridge failure.
+                    static_cast<void>(adapter_->CancelForSession(session_, id));
+                    throw;
+                }
+                if (pumped.HasError()) {
                     static_cast<void>(adapter_->CancelForSession(session_, id));
                     return Call::Failure(pumped.ErrorValue());
                 }

@@ -857,6 +857,39 @@ namespace Horo::Agent {
         CHECK(tools.scene->calls == 0);
     }
 
+    TEST_CASE("Editor Agent cancels queued MCP work when the owner pump throws", "[agent][turn]") {
+        Tools tools;
+        Model model;
+        model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {Intent("inspect-1"), Intent("inspect-2"), {.kind = ModelEventKind::Completed}});
+        };
+        auto expected = AgentTurnStatus::ToolFailed;
+        SECTION("owner failure") {}
+        SECTION("allocation failure") {
+            expected = AgentTurnStatus::BudgetExceeded;
+        }
+        unsigned pumps{};
+        const AgentTurnMcp bridge{tools.adapter, {}, [&]() -> Result<void> {
+            ++pumps;
+            if (expected == AgentTurnStatus::BudgetExceeded)
+                throw std::bad_alloc{};
+            throw std::runtime_error("Owner pump failed");
+        }};
+        AgentTurnRuntime runtime;
+        std::vector<AgentToolActivity> activity;
+        const auto result = runtime.Run(model, &bridge, 61, Request(true), {}, {}, nullptr, {}, [&](const AgentToolActivity event) {
+            activity.push_back(event);
+        });
+        CHECK(result.status == expected);
+        CHECK(result.messages.empty());
+        CHECK(pumps == 1);
+        REQUIRE(activity.size() == 2);
+        CHECK_FALSE(activity.front().outcome);
+        CHECK(activity.back().outcome == expected);
+        REQUIRE(tools.owner->Pump(Mcp::McpOwnerContext::Editor).HasValue());
+        CHECK(tools.scene->calls == 0);
+    }
+
     TEST_CASE("Editor Agent deadline cancels the exact still queued authoring tool", "[agent][turn]") {
         Tools tools;
         Model model;
