@@ -1009,6 +1009,46 @@ namespace Horo::Tests::OpenXR {
         RequireFailureIdentity(capture.Start(attempt, scope, XR_NULL_HANDLE, limits, time(100)), XRErrors::CoordinateSpaceIncompatible);
         CHECK(script.contextStarts == 0);
         REQUIRE(capture.Start(attempt, scope, world, limits, time(100)).HasValue());
+        SECTION("failed context creation cannot transfer undefined future or context handles") {
+            REQUIRE(capture.Close().HasValue());
+            const auto cancels = script.cancels;
+            auto next = scope;
+            next.grant = IdentityValue<XRPlaneGrant>(2);
+            const bool failedCompletion = GENERATE(false, true);
+            if (failedCompletion) {
+                script.ready = true;
+                script.contextResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+                REQUIRE(capture.Start(attempt, next, world, limits, time(110)).HasValue());
+                RequireFailureIdentity(capture.Advance(next, world, time(111)), XRErrors::PermissionDenied);
+            } else {
+                script.startContextResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+                RequireFailureIdentity(capture.Start(attempt, next, world, limits, time(110)), XRErrors::PermissionDenied);
+            }
+            REQUIRE(capture.Close().HasValue());
+            CHECK(script.cancels == cancels);
+            CHECK_FALSE(script.hasContext);
+            CHECK(script.scans == 0);
+            script.startContextResult = XR_SUCCESS;
+            script.contextResult = XR_SUCCESS;
+            next.grant = IdentityValue<XRPlaneGrant>(3);
+            REQUIRE(capture.Start(attempt, next, world, limits, time(120)).HasValue());
+        }
+        SECTION("failed discovery submission leaves no future to poll and retries at the next cadence") {
+            script.ready = true;
+            noPublication(103);
+            const auto polls = script.polls;
+            script.startScanResult = XR_ERROR_RUNTIME_FAILURE;
+            RequireFailureIdentity(advance(110), XRErrors::OperationUnavailable);
+            script.startScanResult = XR_SUCCESS;
+            noPublication(111);
+            CHECK(script.polls == polls);
+            CHECK(script.scans == 1);
+            CHECK(geometry.calls == 0);
+            noPublication(120);
+            CHECK(script.scans == 2);
+            CHECK(publish(121).Planes().size() == 2);
+            CHECK(script.cancels == 0);
+        }
         SECTION("timed-out context cancels its one outstanding future") {
             RequireFailureIdentity(advance(131), XRErrors::TrackingSnapshotStale);
             CHECK(script.cancels == 1);

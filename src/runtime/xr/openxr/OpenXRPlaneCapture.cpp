@@ -138,7 +138,10 @@ namespace Horo::XR::OpenXRInternal {
                                                                       census_.semanticLabels ? 2U : 1U, components.data()};
         const auto *descriptor = reinterpret_cast<const XrSpatialCapabilityConfigurationBaseHeaderEXT *>(&config);
         const XrSpatialContextCreateInfoEXT info{XR_TYPE_SPATIAL_CONTEXT_CREATE_INFO_EXT, nullptr, 1, &descriptor};
-        const auto result = dispatch_.createContext(native.session, &info, &future_);
+        XrFutureEXT candidate{XR_NULL_FUTURE_EXT};
+        const auto result = dispatch_.createContext(native.session, &info, &candidate);
+        if (XR_SUCCEEDED(result))
+            future_ = candidate;
         lastRequest_ = now;
         if (result != XR_SUCCESS)
             return Result<void>::Failure(CaptureError("xrCreateSpatialContextAsyncEXT", result));
@@ -221,14 +224,15 @@ namespace Horo::XR::OpenXRInternal {
         return context_ ? FinishScan(now) : FinishContext(native);
     }
 
-    /** @brief Consumes a ready context future and preserves any returned native handle for cleanup. */
+    /** @brief A completed future is consumed even when its operation failed and returned no owned handle. */
     Result<bool> OpenXRPlaneCapture::FinishContext(const NativeSessionBorrow &native) {
         using Outcome = Result<bool>;
         XrCreateSpatialContextCompletionEXT completed{XR_TYPE_CREATE_SPATIAL_CONTEXT_COMPLETION_EXT};
         const auto result = dispatch_.completeContext(native.session, future_, &completed);
         if (XR_SUCCEEDED(result)) {
-            context_ = completed.spatialContext;
             future_ = XR_NULL_FUTURE_EXT;
+            if (XR_SUCCEEDED(completed.futureResult))
+                context_ = completed.spatialContext;
         }
         if (result != XR_SUCCESS || completed.futureResult != XR_SUCCESS) {
             publication_.Revoke();
@@ -247,7 +251,10 @@ namespace Horo::XR::OpenXRInternal {
         constexpr auto component = XR_SPATIAL_COMPONENT_TYPE_BOUNDED_2D_EXT;
         const XrSpatialDiscoverySnapshotCreateInfoEXT request{XR_TYPE_SPATIAL_DISCOVERY_SNAPSHOT_CREATE_INFO_EXT, nullptr, 1, &component};
         lastRequest_ = now;
-        const auto result = dispatch_.startScan(context_, &request, &future_);
+        XrFutureEXT candidate{XR_NULL_FUTURE_EXT};
+        const auto result = dispatch_.startScan(context_, &request, &candidate);
+        if (XR_SUCCEEDED(result))
+            future_ = candidate;
         if (result != XR_SUCCESS) {
             const auto failure = CaptureError("xrCreateSpatialDiscoverySnapshotAsyncEXT", result);
             if (ObservationAccessLost(failure))
@@ -267,8 +274,9 @@ namespace Horo::XR::OpenXRInternal {
         XrCreateSpatialDiscoverySnapshotCompletionEXT completed{XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_EXT};
         const auto result = dispatch_.completeScan(context_, &request, &completed);
         if (XR_SUCCEEDED(result)) {
-            snapshot_ = completed.snapshot;
             future_ = XR_NULL_FUTURE_EXT;
+            if (XR_SUCCEEDED(completed.futureResult))
+                snapshot_ = completed.snapshot;
         }
         if (result != XR_SUCCESS || completed.futureResult != XR_SUCCESS) {
             publication_.Revoke();
