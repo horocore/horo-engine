@@ -135,6 +135,33 @@ namespace Horo::Audio::StreamingTests {
         CHECK(fixture.lifetime->TryUnload(7) == AudioExtensionUnload::Retired);
     }
 
+    TEST_CASE("Failed codec workers cannot acquire a late callback port or block extension retirement", "[unit][audio][codec]") {
+        JobSystem jobs({.workerCount = 1});
+        CodecFixture fixture;
+        auto service = AudioStreamingService::CreateLive(jobs).Value();
+        const auto provider = AudioCodecProvider::Create(Formats(), {.runtime = fixture.runtime}).Value();
+        const auto handle = provider.Admit(*service, Cooked, Request()).Value();
+        bool retained{};
+        SECTION("control has already observed an open failure") {
+            fixture.package->openFailure = OpenFailure::TypedFailure;
+            REQUIRE(PumpUntilFailure(*service, handle));
+        }
+        SECTION("decoder preparation failed after the last pump") {
+            fixture.package->wrongSpec = true;
+            service->Pump();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            REQUIRE(fixture.package->releases.load() == 1);
+            retained = true;
+        }
+        fixture.package.reset();
+        REQUIRE(fixture.lifetime->TryUnload(7) == AudioExtensionUnload::InUse);
+        const auto port = retained ? service->RetainedRenderPort(handle) : service->RenderPort(handle);
+        CHECK(port.HasError());
+        CHECK(service->Snapshot(handle).Value().failed);
+        CHECK(service->Retire(handle).HasValue());
+        CHECK(fixture.lifetime->TryUnload(7) == AudioExtensionUnload::Retired);
+    }
+
     TEST_CASE("Codec worker must honour cancellation and the negotiated decoder spec", "[unit][audio][codec]") {
         JobSystem jobs({.workerCount = 1});
         CodecFixture fixture;
