@@ -14,6 +14,12 @@ namespace Horo::Input::Detail {
         return !player || player == owner;
     }
 
+    /** @brief Identifies controls withdrawn by pointer capture exclusion or a pointing device disconnect. */
+    [[nodiscard]] inline bool RequiresPointer(const InputBinding &binding) noexcept {
+        using enum BindingControlKind;
+        return binding.kind == PointerButton || binding.kind == PointerWheelX || binding.kind == PointerWheelY;
+    }
+
     /** @brief Identifies bindings that require the keyboard/pointer owner, including modified gamepad controls.
      * @param binding Effective binding. @return Whether player-scoped delivery requires keyboard/pointer ownership.
      */

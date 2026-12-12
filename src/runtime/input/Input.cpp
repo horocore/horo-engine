@@ -1214,7 +1214,7 @@ namespace Horo::Input {
                 context.sticky.Observe(snapshot.modifiers);
         if (impl_->capture && focusLost)
             CancelCapture(CaptureCancellationReason::FocusLost);
-        else if (impl_->capture && !snapshot.window.pointerDeviceAvailable)
+        else if (impl_->capture && !snapshot.HasContinuousPointerDevice())
             CancelCapture(CaptureCancellationReason::DeviceDisconnected);
         else if (impl_->capture && snapshot.State(Key::Escape).pressed)
             CancelCapture(CaptureCancellationReason::Escape);
@@ -1659,8 +1659,7 @@ namespace Horo::Input {
         const bool routePointer = impl_->MayRoutePointer(context.token_);
         for (std::size_t index = 0; index < bindings->size(); ++index) {
             const auto &binding = (*bindings)[index];
-            if (!routePointer && (binding.kind == BindingControlKind::PointerButton || binding.kind == BindingControlKind::PointerWheelX ||
-                                  binding.kind == BindingControlKind::PointerWheelY))
+            if (!routePointer && Detail::RequiresPointer(binding))
                 continue;
             AccumulateBinding(binding, *descriptor, snapshot, player, *impl_, target, context.token_, actionIndex, index, sticky,
                               transaction ? &*transaction : nullptr);

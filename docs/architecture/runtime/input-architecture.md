@@ -790,8 +790,11 @@ keyboard-dependent chord mappings once. It clears the player sticky latch
 without transferring it to the new owner. Aggregate reads retain editor/global
 delivery and their sequential modifiers. Gamepad bindings without
 keyboard chords remain eligible while another player holds keyboard modifiers.
-Pointer-device loss retires pointing controls while keyboard/gamepad ownership
-continues. Focus loss retires every control and rejects later unfocused events.
+Pointer-device loss retires pointing controls, including remapped button
+and wheel toggles, while keyboard and gamepad ownership continues. The
+committed snapshot records even a disconnect and reconnect in one frame,
+so capture and accessible pointer gestures cannot span that boundary.
+Focus loss retires every control and rejects later unfocused events.
 When SDL reports loss and regain in one collection frame, the adapter commits
 the neutral frame before resuming controls in the next frame. The router can
 then retire pointer capture, text focus, and queued gameplay input at that cutoff.

@@ -74,6 +74,7 @@ namespace Horo::Input {
         float wheelX{0.0F};
         float wheelY{0.0F};
         std::array<ButtonState, static_cast<std::size_t>(PointerButton::Count)> buttons{};
+        bool deviceLostThisFrame{}; /**< A reconnect cannot restore the prior pointer's capture or synthetic holds. */
     };
 
     inline constexpr std::size_t MaximumTouchContacts = 16;
@@ -176,6 +177,11 @@ namespace Horo::Input {
 
         std::array<SensorSample, static_cast<std::size_t>(SensorKind::Count)> sensors{}; /**< Owned permission-filtered sensor evidence. */
         std::optional<InputSampleTime> sampleTime; /**< Exact host sample boundary; never synthesized from physical transitions. */
+
+        /** @brief Checks pointer ownership across one collection, independently of window focus. */
+        [[nodiscard]] bool HasContinuousPointerDevice() const noexcept {
+            return window.pointerDeviceAvailable && !pointer.deviceLostThisFrame;
+        }
 
         [[nodiscard]] const ButtonState &State(Key key) const noexcept;
         [[nodiscard]] const ButtonState &State(PointerButton button) const noexcept;

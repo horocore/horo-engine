@@ -57,7 +57,8 @@ namespace Horo::Input::Detail {
             const bool missingClock = !raw.sampleTime && (cell.policy.digital.holdMicroseconds != 0 || cell.policy.digital.repeat);
             const bool lostDevice =
                 cell.device && (!raw.FindGamepad(*cell.device) || (cell.player && assignments.PlayerFor(*cell.device) != cell.player));
-            if (missingClock || lostDevice)
+            const bool lostPointer = !raw.HasContinuousPointerDevice() && RequiresPointer(cell.source);
+            if (missingClock || lostDevice || lostPointer)
                 Cancel(cell, missingClock ? ActionReadStatus::ClockUnavailable : ActionReadStatus::Resolved);
             if (cell.retired || !cell.action || cell.context == 0)
                 continue;

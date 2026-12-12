@@ -244,6 +244,71 @@ namespace Horo::Input {
         REQUIRE_FALSE(fixture.Read().value.down);
     }
 
+    TEST_CASE("Pointer disconnect retires button and wheel toggles without clearing keyboard state",
+              "[input][accessibility][router][device]") {
+        struct Capture final : IInputCaptureOwner {
+            std::optional<CaptureCancellationReason> reason;
+            void OnInputCaptureCancelled(const CaptureCancellationReason value) noexcept override {
+                reason = value;
+            }
+        } capture;
+        const auto kind = GENERATE(BindingControlKind::PointerButton, BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
+        const bool reconnect = GENERATE(false, true);
+        InputService input;
+        auto &router = input.Router();
+        auto &collector = input.Collector();
+        const InputContextId play{"play"};
+        const ActionId pointer{"play.pointer"}, keyboard{"play.keyboard"};
+        InputBinding key{.kind = BindingControlKind::Key, .key = Key::K};
+        key.accessibility.digital.toggle = true;
+        REQUIRE(router.SetActionMap({{pointer, ActionValueType::Digital, play, true, {{.kind = kind, .accessibility = key.accessibility}}},
+                                     {keyboard, ActionValueType::Digital, play, true, {key}}})
+                    .HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        const auto read = [&](const ActionId &action) { return router.ReadAction(context, action, 0); };
+        const auto activate = [&] {
+            collector.SetPointerButton(PointerButton::Primary, true);
+            collector.AddPointerWheel(1.0F, 1.0F);
+        };
+        input.BeginFrame(1);
+        static_cast<void>(input.CommitFrame());
+        REQUIRE_FALSE(read(pointer).down);
+        REQUIRE_FALSE(read(keyboard).down);
+        input.BeginFrame(2);
+        activate();
+        collector.SetKey(Key::K, true);
+        static_cast<void>(input.CommitFrame());
+        REQUIRE(read(pointer).pressed);
+        REQUIRE(read(keyboard).pressed);
+        input.BeginFrame(3);
+        collector.SetPointerButton(PointerButton::Primary, false);
+        collector.SetKey(Key::K, false);
+        static_cast<void>(input.CommitFrame());
+        REQUIRE(read(pointer).down);
+        REQUIRE(read(keyboard).down);
+        const auto token = router.CapturePointer(context, PointerButton::Primary, capture);
+        REQUIRE(token.HasValue());
+
+        input.BeginFrame(4);
+        collector.SetWindowState({.pointerDeviceAvailable = false});
+        if (reconnect)
+            collector.SetWindowState({.pointerDeviceAvailable = true});
+        static_cast<void>(input.CommitFrame());
+        CHECK(capture.reason == CaptureCancellationReason::DeviceDisconnected);
+        CHECK(read(pointer).released);
+        CHECK_FALSE(read(pointer).released);
+        CHECK_FALSE(read(pointer).down);
+        CHECK(read(keyboard).down);
+        input.BeginFrame(5);
+        collector.SetWindowState({.pointerDeviceAvailable = true});
+        static_cast<void>(input.CommitFrame());
+        CHECK_FALSE(read(pointer).down);
+        input.BeginFrame(6);
+        activate();
+        static_cast<void>(input.CommitFrame());
+        CHECK(read(pointer).pressed);
+    }
+
     TEST_CASE("Same-frame focus recovery retires gamepad toggles and sequential modifiers without losing assignment",
               "[input][accessibility][router][lifecycle]") {
         MappingFixture fixture{{.digital = {.toggle = true}}};

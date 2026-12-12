@@ -129,6 +129,7 @@ namespace Horo::Input {
         if (std::exchange(impl_->cancelCompositionOnBegin, false))
             CancelTextComposition();
         next.focusLostThisFrame = false;
+        next.pointer.deviceLostThisFrame = false;
         next.pointer.deltaX = 0.0F;
         next.pointer.deltaY = 0.0F;
         next.pointer.wheelX = 0.0F;
@@ -325,6 +326,7 @@ namespace Horo::Input {
     void RawInputCollector::SetWindowState(const WindowInputState state) noexcept {
         auto &snapshot = impl_->snapshots[impl_->write];
         snapshot.focusLostThisFrame |= !state.focused;
+        snapshot.pointer.deviceLostThisFrame |= snapshot.window.pointerDeviceAvailable && !state.pointerDeviceAvailable;
         snapshot.window = state;
         if (!state.focused)
             Neutralize();

@@ -33,7 +33,7 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Requires continuous window ownership for contacts and their accessible keyboard alternatives. */
         bool HasPointerContinuity(const Input::RawInputSnapshot &snapshot) noexcept {
-            return snapshot.window.focused && !snapshot.focusLostThisFrame && snapshot.window.pointerDeviceAvailable &&
+            return snapshot.window.focused && !snapshot.focusLostThisFrame && snapshot.HasContinuousPointerDevice() &&
                    !snapshot.touchOverflow;
         }
 

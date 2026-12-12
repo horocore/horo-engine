@@ -498,7 +498,7 @@ namespace Horo::Runtime::Ui::AnimationTests {
             CHECK(std::get<UiTextInputControlState>(freshControl.Controls().front().state).editing);
         }
 
-        TEST_CASE("Same-frame window focus recovery cannot complete a prior keyboard drag",
+        TEST_CASE("Same-frame window or pointer recovery cannot complete a prior keyboard drag",
                   "[runtime_ui][pointer][integration][accessibility][cancellation]") {
             PointerHostFixture fixture;
             fixture.Begin(1);
@@ -508,8 +508,11 @@ namespace Horo::Runtime::Ui::AnimationTests {
 
             fixture.Begin(2);
             auto &collector = fixture.input.Collector();
-            collector.SetWindowState({.focused = false});
-            collector.SetWindowState({.focused = true});
+            if (GENERATE(false, true))
+                collector.SetWindowState({.pointerDeviceAvailable = false});
+            else
+                collector.SetWindowState({.focused = false});
+            collector.SetWindowState({.focused = true, .pointerDeviceAvailable = true});
             const bool immediate = GENERATE(false, true);
             collector.SetKey(Input::Key::Enter, immediate);
             const auto interrupted = fixture.Pump(2);
