@@ -615,6 +615,8 @@ namespace Horo::Runtime::Ui::SerializationInternal {
             return Failed(UiErrors::DocumentSerializationInvalid, "Runtime UI serialization limits are invalid.");
         if (source.empty() || source.size() > limits.maximumSourceBytes)
             return Failed(UiErrors::DocumentPayloadTooLarge);
+        if (source.find('\0') != std::string_view::npos)
+            return Failed(UiErrors::DocumentSerializationInvalid, "Runtime UI source contains a raw NUL byte.");
         if (!IsValidUtf8ScalarSequence(source))
             return Failed(UiErrors::DocumentSerializationInvalid, "Runtime UI source is not valid UTF-8.");
         return Result<void>::Success();
