@@ -1379,6 +1379,24 @@ class AndroidDeployTests(unittest.TestCase):
         self.assertFalse(any("force-stop" in cmd for cmd in commands))
         self.assertNotIn("123457", json.dumps(report))
 
+    def test_openxr_crash_after_capture_invalidates_discovery_before_publication(self):
+        name = project.OPENXR_DEVELOPMENT_PROFILE
+        _, profile = project.load_contract(name, ["arm64-v8a"])
+        absent = (1, "")
+        for live_checks in (3, 5):
+            with self.subTest(live_checks=live_checks):
+                status, report, commands = self.execute({
+                    LOGCAT: log_line(OPENXR),
+                    QUALIFICATION_LOGCAT: log_line(LAUNCH_MARKER, stamp=LAUNCH_TIME) + log_line(LAUNCH_CRASH_MARKER, stamp=END),
+                    ("shell", "pidof", profile["applicationId"]): [absent] * 2 + ["123"] * live_checks + [absent] * 2,
+                }, OPENXR_OPTIONS, name)
+                self.assertEqual((status, report["status"], report.get("error")), (1, "partial", "application_crashed"))
+                self.assertEqual(report["cleanup"], {"status": "already_exited"})
+                self.assertEqual(report["observed"], {"crashObserved": True})
+                self.assertEqual(report["qualification"]["runtime"]["status"], "not_observed")
+                self.assertNotIn(LAUNCH_NONCE, json.dumps(report))
+                self.assertFalse(any("force-stop" in cmd for cmd in commands))
+
     def test_openxr_accepts_natural_exit_during_the_final_cleanup_check(self):
         name = project.OPENXR_DEVELOPMENT_PROFILE
         _, profile = project.load_contract(name, ["arm64-v8a"])
@@ -1386,6 +1404,7 @@ class AndroidDeployTests(unittest.TestCase):
         absent = (1, "")
         status, report, commands = self.execute({
             LOGCAT: log_line(OPENXR),
+            QUALIFICATION_LOGCAT: log_line(LAUNCH_MARKER, stamp=LAUNCH_TIME),
             ("shell", "pidof", application): [absent] * 2 + ["123"] * 5 + [absent],
         }, OPENXR_OPTIONS, name)
         self.assertEqual((status, report["status"]), (0, "diagnostic_complete"))
@@ -1406,6 +1425,7 @@ class AndroidDeployTests(unittest.TestCase):
             with self.subTest(current=current, switched=switched):
                 overrides = {
                     LOGCAT: log_line(OPENXR),
+                    QUALIFICATION_LOGCAT: log_line(LAUNCH_MARKER, stamp=LAUNCH_TIME),
                     STAT_QUERY: [proc_stat()] * 8 + [(1, "No such file or directory")],
                     ("shell", "pidof", application): [absent] * 2 + ["123"] * 6 + [current],
                 }

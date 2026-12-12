@@ -2742,7 +2742,13 @@ def android_deploy_main(argv=None) -> int:
                 report["cleanup"] = launch.rollback()
                 if report["cleanup"]["status"] not in ("stopped", "already_exited"):
                     raise AndroidDeployError("application_stop_unconfirmed")
+                # A crash can occur after the last live diagnostic poll but before the stop request.
+                if report["cleanup"]["status"] == "already_exited":
+                    launch.retired_crash = launch.confirm_retired_crash()
             launch.confirm_capture_target(device_build)
+            if launch.retired_crash:
+                report["observed"] = {"crashObserved": True}
+                raise AndroidDeployError("application_crashed")
         report["observed"] = observed
         if openxr:
             runtime["status"] = "cold_system_discovered"
