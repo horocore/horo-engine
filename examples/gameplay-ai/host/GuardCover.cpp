@@ -61,6 +61,10 @@ namespace Horo::Examples {
         using Selection = Result<std::optional<GuardCoverSelection>>;
         if (observations.size() > Gameplay::TacticalCoverRegistry::MaximumPoints)
             return Selection::Failure(MakeError(AI::AIErrors::EnvironmentQueryLimitExceeded));
+        if (scene.Get(guard).HasError())
+            return Selection::Failure(MakeError(AI::AIErrors::EnvironmentQueryContextStale));
+        if (!contentionStage.IsValid())
+            return Selection::Failure(MakeError(AI::AIErrors::EnvironmentQuerySchemaInvalid));
         std::array<Gameplay::TacticalCoverId, Gameplay::TacticalCoverRegistry::MaximumPoints> identities;
         const auto observed = std::span{identities}.first(observations.size());
         std::ranges::transform(observations, observed.begin(), [](const auto &observation) {

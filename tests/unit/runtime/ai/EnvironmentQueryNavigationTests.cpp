@@ -263,6 +263,36 @@ namespace Horo::AI {
             CHECK_FALSE(empty.Value());
         }
 
+        TEST_CASE("Guard cover validates the requester before reporting no eligible cover", "[unit][ai][navigation][eqs][cover][example]") {
+            auto scene = QueryTestSupport::MakeScene();
+            const auto view = scene->View();
+            const auto anchor = *view.Find({1});
+            const auto guard = *view.Find({2});
+            const std::array points{CoverPoint(anchor)};
+            TacticalCoverRegistry cover;
+            REQUIRE(cover.Publish(view, 1, points).HasValue());
+            const auto handle = cover.Capture(view, 1).Value().front().handle;
+            const auto contention = QueryStageId::Create(3).Value();
+            const std::array exposed{
+                Examples::GuardCoverObservation{handle,
+                                                {.stage = QueryStageId::Create(1).Value(), .filter = true, .metric = 2.0},
+                                                {.stage = QueryStageId::Create(2).Value(), .filter = true}}};
+            CHECK_FALSE(Examples::TrySelectGuardCover(cover, view, guard, exposed, contention).Value());
+            const auto invalidStage = Examples::TrySelectGuardCover(cover, view, guard, {}, {});
+            REQUIRE(invalidStage.HasError());
+            CHECK(invalidStage.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+
+            Runtime::SceneCommandBuffer unload;
+            unload.Destroy(guard);
+            REQUIRE(scene->Commit(unload).HasValue());
+            const auto current = scene->View();
+            const auto retired = Examples::TrySelectGuardCover(cover, current, guard, exposed, contention);
+            REQUIRE(retired.HasError());
+            CHECK(retired.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value());
+            CHECK_FALSE(Examples::TrySelectGuardCover(cover, current, anchor, exposed, contention).Value());
+            CHECK(cover.TryReserve(current, handle, anchor).Value().has_value());
+        }
+
         [[nodiscard]] QueryGeneratorOutput SurfaceOutput(std::span<QueryGeneratedItem> items) {
             return {{QueryStageId::Create(1).Value(), QueryGeneratorId::Create(2).Value(), QueryProviderId::Create(3).Value(),
                      Source().snapshot.Value()},
