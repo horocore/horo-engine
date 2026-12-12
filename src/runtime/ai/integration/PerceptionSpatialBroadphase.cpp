@@ -330,7 +330,8 @@ namespace Horo::AI {
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (revision == 0)
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
-        if (current_ && current_->Scene() == scene.RuntimeId() && revision <= current_->Revision())
+        const bool sameScene = current_ && publicationScene_.SameIncarnation(scene);
+        if (sameScene && revision <= current_->Revision())
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (listeners.size() > PerceptionSpatialLimits::Listeners || sources.size() > PerceptionSpatialLimits::Sources)
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialLimitExceeded));
@@ -355,7 +356,7 @@ namespace Horo::AI {
             return first.entity == second.entity;
         }) != next->sources_.end())
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialConflict));
-        const bool samePolicy = current_ && publicationScene_.SameIncarnation(scene) && SamePolicy(current_->Inputs(), next->Inputs());
+        const bool samePolicy = sameScene && SamePolicy(current_->Inputs(), next->Inputs());
         next->policyAuthorization_ = samePolicy ? current_->policyAuthorization_ : std::make_shared<BlackboardValueAuthorization>();
         if (!next->sources_.empty()) {
             next->sourceOrder_.resize(next->sources_.size());
