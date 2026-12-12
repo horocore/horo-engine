@@ -167,10 +167,11 @@ namespace Horo::XR {
                 AuxiliaryImage,
                 AbortedFrame,
                 MissingLocatedView,
-                SingleViewPolicy
+                SingleViewPolicy,
+                ExtraImage
             };
-            const auto mode =
-                GENERATE(Case::PreviousImage, Case::AuxiliaryImage, Case::AbortedFrame, Case::MissingLocatedView, Case::SingleViewPolicy);
+            const auto mode = GENERATE(Case::PreviousImage, Case::AuxiliaryImage, Case::AbortedFrame, Case::MissingLocatedView,
+                                       Case::SingleViewPolicy, Case::ExtraImage);
             const bool auxiliary = mode == Case::AuxiliaryImage;
             CAPTURE(mode);
             NoopResources resources;
@@ -198,7 +199,7 @@ namespace Horo::XR {
             BeginProjection(frames, second, secondColor, mode == Case::MissingLocatedView ? 1U : 2U);
             const auto current = Projection(frames, second, secondColor);
             RecordProjectionReference(frames, second, current);
-            const bool compatible = mode == Case::PreviousImage || mode == Case::AbortedFrame;
+            const bool compatible = mode == Case::PreviousImage || mode == Case::AbortedFrame || mode == Case::ExtraImage;
             CHECK(frames.ObserveReprojectionHistory(second, current).has_value() == compatible);
             if (mode == Case::AbortedFrame || mode == Case::MissingLocatedView) {
                 REQUIRE(frames.Abort(second) == XRFrameStatus::Ok);
@@ -206,6 +207,19 @@ namespace Horo::XR {
                 REQUIRE(frames.Release(second, secondColor) == XRFrameStatus::Ok);
                 REQUIRE(frames.Snapshot().phase == XRFramePhase::ImagesReleased);
                 CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                CHECK(frames.End(second, 0) == XRFrameStatus::Ok);
+                return;
+            }
+            if (mode == Case::ExtraImage) {
+                const auto extra = Image(session, 3);
+                REQUIRE(frames.Acquire(second, extra) == XRFrameStatus::Ok);
+                CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                REQUIRE(frames.Submit(second, std::array{secondColor, extra}) == XRFrameStatus::Ok);
+                REQUIRE(frames.Release(second, secondColor) == XRFrameStatus::Ok);
+                REQUIRE(frames.Release(second, extra) == XRFrameStatus::Ok);
+                CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                CHECK(frames.ValidateProjectionEnd(second, current) == XRFrameStatus::IncompleteSubmission);
+                REQUIRE(frames.Abort(second) == XRFrameStatus::Ok);
                 CHECK(frames.End(second, 0) == XRFrameStatus::Ok);
                 return;
             }

@@ -77,6 +77,18 @@ namespace Horo::XR {
             });
         }
 
+        /** @brief A projection must account for every ordinary acquisition, excluding auxiliary motion and depth images. */
+        bool CoversProjectionImages(const XRViewRenderPlan &plan, std::span<const XRSwapchainImageId> images,
+                                    std::span<const std::optional<XRReprojectionImage>> auxiliary) noexcept {
+            for (std::size_t index = 0; index < images.size(); ++index) {
+                if (!auxiliary[index] && std::ranges::none_of(plan.Targets(), [&](const auto &target) {
+                    return target.image == images[index];
+                }))
+                    return false;
+            }
+            return true;
+        }
+
         /** @brief Checks that every submitted view is expressed in the observed native projection space. */
         bool UsesReference(const XRViewRenderPlan &plan, const XRPoseSample &reference) noexcept {
             return std::ranges::all_of(plan.Views(), [&](const auto &view) {
@@ -245,12 +257,8 @@ namespace Horo::XR {
             if (reprojectionImages_[FindImage(target.image)])
                 return XRFrameStatus::IncompleteSubmission;
         }
-        for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
-            if (!reprojectionImages_[index] && std::ranges::none_of(plan.Targets(), [&](const auto &target) {
-                return target.image == images_[index];
-            }))
-                return XRFrameStatus::IncompleteSubmission;
-        }
+        if (!CoversProjectionImages(plan, std::span{images_}.first(current_.acquiredImages), reprojectionImages_))
+            return XRFrameStatus::IncompleteSubmission;
         return XRFrameStatus::Ok;
     }
 
@@ -312,6 +320,8 @@ namespace Horo::XR {
             const auto index = FindImage(target.image);
             return index == XRFrameHardLimits::MaximumImages || reprojectionImages_[index].has_value();
         }))
+            return std::nullopt;
+        if (!CoversProjectionImages(plan, std::span{images_}.first(current_.acquiredImages), reprojectionImages_))
             return std::nullopt;
         return XRObservedReprojectionHistory{lastEnded_.sequence,
                                              previous.plan.PredictedDisplayTime(),
