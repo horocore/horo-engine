@@ -511,6 +511,15 @@ namespace Horo::Editor {
             CancelLightComponentPreview();
             return;
         }
+        // A new edit after Undo can advance past the approved state before the next autosave tick.
+        using Checkpoint = SceneDocumentState::ApprovalCheckpoint;
+        auto &checkpoint = SceneState().approvalCheckpoint;
+        if (m_sceneAutosaveFingerprint && checkpoint != Checkpoint::None) {
+            if (committed.kind == DocumentChangeKind::Undone && committed.state < m_lastAutosavedState)
+                checkpoint = Checkpoint::Undone;
+            else if (committed.kind == DocumentChangeKind::Redone && committed.state == m_lastAutosavedState)
+                checkpoint = Checkpoint::Recorded;
+        }
         std::optional<std::uint64_t> conflictBase;
         if (const auto &review = SceneState().agentReview) {
             const auto base = review->context.revision;

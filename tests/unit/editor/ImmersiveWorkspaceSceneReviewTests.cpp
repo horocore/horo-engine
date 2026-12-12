@@ -1144,6 +1144,40 @@ namespace Horo::Editor {
                     CHECK_FALSE(retired.Value());
                 }
 
+                SECTION("an authored branch after Undo replaces the approval before the regular autosave interval") {
+                    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+                    REQUIRE_FALSE(workspace.ViewModel().isDirty);
+                    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateObjectName,
+                                              .objectPayload = original.id,
+                                              .stringPayload = "User branch"});
+                    REQUIRE(workspace.ViewModel().isDirty);
+                    REQUIRE(workspace.ViewModel().objects.front().name == "User branch");
+                    workspace.UpdateAutosave(1.0F, 10);
+                    const auto branch = InspectProjectSceneRecovery(root, scenePath);
+                    REQUIRE(branch.HasValue());
+                    REQUIRE(branch.Value());
+                    CHECK_FALSE(branch.Value()->approval);
+                    REQUIRE(branch.Value()->objects.size() == 1);
+                    CHECK(branch.Value()->objects.front().name == "User branch");
+                    CHECK(branch.Value()->objects.front().localTransform == original.localTransform);
+                }
+
+                SECTION("Redo before branching keeps the approved checkpoint on its normal interval") {
+                    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+                    REQUIRE_FALSE(workspace.ViewModel().isDirty);
+                    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::RedoScene});
+                    REQUIRE(workspace.ViewModel().objects.front().localTransform == desired);
+                    workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UpdateObjectName,
+                                              .objectPayload = original.id,
+                                              .stringPayload = "User edit"});
+                    REQUIRE(workspace.ViewModel().objects.front().name == "User edit");
+                    workspace.UpdateAutosave(1.0F, 10);
+                    const auto retained = InspectProjectSceneRecovery(root, scenePath);
+                    REQUIRE(retained.HasValue());
+                    REQUIRE(retained.Value());
+                    CHECK(retained.Value()->approval == recovered.Value()->approval);
+                }
+
                 SECTION("a new workspace restores only Scene data after an explicit recovery request") {
                     REQUIRE(session.Close().HasValue());
                     workspaceOwner.reset();

@@ -37,7 +37,13 @@ namespace Horo::Editor {
         InstantiateSceneAssetUseCase instantiateAsset{document, commands};
         std::optional<SceneDocumentSnapshot> deferredRuntimeSnapshot;
         std::optional<AgentSceneReview> agentReview;
-        bool autosaveIncludesApproval{}; /**< Applies only while this workspace owns the current recovery fingerprint. */
+        /** @brief Tracks an approval while this workspace owns the matching recovery fingerprint. */
+        enum class ApprovalCheckpoint {
+            None,
+            Recorded,
+            Undone
+        };
+        ApprovalCheckpoint approvalCheckpoint{};
     };
 
     /** @copydoc EditorWorkspaceController::SceneState */
