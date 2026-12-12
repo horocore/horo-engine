@@ -265,6 +265,37 @@ namespace Horo::Character {
             RequireRotatingDeparture(2);
         }
 
+        TEST_CASE("Point departure resolves equivalent half turns and preserves small kinematic rotations",
+                  "[physics][character][platform]") {
+            PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Point, false, {2, 0, 0});
+            REQUIRE(scenario.Tick(1).HasValue());
+            Math::Quaternion yaw{};
+            float radians{};
+            SECTION("An exact positive half turn") {
+                yaw = {0, 1, 0, 0};
+                radians = Math::Pi;
+            }
+            SECTION("The opposite quaternion represents the same half turn") {
+                yaw = {0, -1, 0, -0.0F};
+                radians = Math::Pi;
+            }
+            SECTION("A negative turn just short of pi keeps its shortest arc") {
+                radians = -Math::Pi + 1.0e-5F;
+                yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, radians);
+            }
+            SECTION("A small nonzero rotation still transfers velocity") {
+                radians = 1.0e-6F;
+                yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, radians);
+            }
+            const std::array targets{Target(scenario, 2, {{}, yaw})};
+            REQUIRE(scenario.Tick(2, false, targets, true).HasValue());
+            const auto moved = scenario.Snapshot();
+            constexpr float seconds = 16'666'667.0F / 1'000'000'000.0F;
+            RequireNear(moved.movement.platformLeaveVelocityMetersPerSecond, {0, 0, -2.0F * radians / seconds});
+            RequireNear(moved.movement.platformCarriedDisplacement, {});
+            REQUIRE_FALSE(moved.movement.platformAttached);
+        }
+
         TEST_CASE("Blocked jump carry cannot leak platform transfer into displacement or gravity continuation",
                   "[physics][character][platform]") {
             PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Point);

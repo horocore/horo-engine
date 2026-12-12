@@ -2,6 +2,8 @@
 
 #include "CharacterWorldPlatformInternal.h"
 
+#include <initializer_list>
+
 namespace Horo::Character::Detail {
     /** @brief A pose discontinuity suppresses same-tick reacquisition. Missing evidence still requires final support validation. */
     enum class PlatformContinuity : std::uint8_t {
@@ -69,14 +71,26 @@ namespace Horo::Character::Detail {
         return Result<Math::Quaternion>::Success((twist.Normalized() * heading).Normalized());
     }
 
+    /** @brief Resolves exact half-turn ties by choosing the first nonzero world-axis component positive. */
+    [[nodiscard]] float PlatformArcSign(const Math::Quaternion rotation) noexcept {
+        for (const float component : {rotation.w, rotation.x, rotation.y, rotation.z}) {
+            if (component != 0.0F)
+                return component < 0.0F ? -1.0F : 1.0F;
+        }
+        return 1.0F;
+    }
+
     /** @brief Derives admitted kinematic angular velocity on the shortest arc in world space. */
     [[nodiscard]] Math::Vec3 TargetAngularVelocity(const Physics::PhysicsPose &previous, const Physics::PhysicsPose &target,
                                                    const float seconds) noexcept {
         const auto rotation = (target.rotation * previous.rotation.Inverse()).Normalized();
-        const float sign = rotation.w < 0.0F ? -1.0F : 1.0F;
+        const float sign = PlatformArcSign(rotation);
         const Math::Vec3 axis{rotation.x * sign, rotation.y * sign, rotation.z * sign};
         const float length = Math::Length(axis);
-        return length > 1.0e-6F ? axis * (2.0F * std::atan2(length, rotation.w * sign) / (length * seconds)) : Math::Vec3{};
+        // For tiny unit-quaternion rotations, angle / sin(angle / 2) tends to two.
+        if (length <= 1.0e-6F)
+            return axis * (2.0F / seconds);
+        return axis * (2.0F * std::atan2(length, rotation.w * sign) / (length * seconds));
     }
 
     /** @brief Selects velocity at the actual departure point in its explicit start or transported body frame. */
