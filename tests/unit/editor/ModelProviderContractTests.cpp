@@ -209,9 +209,32 @@ TEST_CASE("Real adapters assemble tool intents without executing them", "[agent]
     }
 }
 
-TEST_CASE("A malformed local tool batch withholds the entire scene plan before inspection", "[agent][model][http][plan]") {
+TEST_CASE("Ollama output limit cannot complete a partial reply", "[agent][model][http]") {
     auto provider = Create(false);
-    auto request = Request("local-scene-plan-malformed");
+    std::vector<ModelEvent> events;
+    const auto outcome = provider->Stream(Request("local-output-limit"), [&](const ModelEvent &event) {
+        events.push_back(event);
+        return true;
+    }, {});
+    REQUIRE(outcome.error);
+    CHECK(outcome.error->code == ModelErrorCode::Protocol);
+    CHECK(outcome.error->message.find("output limit") != std::string::npos);
+    REQUIRE(events.size() == 1);
+    CHECK(events.front().kind == ModelEventKind::TextDelta);
+    CHECK(events.front().text == "Partial answer");
+
+    AgentTurnRuntime runtime;
+    const auto turn = runtime.Run(*provider, nullptr, 1, Request("local-output-limit"), {});
+    CHECK(turn.status == AgentTurnStatus::ProviderFailed);
+    CHECK(turn.messages.empty());
+    CHECK_FALSE(turn.finalUsage);
+}
+
+TEST_CASE("A malformed or truncated local tool batch withholds the entire scene plan before inspection", "[agent][model][http][plan]") {
+    const auto *model = GENERATE("local-scene-plan-malformed", "local-scene-plan-truncated");
+    CAPTURE(model);
+    auto provider = Create(false);
+    auto request = Request(model);
     request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
     request.tools = {{"scene.propose_edits", "Review scene edits", R"({"type":"object"})"}};
     AgentTurnRuntime runtime;

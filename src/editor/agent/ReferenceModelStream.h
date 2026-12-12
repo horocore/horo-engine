@@ -45,6 +45,7 @@ namespace Horo::Agent::Detail {
         std::map<std::size_t, ModelToolIntent> m_tools;
         ModelUsage m_usage;
         bool m_done{};
+        bool m_outputTruncated{};
         bool m_error{};
         bool m_cancelled{};
         std::size_t m_outputBytes{};

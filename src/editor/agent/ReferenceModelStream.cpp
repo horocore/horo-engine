@@ -61,6 +61,9 @@ namespace Horo::Agent::Detail {
             return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
         if (m_error || !m_done)
             return {ModelError{ModelErrorCode::Protocol, "Incomplete or invalid model stream", std::nullopt}};
+        if (m_outputTruncated)
+            return {ModelError{ModelErrorCode::Protocol,
+                               "Local model reached its output limit. Shorten the request or increase the output limit.", std::nullopt}};
         // Validate the entire batch before exposing any intent to the host's approval flow.
         std::set<std::string_view> callIds;
         for (const auto &[index, tool] : m_tools) {
@@ -114,9 +117,15 @@ namespace Horo::Agent::Detail {
 
     /** @copydoc StreamParser::OllamaFrame */
     bool StreamParser::OllamaFrame(const Json &frame) {
-        if (frame.contains("error")) {
+        if (frame.contains("error") || (frame.contains("done") && !frame["done"].is_boolean())) {
             m_error = true;
             return false;
+        }
+        m_done = frame.value("done", false);
+        // Ollama closes the transport normally even when generation stopped at the token limit.
+        if (m_done && frame.contains("done_reason") && frame["done_reason"] == "length") {
+            m_outputTruncated = true;
+            return true;
         }
         if (frame.contains("message") && frame["message"].is_object()) {
             const auto &message = frame["message"];
@@ -128,12 +137,7 @@ namespace Horo::Agent::Detail {
                     return false;
             }
         }
-        if (frame.contains("done") && !frame["done"].is_boolean()) {
-            m_error = true;
-            return false;
-        }
-        if (frame.value("done", false)) {
-            m_done = true;
+        if (m_done) {
             m_usage.inputTokens = UsageField(frame, "prompt_eval_count");
             m_usage.outputTokens = UsageField(frame, "eval_count");
         }
