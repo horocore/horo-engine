@@ -258,6 +258,37 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 2);
         }
 
+        TEST_CASE("Decision breakpoints see a completed sibling only on its actual visit", "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            const std::array registrations{Registration(fixture.probe), Registration(fixture.probe, 502, true)};
+            auto generation = DecisionNodeGeneration::Capture(registrations, fixture.admission);
+            REQUIRE(generation.HasValue());
+            fixture.providers = std::move(generation).Value();
+            auto composite = TreeNode(2, DecisionControlKind::Parallel);
+            composite.control.kind = GENERATE(DecisionControlKind::Sequence, DecisionControlKind::Parallel);
+            composite.pins.back().cardinality = BehaviorTreePinCardinality::Multiple;
+            auto immediate = TreeNode(3, DecisionControlKind::Task);
+            immediate.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), composite, immediate,
+                                              TreeNode(4, DecisionControlKind::Task)},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 2, 4, 1)})};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot().Value();
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Running);
+            const auto first = std::ranges::find(trace.Records(), Node(3), &DecisionStepRecord::node);
+            REQUIRE(first != trace.Records().end());
+            CHECK(first->state == AiTaskState::Succeeded);
+
+            REQUIRE(instance->StepWithTrace({2, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Succeeded);
+            CHECK(std::ranges::find(trace.Records(), Node(3), &DecisionStepRecord::node) == trace.Records().end());
+            const auto resumed = std::ranges::find(trace.Records(), Node(4), &DecisionStepRecord::node);
+            REQUIRE(resumed != trace.Records().end());
+            CHECK(resumed->state == AiTaskState::Succeeded);
+            CHECK(fixture.probe.starts == 2);
+            CHECK(fixture.probe.resumes == 1);
+        }
+
         TEST_CASE("Decision traces retain a superseded selector task only in its cancellation tick",
                   "[ai][decision-graph-runtime][trace]") {
             Fixture fixture;

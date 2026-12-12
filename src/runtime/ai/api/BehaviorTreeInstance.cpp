@@ -260,6 +260,7 @@ namespace Horo::AI {
         auto &state = states_[node];
         if (state.checkedEvaluation == evaluation_)
             return Result<bool>::Success(state.condition);
+        state.lastVisitTick = tick_;
         const auto checked = executor_->Check(Context(plan_->Nodes()[node].execution.id, blackboard));
         if (checked.HasValue()) {
             state.condition = checked.Value();
@@ -306,6 +307,7 @@ namespace Horo::AI {
         using enum BehaviorTreeOperation;
         const auto &record = plan_->Nodes()[node];
         auto &state = states_[node];
+        state.lastVisitTick = tick_;
         const bool entering = state.status == Idle;
         if (entering) {
             state.status = Running;
@@ -429,20 +431,18 @@ namespace Horo::AI {
                     executor_->CancelSubplan(plan_->Nodes()[index].execution.id, reason);
                 state.status = AiTaskState::Cancelled;
             }
-            // Priority changes reset the outgoing branch before the step trace is collected.
-            if (reason == AiTaskCancellationReason::Superseded)
-                state.retired = {tick_, state.TraceHandle(), state.status};
+            state.lastVisitTick = tick_;
         }
     }
 
     /** @copydoc BehaviorTreeInstance::ResetRange */
     void BehaviorTreeInstance::ResetRange(const std::size_t node) const noexcept {
         const auto nodes = plan_->Nodes();
-        const bool yielding = node != 0 && nodes[nodes[node].parent].execution.operation == BehaviorTreeOperation::Loop;
         for (std::size_t index = node; index < nodes[node].subtreeEnd; ++index) {
             auto &state = states_[index];
-            if (yielding && Terminal(state.status))
-                state.retired = {tick_, state.TraceHandle(), state.status};
+            // A loop or priority change may reset the branch before the current step is traced.
+            if (state.lastVisitTick == tick_ && Terminal(state.status))
+                state.retired = {state.TraceHandle(), state.status};
             state.status = AiTaskState::Idle;
             state.cursor = 0;
             state.iterations = 0;
@@ -585,9 +585,9 @@ namespace Horo::AI {
         const auto nodes = plan_->Nodes();
         for (std::size_t index = 0; index < nodes.size(); ++index) {
             const auto &state = states_[index];
-            const bool retired = state.status == AiTaskState::Idle;
-            if (retired && state.retired.tick != trace.Header().tick)
+            if (state.lastVisitTick != trace.Header().tick)
                 continue;
+            const bool retired = state.status == AiTaskState::Idle;
             const auto &node = nodes[index].execution;
             trace.Append({.occurrence = occurrence,
                           .node = node.id,
