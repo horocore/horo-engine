@@ -17,6 +17,7 @@
 #include "PackageCliHost.h"
 #include "PlatformServicesCliHost.h"
 #include "PrefabCliHost.h"
+#include "SaveCliHost.h"
 #include "WorkspaceLiveCli.h"
 
 #include <iterator>
@@ -161,6 +162,8 @@ namespace Horo::Application::Internal {
                                                                       std::make_shared<NativeDurableFileSystem>()));
             adapters.push_back(MakePrefabCookCommandAdapter());
             adapters.push_back(MakePrefabMigrationPlanCommandAdapter());
+            for (auto &adapter : MakeSaveCommandAdapters())
+                adapters.push_back(std::move(adapter));
             return adapters;
         }
 
@@ -169,7 +172,7 @@ namespace Horo::Application::Internal {
             return {{"horo.extension.module-run"},       {"horo.extension.script-run"},   {"horo.mcp.serve"},
                     {"horo.observability.smoke"},        {"horo.package.manage"},         {"horo.navigation.bake"},
                     {"horo.platform-services.validate"}, {"horo.platform-services.cook"}, {"horo.prefab.cook"},
-                    {"horo.prefab.migration-plan"}};
+                    {"horo.prefab.migration-plan"}, {"horo.save.inspect"}};
         }
 
         /** @brief Admits mutation authority before application startup and preserves the same policy for dispatch. */

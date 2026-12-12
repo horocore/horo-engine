@@ -22,6 +22,8 @@
 #include "Horo/Platform/NativeFileSystemErrors.h"
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Runtime/Save/SaveDiagnostics.h"
+#include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Scene/SceneSource.h"
 #include "Horo/Security/SecurityErrors.h"
 #include "NativeCliAdmission.h"
@@ -91,6 +93,26 @@ namespace Horo::Application::Internal {
             for (std::size_t i = 0; i < entries.size(); ++i)
                 mappings[mappings.size() - entries.size() + i].category = entries[i].category;
             return true;
+        }
+
+        /** @brief Uses the closed Save diagnostics catalog so redacted reader failures retain their exact identities. */
+        bool AddSaveInspectionErrors(std::vector<ModuleDescriptor> &modules, std::vector<Hosts::ErrorMapping> &mappings) {
+            using namespace Runtime;
+            const auto errors = SaveDiagnosticErrorDescriptors();
+            ModuleErrorDomainDescriptor domain{.id = ErrorDomainId{std::string{SaveDiagnosticErrorDomain}},
+                                               .descriptors = {errors.begin(), errors.end()}};
+            return AddDomain(modules, mappings, "horo.save", std::move(domain), Validation,
+                             {{SaveErrors::VersionUnsupportedNewer.code.Value(), Capability},
+                              {SaveErrors::ArchiveCodecUnsupported.code.Value(), Capability},
+                              {SaveErrors::ArchiveIntegrityAlgorithmUnsupported.code.Value(), Capability},
+                              {SaveErrors::ArchiveExtensionInvalid.code.Value(), Capability},
+                              {SaveErrors::MigrationSourceUnsupported.code.Value(), Capability},
+                              {SaveErrors::ProtectionUnavailable.code.Value(), Capability},
+                              {SaveErrors::ArchiveAllocationFailed.code.Value(), Operation},
+                              {SaveErrors::CanonicalCodecAllocationFailed.code.Value(), Operation},
+                              {SaveErrors::StoragePermanentIo.code.Value(), Operation},
+                              {SaveErrors::OperationCancelled.code.Value(), Cancelled},
+                              {SaveErrors::OperationDeadlineExceeded.code.Value(), Timeout}});
         }
 
         constexpr std::array AnimationEntries{Entry{&Animation::AnimationErrors::IdentityInvalid, Validation},
@@ -469,7 +491,7 @@ namespace Horo::Application::Internal {
         for (auto &mapping : std::span{mappings}.subspan(packageMappings))
             mapping.discloseRootDetail = mapping.code.Value() == "packages.request.removal_blocked";
         if (!AddEntries(modules, mappings, "horo.navigation", NavigationEntries) || !AddHostDependencies(modules, mappings) ||
-            !AddSourceDomains(modules, mappings) || !AddPrefabDomains(modules, mappings))
+            !AddSourceDomains(modules, mappings) || !AddPrefabDomains(modules, mappings) || !AddSaveInspectionErrors(modules, mappings))
             return std::nullopt;
         auto registry = BuildErrorCodeRegistry(modules);
         if (registry.HasError())

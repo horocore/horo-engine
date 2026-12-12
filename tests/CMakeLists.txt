@@ -6817,6 +6817,8 @@ target_link_libraries(HoroCliOutputPublicHeaderConsumer PRIVATE HoroEngine::CliH
 add_test(NAME HoroCliOutputPublicHeaderConsumer COMMAND HoroCliOutputPublicHeaderConsumer)
 set_tests_properties(HoroCliOutputPublicHeaderConsumer PROPERTIES LABELS "cli;headless;sonar-coverage;ci-windows")
 add_executable(HoroNavigationHostErrorTests unit/application/navigation/NavigationHostErrorTests.cpp
+    unit/application/SaveCliHostTests.cpp
+    "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host/SaveCliHost.cpp"
     unit/application/PlatformServicesCliHostTests.cpp
     unit/application/PrefabCliHostTests.cpp
     unit/application/AnimationHostErrorTests.cpp
@@ -6828,6 +6830,7 @@ add_executable(HoroNavigationHostErrorTests unit/application/navigation/Navigati
 target_compile_features(HoroNavigationHostErrorTests PRIVATE cxx_std_20)
 target_link_libraries(HoroNavigationHostErrorTests PRIVATE HoroEngine::AnimationCookedAssets HoroEngine::Packages)
 target_link_libraries(HoroNavigationHostErrorTests PRIVATE HoroNativeCliInvocationInternal)
+target_link_libraries(HoroNavigationHostErrorTests PRIVATE HoroSaveArchiveInspection)
 target_include_directories(HoroNavigationHostErrorTests PRIVATE "${PROJECT_SOURCE_DIR}/apps/horo-engine/cli_host")
 target_compile_definitions(HoroNavigationHostErrorTests PRIVATE "$<TARGET_PROPERTY:horo-engine,COMPILE_DEFINITIONS>")
 target_link_libraries(HoroNavigationHostErrorTests PRIVATE HoroNativeNavigationBakeHost HoroEngine::PlatformProjectIo HoroEngine::CliHost HoroEngine::HostErrors

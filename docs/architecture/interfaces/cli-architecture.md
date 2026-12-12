@@ -271,6 +271,41 @@ Raw participant export is development-only, requires a separate capability and a
 validated output root, and is absent from shipping profiles unless the product
 explicitly admits it. `horopak` never parses or mutates runtime `.horosave` files.
 
+### External save inspection
+
+The native headless host grants `horo.save.inspect` on an explicitly selected
+directory of exported copies. The following commands accept `--output=json`,
+`--output=jsonl` and human output.
+
+```sh
+horo-engine save list --archive-root "$copies" --output=json
+horo-engine save inspect --archive-root "$copies" --slot "$slot" --output=json
+horo-engine save validate --archive-root "$copies" --slot "$slot" --generation "$generation" --output=json
+horo-engine save diagnostics --archive-root "$copies" --slot "$slot" --output=json
+```
+
+Use an absolute directory and canonical lowercase UUIDs. List returns `count`
+and `slot0` through `slotN` in UUID order for immediate regular files named
+`<slot UUID>.horosave`. These are unverified candidates. Discovery fails instead
+of truncating above 128 candidates, 4,096 entries or 1 MiB of inventory names.
+All single-copy commands accept the optional exact `--generation` fence, require
+the selected slot in the archive header and read at most 16 MiB per file through
+the retained directory authority. The aggregate decoded budget is 64 MiB.
+
+Inspect checks framing, archive integrity and directory metadata. Diagnostics
+returns only numeric counts, versions and signature presence so scripts can
+redirect the JSON result into a support report. Validate additionally checks
+all decoded chunk hashes. Signed copies require a separately composed trusted
+verifier before chunk validation. Inspection never establishes authenticity,
+product-specific compatibility, participant semantics or authority to load.
+The external-copy profile has no live catalog, migration, deletion or write
+authority. Existing runtime slot directories and hidden generations remain
+outside this workflow.
+
+Exit 2 indicates invalid arguments, 3 malformed or mismatched archive data,
+4 an unavailable reader or verifier, 5 a storage read failure, 6 unsafe access,
+7 cancellation and 8 a deadline. Use the structured error code for details.
+
 ## Command Contributions & Adapter Equivalence
 
 CLI commands are contributed through validated command descriptors and typed
