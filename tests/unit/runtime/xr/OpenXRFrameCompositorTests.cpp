@@ -1498,6 +1498,31 @@ namespace Horo::Tests::OpenXR {
             CHECK(f.script.layers == 0);
         }
 
+        TEST_CASE("Native XR begin retains an empty end when authority expires during dispatch", "[unit][xr][compositor][lifecycle]") {
+            CompositorFixture f;
+            f.Bind();
+            const auto render = GENERATE(false, true);
+            f.script.render = render;
+            const auto waited = f.compositor.Wait();
+            REQUIRE(waited.HasValue());
+            const auto frame = waited.Value().frame;
+            f.script.onBegin = [&] {
+                f.native.script.stale = true;
+            };
+
+            RequireFailureIdentity(f.compositor.Begin(frame), XRErrors::CapabilityStale);
+            CHECK(f.script.begins == 1);
+            CHECK(f.script.ends == 0);
+            CHECK(f.frames.Snapshot().phase == (render ? XRFramePhase::Aborting : XRFramePhase::Begun));
+
+            f.native.script.stale = false;
+            CHECK(f.frames.LocateViews(frame, 2) != XRFrameStatus::Ok);
+            CHECK(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasError());
+            REQUIRE(f.compositor.EndEmpty(frame).HasValue());
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.layers == 0);
+        }
+
         TEST_CASE("Native XR begin and end failure require explicit quiescent recovery", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();

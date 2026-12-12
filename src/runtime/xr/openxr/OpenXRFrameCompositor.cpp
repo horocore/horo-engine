@@ -258,6 +258,13 @@ namespace Horo::XR::OpenXRInternal {
             fault_ = MakeError(XRErrors::IdentityStale);
             return Result<void>::Failure(*fault_);
         }
+        if (auto current = ValidateFrame(frame); current.HasError()) {
+            // A confirmed native begin must still end, but a withdrawn frame may only end empty.
+            period_ = 0;
+            RecordProjectionInterval(false);
+            static_cast<void>(frames_->Abort(frame));
+            return current;
+        }
         return Result<void>::Success();
     }
 

@@ -25,6 +25,7 @@ namespace Horo::Tests::OpenXR {
         std::string_view unconfirmedDispatch;
         NativeFramePacingPolicy *mutatePacing{};
         std::function<void(XrFrameState &)> onWait;
+        std::function<void()> onBegin;
         std::function<void()> onEnd;
         std::function<void()> onSetColorSpace;
         std::uint32_t waits{};
@@ -60,6 +61,8 @@ namespace Horo::Tests::OpenXR {
 
         static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession, const XrFrameBeginInfo *) {
             ++active->begins;
+            if (active->onBegin)
+                active->onBegin();
             return active->beginResult;
         }
 
