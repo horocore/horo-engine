@@ -407,6 +407,33 @@ namespace Horo::Runtime::Ui {
             jobs.Shutdown(ShutdownPolicy::Drain);
         }
 
+        TEST_CASE("Equal numeric revisions cannot admit a screen from a different asset registry", "[runtime_ui][asset_loading][reload]") {
+            const auto root = Asset(1);
+            const auto type = Type("runtime.ui.document");
+            Assets::AssetRegistry selected;
+            Assets::AssetRegistry foreign;
+            REQUIRE(selected.Publish({Record(root, type)}).status == Assets::AssetRegistryBuildStatus::Complete);
+            REQUIRE(foreign.Publish({Record(root, type)}).status == Assets::AssetRegistryBuildStatus::Complete);
+            REQUIRE(selected.Snapshot().Revision() == foreign.Snapshot().Revision());
+            CHECK_FALSE(selected.Snapshot().SharesPublication(foreign.Snapshot()));
+            const auto cooked = CookedUiDocument::Cook(MakeDocument(Asset(7), false));
+            REQUIRE(cooked.HasValue());
+            Assets::MemoryAssetProvider provider;
+            provider.Insert(root, Artifact(root, type, {cooked.Value().Payload().begin(), cooked.Value().Payload().end()}));
+            JobSystem jobs{JobSystemConfig{1, 8}};
+            Assets::AssetLoadService assets{jobs, provider};
+            UiRuntimeAssetLoadService loader{selected, assets};
+            const auto rejected = loader.LoadAsync(foreign.Snapshot(), Request(root, type));
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::AssetRegistryStale.code.Value());
+            auto owned = loader.LoadAsync(selected.Snapshot(), Request(root, type)).Value();
+            REQUIRE(owned.Wait().HasValue());
+            REQUIRE(owned.TakeResult().HasValue());
+            CHECK(owned.HasCurrentPublication());
+            loader.Shutdown();
+            CHECK_FALSE(owned.HasCurrentPublication());
+        }
+
         TEST_CASE("Runtime UI loading rejects stale registry generations and cancellation", "[runtime_ui][asset_loading][reload]") {
             const Assets::AssetId root = Asset(1);
             const Assets::AssetTypeId rootType = Type("runtime.ui.document");

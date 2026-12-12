@@ -412,6 +412,45 @@ namespace Horo::Runtime::Ui {
             CHECK(f.screen.Progress().operation.sequence == 3);
         }
 
+        TEST_CASE("A prepared screen cannot publish after its asset authority changes", "[runtime_ui][screen_transition][stale]") {
+            Fixture f;
+            bool initial = false;
+            SECTION("registry replaced before startup") {
+                initial = true;
+                f.Ready(1);
+                f.Publish(2);
+            }
+            SECTION("registry replaced after preparing a replacement") {
+                f.Boot();
+                f.Ready(2);
+                f.Publish(2);
+            }
+            SECTION("loader stopped while a replacement was ready") {
+                f.Boot();
+                f.Ready(2);
+                f.loader.Shutdown();
+            }
+            const auto prior = f.screen.Current();
+            const auto operation = f.screen.Progress().operation;
+            UiScreenTransitionCommitResult outcome;
+            Tests::AllocationProbe::Measurement measured;
+            {
+                Tests::AllocationProbe::ScopedMeasurement allocations;
+                outcome = f.screen.Commit(operation, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands, 2);
+                measured = allocations.Snapshot();
+            }
+            CHECK(measured.requests == 0);
+            REQUIRE(outcome == UiScreenTransitionCommitResult::SourceStale);
+            CHECK(f.screen.Current() == prior);
+            REQUIRE(f.screen.Cancel(operation).HasValue());
+            REQUIRE(f.screen.CollectRetired().HasValue());
+            if (initial) {
+                f.Ready(2, 3);
+                CHECK(f.screen.Commit(f.screen.Progress().operation, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands, 3) ==
+                      UiScreenTransitionCommitResult::Committed);
+            }
+        }
+
         TEST_CASE("Screen commit refuses source navigation reload and in-flight route transactions",
                   "[runtime_ui][screen_transition][stale]") {
             Fixture f;

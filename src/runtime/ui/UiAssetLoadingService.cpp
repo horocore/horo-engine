@@ -24,6 +24,14 @@ namespace Horo::Runtime::Ui {
         return request_ ? request_->state.load() : UiRuntimeAssetLoadState::Failed;
     }
 
+    /** @copydoc UiRuntimeAssetLoadHandle::HasCurrentPublication */
+    bool UiRuntimeAssetLoadHandle::HasCurrentPublication() const noexcept {
+        if (State() != UiRuntimeAssetLoadState::Succeeded)
+            return false;
+        const auto owner = request_->owner.lock();
+        return owner && owner->accepting && request_->snapshot.SharesPublication(owner->registry.Snapshot());
+    }
+
     /** @copydoc UiRuntimeAssetLoadHandle::RequestCancel */
     Result<void> UiRuntimeAssetLoadHandle::RequestCancel() {
         if (!request_)
@@ -123,6 +131,8 @@ namespace Horo::Runtime::Ui {
             return Result<UiRuntimeAssetLoadHandle>::Failure(valid.ErrorValue());
         if (request.target && !request.target->IsValid())
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetTargetMismatch);
+        if (!snapshot.SharesPublication(state_->registry.Snapshot()))
+            return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetRegistryStale);
         const auto *record = snapshot.Find(request.canvas.asset);
         if (record == nullptr)
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetMissing);

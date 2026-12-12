@@ -85,6 +85,11 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Observes the current state without blocking or performing provider I/O. @return Current state. */
         [[nodiscard]] UiRuntimeAssetLoadState State() const noexcept;
+        /** @brief Checks whether the successful closure still belongs to the live loader's selected publication.
+         * @return False after shutdown or registry replacement, even after TakeResult transferred the closure.
+         * @pre Call at the registry owner's publication boundary, serialized with registry changes and loader teardown.
+         */
+        [[nodiscard]] bool HasCurrentPublication() const noexcept;
         /** @brief Requests cancellation of the root and every admitted dependency load. @return Typed shutdown/error state. */
         [[nodiscard]] Result<void> RequestCancel();
         /**
@@ -136,7 +141,7 @@ namespace Horo::Runtime::Ui {
 
         /**
          * @brief Submits against an explicitly captured immutable registry snapshot.
-         * @param snapshot Registry publication used for every root and dependency resolution.
+         * @param snapshot Current publication of this loader's registry, pinned for every root and dependency resolution.
          * @param request Stable root canvas and optional package target/type evidence.
          * @param parentCancellation Cooperative cancellation ancestry.
          * @return Move-only request handle or typed validation/admission failure.

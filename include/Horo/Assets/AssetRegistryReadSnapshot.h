@@ -23,6 +23,13 @@ namespace Horo::Assets {
         AssetRegistrySnapshot() = default;
         /** @brief Returns the revision pinned by this snapshot. @return Zero for an empty snapshot. */
         [[nodiscard]] AssetRegistryRevision Revision() const noexcept;
+        /** @brief Tests exact publication identity. Revision numbers can coincide across independent registries.
+         * @param other Another pinned registry snapshot.
+         * @return True only when both pins reference the same immutable state.
+         */
+        [[nodiscard]] bool SharesPublication(const AssetRegistrySnapshot &other) const noexcept {
+            return state_ && state_ == other.state_;
+        }
         /** @brief Returns all records in deterministic AssetId order. @return Borrowed records pinned by this snapshot. */
         [[nodiscard]] std::span<const AssetRecord> Records() const noexcept;
         /** @brief Finds a record by stable identity without allocation. @param id Identity to resolve. @return Borrowed

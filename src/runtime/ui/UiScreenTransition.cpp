@@ -376,6 +376,8 @@ namespace Horo::Runtime::Ui {
         if (point != UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands &&
             point != UiStructuralCommitPoint::CommitDeferredLifecycleChanges)
             return UiScreenTransitionCommitResult::InvalidPoint;
+        if (!s.loading || !s.loading->HasCurrentPublication())
+            return UiScreenTransitionCommitResult::SourceStale;
         auto slot = std::ranges::find_if(s.retired, [](const auto &publisher) {
             return !publisher;
         });

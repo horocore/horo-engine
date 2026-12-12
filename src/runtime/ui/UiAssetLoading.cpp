@@ -316,7 +316,7 @@ namespace Horo::Runtime::Ui {
         void FinalizeRequest(UiRuntimeAssetLoadHandle::Request &request, UiRuntimeAssetLoadService::State &state) {
             if (!request.document || request.activeLoads != 0 || HasPendingDependencies(request) || HasUnsubmittedDependencies(request))
                 return;
-            if (state.registry.Snapshot().Revision() != request.snapshot.Revision()) {
+            if (!request.snapshot.SharesPublication(state.registry.Snapshot())) {
                 CompleteFailure(request, RegistryStaleError());
                 return;
             }
