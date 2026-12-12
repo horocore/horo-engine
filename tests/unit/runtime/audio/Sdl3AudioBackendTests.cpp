@@ -103,7 +103,15 @@ namespace Horo::Audio::Backend {
             PinPhysical
         };
 
-        AudioDeviceEpoch OpenPlayback(Sdl3AudioBackend &backend, const PlaybackSelection selection) {
+        /** @brief Keeps dummy output negotiation identical across device selections and callback epochs. */
+        AudioDeviceFormatRequest PlaybackFormat(const AudioDeviceSelection &device) {
+            return {.device = device,
+                    .preferred = {48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)},
+                    .period = {64, 256, 2'048},
+                    .nativeRatePolicy = AudioDeviceRatePolicy::AllowPreparedResampler};
+        }
+
+        AudioDeviceEpoch OpenPlayback(Sdl3AudioBackend &backend, const PlaybackSelection selection, const std::uint64_t callbackEpoch) {
             const auto probe = Complete(backend, Probe{});
             const auto &capabilities = std::get<AudioBackendProbe>(probe.outcome);
             REQUIRE(capabilities.availability == AudioBackendAvailability::Available);
@@ -121,13 +129,10 @@ namespace Horo::Audio::Backend {
             if (selection == PlaybackSelection::PinPhysical)
                 REQUIRE(physical != catalog.devices.end());
             const auto selected = selection == PlaybackSelection::PinPhysical ? physical->id : catalog.devices.front().id;
-            const AudioDeviceEpoch epoch{selected, 1, 1};
+            const AudioDeviceEpoch epoch{selected, 1, callbackEpoch};
             const auto device = selection == PlaybackSelection::PinPhysical ? AudioDeviceSelection{selected}
                                                                             : AudioDeviceSelection{AudioDefaultDeviceRole::Multimedia};
-            const AudioDeviceFormatRequest format{.device = device,
-                                                  .preferred = {48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)},
-                                                  .period = {64, 256, 2'048},
-                                                  .nativeRatePolicy = AudioDeviceRatePolicy::AllowPreparedResampler};
+            const auto format = PlaybackFormat(device);
             const auto opened = std::get<Opened>(Complete(backend, Open{epoch, format, AccessMode::Shared}).outcome);
             REQUIRE(opened.format.device == epoch.device);
             REQUIRE(ValidateAudioDeviceNegotiation(format, catalog, opened.format).status == AudioDeviceNegotiationStatus::Accepted);
@@ -144,7 +149,7 @@ namespace Horo::Audio::Backend {
             REQUIRE(created.HasValue());
             auto backend = std::move(created).Value();
             REQUIRE(backend->Kind() == AudioBackendKind::SDL3Audio);
-            const auto epoch = OpenPlayback(*backend, selection);
+            const auto epoch = OpenPlayback(*backend, selection, 1);
             return {std::move(backend), epoch};
         }
 
@@ -357,7 +362,7 @@ namespace Horo::Audio::Backend {
 
             CloseRendering(backend, fixture.epoch);
 
-            const auto replacement = OpenPlayback(backend, PlaybackSelection::PinPhysical);
+            const auto replacement = OpenPlayback(backend, PlaybackSelection::PinPhysical, fixture.epoch.callbackEpoch + 1);
             REQUIRE(replacement.device != fixture.epoch.device);
             StartRendering(backend, replacement, trace);
             REQUIRE(backend.CommitRendering(replacement).HasValue());
@@ -411,6 +416,21 @@ namespace Horo::Audio::Backend {
             trace.invalidResponse.store(false, std::memory_order_relaxed);
 
             CloseRendering(*backend, epoch);
+        }
+
+        TEST_CASE("SDL3 reopening a default output rejects stale callback identity", "[unit][audio][sdl3][recovery]") {
+            auto fixture = CreateOpenedBackend();
+            auto &backend = *fixture.backend;
+            Trace trace;
+            StartRendering(backend, fixture.epoch, trace);
+            CloseRendering(backend, fixture.epoch);
+            const Open stale{fixture.epoch, PlaybackFormat(AudioDefaultDeviceRole::Multimedia), AccessMode::Shared};
+            REQUIRE(backend.Begin(stale, {Config().clockDomain, 1}).HasError());
+            const auto next = OpenPlayback(backend, PlaybackSelection::FollowDefault, fixture.epoch.callbackEpoch + 1);
+            StartRendering(backend, next, trace);
+            CHECK(backend.CommitRendering(fixture.epoch).HasError());
+            REQUIRE(backend.CommitRendering(next).HasValue());
+            CloseRendering(backend, next);
         }
 
         TEST_CASE("SDL3 audio retires attached priming without committing rendering", "[unit][audio][sdl3]") {

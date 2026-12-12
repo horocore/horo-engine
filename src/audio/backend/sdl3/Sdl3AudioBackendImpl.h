@@ -135,6 +135,8 @@ namespace Horo::Audio::Backend {
 
             bool operator()(const Open &request) const noexcept {
                 return backend.callback.lifecycle.load() == Sdl3AudioBackendState::Closed && request.access == AccessMode::Shared &&
+                       backend.callback.read.load() == backend.callback.write.load() &&
+                       request.plannedEpoch.callbackEpoch > backend.lastCallbackEpoch &&
                        MatchesAudioDeviceEpoch(request.plannedEpoch, request.plannedEpoch) &&
                        ValidateAudioDeviceFormatRequest(request.format);
             }
@@ -191,6 +193,7 @@ namespace Horo::Audio::Backend {
         SDL_AudioDeviceID logicalDevice{};
         SDL_AudioStream *stream{};
         AudioDeviceEpoch epoch;
+        std::uint64_t lastCallbackEpoch{}; /**< Control retains the last successful Open across Close and cancelled retries. */
 
         /** @brief Uses only the currently rendering, non-faulted playback epoch as a monitor destination. */
         [[nodiscard]] AudioDeviceEpoch MonitorOutput() const noexcept {
@@ -535,6 +538,7 @@ namespace Horo::Audio::Backend {
                                                  .adapterLatency = Sdl3Detail::UnknownDuration(),
                                                  .queuedLatency = Sdl3Detail::UnknownDuration(),
                                                  .endToEndLatency = Sdl3Detail::UnknownDuration()};
+            lastCallbackEpoch = epoch.callbackEpoch;
             callback.lifecycle.store(Sdl3AudioBackendState::Opened);
             Finish(operation, Opened{std::move(negotiated), timing, AccessMode::Shared});
             return Result<void>::Success();

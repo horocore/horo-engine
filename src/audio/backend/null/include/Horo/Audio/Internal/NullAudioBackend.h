@@ -135,6 +135,7 @@ namespace Horo::Audio::Backend {
         std::optional<Request> pendingRequest_;
         std::optional<Completion> completion_;
         AudioDeviceEpoch epoch_;
+        std::uint64_t lastCallbackEpoch_{}; /**< Control retains the last successful Open across Close and cancelled retries. */
         AudioProcessingFormat format_;
         std::uint32_t callbackFrames_{};
         std::size_t planeStrideSamples_{};
