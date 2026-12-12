@@ -298,8 +298,8 @@ namespace Horo::Agent {
             try {
                 state = tools.Run(progress.id, ordinal, intent, progress.stop.Deadline(), progress.stop.Token(), result);
             } catch (const std::bad_alloc &) {
-                ReportToolActivity(progress.observeTool, {ordinal, progress.stop.Status().value_or(ToolFailed)});
-                throw;
+                // Settle through the same admission check so a concurrent stop wins for both observer and caller.
+                state = BudgetExceeded;
             } catch (...) {
                 // Report the same terminal failure as ordinary tool settlement.
             }

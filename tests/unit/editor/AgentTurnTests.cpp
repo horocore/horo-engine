@@ -2,6 +2,7 @@
 #include "AgentTurnTestTools.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <new>
 #include <stdexcept>
 #include <thread>
 
@@ -529,7 +530,13 @@ namespace Horo::Agent {
             bool cancelDuringAdmission{};
             bool retireDuringAdmission{};
             mutable std::size_t inspections{};
-            bool failDuringDispatch{};
+            enum class Dispatch {
+                Cancel,
+                Fail,
+                Exhaust,
+                CancelThenExhaust
+            };
+            Dispatch dispatch{Dispatch::Cancel};
             mutable std::size_t calls{};
 
             bool ValidArguments(std::string_view) const override {
@@ -542,9 +549,13 @@ namespace Horo::Agent {
             AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point, std::stop_token,
                                 std::string &result) const override {
                 ++calls;
-                if (failDuringDispatch)
+                if (dispatch == Dispatch::Fail)
                     throw std::runtime_error("Bridge failed");
+                if (dispatch == Dispatch::Exhaust)
+                    throw std::bad_alloc{};
                 parent.request_stop();
+                if (dispatch == Dispatch::CancelThenExhaust)
+                    throw std::bad_alloc{};
                 result = "{}";
                 return AgentTurnStatus::Completed;
             }
@@ -573,8 +584,15 @@ namespace Horo::Agent {
             cancelAtStart = true;
             expectedCalls = 0;
         }
+        SECTION("allocation failure settles the tool and turn with the same budget outcome") {
+            bridge.dispatch = Bridge::Dispatch::Exhaust;
+            expected = AgentTurnStatus::BudgetExceeded;
+        }
+        SECTION("cancellation during allocation failure wins for both tool and turn") {
+            bridge.dispatch = Bridge::Dispatch::CancelThenExhaust;
+        }
         SECTION("a throwing bridge produces one tool failure") {
-            bridge.failDuringDispatch = true;
+            bridge.dispatch = Bridge::Dispatch::Fail;
             expected = AgentTurnStatus::ToolFailed;
         }
 
