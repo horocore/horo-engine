@@ -806,15 +806,27 @@ namespace Horo::XR {
             SECTION("Cancellation before submission retains image debt") {
                 REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
                 REQUIRE(frames.End(frame, 0) == XRFrameStatus::ImageNotReleased);
+                CHECK(frames.Snapshot().shouldRender);
+                CHECK_FALSE(frames.Snapshot().renderAdmitted);
+                CHECK(frames.Abort(frame) == XRFrameStatus::OutOfOrder);
                 REQUIRE(frames.Release(frame, Image(session, 2)) == XRFrameStatus::ImageNotAcquired);
                 REQUIRE(frames.Release(frame, image) == XRFrameStatus::Ok);
+                CHECK(frames.Snapshot().phase == XRFramePhase::ImagesReleased);
+                CHECK_FALSE(frames.Snapshot().renderAdmitted);
+                CHECK(frames.Abort(frame) == XRFrameStatus::OutOfOrder);
+                CHECK(frames.Snapshot().phase == XRFramePhase::ImagesReleased);
+                CHECK(frames.Release(frame, image) == XRFrameStatus::Duplicate);
+                CHECK(frames.ValidateEnd(frame, 1) == XRFrameStatus::OutOfOrder);
                 REQUIRE(frames.End(frame, 0) == XRFrameStatus::Ok);
             }
             SECTION("Cancellation after image release suppresses the previously submitted layer") {
                 REQUIRE(frames.Submit(frame, std::array{image}) == XRFrameStatus::Ok);
                 REQUIRE(frames.Release(frame, image) == XRFrameStatus::Ok);
                 REQUIRE(frames.Snapshot().phase == XRFramePhase::ImagesReleased);
+                CHECK(frames.Snapshot().renderAdmitted);
                 REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
+                CHECK(frames.Snapshot().shouldRender);
+                CHECK_FALSE(frames.Snapshot().renderAdmitted);
                 CHECK(frames.ValidateEnd(frame, 1) == XRFrameStatus::OutOfOrder);
                 REQUIRE(frames.End(frame, 0) == XRFrameStatus::Ok);
             }

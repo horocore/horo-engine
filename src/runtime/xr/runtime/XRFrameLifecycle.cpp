@@ -217,12 +217,16 @@ namespace Horo::XR {
         using enum XRFramePhase;
         if (const XRFrameStatus valid = ValidateCurrent(frame); valid != XRFrameStatus::Ok)
             return valid;
+        // Releasing the last image changes phase even on the abort path. It must not reopen cancellation.
+        if (aborted_)
+            return XRFrameStatus::OutOfOrder;
         if (!current_.renderAdmitted)
             return XRFrameStatus::Unsupported;
         if (current_.phase != Begun && current_.phase != ViewsLocated && current_.phase != ImagesAcquired &&
             current_.phase != RendererSubmitted && current_.phase != ImagesReleased)
             return XRFrameStatus::OutOfOrder;
         aborted_ = true;
+        current_.renderAdmitted = false;
         current_.phase = Aborting;
         return XRFrameStatus::Ok;
     }
@@ -270,13 +274,11 @@ namespace Horo::XR {
             return XRFrameStatus::CapacityExceeded;
         if (current_.releasedImages != current_.acquiredImages)
             return XRFrameStatus::ImageNotReleased;
+        if (aborted_)
+            return layerCount == 0 ? XRFrameStatus::Ok : XRFrameStatus::OutOfOrder;
         if (current_.renderAdmitted) {
-            if (layerCount == 0) {
-                if (!aborted_)
-                    return XRFrameStatus::OutOfOrder;
-            } else if (aborted_ || !submitted_ || current_.phase != XRFramePhase::ImagesReleased) {
+            if (layerCount == 0 || !submitted_ || current_.phase != XRFramePhase::ImagesReleased)
                 return XRFrameStatus::OutOfOrder;
-            }
         } else if (layerCount != 0 || current_.phase != XRFramePhase::Begun) {
             return XRFrameStatus::OutOfOrder;
         }
