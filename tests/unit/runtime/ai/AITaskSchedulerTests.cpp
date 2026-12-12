@@ -473,6 +473,48 @@ namespace Horo::AI {
             CHECK(peer->committed == 0);
         }
 
+        TEST_CASE("AI reactive wake sampling stops across owner shutdown or agent cancellation", "[unit][ai][scheduler]") {
+            Harness h({.maximumAgents = 2, .evaluationsPerTick = 2, .mode = AiSchedulingMode::BestEffort});
+            CancellationSource cancellation;
+            // Direct registration fills the last unused slot, so the second registration is sampled first.
+            const auto peer = h.Register(1, {.intervalTicks = 0});
+            const auto first = h.Register(0, {.intervalTicks = 0}, cancellation.Token());
+            REQUIRE(h.scheduler->EvaluateAtDecision(1).HasValue());
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(1).HasValue());
+            first->deadlineReads = first->taskWakeReads = 0;
+            peer->deadlineReads = peer->taskWakeReads = 0;
+            peer->remaining = 1;
+            REQUIRE(h.scheduler->Wake(h.Handle(1), {.explicitRequest = true}).HasValue());
+            const auto shutdown = GENERATE(false, true);
+            const auto duringDeadline = GENERATE(false, true);
+            auto &callback = duringDeadline ? first->onDeadline : first->onTaskWake;
+            callback = [&] {
+                if (shutdown)
+                    h.scheduler->Shutdown();
+                else
+                    cancellation.RequestCancellation();
+            };
+
+            const auto report = h.scheduler->EvaluateAtDecision(2);
+            REQUIRE(report.HasValue());
+            CHECK(first->deadlineReads == 1);
+            CHECK(first->taskWakeReads == (duringDeadline ? 0 : 1));
+            CHECK(first->evaluations == 1);
+            CHECK(first->cancelled == 1);
+            if (shutdown) {
+                CHECK(peer->deadlineReads == 0);
+                CHECK(peer->taskWakeReads == 0);
+                CHECK(peer->evaluations == 1);
+                CHECK(peer->cancelled == 1);
+                ExpectError(h.scheduler->CommitAtIntentDispatch(2), AIErrors::SchedulerPhaseInvalid);
+            } else {
+                CHECK(report.Value().cancelled == 1);
+                CHECK(peer->evaluations == 2);
+                REQUIRE(h.scheduler->CommitAtIntentDispatch(2).HasValue());
+                CHECK(peer->committed == 2);
+            }
+        }
+
         TEST_CASE("AI callback cancellation retains charged work and fences pending commit", "[unit][ai][scheduler]") {
             for (const bool duringCommit : {false, true}) {
                 Harness h;

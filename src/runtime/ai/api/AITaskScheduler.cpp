@@ -792,7 +792,7 @@ namespace Horo::AI {
     /** @copydoc AiTaskScheduler::Order */
     void AiTaskScheduler::Order(const bool decisionPhase) {
         order_.clear();
-        for (std::size_t i = 0; i < entries_.size(); ++i) {
+        for (std::size_t i = 0; !closed_ && i < entries_.size(); ++i) {
             auto &entry = entries_[i];
             if (!entry.executor)
                 continue;
@@ -803,8 +803,13 @@ namespace Horo::AI {
                     entry.waitingSince = entry.nextTick;
                 entry.pending.polling = true;
             }
-            if (decisionPhase)
+            if (decisionPhase && UsesReactiveSchedule(entry.policy.intervalTicks, CurrentTier(entry))) {
                 AdmitReactiveWakes(entry);
+                if (closed_)
+                    return;
+                if (RetireIfCancelled(entry))
+                    continue;
+            }
             if (entry.pending.Any() || entry.intents)
                 order_.push_back(i);
         }
@@ -815,9 +820,9 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::AdmitReactiveWakes */
     void AiTaskScheduler::AdmitReactiveWakes(Entry &entry) noexcept {
-        if (!UsesReactiveSchedule(entry.policy.intervalTicks, CurrentTier(entry)))
-            return;
         const auto deadline = entry.executor->NextFixedWakeTick();
+        if (closed_ || entry.cancellation.IsCancellationRequested())
+            return;
         if (deadline && *deadline <= report_.tick) {
             if (!entry.pending.Any())
                 entry.waitingSince = *deadline;
