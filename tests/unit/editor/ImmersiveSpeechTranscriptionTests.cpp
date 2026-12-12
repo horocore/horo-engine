@@ -278,6 +278,41 @@ namespace Horo::Editor {
             CHECK_FALSE(update.evidence);
         }
 
+        TEST_CASE("Final recognition closes polling before worker and provider callbacks", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.StartWithAudio();
+            REQUIRE(fixture.stream->FinishInput() == Status::Accepted);
+            fixture.provider.next = Transcript(Kind::Final);
+            bool activeDuringNotification{};
+            SpeechTranscriptionUpdate nested{};
+            SpeechTranscriptionStatus atClose{};
+            auto expected = Status::Finished;
+            SECTION("the first final remains the only issued evidence") {}
+            SECTION("the worker cancels during recognition") {
+                expected = Status::Cancelled;
+            }
+            fixture.provider.onClose = [&](std::stop_token) {
+                if (!fixture.stream->IsActive())
+                    atClose = fixture.stream->Poll().status;
+            };
+            const auto update = fixture.stream->Poll([&]() noexcept {
+                activeDuringNotification = fixture.stream->IsActive();
+                nested = fixture.stream->Poll();
+                if (expected == Status::Cancelled)
+                    fixture.stream->Cancel();
+            });
+            CHECK_FALSE(activeDuringNotification);
+            CHECK(nested.status == Status::Closed);
+            CHECK_FALSE(nested.evidence);
+            CHECK(atClose == (expected == Status::Cancelled ? Status::Cancelled : Status::Closed));
+            CHECK(fixture.provider.polls == 1);
+            CHECK(fixture.provider.cancelled == 1);
+            CHECK(update.status == expected);
+            REQUIRE(update.evidence.has_value() == (expected == Status::Finished));
+            if (update.evidence)
+                CHECK(update.evidence->IsCurrent());
+        }
+
         TEST_CASE("Provider teardown cannot publish a final transcript after revocation", "[agent][immersive][speech]") {
             auto expected = Status::Cancelled;
             bool relayedDuringClose{};

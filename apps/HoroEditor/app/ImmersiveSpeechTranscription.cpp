@@ -13,6 +13,7 @@
 #include <new>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 namespace Horo::Editor {
     const ErrorCodeDescriptor EditorSpeechCaptureDurationLimit{ErrorDomainId{"horo.editor.speech_capture"},
@@ -352,13 +353,14 @@ namespace Horo::Editor {
     }
 
     SpeechTranscriptionStatus ImmersiveSpeechTranscription::CheckLive() noexcept {
-        if (status_ != Accepted && status_ != Pending)
+        // Closed seals provider access while final evidence is still subject to the deadline and revocation.
+        if (status_ != Accepted && status_ != Pending && status_ != Closed)
             return status_;
         if (evidence_.stop_.stop_requested())
             return CloseWith(Cancelled);
         if (!evidence_.context_.IsCurrent())
             return CloseWith(StaleContext);
-        if (status_ == Accepted && Clock::now() >= deadline_)
+        if (status_ != Pending && Clock::now() >= deadline_)
             return CloseWith(ProviderTimedOut);
         return status_;
     }
@@ -371,19 +373,19 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpeechTranscription::RetireProvider */
     void ImmersiveSpeechTranscription::RetireProvider() noexcept {
-        if (providerWindow_)
-            providerWindow_->providerStop.request_stop();
-        if (stream_) {
-            stream_->Cancel();
-            stream_.reset();
-        }
-        providerWindow_.reset();
+        // Stop callbacks and provider destruction may synchronously cancel this operation again.
+        auto window = std::move(providerWindow_);
+        auto stream = std::move(stream_);
+        if (window)
+            window->providerStop.request_stop();
+        if (stream)
+            stream->Cancel();
     }
 
     SpeechTranscriptionStatus ImmersiveSpeechTranscription::CloseWith(const SpeechTranscriptionStatus status) noexcept {
+        status_ = status;
         release_.request_stop();
         RetireProvider();
-        status_ = status;
         return status_;
     }
 
@@ -416,10 +418,12 @@ namespace Horo::Editor {
         if (!isFinal)
             owned.draftProvider_ = providerWindow_->providerStop.get_token();
         if (isFinal) {
+            // Close polling before notifying the worker or invoking teardown callbacks. Neither may issue a second final.
+            status_ = Closed;
             if (onFinalRecognized)
                 onFinalRecognized();
             RetireProvider();
-            if (const auto live = CheckLive(); live != Accepted)
+            if (const auto live = CheckLive(); live != Closed)
                 return {live, {}};
             status_ = Finished;
         }
