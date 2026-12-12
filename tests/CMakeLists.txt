@@ -2960,6 +2960,15 @@ add_executable(HoroHostObservabilityTests
 )
 target_compile_features(HoroHostObservabilityTests PRIVATE cxx_std_20)
 target_link_libraries(HoroHostObservabilityTests PRIVATE HoroEngine::Application Threads::Threads)
+add_executable(HoroSaveRepositoryQualification benchmarks/SaveRepositoryQualification.cpp)
+target_compile_features(HoroSaveRepositoryQualification PRIVATE cxx_std_20)
+target_compile_definitions(HoroSaveRepositoryQualification PRIVATE
+    SAVE_BENCH_PLATFORM="${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}"
+    SAVE_BENCH_CONFIG="$<CONFIG>")
+target_link_libraries(HoroSaveRepositoryQualification PRIVATE HoroEngine::SaveRepository)
+add_test(NAME HoroSaveRepositoryQualification COMMAND HoroSaveRepositoryQualification)
+set_tests_properties(HoroSaveRepositoryQualification PROPERTIES LABELS "unit;save;benchmark;qualification")
+
 add_executable(HoroSaveFrameBudgetBenchmark benchmarks/SaveFrameBudgetBenchmark.cpp)
 target_compile_features(HoroSaveFrameBudgetBenchmark PRIVATE cxx_std_20)
 target_compile_definitions(HoroSaveFrameBudgetBenchmark PRIVATE

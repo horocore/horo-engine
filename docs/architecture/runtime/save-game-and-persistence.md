@@ -2285,3 +2285,21 @@ Retain the raw output with the build revision and hardware description. Use the 
 hardware and configuration for comparisons. These measurements cover the owner
 boundary for one participant. File, compression, migration, cloud and whole-frame
 latencies require separate measurements.
+
+### Repository qualification
+
+Run `HoroSaveRepositoryQualification` on a storage worker to exercise the
+volatile reference repository with 16,384 world records. Each of 64 waves
+submits an atomic 256-record transaction, its exact retry, a competing
+writer and a cancelled request. An additional request must hit the queue
+limit. Every eighth wave discards an acknowledgement, fences the writer and
+queries the receipt before comparing the paged state with the expected cut.
+A fresh repository must report unknown for the old mutation.
+
+Retain the complete output with the source revision. It reports build and
+platform, queue high water, bytes of record descriptors and payload, timing
+and recovery observations. Descriptor size excludes allocator overhead.
+Timing depends on machine load. The gate checks outcomes, accounting and
+state equality. Its recovery measurements describe lost responses in one
+instance. Physical storage and failover need their own outage and recovery
+tests.
