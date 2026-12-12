@@ -341,6 +341,9 @@ namespace Horo::XR {
     Result<XRSimulatorScenario> ParseXRSimulatorScenario(const std::span<const std::byte> bytes) {
         if (bytes.empty() || bytes.size() > XRSimulatorHardLimits::MaximumEncodedBytes)
             return Invalid();
+        // The JSON lexer treats a raw NUL as end of input even inside a length-delimited artifact.
+        if (std::ranges::find(bytes, std::byte{}) != bytes.end())
+            return Invalid();
         BoundedSax parser;
         if (const auto *first = reinterpret_cast<const char *>(bytes.data()); !Json::sax_parse(first, first + bytes.size(), &parser))
             return Invalid();

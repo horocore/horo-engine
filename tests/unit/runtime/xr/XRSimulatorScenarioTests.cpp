@@ -37,6 +37,11 @@ namespace {
         SECTION("duplicate field") {
             text.insert(1, "\"version\":1,");
         }
+        SECTION("a raw NUL cannot terminate the scenario before the end of the artifact") {
+            text.push_back('\0');
+            if (GENERATE(false, true))
+                text += Text(encoded.Value());
+        }
         SECTION("a complete synthetic scenario cannot omit steps") {
             constexpr std::string_view dropped = "\"dropped\":0";
             const auto position = text.find(dropped);
