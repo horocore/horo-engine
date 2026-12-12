@@ -15,7 +15,8 @@ namespace Horo::WorldStreaming {
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
             if (evidence.revision == 0 || maximumEvidenceAgeMilliseconds == 0 || evidence.cells.size() > state.config.limits.cells)
                 return Failure<void>(WorldStreamingErrors::SourceDescriptorInvalid);
-            if (evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
+            // Polling an older clock must not revive a preload whose published plan already expired during staging.
+            if (serviceTimeMilliseconds < state.lastServiceTime || evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
                 serviceTimeMilliseconds - evidence.sampledAtServiceMilliseconds > maximumEvidenceAgeMilliseconds)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
             std::optional<StreamingCellId> previous;
