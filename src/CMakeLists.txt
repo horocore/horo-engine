@@ -802,6 +802,13 @@ add_library(HoroEngine::NetworkInputHistory ALIAS HoroNetworkInputHistory)
 target_compile_features(HoroNetworkInputHistory PUBLIC cxx_std_20)
 target_link_libraries(HoroNetworkInputHistory PUBLIC HoroEngine::NetworkApi HoroEngine::Input)
 
+if(HORO_BUILD_PHYSICS_NATIVE)
+    add_library(HoroNetworkPhysicsPrediction STATIC runtime/networking/NetworkPhysicsPrediction.cpp)
+    add_library(HoroEngine::NetworkPhysicsPrediction ALIAS HoroNetworkPhysicsPrediction)
+    target_compile_features(HoroNetworkPhysicsPrediction PUBLIC cxx_std_20)
+    target_link_libraries(HoroNetworkPhysicsPrediction PUBLIC HoroEngine::NetworkInputHistory HoroEngine::Physics)
+endif()
+
 add_library(HoroNetworkRuntime STATIC
         runtime/networking/NetworkAdmissionController.cpp
         runtime/networking/NetworkAdmissionPeer.cpp

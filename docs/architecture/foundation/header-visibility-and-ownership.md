@@ -1624,6 +1624,14 @@ canonical gameplay input frames. Existing NetworkRuntime callers acquire no
 new Input dependency. The input history tests and standalone header consumer
 verify this boundary.
 
+## NET-005.4 Canonical world checkpoint boundary
+
+The optional native target `HoroEngine::NetworkPhysicsPrediction` owns
+`Horo/Network/NetworkPhysicsPrediction.h`. It depends on NetworkInputHistory
+and Physics. NetworkRuntime, NetworkApi and existing hosts keep their dependency
+sets. The standalone public header consumer and real-world prediction tests
+cover this [opt-in adapter](../runtime/network-input-history.md#canonical-prediction-checkpoints).
+
 ## NET-006.3 Spatial interest boundary
 
 `HoroEngine::NetworkRuntime` owns `Horo/Network/SpatialInterest.h`.

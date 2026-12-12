@@ -631,6 +631,18 @@ target_link_libraries(HoroNetworkInputHistoryContractConsumer PRIVATE HoroEngine
 add_test(NAME HoroNetworkInputHistoryContractConsumer COMMAND HoroNetworkInputHistoryContractConsumer)
 set_tests_properties(HoroNetworkInputHistoryContractConsumer PROPERTIES LABELS "unit;network;headless")
 
+if(TARGET HoroNetworkPhysicsPrediction)
+    add_executable(HoroNetworkPhysicsPredictionTests
+        unit/runtime/networking/NetworkPhysicsPredictionTests.cpp
+        unit/runtime/physics/PhysicsStateWorldTestSupport.cpp)
+    target_include_directories(HoroNetworkPhysicsPredictionTests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/physics ${CMAKE_CURRENT_SOURCE_DIR}/support
+        ${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/physics)
+    target_link_libraries(HoroNetworkPhysicsPredictionTests PRIVATE HoroEngine::NetworkPhysicsPrediction HoroEngine::Platform
+        HoroPhysicsStateIdentityInternal HoroPlatformProcessImageInternal Threads::Threads)
+    horo_register_catch_test(HoroNetworkPhysicsPredictionTests LABELS "unit;network;headless;prediction")
+endif()
+
 add_executable(HoroNetworkStreamingInterestTests unit/runtime/networking/StreamingInterestTests.cpp)
 target_link_libraries(HoroNetworkStreamingInterestTests PRIVATE HoroEngine::NetworkStreamingInterest)
 horo_register_catch_test(HoroNetworkStreamingInterestTests LABELS "unit;network;headless")

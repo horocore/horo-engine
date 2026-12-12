@@ -99,3 +99,36 @@ payload is 353 bytes.
 A receipt carries the cumulative tick, matching sequence and last missing tick
 (8 bytes each, 88 bytes overall). Zero means no missing tick. Both layouts
 require exact sizes. Neither accepts counter wrap.
+
+## Canonical prediction checkpoints
+
+[NET-005.4](https://github.com/horocore/horo-engine/issues/1145) adds an optional
+native target, `HoroEngine::NetworkPhysicsPrediction`. It adapts the canonical
+Physics owner for an independently qualified prediction island consisting of
+exactly one private Physics world. The host must validate the complete
+[ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md)
+descriptor, determinism profile, schema, role and provider set before opting in.
+An unspecified or composite closure is rejected. Games involving Character,
+mutable Gameplay state or other providers still require an aggregate owner.
+This adapter neither negotiates rollback nor enables it for ordinary sessions.
+
+Create the timeline before the first input, using a shared `CreateBound`
+ledger. At each joined post-commit fence, record the input before simulation,
+advance the normal world, then call `Capture` before retiring that input.
+Reserve the fixed slot array, aggregate payload budget and the Physics owner's
+independent snapshot pool, including at least one free scratch slot for
+rotation or decoding. Each entry holds an immutable owner lease, its charged
+capacity and the SHA-256 of exactly `PhysicsStateSnapshot::Bytes()`. No
+simulation pointers or alternative state codec cross the boundary.
+
+Only the latest cumulative receipt accepted by the same live ring can
+authorize a correction. The host authenticates the server and its exact
+descriptor, object, scene and world mapping independently of the payload
+digest. `RestoreCurrent` can publish only at the latest captured input tick.
+It checks the unchanged live publication, exact compatibility tuple, owner
+decode and final publication claim. A successful correction retires the
+superseded branch. Earlier ticks need the complete unacknowledged suffix.
+A missing checkpoint or exhausted capture budget requires the host to leave
+prediction, discard the ledger and request authoritative resynchronization.
+Shut down this timeline before retiring its world, changing scenes or
+replacing the stream. A fresh activation needs a fresh grant.

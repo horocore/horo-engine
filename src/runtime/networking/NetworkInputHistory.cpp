@@ -381,6 +381,24 @@ namespace Horo::Network {
         return Outcome::Success(ack);
     }
 
+    /** @copydoc NetworkInputHistory::PredictionPosition */
+    Result<NetworkPredictionPosition> NetworkInputHistory::PredictionPosition(const NetworkInputGrant &current,
+                                                                              const NetworkInputAcknowledgement *receipt) const {
+        using Position = Result<NetworkPredictionPosition>;
+        if (const auto check = Check(current, AutonomousClient); check.HasError())
+            return Position::Failure(check.ErrorValue());
+        if (!role_)
+            return Reject<NetworkPredictionPosition>(NetworkErrors::ReplicationAuthorityDenied);
+        if (receipt && (receipt->origin.ring_.lock() != frames_ || receipt->throughTick != retired_ ||
+                        !receipt->AcceptedFor(current, receipt->origin.previousTick_ - (current.firstTick - 1))))
+            return Reject<NetworkPredictionPosition>(NetworkErrors::ReplicationWorldStale);
+        NetworkPredictionPosition position;
+        position.retired = retired_;
+        position.produced = produced_;
+        position.ring_ = frames_;
+        return Position::Success(std::move(position));
+    }
+
     /** @copydoc NetworkInputHistory::Shutdown */
     Result<void> NetworkInputHistory::Shutdown() {
         if (std::this_thread::get_id() != owner_)

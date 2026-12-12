@@ -671,6 +671,9 @@ horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
     Horo/Network/NetworkPredictionDiagnostics.h
     Horo/Network/NetworkInputHistory.h
 )
+horo_configure_target_header_boundary(HoroNetworkPhysicsPrediction PUBLIC_HEADERS
+    Horo/Network/NetworkPhysicsPrediction.h
+)
 horo_configure_target_header_boundary(HoroNetworkStreamingInterest PUBLIC_HEADERS
     Horo/Network/StreamingInterest.h
 )

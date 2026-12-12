@@ -81,6 +81,24 @@ namespace Horo::Network {
         [[nodiscard]] bool AcceptedFor(const NetworkInputGrant &grant, std::uint64_t previousSequence) const noexcept;
     };
 
+    /** @brief Exact bounds of the pending local suffix on a live, owner-bound stream. */
+    struct NetworkPredictionPosition final {
+        Input::SimulationTick retired{};
+        Input::SimulationTick produced{};
+
+        /** @brief Compare live ring identities without exposing or retaining command storage.
+         * @param other Another checked cursor.
+         * @return True only while both cursors refer to the same active allocation.
+         */
+        [[nodiscard]] bool SameActivation(const NetworkPredictionPosition &other) const noexcept {
+            return !ring_.expired() && !ring_.owner_before(other.ring_) && !other.ring_.owner_before(ring_);
+        }
+
+    private:
+        friend class NetworkInputHistory;
+        std::weak_ptr<Input::GameplayInputFrame[]> ring_;
+    };
+
     /**
      * @brief Optional single-owner ledger for one server-granted player stream.
      * @details The host supplies current grant evidence at every safe point, authenticates the source
@@ -164,6 +182,15 @@ namespace Horo::Network {
          * @return Accepted receipt or typed rejection without changing history.
          */
         [[nodiscard]] Result<NetworkInputAcknowledgement> Acknowledge(const NetworkInputGrant &current, std::span<const std::byte> payload);
+
+        /**
+         * @brief Revalidate the live autonomous role and an optional cumulative receipt without extending history.
+         * @param current Exact activated grant.
+         * @param receipt If supplied, must be the latest accepted decision on this same ring.
+         * @return Immutable retired and produced endpoints or a typed rejection. Unbound ledgers cannot authorize prediction.
+         */
+        [[nodiscard]] Result<NetworkPredictionPosition> PredictionPosition(const NetworkInputGrant &current,
+                                                                           const NetworkInputAcknowledgement *receipt = nullptr) const;
 
         /** @brief Releases the ring and invalidates prior receipts. @return Success even on repeated shutdown, or typed affinity failure.
          */
