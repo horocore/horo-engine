@@ -5794,6 +5794,13 @@
       "text": "Navigation edits were rejected. Drafts are retained for repair."
     },
     "workspace.ui_canvas.preview.clear_guides": {"text": "Clear guides"},
+    "workspace.ui_canvas.preview.inputs": {"text": "Device inputs"},
+    "workspace.ui_canvas.preview.custom_inputs": {"text": "Custom inputs"},
+    "workspace.ui_canvas.preview.keyboard": {"text": "Keyboard"},
+    "workspace.ui_canvas.preview.pointer": {"text": "Pointer"},
+    "workspace.ui_canvas.preview.gamepad": {"text": "Gamepad"},
+    "workspace.ui_canvas.preview.touch": {"text": "Touch"},
+    "workspace.ui_canvas.preview.reset_inputs": {"text": "Use device defaults"},
     "workspace.ui_canvas.preview.desktop": {"text": "Desktop 1920 x 1080, 1x"},
     "workspace.ui_canvas.preview.phone": {"text": "Phone 1170 x 2532, 3x"},
     "workspace.ui_canvas.preview.tablet": {"text": "Tablet 2048 x 2732, 2x"},

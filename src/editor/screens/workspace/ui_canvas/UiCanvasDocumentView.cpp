@@ -203,6 +203,37 @@ namespace Horo::Editor {
     }  // namespace
 
     namespace {
+        /** @brief Edit the virtual input set without changing the device or the authored document. */
+        bool DrawPreviewInputs(const EditorGuiContext &context, UiCanvasPreviewState &state) {
+            const auto &fonts = context.theme.fonts;
+            const auto title = state.inputCapabilities ? "workspace.ui_canvas.preview.custom_inputs" : "workspace.ui_canvas.preview.inputs";
+            const auto label = Text(context, title) + "###preview_input_button";
+            if (Ui::Button({.label = label.c_str(), .font = fonts.sans}))
+                ImGui::OpenPopup("preview_inputs");
+            if (!Ui::BeginMenuPopup("preview_inputs"))
+                return false;
+
+            using Input = Runtime::Ui::UiPresentationCapabilities;
+            const auto before = state.inputCapabilities;
+            const auto toggle = [&](const char *key, const Input input) {
+                const auto mask = static_cast<unsigned>(state.AvailableInput());
+                const auto bit = static_cast<unsigned>(input);
+                bool selected = (mask & bit) != 0;
+                if (Ui::CheckboxControl(Text(context, key).c_str(), &selected, fonts))
+                    state.inputCapabilities = static_cast<Input>(mask ^ bit);
+            };
+            toggle("workspace.ui_canvas.preview.keyboard", Input::Keyboard);
+            toggle("workspace.ui_canvas.preview.pointer", Input::Pointer);
+            toggle("workspace.ui_canvas.preview.gamepad", Input::Gamepad);
+            toggle("workspace.ui_canvas.preview.touch", Input::Touch);
+            if (Ui::Button({.label = Text(context, "workspace.ui_canvas.preview.reset_inputs").c_str(),
+                            .enabled = state.inputCapabilities.has_value(),
+                            .font = fonts.sans}))
+                state.inputCapabilities.reset();
+            Ui::EndMenuPopup();
+            return before != state.inputCapabilities;
+        }
+
         /** @brief Edits finite workspace controls through the shared editor design system. */
         bool DrawPreviewControls(const EditorGuiContext &context, UiCanvasPreviewState &state) {
             const auto label = [&](const char *key) {
@@ -215,6 +246,7 @@ namespace Horo::Editor {
             bool changed =
                 Ui::ComboControl("preview_device", &device, devices.data(), static_cast<int>(devices.size()), context.theme.fonts);
             state.device = static_cast<UiCanvasPreviewDevice>(device);
+            changed |= DrawPreviewInputs(context, state);
             changed |= Ui::CheckboxControl(label("workspace.ui_canvas.preview.rotate"), &state.rotated, context.theme.fonts);
             auto tools = std::array{label("workspace.ui_canvas.preview.select"), label("workspace.ui_canvas.preview.move"),
                                     label("workspace.ui_canvas.preview.resize"), label("workspace.ui_canvas.preview.anchors")};

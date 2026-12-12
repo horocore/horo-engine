@@ -5794,6 +5794,13 @@
       "text": "Gezinme düzenlemeleri reddedildi. Taslaklar düzeltme için korunuyor."
     },
     "workspace.ui_canvas.preview.clear_guides": {"text": "Kılavuzları temizle"},
+    "workspace.ui_canvas.preview.inputs": {"text": "Cihaz girişleri"},
+    "workspace.ui_canvas.preview.custom_inputs": {"text": "Özel girişler"},
+    "workspace.ui_canvas.preview.keyboard": {"text": "Klavye"},
+    "workspace.ui_canvas.preview.pointer": {"text": "İşaretçi"},
+    "workspace.ui_canvas.preview.gamepad": {"text": "Oyun kumandası"},
+    "workspace.ui_canvas.preview.touch": {"text": "Dokunma"},
+    "workspace.ui_canvas.preview.reset_inputs": {"text": "Cihaz varsayılanlarını kullan"},
     "workspace.ui_canvas.preview.desktop": {"text": "Masaüstü 1920 x 1080, 1x"},
     "workspace.ui_canvas.preview.phone": {"text": "Telefon 1170 x 2532, 3x"},
     "workspace.ui_canvas.preview.tablet": {"text": "Tablet 2048 x 2732, 2x"},

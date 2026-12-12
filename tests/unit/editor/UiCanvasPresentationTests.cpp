@@ -125,6 +125,22 @@ namespace {
         return source;
     }
 
+    /** @brief Submit one real canvas frame, optionally queuing a document-scoped activation for the next frame. */
+    UiCanvasWorkspaceAction DrawCanvas(UiCanvasDocumentView &view, const UiCanvasWorkspaceDocument &source, const char *item = nullptr) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({540, 800});
+        ImGui::Begin("UiCanvasDocumentHost", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        UiCanvasWorkspaceAction action;
+        REQUIRE(view.Draw(&source, action));
+        if (item) {
+            ImGui::PushID(static_cast<int>(source.identity.instance.Value()));
+            ImGui::ActivateItemByID(ImGui::GetID(item));
+            ImGui::PopID();
+        }
+        ImGui::End();
+        ImGui::Render();
+        return action;
+    }
 }  // namespace
 
 TEST_CASE("UI inspector shared layout and style controls render bounded localized and disabled frames", "[editor][ui][inspector][render]") {
@@ -254,25 +270,9 @@ TEST_CASE("Canvas presentation publishes a save intent fenced to the visible doc
     source.dirty = true;
     UiCanvasDocumentView view{harness.context};
 
-    const auto draw = [&](bool activateSave) {
-        ImGui::NewFrame();
-        ImGui::SetNextWindowSize({540, 800});
-        ImGui::Begin("UiCanvasDocumentHost", nullptr, ImGuiWindowFlags_NoSavedSettings);
-        UiCanvasWorkspaceAction action;
-        REQUIRE(view.Draw(&source, action));
-        if (activateSave) {
-            ImGui::PushID(static_cast<int>(source.identity.instance.Value()));
-            const auto &label = harness.localization.Get("editor", "workspace.documents.save");
-            ImGui::ActivateItemByID(ImGui::GetID(label.c_str()));
-            ImGui::PopID();
-        }
-        ImGui::End();
-        ImGui::Render();
-        return action;
-    };
-
-    CHECK(draw(true).kind == UiCanvasActionKind::None);
-    const auto saved = draw(false);
+    const auto &label = harness.localization.Get("editor", "workspace.documents.save");
+    CHECK(DrawCanvas(view, source, label.c_str()).kind == UiCanvasActionKind::None);
+    const auto saved = DrawCanvas(view, source);
     CHECK(saved.kind == UiCanvasActionKind::Save);
     CHECK(saved.document == source.identity.instance);
     CHECK(saved.state == source.state);
@@ -280,4 +280,44 @@ TEST_CASE("Canvas presentation publishes a save intent fenced to the visible doc
     UiCanvasWorkspaceAction inactive;
     CHECK_FALSE(view.Draw(nullptr, inactive));
     CHECK(inactive.kind == UiCanvasActionKind::None);
+}
+
+TEST_CASE("Canvas preview input controls publish combined capabilities and restore device defaults", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    source.preview.state.device = UiCanvasPreviewDevice::Phone;
+    UiCanvasDocumentView view{harness.context};
+
+    REQUIRE(DrawCanvas(view, source, "###preview_input_button").kind == UiCanvasActionKind::None);
+    REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    const auto activate = [&](const char *key) {
+        REQUIRE_FALSE(GImGui->OpenPopupStack.empty());
+        auto *popup = GImGui->OpenPopupStack.back().Window;
+        REQUIRE(popup != nullptr);
+        const auto &label = harness.localization.Get("editor", key);
+        ImGui::ActivateItemByID(popup->GetID(label.c_str()));
+        const auto action = DrawCanvas(view, source);
+        REQUIRE(action.kind == UiCanvasActionKind::UpdatePreview);
+        CHECK(action.document == source.identity.instance);
+        CHECK(action.state == source.state);
+        REQUIRE(action.preview.has_value());
+        CHECK(action.preview->device == UiCanvasPreviewDevice::Phone);
+        source.preview.state = *action.preview;
+    };
+    using Input = UiPresentationCapabilities;
+    const auto &state = source.preview.state;
+    activate("workspace.ui_canvas.preview.touch");
+    CHECK(state.inputCapabilities == Input::None);
+    activate("workspace.ui_canvas.preview.keyboard");
+    CHECK(state.inputCapabilities == Input::Keyboard);
+    activate("workspace.ui_canvas.preview.pointer");
+    CHECK(state.inputCapabilities == UiCanvasPreviewState{}.AvailableInput());
+    activate("workspace.ui_canvas.preview.gamepad");
+    CHECK(state.inputCapabilities == static_cast<Input>(static_cast<unsigned>(Input::Keyboard) | static_cast<unsigned>(Input::Pointer) |
+                                                       static_cast<unsigned>(Input::Gamepad)));
+    activate("workspace.ui_canvas.preview.reset_inputs");
+    CHECK_FALSE(state.inputCapabilities.has_value());
+    CHECK(state.AvailableInput() == Input::Touch);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
 }
