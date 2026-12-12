@@ -2360,7 +2360,14 @@ namespace {
     TEST_CASE("XR Edit planning requires separate local inference and viewport decisions", "[.][chat-http]") {
         const auto *modelEndpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(modelEndpoint);
-        const bool currentCameraEvidence = GENERATE(true, false);
+        enum class Scenario {
+            Camera,
+            StaleCamera,
+            RateLimited
+        };
+        const auto scenario = GENERATE(Scenario::Camera, Scenario::StaleCamera, Scenario::RateLimited);
+        const bool currentCameraEvidence = scenario == Scenario::Camera;
+        const bool limited = scenario == Scenario::RateLimited;
         CancellationSource xrLifetime, documentLifetime, endpointLifetime;
         const XR::XRSessionId xrSession{{XR::XRRuntimeGeneration::Create(1).Value(), {0, 1}}, {0, 1}};
         const EditorImmersiveEditSource xr{xrSession, {xrSession, {0, 1}}, XR::XRCapabilityRevision::Create(1).Value(), xrLifetime.Token()};
@@ -2453,13 +2460,40 @@ namespace {
                                                                  .objectCount = 1,
                                                                  .lifetime = documentLifetime.Token()}};
             };
-        }, {}, {.limits = {.session = 1}, .policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
+        }, {}, {.limits = {.session = limited ? 2U : 1U}, .policy = EditorModelProviderPolicy::LocalOnly}, true, {}, {.readSource = [&] {
             return nativeEditAvailable ? std::optional{xr} : std::nullopt;
         }, .planningSession = [&] {
             return session.Value().get();
         }}};
         fixture.Draw(420);
         fixture.Enter("##Endpoint", modelEndpoint);
+        if (limited) {
+            nativeEditAvailable = true;
+            fixture.Enter("##Model", "limited-with-delay");
+            fixture.Enter("##Prompt", "Review the selected object");
+            fixture.Activate("###xr_edit_plan_offer");
+            fixture.Activate("###xr_edit_plan_send");
+            constexpr auto warning = "The local provider limited requests.";
+            REQUIRE(Await([&] {
+                return fixture.DrawnText().find(warning) != std::string::npos;
+            }));
+            fixture.Activate("###xr_edit_plan_dismiss");
+            const auto retryEndpoint = std::string{modelEndpoint} + "/";
+            fixture.Enter("##Endpoint", retryEndpoint.c_str());
+            fixture.Activate("###xr_edit_plan_offer");
+            fixture.Activate("###xr_edit_plan_send");
+            const auto delayed = fixture.DrawnText();
+            CHECK(delayed.find(warning) != std::string::npos);
+            CHECK(delayed.find("Exact Scene context sent") != std::string::npos);
+            CHECK(delayed.find("Editor session AI operations 1/2") != std::string::npos);
+            CHECK(delayed.find("Planning the Scene proposal") == std::string::npos);
+            CHECK(delayed.find("Open viewport review") == std::string::npos);
+            CHECK(stageAttempts == 0);
+            CHECK_FALSE(pendingReview);
+            fixture.Activate("###xr_edit_plan_deny");
+            CHECK(fixture.DrawnText().find("Exact Scene context sent") == std::string::npos);
+            return;
+        }
         fixture.Enter("##Model", "editor-xr-edit-plan");
         fixture.Enter("##Prompt", "Rename the selected object for review");
         CHECK(fixture.DrawnText().find("Review XR Edit plan request") == std::string::npos);

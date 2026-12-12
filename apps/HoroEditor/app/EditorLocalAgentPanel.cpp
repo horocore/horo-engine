@@ -76,6 +76,13 @@ namespace Horo::Editor {
         using SceneReviewClock = std::chrono::steady_clock;
         using ModelRoute = std::pair<bool, std::string>;
 
+        /** @brief Match review and dispatch to the same provider endpoint during a retry delay. */
+        ModelRoute RetryRoute(const bool cloud, std::string_view endpoint) {
+            if (endpoint.ends_with('/'))
+                endpoint.remove_suffix(1);
+            return {cloud, std::string{endpoint}};
+        }
+
         constexpr AgentTurnLimits XrEditPlanLimits{.maximumRounds = 1, .maximumToolCalls = 1};
 
         /** @brief The exact disclosed destination and payload retained until a local decision. */
@@ -100,6 +107,7 @@ namespace Horo::Editor {
             std::string endpoint;
             ModelRequest request;
             std::shared_ptr<const McpPlanCatalog> disclosure;
+            std::chrono::steady_clock::time_point retryAt{};
             bool showSchema{};
         };
 
@@ -1805,6 +1813,9 @@ namespace Horo::Editor {
                 }
                 editPlanOffer_.emplace(source, session, *scene, std::move(consent).Value(), endpoint_, std::move(request),
                                        std::move(disclosure));
+                const auto retry = modelRetryDeadlines_.find(RetryRoute(false, endpoint_));
+                if (retry != modelRetryDeadlines_.end())
+                    editPlanOffer_->retryAt = retry->second;
                 editPlanRevisionConflict_.reset();
                 status_ = nullptr;
             }
@@ -1932,7 +1943,11 @@ namespace Horo::Editor {
                                  std::make_format_args(XrEditPlanLimits.maximumRounds, XrEditPlanLimits.maximumToolCalls));
                 Ui::WrappedText(width, planLimits, Theme::Muted(), fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, destinationVisible && CanRunTurn() && !exhausted))
+                const bool delayed = offer.retryAt > std::chrono::steady_clock::now();
+                if (delayed)
+                    Ui::WrappedText(width, LocalizedText(locale, "rate_limited"), Theme::ConsoleWarning(), fonts);
+                const bool canSend = destinationVisible && !delayed && !exhausted && CanRunTurn();
+                if (ReviewButton(locale, "xr_edit_plan_send", approveEditPlanButton_, canSend))
                     SendEditPlan();
             }
 
@@ -3347,10 +3362,8 @@ namespace Horo::Editor {
             }
 
             /** @brief Charges admitted provider work once even if a failure or cancellation suppresses its result. */
-            const char *StartModelOperation(std::string_view endpoint, BackgroundTurn::Operation task) {
-                if (endpoint.ends_with('/'))
-                    endpoint.remove_suffix(1);
-                ModelRoute route{cloudMode_, std::string{endpoint}};
+            const char *StartModelOperation(const std::string_view endpoint, BackgroundTurn::Operation task) {
+                auto route = RetryRoute(cloudMode_, endpoint);
                 const auto now = std::chrono::steady_clock::now();
                 std::erase_if(modelRetryDeadlines_, [now](const auto &entry) {
                     return entry.second <= now;
