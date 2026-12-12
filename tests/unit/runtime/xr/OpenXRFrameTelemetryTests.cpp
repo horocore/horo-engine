@@ -170,7 +170,7 @@ namespace Horo::Tests::OpenXR {
         CHECK(metrics.sink->Total(EndLossPending) == (!lostAtWait && !lostAtBegin ? 1 : 0));
     }
 
-    TEST_CASE("Native XR projection cadence does not bridge an empty frame", "[xr][native][telemetry]") {
+    TEST_CASE("Native XR projection cadence samples only consecutive frames of the same view configuration", "[xr][native][telemetry]") {
         FrameMetricRecorder metrics;
         metrics.Start(256);
         {
@@ -190,7 +190,14 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(fixture.compositor.EndProjection(frame, plan, targets).HasValue());
             };
             project();
-            fixture.Empty(fixture.Begin());
+            SECTION("an empty frame interrupts the cadence") {
+                fixture.Empty(fixture.Begin());
+            }
+            SECTION("a new view configuration interrupts the cadence") {
+                ++fixture.configuration.slot.generation;
+                REQUIRE(fixture.frames.BindConfiguration(fixture.configuration, fixture.native.capabilities, {2, 2, 1}) ==
+                        XRFrameStatus::Ok);
+            }
             project();
             project();
         }

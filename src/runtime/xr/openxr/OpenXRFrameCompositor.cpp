@@ -146,9 +146,13 @@ namespace Horo::XR::OpenXRInternal {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (previousProjectionEnd_)
-            metrics_.acceptedProjectionInterval.Observe(std::chrono::duration<double>{now - *previousProjectionEnd_}.count());
-        previousProjectionEnd_ = now;
+        if (previousProjectionEnd_) {
+            const auto &previous = previousProjectionEnd_->frame;
+            if (previous.configuration == nativeFrame_.configuration && previous.capabilityRevision == nativeFrame_.capabilityRevision &&
+                nativeFrame_.sequence - previous.sequence == 1)
+                metrics_.acceptedProjectionInterval.Observe(std::chrono::duration<double>{now - previousProjectionEnd_->time}.count());
+        }
+        previousProjectionEnd_ = ProjectionEnd{nativeFrame_, now};
     }
 
     /** @copydoc OpenXRFrameCompositor::Wait */

@@ -282,7 +282,13 @@ namespace Horo::XR::OpenXRInternal {
         bool closing_{};
         NativeOwnerLoss ownerLoss_{NativeOwnerLoss::None};
         std::optional<Error> fault_;
-        std::optional<std::chrono::steady_clock::time_point> previousProjectionEnd_;
+
+        struct ProjectionEnd final {
+            XRFrameId frame;
+            std::chrono::steady_clock::time_point time;
+        };
+
+        std::optional<ProjectionEnd> previousProjectionEnd_;
     };
 
     /** @brief Renderer inputs issued only when both native imports belong to one exact frame attempt. */
