@@ -1338,6 +1338,25 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR publishes core census properties only after native success", "[unit][xr][native][setup]") {
+        CensusFixture fixture;
+        const auto stage = GENERATE("instance-properties", "system-properties");
+        fixture.census.fail = stage;
+        fixture.census.failureResult = GENERATE(XR_TIMEOUT_EXPIRED, XR_SESSION_LOSS_PENDING);
+        const auto attempt = fixture.preflight.Attempt();
+        REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
+        const auto census = fixture.owner.DiscoverSystem(attempt);
+        CHECK(census.HasError());
+        REQUIRE_FALSE(fixture.census.calls.empty());
+        CHECK(fixture.census.calls.back() == stage);
+        CHECK(fixture.native.liveSessions == 0);
+
+        fixture.census.fail = {};
+        REQUIRE(fixture.owner.DiscoverSystem(attempt).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.native.liveInstances == 0);
+    }
+
     TEST_CASE("OpenXR native census rejects oversized malformed or duplicate publications without truncation", "[unit][xr][native]") {
         CensusFixture fixture;
         SECTION("too many views") {

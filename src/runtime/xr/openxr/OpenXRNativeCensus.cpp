@@ -140,7 +140,7 @@ namespace Horo::XR::OpenXRInternal {
             if (instance.HasError())
                 return Result<void>::Failure(instance.ErrorValue());
             auto result = instance.Value()(owner.instance, &census.runtime);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(QueryFailure("xrGetInstanceProperties", result));
             const auto system = Resolve<PFN_xrGetSystemProperties>(owner, "xrGetSystemProperties");
             if (system.HasError())
@@ -154,7 +154,7 @@ namespace Horo::XR::OpenXRInternal {
                                     hands.type == XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT && !hands.next &&
                                     hands.supportsHandTracking <= XR_TRUE;
             census.system.next = nullptr;
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(QueryFailure("xrGetSystemProperties", result));
             if (!validChain || census.system.systemId != owner.system || census.system.graphicsProperties.maxSwapchainImageWidth == 0 ||
                 census.system.graphicsProperties.maxSwapchainImageHeight == 0 || census.system.graphicsProperties.maxLayerCount == 0 ||
