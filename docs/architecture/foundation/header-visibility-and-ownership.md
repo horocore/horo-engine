@@ -1608,6 +1608,14 @@ projections and supplies per-connection visit and candidate limits. Consumers
 must use only the completed span, then apply permission and budget policy before
 routing. The mode header consumer and runtime tests cover this opt-in contract.
 
+## NET-005.6 Remote presentation boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/RemotePresentationBuffer.h`.
+Hosts can opt in with committed replica poses and alignment snapshots. Recreate
+the buffer on scope or epoch replacement. No caller migration or writes to Scene
+or simulation are required. The mode header consumer and runtime tests cover
+this presentation-only API.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

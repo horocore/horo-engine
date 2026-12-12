@@ -653,6 +653,7 @@ horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/NetworkObjectMapping.h
     Horo/Network/NetworkTickAlignment.h
     Horo/Network/ReplicationInterest.h
+    Horo/Network/RemotePresentationBuffer.h
     Horo/Network/PeerSessionLifecycle.h
     Horo/Network/ReplicationWorldLifecycle.h
     Horo/Network/ReplicationStateCapture.h
