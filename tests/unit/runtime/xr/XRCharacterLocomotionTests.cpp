@@ -311,7 +311,14 @@ namespace {
                     XRLocomotionAdmission::Queued);
         });
         host.Tick([&](const Runtime::FixedStepContext &step) {
-            RequireError(adapter.Submit(host.Intent(*lost, step, motion), *lost, Fixture::revision, step), XRErrors::OperationUnavailable);
+            SECTION("The intent reflects the current focus loss") {
+                RequireError(adapter.Submit(host.Intent(*lost, step, motion), *lost, Fixture::revision, step),
+                             XRErrors::OperationUnavailable);
+            }
+            SECTION("The routed intent predates the current focus loss") {
+                RequireError(adapter.Submit(host.Intent(*old, step, motion), *lost, Fixture::revision, step),
+                             XRErrors::TrackingSnapshotStale);
+            }
             RequireError(adapter.Submit(host.Intent(*old, step, motion), *old, Fixture::revision, step), XRErrors::TrackingSnapshotStale);
             const auto retry = host.Intent(*recovered, step, motion);
             REQUIRE(adapter.Submit(retry, *recovered, Fixture::revision, step).Value() == XRLocomotionAdmission::Queued);

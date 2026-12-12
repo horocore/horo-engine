@@ -113,10 +113,12 @@ namespace Horo::XR {
         Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
             if (scope.assignmentRevision != assignment || scope.player != binding.player)
                 return Reject<void>(XRErrors::IdentityStale);
-            if (scope.tracking != DescribeXRInteractionCutoff(tracking))
-                return Reject<void>(XRErrors::TrackingSnapshotStale);
-            if (auto observed = ObserveTracking(scope.tracking, assignment); observed.HasError())
+            // The host publication supersedes older input even when the routed intent missed that update.
+            const auto current = DescribeXRInteractionCutoff(tracking);
+            if (auto observed = ObserveTracking(current, assignment); observed.HasError())
                 return observed;
+            if (scope.tracking != current)
+                return Reject<void>(XRErrors::TrackingSnapshotStale);
             if (tracking.Focus() != XRTrackingFocusState::Focused || tracking.Visibility() != XRTrackingVisibilityState::Visible ||
                 tracking.State() != XRTrackingState::Active)
                 return Reject<void>(XRErrors::OperationUnavailable);
