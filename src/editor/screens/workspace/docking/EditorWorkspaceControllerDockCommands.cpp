@@ -58,6 +58,15 @@ namespace Horo::Editor {
         return IsWorkspaceDockPanelActive(m_viewModel->DockLayout(), panelId);
     }
 
+    /** @copydoc EditorWorkspaceController::EnsureRightPanelActivity */
+    void EditorWorkspaceController::EnsureRightPanelActivity(const std::string_view panelId) {
+        auto &layout = m_viewModel->DockLayout();
+        auto &activities = layout.activityBarLayout;
+        const auto index = activities.Groups(ActivityBarRail::Right).front().items.size();
+        if (activities.Insert(panelId, {ActivityBarRail::Right, 0, index}).Succeeded())
+            layout.panelDockAreas.try_emplace(PanelId{panelId}, WorkspaceDockArea::Right);
+    }
+
     /** @copydoc EditorWorkspaceController::StagePanelActivation */
     void EditorWorkspaceController::StagePanelActivation(const std::string_view panelId, const WorkspaceDockArea fallback,
                                                          EditorWorkspaceViewCommandData &command) const {

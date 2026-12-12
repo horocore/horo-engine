@@ -755,6 +755,10 @@ namespace Horo::Editor {
         void ProcessCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction = nullptr,
                             const NavigationInspectorRequest *navigationRequest = nullptr);
 
+        /** @brief Adds an optional right-side panel to the activity bar without disturbing an existing placement.
+         * @param panelId Stable identity supplied by the registered panel.
+         */
+        void EnsureRightPanelActivity(std::string_view panelId);
         /** @brief Stages the existing activation command for a registered panel, honoring its saved dock placement. */
         void StagePanelActivation(std::string_view panelId, WorkspaceDockArea fallback, EditorWorkspaceViewCommandData &command) const;
         /** @brief Releases Play debugger control when the inspector was absent from the current draw. */

@@ -1274,7 +1274,7 @@ namespace Horo::Editor {
         const ImVec2 itemMax(geometry.cellX + geometry.cellWidth, geometry.contentY + y + geometry.cellHeight);
         ImGui::SetCursorScreenPos(itemMin);
         ImGui::PushID(panelId.c_str());
-        if (ImGui::InvisibleButton("##ActivityItem", ImVec2(geometry.cellWidth, geometry.cellHeight))) {
+        if (ImGui::InvisibleButton("##ActivityItem", ImVec2(geometry.cellWidth, geometry.cellHeight), ImGuiButtonFlags_EnableNav)) {
             auto extensionSide = Extensions::EditorActivitySide::Left;
             if (panelArea == WorkspaceDockArea::Right)
                 extensionSide = Extensions::EditorActivitySide::Right;
@@ -1288,9 +1288,10 @@ namespace Horo::Editor {
         if (options.allowDragSources)
             DrawActivityPanelDragSource(panelId, panel);
         const bool hovered = ImGui::IsItemHovered();
+        const bool focused = ImGui::IsItemFocused();
         ImGui::PopID();
 
-        if (isActive || hovered) {
+        if (isActive || hovered || focused) {
             geometry.drawList->AddRectFilled(itemMin, itemMax, Theme::U32(isActive ? Theme::AccentSoft() : Theme::Hover()));
         }
         if (isActive) {
@@ -1300,7 +1301,9 @@ namespace Horo::Editor {
             geometry.drawList->AddRectFilled(ImVec2(indicatorX, itemMin.y + indicatorInset),
                                              ImVec2(indicatorX + indicatorWidth, itemMax.y - indicatorInset), Theme::U32(Theme::Accent()));
         }
-        const ImU32 iconColor = isActive || hovered ? Theme::U32(Theme::Text()) : Theme::U32(Theme::Muted());
+        if (focused)
+            geometry.drawList->AddRect(itemMin, itemMax, Theme::U32(Theme::Accent()), 0.0F, 0, 1.5F);
+        const ImU32 iconColor = isActive || hovered || focused ? Theme::U32(Theme::Text()) : Theme::U32(Theme::Muted());
         panel->DrawIcon(geometry.drawList, itemMin, ImVec2(geometry.cellWidth, geometry.cellHeight), iconColor);
         return y + geometry.cellHeight + geometry.cellGap;
     }

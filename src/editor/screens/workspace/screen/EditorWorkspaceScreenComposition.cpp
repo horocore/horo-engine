@@ -369,6 +369,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         if (std::ranges::any_of(contributions_.panels.GetAllPanels(), [](const auto &panel) {
             return panel->GetId() == LocalAgentWorkspacePanelId;
         })) {
+            controller_->EnsureRightPanelActivity(LocalAgentWorkspacePanelId);
             const auto viewportOffer = std::make_shared<std::optional<AgentSceneSelectionSnapshot>>();
             panelContext.takeAgentViewportReview = [viewportOffer] {
                 return std::exchange(*viewportOffer, std::nullopt);
