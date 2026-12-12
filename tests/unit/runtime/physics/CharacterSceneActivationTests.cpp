@@ -92,7 +92,50 @@ namespace Horo::Physics {
             prepared.Value()->Shutdown();
         }
 
+        TEST_CASE("Character activation rejects a disabled definition masking an enabled scene under Null Physics",
+                  "[physics][scene][character][reload][null]") {
+            auto runtime = RequireRuntime();
+            PhysicsSceneActivationAuthority authority;
+            AssetSceneFixture assets;
+            InstallCharacterMaterial(assets);
+            auto source = CharacterSource(assets.material, false);
+            const auto enabled = CookCharacter(source);
+            const auto scene = assets.Prepare(enabled);
+            source.objects[1].components.characterController->enabled = false;
+            source.objects[1].components.characterController->collision = {};
+            const auto stale = CookCharacter(source);
+            PhysicsSceneActivationParticipant participant{*runtime, authority, Settings()};
+            Test::RequireError(participant.Prepare(stale, scene), PhysicsErrors::QuerySnapshotStale);
+            Test::RequireError(participant.Prepare(enabled, scene), PhysicsErrors::CapabilityUnavailable);
+            REQUIRE(scene.IsCurrent());
+            CHECK(scene.Get(*scene.Find({1})).Value().components->characterController->enabled);
+        }
+
 #if HORO_TEST_PHYSICS_NATIVE
+        TEST_CASE("Character activation rejects stale controller payloads before reactivation",
+                  "[physics][scene][character][reload][canonical]") {
+            auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+            PhysicsSceneActivationAuthority authority;
+            AssetSceneFixture assets;
+            InstallCharacterMaterial(assets);
+            auto source = CharacterSource(assets.material, false);
+            const auto current = CookCharacter(source);
+            const auto scene = assets.Prepare(current);
+            source.objects[1].components.characterController->id = {17};
+            const auto stale = CookCharacter(source);
+            PhysicsSceneActivationParticipant participant{*runtime, authority, Settings()};
+            Test::RequireError(participant.Prepare(stale, scene), PhysicsErrors::QuerySnapshotStale);
+            auto prepared = participant.Prepare(current, scene);
+            REQUIRE(prepared.HasValue());
+            auto *candidate = dynamic_cast<PhysicsSceneActivationCandidate *>(prepared.Value().get());
+            REQUIRE(candidate != nullptr);
+            REQUIRE(candidate->ValidatePublication().HasValue());
+            candidate->Publish();
+            REQUIRE(candidate->CharacterBindings().size() == 1);
+            CHECK(candidate->CharacterBindings().front().component.value == 7);
+            CHECK(PhysicsSceneContainmentTestAccess::CharacterWorld(*candidate).ActiveControllerCount() == 1);
+        }
+
         TEST_CASE("Character preparation requires declared project selectors before native publication",
                   "[physics][scene][character][bindings][canonical]") {
             auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical);

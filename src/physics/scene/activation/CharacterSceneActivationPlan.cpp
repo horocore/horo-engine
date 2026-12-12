@@ -27,14 +27,17 @@ namespace Horo::Physics::Detail {
             return Result<Runtime::RuntimeSceneAssetView>::Success(*resolved);
         }
 
-        /** @brief Rejects native descendants that would retain pre-recovery poses; visual hierarchy remains unrestricted. */
-        [[nodiscard]] Result<void> RequireCharacterTopology(const Runtime::RuntimeSceneView &scene) {
+        /** @brief Counts enabled Scene controllers and rejects native descendants that would retain pre-recovery poses. */
+        [[nodiscard]] Result<std::size_t> CountCharacterRoots(const Runtime::RuntimeSceneView &scene) {
+            std::size_t roots{};
             for (std::size_t index = 0; index < scene.SlotCount(); ++index) {
                 const auto entity = scene.EntityAt(index);
                 if (!entity)
                     continue;
                 const auto &components = *entity->components;
                 const bool character = components.characterController && components.characterController->enabled;
+                if (character)
+                    ++roots;
                 const bool native = (components.rigidBody && components.rigidBody->enabled) ||
                                     std::ranges::any_of(components.colliders, [](const auto &collider) {
                     return collider.enabled;
@@ -46,7 +49,7 @@ namespace Horo::Physics::Detail {
                 while (ancestor) {
                     if (const auto &controller = ancestor->components->characterController;
                         controller && controller->enabled && (native || ancestor->entity != entity->entity))
-                        return Result<void>::Failure(
+                        return Result<std::size_t>::Failure(
                             AddActivationContext(MakeError(PhysicsErrors::OperationUnsupported,
                                                            "Enabled native contributors and nested controllers below a Character root "
                                                            "require unsupported dependent restaging."),
@@ -56,14 +59,16 @@ namespace Horo::Physics::Detail {
                         break;
                     auto parent = scene.Get(*ancestor->parent);
                     if (parent.HasError())
-                        return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Character parent hierarchy is invalid."));
+                        return Result<std::size_t>::Failure(
+                            MakeError(PhysicsErrors::DescriptorInvalid, "Character parent hierarchy is invalid."));
                     ++depth;
                     if (depth > scene.SlotCount())
-                        return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Character parent hierarchy is invalid."));
+                        return Result<std::size_t>::Failure(
+                            MakeError(PhysicsErrors::DescriptorInvalid, "Character parent hierarchy is invalid."));
                     ancestor = parent.Value();
                 }
             }
-            return Result<void>::Success();
+            return Result<std::size_t>::Success(roots);
         }
 
         /** @brief Resolves canonical immutable material bytes and uses their actual source revision as captured evidence. */
@@ -192,8 +197,9 @@ namespace Horo::Physics::Detail {
     /** @brief Plans exact controller occurrences using the same cached hierarchy resolver as rigid bodies. */
     [[nodiscard]] Result<std::vector<PlannedCharacter>> BuildPlannedCharacters(const Runtime::RuntimeSceneDefinition &definition,
                                                                                const Runtime::RuntimeSceneView scene) {
-        if (auto topology = RequireCharacterTopology(scene); topology.HasError())
-            return Result<std::vector<PlannedCharacter>>::Failure(topology.ErrorValue());
+        const auto roots = CountCharacterRoots(scene);
+        if (roots.HasError())
+            return Result<std::vector<PlannedCharacter>>::Failure(roots.ErrorValue());
         std::vector<PlannedCharacter> result;
         std::vector<std::uint8_t> states(scene.SlotCount());
         std::vector<std::optional<Math::Transform>> cache(scene.SlotCount());
@@ -204,6 +210,12 @@ namespace Horo::Physics::Detail {
             const auto owner = scene.Find(entity.object);
             if (!owner)
                 return Result<std::vector<PlannedCharacter>>::Failure(MakeError(PhysicsErrors::HandleStale));
+            const auto resolved = scene.Get(*owner);
+            if (resolved.HasError() || resolved.Value().components->characterController != component)
+                return Result<std::vector<PlannedCharacter>>::Failure(
+                    AddActivationContext(MakeError(PhysicsErrors::QuerySnapshotStale,
+                                                   "The resolved Character no longer matches the activation definition."),
+                                         "character binding", entity.object, component.id.value, std::nullopt));
             auto world = ResolveSceneWorldTransform(scene, owner->entity.index, states, cache);
             if (world.HasError())
                 return Result<std::vector<PlannedCharacter>>::Failure(world.ErrorValue());
@@ -214,6 +226,10 @@ namespace Horo::Physics::Detail {
                                 CharacterDescriptor(component, world.Value(), material.Value(), scene.RuntimeId().value),
                                 world.Value().rotation, component.collision.excludedBody);
         }
+        // A disabled or missing definition entry must not hide a live controller from capability admission.
+        if (result.size() != roots.Value())
+            return Result<std::vector<PlannedCharacter>>::Failure(
+                MakeError(PhysicsErrors::QuerySnapshotStale, "The resolved Scene contains unplanned enabled Character controllers."));
         std::ranges::sort(result, {}, [](const auto &value) {
             return value.object.value;
         });
