@@ -69,16 +69,21 @@ namespace Horo::AI {
         if (simulationTick == simulationTick_)
             return Result<void>::Success();
         simulationTick_ = simulationTick;
-        for (std::size_t index = 0; index < count_;) {
-            auto &entry = entries_[index];
+        const auto active = std::span{entries_}.first(count_);
+        std::size_t kept = 0;
+        for (std::size_t index = 0; index < active.size(); ++index) {
+            auto &entry = active[index];
             entry.ageSeconds = AgeSeconds(entry.lastSensedTick);
             if (!entry.isCurrentlySensed)
                 entry.confidence = std::max(0.0, 1.0 - policy_.decayPerSecond * entry.ageSeconds);
             if (entry.ageSeconds >= policy_.memoryDurationSeconds || entry.confidence <= policy_.forgetThreshold)
-                Erase(index);
-            else
-                ++index;
+                continue;
+            if (kept != index)
+                active[kept] = std::move(entry);
+            ++kept;
         }
+        std::ranges::fill(active.subspan(kept), PerceivedStimulus{});
+        count_ = kept;
         return Result<void>::Success();
     }
 
