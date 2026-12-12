@@ -51,13 +51,6 @@ namespace Horo::Editor::Proposals {
             return !value.empty() && value.size() <= 128 && std::ranges::all_of(value, IdentifierCharacter);
         }
 
-        /** @brief Shares canonical UTF-8 scalar validation while excluding binary source controls. */
-        bool Text(const std::string_view value) noexcept {
-            return IsValidUtf8ScalarSequence(value) && std::ranges::none_of(value, [](unsigned char c) {
-                return c < 32 && c != '\t' && c != '\n' && c != '\r' && c != '\f';
-            });
-        }
-
         /** @brief Compares a portable filename stem with one lowercase reserved name without allocation. */
         bool StemEquals(const std::string_view stem, const std::string_view reserved) noexcept {
             return stem.size() == reserved.size() && std::equal(stem.begin(), stem.end(), reserved.begin(), [](char a, char b) {
@@ -144,7 +137,7 @@ namespace Horo::Editor::Proposals {
         bool HunkTextValid(const TextHunk &hunk) {
             if (hunk.before.empty() && hunk.after.empty())
                 return false;
-            return hunk.before != hunk.after && Text(hunk.before) && Text(hunk.after);
+            return hunk.before != hunk.after && PatchDetail::IsProposalText(hunk.before) && PatchDetail::IsProposalText(hunk.after);
         }
 
         /** @brief Checks an original-base range with overflow-safe subtraction and BOM protection. */
@@ -216,7 +209,7 @@ namespace Horo::Editor::Proposals {
             Result<void> AdmitValue(const CreateFile &file) {
                 if (const auto charged = ChargeText(file.text, limits_, total_); charged.HasError())
                     return charged;
-                return Text(file.text) ? Result<void>::Success() : Fail<void>(Errors::Invalid);
+                return PatchDetail::IsProposalText(file.text) ? Result<void>::Success() : Fail<void>(Errors::Invalid);
             }
 
             /** @brief Admits an exact-base edit with at least one meaningful hunk. */
@@ -299,12 +292,20 @@ namespace Horo::Editor::Proposals {
             return at == text.size() || (static_cast<unsigned char>(text[at]) & 0xc0U) != 0x80U;
         }
 
-        /** @brief Checks exact removed text and scalar/BOM boundaries against a real immutable snapshot. */
+        /** @brief Detects an offset between the two bytes of one logical CRLF terminator. */
+        bool SplitsCrLf(const std::string_view text, const std::uint64_t at) {
+            return at > 0 && at < text.size() && text[at - 1] == '\r' && text[at] == '\n';
+        }
+
+        /** @brief Checks exact removed text and safe edit boundaries against an immutable snapshot. */
         Result<void> ValidateSnapshotHunk(const FileBase &base, const TextHunk &hunk, const std::string_view text) {
             if (hunk.offset > text.size() || hunk.before.size() > text.size() - hunk.offset)
                 return Fail<void>(Errors::Invalid);
-            if (hunk.offset < (base.utf8Bom ? 3U : 0U) || !ScalarBoundary(text, hunk.offset) ||
-                !ScalarBoundary(text, hunk.offset + hunk.before.size()) || text.substr(hunk.offset, hunk.before.size()) != hunk.before)
+            const auto end = hunk.offset + hunk.before.size();
+            if (SplitsCrLf(text, hunk.offset) || SplitsCrLf(text, end))
+                return Result<void>::Failure(MakeError(Errors::Invalid, "A source hunk splits a CRLF line ending."));
+            if (hunk.offset < (base.utf8Bom ? 3U : 0U) || !ScalarBoundary(text, hunk.offset) || !ScalarBoundary(text, end) ||
+                text.substr(hunk.offset, hunk.before.size()) != hunk.before)
                 return Fail<void>(Errors::StaleBase);
             return Result<void>::Success();
         }
@@ -426,7 +427,7 @@ namespace Horo::Editor::Proposals {
 
     /** @copydoc ProjectPolicy::Capture */
     Result<ProjectPolicy> ProjectPolicy::Capture(std::string project, std::uint64_t revision, std::vector<PathRule> rules) {
-        if (!Identifier(project) || !revision || rules.empty() || rules.size() > 32)
+        if (!Identifier(project) || !revision || rules.empty() || rules.size() > MaximumPathRules)
             return Fail<ProjectPolicy>(Errors::Invalid);
         try {
             std::ranges::sort(rules, {}, [](const auto &rule) {

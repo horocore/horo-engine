@@ -170,6 +170,24 @@ namespace Horo::Gameplay {
         CHECK(fixture.native.context->InspectTask(fixture.native.agent, native.Value()).Value().state == AI::AiTaskState::Cancelled);
     }
 
+    TEST_CASE("Script AI releases its projection of a task retired by the scene", "[gameplay][ai][script]") {
+        ScriptFixture fixture;
+        const auto agent = fixture.Agent();
+        const auto task = fixture.Value("start-task", {agent, ScriptValue{std::uint64_t{42}}});
+        REQUIRE(task.AsHandle());
+        const auto running = fixture.Call("release", {task});
+        REQUIRE(running.IsFailure());
+        CHECK(running.error->code == "ai.task.transition-invalid");
+        REQUIRE(fixture.binding->ValidateHandle(*task.AsHandle()).HasValue());
+
+        REQUIRE(fixture.native.runtime.DisableAtSafePoint(fixture.native.agent).HasValue());
+        const auto retired = fixture.Call("release", {task});
+        REQUIRE(retired.IsFailure());
+        CHECK(retired.error->code == "ai.handle.invalid");
+        CHECK(fixture.binding->ValidateHandle(*task.AsHandle()).HasError());
+        CHECK(fixture.binding->ValidateHandle(*agent.AsHandle()).HasValue());
+    }
+
     TEST_CASE("Script AI blackboard writes commit through native atomic schema validation", "[gameplay][ai][script]") {
         ScriptFixture fixture;
         auto agent = fixture.Agent();

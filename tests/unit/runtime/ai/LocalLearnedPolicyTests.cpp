@@ -3,6 +3,7 @@
 #include "Horo/AI/LocalLearnedPolicy.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 
 namespace Horo::AI {
     namespace {
@@ -239,6 +240,9 @@ namespace Horo::AI {
             SECTION("a different request owns the decision slot") {
                 ++current.requestGeneration;
             }
+            SECTION("the owner is earlier than the inference tick") {
+                tick = 7;
+            }
             SECTION("the application deadline passed") {
                 expected = LocalPolicyStatus::Expired;
                 tick = 11;
@@ -258,6 +262,124 @@ namespace Horo::AI {
             CHECK(rejected.status == expected);
             CHECK_FALSE(rejected.task.IsValid());
             CHECK(slot.Consume(moved, fixture.identity, model, tasks, 8).status == LocalPolicyStatus::Consumed);
+        }
+
+        TEST_CASE("Local policy proposals cannot target a replacement task contract under the same ID", "[ai][local-policy]") {
+            const Fixture fixture;
+            const auto schema = Id<BlackboardSchemaId>(12);
+            const auto model = LocalLearnedPolicy::Cook(fixture.source, fixture.cookTarget, fixture.Tasks(), schema).Value();
+            AiWorkBudget budget{model.RequiredWork()};
+            auto proposal = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, fixture.inputs, 8, budget);
+            REQUIRE(proposal.Status() == LocalPolicyStatus::Proposed);
+            AiCapabilityTaskDescriptor replacement{fixture.approach};
+            SECTION("the native task became a script") {
+                replacement.authoring = AiTaskAuthoring::Script;
+            }
+            SECTION("the task now requires the model's Blackboard") {
+                replacement.blackboard = schema;
+            }
+            AiCapabilityDescriptorRegistry registry;
+            REQUIRE(registry.Register(replacement).HasValue());
+            REQUIRE(registry.Register({fixture.wait}).HasValue());
+            const auto tasks = registry.Freeze();
+            const auto current = LocalLearnedPolicy::Cook(fixture.source, fixture.cookTarget, tasks, schema).Value();
+            REQUIRE(current.Digest() == model.Digest());
+            LocalPolicyRequestSlot slot{fixture.identity};
+            const auto rejected = slot.Consume(proposal, fixture.identity, current, tasks, 9);
+            CHECK(rejected.status == LocalPolicyStatus::MissingTask);
+            CHECK_FALSE(rejected.task.IsValid());
+
+            AiWorkBudget freshBudget{current.RequiredWork()};
+            auto request = fixture.identity;
+            ++request.requestGeneration;
+            auto fresh = current.Infer(request, fixture.target, current.Digest(), 1, fixture.inputs, 9, freshBudget);
+            LocalPolicyRequestSlot next{request};
+            CHECK(next.Consume(fresh, request, current, tasks, 9).task == fixture.approach);
+        }
+
+        TEST_CASE("Late cancellation withdraws a detached local policy proposal before application", "[ai][local-policy]") {
+            const Fixture fixture;
+            const auto tasks = fixture.Tasks();
+            const auto cooked = LocalLearnedPolicy::Cook(fixture.source, fixture.cookTarget, tasks);
+            REQUIRE(cooked.HasValue());
+            const auto &model = cooked.Value();
+            CancellationSource parent;
+            CancellationSource worker{parent.Token()};
+            AiWorkBudget budget{model.RequiredWork()};
+            auto result = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, fixture.inputs, 8, budget, worker.Token());
+            REQUIRE(result.Status() == LocalPolicyStatus::Proposed);
+            auto proposal = std::move(result);
+            CancellationToken owner;
+            SECTION("the worker cancels and the owner supplies no token") {
+                worker.RequestCancellation();
+            }
+            SECTION("a parent cancels while the owner has a separate active scope") {
+                CancellationSource active;
+                owner = active.Token();
+                parent.RequestCancellation();
+            }
+            CHECK(result.Status() == LocalPolicyStatus::Consumed);
+            CHECK(proposal.Status() == LocalPolicyStatus::Cancelled);
+            LocalPolicyRequestSlot slot{fixture.identity};
+            const auto rejected = slot.Consume(proposal, fixture.identity, model, tasks, 9, owner);
+            CHECK(rejected.status == LocalPolicyStatus::Cancelled);
+            CHECK_FALSE(rejected.task.IsValid());
+            CHECK(proposal.Status() == LocalPolicyStatus::Consumed);
+
+            AiWorkBudget retryBudget{model.RequiredWork()};
+            auto retry = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, fixture.inputs, 9, retryBudget);
+            REQUIRE(retry.Status() == LocalPolicyStatus::Proposed);
+            CHECK(slot.Consume(retry, fixture.identity, model, tasks, 9).status == LocalPolicyStatus::Consumed);
+        }
+
+        TEST_CASE("Local policy admits the largest tensor with exact budget and wide integer scores", "[ai][local-policy]") {
+            constexpr auto featureCount = LocalLearnedPolicy::MaximumFeatures;
+            constexpr auto rowCount = LocalLearnedPolicy::MaximumRows;
+            constexpr auto workUnits = featureCount + rowCount * (featureCount + 1);
+            constexpr auto high = std::numeric_limits<std::int16_t>::max();
+            constexpr auto low = std::numeric_limits<std::int16_t>::min();
+            const Fixture fixture;
+            std::array<LocalPolicyFeatureId, featureCount> features;
+            std::array<LocalPolicyFeature, featureCount> inputs;
+            for (std::size_t index = 0; index < featureCount; ++index) {
+                features[index] = Id<LocalPolicyFeatureId>(index + 1);
+                inputs[index] = {features[index], high};
+            }
+            std::array<std::int16_t, featureCount> positive, negative;
+            positive.fill(high);
+            negative.fill(low);
+            std::array<LocalPolicyRowSource, rowCount> rows;
+            AiCapabilityDescriptorRegistry registry;
+            for (std::size_t index = 0; index < rowCount; ++index) {
+                const auto task = Id<TaskId>(index + 1);
+                REQUIRE(registry.Register({task}).HasValue());
+                const auto &weights = index + 1 == rowCount ? positive : negative;
+                rows[index] = {task, 0, weights};
+            }
+            const auto tasks = registry.Freeze();
+            const LocalPolicySource source{fixture.model, 1, fixture.targets, features, rows};
+            LocalPolicyCookTarget target{fixture.target, true, sizeof(LocalLearnedPolicy), workUnits - 1};
+            const auto rejected = LocalLearnedPolicy::Cook(source, target, tasks);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AIErrors::SchedulerBudgetExhausted.code.Value());
+
+            target.maximumWorkUnits = workUnits;
+            const auto cooked = LocalLearnedPolicy::Cook(source, target, tasks);
+            REQUIRE(cooked.HasValue());
+            const auto &model = cooked.Value();
+            CHECK(model.RequiredWork() == workUnits);
+            AiWorkBudget shortBudget{workUnits - 1};
+            auto deferred = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, inputs, 8, shortBudget);
+            CHECK(deferred.Status() == LocalPolicyStatus::BudgetExhausted);
+            CHECK(shortBudget.Remaining() == workUnits - 1);
+
+            AiWorkBudget budget{workUnits};
+            auto proposal = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, inputs, 8, budget);
+            LocalPolicyRequestSlot slot{fixture.identity};
+            const auto outcome = slot.Consume(proposal, fixture.identity, model, tasks, 8);
+            CHECK(outcome.status == LocalPolicyStatus::Proposed);
+            CHECK(outcome.task == rows.back().task);
+            CHECK(budget.Remaining() == 0);
         }
 
         TEST_CASE("Local policy uses stable task identity for equal integer scores", "[ai][local-policy]") {

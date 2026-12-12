@@ -31,5 +31,6 @@ namespace Horo::Editor {
         bool canCreateBlackboard{};
         bool canCreateStateMachine{};
         bool canCreateTask{};
+        bool canCreateQueryTree{};
     };
 }  // namespace Horo::Editor

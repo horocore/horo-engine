@@ -62,7 +62,7 @@ namespace Horo::Editor {
          * @return Presentation, or null when its typed identity is inert or view IDs are exhausted.
          */
         [[nodiscard]] SourceEditorView *Acquire(DocumentInstanceId instance);
-        /** @brief Queues a prepared overlay for the source tab's next presentation. */
+        /** @brief Queues a prepared overlay and one first-change reveal for the source tab's next presentation. */
         [[nodiscard]] bool StageReview(std::shared_ptr<const SourceReviewOverlay> overlay);
         /** @brief Observes a range in an existing widget only. No presentation is created on a miss. */
         [[nodiscard]] std::optional<SourceContextRange> ReadSelection(const SourceDocumentSnapshot &snapshot) const;
@@ -74,6 +74,8 @@ namespace Horo::Editor {
         [[nodiscard]] bool NeedsFocus(DocumentInstanceId instance) const noexcept;
         /** @brief Records the source surface presented this frame. @param instance Exact live document. */
         void Presented(DocumentInstanceId instance) noexcept;
+        /** @brief Releases the focused review excerpt when another document owns the visible surface. */
+        void ClearInactiveReviewReadout(std::optional<DocumentInstanceId> active) noexcept;
         /** @brief Releases source focus when a different document kind is presented. */
         void ClearFocus() noexcept;
 

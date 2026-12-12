@@ -101,8 +101,8 @@ namespace Horo::AI {
                 return SameEndpoint(a, b) && a.filtering == b.filtering && a.admission == b.admission;
             };
             const auto sameSource = [](const auto &a, const auto &b) {
-                return SameEndpoint(a, b) && a.team == b.team && a.layers == b.layers && a.listenerMask == b.listenerMask &&
-                       a.visibility == b.visibility;
+                return SameEndpoint(a, b) && a.affiliation == b.affiliation && a.team == b.team && a.layers == b.layers &&
+                       a.listenerMask == b.listenerMask && a.visibility == b.visibility;
             };
             return left.filtering == right.filtering && std::ranges::equal(left.listeners, right.listeners, sameListener) &&
                    std::ranges::equal(left.sources, right.sources, sameSource);
@@ -159,6 +159,11 @@ namespace Horo::AI {
     /** @copydoc PerceptionSpatialSnapshot::Scene */
     Runtime::SceneRuntimeId PerceptionSpatialSnapshot::Scene() const noexcept {
         return scene_;
+    }
+
+    /** @copydoc PerceptionSpatialSnapshot::MatchesScene */
+    bool PerceptionSpatialSnapshot::MatchesScene(const Runtime::RuntimeSceneView &scene) const noexcept {
+        return scene.IsCurrent() && scene.SameIncarnation(sceneIdentity_);
     }
 
     /** @copydoc PerceptionSpatialSnapshot::Revision */
@@ -330,7 +335,8 @@ namespace Horo::AI {
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (revision == 0)
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
-        if (current_ && current_->Scene() == scene.RuntimeId() && revision <= current_->Revision())
+        const bool sameScene = current_ && publicationScene_.SameIncarnation(scene);
+        if (sameScene && revision <= current_->Revision())
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (listeners.size() > PerceptionSpatialLimits::Listeners || sources.size() > PerceptionSpatialLimits::Sources)
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialLimitExceeded));
@@ -340,6 +346,7 @@ namespace Horo::AI {
         auto next = std::make_shared<PerceptionSpatialSnapshot>();
         next->filtering_ = filtering;
         next->scene_ = scene.RuntimeId();
+        next->sceneIdentity_ = scene.Identity();
         next->revision_ = revision;
         next->listeners_.assign(listeners.begin(), listeners.end());
         next->sources_.assign(sources.begin(), sources.end());
@@ -355,7 +362,7 @@ namespace Horo::AI {
             return first.entity == second.entity;
         }) != next->sources_.end())
             return SnapshotResult::Failure(MakeError(AIErrors::PerceptionSpatialConflict));
-        const bool samePolicy = current_ && publicationScene_.SameIncarnation(scene) && SamePolicy(current_->Inputs(), next->Inputs());
+        const bool samePolicy = sameScene && SamePolicy(current_->Inputs(), next->Inputs());
         next->policyAuthorization_ = samePolicy ? current_->policyAuthorization_ : std::make_shared<BlackboardValueAuthorization>();
         if (!next->sources_.empty()) {
             next->sourceOrder_.resize(next->sources_.size());

@@ -75,6 +75,7 @@ namespace Horo::Application::Internal {
             return Result<std::unique_ptr<CommittedSceneAssets>>::Failure(contents.ErrorValue());
         auto published = std::move(contents).Value();
         auto result = std::make_unique<CommittedSceneAssets>();
+        result->manifestDigest_ = generation.Value().manifestDigest;
         result->artifacts_.reserve(published.entries.size());
         for (std::size_t index = 0; index < published.entries.size(); ++index) {
             const auto &entry = published.entries[index];
@@ -138,6 +139,11 @@ namespace Horo::Application::Internal {
     /** @copydoc CommittedSceneAssets::Artifacts */
     std::span<const Assets::AssetCookArtifact> CommittedSceneAssets::Artifacts() const noexcept {
         return artifacts_;
+    }
+
+    /** @copydoc CommittedSceneAssets::ManifestDigest */
+    const Sha256Digest &CommittedSceneAssets::ManifestDigest() const noexcept {
+        return manifestDigest_;
     }
 
     /** @copydoc CommittedSceneAssets::DecodeScene */

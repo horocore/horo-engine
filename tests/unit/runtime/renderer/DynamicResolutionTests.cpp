@@ -101,6 +101,28 @@ TEST_CASE("Dynamic resolution rejects stale GPU results and cancels superseded c
     ExpectError(controller.Observe({View, 3, 1, 19ms}), DynamicResolutionErrors::StaleTiming);
 }
 
+TEST_CASE("Dynamic resolution restarts timing after interruption at the same extent", "[renderer][dynamic-resolution]") {
+    DynamicResolutionController controller;
+    REQUIRE(controller.Configure(View, Policy, Output, 900).HasValue());
+    CHECK_FALSE(Take(controller.Observe({View, 1, 1, 18ms})));
+    const auto beforeSuspension = Take(controller.Observe({View, 2, 1, 18ms}));
+    REQUIRE(beforeSuspension);
+
+    REQUIRE(controller.InvalidateTiming().HasValue());
+    const auto resumed = Take(controller.Snapshot());
+    CHECK(resumed.active == DynamicResolutionState{View, Output, {1728, 972}, 2, 900});
+    CHECK_FALSE(resumed.pending);
+    CHECK_FALSE(resumed.lastSample);
+    ExpectError(controller.Resolve(*beforeSuspension, true), DynamicResolutionErrors::StaleChange);
+    ExpectError(controller.Observe({View, 3, 1, 18ms}), DynamicResolutionErrors::StaleTiming);
+
+    for (std::uint64_t frame = 4; frame < 7; ++frame)
+        CHECK_FALSE(Take(controller.Observe({View, frame, 2, 18ms})));
+    const auto fresh = Take(controller.Observe({View, 7, 2, 18ms}));
+    REQUIRE(fresh);
+    CHECK(fresh->candidate == DynamicResolutionState{View, Output, {1536, 864}, 3, 800});
+}
+
 TEST_CASE("Dynamic resolution clamps scale and handles quantized and maximum-size outputs", "[renderer][dynamic-resolution]") {
     auto policy = Policy;
     policy.stepPermille = 10;

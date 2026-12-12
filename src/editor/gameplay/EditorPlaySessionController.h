@@ -194,6 +194,8 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<EditorPlayContactSnapshot> ReadAgentSceneContacts(Runtime::EntityRef object);
         /** @brief Reads the selected ready host's completed Decision problem. */
         [[nodiscard]] std::optional<EditorPlayDecisionProblem> ReadDecisionProblem() const;
+        /** @brief Copies the current ready Play Scene's admitted AI policy, if any. */
+        [[nodiscard]] std::optional<EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept;
         static constexpr std::uint64_t AgentInspectionTickSpacing = EditorPlayAgentInspectionTickSpacing;
         static constexpr std::size_t AgentInspectionHistoryLimit = 8;
 
@@ -205,6 +207,14 @@ namespace Horo::Editor {
         [[nodiscard]] bool ApplyDecisionDebugCommand(const EditorPlayDecisionDebugCommand &command);
         /** @brief Copies the live control state separately from the bounded inspection history. */
         [[nodiscard]] std::optional<EditorPlayDecisionDebugState> ReadDecisionDebugState() const noexcept;
+
+        /** @brief Copies the reload capability of the currently inspected Play entity and agent. */
+        [[nodiscard]] std::optional<EditorPlayDecisionReloadRequest> ReadDecisionReloadRequest() const;
+        /** @brief Routes an exact still-current reload request between fixed attempts. */
+        [[nodiscard]] Result<void> QueueDecisionReload(const EditorPlayDecisionReloadRequest &request);
+        /** @brief Copies the scoped outcome, including a synchronous rejection of the current selection. */
+        [[nodiscard]] std::optional<EditorPlayDecisionReloadOutcome> ReadDecisionReloadOutcome(
+            const EditorPlayDecisionReloadRequest &scope) const;
 
         /** @brief Borrows chronological detached snapshots until the next refresh or Play transition. */
         [[nodiscard]] std::span<const EditorPlayAgentInspection> AgentInspectionHistory() const noexcept;
@@ -302,6 +312,7 @@ namespace Horo::Editor {
         std::unique_ptr<EditorPlaySceneHost> sceneHost_;
         std::array<EditorPlayAgentInspection, AgentInspectionHistoryLimit> inspectionHistory_{};
         std::optional<Runtime::EntityRef> inspectedOwner_;
+        std::optional<EditorPlayDecisionReloadOutcome> decisionReloadRejection_;
         std::size_t inspectionCount_{};
         std::uint64_t lastInspectionTick_{};
         const Gameplay::BehaviorRegistry *pendingRegistry_{}; /**< Frozen module owner remains alive while Starting. */

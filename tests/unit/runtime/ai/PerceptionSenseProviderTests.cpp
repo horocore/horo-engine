@@ -377,6 +377,21 @@ namespace Horo::AI {
             CHECK(fixture.counters[1] == 2);
         }
 
+        TEST_CASE("Custom senses require ownership of both the module admission and captured generation", "[unit][ai][sense-provider]") {
+            Fixture fixture;
+            const std::shared_ptr<const std::atomic_bool> borrowed{std::shared_ptr<void>{}, &fixture.owner->admission};
+            ExpectError(PerceptionSenseGeneration::Capture(std::span{&fixture.registration, 1}, borrowed), AIErrors::RuntimeUnavailable);
+
+            const auto generation = fixture.Generation();
+            const auto registry = fixture.Registry();
+            const std::shared_ptr<const PerceptionSenseGeneration> alias{fixture.owner, generation.get()};
+            ExpectError(generation->Create(alias, fixture.registration.contract.sense.identity, registry, fixture.capabilities,
+                                           fixture.binding),
+                        AIErrors::RuntimeUnavailable);
+            CHECK(fixture.counters[0] == 0);
+            CHECK(fixture.Instance(generation)->CanEvaluate());
+        }
+
         TEST_CASE("Custom perception retains executable callback state through provider destruction", "[unit][ai][sense-provider]") {
             Fixture fixture;
             std::weak_ptr<ProviderOwner> observed = fixture.owner;
@@ -390,6 +405,47 @@ namespace Horo::AI {
             CHECK(fixture.counters[2] == 1);
             CHECK(fixture.counters[3] == 1);
             CHECK(observed.expired());
+        }
+
+        TEST_CASE("Custom perception rejects recursive factory admission without retiring its generation", "[unit][ai][sense-provider]") {
+            Fixture fixture;
+            auto generation = fixture.Generation();
+            auto registry = fixture.Registry();
+            bool attempted{};
+            fixture.owner->onCreate = [&] {
+                if (attempted)
+                    return;
+                attempted = true;
+                ExpectError(generation->Create(generation, fixture.registration.contract.sense.identity, registry, fixture.capabilities,
+                                               fixture.binding),
+                            AIErrors::RuntimeUnavailable);
+            };
+
+            auto first = fixture.Instance(generation);
+            REQUIRE(attempted);
+            CHECK(fixture.counters[0] == 1);
+            CHECK(first->CanEvaluate());
+            fixture.owner->onCreate = {};
+            auto next = fixture.Instance(generation);
+            CHECK(fixture.counters[0] == 2);
+            CHECK(next->CanEvaluate());
+        }
+
+        TEST_CASE("Failed custom perception factories release their generation admission", "[unit][ai][sense-provider]") {
+            Fixture fixture;
+            auto generation = fixture.Generation();
+            auto registry = fixture.Registry();
+            fixture.owner->onCreate = [] {
+                throw std::runtime_error("factory failed");
+            };
+            ExpectError(generation->Create(generation, fixture.registration.contract.sense.identity, registry, fixture.capabilities,
+                                           fixture.binding),
+                        AIErrors::PerceptionProviderFailed);
+            fixture.owner->onCreate = {};
+
+            auto instance = fixture.Instance(generation);
+            CHECK(fixture.counters[0] == 2);
+            CHECK(instance->CanEvaluate());
         }
 
         TEST_CASE("Custom perception rechecks retirement after factories and throwing evaluation callbacks", "[unit][ai][sense-provider]") {

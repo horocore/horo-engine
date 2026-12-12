@@ -13,6 +13,7 @@
 #include "SceneDecisionQueries.h"
 
 #include <cmath>
+#include <new>
 
 namespace Horo::Application::Internal::HeadlessNetworkDetail {
     class WorldService final : public Network::INetworkModeService {
@@ -480,7 +481,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         /** @brief Admits the exact World inventory before the root decides initial coverage. */
         Result<void> PrepareConfiguredWorldInventory() const {
             const auto &input = *owners_->configured;
-            if (!input.mountedWorld)
+            if (!input.mountedWorld || record_->mountedWorld)
                 return Result<void>::Success();
             if (request_.world != Network::NetworkModeWorldKind::Standalone)
                 return Result<void>::Failure(
@@ -542,9 +543,9 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
                 return Result<void>::Failure(structural.ErrorValue());
             if (auto added = record_->scenes->AddStructuralParticipant(std::move(structural).Value()); added.HasError())
                 return added;
-            // An absent owner must not block structural groups that require only Scene, Physics or AI.
-            if (!owners_->gameplay &&
-                (SelectsLiveMount() || (OwnsCookedDecisionExecution() && input.cookedDecisions->reducedPopulation)))
+            // Scene structure validates the Gameplay owner only when the group's components require it.
+            const bool mountsCell = SelectsLiveMount() || (input.mountedWorld && input.mountedWorld->initialCell);
+            if (!owners_->gameplay && (mountsCell || (OwnsCookedDecisionExecution() && input.cookedDecisions->reducedPopulation)))
                 return Result<void>::Success();
             if (auto added = record_->scenes->AddStructuralParticipant(MakeGameplayStructuralParticipant(record_->activeGameplay));
                 added.HasError())
@@ -669,8 +670,8 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             if (initialOrigin.HasError())
                 return Result<void>::Failure(initialOrigin.ErrorValue());
             const auto &selection = *input.cookedDecisions;
-            auto reduced = HeadlessReducedPopulation::Create(*selection.reducedPopulation, *owners_->definition,
-                                                               *selection.execution->scheduler.simulationProfile, initialOrigin.Value());
+            auto reduced = HeadlessReducedPopulation::Create(*selection.reducedPopulation, *owners_->definition, selection.simulationAnchor,
+                                                             *selection.execution->scheduler.simulationProfile, initialOrigin.Value());
             if (reduced.HasError())
                 return Result<void>::Failure(reduced.ErrorValue());
             record_->reducedPopulation.emplace(std::move(reduced).Value());
@@ -740,19 +741,26 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             const auto admission =
                 Runtime::SceneStructuralAdmission{scene->RuntimeId(), input.registry.Snapshot().Revision(), record_->sceneCancellation};
             const auto &profile = *input.cookedDecisions->execution->scheduler.simulationProfile;
-            if (auto demoted = record_->reducedPopulation->QueueDemotions(
-                    *record_->scenes, *scene, std::span(handles).first(scheduled.Value()), *scheduler.Value(),
-                    record_->ai->CapabilityAtSafePoint(), admission, [&](const Runtime::EntityRef entity) {
-                        if (entity == *anchorOwner)
-                            return false;
-                        const auto position = CaptureProjectSceneWorldPosition(*scene, entity, origin.Value().Origin());
-                        return position.HasValue() && OutsideReducedRadius(anchor.Value(), position.Value(),
-                                                                            profile.suspensionDistanceMillimeters);
-                    });
+            if (auto demoted =
+                    record_->reducedPopulation->QueueDemotions(*record_->scenes, *scene, std::span(handles).first(scheduled.Value()),
+                                                               *scheduler.Value(), record_->ai->CapabilityAtSafePoint(), admission,
+                                                               [&](const Runtime::EntityRef entity) {
+                if (entity == *anchorOwner)
+                    return false;
+                const auto position = CaptureProjectSceneWorldPosition(*scene, entity, origin.Value().Origin());
+                return position.HasValue() && OutsideReducedRadius(anchor.Value(), position.Value(), profile.suspensionDistanceMillimeters);
+            });
                 demoted.HasError())
                 return demoted;
-            return record_->reducedPopulation->QueuePromotions(
-                *record_->scenes, origin.Value(), anchor.Value(), handles.size() - scheduled.Value(), admission);
+            if (record_->reducedPopulation->pending)
+                return Result<void>::Success();
+            const auto requested =
+                std::min(handles.size() - scheduled.Value(), input.cookedDecisions->reducedPopulation->maximumPromotions);
+            const auto capacity = record_->ai->LimitStructuralAdditionsAtSafePoint(requested);
+            if (capacity.HasError())
+                return Result<void>::Failure(capacity.ErrorValue());
+            return record_->reducedPopulation->QueuePromotions(*record_->scenes, origin.Value(), anchor.Value(), capacity.Value(),
+                                                               admission);
         }
 
         /** @brief Tests the same axis-aligned metric as reduced promotion, using the outer hysteresis radius. */
@@ -822,12 +830,23 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         Result<std::vector<AI::AiControllerDescriptor>> PrepareCookedControllers(std::span<const AI::AiControllerDescriptor> catalog,
                                                                                  HeadlessCookedDecisionInput &selection,
                                                                                  HeadlessQueryPlanCatalog &queries) const {
-            auto limits = Prefab::PrefabLimitProfile::Create(owners_->configured->prefabPolicy);
+            const auto &input = *owners_->configured;
+            auto limits = Prefab::PrefabLimitProfile::Create(input.prefabPolicy);
             if (limits.HasError())
                 return Result<std::vector<AI::AiControllerDescriptor>>::Failure(limits.ErrorValue());
+            CookedDecisionDeclarationSource declarations;
+            if (input.mountedWorld &&
+                (input.mountedWorld->initialCell || (input.mountedWorld->liveCell && input.mountedWorld->liveCell->firstDemand))) {
+                declarations = [this, &input] {
+                    using Declarations = Result<std::span<const Runtime::RuntimeEntityDefinition>>;
+                    if (auto prepared = PrepareConfiguredWorldInventory(); prepared.HasError())
+                        return Declarations::Failure(std::move(prepared).ErrorValue());
+                    return record_->mountedWorld->CaptureStartupCellDeclarations({record_->sceneCancellation, input.load.deadline});
+                };
+            }
             if (selection.provider == HeadlessDecisionProvider::Captured)
                 return AdmitHeadlessCookedControllers(catalog, *owners_->definition, selection, limits.Value(), record_->sceneCancellation,
-                                                      &queries, &record_->localPolicies);
+                                                      &queries, &record_->localPolicies, std::move(declarations));
             const auto &gameplay = *owners_->gameplay;
             const Gameplay::GameModuleLoadExpectation expected{gameplay.moduleId, Gameplay::CurrentGameplayBuildFingerprint(),
                                                                gameplay.descriptorRevision};
@@ -854,7 +873,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
                 selection.gameplayQueryTests = std::move(captured.tests);
             }
             return AdmitHeadlessCookedControllers(catalog, *owners_->definition, selection, limits.Value(), record_->sceneCancellation,
-                                                  &queries, &record_->localPolicies);
+                                                  &queries, &record_->localPolicies, std::move(declarations));
         }
 
         /** @brief Installs one authoritative navigation aggregate; paired client worlds stay presentation-only. */
@@ -895,6 +914,25 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             return IsAuthoritativeWorld() && owners_->configured->perceptionPositions;
         }
 
+        /** @brief Keeps a current spatial lease when neither its live endpoints nor their captured positions changed. */
+        static bool MatchesPerceptionPositions(const Runtime::RuntimeSceneView &scene, const AI::PerceptionSpatialSnapshot &snapshot,
+                                               const std::span<const AI::AiScenePerceptionPosition> positions,
+                                               const AI::PerceptionFilteringPolicy &filtering) {
+            const auto inputs = snapshot.Inputs();
+            const auto byEntity = &AI::AiScenePerceptionPosition::entity;
+            if (inputs.filtering != filtering || !snapshot.ReadAuthorization()->IsCurrent() ||
+                positions.size() > AI::MaximumAiSceneAgents || !std::ranges::is_sorted(positions, {}, byEntity) ||
+                std::ranges::adjacent_find(positions, {}, byEntity) != positions.end())
+                return false;
+            // Scene activation and structural publication already update endpoint membership before this position refresh.
+            const auto unchanged = [&](const auto &endpoint) {
+                const auto position = std::ranges::lower_bound(positions, endpoint.entity, {}, byEntity);
+                return position != positions.end() && position->entity == endpoint.entity && position->position == endpoint.position &&
+                       !endpoint.ownerCancellation.IsCancellationRequested() && scene.Get(endpoint.entity).HasValue();
+            };
+            return std::ranges::all_of(inputs.listeners, unchanged) && std::ranges::all_of(inputs.sources, unchanged);
+        }
+
         /** @brief Matches the real Scene's publication, preserving the prior spatial capture on dependency failure. */
         Result<void> PublishConfiguredPerception() const {
             if (!OwnsPerception())
@@ -909,8 +947,12 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             auto positions = owners_->configured->perceptionPositions(*scene);
             if (positions.HasError())
                 return Result<void>::Failure(positions.ErrorValue());
-            const auto published = record_->ai->PublishPerceptionAtSafePoint(*scene, revision + 1, positions.Value(), record_->perception,
-                                                                             owners_->configured->perceptionFiltering);
+            const auto &filtering = owners_->configured->perceptionFiltering;
+            if (previous && record_->perception.CurrentFor(*scene) == previous &&
+                MatchesPerceptionPositions(*scene, *previous, positions.Value(), filtering))
+                return Result<void>::Success();
+            const auto published =
+                record_->ai->PublishPerceptionAtSafePoint(*scene, revision + 1, positions.Value(), record_->perception, filtering);
             if (published.HasError())
                 return Result<void>::Failure(published.ErrorValue());
             return Result<void>::Success();
@@ -1074,6 +1116,22 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             return result;
         }
 
+        /** @brief Samples the host callback while preserving typed failures at the fixed-step boundary. */
+        static Result<std::span<const HeadlessDecisionRelevance>> ObserveDecisionRelevance(const HeadlessDecisionRelevanceSource &source,
+                                                                                          const Runtime::RuntimeSceneView &scene,
+                                                                                          const std::uint64_t tick) {
+            using Observation = Result<std::span<const HeadlessDecisionRelevance>>;
+            try {
+                return source(scene, tick);
+            } catch (const std::bad_alloc &) {
+                const auto &error = AI::AIErrors::TaskCapacityExceeded;
+                return Observation::Failure({.code = error.code, .domain = error.domain, .severity = error.defaultSeverity});
+            } catch (...) {
+                return Observation::Failure(
+                    MakeError(AI::AIErrors::SchedulerPolicyInvalid, "The authoritative AI relevance source threw an exception."));
+            }
+        }
+
         /** @brief Translates one authority snapshot to the live scheduler's atomic relevance batch. */
         Result<void> PublishDecisionRelevance(const Runtime::FixedStepContext &context) const {
             const auto &selection = *owners_->configured->cookedDecisions;
@@ -1084,9 +1142,9 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
                 return Result<void>::Failure(MakeError(AI::AIErrors::SceneActivationInvalid));
             if (selection.simulationAnchor.IsValid())
                 return PublishAnchorRelevance(*scene, selection.simulationAnchor, context.cancellation);
-            const auto observed = selection.relevance(*scene, context.simulationTick);
+            auto observed = ObserveDecisionRelevance(selection.relevance, *scene, context.simulationTick);
             if (observed.HasError())
-                return Result<void>::Failure(observed.ErrorValue());
+                return Result<void>::Failure(std::move(observed).ErrorValue());
             if (context.cancellation.IsCancellationRequested())
                 return JobCancelled();
             if (!scene->IsCurrent())

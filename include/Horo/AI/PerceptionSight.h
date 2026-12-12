@@ -99,7 +99,7 @@ namespace Horo::AI {
     /**
      * @brief Owner-thread sight kernel with bounded transient history and one owned in-flight batch.
      * @details Hosts call Begin at a sensing safe point, process Physics batches on the Physics owner lane,
-     * then Poll before staging sight deltas. No Scene/Physics pointer or native handle is retained.
+     * then Poll before staging sight deltas. A weak identity fences the listener's Scene incarnation across calls.
      * The dedicated occlusion channel must contain blockers, not target colliders: Clear means no blocker
      * up to the declared target point. Physics constructs one owned command batch and one owned completion per
      * sensing window, with at most 128 rays and 32 hits per ray (4096 total). These existing canonical batch
@@ -117,7 +117,7 @@ namespace Horo::AI {
 
         /**
          * @brief Filters immutable candidates and submits one bounded canonical LOS batch.
-         * @param scene Fresh current owner-thread Scene view; borrowed only for this call.
+         * @param scene Fresh current owner-thread Scene view. The runner retains its weak incarnation fence until Reset.
          * @param spatial Current immutable candidate snapshot of the same scene.
          * @param physics Explicit host-issued canonical query capability.
          * @param frame Exact listener pose and scene/Physics publication binding.
@@ -167,11 +167,12 @@ namespace Horo::AI {
         /** @brief Checks exact current Scene/listener binding without changing owned history. */
         [[nodiscard]] bool ListenerBindingCurrent(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialSnapshot &spatial,
                                                   const PerceptionSightFrame &frame) const;
-        /** @brief Validates admission policy/lifecycle before resolving the frozen listener position. */
-        [[nodiscard]] Result<Math::WorldCoordinate64> ValidateWindow(const Runtime::RuntimeSceneView &scene,
-                                                                     const PerceptionSpatialSnapshot &spatial,
-                                                                     const PerceptionSightFrame &frame, const PerceptionSightPolicy &policy,
-                                                                     std::uint64_t simulationTick) const;
+        /** @brief Validates admission policy/lifecycle and borrows the exact listener from the frozen snapshot. */
+        [[nodiscard]] Result<const PerceptionSpatialListener *> ValidateWindow(const Runtime::RuntimeSceneView &scene,
+                                                                               const PerceptionSpatialSnapshot &spatial,
+                                                                               const PerceptionSightFrame &frame,
+                                                                               const PerceptionSightPolicy &policy,
+                                                                               std::uint64_t simulationTick) const;
         /** @brief Checks every current candidate/Physics publication fence before consuming owned work. */
         [[nodiscard]] bool PublicationCurrent(std::uint64_t spatialRevision, const PerceptionSightPhysicsPublication &physics) const;
         /** @brief Starts a validated window without carrying unrelated candidate history. */
@@ -196,11 +197,14 @@ namespace Horo::AI {
         [[nodiscard]] Result<PerceptionSightResult> Fail(Error error);
 
         std::array<History, PerceptionSpatialLimits::CandidatesPerQuery> history_{};
+        CancellationToken listenerLifetime_;
+        std::array<CancellationToken, PerceptionSpatialLimits::CandidatesPerQuery> sourceLifetimes_{};
         std::array<std::size_t, PerceptionSpatialLimits::CandidatesPerQuery> rayIndices_{};
         std::array<Physics::PhysicsQueryCommand, PerceptionSpatialLimits::CandidatesPerQuery> commands_{};
         std::size_t rayCount_{};
         PerceptionSightPolicy policy_;
         PerceptionSightFrame frame_;
+        Runtime::RuntimeSceneView::IncarnationIdentity sceneIdentity_;
         Physics::PhysicsQueryEventIdentity physicsIdentity_;
         std::shared_ptr<const BlackboardValueAuthorization> policyAuthorization_;
         PerceptionSightResult result_;

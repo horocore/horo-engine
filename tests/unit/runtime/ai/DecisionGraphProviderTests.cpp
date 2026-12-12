@@ -142,6 +142,7 @@ namespace Horo::AI {
             const auto run = [&] {
                 auto prepared = PrepareGameplayPointTest(plan.Value(), stage, schema, view, inputs, settings, capture.tests, nullptr);
                 REQUIRE(prepared.HasValue());
+                CHECK(prepared.Value().maximumCandidates == points.size());
                 std::array stages{std::move(prepared).Value()};
                 auto query = AdmitBuiltinPointProviderQuery(plan.Value(), schema, view, inputs, settings, stages, nullptr,
                                                             QueryExecutionMode::DeterministicWorkUnits);
@@ -156,12 +157,13 @@ namespace Horo::AI {
                 REQUIRE(result);
                 CHECK(result->status == QueryExecutionStatus::Completed);
                 CHECK(result->mode == QueryExecutionMode::DeterministicWorkUnits);
-                CHECK(result->publicationTick == 9);
+                CHECK(result->publicationTick == 8);
                 REQUIRE(result->winners.size() == 1);
                 CHECK(std::get<Math::WorldCoordinate64>(result->winners.front().item) == winner);
                 return work;
             };
-            const std::vector<std::size_t> expected{48, 3, 44, 44, 42, 44, 42, 44};
+            // Generation and ranking reserve work for the three captured points, even though the submitted limit is eight.
+            const std::vector<std::size_t> expected{48, 30, 44, 42, 44, 42, 44};
             CHECK(run() == expected);
             CHECK(run() == expected);
         }

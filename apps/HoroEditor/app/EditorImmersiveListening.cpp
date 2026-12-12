@@ -240,6 +240,13 @@ namespace Horo::Editor {
         }
         auto update = speech_.Advance(true);
         using enum SpeechTranscriptionStatus;
+        if (preview_ && !preview_->IsCurrent(current->interaction.cutoff)) {
+            if (update.status == CapturePermissionDenied || update.status == CaptureDeviceLost || update.status == CaptureLimitExceeded)
+                Fail(update.status);
+            else
+                Fail();
+            return;
+        }
         if (update.status == DraftWithdrawn) {
             partial_.reset();
             return;
@@ -289,15 +296,13 @@ namespace Horo::Editor {
         const auto current = xr_.ReadListeningScope(player_);
         if (!current || !scope_->SharesLineage(*current))
             return std::nullopt;
-        if (preview_ && !preview_->IsCurrent(current->interaction.cutoff))
-            return std::nullopt;
         return current;
     }
 
     /** @copydoc EditorImmersiveListening::CurrentPresentation */
     std::optional<EditorImmersiveListening::Scope> EditorImmersiveListening::CurrentPresentation() const {
         const auto current = Current();
-        return current && speech_.CanPresent() ? current : std::nullopt;
+        return current && speech_.CanPresent() && (!preview_ || preview_->IsCurrent(current->interaction.cutoff)) ? current : std::nullopt;
     }
 
     /** @copydoc EditorImmersiveListening::CanPresentPreview */

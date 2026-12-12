@@ -44,6 +44,15 @@ two valid samples, for a total of 0.75 units along X. The Game view clears
 during the failed and unfocused steps. A reset admits a fresh session after
 the final loss.
 
+Replay `Scenarios/hand-tracking.json` for two synthetic left-hand samples. The
+first supplies a palm and index fingertip. The second moves the palm and omits
+the fingertip to model incomplete joint tracking. The cube stays still because
+neither sample supplies a movement action. To edit joint positions in live
+controls, reset the simulator session and select **Author synthetic hand
+joints** in the simulator panel. The button seeds hands when no joints are
+present. Use **Anatomical joint selection** and **Joint position** to select
+and move a joint, or edit the scenario file to change an authored radius.
+
 To record, select **Record interaction**, change controls while Play runs, then
 **Finish recording** and **Export synthetic recording** before stopping Play.
 The output is under `.horo/xr-simulator/captures/` in that project. A partial
@@ -61,5 +70,18 @@ rtk proxy <build>/apps/HoroXRSimulatorSample <project-copy> Scenarios/synthetic-
 
 The runner drives one real RuntimeHost, Scene service, shared simulator host and
 Lua gameplay composition. It reports the actual cube position and writes a
-synthetic capture to the same derived namespace. It runs a finite 32 opportunities;
-EOF remains neutral rather than replaying the last scalar value.
+synthetic capture to the same derived namespace. Live controls run for 32
+opportunities. With a scenario, the runner consumes the bounded replay through
+its end and commits the neutral Input cutoff. A terminal session-loss step
+ends playback immediately and produces a partial capture.
+
+With testing enabled, `HoroXRSimulatorSampleContract` runs the executable on a
+temporary project copy. It checks live controls, a replay at the 256-step
+scenario limit, and the shipped focus/session-loss scenario against both the
+cube position and the exported capture.
+
+## World Canvas example
+
+The [World Canvas project](../xr-world-canvas/README.md) contains a separate
+Scene and Runtime UI document that you can cook with the stock CLI and open
+with the Vulkan Editor.

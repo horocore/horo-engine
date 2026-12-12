@@ -1,10 +1,18 @@
 #pragma once
 
 #include "Horo/Editor/ProposedChangeSet.h"
+#include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>
 
 namespace Horo::Editor::Proposals::PatchDetail {
+    /** @brief Admits UTF-8 source text without binary control bytes. */
+    inline bool IsProposalText(const std::string_view text) noexcept {
+        return IsValidUtf8ScalarSequence(text) && std::ranges::none_of(text, [](const unsigned char byte) {
+            return byte == 127 || (byte < 32 && byte != '\t' && byte != '\r' && byte != '\n' && byte != '\f');
+        });
+    }
+
     /** @brief Folds ASCII for portable alias detection without altering canonical spellings. */
     inline char Lower(const char character) noexcept {
         return character >= 'A' && character <= 'Z' ? static_cast<char>(character + ('a' - 'A')) : character;

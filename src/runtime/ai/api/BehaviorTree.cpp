@@ -107,7 +107,9 @@ namespace Horo::AI {
                 return false;
             if (!node.call)
                 return true;
-            return node.call->asset.IsValid() && node.call->kind < DecisionPlanKind::Count && node.call->schema.IsValid();
+            const auto &call = *node.call;
+            return !node.nestedSubtree && call.asset.IsValid() && call.kind < DecisionPlanKind::Count && call.schema.IsValid() &&
+                   (call.kind != DecisionPlanKind::BehaviorTree || call.asset.Value() != graph.Value());
         }
 
         [[nodiscard]] bool ValidControlBounds(const BehaviorTreeNode &node) noexcept {

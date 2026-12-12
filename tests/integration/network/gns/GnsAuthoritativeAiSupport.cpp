@@ -33,9 +33,9 @@ namespace Horo::Network::NativeQualification {
                                        .blackboardSchema = fixture.schema}};
         Output::TempDir output;
         std::unique_ptr<App::CommittedSceneAssets> committed;
-        AI::AiTaskContinuation pendingAtShutdown;
-        std::size_t cleanupsBeforeShutdown{};
-        std::size_t abortsBeforeShutdown{};
+        AI::AiTaskContinuation pending;
+        std::size_t cleanupsAtCapture{};
+        std::size_t abortsAtCapture{};
     };
 
     /** @copydoc AuthoritativeAi::AuthoritativeAi */
@@ -123,13 +123,24 @@ namespace Horo::Network::NativeQualification {
         }
     }
 
-    /** @copydoc AuthoritativeAi::CapturePendingAtShutdown */
-    void AuthoritativeAi::CapturePendingAtShutdown() {
+    /** @copydoc AuthoritativeAi::CapturePendingTask */
+    void AuthoritativeAi::CapturePendingTask() {
         const auto &probe = state_->fixture.probe;
         REQUIRE(probe.continuation.IsCurrent());
-        state_->pendingAtShutdown = probe.continuation;
-        state_->cleanupsBeforeShutdown = probe.cleanups;
-        state_->abortsBeforeShutdown = probe.aborts;
+        state_->pending = probe.continuation;
+        state_->cleanupsAtCapture = probe.cleanups;
+        state_->abortsAtCapture = probe.aborts;
+    }
+
+    /** @copydoc AuthoritativeAi::VerifyPendingTaskUnchanged */
+    void AuthoritativeAi::VerifyPendingTaskUnchanged() const {
+        const auto &probe = state_->fixture.probe;
+        REQUIRE(state_->pending.IsCurrent());
+        REQUIRE(probe.continuation.IsCurrent());
+        CHECK(probe.continuation.Operation().agent == state_->pending.Operation().agent);
+        CHECK(probe.continuation.Operation().task == state_->pending.Operation().task);
+        CHECK(probe.cleanups == state_->cleanupsAtCapture);
+        CHECK(probe.aborts == state_->abortsAtCapture);
     }
 
     /** @copydoc AuthoritativeAi::VerifyRetirement */
@@ -141,11 +152,11 @@ namespace Horo::Network::NativeQualification {
             CHECK(probe.cleanups == 0);
             return;
         }
-        CHECK(probe.aborts == state_->abortsBeforeShutdown + 1);
-        CHECK(probe.cleanups == state_->cleanupsBeforeShutdown + 1);
+        CHECK(probe.aborts == state_->abortsAtCapture + 1);
+        CHECK(probe.cleanups == state_->cleanupsAtCapture + 1);
         CHECK(probe.lastTerminal == AI::AiTaskState::Cancelled);
-        CHECK_FALSE(state_->pendingAtShutdown.IsCurrent());
+        CHECK_FALSE(state_->pending.IsCurrent());
         AI::AiTaskTerminalResult late{.state = AI::AiTaskState::Succeeded};
-        CHECK(state_->pendingAtShutdown.PublishTerminal(late).Value() == AI::AiTaskPublicationDisposition::Stale);
+        CHECK(state_->pending.PublishTerminal(late).Value() == AI::AiTaskPublicationDisposition::Stale);
     }
 }  // namespace Horo::Network::NativeQualification

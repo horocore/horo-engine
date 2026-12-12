@@ -192,7 +192,7 @@ namespace Horo::Tests::OpenXR {
                 if (*count > 2)
                     values[2] = XR_REFERENCE_SPACE_TYPE_STAGE;
             }
-            return Record("spaces");
+            return Record(capacity == 0 ? "spaces" : "read-spaces");
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Formats(XrSession session, const std::uint32_t capacity, std::uint32_t *count,
@@ -205,7 +205,7 @@ namespace Horo::Tests::OpenXR {
             if (capacity)
                 for (std::uint32_t index = 0; index < *count; ++index)
                     values[index] = index < active->formatPublication.size() ? active->formatPublication[index] : 37 + index;
-            return Record("formats");
+            return Record(capacity == 0 ? "formats" : "read-formats");
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL DisplayRates(XrSession session, const std::uint32_t capacity, std::uint32_t *count,

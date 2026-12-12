@@ -1,18 +1,27 @@
 #include "EditorVulkanXrViewportAccess.h"
+#include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/Logging/StructuredLogStore.h"
+#include "Horo/Runtime/Render/MultiviewSceneExtraction.h"
 #include "Horo/Runtime/Render/NullBackendModule.h"
 #include "Horo/Runtime/Render/RenderOriginScene.h"
 #include "Horo/Runtime/RuntimeHost.h"
 #include "Horo/Runtime/Save/SaveCaptureSnapshot.h"
+#include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Security/SecureMemory.h"
+#include "Horo/Security/SecurityErrors.h"
 #include "Horo/WorldStreaming/WorldPartitionRegistry.h"
 #include "Horo/WorldStreaming/WorldStreamingRuntimeComposition.h"
 #include "Horo/XR/XRAnchorPersistence.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRApplicationSession.h"
 #include "OpenXRApplicationVulkanTestSupport.h"
+#include "OpenXRFrameMetricsTestSupport.h"
+#include "OpenXRPlatformTime.h"
 #include "OpenXRPlayHost.h"
 #include "RenderExternalImages.h"
 #include "VulkanExternalImages.h"
+#include "editor/document/EditorAssetMeshCache.h"
+#include "editor/document/RuntimeSceneConversion.h"
 #include "editor/renderer/vulkan/EditorViewportRendererVulkan.h"
 #include "internal/CharacterSceneFixedAccess.h"
 #include "support/OpenXRApplicationNativeTestSupport.h"
@@ -21,7 +30,6 @@
 #include "support/OpenXRPassthroughTestSupport.h"
 #include "support/OpenXRPlaneCaptureTestSupport.h"
 #include "unit/editor/SceneDocumentHierarchyFixture.h"
-#include "editor/document/EditorAssetMeshCache.h"
 #include "unit/runtime/physics/CharacterWorldTestHelpers.h"
 #include "unit/runtime/world_streaming/WorldStreamingTestUtils.h"
 
@@ -29,8 +37,12 @@
 #include <bit>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <functional>
+#include <iterator>
+#include <semaphore>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -230,6 +242,7 @@ namespace Horo::Tests::OpenXRApplication {
             std::unique_ptr<Editor::EditorViewportRendererVulkan> viewport;
             std::unique_ptr<Host::OpenXRPlayHost> play;
             bool admission{true};
+            const ErrorCodeDescriptor *admissionFailure{&XR::XRErrors::RuntimeRejected};
             std::function<void()> onCheckAdmission;
 
             enum class ProjectionFixture {
@@ -244,16 +257,19 @@ namespace Horo::Tests::OpenXRApplication {
                 Supported
             };
 
-            explicit ApplicationFixture(ProjectionTiming timing)
+            explicit ApplicationFixture(ProjectionTiming timing, const bool fixedFoveation = false,
+                                        const std::uint32_t maximumProjectionViews = 2, ConfigurationResolutionRequest request = {})
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
-                                     false, {}, nullptr, false, false, false, 2, false, timing) {}
+                                     false, {}, nullptr, false, false, fixedFoveation, maximumProjectionViews, false, timing,
+                                     std::move(request)) {}
 
-            explicit ApplicationFixture(ProjectionFixture mode)
+            explicit ApplicationFixture(ProjectionFixture mode,
+                                        const std::optional<XR::XRLoaderApiVersion> maximumLoaderVersion = std::nullopt)
                 : ApplicationFixture(true, 5, XR::XRProjectFeaturePolicy::Unrequested, XR::XRProjectFeaturePolicy::Unrequested,
                                      XR::XRProjectFeaturePolicy::Unrequested, false, std::nullopt, XR::XRProjectFeaturePolicy::Unrequested,
                                      false, {}, nullptr, false, false, false, mode == ProjectionFixture::QuadPlayStereoRenderer ? 2U : 4U,
-                                     mode != ProjectionFixture::Quad) {}
+                                     mode != ProjectionFixture::Quad, ProjectionTiming::Synthetic, {}, maximumLoaderVersion) {}
 
             explicit ApplicationFixture(const bool render = false, const std::int64_t maximumSpaces = 5,
                                         const XR::XRProjectFeaturePolicy depth = XR::XRProjectFeaturePolicy::Unrequested,
@@ -267,8 +283,9 @@ namespace Horo::Tests::OpenXRApplication {
                                         const bool anchorPersistence = false, const bool fixedFoveation = false,
                                         const std::uint32_t maximumProjectionViews = 2, const bool quadPlay = false,
                                         const ProjectionTiming timing = ProjectionTiming::Synthetic,
-                                        ConfigurationResolutionRequest request = {})
-                : product{HORO_TEST_OPENXR_LOADER, std::move(controllerBindings)} {
+                                        ConfigurationResolutionRequest request = {},
+                                        const std::optional<XR::XRLoaderApiVersion> maximumLoaderVersion = std::nullopt)
+                : product{HORO_TEST_OPENXR_LOADER, std::move(controllerBindings), std::nullopt, maximumLoaderVersion} {
                 request.invocation.emplace(SettingKey{"xr.enabled"}, ConfigurationInputValue{true, std::nullopt});
                 if (quadPlay)
                     ConfigureQuadProjection(script, request);
@@ -335,7 +352,7 @@ namespace Horo::Tests::OpenXRApplication {
                                                                                                               [this] {
                     if (onCheckAdmission)
                         onCheckAdmission();
-                    return admission ? Result<void>::Success() : Result<void>::Failure(MakeError(XR::XRErrors::RuntimeRejected));
+                    return admission ? Result<void>::Success() : Result<void>::Failure(MakeError(*admissionFailure));
                 }, handGestures},
                                                                            settings, product.Candidate(), *product.policy);
                 if (render) {
@@ -442,7 +459,7 @@ namespace Horo::Tests::OpenXRApplication {
                 RequireValue(session->PrepareSession());
             }
 
-            void CreatePlay(Host::OpenXRInputCaptureClock captureClock = {}) {
+            void CreatePlay(Host::OpenXRInputCaptureClock captureClock = {}, XR::OpenXRInternal::NativeFrameMetricHandles metrics = {}) {
                 Prepare();
                 play = RequireValue(Host::OpenXRPlayHost::Create({*session,
                                                                   router,
@@ -453,17 +470,24 @@ namespace Horo::Tests::OpenXRApplication {
                                                                   Duration::FromMilliseconds(10),
                                                                   {objects.parent.value},
                                                                   nullptr,
-                                                                  {},
+                                                                  metrics,
                                                                   captureClock}));
             }
 
             Input::InputActionCollection InputPort(const std::optional<Input::PlayerId> player = std::nullopt) {
-                const std::vector<Input::ActionDescriptor> registered{
-                    {Input::ActionId{"select"},
-                     bindings->schema.actions.front().valueType,
-                     Input::InputContextId{"gameplay"},
-                     true,
-                     {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}}};
+                std::vector<Input::ActionDescriptor> registered{{Input::ActionId{"select"},
+                                                                 bindings->schema.actions.front().valueType,
+                                                                 Input::InputContextId{"gameplay"},
+                                                                 true,
+                                                                 {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}}};
+                if (bindings->schema.actions.size() == 2) {
+                    const auto &second = bindings->schema.actions.back();
+                    registered.push_back({second.action,
+                                          second.valueType,
+                                          second.context,
+                                          true,
+                                          {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Enter}}});
+                }
                 REQUIRE(router.SetActionMap(registered).HasValue());
                 inputContext = router.PushContext(Input::InputContextId{"gameplay"}, Input::InputContextKind::Gameplay);
                 return RequireValue(player ? router.ActionCollectionForPlayer(inputContext, *player)
@@ -621,6 +645,42 @@ namespace Horo::Tests::OpenXRApplication {
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
             CHECK_FALSE(fixture.play->UsesXrScene());
+        }
+        SECTION("definitive native calibration loss withdraws the right owner before cleanup") {
+            const auto failure = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE, XR_SESSION_LOSS_PENDING);
+            const bool instanceLost = failure == XR_ERROR_INSTANCE_LOST;
+            const bool lost = failure == XR_ERROR_SESSION_LOST || instanceLost;
+            CAPTURE(failure);
+            REQUIRE(fixture.play->ReadSetup().rendererReady);
+            auto &native = fixture.script.native;
+            native.fail = "locate-space";
+            native.failureResult = failure;
+            const auto rejected = participant->Prepare(fixture.definition, fixture.scene->View());
+            native.fail = {};
+            REQUIRE(rejected.HasError());
+            const auto &expected =
+                failure == XR_ERROR_RUNTIME_FAILURE ? XR::XRErrors::OperationUnavailable : XR::XRErrors::RuntimeUnavailable;
+            CHECK(rejected.ErrorValue().domain.Value() == expected.domain.Value());
+            CHECK(rejected.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(rejected.ErrorValue().message ==
+                  "OpenXR observe calibration reference in World failed; native result=" + std::to_string(failure));
+            CHECK(std::ranges::count(native.calls, "locate-space") == 1);
+            CHECK_FALSE(fixture.play->UsesXrScene());
+            CHECK_FALSE(fixture.session->HasInputProjection());
+            CHECK(fixture.play->ReadInspection().session == (lost ? XR::XRSessionState::Lost : XR::XRSessionState::Ready));
+            CHECK(fixture.play->ReadSetup().rendererReady == !instanceLost);
+            REQUIRE(fixture.session->RetainedSession());
+            CHECK(native.liveSessions == 1);
+            CHECK(fixture.script.swapchain.destroys == 0);
+
+            REQUIRE(fixture.play->PollEvents().HasValue());
+            CHECK_FALSE(fixture.session->RetainedSession());
+            CHECK(native.liveSessions == 0);
+            CHECK(fixture.script.swapchain.destroys == 1);
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+            REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Idle).HasValue());
+            CHECK(fixture.play->RequestSetupTest().HasValue() == !instanceLost);
         }
         SECTION("the retained origin must remain current through the publication gate") {
             auto prepared = participant->Prepare(fixture.definition, fixture.scene->View());
@@ -783,7 +843,7 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("XR setup checks a private session and leaves the selected owner available for Play", "[xr][application][setup]") {
         using enum Editor::EditorXrSetupTestState;
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto initial = fixture.play->ReadSetup();
         REQUIRE(initial.loaderMajor > 0);
@@ -821,7 +881,7 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("XR setup hands sealed packaged compatibility to the current device qualification", "[xr][application][setup]") {
         using enum Editor::EditorXrSetupTestState;
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         constexpr std::array<std::string_view, 1> displayExtensions{XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME};
         constexpr std::array displayRates{72.0F, 90.0F};
         fixture.script.native.extraExtensions = displayExtensions;
@@ -891,10 +951,11 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasValue());
         }
         SECTION("a changed native device invalidates the retained report") {
-            fixture.graphics.deviceIdentity = 9;
+            ++fixture.activeGraphics->deviceIncarnation;
             const auto stale = fixture.play->ReadDeviceQualificationPreflight();
             REQUIRE(stale.HasError());
             CHECK(stale.ErrorValue().code.Value() == XR::XRErrors::CapabilityStale.code.Value());
+            CHECK(Host::IsOpenXRPackagedEvidenceStale(stale.ErrorValue()));
             fixture.play->RequestSetupRefresh();
             CHECK(fixture.play->ReadSetup().test == Queued);
             CHECK_FALSE(fixture.play->ReadSetup().display);
@@ -907,7 +968,7 @@ namespace Horo::Tests::OpenXRApplication {
         SECTION("a cancelled retest cannot skip refreshing retained display evidence") {
             const bool refreshBeforeRetest = GENERATE(false, true);
             const auto created = std::ranges::count(fixture.script.native.calls, "session");
-            fixture.graphics.deviceIdentity = 9;
+            ++fixture.activeGraphics->deviceIncarnation;
             if (refreshBeforeRetest)
                 fixture.play->RequestSetupRefresh();
             const auto request = RequireValue(fixture.play->RequestSetupTest());
@@ -942,6 +1003,20 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(fixture.session->ValidateDeviceQualification(replacement, fixture.frontend->Capabilities().support).HasValue());
             CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasError());
         }
+        SECTION("loss while reading the test session withdraws the previous qualification") {
+            fixture.script.census.fail = GENERATE("read-spaces", "read-formats");
+            fixture.script.census.failureResult = XR_SESSION_LOSS_PENDING;
+            RequireValue(fixture.play->RequestSetupTest());
+            fixture.play->PumpSetupTest();
+
+            CHECK(fixture.play->ReadSetup().test == Failed);
+            CHECK(fixture.play->ReadSetup().issue == Editor::EditorXrSetupIssue::Unavailable);
+            CHECK_FALSE(fixture.play->ReadSetup().display);
+            CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
+            CHECK(fixture.session->ValidateDeviceQualification(admitted, fixture.frontend->Capabilities().support).HasError());
+            CHECK(fixture.script.native.liveSessions == 0);
+            CHECK(fixture.script.native.liveInstances == 1);
+        }
         SECTION("changing installed-host admission invalidates the prerequisite") {
             fixture.admission = false;
             CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
@@ -960,6 +1035,34 @@ namespace Horo::Tests::OpenXRApplication {
             fixture.play->PumpSetupTest();
             CHECK(admissionChecks == 1);
             fixture.onCheckAdmission = {};
+        }
+        SECTION("expiring installed-host authorization presents stale evidence in Setup and the desktop probe") {
+            fixture.admission = false;
+            fixture.admissionFailure = &SecurityErrors::CredentialExpired;
+            const auto expired = fixture.play->ReadDeviceQualificationPreflight();
+            REQUIRE(expired.HasError());
+            CHECK(expired.ErrorValue().domain.Value() == SecurityErrors::CredentialExpired.domain.Value());
+            CHECK(expired.ErrorValue().code.Value() == SecurityErrors::CredentialExpired.code.Value());
+            const auto created = std::ranges::count(fixture.script.native.calls, "session");
+            const Host::OpenXRDesktopProbeTarget target{row.platform.operatingSystem, "Actual scripted runtime", "Observed native system",
+                                                        row.installDigest};
+            const auto probed = fixture.session->ProbeDesktopTarget(*fixture.bindings, target, fixture.frontend->Capabilities().support);
+            REQUIRE(probed.HasError());
+            CHECK(probed.ErrorValue().domain.Value() == expired.ErrorValue().domain.Value());
+            CHECK(probed.ErrorValue().code.Value() == expired.ErrorValue().code.Value());
+            CHECK(Host::IsOpenXRPackagedEvidenceStale(probed.ErrorValue()));
+            fixture.play->RequestSetupRefresh();
+            CHECK(fixture.play->ReadSetup().test == Queued);
+            CHECK_FALSE(fixture.play->ReadSetup().display);
+            fixture.play->PumpSetupTest();
+
+            const auto report = fixture.play->ReadSetup();
+            CHECK(report.test == Failed);
+            CHECK(report.issue == Editor::EditorXrSetupIssue::Stale);
+            CHECK_FALSE(report.display);
+            CHECK(fixture.play->ReadDeviceQualificationPreflight().HasError());
+            CHECK(std::ranges::count(fixture.script.native.calls, "session") == created);
+            CHECK(fixture.script.native.liveSessions == 0);
         }
         SECTION("current evidence returns after refresh without starting a session") {
             const auto created = std::ranges::count(fixture.script.native.calls, "session");
@@ -1000,7 +1103,7 @@ namespace Horo::Tests::OpenXRApplication {
     TEST_CASE("XR setup rejects unsupported or invalid swapchain formats and withdraws prior qualification", "[xr][application][setup]") {
         using enum Editor::EditorXrSetupTestState;
         using enum Editor::EditorXrSetupIssue;
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto run = [&] {
             RequireValue(fixture.play->RequestSetupTest());
@@ -1056,9 +1159,73 @@ namespace Horo::Tests::OpenXRApplication {
         REQUIRE(RequireValue(fixture.ClosePlay()));
     }
 
+    namespace {
+        enum class SetupProbeFailure : std::uint8_t {
+            Inventory,
+            Cleanup,
+            Both
+        };
+
+        /** @brief Checks the retained native cleanup cause without relying on the redacted UI/wire. */
+        void CheckPreflightRetirementFailure(const Error &error) {
+            const auto *retirement = error.cause.Get();
+            REQUIRE(retirement);
+            CHECK(retirement->message.find("xrDestroySession") != std::string::npos);
+            CHECK(retirement->message.find(std::to_string(XR_ERROR_RUNTIME_FAILURE)) != std::string::npos);
+        }
+    }  // namespace
+
+    TEST_CASE("XR setup preserves primary qualification failure alongside retained cleanup",
+              "[xr][application][setup][deployment][recovery]") {
+        using enum SetupProbeFailure;
+        const auto failure = GENERATE(Inventory, Cleanup, Both);
+        const bool incompatible = failure != Cleanup;
+        const bool cleanup = failure != Inventory;
+        CAPTURE(failure);
+        constexpr std::array incompatibleFormats{std::int64_t{VK_FORMAT_D32_SFLOAT}, std::int64_t{VK_FORMAT_R8G8B8A8_SRGB}};
+        constexpr std::array supportedFormats{std::int64_t{VK_FORMAT_D32_SFLOAT}, std::int64_t{VK_FORMAT_R8G8B8A8_UNORM}};
+        ApplicationFixture fixture{true};
+        fixture.CreatePlay();
+        const auto run = [&] {
+            return fixture.session->RunPackagedPreflight(*fixture.bindings, fixture.frontend->Capabilities().support);
+        };
+        const auto previous = RequireValue(run());
+        REQUIRE(fixture.script.native.liveSessions == 0);
+
+        auto &script = fixture.script;
+        script.census.formatPublication = incompatible ? incompatibleFormats : supportedFormats;
+        script.census.formats = supportedFormats.size();
+        script.native.failRetirement = cleanup;
+        const auto destroyAttempts = [&] {
+            return std::ranges::count(script.native.calls, "destroy-session");
+        };
+        const auto before = destroyAttempts();
+        const auto failed = run();
+        REQUIRE(failed.HasError());
+        const auto &unsupported = XR::XRErrors::OperationUnsupported;
+        const auto &expected = cleanup ? XR::XRSessionErrors::SetupCleanupPending : unsupported;
+        const auto &error = failed.ErrorValue();
+        CHECK(error.domain.Value() == expected.domain.Value());
+        CHECK(error.code.Value() == expected.code.Value());
+        CHECK(ErrorChainContains(error, unsupported.domain, unsupported.code) == incompatible);
+        if (cleanup)
+            CheckPreflightRetirementFailure(error);
+        CHECK(destroyAttempts() == before + 1);
+        CHECK(script.native.liveSessions == (cleanup ? 1 : 0));
+        CHECK(fixture.session->ValidateDeviceQualification(previous, fixture.frontend->Capabilities().support).HasError());
+
+        script.native.failRetirement = false;
+        script.census.formatPublication = supportedFormats;
+        const auto recovered = RequireValue(run());
+        RequireValue(fixture.session->ValidateDeviceQualification(recovered, fixture.frontend->Capabilities().support));
+        CHECK(destroyAttempts() == before + (cleanup ? 3 : 2));
+        CHECK(script.native.liveSessions == 0);
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
     TEST_CASE("XR setup probes the explicit installed desktop runtime and HMD in the actual package owner",
               "[xr][application][setup][deployment]") {
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         RequireValue(fixture.play->RequestSetupTest());
         fixture.play->PumpSetupTest();
@@ -1089,6 +1256,7 @@ namespace Horo::Tests::OpenXRApplication {
         if (error) {
             REQUIRE(probed.HasError());
             CHECK(probed.ErrorValue().code.Value() == error->code.Value());
+            CHECK(Host::IsOpenXRPackagedEvidenceStale(probed.ErrorValue()) == (error == &XR::XRErrors::LoaderPreflightStale));
             CHECK(std::ranges::count(fixture.script.native.calls, "session") == created);
         } else {
             REQUIRE(probed.HasValue());
@@ -1120,7 +1288,7 @@ namespace Horo::Tests::OpenXRApplication {
     }
 
     TEST_CASE("XR setup distinguishes busy Play, permission denial, and retained cleanup", "[xr][application][setup]") {
-        ApplicationFixture fixture;
+        ApplicationFixture fixture{true};
         fixture.CreatePlay();
         const auto queued = RequireValue(fixture.play->RequestSetupTest());
         SECTION("the owner can enter Play between enqueue and pump") {
@@ -1257,6 +1425,8 @@ namespace Horo::Tests::OpenXRApplication {
                 if (phase == Runtime::RuntimePhase::BuildInputSnapshot) {
                     raw_.BeginFrame(context.frameNumber);
                     result.emplace(play_.BuildInputSnapshot(context, raw_.Commit()));
+                    if (result->HasValue() && onInput)
+                        onInput(context);
                 }
                 if (phase == Runtime::RuntimePhase::RenderExecution && onRender)
                     onRender(context);
@@ -1269,6 +1439,7 @@ namespace Horo::Tests::OpenXRApplication {
             }
 
             std::optional<Result<void>> result;
+            std::function<void(const Runtime::FrameContext &)> onInput;
             std::function<void(const Runtime::FrameContext &)> onRender;
             std::function<void(const Runtime::FixedStepContext &)> onFixed;
             std::function<void(const Runtime::FixedStepContext &)> onCommit;
@@ -1293,6 +1464,195 @@ namespace Horo::Tests::OpenXRApplication {
                                    const Runtime::FixedStepContext &step) {
             play.CommitAuthoredCharacter(scene, RequireValue(world.ControllerTransform(controller)), step);
         }
+
+        /** @brief Parks one dispatcher flush outside the nonblocking ingestion queue's mutex. */
+        class LocomotionDispatchGate final : public Telemetry::ISink {
+        public:
+            void Export(const Telemetry::Record &, const Telemetry::InstrumentDescriptor *) override {}
+
+            void Flush() override {
+                if (!std::exchange(firstFlush_, false))
+                    return;
+                entered.release();
+                resume.acquire();
+            }
+
+            std::binary_semaphore entered{0};
+            std::binary_semaphore resume{0};
+
+        private:
+            bool firstFlush_{true};
+        };
+
+        /** @brief Reads structured XR warnings through the same bounded log store as the editor console. */
+        class LocomotionLogCapture final {
+        public:
+            void Start() {
+                REQUIRE_FALSE(Telemetry::Runtime::IsEnabled());
+                REQUIRE(Log::Logger::Init({.logDirectory = directory_.Path(),
+                                           .baseName = "xr-locomotion-qualification",
+                                           .sinkFlushInterval = std::chrono::milliseconds{1},
+                                           .subsystemPrefixes = {"editor.xr"},
+                                           .additionalSinks = {gate_},
+                                           .writeSessionMarkers = false,
+                                           .echoToStderr = false}));
+                started_ = true;
+                Log::Logger::SetLevel(Log::Level::Warn);
+                Log::Logger::SetStructuredLogStore(store_);
+                REQUIRE(gate_->entered.try_acquire_for(std::chrono::seconds{5}));
+                initial_ = Log::Logger::Statistics();
+            }
+
+            ~LocomotionLogCapture() {
+                if (started_) {
+                    Release();
+                    Log::Logger::Shutdown();
+                    Log::Logger::SetLevel(previousLevel_);
+                }
+            }
+
+            [[nodiscard]] std::uint64_t AcceptedWarnings() const {
+                const auto statistics = Log::Logger::Statistics();
+                const auto telemetry = Telemetry::Runtime::GetStatistics();
+                CAPTURE(telemetry.contentionDrops, telemetry.queueFullDrops, telemetry.filteredRecords);
+                REQUIRE(statistics.droppedRecords == initial_.droppedRecords);
+                return statistics.acceptedRecords - initial_.acceptedRecords;
+            }
+
+            void Publish() {
+                Release();
+                REQUIRE(Log::Logger::Flush());
+            }
+
+            [[nodiscard]] std::size_t Rejections(const XR::XRLocomotionAdmission status) const {
+                const auto snapshot = store_->SnapshotIfChanged(0);
+                if (!snapshot)
+                    return 0;
+                REQUIRE(snapshot->droppedRecordCount == 0);
+                return static_cast<std::size_t>(std::ranges::count_if(snapshot->records, [status](const auto &record) {
+                    if (record->category != "editor.xr" || record->level != Log::Level::Warn)
+                        return false;
+                    return std::ranges::any_of(record->fields, [status](const auto &field) {
+                        const auto *value = std::get_if<std::uint64_t>(&field.value);
+                        return field.key == "xr.locomotion.admission" && value && *value == static_cast<std::uint64_t>(status);
+                    });
+                }));
+            }
+
+        private:
+            void Release() noexcept {
+                if (!std::exchange(released_, true))
+                    gate_->resume.release();
+            }
+
+            Packages::TemporaryDirectory directory_{"horo-xr-locomotion-logs"};
+            const std::shared_ptr<LocomotionDispatchGate> gate_ = std::make_shared<LocomotionDispatchGate>();
+            const std::shared_ptr<Log::StructuredLogStore> store_ = std::make_shared<Log::StructuredLogStore>(32);
+            const Log::Level previousLevel_ = Log::Logger::GetLevel();
+            Log::LoggerStatistics initial_;
+            bool started_{};
+            bool released_{};
+        };
+
+        /** @brief Builds the ordinary authored stick route using the fixture's existing controller Aim source. */
+        std::string StickLocomotionBindingDocument() {
+            auto document = OpenXRProduct::Json::parse(PointerBindingDocument());
+            document.erase("worldUiPointer");
+            document["locomotion"] = {{"actor", 17}, {"speedMetersPerSecond", 2.5}, {"moveAction", "select"}, {"deadZone", 0.1}};
+            const auto axis = static_cast<unsigned>(Input::ActionValueType::Axis2D);
+            document["actions"][0]["type"] = axis;
+            document["controls"][0]["type"] = axis;
+            document["controls"][0]["path"] = "/user/hand/left/input/thumbstick";
+            return document.dump();
+        }
+
+        /** @brief Prepares independent controller command streams sharing the same single-slot Character queue. */
+        struct SharedCharacterQueue final {
+            std::unique_ptr<Character::CharacterWorld> world;
+            Character::CharacterControllerHandle controller;
+            Character::CharacterControllerHandle competitor;
+        };
+
+        /** @brief Spawns both controllers through the normal owner in a world with one command slot. */
+        SharedCharacterQueue SingleCommandCharacterWorld() {
+            using namespace Character::TestDetail;
+            Character::CharacterWorldSettingsDescriptor limits;
+            limits.capacities.maximumControllers = 2;
+            limits.capacities.maximumQueuedCommands = 1;
+            limits.work.maximumCommandsPerTick = 1;
+            auto world = RequireValue(
+                Character::CharacterWorld::Prepare(WorldDescriptor(), RequireValue(Character::CharacterWorldSettings::Capture(limits))));
+            const auto descriptor = ControllerDescriptor(world->Descriptor());
+            const auto controller = RequireValue(world->CreateController(descriptor));
+            const auto competitor = RequireValue(world->CreateController(descriptor));
+            RequireValue(world->Activate());
+            OverlapProbe probe;
+            RequireValue(world->SpawnController(controller, probe.Context(world->Descriptor())));
+            RequireValue(world->SpawnController(competitor, probe.Context(world->Descriptor())));
+            return {std::move(world), controller, competitor};
+        }
+
+        /** @brief Drives the installed authored route and a single-slot Character queue through actual fixed dispatches. */
+        struct LocomotionPressureFixture final {
+            static constexpr auto Unrequested = XR::XRProjectFeaturePolicy::Unrequested;
+
+            ApplicationFixture application{true, 6, Unrequested, Unrequested, Unrequested, false, StickLocomotionBindingDocument()};
+            SharedCharacterQueue character = SingleCommandCharacterWorld();
+            Character::TestDetail::CommandTrace movement;
+            bool saturated{};
+            AppInputSample *observed{};
+
+            /** @brief Configures the normal controller source before activating the authored route. */
+            LocomotionPressureFixture() {
+                application.script.actions.tracking.enabled = true;
+                application.script.actions.sample.expectedType = XR_ACTION_TYPE_VECTOR2F_INPUT;
+                application.script.actions.sample.vector = {};
+            }
+
+            /** @brief Starts the scheduler and establishes a neutral baseline before testing held movement. */
+            void Start() {
+                auto input = std::make_unique<AppInputSample>(*application.play);
+                observed = input.get();
+                const auto runtime = application.scene->View().RuntimeId();
+                observed->onFixed = [this, runtime](const Runtime::FixedStepContext &step) {
+                    TickCharacter(runtime, step);
+                };
+                observed->onCommit = [this, runtime](const Runtime::FixedStepContext &step) noexcept {
+                    PublishTestLocomotion(*application.play, runtime, character.controller, *character.world, step);
+                };
+                RequireValue(application.scheduler->AddParticipant(std::move(input)));
+                RequireValue(application.scheduler->Startup());
+                Sample();
+                Sample();
+                application.script.actions.sample.vector = {0.0F, 1.0F};
+            }
+
+            /** @brief Advances the scheduler with a fresh fake-native Input sample. */
+            void Sample() {
+                application.script.clock.sample += 1'000'000;
+                application.schedulerClock.Advance(Duration::FromMilliseconds(10));
+                RequireValue(application.scheduler->RunFrame());
+                REQUIRE(observed->result);
+                RequireValue(*observed->result);
+            }
+
+        private:
+            /** @brief Submits the XR route before allowing the Character owner to drain the queue. */
+            void TickCharacter(Runtime::SceneRuntimeId runtime, const Runtime::FixedStepContext &step) {
+                using namespace Character::TestDetail;
+                CAPTURE(step.simulationTick, saturated);
+                movement = {};
+                if (saturated) {
+                    auto competing = Movement(character.competitor, step.simulationTick, step.simulationTick);
+                    competing.desiredVelocityMetersPerSecond = Math::Vec3{};
+                    const auto queued = RequireValue(character.world->QueueMovementCommand(competing));
+                    REQUIRE(queued.status == Character::CharacterCommandAdmissionStatus::Deferred);
+                }
+                RequireValue(StageTestLocomotion(*application.play, runtime, character.controller, *character.world, step));
+                RequireValue(character.world->AdvanceFixedTick(FixedTick(step.simulationTick, movement.Observer())));
+                CHECK(character.world->TickStatistics().pendingCommands == 0);
+            }
+        };
 
         /** @brief Delivers the scripted runtime events for the most recently created Play session. */
         void FocusPlay(auto &fixture) {
@@ -1325,6 +1685,107 @@ namespace Horo::Tests::OpenXRApplication {
             return ActivatePlay(fixture, player);
         }
     }  // namespace
+
+    TEST_CASE("XR desktop qualification requires a nonzero runtime implementation major",
+              "[xr][application][setup][implementation-version]") {
+        using enum Editor::EditorXrSetupTestState;
+        using enum Editor::EditorXrSetupIssue;
+        const auto implementation = GENERATE(XR_MAKE_VERSION(0, 0, 0), XR_MAKE_VERSION(0, 8, 70'000), XR_MAKE_VERSION(9, 8, 70'000));
+        // Raw OpenXR discovery permits major zero; packaged launcher qualification requires a nonzero major.
+        const bool qualifiedVersion = XR_VERSION_MAJOR(implementation) != 0;
+        CAPTURE(implementation);
+        ApplicationFixture fixture{true};
+        fixture.script.census.implementationVersion = implementation;
+        const auto renderer = fixture.frontend->Capabilities().support;
+        const auto component = fixture.product.Candidate().component.IdentityDigest();
+        const Host::OpenXRDesktopProbeTarget target{fixture.product.platform.operatingSystem, "Actual scripted runtime",
+                                                    "Observed native system", component};
+        fixture.CreatePlay();
+        const auto initial = fixture.play->ReadSetup();
+        REQUIRE(initial.rendererReady);
+        REQUIRE(initial.loaderMajor == 1);
+        CHECK(RequireValue(fixture.session->BorrowPreparation()).system.runtime.runtimeVersion == implementation);
+        RequireValue(fixture.play->RequestSetupTest());
+        fixture.play->PumpSetupTest();
+        const auto setup = fixture.play->ReadSetup();
+        CHECK(setup.loaderMajor == initial.loaderMajor);
+        CHECK(setup.rendererReady);
+        CHECK(setup.test == (qualifiedVersion ? Passed : Failed));
+        CHECK(setup.issue == (qualifiedVersion ? None : Invalid));
+        CHECK(setup.display.has_value() == qualifiedVersion);
+        CHECK(fixture.play->ReadDeviceQualificationPreflight().HasValue() == qualifiedVersion);
+        CHECK(fixture.script.native.liveSessions == 0);
+
+        const auto packaged = fixture.session->ProbeDesktopTarget(*fixture.bindings, target, renderer);
+        CHECK(fixture.script.native.liveSessions == 0);
+        CHECK(fixture.script.events.begins == 0);
+        CHECK(fixture.script.swapchain.creates == 0);
+        if (qualifiedVersion) {
+            REQUIRE(packaged.HasValue());
+            const Host::OpenXRRuntimeVersion version{XR_VERSION_MAJOR(implementation), XR_VERSION_MINOR(implementation),
+                                                     XR_VERSION_PATCH(implementation)};
+            CHECK(packaged.Value().Compatibility().runtimeVersion == version);
+            CHECK(packaged.Value().Compatibility().loader.LoaderApiVersion().major == initial.loaderMajor);
+        } else {
+            CHECK(packaged.HasError());
+            if (packaged.HasError()) {
+                const auto &expected = XR::XRErrors::OperationInvalid;
+                CHECK(packaged.ErrorValue().domain.Value() == expected.domain.Value());
+                CHECK(packaged.ErrorValue().code.Value() == expected.code.Value());
+            }
+        }
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("XR Setup and desktop preflight require the selected renderer to admit stereo", "[xr][application][setup][selected-stereo]") {
+        using enum Editor::EditorXrSetupTestState;
+        using enum Editor::EditorXrSetupIssue;
+        const auto maximumViews = GENERATE(1U, 2U);
+        const bool supportsStereo = maximumViews == 2;
+        CAPTURE(maximumViews);
+        ApplicationFixture fixture{ApplicationFixture::ProjectionTiming::Synthetic, false, maximumViews};
+        const auto renderer = fixture.frontend->Capabilities().support;
+        REQUIRE(Render::ResolveMultiviewCapabilities(renderer).maximumViews == maximumViews);
+        REQUIRE(renderer.features.Supports(Render::RenderCapability::ViewIndexedShaders));
+        const auto component = fixture.product.Candidate().component.IdentityDigest();
+        const Host::OpenXRDesktopProbeTarget target{fixture.product.platform.operatingSystem, "Actual scripted runtime",
+                                                    "Observed native system", component};
+        fixture.CreatePlay();
+        REQUIRE(fixture.play->ReadSetup().rendererReady);
+        RequireValue(fixture.play->RequestSetupTest());
+        fixture.play->PumpSetupTest();
+        const auto setup = fixture.play->ReadSetup();
+        const auto receipt = fixture.play->ReadDeviceQualificationPreflight();
+        CHECK(setup.test == (supportsStereo ? Passed : Failed));
+        CHECK(setup.issue == (supportsStereo ? None : Renderer));
+        CHECK(setup.display.has_value() == supportsStereo);
+        CHECK(receipt.HasValue() == supportsStereo);
+        CHECK(fixture.script.native.liveSessions == 0);
+
+        const auto &native = fixture.script.native;
+        const auto retirements = std::ranges::count(native.calls, "destroy-session");
+        const auto packaged = fixture.session->ProbeDesktopTarget(*fixture.bindings, target, renderer);
+        CHECK(std::ranges::count(native.calls, "destroy-session") == retirements + 1);
+        CHECK(native.liveSessions == 0);
+        CHECK(fixture.script.events.begins == 0);
+        CHECK(fixture.script.swapchain.creates == 0);
+        if (supportsStereo) {
+            REQUIRE(packaged.HasValue());
+            const auto &qualified = packaged.Value().Compatibility();
+            CHECK(qualified.profile == XR::XRFeatureProfile::Projection1_0);
+            CHECK(qualified.display.viewCount == 2);
+            CHECK(qualified.renderDeviceIncarnation == renderer.deviceIncarnation);
+            CHECK(qualified.renderCapabilityRevision == renderer.capabilityRevision);
+        } else {
+            CHECK(packaged.HasError());
+            if (packaged.HasError()) {
+                const auto &expected = XR::XRErrors::OperationIncompatible;
+                CHECK(packaged.ErrorValue().domain.Value() == expected.domain.Value());
+                CHECK(packaged.ErrorValue().code.Value() == expected.code.Value());
+            }
+        }
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
 
     TEST_CASE("XR Setup qualifies only the selected quad target and current renderer", "[xr][application][setup][selected-quad]") {
         using enum Editor::EditorXrSetupTestState;
@@ -1380,6 +1841,322 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK(receipt.HasError());
         }
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("XR Setup preserves the selected vendor or core quad route", "[xr][application][setup][quad-extension-fallback]") {
+        using enum Editor::EditorXrSetupTestState;
+        using enum Editor::EditorXrSetupIssue;
+        enum class QuadRoute {
+            VendorFallback,
+            CoreFallback,
+            CoreOfferedVendor
+        };
+        const auto route = GENERATE(QuadRoute::VendorFallback, QuadRoute::CoreFallback, QuadRoute::CoreOfferedVendor);
+        const bool vendorRoute = route == QuadRoute::VendorFallback;
+        const bool refusesObservation = route != QuadRoute::CoreOfferedVendor;
+        const auto version = vendorRoute ? XR::XRLoaderApiVersion{1, 0, 0} : XR::XRLoaderApiVersion{1, 1, 0};
+        ApplicationFixture fixture{ApplicationFixture::ProjectionFixture::QuadPlay, version};
+        auto &script = fixture.script;
+        if (refusesObservation) {
+            script.native.gazeExtension = true;
+            script.native.refusedInstanceExtension = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+            ++script.native.extensionCount;
+        }
+        constexpr std::array vendorExtensions{std::string_view{XR_VARJO_QUAD_VIEWS_EXTENSION_NAME}};
+        if (route != QuadRoute::CoreFallback) {
+            script.native.extraExtensions = vendorExtensions;
+            ++script.native.extensionCount;
+        }
+
+        fixture.CreatePlay();
+        RequireValue(fixture.play->RequestSetupTest());
+        fixture.play->PumpSetupTest();
+        CHECK(script.events.begins == 0);
+        CHECK(script.swapchain.creates == 0);
+        CHECK(script.native.liveSessions == 0);
+
+        const auto setup = fixture.play->ReadSetup();
+        const auto receipt = fixture.play->ReadDeviceQualificationPreflight();
+        CHECK(setup.requestedProfile == XR::XRFeatureProfile::FoveatedInsetProjection);
+        std::vector<std::string> expected{XR_KHR_VULKAN_ENABLE_EXTENSION_NAME, std::string{Native::OpenXRPlatformTimeRoute().extension}};
+        if (vendorRoute)
+            expected.emplace_back(XR_VARJO_QUAD_VIEWS_EXTENSION_NAME);
+        CHECK(std::ranges::count(script.native.calls, "instance") == (refusesObservation ? 2 : 1));
+        CHECK(script.native.enabledExtensions == expected);
+        CHECK(setup.test == Passed);
+        CHECK(setup.issue == None);
+        CHECK((setup.display ? setup.display->viewCount : 0U) == 4U);
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        fixture.play.reset();
+        RequireValue(fixture.session->Close());
+        fixture.session.reset();
+        CHECK(script.native.liveInstances == 0);
+
+        REQUIRE(receipt.HasValue());
+        const auto &compatibility = receipt.Value().Compatibility();
+        CHECK(compatibility.loader.LoaderApiVersion() == version);
+        CHECK(compatibility.profile == XR::XRFeatureProfile::FoveatedInsetProjection);
+        constexpr auto gaze = static_cast<std::size_t>(Host::OpenXRPackagedRoute::EyeGazeObservation);
+        CHECK(compatibility.extensionRoutes[gaze].state ==
+              (refusesObservation ? Native::NativeExtensionState::ProviderFailed : Native::NativeExtensionState::Absent));
+    }
+
+    TEST_CASE("Signed OpenXR 1.0 quad requires its vendor route before creating an instance",
+              "[xr][application][setup][quad-extension-fallback]") {
+        ApplicationFixture fixture{ApplicationFixture::ProjectionFixture::QuadPlay, XR::XRLoaderApiVersion{1, 0, 0}};
+        auto &script = fixture.script;
+        script.native.gazeExtension = true;
+        script.native.refusedInstanceExtension = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+        ++script.native.extensionCount;
+
+        const auto discovery = fixture.session->PrepareDiscovery();
+        REQUIRE(discovery.HasError());
+        CHECK(discovery.ErrorValue().domain.Value() == XR::XRErrors::OperationUnsupported.domain.Value());
+        CHECK(discovery.ErrorValue().code.Value() == XR::XRErrors::OperationUnsupported.code.Value());
+        CHECK(discovery.ErrorValue().message.find(XR_VARJO_QUAD_VIEWS_EXTENSION_NAME) != std::string::npos);
+        CHECK(std::ranges::count(script.native.calls, "instance") == 0);
+        RequireValue(fixture.session->Close());
+        fixture.session.reset();
+        CHECK(script.native.liveInstances == 0);
+        CHECK(script.native.liveSessions == 0);
+    }
+
+    TEST_CASE("Native editor preview and Play use one exclusive session slot", "[xr][application][editor-preview]") {
+        const Input::RawInputSnapshot raw{};
+        ApplicationFixture fixture{true};
+        fixture.CreatePlay();
+        const auto input = fixture.InputPort();
+        REQUIRE(fixture.play->AttachInput(input, fixture.source.Port()).HasValue());
+        const auto source = fixture.scene->View();
+        REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        FocusPlay(fixture);
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        fixture.script.clock.sample = 1;
+        fixture.script.frames.render = false;
+        REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(1)));
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        CHECK(fixture.script.presentation.time == 0);
+        fixture.script.frames.render = true;
+        const auto projectPreviewFrame = [&](const std::uint64_t number) {
+            REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(number)));
+            auto frame = RequireValue(fixture.frontend->BeginFrame({number, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+            fixture.vulkan->native.commandState.state.Complete();
+            RequireValue(fixture.play->ProgressRenderTail());
+        };
+        projectPreviewFrame(2);
+        const auto preview = fixture.play->ReadEditorPreview();
+        REQUIRE(preview);
+        CHECK(preview->scene == source.RuntimeId());
+        CHECK(preview->definitionRevision == source.DefinitionRevision());
+        CHECK(preview->world.kind == XR::XRSpaceKind::World);
+        CHECK(preview->world.id.session == preview->session);
+        CHECK(preview->capabilities.IsValid());
+        CHECK_FALSE(preview->cancellation.IsCancellationRequested());
+        CHECK_FALSE(fixture.play->CanvasScene().IsValid());
+        CHECK(fixture.play->ReadReferences(preview->session).HasError());
+        CHECK(fixture.play->RequestSetupTest().HasError());
+
+        SECTION("the existing stereo compositor renders the exact preview scene while Play is idle") {
+            CHECK(fixture.play->ReadTrackedReference(preview->session, 2).HasError());
+            CHECK(fixture.script.frames.layers == 1);
+            CHECK(fixture.script.frames.views == 2);
+        }
+        SECTION("only an eligible tracked review can bind non-pickable preview draws") {
+            const auto prepared = RequireValue(fixture.source.Port().Capture(source.DefinitionRevision(), source));
+            REQUIRE_FALSE(prepared->Instances().empty());
+            auto ghost = prepared->Instances().front();
+            ghost.localToWorld = Math::Mat4::Identity();
+            ghost.localToWorld.values[14] = -3.0F;
+            ghost.presentation = {{1.0F, 0.6F, 0.2F}, 1.0F};
+            const auto sphere =
+                RequireValue(fixture.primitives.Acquire(Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Sphere)));
+            fixture.vulkan->native.encoded.alternateIndexCount = static_cast<std::uint32_t>(sphere.Data().indices.size());
+            auto creation = ghost;
+            creation.mesh = {sphere.Id(), 1};
+            creation.localBounds = sphere.Data().localBounds;
+            creation.localToWorld.values[12] = 0.5F;
+            CHECK(std::ranges::find(prepared->Resources(), creation.mesh, &Render::RenderMeshResourceView::handle) ==
+                  prepared->Resources().end());
+            std::vector<Render::RenderStaticMeshInstance> draws{ghost};
+            std::ptrdiff_t expectedGhosts = 1;
+            SECTION("a prepared mesh stays attached to its pending review") {}
+            SECTION("a creation can use a default mesh absent from the committed Scene") {
+                draws.front() = creation;
+            }
+            SECTION("a transform and a creation from the same review are both rendered") {
+                draws.push_back(creation);
+                expectedGhosts = 2;
+            }
+            SECTION("one unknown mesh generation withdraws the entire mixed batch") {
+                ++creation.mesh.generation;
+                draws.push_back(creation);
+                expectedGhosts = 0;
+            }
+            SECTION("a batch above the limit falls back without admitting a subset") {
+                draws.resize(Editor::EditorXrSceneReviewGhosts::MaximumDraws + 1, ghost);
+                expectedGhosts = 0;
+            }
+            CancellationSource review{preview->cancellation};
+            const Editor::EditorXrSceneReviewGhosts ghosts{source.RuntimeId(), source.DefinitionRevision(), 7, review.Token(), draws};
+            RequireValue(fixture.play->ReconcileEditorPreview(&source, &ghosts));
+            auto &tints = fixture.vulkan->port.multiviewTints;
+            const std::array neutralTint{1.0F, 1.0F, 1.0F, 0.0F};
+            const auto committedDraws = std::ranges::count(tints, neutralTint);
+            tints.clear();
+            projectPreviewFrame(3);
+            const std::array expectedTint{1.0F, 0.6F, 0.2F, 1.0F};
+            CHECK(std::ranges::count(tints, expectedTint) == expectedGhosts);
+            CHECK(std::ranges::count(tints, neutralTint) == committedDraws);
+            const auto stillCurrent = fixture.play->ReadEditorPreview();
+            REQUIRE(stillCurrent);
+            CHECK(stillCurrent->session == preview->session);
+            REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(4)));
+            review.RequestCancellation();
+            const auto current = fixture.play->RevalidateRenderPresentation(4);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value() == (expectedGhosts == 0));
+            if (current.Value())
+                RequireValue(fixture.play->FinishGui(false));
+            RequireValue(fixture.play->ProgressRenderTail());
+            tints.clear();
+            projectPreviewFrame(5);
+            CHECK(std::ranges::count(tints, expectedTint) == 0);
+            CHECK(fixture.script.frames.layers == 1);
+        }
+        SECTION("skipped predictions preserve a live tracked planning scope") {
+            SECTION("the native runtime declines rendering") {
+                fixture.script.frames.render = false;
+            }
+            SECTION("the prediction misses its presentation deadline") {
+                fixture.script.clock.sample = 100'000'000;
+            }
+            REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(3)));
+            const auto stillTracked = fixture.play->ReadEditorPreview();
+            REQUIRE(stillTracked);
+            CHECK(stillTracked->cancellation == preview->cancellation);
+            CHECK_FALSE(preview->cancellation.IsCancellationRequested());
+        }
+        SECTION("tracking loss cancels the exact planning scope until fresh tracked views") {
+            const auto validFlags = fixture.script.presentation.flags;
+            SECTION("valid but inferred eye position is insufficient") {
+                fixture.script.presentation.flags &= ~XR_VIEW_STATE_POSITION_TRACKED_BIT;
+                if (RequireValue(fixture.play->PrepareRenderFrame(3)))
+                    RequireValue(fixture.play->FinishGui(false));
+            }
+            SECTION("explicitly invalid eye orientation is insufficient") {
+                fixture.script.presentation.flags &= ~(XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT);
+                const auto attempted = fixture.play->PrepareRenderFrame(3);
+                if (attempted.HasValue() && attempted.Value())
+                    RequireValue(fixture.play->FinishGui(false));
+            }
+            SECTION("a rejected native locate withdraws the prior scope") {
+                fixture.script.presentation.malformedFov = true;
+                CHECK(fixture.play->PrepareRenderFrame(3).HasError());
+            }
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            RequireValue(fixture.play->ProgressRenderTail());
+            REQUIRE(fixture.play->PollEvents().HasValue());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            fixture.script.presentation.flags = validFlags;
+            fixture.script.presentation.malformedFov = false;
+            projectPreviewFrame(4);
+            const auto recovered = fixture.play->ReadEditorPreview();
+            REQUIRE(recovered);
+            CHECK(recovered->session == preview->session);
+            CHECK(recovered->world == preview->world);
+            CHECK(recovered->cancellation != preview->cancellation);
+            CHECK_FALSE(recovered->cancellation.IsCancellationRequested());
+        }
+        SECTION("Play only prepares after native preview exit and retirement") {
+            auto participant = fixture.play->MakeSceneParticipant();
+            REQUIRE(participant->Prepare(fixture.definition, source).HasError());
+            REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+            const auto reconciled = fixture.play->ReadEditorPreview();
+            REQUIRE(reconciled);
+            CHECK(reconciled->session == preview->session);
+            CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            CHECK(fixture.script.events.exits == 1);
+            CHECK(fixture.script.native.liveSessions == 1);
+            REQUIRE(participant->Prepare(fixture.definition, source).HasError());
+            fixture.script.events.Push(XR_SESSION_STATE_STOPPING);
+            fixture.script.events.Push(XR_SESSION_STATE_IDLE);
+            CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.script.native.liveSessions == 0);
+            REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+            CHECK(fixture.script.native.liveSessions == 0);
+            REQUIRE(fixture.play->SetPlayState(Editor::EditorPlayState::Playing).HasValue());
+            const auto beforeCutoff = participant->Prepare(fixture.definition, source);
+            REQUIRE(beforeCutoff.HasError());
+            CHECK(beforeCutoff.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
+            CHECK(fixture.script.native.liveSessions == 0);
+            const CancellationSource cutoff;
+            REQUIRE(fixture.play->BuildInputSnapshot({.frameNumber = 3, .cancellation = cutoff.Token()}, raw).HasValue());
+            REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
+            auto play = RequireValue(participant->Prepare(fixture.definition, source));
+            REQUIRE(play->ValidatePublication().HasValue());
+            play->Publish();
+            FocusPlay(fixture);
+            CHECK(fixture.play->ReadReferences(preview->session).HasError());
+            CHECK(fixture.play->CanvasScene() == source.RuntimeId());
+            CHECK(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.play->CanvasScene() == source.RuntimeId());
+            play->Shutdown();
+        }
+        SECTION("an authored edit withdraws evidence before the next reconciliation") {
+            Editor::EditorHistory history;
+            Editor::SceneDocumentCommandExecutor commands{fixture.document, history};
+            REQUIRE(commands.Execute(Editor::RenameSceneObjectCommand{fixture.objects.parent, "Renamed tracking root"}).HasValue());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+            CHECK(preview->cancellation.IsCancellationRequested());
+        }
+        SECTION("losing focus cancels the exact planning scope even if focus is restored in the same event batch") {
+            fixture.script.events.Push(XR_SESSION_STATE_VISIBLE);
+            fixture.script.events.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(fixture.play->PollEvents().HasValue());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            projectPreviewFrame(3);
+            const auto refocused = fixture.play->ReadEditorPreview();
+            REQUIRE(refocused);
+            CHECK(refocused->session == preview->session);
+            CHECK(refocused->world == preview->world);
+            CHECK_FALSE(refocused->cancellation.IsCancellationRequested());
+            CHECK(refocused->cancellation != preview->cancellation);
+        }
+        SECTION("workspace detachment cancels its preview and retains the native exit obligation") {
+            REQUIRE(fixture.play->DetachInput().HasValue());
+            CHECK(preview->cancellation.IsCancellationRequested());
+            CHECK_FALSE(fixture.play->ReadEditorPreview());
+            CHECK_FALSE(RequireValue(fixture.play->RetireEditorPreview()));
+            CHECK(fixture.script.native.liveSessions == 1);
+        }
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Native editor preview only attempts cold preparation once per failed scene revision", "[xr][application][editor-preview]") {
+        const Input::RawInputSnapshot raw{};
+        ApplicationFixture fixture;
+        fixture.CreatePlay();
+        const auto input = fixture.InputPort();
+        REQUIRE(fixture.play->AttachInput(input, fixture.source.Port()).HasValue());
+        const auto source = fixture.scene->View();
+        REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasError());
+        const auto nativeSessions = std::ranges::count(fixture.script.native.calls, "session");
+        REQUIRE(fixture.play->ReconcileEditorPreview(&source).HasValue());
+        CHECK(std::ranges::count(fixture.script.native.calls, "session") == nativeSessions);
+        CHECK_FALSE(fixture.play->ReadEditorPreview());
+        const CancellationSource cutoff;
+        REQUIRE(fixture.play->BuildInputSnapshot({.frameNumber = 1, .cancellation = cutoff.Token()}, raw).HasValue());
+        REQUIRE(RequireValue(fixture.play->RetireEditorPreview()));
     }
 
     TEST_CASE("Selected quad Play renders and submits every native view with the same layout", "[xr][application][play][selected-quad]") {
@@ -2771,6 +3548,144 @@ namespace Horo::Tests::OpenXRApplication {
         scene->Shutdown();
     }
 
+    namespace {
+        enum class FocusCutoffSource : std::uint8_t {
+            NativeRefusalThenVisible,
+            NativeRefusalThenFocused,
+            NativeFailure,
+            PlatformEvent
+        };
+
+        /** @brief Uses one signed, tracked hand for held input, pointing and vibration. */
+        std::string FocusCutoffBindings() {
+            auto document = OpenXRProduct::Json::parse(PointerBindingDocument());
+            document["profiles"][0]["path"] = "/interaction_profiles/oculus/touch_controller";
+            document["controls"][0]["path"] = "/user/hand/left/input/thumbstick/touch";
+            document["haptics"].push_back({{"profile", 1},
+                                           {"set", 1},
+                                           {"role", static_cast<unsigned>(XR::XRTrackedDeviceRole::LeftController)},
+                                           {"path", "/user/hand/left/output/haptic"},
+                                           {"label", "Vibration"}});
+            return document.dump();
+        }
+
+        /** @brief Installs the action sampler with the real profile confirmation and scheduler. */
+        const AppInputSample *StartFocusCutoffInput(ApplicationFixture &fixture) {
+            auto &script = fixture.script;
+            script.actions.currentProfiles[0] = script.actions.Find("/interaction_profiles/oculus/touch_controller");
+            REQUIRE(script.actions.currentProfiles[0] != XR_NULL_PATH);
+            script.events.interactionProfileChanged = true;
+            RequireValue(fixture.play->PollEvents());
+            auto sample = std::make_unique<AppInputSample>(*fixture.play);
+            const auto *observed = sample.get();
+            RequireValue(fixture.scheduler->AddParticipant(std::move(sample)));
+            RequireValue(fixture.scheduler->Startup());
+            return observed;
+        }
+
+        /** @brief Proves an immediate neutral cutoff through native Sync refusal or the normal event. */
+        void InterruptFocusCutoff(ApplicationFixture &fixture, const AppInputSample &observed, const FocusCutoffSource source) {
+            auto &script = fixture.script;
+            if (source == FocusCutoffSource::PlatformEvent) {
+                script.events.Push(XR_SESSION_STATE_VISIBLE);
+                RequireValue(fixture.play->PollEvents());
+            } else {
+                script.native.fail = "sync";
+                script.native.failureResult =
+                    source == FocusCutoffSource::NativeFailure ? XR_ERROR_RUNTIME_FAILURE : XR_SESSION_NOT_FOCUSED;
+            }
+            RequireValue(fixture.scheduler->RunFrame());
+            script.native.fail = {};
+            REQUIRE(observed.result);
+            const bool failed = source == FocusCutoffSource::NativeFailure;
+            CHECK(observed.result->HasError() == failed);
+            if (observed.result->HasError() && failed)
+                CHECK(observed.result->ErrorValue().message.find(std::to_string(XR_ERROR_RUNTIME_FAILURE)) != std::string::npos);
+        }
+
+        /** @brief Checks withdrawal across all consumers that shared the same focused input cutoff. */
+        void CheckFocusCutoffWithdrawn(ApplicationFixture &fixture, const Input::PlayerId player,
+                                       const Editor::EditorXrHapticPreviewId receipt) {
+            using enum Editor::EditorXrHapticHand;
+            CHECK(fixture.play->ReadInspection().trackingRevision == 0);
+            CHECK_FALSE(fixture.play->ReadInteractionSources(player).HasValue());
+            CHECK_FALSE(fixture.play->ReadWorldUiPointer(player));
+            auto &preview = *fixture.play->HapticPreview();
+            CHECK_FALSE(preview.CanPreviewHaptic(Left));
+            fixture.play->PumpHapticPreview();
+            CHECK(preview.ReadHapticPreview(receipt) == Editor::EditorXrHapticPreviewState::Cancelled);
+        }
+
+        /** @brief Proves that native Sync success cannot replace exact event-driven focus admission. */
+        void RecoverFocusCutoff(ApplicationFixture &fixture, const AppInputSample &observed, const FocusCutoffSource source,
+                                const Host::OpenXRWorldUiPointerSource &expected) {
+            auto &script = fixture.script;
+            const auto syncs = script.actions.syncs;
+            RequireValue(fixture.scheduler->RunFrame());
+            CHECK(script.actions.syncs == syncs);
+            CHECK_FALSE(fixture.play->ReadWorldUiPointer(expected.player));
+            CHECK_FALSE(fixture.play->HapticPreview()->CanPreviewHaptic(Editor::EditorXrHapticHand::Left));
+
+            if (source == FocusCutoffSource::NativeRefusalThenVisible)
+                script.events.Push(XR_SESSION_STATE_VISIBLE);
+            script.events.Push(XR_SESSION_STATE_FOCUSED);
+            RequireValue(fixture.play->PollEvents());
+            CHECK_FALSE(fixture.play->ReadWorldUiPointer(expected.player));
+            RequireValue(fixture.scheduler->RunFrame());
+            REQUIRE(observed.result);
+            CHECK(observed.result->HasValue());
+            CHECK(script.actions.syncs == syncs + 1);
+            const auto restored = fixture.play->ReadWorldUiPointer(expected.player);
+            CHECK(restored.has_value());
+            if (restored)
+                CHECK(restored->source == expected);
+            const auto action = fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, expected.player);
+            CHECK(action.down);
+            CHECK(action.pressed);
+            CHECK(fixture.play->HapticPreview()->CanPreviewHaptic(Editor::EditorXrHapticHand::Left));
+        }
+    }  // namespace
+
+    TEST_CASE("Installed XR Play recovers native action focus refusal without replacing the input source",
+              "[xr][application][play][focus][recovery]") {
+        using enum XR::XRProjectFeaturePolicy;
+        using enum Editor::EditorXrHapticHand;
+        using enum FocusCutoffSource;
+        const auto source = GENERATE(NativeRefusalThenVisible, NativeRefusalThenFocused, NativeFailure, PlatformEvent);
+        CAPTURE(source);
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, FocusCutoffBindings()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        const auto *observed = StartFocusCutoffInput(fixture);
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        const auto pointer = fixture.play->ReadWorldUiPointer(player);
+        REQUIRE(pointer);
+        CHECK(fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, player).down);
+
+        auto &preview = *fixture.play->HapticPreview();
+        REQUIRE(preview.CanPreviewHaptic(Left));
+        fixture.script.actions.haptic.boundCount = 1;
+        const auto receipt = RequireValue(preview.QueueHapticPreview({Left, 0.45F, Duration::FromMilliseconds(500)}));
+        fixture.play->PumpHapticPreview();
+        REQUIRE(preview.ReadHapticPreview(receipt) == Editor::EditorXrHapticPreviewState::Submitted);
+
+        InterruptFocusCutoff(fixture, *observed, source);
+        const auto neutral = fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, player);
+        CHECK_FALSE(neutral.down);
+        CHECK(neutral.released);
+        CheckFocusCutoffWithdrawn(fixture, player, receipt);
+        if (source != NativeFailure) {
+            CHECK(fixture.play->ReadInspection().status == Editor::EditorXrInspectionStatus::Unfocused);
+            RecoverFocusCutoff(fixture, *observed, source, pointer->source);
+        }
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
     TEST_CASE("Installed Play previews vibration through the assigned controller and exact app receipt", "[xr][application][haptics]") {
         using enum XR::XRProjectFeaturePolicy;
         using enum Editor::EditorXrHapticHand;
@@ -3527,6 +4442,100 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK_FALSE(hands.live[1]);
     }
 
+    TEST_CASE("Installed XR Play preserves articulated fingertip tracking through palm occlusion",
+              "[xr][application][play][hands][partial-joints]") {
+        using enum XR::XRHandJoint;
+        using XR::XRProjectFeaturePolicy::OptionalDisable;
+        using XR::XRProjectFeaturePolicy::Unrequested;
+        auto document = OpenXRProduct::Json::parse(OpenXRProduct::InstalledProductFixture::BindingDocument());
+        document["poses"].push_back({{"profile", 1},
+                                     {"set", 1},
+                                     {"role", static_cast<unsigned>(XR::XRTrackedDeviceRole::LeftController)},
+                                     {"kind", static_cast<unsigned>(XR::XRTrackedPoseKind::Grip)},
+                                     {"path", "/user/hand/left/input/grip/pose"},
+                                     {"label", "Grip"}});
+        ApplicationFixture fixture{true, 6, Unrequested, OptionalDisable, Unrequested, false, document.dump()};
+        fixture.script.actions.tracking.enabled = true;
+        const auto mask = [](const XR::XRHandJoint joint) {
+            return std::uint32_t{1} << static_cast<unsigned>(joint);
+        };
+        auto &hands = fixture.script.hands;
+        constexpr Input::PlayerId player = 7;
+        auto scene = PublishPlay(fixture, player);
+        auto cutoff = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = cutoff.get();
+        REQUIRE(fixture.scheduler->AddParticipant(std::move(cutoff)).HasValue());
+        RequireValue(fixture.scheduler->Startup());
+        const auto runCutoff = [&](bool first = false) {
+            RequireValue(fixture.scheduler->RunFrame());
+            REQUIRE(observed->result.has_value());
+            RequireValue(*observed->result);
+            const auto select = fixture.router.ReadAction(fixture.inputContext, Input::ActionId{"select"}, player);
+            CHECK(select.down);
+            CHECK(select.pressed == first);
+            CHECK_FALSE(select.released);
+        };
+        const auto pinchDevice = [&] {
+            const auto gestures = fixture.play->ReadHandGestures();
+            REQUIRE(gestures.Candidates().size() == 1);
+            CHECK(gestures.Candidates()[0].kind == XR::XRHandGestureKind::Pinch);
+            CHECK(gestures.Candidates()[0].hand == XR::XRHandedness::Left);
+            return gestures.Candidates()[0].device;
+        };
+        const auto validateJoint = [&](const XR::XRDeviceId &device, XR::XRHandJoint joint, bool present) {
+            const auto sources = RequireValue(fixture.play->ReadInteractionSources(player));
+            const std::array probes{XR::XRInteractionProbe{device, joint, XR::XRInteractionDirectProbe{}, XR::XRTrackingConfidence::High}};
+            const auto captured = fixture.play->ReadInteractionCandidates(sources.Scope(), probes);
+            if (present)
+                CHECK(RequireValue(captured).Candidates().size() == 1);
+            else {
+                REQUIRE(captured.HasError());
+                CHECK(captured.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
+            }
+        };
+
+        hands.leftJointMask = mask(ThumbTip) | mask(IndexTip);
+        runCutoff(true);
+        const auto device = pinchDevice();
+        const auto initial = fixture.play->ReadInspection();
+        const auto hand =
+            std::ranges::find(initial.capabilities, XR::XRCapability::HandTracking, &Editor::EditorXrInspectionCapability::kind);
+        REQUIRE(hand != initial.capabilities.end());
+        CHECK(hand->observed == XR::XRCapabilityState::Available);
+        CHECK(initial.hands[0].validity.position[2] == 2);
+        validateJoint(device, IndexTip, true);
+        validateJoint(device, Palm, false);
+
+        hands.leftJointMask |= mask(Palm);
+        runCutoff();
+        CHECK(pinchDevice() == device);
+        validateJoint(device, Palm, true);
+        hands.leftJointMask = mask(IndexTip);
+        runCutoff();
+        CHECK(fixture.play->ReadHandGestures().Candidates().empty());
+        validateJoint(device, IndexTip, true);
+        validateJoint(device, Palm, false);
+
+        hands.leftActive = false;
+        runCutoff();
+        CHECK(fixture.play->ReadHandGestures().Candidates().empty());
+        const auto lost = fixture.play->ReadInspection();
+        CHECK(lost.hands[0].state == XR::XRTrackedDeviceState::TrackingLost);
+        CHECK(lost.hands[0].generation == device.slot.generation);
+        CHECK(lost.hands[0].validity.position[2] == 0);
+
+        hands.leftActive = true;
+        hands.leftJointMask = mask(ThumbTip) | mask(IndexTip);
+        runCutoff();
+        CHECK(pinchDevice() == device);
+        CHECK(fixture.play->ReadInspection().trackingRevision > lost.trackingRevision);
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK_FALSE(hands.live[0]);
+        CHECK_FALSE(hands.live[1]);
+    }
+
     TEST_CASE("Signed Play observes a tracked native reference only for its exact render frame and generation",
               "[xr][application][play][spaces]") {
         const bool fullyTracked = GENERATE(true, false);
@@ -3792,21 +4801,64 @@ namespace Horo::Tests::OpenXRApplication {
         REQUIRE(RequireValue(fixture.ClosePlay()));
     }
 
+    TEST_CASE("Installed XR Play reports Character queue pressure and recovers after the queue drains",
+              "[xr][application][play][locomotion][backpressure]") {
+        using enum XR::XRLocomotionAdmission;
+        LocomotionPressureFixture fixture;
+        auto scene = PublishPlay(fixture.application, 7);
+        fixture.Start();
+        LocomotionLogCapture log;
+        log.Start();
+        fixture.saturated = true;
+        fixture.Sample();
+        REQUIRE(fixture.movement.movementCount == 1);
+        CHECK(fixture.movement.movements.front().controller == fixture.character.competitor);
+        CHECK(fixture.movement.movements.front().desiredVelocityMetersPerSecond == Math::Vec3{});
+        CHECK(log.AcceptedWarnings() == 1);
+
+        fixture.Sample();
+        CHECK(fixture.character.world->TickStatistics().commandOverflowCount == 2);
+        CHECK(log.AcceptedWarnings() == 1);
+
+        fixture.saturated = false;
+        fixture.Sample();
+        REQUIRE(fixture.movement.movementCount == 1);
+        CHECK(fixture.movement.movements.front().controller == fixture.character.controller);
+        REQUIRE(fixture.movement.movements.front().desiredVelocityMetersPerSecond);
+        CHECK(fixture.movement.movements.front().desiredVelocityMetersPerSecond->z < 0.0F);
+        CHECK(log.AcceptedWarnings() == 1);
+
+        fixture.saturated = true;
+        fixture.Sample();
+        CHECK(fixture.character.world->TickStatistics().commandOverflowCount == 3);
+        CHECK(log.AcceptedWarnings() == 2);
+        log.Publish();
+        CHECK(log.Rejections(Full) == 2);
+        CHECK(log.Rejections(Busy) == 0);
+
+        fixture.application.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.application.ClosePlay()));
+    }
+
     TEST_CASE("Installed XR Play gates authored teleport at the Character commit", "[xr][application][play][locomotion][teleport]") {
         using namespace Character::TestDetail;
         enum class TeleportRoute {
             Primary,
             ReducedMotionOptIn,
-            ReducedMotionOptOut
+            ReducedMotionOptOut,
+            ReducedMotionWithoutAlternative
         };
-        const auto route = GENERATE(TeleportRoute::Primary, TeleportRoute::ReducedMotionOptIn, TeleportRoute::ReducedMotionOptOut);
+        const auto route = GENERATE(TeleportRoute::Primary, TeleportRoute::ReducedMotionOptIn, TeleportRoute::ReducedMotionOptOut,
+                                    TeleportRoute::ReducedMotionWithoutAlternative);
         const bool alternative = route != TeleportRoute::Primary;
-        const bool shouldTeleport = route != TeleportRoute::ReducedMotionOptOut;
+        const bool shouldTeleport = route == TeleportRoute::Primary || route == TeleportRoute::ReducedMotionOptIn;
         CAPTURE(alternative, shouldTeleport);
         auto document = OpenXRProduct::Json::parse(OpenXRProduct::InstalledProductFixture::BindingDocument());
         auto &locomotion = document["locomotion"];
         locomotion = {{"actor", 17}, {"speedMetersPerSecond", 2.5}};
-        locomotion[alternative ? "reducedMotionTeleport" : "teleport"] = {{"action", "select"}, {"maximumDistanceMeters", 6.0}};
+        if (route != TeleportRoute::ReducedMotionWithoutAlternative)
+            locomotion[alternative ? "reducedMotionTeleport" : "teleport"] = {{"action", "select"}, {"maximumDistanceMeters", 6.0}};
         const auto addPose = [&](const XR::XRTrackedDeviceRole role, const XR::XRTrackedPoseKind kind, const char *path,
                                  const char *label) {
             document["poses"].push_back({{"profile", 1},
@@ -3824,13 +4876,35 @@ namespace Horo::Tests::OpenXRApplication {
         }
         ConfigurationResolutionRequest settings;
         settings.invocation.emplace(SettingKey{"xr.locomotion.reduced_motion"}, ConfigurationInputValue{alternative, std::nullopt});
+        const bool requestAlternative =
+            route == TeleportRoute::ReducedMotionOptIn || route == TeleportRoute::ReducedMotionWithoutAlternative;
         settings.invocation.emplace(SettingKey{"xr.locomotion.teleport_when_reduced"},
-                                    ConfigurationInputValue{route == TeleportRoute::ReducedMotionOptIn, std::nullopt});
+                                    ConfigurationInputValue{requestAlternative, std::nullopt});
+        settings.invocation.emplace(SettingKey{"xr.locomotion.maximum_vignette_percent"},
+                                    ConfigurationInputValue{std::int64_t{40}, std::nullopt});
+        settings.invocation.emplace(SettingKey{"xr.locomotion.artificial_speed_cap_centimeters_per_second"},
+                                    ConfigurationInputValue{std::int64_t{250}, std::nullopt});
         ApplicationFixture fixture{document.dump(), std::move(settings), alternative ? 9 : 6};
         fixture.script.actions.tracking.enabled = true;
         fixture.script.actions.tracking.suggestedPoseBindings = static_cast<unsigned>(document["poses"].size());
         fixture.script.actions.sample.boolean = XR_FALSE;
-        auto scene = PublishPlay(fixture, Input::PlayerId{7});
+        fixture.CreatePlay();
+        using Editor::EditorXrTeleportAlternative;
+        const auto comfort = fixture.play->ReadSetup().comfort;
+        CHECK(comfort.has_value());
+        if (comfort) {
+            CHECK(comfort->reducedMotion == alternative);
+            CHECK(comfort->locomotion ==
+                  (alternative ? Editor::EditorXrLocomotionMode::ArmSwing : Editor::EditorXrLocomotionMode::Teleport));
+            CHECK(comfort->maximumVignetteOpacity == 0.4F);
+            CHECK(comfort->artificialSpeedCapMetersPerSecond == 2.5F);
+            CHECK_FALSE(comfort->snapTurnAngleDegrees);
+            const auto expected = route == TeleportRoute::ReducedMotionOptIn    ? EditorXrTeleportAlternative::Selected
+                                  : route == TeleportRoute::ReducedMotionOptOut ? EditorXrTeleportAlternative::Available
+                                                                                : EditorXrTeleportAlternative::Unavailable;
+            CHECK(comfort->teleportAlternative == expected);
+        }
+        auto scene = ActivatePlay(fixture, Input::PlayerId{7});
         auto character = SpawnedActiveWorldWithController();
         const auto runtime = fixture.scene->View().RuntimeId();
         const auto before = RequireValue(character.world->ControllerTransform(character.controller));
@@ -3914,6 +4988,162 @@ namespace Horo::Tests::OpenXRApplication {
         sample();
         CHECK(probe.queries == 2 * expectedQueries);
         CHECK(RequireValue(character.world->ControllerTransform(character.controller)).position == committed.position);
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("XR World UI owns a held select gesture before authored teleport runs", "[xr][application][play][locomotion][world_ui]") {
+        using namespace Character::TestDetail;
+        using Routing = Host::OpenXRWorldUiPressRouting;
+        enum class Case {
+            Consumed,
+            Unresolved,
+            OtherAction,
+            OtherController,
+            StaleCutoff
+        };
+        const auto mode = GENERATE(Case::Consumed, Case::Unresolved, Case::OtherAction, Case::OtherController, Case::StaleCutoff);
+        const bool right = mode == Case::OtherController;
+        const bool distinct = right || mode == Case::OtherAction;
+        const bool ownsHeldPress = mode == Case::Consumed || mode == Case::Unresolved;
+        CAPTURE(right, distinct, ownsHeldPress);
+        auto document = OpenXRProduct::Json::parse(PointerBindingDocument());
+        if (distinct) {
+            const auto role = right ? XR::XRTrackedDeviceRole::RightController : XR::XRTrackedDeviceRole::LeftController;
+            auto action = document["actions"][0];
+            action["id"] = "teleport";
+            action["label"] = "Teleport";
+            action["role"] = static_cast<unsigned>(role);
+            document["actions"].push_back(action);
+            auto control = document["controls"][0];
+            control["id"] = 2;
+            control["role"] = action["role"];
+            control["path"] = right ? "/user/hand/right/input/select/click" : "/user/hand/left/input/menu/click";
+            document["controls"].push_back(control);
+            document["suggestions"].push_back({{"action", "teleport"}, {"profile", 1}, {"control", 2}});
+            if (right) {
+                auto aim = document["poses"][0];
+                aim["role"] = action["role"];
+                aim["path"] = "/user/hand/right/input/aim/pose";
+                document["poses"].push_back(aim);
+            }
+        }
+        document["locomotion"] = {{"actor", 17},
+                                  {"speedMetersPerSecond", 2.5},
+                                  {"teleport", {{"action", distinct ? "teleport" : "select"}, {"maximumDistanceMeters", 6.0}}}};
+        ConfigurationResolutionRequest settings;
+        if (right)
+            settings.invocation.emplace(SettingKey{"xr.limits.devices"}, ConfigurationInputValue{std::int64_t{3}, std::nullopt});
+        ApplicationFixture fixture{document.dump(), std::move(settings), right ? 7 : 6};
+        fixture.script.actions.tracking.enabled = true;
+        fixture.script.actions.tracking.suggestedPoseBindings = static_cast<unsigned>(document["poses"].size());
+        if (distinct)
+            fixture.script.actions.secondScalarLabel = "Teleport";
+        fixture.script.actions.sample.boolean = XR_FALSE;
+        constexpr Input::PlayerId player = 7;
+        auto scene = PublishPlay(fixture, player);
+        auto character = SpawnedActiveWorldWithController();
+        const auto runtime = fixture.scene->View().RuntimeId();
+        const auto original = RequireValue(character.world->ControllerTransform(character.controller)).position;
+
+        struct DestinationProbe final {
+            Math::Vec3 target{0.25F, 1.0F, 0.5F};
+            unsigned queries{};
+            unsigned queues{};
+            std::optional<Character::CharacterTeleportRequest> queued;
+        } probe;
+
+        const Host::OpenXRPlayTeleportStep teleport{&probe, [](void *context, const Math::Ray &) -> Result<std::optional<Math::Vec3>> {
+            auto &state = *static_cast<DestinationProbe *>(context);
+            ++state.queries;
+            return Result<std::optional<Math::Vec3>>::Success(state.target);
+        }, [](void *context, const Character::CharacterTeleportRequest &request, const CancellationToken &lifetime) {
+            CHECK_FALSE(lifetime.IsCancellationRequested());
+            auto &state = *static_cast<DestinationProbe *>(context);
+            ++state.queues;
+            state.queued = request;
+            return Result<void>::Success();
+        }};
+
+        auto input = std::make_unique<AppInputSample>(*fixture.play);
+        auto *observed = input.get();
+        Routing routing = Routing::Scene;
+        std::optional<XR::XRInteractionCutoff> previous;
+        unsigned heldReports{};
+        observed->onInput = [&](const Runtime::FrameContext &context) {
+            auto pointer = fixture.play->ReadWorldUiPointer(player);
+            if (pointer && !pointer->sample.selectDown)
+                previous = pointer->cutoff;
+            if (routing != Routing::Scene) {
+                REQUIRE(pointer);
+                REQUIRE(pointer->sample.selectDown);
+                ++heldReports;
+                if (mode == Case::StaleCutoff) {
+                    REQUIRE(previous);
+                    pointer->cutoff = *previous;
+                }
+            }
+            fixture.play->ObserveWorldUiPressRouting(context, player, pointer, routing);
+        };
+        using FixedAccess = Character::Detail::CharacterSceneFixedAccess;
+        OverlapProbe clearance{.calls = 1};
+        unsigned fixedTicks{};
+        observed->onFixed = [&](const Runtime::FixedStepContext &step) {
+            ++fixedTicks;
+            RequireValue(StageTestLocomotion(*fixture.play, runtime, character.controller, *character.world, step, &teleport));
+            RequireValue(FixedAccess::Stage(*character.world, {step.simulationTick, step.attemptNumber},
+                                            {.delta = step.fixedDelta,
+                                             .query = clearance.Context(character.world->Descriptor(), step.simulationTick),
+                                             .teleport = std::exchange(probe.queued, std::nullopt)}));
+        };
+        observed->onCommit = [&](const Runtime::FixedStepContext &step) noexcept {
+            FixedAccess::Commit(*character.world, {step.simulationTick, step.attemptNumber});
+            PublishTestLocomotion(*fixture.play, runtime, character.controller, *character.world, step);
+        };
+        RequireValue(fixture.scheduler->AddParticipant(std::move(input)));
+        RequireValue(fixture.scheduler->Startup());
+        const auto sample = [&](const bool advance = true) {
+            if (advance)
+                fixture.schedulerClock.Advance(Duration::FromMilliseconds(10));
+            fixture.script.clock.sample += 1'000'000;
+            RequireValue(fixture.scheduler->RunFrame());
+            REQUIRE(observed->result);
+            RequireValue(*observed->result);
+        };
+        sample(false);
+        sample();
+        sample();
+        REQUIRE(fixedTicks != 0);
+        REQUIRE(previous);
+
+        fixture.script.actions.sample.boolean = XR_TRUE;
+        routing = mode == Case::Unresolved ? Routing::Unresolved : Routing::WorldUi;
+        const auto beforePress = fixedTicks;
+        sample(false);
+        CHECK(fixedTicks == beforePress);
+        CHECK(heldReports == 1);
+        CHECK(probe.queries == 0);
+
+        routing = Routing::Scene;
+        sample();  // A new Input cutoff loses the canvas while the same press remains held.
+        REQUIRE(fixedTicks > beforePress);
+        const unsigned initialTeleports = ownsHeldPress ? 0U : 1U;
+        CHECK(probe.queries == initialTeleports);
+        CHECK(probe.queues == initialTeleports);
+        CHECK(RequireValue(character.world->ControllerTransform(character.controller)).position ==
+              (ownsHeldPress ? original : probe.target));
+        sample();
+        CHECK(probe.queries == initialTeleports);
+        CHECK(probe.queues == initialTeleports);
+
+        fixture.script.actions.sample.boolean = XR_FALSE;
+        sample();
+        fixture.script.actions.sample.boolean = XR_TRUE;
+        sample();
+        CHECK(probe.queries == initialTeleports + 1);
+        CHECK(probe.queues == initialTeleports + 1);
+        CHECK(RequireValue(character.world->ControllerTransform(character.controller)).position == probe.target);
         fixture.scheduler->Shutdown();
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
@@ -4956,8 +6186,16 @@ namespace Horo::Tests::OpenXRApplication {
 
     TEST_CASE("OpenXR Play locates presentation poses only when the projection image is ready",
               "[xr][application][play][frame][late-pose]") {
+        using Deadline = XR::OpenXRInternal::NativeFrameDeadline;
+        XR::OpenXRInternal::NativeFrameMetricHandles metrics;
+#if HORO_ENABLE_TELEMETRY
+        OpenXR::FrameMetricRecorder recorder;
+        recorder.Start();
+        metrics = recorder.handles;
+#endif
         ApplicationFixture fixture{true};
-        auto scene = PublishPlay(fixture);
+        fixture.CreatePlay({}, metrics);
+        auto scene = ActivatePlay(fixture, std::nullopt);
         auto cutoff = std::make_unique<AppInputSample>(*fixture.play);
         REQUIRE(fixture.scheduler->AddParticipant(std::move(cutoff)).HasValue());
         REQUIRE(fixture.scheduler->Startup().HasValue());
@@ -4976,10 +6214,12 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK(script.frames.waits == 1);
         CHECK(script.swapchain.releases == 0);
 
+        [[maybe_unused]] std::array<unsigned, 4> expectedDeadlines{};
         script.swapchain.timeout = false;
         SECTION("the renderer and compositor use one late view pose at the original prediction") {
             script.presentation.eyeHeight = 0.125F;
             REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(2)));
+            expectedDeadlines[static_cast<std::size_t>(Deadline::WithinBudget)] = 1;
             CHECK(located() == previousLocations + 1);
             CHECK(script.presentation.time == script.frames.prediction);
             auto frame = RequireValue(fixture.frontend->BeginFrame({2, {8, 8}}));
@@ -5005,8 +6245,47 @@ namespace Horo::Tests::OpenXRApplication {
         SECTION("an expired frame is retired without sampling obsolete views") {
             script.clock.sample = 100'000'000;
             REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(2)));
+            expectedDeadlines[static_cast<std::size_t>(Deadline::DisplayMissed)] = 1;
             CHECK(located() == previousLocations);
             CHECK(script.frames.layers == 0);
+        }
+        SECTION("image wait crossing the CPU or display deadline cannot admit a projection") {
+            const auto deadline = GENERATE(Deadline::CpuSubmissionMissed, Deadline::DisplayMissed);
+            script.swapchain.afterCall = [&](const std::string_view operation) {
+                if (operation == "wait")
+                    script.clock.sample = script.frames.prediction - (deadline == Deadline::CpuSubmissionMissed ? 1 : 0);
+            };
+            const auto prepared = fixture.play->PrepareRenderFrame(2);
+            script.swapchain.afterCall = {};
+            CHECK_FALSE(RequireValue(prepared));
+            CHECK(script.frames.ends == 1);
+            CHECK(script.swapchain.releases == 1);
+            expectedDeadlines[static_cast<std::size_t>(deadline)] = 1;
+            if (prepared.Value())
+                RequireValue(fixture.play->FinishGui(false));
+            RequireValue(fixture.play->ProgressRenderTail());
+            CHECK(script.frames.layers == 0);
+            CHECK(fixture.vulkan->native.encoded.renderingCalls.empty());
+        }
+        SECTION("clock conversion failure after locating the presentation pose retains actionable zero-layer debt") {
+            script.clock.onConvert = [&] {
+                if (located() > previousLocations)
+                    script.clock.result = XR_ERROR_TIME_INVALID;
+            };
+            const auto prepared = fixture.play->PrepareRenderFrame(2);
+            script.clock.onConvert = {};
+            script.clock.result = XR_SUCCESS;
+            CHECK(prepared.HasError());
+            if (prepared.HasError()) {
+                CHECK(prepared.ErrorValue().code.Value() == XR::XRErrors::OperationUnavailable.code.Value());
+                CHECK(prepared.ErrorValue().message.find(std::to_string(XR_ERROR_TIME_INVALID)) != std::string::npos);
+            } else if (prepared.Value()) {
+                RequireValue(fixture.play->FinishGui(false));
+            }
+            expectedDeadlines.back() = 1;
+            RequireValue(fixture.play->ProgressRenderTail());
+            CHECK(script.frames.layers == 0);
+            CHECK(fixture.vulkan->native.encoded.renderingCalls.empty());
         }
         CHECK(script.frames.waits == 1);
         CHECK(script.frames.ends == 1);
@@ -5016,6 +6295,353 @@ namespace Horo::Tests::OpenXRApplication {
         fixture.scheduler->Shutdown();
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
+#if HORO_ENABLE_TELEMETRY
+        recorder.Finish();
+        for (unsigned index = 0; index < expectedDeadlines.size(); ++index)
+            CHECK(recorder.sink->Total("horo.xr.cpu_deadline", index) == expectedDeadlines[index]);
+#endif
+    }
+
+    namespace {
+        enum class FrameFailurePoint : std::uint8_t {
+            Wait,
+            Begin,
+            End
+        };
+
+        /** @brief Drives the ordinary frame entry through the exact native failure under test. */
+        Result<void> FailNativeFrame(ApplicationFixture &fixture, const FrameFailurePoint point, const XrResult failure) {
+            auto &frames = fixture.script.frames;
+            if (point == FrameFailurePoint::Wait)
+                frames.waitResult = failure;
+            if (point == FrameFailurePoint::Begin)
+                frames.beginResult = failure;
+            const auto prepared = fixture.play->PrepareRenderFrame(1);
+            if (prepared.HasError())
+                return Result<void>::Failure(prepared.ErrorValue());
+            REQUIRE(point == FrameFailurePoint::End);
+            REQUIRE(prepared.Value());
+            auto frame = RequireValue(fixture.frontend->BeginFrame({1, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+            RequireValue(fixture.play->ProgressRenderTail());
+            CHECK(frames.ends == 0);
+            fixture.vulkan->native.commandState.state.Complete();
+            frames.endResult = failure;
+            return fixture.play->ProgressRenderTail();
+        }
+    }  // namespace
+
+    TEST_CASE("Native frame loss withdraws installed Play admission before the next event", "[xr][application][play][frame][recovery]") {
+        const auto point = GENERATE(FrameFailurePoint::Wait, FrameFailurePoint::Begin, FrameFailurePoint::End);
+        const auto failure = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE);
+        const bool loss = failure != XR_ERROR_RUNTIME_FAILURE;
+        CAPTURE(point, failure);
+        using enum XR::XRProjectFeaturePolicy;
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, PointerBindingDocument()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        auto sampler = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = sampler.get();
+        RequireValue(fixture.scheduler->AddParticipant(std::move(sampler)));
+        RequireValue(fixture.scheduler->Startup());
+        fixture.script.clock.sample = 1;
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        REQUIRE(fixture.play->ReadWorldUiPointer(player));
+        REQUIRE(fixture.play->ReadSetup().rendererReady);
+
+        const auto failed = FailNativeFrame(fixture, point, failure);
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        const auto inspection = fixture.play->ReadInspection();
+        using Editor::EditorXrInspectionStatus;
+        CHECK(inspection.status == (loss ? EditorXrInspectionStatus::Stale : EditorXrInspectionStatus::Current));
+        CHECK(fixture.play->ReadWorldUiPointer(player).has_value() == !loss);
+        if (loss) {
+            CHECK(inspection.trackingRevision == 0);
+            CHECK_FALSE(inspection.focused);
+        }
+        CHECK(fixture.play->ReadSetup().rendererReady == (failure != XR_ERROR_INSTANCE_LOST));
+        CHECK(fixture.script.frames.ends == (point == FrameFailurePoint::End ? 1 : 0));
+        CHECK(fixture.script.swapchain.releases == (point == FrameFailurePoint::End ? 1 : 0));
+        CHECK(fixture.script.events.exits == 0);
+
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(fixture.script.frames.ends == (point == FrameFailurePoint::End ? 1 : 0));
+        if (loss) {
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+        }
+        CHECK(fixture.script.native.liveSessions == 0);
+    }
+
+    namespace {
+        /** @brief Injects one late native presentation failure after the current Input cutoff and image import. */
+        Result<bool> FailPresentationLocate(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
+            auto &script = fixture.script;
+            if (failure != XR_SUCCESS) {
+                script.native.fail = operation;
+                script.native.failureResult = failure;
+            } else if (operation == "locate-views") {
+                script.presentation.malformedFov = true;
+            } else {
+                script.actions.tracking.flags = XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
+            }
+            const auto prior = std::ranges::count(script.native.calls, operation);
+            auto prepared = fixture.play->PrepareRenderFrame(1);
+            script.native.fail = {};
+            CHECK(std::ranges::count(script.native.calls, operation) == prior + 1);
+            CHECK(script.swapchain.imageCalls.size() == 2);
+            CHECK(script.swapchain.releases == 0);
+            return prepared;
+        }
+
+        /** @brief Confirms that only definitive owner loss abandons the normal native frame tail. */
+        void CheckPresentationLossTail(ApplicationFixture &fixture, const bool loss) {
+            RequireValue(fixture.play->ProgressRenderTail());
+            const auto &script = fixture.script;
+            CHECK(script.frames.ends == (loss ? 0 : 1));
+            CHECK(script.frames.layers == 0);
+            CHECK(script.swapchain.imageCalls.size() == (loss ? 2 : 3));
+            CHECK(script.swapchain.releases == (loss ? 0 : 1));
+            CHECK(script.swapchain.destroys == 0);
+            CHECK(fixture.vulkan->native.encoded.renderingCalls.empty());
+        }
+    }  // namespace
+
+    TEST_CASE("Definitive late OpenXR presentation loss withdraws the installed current action and frame",
+              "[xr][application][play][frame][recovery][late-pose]") {
+        const auto operation = GENERATE(std::string_view{"locate-views"}, std::string_view{"locate-space"});
+        const auto failure =
+            GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE, XR_SESSION_LOSS_PENDING, XR_SUCCESS);
+        const bool loss = failure == XR_ERROR_SESSION_LOST || failure == XR_ERROR_INSTANCE_LOST;
+        CAPTURE(operation, failure);
+        using enum XR::XRProjectFeaturePolicy;
+        using Editor::EditorXrInspectionStatus;
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, PointerBindingDocument()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        auto sampler = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = sampler.get();
+        RequireValue(fixture.scheduler->AddParticipant(std::move(sampler)));
+        RequireValue(fixture.scheduler->Startup());
+        fixture.script.clock.sample = 1;
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        REQUIRE(fixture.play->ReadWorldUiPointer(player));
+
+        const auto failed = FailPresentationLocate(fixture, operation, failure);
+        REQUIRE(failed.HasError());
+        if (failure != XR_SUCCESS) {
+            const auto &expected =
+                loss || failure == XR_SESSION_LOSS_PENDING ? XR::XRErrors::RuntimeUnavailable : XR::XRErrors::OperationUnavailable;
+            CHECK(failed.ErrorValue().domain.Value() == expected.domain.Value());
+            CHECK(failed.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        }
+        const auto inspection = fixture.play->ReadInspection();
+        CHECK(inspection.status == (loss ? EditorXrInspectionStatus::Stale : EditorXrInspectionStatus::Current));
+        CHECK(fixture.play->ReadWorldUiPointer(player).has_value() == !loss);
+        CHECK(fixture.play->ReadSetup().rendererReady == (failure != XR_ERROR_INSTANCE_LOST));
+        CheckPresentationLossTail(fixture, loss);
+
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(fixture.script.swapchain.destroys == 1);
+        if (loss) {
+            CHECK(fixture.script.frames.ends == 0);
+            CHECK(fixture.script.swapchain.imageCalls.size() == 2);
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+        }
+    }
+
+    namespace {
+        /** @brief Drives the installed color owner to the native image call under test. */
+        Result<void> FailColorImage(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
+            auto &swapchain = fixture.script.swapchain;
+            if (operation != "release") {
+                swapchain.fail = operation;
+                swapchain.failure = failure;
+                const auto prepared = fixture.play->PrepareRenderFrame(1);
+                swapchain.fail = {};
+                return prepared.HasError() ? Result<void>::Failure(prepared.ErrorValue()) : Result<void>::Success();
+            }
+            REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(1)));
+            auto frame = RequireValue(fixture.frontend->BeginFrame({1, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+            RequireValue(fixture.play->ProgressRenderTail());
+            fixture.vulkan->native.commandState.state.Complete();
+            swapchain.fail = operation;
+            swapchain.failure = failure;
+            auto retired = fixture.play->ProgressRenderTail();
+            swapchain.fail = {};
+            return retired;
+        }
+    }  // namespace
+
+    namespace {
+        /** @brief Stages signed paired allocations through the actual coordinated reprojection route. */
+        void PrepareCoordinatedLossFixture(ApplicationFixture &fixture) {
+            using namespace Render;
+
+            struct ScriptedColdKernel final : IResidentStereoCoverageReducer {};
+
+            static constexpr std::array<std::int64_t, 3> formats{VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                                                 VK_FORMAT_D32_SFLOAT};
+            fixture.script.census.formats = formats.size();
+            fixture.script.census.formatPublication = formats;
+            const auto motion = ApplicationVulkanFixture::CookMotion();
+            fixture.viewport->StageXrMotionProgram(
+                RequireValue(Editor::LoadEditorVulkanMultiviewMotionCook(motion.compiled.payload,
+                                                                         RequireValue(EncodeReflectedShaderArtifact(motion.reflected)))));
+            const auto coverage = ApplicationVulkanFixture::CookCoverage();
+            fixture.viewport->StageXrCoverageProgram(RequireValue(
+                Editor::LoadEditorVulkanMultiviewCoverageCook(coverage.compiled.payload,
+                                                              RequireValue(EncodeReflectedShaderArtifact(coverage.reflected)))));
+            fixture.viewport->StageXrCoverageReductionProgram({{1}});
+            fixture.vulkan->port.prepareColdReduction = [](const auto &) -> Result<std::shared_ptr<IResidentStereoCoverageReducer>> {
+                return Result<std::shared_ptr<IResidentStereoCoverageReducer>>::Success(std::make_shared<ScriptedColdKernel>());
+            };
+            fixture.script.clock.sample = 1;
+        }
+
+        /** @brief Publishes accepted recording without forcing the fake queue to finish. */
+        void SubmitAuxiliaryLossFrame(ApplicationFixture &fixture, const std::uint64_t number) {
+            auto frame = RequireValue(fixture.frontend->BeginFrame({number, {8, 8}}));
+            RequireValue(fixture.play->ExecuteRenderFrame(frame, {}));
+            RequireValue(frame.Present());
+            RequireValue(fixture.play->FinishGui(true));
+        }
+
+        /** @brief Drives coordinated acquire/wait or omitted release on the first auxiliary owner. */
+        Result<void> FailCoordinatedImage(ApplicationFixture &fixture, const std::string_view operation, const XrResult failure) {
+            auto &swapchain = fixture.script.swapchain;
+            if (operation == "release") {
+                swapchain.timeoutSwapchain = OpenXR::NativeHandle<XrSwapchain>(2);
+                REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(2)));
+                SubmitAuxiliaryLossFrame(fixture, 2);
+            }
+            swapchain.failureSwapchain = OpenXR::NativeHandle<XrSwapchain>(1);
+            swapchain.fail = operation;
+            swapchain.failure = failure;
+            auto call = [&]() -> Result<void> {
+                if (operation == "release")
+                    return fixture.play->ProgressRenderTail();
+                const auto prepared = fixture.play->PrepareRenderFrame(2);
+                return prepared.HasError() ? Result<void>::Failure(prepared.ErrorValue()) : Result<void>::Success();
+            }();
+            swapchain.fail = {};
+            swapchain.timeoutSwapchain = XR_NULL_HANDLE;
+            return call;
+        }
+    }  // namespace
+
+    TEST_CASE("Definitive first auxiliary image loss stops coordinated Play and its sibling native image calls",
+              "[xr][application][play][reprojection][recovery]") {
+        const auto operation = GENERATE(std::string_view{"acquire"}, std::string_view{"wait"}, std::string_view{"release"});
+        using enum XR::XRProjectFeaturePolicy;
+        ApplicationFixture fixture{true, 5, Unrequested, Unrequested, Unrequested, true};
+        PrepareCoordinatedLossFixture(fixture);
+        auto scene = PublishPlay(fixture);
+        REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(1)));
+        SubmitAuxiliaryLossFrame(fixture, 1);
+        fixture.vulkan->native.commandState.state.Complete();
+        RequireValue(fixture.play->ProgressRenderTail());
+        REQUIRE(fixture.script.frames.ends == 1);
+        fixture.script.frames.prediction += 1'000'000;
+
+        const auto failure = XR_ERROR_INSTANCE_LOST;
+        const auto failed = FailCoordinatedImage(fixture, operation, failure);
+        CAPTURE(operation);
+        CHECK(failed.HasError());
+        if (failed.HasError())
+            CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        auto &swapchain = fixture.script.swapchain;
+        using ImageCall = std::pair<std::string_view, XrSwapchain>;
+        const ImageCall expected{operation, OpenXR::NativeHandle<XrSwapchain>(1)};
+        const auto faultCall = std::ranges::find(swapchain.imageCalls, expected);
+        REQUIRE(faultCall != swapchain.imageCalls.end());
+        CHECK(std::next(faultCall) == swapchain.imageCalls.end());
+        CHECK_FALSE(fixture.play->ReadSetup().rendererReady);
+        const auto inspection = fixture.play->ReadInspection().status;
+        CHECK(inspection == Editor::EditorXrInspectionStatus::Stale);
+        CHECK(fixture.script.frames.ends == 1);
+        CHECK(swapchain.destroys == 0);
+
+        if (inspection != Editor::EditorXrInspectionStatus::Stale) {
+            fixture.script.events.Push(XR_SESSION_STATE_LOSS_PENDING);
+            RequireValue(fixture.play->PollEvents());
+        }
+        if (operation == "release" && failed.HasError() && inspection == Editor::EditorXrInspectionStatus::Stale) {
+            CHECK_FALSE(RequireValue(fixture.play->Close()));
+            CHECK(swapchain.destroys < 3);
+            CHECK(fixture.script.native.liveSessions == 1);
+        }
+        fixture.vulkan->native.commandState.state.Complete();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(swapchain.destroys == 3);
+        CHECK(fixture.script.frames.ends == 1);
+    }
+
+    TEST_CASE("Native color image loss withdraws installed Play before the next event", "[xr][application][play][frame][recovery]") {
+        const auto operation = GENERATE(std::string_view{"acquire"}, std::string_view{"wait"}, std::string_view{"release"});
+        const auto failure = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST, XR_ERROR_RUNTIME_FAILURE);
+        const bool loss = failure != XR_ERROR_RUNTIME_FAILURE;
+        CAPTURE(operation, failure);
+        using enum XR::XRProjectFeaturePolicy;
+        constexpr Input::PlayerId player = 7;
+        ApplicationFixture fixture{true, 6, Unrequested, Unrequested, Unrequested, false, PointerBindingDocument()};
+        fixture.script.actions.tracking.enabled = true;
+        auto scene = PublishPlay(fixture, player);
+        auto sampler = std::make_unique<AppInputSample>(*fixture.play);
+        const auto *observed = sampler.get();
+        RequireValue(fixture.scheduler->AddParticipant(std::move(sampler)));
+        RequireValue(fixture.scheduler->Startup());
+        fixture.script.clock.sample = 1;
+        RequireValue(fixture.scheduler->RunFrame());
+        REQUIRE(observed->result);
+        RequireValue(*observed->result);
+        REQUIRE(fixture.play->ReadWorldUiPointer(player));
+
+        const auto failed = FailColorImage(fixture, operation, failure);
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+        using Editor::EditorXrInspectionStatus;
+        const auto inspection = fixture.play->ReadInspection();
+        CHECK(inspection.status == (loss ? EditorXrInspectionStatus::Stale : EditorXrInspectionStatus::Current));
+        CHECK(fixture.play->ReadWorldUiPointer(player).has_value() == !loss);
+        CHECK(fixture.play->ReadSetup().rendererReady == (failure != XR_ERROR_INSTANCE_LOST));
+        CHECK(fixture.script.frames.ends == 0);
+        const auto imageCalls = fixture.script.swapchain.imageCalls.size();
+        if (loss && inspection.status != EditorXrInspectionStatus::Stale) {
+            fixture.script.events.Push(XR_SESSION_STATE_LOSS_PENDING);
+            RequireValue(fixture.play->PollEvents());
+        }
+        fixture.scheduler->Shutdown();
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        if (loss) {
+            CHECK_FALSE(inspection.focused);
+            CHECK(inspection.trackingRevision == 0);
+            CHECK(fixture.script.swapchain.imageCalls.size() == imageCalls);
+            CHECK(fixture.script.events.exits == 0);
+            CHECK(fixture.script.events.ends == 0);
+            CHECK(fixture.script.frames.ends == 0);
+        }
+        CHECK(fixture.script.native.liveSessions == 0);
     }
 
     TEST_CASE("Real installed Play recovers a terminal native begin fault through repeated bounded Close",
@@ -5052,7 +6678,7 @@ namespace Horo::Tests::OpenXRApplication {
         const auto sampler = RequireValue(fixture.frontend->CreateSampler({}));
         const auto cooked = ApplicationVulkanFixture::Cook(true);
         const auto layout = RequireValue(Render::PrepareMaterialBindingLayout(cooked.reflected.reflection));
-        REQUIRE(RequireValue(Render::ComputeMaterialParameterBufferByteSize(layout, {1})) == 2612);
+        REQUIRE(RequireValue(Render::ComputeMaterialParameterBufferByteSize(layout, {1})) == 2640);
         REQUIRE(fixture.frontend->ProcessResourceRequests().HasValue());
         REQUIRE(fixture.frontend->ResourceOperationResult(sampler.operation).HasValue());
 
@@ -5093,12 +6719,8 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK(fixture.script.native.liveSessions == 0);
     }
 
-    TEST_CASE("Signed Play scales projection rectangles only from completed GPU timestamps", "[xr][application][play][frame][timing]") {
-        using Timing = ApplicationFixture::ProjectionTiming;
-        const auto timing = GENERATE(Timing::Unsupported, Timing::Supported);
-        const bool supported = timing == Timing::Supported;
-        ApplicationFixture fixture{timing};
-        auto scene = PublishPlay(fixture);
+    /** @brief Drives the ordinary projection timing policy through native submission, cancellation and observed queue completion. */
+    static void CheckProjectionTiming(ApplicationFixture &fixture, const bool adaptive, const XrSwapchain imageOwner) {
         auto &script = fixture.script;
         auto &graphics = fixture.vulkan->native.commandState.state;
         graphics.queryResults = {100, 1, 9'500'100, 1};
@@ -5108,7 +6730,7 @@ namespace Horo::Tests::OpenXRApplication {
         constexpr int scaled = recommended * 95 / 100;
         std::uint32_t observations{};
         for (std::uint64_t number = 1; number <= firstScaledFrame; ++number) {
-            CAPTURE(number, supported);
+            CAPTURE(number, adaptive);
             script.clock.sample = script.frames.prediction - script.frames.period / 2;
             REQUIRE(RequireValue(fixture.play->PrepareRenderFrame(number)));
             auto frame = RequireValue(fixture.frontend->BeginFrame({number, {8, 8}}));
@@ -5122,7 +6744,7 @@ namespace Horo::Tests::OpenXRApplication {
                 CHECK(graphics.queryReads == observations);
                 CHECK(script.frames.ends == number - 1);
                 graphics.Complete();
-                if (supported)
+                if (adaptive)
                     ++observations;
             }
             RequireValue(fixture.play->ProgressRenderTail());
@@ -5134,8 +6756,9 @@ namespace Horo::Tests::OpenXRApplication {
             } else {
                 REQUIRE(script.frames.layers == 1);
                 REQUIRE(script.frames.views == 2);
-                const auto expected = supported && number == firstScaledFrame ? scaled : recommended;
+                const auto expected = adaptive && number == firstScaledFrame ? scaled : recommended;
                 for (const auto &eye : std::span{script.frames.encoded}.first(2)) {
+                    CHECK(eye.subImage.swapchain == imageOwner);
                     CHECK(eye.subImage.imageRect.extent.width == expected);
                     CHECK(eye.subImage.imageRect.extent.height == expected);
                 }
@@ -5143,8 +6766,108 @@ namespace Horo::Tests::OpenXRApplication {
             script.frames.prediction += script.frames.period;
         }
         CHECK(graphics.waitCalls == 0);
+    }
+
+    TEST_CASE("Signed Play scales projection rectangles only from completed GPU timestamps", "[xr][application][play][frame][timing]") {
+        using Timing = ApplicationFixture::ProjectionTiming;
+        const auto timing = GENERATE(Timing::Unsupported, Timing::Supported);
+        ApplicationFixture fixture{timing};
+        auto scene = PublishPlay(fixture);
+        CheckProjectionTiming(fixture, timing == Timing::Supported, OpenXR::NativeHandle<XrSwapchain>(1));
         scene->Shutdown();
         REQUIRE(RequireValue(fixture.ClosePlay()));
+    }
+
+    TEST_CASE("Signed Play retains required fixed foveation across optional extension refusal",
+              "[xr][application][play][frame][timing][foveation][required-foveation]") {
+        enum class Route {
+            Supported,
+            OptionalExtensionRefused,
+            Missing
+        };
+        const auto route = GENERATE(Route::Supported, Route::OptionalExtensionRefused, Route::Missing);
+        CAPTURE(route);
+        ConfigurationResolutionRequest request;
+        request.invocation.emplace(SettingKey{"xr.features.fixed_foveation"},
+                                   ConfigurationInputValue{static_cast<std::int64_t>(XR::XRProjectFeaturePolicy::Required), std::nullopt});
+        ApplicationFixture fixture{ApplicationFixture::ProjectionTiming::Supported, route != Route::Missing, 2, std::move(request)};
+        auto &script = fixture.script;
+        if (route == Route::Missing) {
+            const auto discovery = fixture.session->PrepareDiscovery();
+            REQUIRE(discovery.HasError());
+            CHECK(discovery.ErrorValue().domain.Value() == XR::XRErrors::OperationUnsupported.domain.Value());
+            CHECK(discovery.ErrorValue().code.Value() == XR::XRErrors::OperationUnsupported.code.Value());
+            CHECK(std::ranges::count(script.native.calls, "instance") == 0);
+            CHECK(script.native.liveInstances == 0);
+            CHECK(script.native.liveSessions == 0);
+            return;
+        }
+        if (route == Route::OptionalExtensionRefused) {
+            script.native.gazeExtension = true;
+            script.native.refusedInstanceExtension = XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME;
+            ++script.native.extensionCount;
+        }
+        XR::OpenXRInternal::NativeFrameMetricHandles handles;
+#if HORO_ENABLE_TELEMETRY
+        OpenXR::FrameMetricRecorder metrics;
+        metrics.Start(256);
+        handles = metrics.handles;
+#endif
+        fixture.CreatePlay({}, handles);
+        CHECK(std::ranges::count(script.native.calls, "instance") == (route == Route::OptionalExtensionRefused ? 2 : 1));
+        CHECK(std::ranges::count(script.native.enabledExtensions, std::string{XR_HTC_FOVEATION_EXTENSION_NAME}) == 1);
+        CHECK(std::ranges::count(script.native.enabledExtensions, std::string{XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME}) == 0);
+        auto scene = ActivatePlay(fixture, std::nullopt);
+        REQUIRE(script.swapchain.foveationModes == std::vector{XR_FOVEATION_MODE_FIXED_HTC});
+        CHECK(script.swapchain.creates == 1);
+        CheckProjectionTiming(fixture, false, OpenXR::NativeHandle<XrSwapchain>(1));
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(script.swapchain.destroys == 1);
+#if HORO_ENABLE_TELEMETRY
+        metrics.Finish();
+        CHECK(metrics.sink->Total(XR::XRFeatureDecisionState::Required) == 1);
+        CHECK(metrics.sink->Total(XR::XRFeatureDecisionState::BaselineProjection) == 0);
+#endif
+    }
+
+    TEST_CASE("Signed Play uses adaptive resolution only when optional fixed foveation falls back",
+              "[xr][application][play][frame][timing][foveation]") {
+        using Timing = ApplicationFixture::ProjectionTiming;
+        const bool refused = GENERATE(false, true);
+        CAPTURE(refused);
+        ApplicationFixture fixture{Timing::Supported, true};
+        auto &swapchain = fixture.script.swapchain;
+        if (refused)
+            swapchain.fail = "foveation";
+        XR::OpenXRInternal::NativeFrameMetricHandles handles;
+#if HORO_ENABLE_TELEMETRY
+        OpenXR::FrameMetricRecorder metrics;
+        metrics.Start(256);
+        handles = metrics.handles;
+#endif
+        fixture.CreatePlay({}, handles);
+        auto scene = ActivatePlay(fixture, std::nullopt);
+        REQUIRE(swapchain.foveationModes == std::vector{XR_FOVEATION_MODE_FIXED_HTC});
+        CHECK(swapchain.fixedProjection[0].swapchain == OpenXR::NativeHandle<XrSwapchain>(1));
+        CHECK(swapchain.fixedProjection[1].swapchain == swapchain.fixedProjection[0].swapchain);
+        CHECK(swapchain.creates == (refused ? 2 : 1));
+        CHECK(swapchain.destroys == (refused ? 1 : 0));
+
+        CheckProjectionTiming(fixture, refused, OpenXR::NativeHandle<XrSwapchain>(refused ? 2 : 1));
+        CHECK(swapchain.foveationModes.size() == 1);
+        scene->Shutdown();
+        REQUIRE(RequireValue(fixture.ClosePlay()));
+        CHECK(swapchain.destroys == swapchain.creates);
+#if HORO_ENABLE_TELEMETRY
+        metrics.Finish();
+        using enum XR::XRFeatureDecisionState;
+        CHECK(metrics.sink->Total(OptionalEnabled) == (refused ? 0 : 1));
+        CHECK(metrics.sink->Total(BaselineProjection) == (refused ? 1 : 0));
+        CHECK(metrics.sink->Total(NotRequested) == 0);
+        CHECK(metrics.sink->Total(OptionalDisabled) == 0);
+        CHECK(metrics.sink->Total(Required) == 0);
+#endif
     }
 
     TEST_CASE("Real installed Play admits only the exact native queue-accepted projection", "[xr][application][play][frame][submission]") {

@@ -1,6 +1,7 @@
 #include "OpenXRActionBindings.h"
 #include "support/OpenXRActionBindingTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <format>
 #include <new>
@@ -87,6 +88,78 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR requires confirmed dispatch, paths and scalar action creation before attachment", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        fixture.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        SECTION("resolver returns an unconfirmed function pointer") {
+            fixture.session.script.malformedDispatch = "xrCreateAction";
+        }
+        SECTION("creation returns an unconfirmed set handle") {
+            fixture.session.script.fail = "create-set";
+        }
+        SECTION("creation returns an unconfirmed scalar action handle") {
+            fixture.session.script.fail = "create-action";
+        }
+        SECTION("resolution returns an unconfirmed controller route") {
+            fixture.script.unconfirmedPath = "/user/hand/left";
+        }
+        SECTION("resolution returns an unconfirmed interaction profile") {
+            fixture.script.unconfirmedPath = fixture.profilePaths.front().path;
+        }
+        SECTION("resolution returns an unconfirmed scalar component") {
+            fixture.script.unconfirmedPath = fixture.controlPaths.front().path;
+        }
+        const auto refused = fixture.Create();
+        REQUIRE(refused.HasError());
+        CHECK(refused.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(XR_TIMEOUT_EXPIRED))));
+        CHECK(fixture.script.suggestions == 0);
+        CHECK(fixture.script.attaches == 0);
+        CHECK(fixture.script.liveActions == 0);
+        CHECK(fixture.script.liveSets == 0);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR rejects aliased controller and profile paths before suggesting bindings", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        auto &paths = fixture.script.paths;
+        SECTION("both controllers resolve to one path") {
+            paths.emplace_back("/user/hand/left", 91);
+            paths.emplace_back("/user/hand/right", 91);
+        }
+        SECTION("two interaction profiles resolve to one path") {
+            paths.emplace_back(fixture.profilePaths[0].path, 91);
+            paths.emplace_back(fixture.profilePaths[1].path, 91);
+        }
+        SECTION("a profile resolves to a controller path") {
+            paths.emplace_back("/user/hand/right", 91);
+            paths.emplace_back(fixture.profilePaths[1].path, 91);
+        }
+        const auto rejected = fixture.Create();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+        CHECK(fixture.script.suggestions == 0);
+        CHECK(fixture.script.attaches == 0);
+        CHECK(fixture.script.liveActions == 0);
+        CHECK(fixture.script.liveSets == 0);
+        paths.clear();
+        REQUIRE(fixture.Create().HasValue());
+        CHECK(fixture.script.attaches == 1);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR does not attach action sets after an unconfirmed binding suggestion", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        fixture.session.script.fail = "suggest";
+        fixture.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.Create().HasError());
+        CHECK(fixture.script.suggestions == 1);
+        CHECK(fixture.script.attaches == 0);
+        CHECK(fixture.script.liveSets == 0);
+        CHECK(fixture.script.liveActions == 0);
+        CHECK(fixture.owner.Profiles(fixture.session.Request().candidate).HasError());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR rejects invalid paths missing dispatch stale generations and unfocused synchronization", "[xr][openxr][actions]") {
         ActionFixture fixture;
         SECTION("wrong-hand component path") {
@@ -153,9 +226,19 @@ namespace {
     TEST_CASE("OpenXR failed action retirement closes admission and retains handles for explicit retry", "[xr][openxr][actions]") {
         ActionFixture fixture;
         REQUIRE(fixture.Create().HasValue());
-        fixture.session.script.fail = "destroy-action";
-        REQUIRE(fixture.owner.Close().HasError());
-        REQUIRE(fixture.script.liveActions == 1);
+        fixture.session.script.failureResult = GENERATE(XR_ERROR_RUNTIME_FAILURE, XR_TIMEOUT_EXPIRED);
+        SECTION("An action failure retains the action and its parent") {
+            fixture.session.script.fail = "destroy-action";
+            REQUIRE(fixture.owner.Close().HasError());
+            REQUIRE(fixture.script.liveActions == 1);
+            REQUIRE(fixture.script.liveSets == 1);
+        }
+        SECTION("A set failure does not resurrect its already retired action") {
+            fixture.session.script.fail = "destroy-set";
+            REQUIRE(fixture.owner.Close().HasError());
+            REQUIRE(fixture.script.liveActions == 0);
+            REQUIRE(fixture.script.liveSets == 1);
+        }
         REQUIRE(fixture.owner.Sync(fixture.session.Request().candidate).HasError());
         fixture.session.script.fail = {};
         REQUIRE(fixture.owner.Close().HasValue());
@@ -185,6 +268,40 @@ namespace {
                                                    "Vibration"};
     constexpr NativeHapticVibration Pulse{0.5F, Duration::FromNanoseconds(40'000'000)};
 
+    TEST_CASE("OpenXR resolves SteamVR controller input and haptics through the active profile", "[xr][openxr][actions][haptics]") {
+        ActionFixture fixture;
+        SECTION("Valve Index controller") {
+            fixture.profilePaths[1].path = "/interaction_profiles/valve/index_controller";
+            fixture.controlPaths[1].path = "/user/hand/left/input/a/click";
+        }
+        SECTION("Vive controller") {
+            fixture.profilePaths[1].path = "/interaction_profiles/htc/vive_controller";
+            fixture.controlPaths[1].path = "/user/hand/left/input/trackpad/click";
+        }
+        auto vibration = LeftVibration;
+        vibration.profile = XRInteractionProfileId{2};
+        const std::array catalog{vibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        const auto session = fixture.session.Request().candidate;
+        const auto profile = fixture.script.Find(fixture.profilePaths[1].path);
+        fixture.script.currentProfiles[0] = profile;
+        const auto profiles = fixture.owner.Profiles(session);
+        REQUIRE(profiles.HasValue());
+        REQUIRE(profiles.Value()[0].profile == vibration.profile);
+        const auto plan = ResolveXRActionBindings({1, fixture.actions, fixture.suggestions, {}, {1}, fixture.registered},
+                                                  fixture.controls, profiles.Value());
+        REQUIRE(plan.HasValue());
+        REQUIRE(plan.Value().bindings.size() == 1);
+        CHECK_FALSE(plan.Value().bindings[0].fallback);
+
+        auto &native = fixture.script.haptic;
+        CHECK(native.suggestedProfile == profile);
+        native.boundCount = 1;
+        REQUIRE(fixture.owner.ApplyHaptic(session, vibration.role, Pulse).HasValue());
+        CHECK(native.applies == 1);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR submits a bounded baseline pulse through the exact bound controller action", "[xr][openxr][haptics]") {
         ActionFixture fixture;
         const std::array catalog{LeftVibration};
@@ -192,8 +309,8 @@ namespace {
         auto &native = fixture.script.haptic;
         CHECK(fixture.script.liveActions == 2);
         CHECK(fixture.script.attaches == 1);
-        CHECK(native.hand == fixture.script.Find("/user/hand/left"));
-        CHECK(native.source == fixture.script.Find("/user/hand/left/output/haptic"));
+        CHECK(native.routes[0].hand == fixture.script.Find("/user/hand/left"));
+        CHECK(native.routes[0].source == fixture.script.Find("/user/hand/left/output/haptic"));
         CHECK(native.suggestedProfile == fixture.script.Find("/interaction_profiles/khr/simple_controller"));
         fixture.script.currentProfiles[0] = native.suggestedProfile;
         native.boundCount = 1;
@@ -251,7 +368,6 @@ namespace {
             fixture.script.currentProfiles[0] = native.suggestedProfile;
             expected(fixture.owner.ApplyHaptic(session, route.role, Pulse), XRErrors::OperationUnsupported);
             native.boundCount = 2;
-            native.boundResult = XR_ERROR_SIZE_INSUFFICIENT;
             expected(fixture.owner.ApplyHaptic(session, route.role, Pulse), XRErrors::CapacityExceeded);
         }
         SECTION("a malformed profile observation cannot authorize native output") {
@@ -291,6 +407,12 @@ namespace {
         CHECK(fixture.script.liveActions == 2);
         CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
         native.stopResult = XR_SUCCESS;
+        fixture.session.script.fail = "destroy-action";
+        fixture.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.owner.Close().HasError());
+        CHECK(native.stops == 3);
+        CHECK(fixture.script.liveActions == 2);
+        fixture.session.script.fail = {};
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(native.stops == 3);
         CHECK(fixture.script.liveActions == 0);
@@ -328,6 +450,242 @@ namespace {
         CHECK(native.stops == 3);
     }
 
+    TEST_CASE("OpenXR attempts to stop both hands when one vibration route fails", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        std::vector<XrPath> attempts;
+        const auto leftHand = native.routes[0].hand;
+        const auto rightHand = native.routes[1].hand;
+        native.onStop = [&](const XrPath hand) {
+            attempts.push_back(hand);
+            return hand == leftHand ? XR_ERROR_RUNTIME_FAILURE : XR_SUCCESS;
+        };
+        SECTION("focus cancellation leaves only the failed hand pending") {
+            fixture.owner.RequestHapticCancellation();
+            CHECK(fixture.owner.ProgressHapticCancellation(session).HasError());
+            CHECK(attempts == std::vector{leftHand, rightHand});
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        }
+        SECTION("shutdown attempts both stops before preserving the unresolved actions") {
+            CHECK(fixture.owner.Close().HasError());
+            CHECK(attempts == std::vector{leftHand, rightHand});
+            CHECK(fixture.script.liveActions == 3);
+        }
+        native.onStop = {};
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(native.stops == 3);
+        CHECK(fixture.script.liveActions == 0);
+    }
+
+    TEST_CASE("OpenXR retires an active pulse when its controller binding disappears", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        SECTION("controller profile removed") {
+            fixture.script.currentProfiles[0] = XR_NULL_PATH;
+        }
+        SECTION("controller output unbound") {
+            native.boundCount = 0;
+        }
+        const auto lost = fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse);
+        REQUIRE(lost.HasError());
+        CHECK(lost.ErrorValue().code.Value() == XRErrors::OperationUnsupported.code.Value());
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == 2);
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(native.stops == 1);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR native haptic focus refusal fences both pending effects before the lifecycle event", "[xr][openxr][haptics]") {
+        std::vector<XrPath> attempted;
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        const auto checkFocusRefusal = [](const Result<void> &refused) {
+            REQUIRE(refused.HasError());
+            CHECK(refused.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+            CHECK(refused.ErrorValue().message.find(std::to_string(XR_SESSION_NOT_FOCUSED)) != std::string::npos);
+        };
+        SECTION("Apply detects lost focus while both previous effects are owned") {
+            native.applyResult = XR_SESSION_NOT_FOCUSED;
+            checkFocusRefusal(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse));
+            native.applyResult = XR_SUCCESS;
+        }
+        SECTION("Stop detects lost focus while the other effect is also owned") {
+            native.stopResult = XR_SESSION_NOT_FOCUSED;
+            checkFocusRefusal(fixture.owner.StopHaptic(session, LeftVibration.role));
+            native.stopResult = XR_SUCCESS;
+        }
+        const auto priorApplies = native.applies;
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasError());
+        CHECK(native.applies == priorApplies);
+
+        native.onStop = [&attempted](XrPath hand) {
+            attempted.push_back(hand);
+            return XR_SESSION_NOT_FOCUSED;
+        };
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        const std::vector expected{native.routes[0].hand, native.routes[1].hand};
+        CHECK(attempted == expected);
+        CHECK(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasError());
+        CHECK(native.applies == priorApplies);
+
+        attempted.clear();
+        native.onStop = [&attempted](XrPath hand) {
+            attempted.push_back(hand);
+            return XR_SUCCESS;
+        };
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(attempted == expected);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR focus refusal does not invent a stop for an unsubmitted effect", "[xr][openxr][haptics]") {
+        std::vector<XrPath> stopped;
+        ActionFixture fixture;
+        auto right = LeftVibration;
+        right.role = XRTrackedDeviceRole::RightController;
+        right.path = "/user/hand/right/output/haptic";
+        const std::array catalog{LeftVibration, right};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles.fill(native.suggestedProfile);
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        const auto otherEffect = GENERATE(false, true);
+        if (otherEffect)
+            REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
+
+        native.applyResult = XR_SESSION_NOT_FOCUSED;
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        native.applyResult = XR_SUCCESS;
+        // The rejected pulse owns nothing, so this hand can use its real route without waiting for a synthetic stop.
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        native.onStop = [&stopped](XrPath hand) {
+            stopped.push_back(hand);
+            return XR_SUCCESS;
+        };
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(stopped == (otherEffect ? std::vector{native.routes[1].hand} : std::vector<XrPath>{}));
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR haptic session loss fences output before the lifecycle event arrives", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        const std::array catalog{LeftVibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        unsigned expectedApplies{};
+        SECTION("bound source discovery reports session loss") {
+            native.boundResult = XR_SESSION_LOSS_PENDING;
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+            native.boundResult = XR_SUCCESS;
+        }
+        SECTION("an uncertain submission may need a native stop") {
+            native.applyResult = XR_SESSION_LOSS_PENDING;
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+            native.applyResult = XR_SUCCESS;
+            expectedApplies = 1;
+            REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+            CHECK(native.stops == 1);
+        }
+        SECTION("a lost session cannot resume after a retried stop") {
+            REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+            expectedApplies = 1;
+            native.stopResult = XR_ERROR_SESSION_LOST;
+            CHECK(fixture.owner.StopHaptic(session, LeftVibration.role).HasError());
+            native.stopResult = XR_SUCCESS;
+            REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+            CHECK(native.stops == 2);
+        }
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == expectedApplies);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR haptic admission observes cancellation throughout host validation", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        const std::array catalog{LeftVibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        unsigned expectedApplies = 1;
+        SECTION("cancellation during the initial session check prevents submission") {
+            expectedApplies = 0;
+            fixture.session.fence.onValidate = [&] {
+                fixture.owner.RequestHapticCancellation(LeftVibration.role);
+            };
+        }
+        SECTION("cancellation during final validation prevents acknowledgement") {
+            fixture.session.fence.onValidate = [&] {
+                if (native.applies)
+                    fixture.owner.RequestHapticCancellation(LeftVibration.role);
+            };
+        }
+        SECTION("stale owner after submission leaves a stop obligation") {
+            native.onApply = [&] {
+                fixture.session.script.stale = true;
+            };
+        }
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == expectedApplies);
+        fixture.session.fence.onValidate = {};
+        fixture.session.script.stale = false;
+        native.onApply = {};
+        if (expectedApplies)
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == expectedApplies);
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(native.stops == expectedApplies);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(native.stops == expectedApplies + 1);
+    }
+
     TEST_CASE("OpenXR revocation inside native output cannot acknowledge an expired owner", "[xr][openxr][haptics]") {
         ActionFixture fixture;
         const std::array catalog{LeftVibration};
@@ -344,5 +702,34 @@ namespace {
         CHECK(native.stops == 1);
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(native.stops == 1);
+    }
+
+    TEST_CASE("OpenXR retains a stop obligation for an unconfirmed positive vibration result", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        const std::array catalog{LeftVibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        native.applyResult = XR_TIMEOUT_EXPIRED;
+        const auto unconfirmed = fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse);
+        REQUIRE(unconfirmed.HasError());
+        CHECK(unconfirmed.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+
+        native.applyResult = XR_SUCCESS;
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == 1);
+        native.stopResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.owner.ProgressHapticCancellation(session).HasError());
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == 1);
+
+        native.stopResult = XR_SUCCESS;
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(native.stops == 2);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(native.stops == 3);
     }
 }  // namespace

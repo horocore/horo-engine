@@ -54,7 +54,7 @@ namespace Horo::Editor {
      * Control acquires the phase before reading timestamps and owns detachment and delivery state.
      */
     struct ImmersiveSpeechWorker::State final {
-        enum class RecognitionPhase { ReceivingInput, WaitingForFinal, FinalReady };
+        enum class RecognitionPhase { ReceivingInput, WaitingForFinal, ClosingProvider, FinalReady };
 
         Capture::AudioCaptureBuffer live;
         std::stop_source cancel;
@@ -68,6 +68,7 @@ namespace Horo::Editor {
         std::atomic<std::chrono::nanoseconds::rep> admittedAudio{};
         std::atomic<RecognitionPhase> phase{RecognitionPhase::ReceivingInput};
         Clock::time_point inputClosedAt{};
+        Clock::time_point finalRecognizedAt{};
         Clock::time_point finalizedAt{};
         std::optional<Clock::time_point> detachedAt;
         bool finalDelivered{};
@@ -87,8 +88,13 @@ namespace Horo::Editor {
             const auto inputEnd = closed ? inputClosedAt : now;
             progress.closingInput = std::chrono::duration_cast<Milliseconds>(inputEnd - *detachedAt);
             if (closed) {
-                const auto recognitionEnd = current == RecognitionPhase::FinalReady ? finalizedAt : std::max(now, inputEnd);
+                const bool recognized = current >= RecognitionPhase::ClosingProvider;
+                const auto recognitionEnd = recognized ? finalRecognizedAt : std::max(now, inputEnd);
                 progress.finalRecognition = std::chrono::duration_cast<Milliseconds>(recognitionEnd - inputEnd);
+                if (recognized) {
+                    const auto retirementEnd = current == RecognitionPhase::FinalReady ? finalizedAt : std::max(now, recognitionEnd);
+                    progress.closingProvider = std::chrono::duration_cast<Milliseconds>(retirementEnd - recognitionEnd);
+                }
             }
             return progress;
         }
@@ -177,11 +183,15 @@ namespace Horo::Editor {
             PcmScratch scratch{std::vector<Audio::AudioSample>(descriptor.maximumFrames * descriptor.format.layout.orderedChannels.size())};
             bool inputFinished{};
             const auto stop = cancel.get_token();
+            const std::function<void()> onFinalRecognized = [this]() noexcept {
+                finalRecognizedAt = Clock::now();
+                phase.store(RecognitionPhase::ClosingProvider, std::memory_order_release);
+            };
             while (!stop.stop_requested()) {
                 const auto fed = Feed(stream, scratch, stop, inputFinished);
                 if (fed != Pending && fed != Accepted)
                     return {fed, {}};
-                auto update = stream.Poll();
+                auto update = stream.Poll(onFinalRecognized);
                 if (!stream.IsActive()) {
                     if (update.status == Finished && update.evidence) {
                         finalizedAt = Clock::now();

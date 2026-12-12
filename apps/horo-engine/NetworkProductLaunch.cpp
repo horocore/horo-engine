@@ -274,6 +274,7 @@ namespace Horo::Application::Internal {
                 selection.cpuWorkerCount = std::clamp(std::thread::hardware_concurrency(), 1U, maximumCpuWorkers);
                 auto &assets = selection.simulationAssets.emplace();
                 assets.runtimePrefabs = launch.gameplay && launch.gameplay->prefabPermission == GameplayPrefabPermission::Granted;
+                assets.reducedPopulation = launch.reducedPopulation;
                 for (const auto &binding : launch.cookedDecisionBindings) {
                     assets.decisions.push_back(binding.artifact);
                     if (binding.prefab)
@@ -709,7 +710,8 @@ namespace Horo::Application::Internal {
                           << " evaluated=" << health->evaluated << " work_units=" << health->workUnits
                           << " worker_submissions=" << health->workersSubmitted << " deferred=" << health->deferred
                           << " exhausted=" << health->exhausted << " failed=" << health->failed
-                          << " perception_listeners=" << health->perceptionListeners << '\n';
+                          << " perception_listeners=" << health->perceptionListeners << " degraded_agents=" << health->degradedAgents
+                          << '\n';
                 if (health->crowdPressure)
                     PrintCrowdPressure(*health->crowdPressure);
                 if (health->crowdMetrics)

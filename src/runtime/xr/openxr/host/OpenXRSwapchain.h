@@ -8,6 +8,7 @@
 #include "Horo/XR/XRReprojection.h"
 #include "OpenXRFrameTelemetry.h"
 #include "OpenXRNativeSession.h"
+#include "OpenXROwnerLoss.h"
 
 #include <array>
 #include <bit>
@@ -172,6 +173,18 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
         }
 
+        /** @brief Validates an unissued stereo color allocation and selects its exact renderer format from the runtime offer. */
+        [[nodiscard]] virtual Result<std::int64_t> SelectPreparedColorFormat(const Render::RenderTextureDescriptor &,
+                                                                             std::span<const std::int64_t>) const {
+            return Result<std::int64_t>::Failure(MakeError(XRErrors::OperationUnsupported));
+        }
+
+        /** @brief Enumerates the native color images and retains their attachment views without importing an acquisition. */
+        [[nodiscard]] virtual Result<void> EnumeratePreparedColor(const Render::RenderTextureDescriptor &, std::uint32_t,
+                                                                  const IOpenXRSwapchainImageEnumeration &) {
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+        }
+
         /** @brief Imports one exact ready acquisition into the canonical registry.
          * @post Failure retains no registry or native work; partial asynchronous ownership must return a handle for retirement. */
         [[nodiscard]] virtual Result<Render::RenderTextureHandle> Import(const NativeSwapchainRequest &request,
@@ -255,6 +268,7 @@ namespace Horo::XR::OpenXRInternal {
                 lastTarget_ = request.target;
                 closing_ = false;
                 lost_ = false;
+                ownerLoss_ = NativeOwnerLoss::None;
                 malformedAcquisition_ = false;
                 try {
                     auto prepared = Prepare(session.Value());
@@ -286,6 +300,25 @@ namespace Horo::XR::OpenXRInternal {
          * @return Success once, or an identity/device/ordering error retaining staged cleanup ownership.
          */
         [[nodiscard]] Result<void> AdoptReprojection(const XRSessionId &session);
+
+        /** @brief Prepares one ordinary stereo color allocation and its native views on the exact unpublished session.
+         * @param session Same current prepared native session and admitted attempt.
+         * @param texture Exact single-sample, two-layer color descriptor accepted by the selected renderer.
+         * @param getProc Official resolver from the selected loader.
+         * @return Actual bounded native image count, or the original preparation error with any cleanup debt retained for Close.
+         * @post No acquisition, renderer import, issued target or frame authority exists. Close before retiring the session or renderer.
+         */
+        [[nodiscard]] Result<std::uint32_t> StageColorProjection(const NativeSessionPreparation &session,
+                                                                 const Render::RenderTextureDescriptor &texture,
+                                                                 PFN_xrGetInstanceProcAddr getProc);
+
+        /** @brief Publishes the original ordinary stereo allocation and existing Vulkan views for its issued session.
+         * @param target Exact target generation of the active owner of the prepared native session.
+         * @return Success once, or typed failure with the original preparation retained for retirement.
+         * @pre StageColorProjection succeeded and that same native session was activated.
+         * @post Success admits acquisition on the original native allocation without another create or enumeration.
+         */
+        [[nodiscard]] Result<void> AdoptColorProjection(const XRSwapchainTargetId &target);
 
         /** @brief Applies the runtime's fixed profile to an unissued stereo color allocation. */
         [[nodiscard]] Result<bool> StageFixedProjection(const NativeSessionPreparation &session,
@@ -337,12 +370,17 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Returns lifecycle evidence without native calls. @return Current retained ownership phase. */
         [[nodiscard]] NativeSwapchainPhase Phase() const noexcept;
 
+        /** @brief Returns the definitive native loss retained by this exact allocation on its control thread. */
+        [[nodiscard]] NativeOwnerLoss RetainedOwnerLoss() const noexcept;
+
     private:
         friend class OpenXRFrameCompositor;
         friend class OpenXRNativeSession;
         friend class OpenXRReprojectionFrameImages;
         [[nodiscard]] Result<void> CheckThread() const;
         [[nodiscard]] Result<void> CheckCurrent() const;
+        /** @brief Retires renderer references, allowing uncertain native ownership to be cleared only during close. */
+        [[nodiscard]] Result<bool> ProgressImageRetirement(bool closing);
         [[nodiscard]] Result<NativeSessionBorrow> AdmitCreate(const NativeSwapchainRequest &request) const;
         /** @brief Admits only exact negotiated stereo allocation geometry for the live native route. */
         [[nodiscard]] Result<void> AdmitReprojectionAllocation(const NativeSwapchainRequest &request) const;
@@ -360,6 +398,9 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Runs staged validation and renderer enumeration once the exact dispatch is retained. */
         [[nodiscard]] Result<void> PrepareReprojection(const NativeSessionPreparation &session, const NativeSessionBorrow &owner,
                                                        const NativePreparedReprojectionSwapchain &allocation);
+        /** @brief Resolves the selected color format and warms its real Vulkan attachment views. */
+        [[nodiscard]] Result<void> PrepareColorProjection(const NativeSessionPreparation &session, const NativeSessionBorrow &owner,
+                                                          const Render::RenderTextureDescriptor &texture);
         [[nodiscard]] static Error DispatchFailure(const char *name, XrResult result);
 
         /** @brief Secures candidate-scoped dispatch before native allocation. */
@@ -369,8 +410,8 @@ namespace Horo::XR::OpenXRInternal {
             static_assert(std::is_same_v<std::invoke_result_t<Resolver &, XrInstance, const char *, PFN_xrVoidFunction *>, XrResult>);
             PFN_xrVoidFunction raw{};
             function = {};
-            if (const XrResult result = getProc(instance, name, &raw); XR_FAILED(result) || !raw)
-                return Result<void>::Failure(DispatchFailure(name, XR_FAILED(result) ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
+            if (const XrResult result = getProc(instance, name, &raw); result != XR_SUCCESS || !raw)
+                return Result<void>::Failure(DispatchFailure(name, result != XR_SUCCESS ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
             function = std::bit_cast<Function>(raw);
             return Result<void>::Success();
         }
@@ -412,6 +453,14 @@ namespace Horo::XR::OpenXRInternal {
 
         OpenXRNativeSession *session_;
         void RecordOutcome(NativeSwapchainMetricOutcome outcome) const noexcept;
+
+        /** @brief Withdraws image admission and records a pending-loss transition.
+         * @param outcome Finite metric for the native transition. @param operation Native operation description.
+         * @return Redacted error retaining the pending-loss result.
+         */
+        [[nodiscard]] Error RecordPendingSessionLoss(NativeSwapchainMetricOutcome outcome, const char *operation);
+        /** @brief Records a failed image operation and fences uncertain native ownership until close. */
+        [[nodiscard]] Error RecordImageFailure(NativeSwapchainMetricOutcome outcome, const char *operation, XrResult result);
         IOpenXRSwapchainImages *images_;
         NativeSwapchainMetricHandles metrics_;
         const std::thread::id thread_{std::this_thread::get_id()};
@@ -424,15 +473,23 @@ namespace Horo::XR::OpenXRInternal {
 
         std::optional<StagedReprojection> stagedReprojection_;
 
-        struct StagedFixedProjection final {
+        struct StagedProjection final {
             Render::RenderTextureDescriptor texture;
             std::uint64_t incarnation{};
         };
 
-        std::optional<StagedFixedProjection> stagedFixedProjection_;
+        std::optional<StagedProjection> stagedColorProjection_;
+        std::optional<StagedProjection> stagedFixedProjection_;
         PFN_xrApplyFoveationHTC applyFoveation_{};
         std::array<Render::FramebufferExtent, 2> foveationExtents_{};
-        bool gazeProfileApplied_{};
+        /** @brief A failed native profile change leaves the target unusable until fixed mode is confirmed. */
+        enum class FoveationState : std::uint8_t {
+            Fixed,
+            Custom,
+            Applying,
+            RestoreRequired
+        };
+        FoveationState foveationState_{FoveationState::Fixed};
         XRSwapchainTargetId lastTarget_{};
         XrSwapchain native_{XR_NULL_HANDLE};
         NativeSwapchainPhase phase_{NativeSwapchainPhase::Empty};
@@ -444,6 +501,8 @@ namespace Horo::XR::OpenXRInternal {
         bool closing_{};
         bool malformedAcquisition_{};
         bool lost_{};
+        NativeOwnerLoss ownerLoss_{NativeOwnerLoss::None};
+        bool imageProtocolFault_{}; /**< A native image call returned an undocumented non-error result. */
         bool retireRequested_{};
     };
 }  // namespace Horo::XR::OpenXRInternal

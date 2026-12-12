@@ -23,12 +23,17 @@ namespace Horo::Editor {
         const auto dirty = SceneState().document.IsDirty();
         if (m_requestedSceneRecovery && (!dirty || !m_requestedSceneRecovery->Matches(SceneState().document.Revision(), currentState)))
             m_requestedSceneRecovery.reset();
-        if (intervalMinutes <= 0 || !std::isfinite(elapsedSeconds) || elapsedSeconds <= 0.0F || !dirty ||
-            m_viewModel->recoveryAvailable || m_autosaveSuppressedForDiscard) {
-            if (!dirty)
-                m_autosaveElapsedSeconds = 0.0F;
+        if (!dirty) {
+            m_autosaveElapsedSeconds = 0.0F;
+            if (std::isfinite(elapsedSeconds) && elapsedSeconds > 0.0F)
+                m_autosaveRetryDelaySeconds = std::max(0.0F, m_autosaveRetryDelaySeconds - elapsedSeconds);
+            if (m_autosaveRetryDelaySeconds == 0.0F)
+                RetireCleanSceneAutosave();
             return;
         }
+        if (intervalMinutes <= 0 || !std::isfinite(elapsedSeconds) || elapsedSeconds <= 0.0F ||
+            m_viewModel->recoveryAvailable || m_autosaveSuppressedForDiscard)
+            return;
         if (currentState == m_lastAutosavedState)
             return;
         if (m_autosaveRetryDelaySeconds > 0.0F) {
@@ -48,9 +53,27 @@ namespace Horo::Editor {
         FlushPrefabAutosave();
         FlushAiDocumentRecovery();
         FlushPCGAutosave();
-        if (SceneState().document.IsDirty() && !m_viewModel->recoveryAvailable && !m_autosaveSuppressedForDiscard &&
-            SceneState().document.State() != m_lastAutosavedState)
+        if (!SceneState().document.IsDirty())
+            RetireCleanSceneAutosave();
+        else if (!m_viewModel->recoveryAvailable && !m_autosaveSuppressedForDiscard &&
+                 SceneState().document.State() != m_lastAutosavedState)
             WriteAutosaveRecovery();
+    }
+
+    /** @copydoc EditorWorkspaceController::RetireCleanSceneAutosave */
+    void EditorWorkspaceController::RetireCleanSceneAutosave() {
+        if (!m_sceneAutosaveFingerprint || m_viewModel->recoveryAvailable || m_mutations == nullptr || m_durableFiles == nullptr)
+            return;
+        const auto discarded = DiscardProjectSceneRecovery(ProjectRoot(), *m_mutations, *m_durableFiles, &*m_sceneAutosaveFingerprint);
+        if (discarded.HasError()) {
+            m_autosaveRetryDelaySeconds = 30.0F;
+            LOG_WARN("editor.scene_recovery", "Could not retire the superseded recovery checkpoint: %s",
+                     discarded.ErrorValue().message.c_str());
+            return;
+        }
+        m_lastAutosavedState = {};
+        m_sceneAutosaveFingerprint.reset();
+        m_autosaveRetryDelaySeconds = 0.0F;
     }
 
     /** @copydoc EditorWorkspaceController::WriteAutosaveRecovery */
@@ -60,15 +83,15 @@ namespace Horo::Editor {
         const SceneDocumentSnapshot snapshot = SceneState().document.Snapshot();
         const auto approval = m_requestedSceneRecovery && m_requestedSceneRecovery->Matches(snapshot.revision, snapshot.state)
                                   ? m_requestedSceneRecovery : std::nullopt;
-        if (const Result<void> written =
-                WriteProjectSceneRecovery(ProjectRoot(), *m_defaultScenePath, snapshot, SceneState().document.SavedRevision(),
-                                          SceneState().document.SavedState(), *m_mutations, *m_durableFiles, approval);
-            written.HasError()) {
+        auto written = WriteProjectSceneRecovery(ProjectRoot(), *m_defaultScenePath, snapshot, SceneState().document.SavedRevision(),
+                                                 SceneState().document.SavedState(), *m_mutations, *m_durableFiles, approval);
+        if (written.HasError()) {
             m_autosaveRetryDelaySeconds = 30.0F;
             LOG_ERROR("editor.scene_recovery", "Autosave recovery write failed: %s", written.ErrorValue().message.c_str());
             return;
         }
         m_lastAutosavedState = snapshot.state;
+        m_sceneAutosaveFingerprint = std::move(written).Value();
         if (approval && m_requestedSceneRecovery == approval)
             m_requestedSceneRecovery.reset();
         m_autosaveElapsedSeconds = 0.0F;
@@ -100,6 +123,7 @@ namespace Horo::Editor {
         } else {
             m_viewModel->recoveryAvailable = false;
             m_lastAutosavedState = {};
+            m_sceneAutosaveFingerprint.reset();
         }
         m_autosaveSuppressedForDiscard = false;
         m_dataBus.Publish(SceneDocumentChangedEvent{SceneState().document.Revision(),

@@ -12,6 +12,7 @@ namespace Horo::Editor {
         using Audit = Proposals::SourceReviewAudit;
         using Latest = Result<std::shared_ptr<const Audit>>;
         using Sequence = Result<std::uint64_t>;
+        using Publication = Result<Assets::AssetSourcePublication>;
         constexpr std::string_view HistoryHeader = "horo.source-review-history.v1\n";
         constexpr auto MaximumHistoryBytes =
             HistoryHeader.size() + SourceReviewHistoryCapacity * (Proposals::MaximumSourceReviewAuditBytes + 1);
@@ -111,25 +112,20 @@ namespace Horo::Editor {
         }
 
         /** @brief Publishes one history image while its project and destination leases are held. */
-        Result<void> PublishHistory(const std::filesystem::path &root, const std::filesystem::path &path, std::string_view bytes,
+        Publication PublishHistory(const std::filesystem::path &root, const std::filesystem::path &path, std::string_view bytes,
                                     const Assets::AssetSourceIdentity &expected, DurableFileSystem &files, const CancellationToken &stop) {
             const auto lockPath = Assets::AssetSourcePublicationLockPath(root, path);
             if (lockPath.HasError())
-                return Result<void>::Failure(lockPath.ErrorValue());
+                return Publication::Failure(lockPath.ErrorValue());
             const auto lock = files.TryAcquireExclusive(lockPath.Value(), "source-review-history");
             if (lock.HasError())
-                return Result<void>::Failure(lock.ErrorValue());
+                return Publication::Failure(lock.ErrorValue());
             const auto directory = files.CreateDirectoryPath(path.parent_path(), DirectoryCreationMode::Parents);
             if (directory.HasError())
-                return Result<void>::Failure(directory.ErrorValue());
+                return Publication::Failure(directory.ErrorValue());
             if (const auto stage = RemoveInterruptedStage(files, path); stage.HasError())
-                return stage;
-            const auto saved = Assets::PublishAssetSource(root, path, expected, std::as_bytes(std::span{bytes}), lock.Value(), files, stop);
-            if (saved.HasError())
-                return Result<void>::Failure(saved.ErrorValue());
-            if (saved.Value().status != Assets::AssetSourcePublicationStatus::Durable)
-                return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::DurabilityUnconfirmed));
-            return Result<void>::Success();
+                return Publication::Failure(stage.ErrorValue());
+            return Assets::PublishAssetSource(root, path, expected, std::as_bytes(std::span{bytes}), lock.Value(), files, stop);
         }
     }  // namespace
 
@@ -156,37 +152,39 @@ namespace Horo::Editor {
     }
 
     /** @copydoc WriteSourceReviewHistory */
-    Sequence WriteSourceReviewHistory(const std::filesystem::path &root, const Audit &audit, const std::uint64_t sequence,
-                                      const Proposals::SourceReviewDisposition outcome, const ProjectMutationCoordinator &mutations,
-                                      DurableFileSystem &files, const CancellationToken &stop) {
+    Result<SourceReviewHistoryWrite> WriteSourceReviewHistory(const std::filesystem::path &root, const Audit &audit,
+                                                              const std::uint64_t sequence, const Proposals::SourceReviewDisposition outcome,
+                                                              const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
+                                                              const CancellationToken &stop) {
+        using Output = Result<SourceReviewHistoryWrite>;
         try {
             const auto canonical = CanonicalRoot(root);
             if (canonical.HasError())
-                return Sequence::Failure(canonical.ErrorValue());
+                return Output::Failure(canonical.ErrorValue());
             const auto &project = canonical.Value();
             const auto path = project / HistoryPath;
             const auto authority = mutations.TryAcquire({project, ProjectMutationOwner::Autosave, "source-review-history"});
             if (authority.HasError())
-                return Sequence::Failure(authority.ErrorValue());
+                return Output::Failure(authority.ErrorValue());
             const auto current = Assets::CaptureAssetSource(project, path, MaximumHistoryBytes, stop);
             if (current.HasError())
-                return Sequence::Failure(current.ErrorValue());
+                return Output::Failure(current.ErrorValue());
             const auto &capture = current.Value();
             const auto existing = Text(capture);
             const auto history = DecodeHistory(existing, capture.identity.exists);
             if (history.HasError())
-                return Sequence::Failure(history.ErrorValue());
+                return Output::Failure(history.ErrorValue());
             const auto id = ClaimSequence(history.Value(), audit, sequence);
             if (id.HasError())
-                return id;
+                return Output::Failure(id.ErrorValue());
             if (!CanRecordOutcome(history.Value(), sequence, outcome))
-                return Sequence::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
+                return Output::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
             auto entry = audit;
             entry.historySequence = id.Value();
             entry.disposition = outcome;
             const auto record = Proposals::EncodeSourceReviewAudit(entry);
             if (record.HasError())
-                return Sequence::Failure(record.ErrorValue());
+                return Output::Failure(record.ErrorValue());
             auto bytes = std::string{HistoryHeader};
             if (capture.identity.exists) {
                 const auto body = sequence ? existing.substr(HistoryHeader.size(), history.Value().latestFrom - HistoryHeader.size())
@@ -194,12 +192,12 @@ namespace Horo::Editor {
                 bytes.append(body);
             }
             bytes.append(record.Value()).push_back('\n');
-            const auto published = PublishHistory(project, path, bytes, capture.identity, files, stop);
+            auto published = PublishHistory(project, path, bytes, capture.identity, files, stop);
             if (published.HasError())
-                return Sequence::Failure(published.ErrorValue());
-            return id;
+                return Output::Failure(std::move(published).ErrorValue());
+            return Output::Success({id.Value(), std::move(published).Value().durabilityError});
         } catch (const std::bad_alloc &) {
-            return Sequence::Failure(MakeError(Proposals::Errors::Bounds));
+            return Output::Failure(MakeError(Proposals::Errors::Bounds));
         }
     }
 }  // namespace Horo::Editor

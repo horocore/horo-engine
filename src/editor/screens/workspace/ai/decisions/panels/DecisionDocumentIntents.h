@@ -3,6 +3,7 @@
 /** @file DecisionDocumentIntents.h @brief Detached revision-fenced Decision graph edit requests. */
 
 #include "../DecisionAuthoringEvidence.h"
+#include "Horo/AI/BehaviorTree.h"
 #include "Horo/AI/BehaviorTreeProperty.h"
 #include "Horo/AI/DecisionControl.h"
 #include "Horo/AI/UtilityConsideration.h"
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <variant>
 
 namespace Horo::Editor {
     /** @brief One stable-ID edit or lifecycle action on an intrinsic State Machine draft. */
@@ -45,6 +47,7 @@ namespace Horo::Editor {
         ReviewSubtree,
         AppendSubtree,
         RetargetSubtree,
+        ReparentBranch,
         ReviewQueryOutput,
         SetQueryOutput,
         SetTaskProperty,
@@ -69,6 +72,14 @@ namespace Horo::Editor {
         AI::BehaviorTreePropertyValue value;
     };
 
+    /** @brief Stable existing Child edge and exact replacement parent output for one branch move. */
+    struct BehaviorTreeReparent final {
+        AI::BehaviorTreeEdgeId edge;
+        AI::BehaviorTreePinId input;
+        AI::BehaviorTreeNodeId parent;
+        AI::BehaviorTreePinId output;
+    };
+
     /** @brief Identifies properties whose values the selected graph family can validate in the shared inspector. */
     [[nodiscard]] constexpr bool CanEditDecisionTaskProperty(AI::BehaviorTreePropertyKind kind, AI::DecisionPlanKind family) noexcept {
         using enum AI::BehaviorTreePropertyKind;
@@ -87,6 +98,7 @@ namespace Horo::Editor {
         std::optional<BehaviorTreeSubtreeReview> subtree;
         std::optional<BehaviorTreeQueryOutputEdit> queryOutput;
         std::optional<DecisionTaskPropertyEdit> property;
+        std::optional<BehaviorTreeReparent> reparent;
     };
 
     /** @brief Typed operations for the authored option and its complete scoring policy. */
@@ -153,4 +165,7 @@ namespace Horo::Editor {
         std::optional<DecisionTaskSelection> task;
         std::optional<DecisionTaskPropertyEdit> property;
     };
+
+    /** @brief One semantic edit emitted by the shared Decision canvas. */
+    using DecisionCanvasEdit = std::variant<StateMachineEditRequest, BehaviorTreeEditRequest>;
 }  // namespace Horo::Editor

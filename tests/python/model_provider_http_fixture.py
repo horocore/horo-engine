@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 DELAYED_SCENE_MODEL = "editor-delayed-scene-tool"
+VIEWPORT_DISCOVERY_MODEL = "editor-viewport-discovery"
 APPROVED_SCENE_MODELS = {"editor-approved-tool", DELAYED_SCENE_MODEL}
 SCENE_PHASE_DELAY = 0.85
 
@@ -41,7 +42,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path in {"/api/tags", "/other/api/tags"}:
+        if self.path == "/viewport-discovery/api/tags":
+            self.server.viewport_discovered = True
+            self.send_records([json.dumps({"models": [{"name": VIEWPORT_DISCOVERY_MODEL}]})])
+        elif self.path == "/inventory/api/tags":
+            names = ["", "line\nbreak", "nul\0byte", "x" * 257, "normal", "normal"]
+            names += [f"model-{index}" for index in range(80)]
+            self.send_records([json.dumps({"models": [{"name": name} for name in names]})])
+        elif self.path in {"/api/tags", "/other/api/tags"}:
             self.send_records([json.dumps({"models": [{"name": "normal"}]})])
         elif self.path == "/v1/models" and self.headers.get("Authorization") == "Bearer fixture-token":
             self.send_records([json.dumps({"data": [{"id": "normal"}]})])
@@ -51,6 +59,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length))
+        if self.path == "/viewport-discovery/api/chat":
+            self.send_editor_viewport_review(payload)
+            return
         if self.path == "/api/show":
             if payload == {"model": "editor-throttled-tool-probe"} and self.headers.get("Authorization") is None:
                 self.send_records(["{}"], status=429, retry_after="30")
@@ -75,11 +86,15 @@ class Handler(BaseHTTPRequestHandler):
         if not cloud and payload["model"] in APPROVED_SCENE_MODELS | {"editor-local-tool"}:
             self.send_editor_local_tool(payload)
             return
+        if not cloud and payload["model"] in {"editor-xr-edit-plan", "editor-xr-edit-plan-create-only"}:
+            self.send_editor_xr_edit_plan(payload)
+            return
         editor_chat = {
             "editor-dock-lifecycle": self.send_dock_lifecycle,
             "editor-project-lifecycle": self.send_project_lifecycle,
             "editor-inline-patch": self.send_inline_patch,
             "editor-multi-inline-patch": self.send_multi_inline_patch,
+            "editor-structural-patch": self.send_structural_patch,
         }.get(payload["model"])
         if not cloud and editor_chat:
             editor_chat(payload)
@@ -139,6 +154,22 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.send_model_stream(payload["model"], cloud)
 
+    def send_editor_viewport_review(self, payload):
+        self.server.viewport_requests += 1
+        context = (
+            "Editor context evidence (selection)\nOrigin: scene selection\nRevision: scene:5:9:7:viewport:3\n"
+            "Offset: 0\nPartial: no\n\ncamera.position = [4, 5, 6]\ncamera.target = [0, 0, 0]\n"
+            "camera.up = [0, 1, 0]\ncamera.projection = perspective\ncamera.verticalFovRadians = 1\n"
+            "camera.clip = [0.1, 100]\nviewport.tool = rotate\nSelected object ID 42\n"
+        )
+        expected = [{"role": "user", "content": context}, {"role": "user", "content": "Explain this viewport"}]
+        if (not self.server.viewport_discovered or self.server.viewport_requests != 1 or self.headers.get("Authorization") is not None
+                or payload.get("model") != VIEWPORT_DISCOVERY_MODEL or payload.get("tools") or payload.get("messages") != expected):
+            self.send_records(["{}"], status=400)
+            return
+        self.send_records([json.dumps({"message": {"content": "Received exactly the reviewed viewport evidence."}}) + "\n",
+                           json.dumps({"done": True}) + "\n"])
+
     def send_inline_patch(self, payload):
         messages = payload.get("messages", [])
         if (self.headers.get("Authorization") is not None or len(messages) != 2 or payload.get("tools")
@@ -166,6 +197,20 @@ class Handler(BaseHTTPRequestHandler):
                 {"offset": 0, "before": "o", "after": "O"},
                 {"offset": 2, "before": "e", "after": "E"},
             ]},
+        ]}
+        frames = [{"message": {"content": json.dumps(patch)}}, {"done": True}]
+        self.send_records([json.dumps(frame) + "\n" for frame in frames])
+
+    def send_structural_patch(self, payload):
+        messages = payload.get("messages", [])
+        if (len(messages) != 2 or payload.get("tools") or self.headers.get("Authorization") is not None
+                or messages[-1] != {"role": "user", "content": "Propose a new file and rename the attached one"}
+                or not messages[0].get("content", "").endswith("\n\nint value = 1;\n")):
+            self.send_records(["{}"], status=400)
+            return
+        patch = {"version": 1, "files": [
+            {"kind": "create", "path": "src/new.cpp", "text": "int added = 2;\n"},
+            {"kind": "rename", "path": "code.cpp", "destination": "src/renamed.cpp", "hunks": []},
         ]}
         frames = [{"message": {"content": json.dumps(patch)}}, {"done": True}]
         self.send_records([json.dumps(frame) + "\n" for frame in frames])
@@ -227,6 +272,43 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         self.server.release_pending.wait(timeout=10)
 
+    def send_editor_xr_edit_plan(self, payload):
+        create_only = payload["model"] == "editor-xr-edit-plan-create-only"
+        messages = payload.get("messages", [])
+        tools = [tool.get("function", {}).get("name") for tool in payload.get("tools", [])]
+        context = ('Editor context evidence (selection)\nOrigin: scene selection\nRevision: scene:5:0:0\n'
+                   'Offset: 0\nPartial: no\n\nEdit Scene identity: {"epoch":5,"revision":0}\n')
+        if not create_only:
+            context += "Selected object ID 42\n"
+        prompt = "Create a Marker at the origin" if create_only else "Rename the selected object for review"
+        if (self.headers.get("Authorization") is not None or len(messages) != 2 or tools != ["scene.propose_edits"]
+                or payload.get("options", {}).get("num_predict") != 1024
+                or messages[0] != {"role": "user", "content": context}
+                or messages[1] != {"role": "user", "content": prompt}):
+            self.send_records(["{}"], status=400)
+            return
+        plan = {"function": {"name": "scene.propose_edits",
+                             "arguments": {"scene": {"epoch": 5, "revision": 0},
+                                           "transforms": [{"object": 42, "translation": [1.25, -2.5, 3.75],
+                                                           "rotationXYZW": [0, 0.6, 0, 0.8], "scale": [0.5, 2, 1.5]}],
+                                           "renames": [{"object": 42, "name": "Reviewed"}],
+                                           "lights": [{"object": 44, "enabled": False}],
+                                           "removals": [43],
+                                           "creations": [{"name": "Marker", "translation": [0, 0, 0],
+                                                          "rotationXYZW": [0, 0, 0, 1], "scale": [1, 1, 1]}]}}}
+        arguments = plan["function"]["arguments"]
+        if create_only:
+            plan["function"]["arguments"] = {key: arguments[key] for key in ("scene", "creations")}
+        else:
+            arguments["creations"][0].update(translation=[4, -5, 6], rotationXYZW=[0.8, 0, 0, 0.6],
+                                              scale=[1.5, 0.5, 2], primitive="primitive.mesh.sphere")
+        summary = "Create a Marker for review." if create_only else "Rename the object in a Scene preview."
+        frames = [{"message": {"content": summary, "tool_calls": [plan]}},
+                  {"done": True, "eval_count": 24}]
+        if not create_only:
+            time.sleep(SCENE_PHASE_DELAY)
+        self.send_records([json.dumps(frame) + "\n" for frame in frames])
+
     def send_editor_local_tool(self, payload):
         messages = payload.get("messages", [])
         tools = [tool.get("function", {}).get("name") for tool in payload.get("tools", [])]
@@ -263,6 +345,19 @@ class Handler(BaseHTTPRequestHandler):
     def send_model_stream(self, model, cloud):
         if model == "editor-cloud-idle":
             self.hold_response("text/event-stream", b'data: {"choices":[{"delta":{"content":"first"}}]}\r\n\r\n')
+            return
+        if not cloud and model in {"local-final-record", "local-trailing-content", "local-duplicate-final"}:
+            records = [
+                json.dumps({"message": {"content": "Before completion"}, "done": False}) + "\r\n",
+                json.dumps({"message": {"content": " and final text"}, "done": True, "prompt_eval_count": 7, "eval_count": 2}) + "\r\n",
+                "\r\n",
+                "\n",
+            ]
+            if model == "local-trailing-content":
+                records.append(json.dumps({"message": {"content": "Unexpected late text"}, "done": False}))
+            elif model == "local-duplicate-final":
+                records.append(json.dumps({"done": True, "prompt_eval_count": 99, "eval_count": 99}) + "\n")
+            self.send_records(records, content_type="application/x-ndjson")
             return
         if model == "buffer-allocation":
             text = "x" * 32768
@@ -313,6 +408,8 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.local_restart_observed = False
     server.approved_tool_probe = False
+    server.viewport_discovered = False
+    server.viewport_requests = 0
     server.release_pending = threading.Event()
     gate = tempfile.TemporaryDirectory(prefix="horo-chat-gate-")
     server.chat_gate = Path(gate.name)

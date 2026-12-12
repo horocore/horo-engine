@@ -25,6 +25,7 @@ namespace Horo::Tests::OpenXR {
         OpenXRSessionEvents *reenter{};
         bool reentryRejected{};
         bool loseEvents{};
+        bool emptySuccess{};
         bool loseInstance{};
         bool interactionProfileChanged{};
         std::optional<XrEventDataReferenceSpaceChangePending> referenceChange;
@@ -53,6 +54,8 @@ namespace Horo::Tests::OpenXR {
                     active->running = false;
                 return std::exchange(active->pollResult, XR_SUCCESS);
             }
+            if (std::exchange(active->emptySuccess, false))
+                return XR_SUCCESS;
             if (active->loseInstance) {
                 active->loseInstance = false;
                 const XrEventDataInstanceLossPending event{XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING, nullptr, 1};
@@ -114,10 +117,8 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(session == active->session);
             REQUIRE(active->running);
             ++active->ends;
-            const auto result = std::exchange(active->endResult, XR_SUCCESS);
-            if (result == XR_SUCCESS)
-                active->running = false;
-            return result;
+            active->running = false;
+            return std::exchange(active->endResult, XR_SUCCESS);
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL GetProc(XrInstance, const char *name, PFN_xrVoidFunction *output) {

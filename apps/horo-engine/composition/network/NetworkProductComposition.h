@@ -59,6 +59,7 @@ namespace Horo::Application::Internal {
         std::size_t exhausted{};
         std::size_t failed{};
         std::size_t perceptionListeners{};
+        std::size_t degradedAgents{}; /**< Current authored agents admitted without their required controller or capability. */
         bool degraded{};
         std::optional<HeadlessCrowdPressure> crowdPressure;
         std::optional<HeadlessCrowdMetrics> crowdMetrics;

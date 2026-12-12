@@ -210,7 +210,7 @@ namespace Horo::Diagnostics {
             Withheld
         };
 
-        DiagnosticRedaction RedactJson(Json &value, std::span<const std::string> namespaces);
+        DiagnosticRedaction RedactJson(Json &value, std::span<const std::string> namespaces, std::string_view privacyPrefix = {});
 
         /** @brief Removes empty wrappers left after all of their diagnostic entries were withheld. */
         DiagnosticRedaction FinishAggregate(Json &value, const bool privateDescendant) {
@@ -235,14 +235,17 @@ namespace Horo::Diagnostics {
         }
 
         /** @brief Withholds records that may repeat private descendant values, while preserving unrelated aggregate entries. */
-        DiagnosticRedaction RedactObject(Json &value, const std::span<const std::string> namespaces) {
+        DiagnosticRedaction RedactObject(Json &value, const std::span<const std::string> namespaces, std::string_view privacyPrefix) {
             using enum DiagnosticRedaction;
             const bool hasInlineData = !namespaces.empty() && HasInlineData(value);
             Json sanitizedEntries;
             bool privateDescendant = false;
             for (auto child = value.begin(); child != value.end();) {
-                const auto redaction = FirstAbsolutePath(child.key()) != std::string_view::npos ? Withheld : RedactJson(*child, namespaces);
-                const bool sensitiveKey = Detail::IsSensitiveKey(child.key());
+                const auto nestedPrefix = Detail::NestedPrivacyPrefix(child.key(), privacyPrefix);
+                const auto redaction =
+                    FirstAbsolutePath(child.key()) != std::string_view::npos ? Withheld : RedactJson(*child, namespaces, nestedPrefix);
+                const bool sensitiveKey =
+                    Detail::IsSensitiveKey(child.key()) || (!privacyPrefix.empty() && Detail::IsSensitiveKey(child.key(), privacyPrefix));
                 if (redaction != Kept) {
                     if (hasInlineData || IsCausalField(child.key())) {
                         value = nullptr;
@@ -264,12 +267,12 @@ namespace Horo::Diagnostics {
         }
 
         /** @brief Retains independent structured entries and withholds scalar data mixed with private entries. */
-        DiagnosticRedaction RedactArray(Json &value, const std::span<const std::string> namespaces) {
+        DiagnosticRedaction RedactArray(Json &value, const std::span<const std::string> namespaces, std::string_view privacyPrefix) {
             using enum DiagnosticRedaction;
             bool privateDescendant = false;
             auto retained = value.begin();
             for (auto child = value.begin(); child != value.end(); ++child) {
-                const auto redaction = RedactJson(*child, namespaces);
+                const auto redaction = RedactJson(*child, namespaces, privacyPrefix);
                 privateDescendant = privateDescendant || redaction != Kept;
                 if (redaction == Withheld)
                     continue;
@@ -286,16 +289,16 @@ namespace Horo::Diagnostics {
         }
 
         /** @brief Redacts credentials and paths, and reports the extent of privacy-based record withdrawal. */
-        DiagnosticRedaction RedactJson(Json &value, const std::span<const std::string> namespaces) {
+        DiagnosticRedaction RedactJson(Json &value, const std::span<const std::string> namespaces, std::string_view privacyPrefix) {
             using enum DiagnosticRedaction;
             if (SummaryOnlyRecord(value, namespaces)) {
                 value = nullptr;
                 return Withheld;
             }
             if (value.is_object())
-                return RedactObject(value, namespaces);
+                return RedactObject(value, namespaces, privacyPrefix);
             if (value.is_array())
-                return RedactArray(value, namespaces);
+                return RedactArray(value, namespaces, privacyPrefix);
             if (value.is_string())
                 value = RedactAbsolutePaths(value.get_ref<const std::string &>());
             return Kept;

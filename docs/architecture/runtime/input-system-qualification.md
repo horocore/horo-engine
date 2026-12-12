@@ -57,6 +57,13 @@ already captured `GameplayInputFrame`; no new raw-device access was introduced.
 
 ## Execution Evidence
 
+On 2026-12-04, macOS arm64 Debug passed 112 core Input cases, 21 headless
+Input Mapping cases, and 30 Settings Store cases. The runs covered keyboard,
+pointer and gamepad capture, project scope, persistence across a new router
+session, and last-valid recovery after corruption, conflict or failed
+promotion. Input Mapping exercised the English and Turkish catalogs. The
+supported-platform matrix and physical device runs remain open.
+
 Local C++ execution is pending the shared Windows build slot. The initial
 sandboxed configure failed its MSVC compiler probe with C1902. Its helper exited.
 The subsequent waiting helper was stopped before starting a compiler. Further

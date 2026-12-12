@@ -72,33 +72,45 @@ namespace Horo::AI {
             return true;
         }
 
-        /** @brief Compares decision semantics using v4 evidence while ignoring process-local handle allocation. */
-        bool SameDecision(const AiReplayDecisionObservation &left, const AiReplayDecisionObservation &right) noexcept {
+        /** @brief Compares stable record semantics without process-local task allocation identities. */
+        bool SameRecord(DecisionStepRecord left, DecisionStepRecord right) noexcept {
+            if (left.handle.IsValid() != right.handle.IsValid())
+                return false;
+            left.handle = {};
+            right.handle = {};
+            return left == right;
+        }
+
+        /** @brief Locates the first changed or absent operation directly in the existing trace order. */
+        std::optional<AiReplayDivergence> CompareDecision(const AiReplayDecisionObservation &left,
+                                                          const AiReplayDecisionObservation &right) noexcept {
             const auto &a = left.trace->Header();
             const auto &b = right.trace->Header();
-            if (a.root != b.root || a.outcome != b.outcome || left.blackboardRevision != right.blackboardRevision ||
-                left.blackboard.schema != right.blackboard.schema || left.blackboard.schemaVersion != right.blackboard.schemaVersion ||
-                left.blackboard.schemaGeneration != right.blackboard.schemaGeneration ||
-                left.blackboard.instanceGeneration != right.blackboard.instanceGeneration)
-                return false;
-            return std::ranges::equal(left.trace->Records(), right.trace->Records(), [](DecisionStepRecord x, DecisionStepRecord y) {
-                if (x.handle.IsValid() != y.handle.IsValid())
-                    return false;
-                x.handle = {};
-                y.handle = {};
-                return x == y;
-            });
+            const auto recorded = left.trace->Records();
+            const auto replayed = right.trace->Records();
+            const auto mismatch = std::ranges::mismatch(recorded, replayed, SameRecord);
+            const bool differentRecord = mismatch.in1 != recorded.end() || mismatch.in2 != replayed.end();
+            if (!differentRecord && a.root == b.root && a.outcome == b.outcome && left.blackboardRevision == right.blackboardRevision &&
+                left.blackboard.schema == right.blackboard.schema && left.blackboard.schemaVersion == right.blackboard.schemaVersion &&
+                left.blackboard.schemaGeneration == right.blackboard.schemaGeneration &&
+                left.blackboard.instanceGeneration == right.blackboard.instanceGeneration)
+                return std::nullopt;
+            AiReplayDivergence result{a.tick, AiReplayBoundary::Decision,
+                                      AiReplayStamp{left.blackboard.schemaGeneration, left.blackboardRevision},
+                                      AiReplayStamp{right.blackboard.schemaGeneration, right.blackboardRevision}};
+            if (differentRecord)
+                result.decisionRecordIndex = static_cast<std::size_t>(mismatch.in1 - recorded.begin());
+            return result;
         }
 
         /** @brief Reports the first differing captured phase within one matching tick. */
         std::optional<AiReplayDivergence> CompareTick(const AiReplayTick &left, const AiReplayTick &right) {
             for (std::size_t index = 0; index < left.observations.size(); ++index) {
                 const auto boundary = static_cast<AiReplayBoundary>(index);
-                if (index == DecisionIndex && left.decision && !SameDecision(*left.decision, *right.decision))
-                    return AiReplayDivergence{left.tick, boundary,
-                                              AiReplayStamp{left.decision->blackboard.schemaGeneration, left.decision->blackboardRevision},
-                                              AiReplayStamp{right.decision->blackboard.schemaGeneration,
-                                                            right.decision->blackboardRevision}};
+                if (index == DecisionIndex && left.decision) {
+                    if (const auto difference = CompareDecision(*left.decision, *right.decision))
+                        return difference;
+                }
                 if (left.observations[index] && *left.observations[index] != *right.observations[index])
                     return AiReplayDivergence{left.tick, boundary, left.observations[index]->stamp, right.observations[index]->stamp};
             }

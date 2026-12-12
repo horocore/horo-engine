@@ -1,18 +1,31 @@
-#include "Horo/Editor/GuiScreen.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/GuiScreen.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/RuntimeHost.h"
 #include "PrefabWorkspaceTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/commands/EditorInspectionCommandEndpoint.h"
+#include "editor/screens/workspace/panels/viewport/ViewportPanel.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor_ui/HeadlessEditorGuiFixture.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
+#include <imgui_internal.h>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -431,6 +444,282 @@ namespace Horo::Editor {
         CHECK(model.prefabDocuments.front().source == original.source);
         CHECK(model.prefabDocuments.front().fence.revision == original.fence.revision);
         CHECK_FALSE(workspace.controller->HasDirtyPrefabDocuments());
+    }
+
+    TEST_CASE("The staged Scene review is visible only in its authored viewport across Prefab focus",
+              "[editor][prefab][native][gui][scene-review]") {
+        Workspace workspace;
+        CancellationSource runtimeLifetime;
+        REQUIRE(workspace.runtime.Startup(runtimeLifetime.Token()).HasValue());
+        auto &owner = *workspace.controller;
+        const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = runtimeLifetime.Token()};
+        REQUIRE(workspace.runtime.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        owner.SynchronizeRuntimeScenePreview();
+        const auto &model = owner.ViewModel();
+        REQUIRE_FALSE(model.objects.empty());
+        const auto before = model.objects.front();
+        const auto sourceFence = model.AssetDropFence();
+        const InspectionSceneRevision scene{sourceFence.replacementEpoch, sourceFence.revision.value};
+        const auto scenePath = workspace.project.directory.path / "assets/scenes/main.horo";
+        const auto disk = [&] {
+            std::ifstream input{scenePath, std::ios::binary};
+            REQUIRE(input.good());
+            return std::string(std::istreambuf_iterator<char>{input}, {});
+        };
+        const auto originalDisk = disk();
+        const std::string proposedName = "Proposed source title";
+        const std::array renames{AgentSceneObjectRename{before.id.value, proposedName}};
+        const auto staged = owner.PreviewAgentSceneEdits(scene, {}, renames, runtimeLifetime.Token());
+        REQUIRE(staged.HasValue());
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+
+        Tests::EditorGuiContextFixture gui{{1280, 1100}};
+        ImGui::GetIO().IniFilename = nullptr;
+        gui.settings.settings = DefaultEditorSettings();
+        Theme::ApplyCurrentTheme();
+        const auto catalog = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json";
+        REQUIRE(gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(gui.localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        WorkspacePanelRegistry panels;
+        panels.RegisterPanel(std::make_shared<ViewportPanel>());
+        auto input = gui.input.PushContext(Input::InputContextId{"prefab-scene-review"}, Input::InputContextKind::EditorWorkspace);
+        EditorWorkspaceView view{gui.context, panels, 0, gui.input, input};
+        const auto draw = [&] {
+            gui.imgui.BeginFrame();
+            EditorWorkspaceViewCommandData command;
+            ImGui::LogToBuffer();
+            view.Draw(model, command, {.width = 1280, .height = 1100});
+            const std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            gui.imgui.EndFrame();
+            CHECK(command.command == EditorWorkspaceViewCommand::None);
+            CHECK_FALSE(command.agentSceneReviewDecision);
+            return log;
+        };
+        const auto &apply = gui.localization.Get("editor", "workspace.viewport.agent_review.apply");
+        const auto &discard = gui.localization.Get("editor", "workspace.viewport.agent_review.discard");
+        const auto withoutLayoutWhitespace = [](std::string value) {
+            std::erase_if(value, [](const char byte) {
+                return byte == ' ' || byte == '\n' || byte == '\r';
+            });
+            return value;
+        };
+        const auto hasAction = [&](const std::string_view log, const std::string &label) {
+            const auto letters = withoutLayoutWhitespace(label);
+            for (auto begin = log.find('['); begin != std::string_view::npos; begin = log.find('[', begin + 1)) {
+                const auto end = log.find(']', begin + 1);
+                REQUIRE(end != std::string_view::npos);
+                if (withoutLayoutWhitespace(std::string{log.substr(begin + 1, end - begin - 1)}) == letters)
+                    return true;
+            }
+            return false;
+        };
+        const auto reviewVisible = [&](const std::string &log) {
+            CAPTURE(log);
+            CHECK(log.find(proposedName) != std::string::npos);
+            CHECK(hasAction(log, apply));
+            CHECK(hasAction(log, discard));
+        };
+        static_cast<void>(draw());
+        reviewVisible(draw());
+
+        workspace.OpenPrefab();
+        REQUIRE(model.prefabDocuments.size() == 1);
+        REQUIRE(model.ActiveDocument() == model.prefabDocuments.front().identity.instance);
+        REQUIRE(model.prefabDocuments.front().stageActive);
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+        static_cast<void>(draw());
+        const auto prefab = draw();
+        CHECK(prefab.find(proposedName) == std::string::npos);
+        CHECK_FALSE(hasAction(prefab, apply));
+        CHECK_FALSE(hasAction(prefab, discard));
+
+        const auto prefabDocument = model.prefabDocuments.front().identity.instance;
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = prefabDocument});
+        REQUIRE_FALSE(model.ActiveDocument());
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+        static_cast<void>(draw());
+        reviewVisible(draw());
+        CHECK(model.documentRevision == sourceFence.revision);
+        CHECK(model.objects.front().name == before.name);
+        CHECK_FALSE(model.isDirty);
+        CHECK(disk() == originalDisk);
+    }
+
+    TEST_CASE("An isolated Prefab viewport cannot stage a new authored Scene review", "[editor][prefab][native][scene-review]") {
+        Workspace workspace;
+        CancellationSource runtimeLifetime;
+        REQUIRE(workspace.runtime.Startup(runtimeLifetime.Token()).HasValue());
+        auto &owner = *workspace.controller;
+        const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = runtimeLifetime.Token()};
+        REQUIRE(workspace.runtime.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        owner.SynchronizeRuntimeScenePreview();
+        const auto &model = owner.ViewModel();
+        const auto fence = model.AssetDropFence();
+        const InspectionSceneRevision scene{fence.replacementEpoch, fence.revision.value};
+        const auto endpoint = owner.BindSceneInspection("prefab-viewport-review", 1).lock();
+        REQUIRE(endpoint);
+        const auto objectCount = model.objects.size();
+        const auto &authoredViewport = owner.ViewportScene();
+        const auto authoredGeometryCount = authoredViewport.instances.size();
+        const auto canUndo = model.canUndo;
+        const std::array creations{AgentSceneObjectCreation{"Scene marker", std::string{"primitive.mesh.sphere"}, {}}};
+        const auto stage = [&] {
+            return endpoint->proposeEdits(scene, {}, {}, {}, {}, creations, [] {
+                return true;
+            });
+        };
+
+        workspace.OpenPrefab();
+        REQUIRE(model.prefabDocuments.size() == 1);
+        const auto prefab = model.prefabDocuments.front().identity.instance;
+        REQUIRE(model.ActiveDocument() == prefab);
+        REQUIRE(model.prefabDocuments.front().stageActive);
+        const auto prefabGeometryCount = owner.ViewportScene().instances.size();
+        const auto read = endpoint->readScene({.expected = scene});
+        REQUIRE(read.HasValue());
+        CHECK(read.Value().scene == scene);
+        CHECK(stage().HasError());
+        CHECK_FALSE(model.SceneReview());
+        CHECK(authoredViewport.instances.size() == authoredGeometryCount);
+        CHECK(owner.ViewportScene().instances.size() == prefabGeometryCount);
+        CHECK(model.documentRevision == fence.revision);
+        CHECK(model.objects.size() == objectCount);
+        CHECK(model.canUndo == canUndo);
+        CHECK_FALSE(model.isDirty);
+
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = prefab});
+        REQUIRE_FALSE(model.ActiveDocument());
+        const auto staged = stage();
+        REQUIRE(staged.HasValue());
+        REQUIRE(model.SceneReview());
+        CHECK(model.SceneReview()->id == staged.Value());
+        CHECK(model.SceneReview()->hasSpatialPreview);
+        CHECK(authoredViewport.instances.size() == authoredGeometryCount + 1);
+        CHECK(owner.CancelAgentSceneReview(staged.Value()));
+        CHECK_FALSE(model.SceneReview());
+        CHECK(authoredViewport.instances.size() == authoredGeometryCount);
+        CHECK(model.documentRevision == fence.revision);
+        CHECK(model.objects.size() == objectCount);
+        CHECK(model.canUndo == canUndo);
+        CHECK_FALSE(model.isDirty);
+    }
+
+    TEST_CASE("The staged Scene creation review exposes its effective local pose and mesh", "[editor][native][gui][scene-review]") {
+        bool turkish = false;
+        SECTION("English") {}
+        SECTION("Turkish") {
+            turkish = true;
+        }
+        Workspace workspace;
+        CancellationSource runtimeLifetime;
+        REQUIRE(workspace.runtime.Startup(runtimeLifetime.Token()).HasValue());
+        auto &owner = *workspace.controller;
+        const Runtime::FrameContext frame{.frameNumber = 1, .cancellation = runtimeLifetime.Token()};
+        REQUIRE(workspace.runtime.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
+        owner.SynchronizeRuntimeScenePreview();
+        const auto &model = owner.ViewModel();
+        REQUIRE_FALSE(model.objects.empty());
+        const auto count = model.objects.size();
+        const auto before = model.objects.front();
+        const auto canUndo = model.canUndo;
+        const auto initialGeometry = owner.ViewportScene().instances.size();
+        const auto sourceFence = model.AssetDropFence();
+        const InspectionSceneRevision scene{sourceFence.replacementEpoch, sourceFence.revision.value};
+        const auto scenePath = workspace.project.directory.path / "assets/scenes/main.horo";
+        const auto disk = [&] {
+            std::ifstream input{scenePath, std::ios::binary};
+            REQUIRE(input.good());
+            return std::string(std::istreambuf_iterator<char>{input}, {});
+        };
+        const auto originalDisk = disk();
+        const auto endpoint = owner.BindSceneInspection("viewport-created-pose", 1).lock();
+        REQUIRE(endpoint);
+
+        const Math::Transform pose{.translation = {4, -5, 6}, .rotation = {0.8F, 0, 0, 0.6F}, .scale = {1.5F, 0.5F, 2}};
+        const std::array creations{AgentSceneObjectCreation{"Canvas marker", std::string{"primitive.mesh.sphere"}, pose},
+                                   AgentSceneObjectCreation{"Empty marker", std::nullopt, {}}};
+        const auto authorize = [] {
+            return true;
+        };
+        auto obsolete = scene;
+        ++obsolete.revision;
+        CHECK(endpoint->proposeEdits(obsolete, {}, {}, {}, {}, creations, authorize).HasError());
+        CHECK_FALSE(model.SceneReview());
+        const auto staged = endpoint->proposeEdits(scene, {}, {}, {}, {}, creations, authorize);
+        REQUIRE(staged.HasValue());
+        REQUIRE(model.SceneReview());
+        REQUIRE(model.SceneReview()->creations.size() == creations.size());
+        CHECK(model.SceneReview()->id == staged.Value());
+        CHECK(model.SceneReview()->hasSpatialPreview);
+        REQUIRE(owner.ViewportScene().instances.size() == initialGeometry + 1);
+        CHECK(Math::TransformPoint(owner.ViewportScene().instances.back().localToWorld, {}) == pose.translation);
+
+        Tests::EditorGuiContextFixture gui{{1280, 1100}};
+        ImGui::GetIO().IniFilename = nullptr;
+        gui.settings.settings = DefaultEditorSettings();
+        Theme::ApplyCurrentTheme();
+        const auto *locale = turkish ? "tr-TR" : "en-US";
+        const auto catalog =
+            std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" / (std::string{locale} + ".json");
+        REQUIRE(gui.localization.LoadCatalogFile(catalog));
+        REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
+        REQUIRE(gui.localization.ActivatePrepared());
+        WorkspacePanelRegistry panels;
+        panels.RegisterPanel(std::make_shared<ViewportPanel>());
+        auto input = gui.input.PushContext(Input::InputContextId{"scene-created-pose"}, Input::InputContextKind::EditorWorkspace);
+        EditorWorkspaceView view{gui.context, panels, 0, gui.input, input};
+        const auto draw = [&] {
+            gui.imgui.BeginFrame();
+            EditorWorkspaceViewCommandData command;
+            ImGui::LogToBuffer();
+            view.Draw(model, command, {.width = 1280, .height = 1100});
+            std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
+            gui.imgui.EndFrame();
+            CHECK(command.command == EditorWorkspaceViewCommand::None);
+            CHECK_FALSE(command.agentSceneReviewDecision);
+            std::erase_if(log, [](const char byte) {
+                return byte == ' ' || byte == '\n' || byte == '\r';
+            });
+            return log;
+        };
+        const auto authoredUnchanged = [&] {
+            CHECK(model.documentRevision == sourceFence.revision);
+            REQUIRE(model.objects.size() == count);
+            CHECK(model.objects.front().name == before.name);
+            CHECK(model.objects.front().localTransform == before.localTransform);
+            CHECK(model.canUndo == canUndo);
+            CHECK_FALSE(model.isDirty);
+            CHECK(disk() == originalDisk);
+        };
+        static_cast<void>(draw());
+        const auto shown = draw();
+        const auto *rotation = turkish ? "YereldönüşXYZW(0.8,0,0,0.6)" : "LocalrotationXYZW(0.8,0,0,0.6)";
+        const auto *scale = turkish ? "Yerelölçek(1.5,0.5,2)" : "Localscale(1.5,0.5,2)";
+        CHECK(shown.find("Canvasmarker") != std::string::npos);
+        CHECK(shown.find("Emptymarker") != std::string::npos);
+        CHECK(shown.find("(4,-5,6)") != std::string::npos);
+        CHECK(shown.find(turkish ? ",boşnesne)" : ",emptyobject)") != std::string::npos);
+        CHECK(shown.find(turkish ? ",Küre)" : ",Sphere)") != std::string::npos);
+        CHECK(shown.find("primitive.mesh.sphere") == std::string::npos);
+        CHECK(shown.find(rotation) != std::string::npos);
+        CHECK(shown.find(scale) != std::string::npos);
+        authoredUnchanged();
+
+        REQUIRE(owner.CancelAgentSceneReview(staged.Value()));
+        CHECK_FALSE(model.SceneReview());
+        CHECK(owner.ViewportScene().instances.size() == initialGeometry);
+        const auto cancelled = draw();
+        CHECK(cancelled.find("Canvasmarker") == std::string::npos);
+        CHECK(cancelled.find("Emptymarker") == std::string::npos);
+        CHECK(cancelled.find(rotation) == std::string::npos);
+        CHECK(cancelled.find(scale) == std::string::npos);
+        authoredUnchanged();
     }
 
 }  // namespace Horo::Editor

@@ -26,7 +26,8 @@ namespace Horo::AI {
      * @return Candidate/sample counts and truncation, or typed failure leaving memory unchanged.
      * @details Reserves one bounded spatial-query unit before gathering at most Sources records, in addition to
      * the provider/validation allowance. Providers receive frozen facts only. Publication replacement,
-     * Scene changes, dead candidates, cancellation and module retirement prevent staging. Blackboard publication
+     * Scene changes, recipient generation changes, dead candidates, cancellation and module retirement prevent
+     * staging. Empty scans recheck listener ownership before advancing memory time. Blackboard publication
      * remains the separate owner-controlled BlackboardSync operation. Call only on the acquiring owner thread.
      */
     [[nodiscard]] Result<PerceptionSenseSceneResult> RunPerceptionSenseAtSensePoll(const Runtime::RuntimeSceneView &scene,

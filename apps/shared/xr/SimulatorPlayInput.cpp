@@ -53,8 +53,10 @@ namespace Horo::Application::Internal {
     }
 
     void SimulatorPlayHost::Impl::Neutralize(const XRSessionId &session, const std::uint64_t) noexcept {
-        if (activeInput && activeInput->session == session)
+        if (activeInput && activeInput->session == session) {
             preview.reset();
+            committedInputFrame = 0;
+        }
     }
 
     const XRActionBindingCoordinator *SimulatorPlayHost::Impl::Coordinator() const noexcept {
@@ -88,6 +90,9 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(advanced.ErrorValue());
         if (!advanced.Value().consumed)
             return Result<void>::Success();
+        const auto &session = advanced.Value().frame.session;
+        if (activeInput && activeInput->session == session.session && !session.admitsActions)
+            activeInput->lastUnfocusedInputFrame = cutoff.Value().serial;
         ObserveView(advanced.Value());
         const auto *tracking = runtime->Tracking();
         if (!tracking)
@@ -103,6 +108,7 @@ namespace Horo::Application::Internal {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
+        impl_->committedInputFrame = 0;
         if (impl_->input) {
             const auto refreshed = impl_->composition.router.RefreshPlayerActionCollection(*impl_->input);
             if (refreshed.HasError()) {
@@ -139,10 +145,29 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(opened.ErrorValue());
         }
         auto frame = std::move(opened).Value();
+        const auto *prior = impl_->runtime->Tracking();
+        const auto sequence = prior ? prior->Sequence() : 0U;
+        const auto priorSession = prior ? prior->Session() : XRSessionId{};
         const auto sampled = impl_->Append(context, frame);
         if (auto committed = frame.Commit(); committed.HasError()) {
             impl_->Revoke();
             return committed;
+        }
+        if (sampled.HasValue() && raw.frame == context.frameNumber) {
+            const auto *published = impl_->runtime->Tracking();
+            auto *active = impl_->activeInput.get();
+            if (!published && active && priorSession.IsValid() && active->session == priorSession) {
+                // A tick withdrew the whole tracking sample, including both Aim roles.
+                active->lastUnavailableAimInputFrames.fill(raw.frame);
+            } else if (published && published->Sequence() != sequence) {
+                impl_->committedInputFrame = raw.frame;
+                if (active && active->session == published->Session()) {
+                    // Record tracking gaps even when the Agent dock is not reading.
+                    for (std::size_t roleIndex = 0; roleIndex < Impl::AimRoles.size(); ++roleIndex)
+                        if (!Impl::FindTrackedAim(*published, Impl::AimRoles[roleIndex]))
+                            active->lastUnavailableAimInputFrames[roleIndex] = raw.frame;
+                }
+            }
         }
         // Failed simulation publishes no synthetic candidate; the same commit preserves physical input.
         return sampled;

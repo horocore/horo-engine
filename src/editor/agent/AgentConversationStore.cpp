@@ -27,11 +27,11 @@ namespace Horo::Agent {
         using Json = nlohmann::json;
 
         /** @brief Creates a payload-free diagnostic suitable for history availability UI. */
-        ErrorCodeDescriptor HistoryError(std::string code, std::string message) {
+        ErrorCodeDescriptor HistoryError(std::string code, const std::string_view message) {
             return {ErrorDomainId{"editor.agent.history"},
                     ErrorCode{std::move(code)},
                     ErrorSeverity::Error,
-                    std::move(message),
+                    message,
                     {},
                     false,
                     false,
@@ -405,6 +405,39 @@ namespace Horo::Agent {
             return Output::Success(std::move(*decision.admittedText));
         }
 
+        /** @brief Reapplies current display policy to stored text before exposing a recovered image. */
+        [[nodiscard]] bool RefreshStoredText(const AgentHistoryTextKind kind, std::string &text, bool &changed) const {
+            const bool title = kind == AgentHistoryTextKind::Title;
+            auto admitted = Admit(kind, text, title ? MaximumTitleBytes : limits.textBytesPerMessage,
+                                  kind != AgentHistoryTextKind::AssistantMessage);
+            if (admitted.HasError())
+                return false;
+            if (text != admitted.Value()) {
+                text = std::move(admitted).Value();
+                changed = true;
+            }
+            return true;
+        }
+
+        /** @brief Builds a policy-admitted recovery candidate without changing the source image. */
+        [[nodiscard]] bool RecoverStoredHistory(History &candidate, bool &changed) const {
+            for (auto &conversation : candidate.conversations) {
+                if (!RefreshStoredText(AgentHistoryTextKind::Title, conversation.title, changed))
+                    return false;
+                for (auto &message : conversation.messages) {
+                    const auto kind = message.role == Role::User ? AgentHistoryTextKind::UserMessage
+                                                                : AgentHistoryTextKind::AssistantMessage;
+                    if (!RefreshStoredText(kind, message.text, changed))
+                        return false;
+                }
+                if (IsStreaming(conversation)) {
+                    conversation.messages.back().state = MessageState::Incomplete;
+                    changed = true;
+                }
+            }
+            return true;
+        }
+
         /** @brief Publish only complete images under the exact source identity and retained exclusive lock. */
         [[nodiscard]] Result<void> Commit(History next) {
             auto image = WriteImage(next, project, limits);
@@ -525,19 +558,13 @@ namespace Horo::Agent {
             owner.lease = {};
             return store;
         }
-        if (RecoverPublicationStage(files, owner.path).HasError()) {
+        bool changed{};
+        if (!owner.RecoverStoredHistory(recovered, changed) || RecoverPublicationStage(files, owner.path).HasError()) {
             owner.availability = StoreAvailability::Unavailable;
             owner.lease = {};
             return store;
         }
-        bool interrupted{};
-        for (auto &conversation : recovered.conversations) {
-            if (IsStreaming(conversation)) {
-                conversation.messages.back().state = MessageState::Incomplete;
-                interrupted = true;
-            }
-        }
-        if (!interrupted) {
+        if (!changed) {
             owner.history = std::make_shared<const History>(std::move(recovered));
             return store;
         }
@@ -594,12 +621,15 @@ namespace Horo::Agent {
     }
 
     /** @copydoc AgentConversationStore::SetArchived */
-    Result<void> AgentConversationStore::SetArchived(const AgentConversationId conversation, const bool archived) {
+    Result<void> AgentConversationStore::SetArchived(const AgentConversationId conversation, const bool archived,
+                                                     const std::uint64_t nowUnixSeconds) {
         if (!state_ || !state_->Writable())
             return Result<void>::Failure(MakeError(AgentHistoryErrors::Unavailable));
         return state_->Edit(conversation, [&](AgentConversation &record) {
             if (IsStreaming(record))
                 return Result<void>::Failure(MakeError(AgentHistoryErrors::Stale));
+            if (record.archived && !archived)
+                record.updatedUnixSeconds = std::max(record.updatedUnixSeconds, nowUnixSeconds);
             record.archived = archived;
             return Result<void>::Success();
         });
@@ -621,15 +651,17 @@ namespace Horo::Agent {
     Result<void> AgentConversationStore::ArchiveBefore(const std::uint64_t idleBeforeUnixSeconds) {
         if (!state_ || !state_->Writable())
             return Result<void>::Failure(MakeError(AgentHistoryErrors::Unavailable));
+        const auto eligible = [idleBeforeUnixSeconds](const AgentConversation &conversation) {
+            return !conversation.archived && conversation.updatedUnixSeconds < idleBeforeUnixSeconds && !IsStreaming(conversation);
+        };
+        if (std::ranges::none_of(state_->history->conversations, eligible))
+            return Result<void>::Success();
         auto next = *state_->history;
-        bool changed{};
         for (auto &conversation : next.conversations) {
-            if (!conversation.archived && conversation.updatedUnixSeconds < idleBeforeUnixSeconds && !IsStreaming(conversation)) {
+            if (eligible(conversation))
                 conversation.archived = true;
-                changed = true;
-            }
         }
-        return changed ? state_->Commit(std::move(next)) : Result<void>::Success();
+        return state_->Commit(std::move(next));
     }
 
     /** @copydoc AgentConversationStore::Export */

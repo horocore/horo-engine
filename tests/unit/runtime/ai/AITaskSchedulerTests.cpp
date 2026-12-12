@@ -70,6 +70,9 @@ namespace Horo::AI {
             const std::array retire{h.Handle(0)};
             const AgentHandle next{h.incarnation, {0, 2}};
             const std::array add{AiScheduledDecisionRegistration{next, MakeIdentity<AgentId>(1), policy, h.image, replacement}};
+            const std::array sameGeneration{
+                AiScheduledDecisionRegistration{h.Handle(0), MakeIdentity<AgentId>(1), policy, h.image, replacement}};
+            ExpectError(h.scheduler->PreparePopulationChange(sameGeneration, retire), AIErrors::DescriptorConflict);
             {
                 auto rolledBack = h.scheduler->PreparePopulationChange(add, retire);
                 REQUIRE(rolledBack.HasValue());
@@ -321,6 +324,31 @@ namespace Horo::AI {
             CHECK(urgent->evaluations == 2);
         }
 
+        TEST_CASE("AI dispatch starvation measures how long the intent has been ready", "[unit][ai][scheduler]") {
+            Harness h({.evaluationsPerTick = 2, .commandsPerTick = 1, .starvationTicks = 1, .mode = AiSchedulingMode::BestEffort});
+            const auto urgent = h.Register(0, {.priority = AiTaskPriority::Urgent, .intervalTicks = 10, .commandsPerTick = 1});
+            const auto olderIntent = h.Register(1, {.priority = AiTaskPriority::Background, .intervalTicks = 10, .commandsPerTick = 1});
+            const auto delayedDecision = h.Register(2, {.intervalTicks = 10, .commandsPerTick = 1});
+
+            REQUIRE(h.scheduler->EvaluateAtDecisionWithPausedAgent(1, h.Handle(2)).HasValue());
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(1).HasValue());
+            REQUIRE(urgent->committed == 1);
+            REQUIRE(olderIntent->intents == 1);
+            REQUIRE(delayedDecision->evaluations == 0);
+
+            REQUIRE(h.scheduler->EvaluateAtDecision(2).HasValue());
+            REQUIRE(delayedDecision->intents == 1);
+            const auto dispatch = h.scheduler->CommitAtIntentDispatch(2);
+            REQUIRE(dispatch.HasValue());
+            CHECK(dispatch.Value().commands == 1);
+            CHECK(olderIntent->committed == 1);
+            CHECK(delayedDecision->committed == 0);
+
+            REQUIRE(h.scheduler->EvaluateAtDecision(3).HasValue());
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(3).HasValue());
+            CHECK(delayedDecision->committed == 1);
+        }
+
         TEST_CASE("AI same tick calls and wake floods cannot replenish work or grow admission", "[unit][ai][scheduler]") {
             Harness h({.maximumAgents = 1,
                        .evaluationsPerTick = 1,
@@ -443,6 +471,48 @@ namespace Horo::AI {
             CHECK(peer->cancelled == 1);
             REQUIRE(h.scheduler->CommitAtIntentDispatch(1).HasValue());
             CHECK(peer->committed == 0);
+        }
+
+        TEST_CASE("AI reactive wake sampling stops across owner shutdown or agent cancellation", "[unit][ai][scheduler]") {
+            Harness h({.maximumAgents = 2, .evaluationsPerTick = 2, .mode = AiSchedulingMode::BestEffort});
+            CancellationSource cancellation;
+            // Direct registration fills the last unused slot, so the second registration is sampled first.
+            const auto peer = h.Register(1, {.intervalTicks = 0});
+            const auto first = h.Register(0, {.intervalTicks = 0}, cancellation.Token());
+            REQUIRE(h.scheduler->EvaluateAtDecision(1).HasValue());
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(1).HasValue());
+            first->deadlineReads = first->taskWakeReads = 0;
+            peer->deadlineReads = peer->taskWakeReads = 0;
+            peer->remaining = 1;
+            REQUIRE(h.scheduler->Wake(h.Handle(1), {.explicitRequest = true}).HasValue());
+            const auto shutdown = GENERATE(false, true);
+            const auto duringDeadline = GENERATE(false, true);
+            auto &callback = duringDeadline ? first->onDeadline : first->onTaskWake;
+            callback = [&] {
+                if (shutdown)
+                    h.scheduler->Shutdown();
+                else
+                    cancellation.RequestCancellation();
+            };
+
+            const auto report = h.scheduler->EvaluateAtDecision(2);
+            REQUIRE(report.HasValue());
+            CHECK(first->deadlineReads == 1);
+            CHECK(first->taskWakeReads == (duringDeadline ? 0 : 1));
+            CHECK(first->evaluations == 1);
+            CHECK(first->cancelled == 1);
+            if (shutdown) {
+                CHECK(peer->deadlineReads == 0);
+                CHECK(peer->taskWakeReads == 0);
+                CHECK(peer->evaluations == 1);
+                CHECK(peer->cancelled == 1);
+                ExpectError(h.scheduler->CommitAtIntentDispatch(2), AIErrors::SchedulerPhaseInvalid);
+            } else {
+                CHECK(report.Value().cancelled == 1);
+                CHECK(peer->evaluations == 2);
+                REQUIRE(h.scheduler->CommitAtIntentDispatch(2).HasValue());
+                CHECK(peer->committed == 2);
+            }
         }
 
         TEST_CASE("AI callback cancellation retains charged work and fences pending commit", "[unit][ai][scheduler]") {
@@ -572,6 +642,50 @@ namespace Horo::AI {
                     CHECK(report.Value().workerSubmissions == 0);
                 }
             }
+        }
+
+        TEST_CASE("Failed AI slices suppress worker results before recovery while peers keep running",
+                  "[unit][ai][scheduler][jobs][failure]") {
+            using namespace BehaviorTreeAsyncTestSupport;
+            const auto phase = GENERATE(AiSchedulingFailurePhase::Evaluate, AiSchedulingFailurePhase::Commit);
+            StartedTask task;
+            const auto continuation = task.async->continuations[1];
+            const auto agent = continuation.Operation().agent;
+            const AgentHandle peer{agent.incarnation, {agent.slot.index + 1, 1}};
+            std::atomic<std::size_t> steps{};
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            auto scheduler = AiTaskScheduler::Create(jobs, agent.incarnation, {.mode = AiSchedulingMode::BestEffort}).Value();
+            const auto image = std::make_shared<int>(1);
+            const auto probe = std::make_shared<Probe>();
+            const auto healthy = std::make_shared<Probe>();
+            probe->scheduler = scheduler.get();
+            probe->continuation = continuation;
+            probe->worker.emplace(image, std::make_shared<Worker>(steps));
+            probe->fail = phase == AiSchedulingFailurePhase::Evaluate;
+            probe->failCommit = phase == AiSchedulingFailurePhase::Commit;
+            REQUIRE(scheduler->Register(agent, MakeIdentity<AgentId>(1), {}, image, probe).HasValue());
+            REQUIRE(scheduler->Register(peer, MakeIdentity<AgentId>(2), {}, image, healthy).HasValue());
+            REQUIRE(scheduler->EvaluateAtDecision(1).Value().workerSubmissions == 1);
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            if (probe->failCommit)
+                REQUIRE(steps == 2);
+            const auto report = scheduler->CommitAtIntentDispatch(1).Value();
+            CHECK(report.failed == 1);
+            REQUIRE(report.firstFailureOrigin);
+            CHECK(report.firstFailureOrigin->agent == agent);
+            CHECK(report.firstFailureOrigin->phase == phase);
+            CHECK(probe->cancelled == 1);
+            CHECK(healthy->committed == 1);
+            CHECK(healthy->cancelled == 0);
+
+            probe->worker.reset();
+            probe->fail = probe->failCommit = false;
+            probe->remaining = 1;
+            REQUIRE(scheduler->EvaluateAtDecision(2).HasValue());
+            CHECK(scheduler->CommitAtIntentDispatch(2).Value().failed == 0);
+            CHECK(probe->committed == 1);
+            CHECK(task.fixture.Evaluate(*task.instance, 2) == AiTaskState::Running);
+            CHECK_FALSE(task.instance->TaskResult(BehaviorTreeTestSupport::Id(1)).Value());
         }
 
         TEST_CASE("AI population retirement drops a completed worker result before the replacement evaluates",

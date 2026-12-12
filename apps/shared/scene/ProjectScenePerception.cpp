@@ -1,12 +1,14 @@
 #include "ProjectScenePerception.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/PerceptionEventRouting.h"
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -22,17 +24,29 @@ namespace Horo::Application::Internal {
         constexpr std::size_t MaximumAncestors = 128;
         using Positions = Result<std::vector<AI::AiScenePerceptionPosition>>;
 
-        /** @brief Engine-owned hearing metadata. No executable provider is constructed. */
-        struct GameplayHearingDescriptors final {
-            const AI::PerceptionDescriptorOrigin origin{.provider = AI::PerceptionProviderId::Create(1).Value()};
-            const AI::SenseTypeDescriptor sense{AI::SenseTypeIds::Hearing, origin, "Gameplay hearing", {}};
-            const AI::StimulusTypeDescriptor stimulus{AI::StimulusTypeIds::Sound, origin, "Committed Gameplay sound", 1, {}};
+        /** @brief Engine-owned Gameplay route metadata. These senses do not instantiate native providers. */
+        struct GameplayEventDescriptor final {
+            AI::SenseTypeId sense;
+            AI::StimulusTypeId stimulus;
+            const char *senseName;
+            const char *stimulusName;
         };
 
-        /** @brief Copies native metadata and refuses claims on the engine-owned Gameplay hearing route. */
+        const std::array GameplayEventDescriptors{
+            GameplayEventDescriptor{AI::SenseTypeIds::Damage, AI::StimulusTypeIds::Damage, "Gameplay damage", "Committed Gameplay damage"},
+            GameplayEventDescriptor{AI::SenseTypeIds::Touch, AI::StimulusTypeIds::Contact, "Gameplay contact",
+                                    "Committed Gameplay contact"},
+            GameplayEventDescriptor{AI::SenseTypeIds::Team, AI::StimulusTypeIds::Team, "Gameplay team message",
+                                    "Committed Gameplay team message"},
+            GameplayEventDescriptor{AI::SenseTypeIds::Hearing, AI::StimulusTypeIds::Sound, "Gameplay hearing", "Committed Gameplay sound"},
+        };
+
+        /** @brief Copies native metadata and refuses claims on engine-owned Gameplay event routes. */
         Result<void> AddNativeContract(const AI::PerceptionSenseContract &contract, std::vector<AI::SenseTypeDescriptor> &senses,
                                         std::vector<AI::StimulusTypeDescriptor> &stimuli) {
-            if (contract.sense.identity == AI::SenseTypeIds::Hearing || contract.stimulus.identity == AI::StimulusTypeIds::Sound)
+            if (AI::IsGameplayEventSense(contract.sense.identity) ||
+                std::ranges::find(GameplayEventDescriptors, contract.stimulus.identity, &GameplayEventDescriptor::stimulus) !=
+                    GameplayEventDescriptors.end())
                 return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionDescriptorConflict));
             senses.push_back(contract.sense);
             const auto existing = std::ranges::find(stimuli, contract.stimulus.identity, &AI::StimulusTypeDescriptor::identity);
@@ -74,14 +88,27 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Requires the complete closed wire shape. */
-        void RequireFields(const Json &object, std::initializer_list<std::string_view> fields,
-                           std::initializer_list<std::string_view> optional = {}) {
+        void RequireFields(const Json &object, std::span<const std::string_view> fields, std::span<const std::string_view> optional = {}) {
             const auto contains = [&](const auto field) {
                 return object.contains(field);
             };
             const auto present = static_cast<std::size_t>(std::ranges::count_if(optional, contains));
             if (!object.is_object() || object.size() != fields.size() + present || !std::ranges::all_of(fields, contains))
                 throw std::invalid_argument("Incomplete Perception policy object");
+        }
+
+        /** @brief Validates object shapes declared inline at their parser. */
+        void RequireFields(const Json &object, std::initializer_list<std::string_view> fields,
+                           std::initializer_list<std::string_view> optional = {}) {
+            RequireFields(object, std::span{fields}, std::span{optional});
+        }
+
+        /** @brief Canonicalizes a policy table and rejects duplicate keys without changing their diagnostic. */
+        template <typename Values, typename Projection = std::identity>
+        void SortUnique(Values &values, const char *duplicate, Projection key = {}) {
+            std::ranges::sort(values, {}, key);
+            if (std::ranges::adjacent_find(values, {}, key) != values.end())
+                throw std::invalid_argument(duplicate);
         }
 
         /** @brief Reads only lossless unsigned integer representations. */
@@ -111,9 +138,7 @@ namespace Horo::Application::Internal {
                     throw std::invalid_argument("Invalid Perception selector");
                 values.push_back(parsed.Value());
             }
-            std::ranges::sort(values);
-            if (std::ranges::adjacent_find(values) != values.end())
-                throw std::invalid_argument("Duplicate Perception selector");
+            SortUnique(values, "Duplicate Perception selector");
             return values;
         }
 
@@ -132,19 +157,15 @@ namespace Horo::Application::Internal {
                     throw std::invalid_argument("Reactive Decision dependency requires an admitted controller listener");
                 watches.push_back({node.Value(), listener.Value()});
             }
-            const auto identity = [](const auto &watch) {
+            SortUnique(watches, "Duplicate reactive Decision dependency", [](const auto &watch) {
                 return std::pair{watch.node, watch.listener};
-            };
-            std::ranges::sort(watches, {}, identity);
-            if (std::ranges::adjacent_find(watches, {}, identity) != watches.end())
-                throw std::invalid_argument("Duplicate reactive Decision dependency");
+            });
             return watches;
         }
 
         template <typename Enum, std::size_t Count>
         Enum ReadPerceptionEnum(const Json &value, const std::array<std::string_view, Count> &names) {
-            const std::string_view name = value.get_ref<const std::string &>();
-            const auto found = std::ranges::find(names, name);
+            const auto found = std::ranges::find(names, std::string_view{value.get_ref<const std::string &>()});
             if (found == names.end())
                 throw std::invalid_argument("Unknown Perception filter value");
             return static_cast<Enum>(found - names.begin());
@@ -206,14 +227,10 @@ namespace Horo::Application::Internal {
 
         /** @brief Projects inert durable controller fields without choosing any runtime implementation. */
         ProjectPerceptionControllerSelection ReadController(const Json &object, const std::uint64_t schema) {
-            if (schema == 3)
-                RequireFields(object, {"controller", "listeners", "sources", "layers", "mask", "filter"},
-                              {"decisionWatches", "blackboardProjection"});
-            else if (schema == 2)
-                RequireFields(object, {"controller", "listeners", "sources", "layers", "mask"},
-                              {"decisionWatches", "blackboardProjection"});
-            else
-                RequireFields(object, {"controller", "listeners", "sources", "layers", "mask"});
+            constexpr std::array<std::string_view, 6> fields{"controller", "listeners", "sources", "layers", "mask", "filter"};
+            constexpr std::array<std::string_view, 2> optional{"decisionWatches", "blackboardProjection"};
+            RequireFields(object, std::span{fields}.first(schema == 3 ? fields.size() : fields.size() - 1),
+                          std::span{optional}.first(schema >= 2 ? optional.size() : 0));
             auto controller = AI::ControllerTypeId::Create(Unsigned(object["controller"]));
             if (controller.HasError())
                 throw std::invalid_argument("Invalid controller identity");
@@ -267,10 +284,7 @@ namespace Horo::Application::Internal {
                     throw std::invalid_argument("Invalid native Perception listener identity");
                 policy.listeners.push_back({listener.Value(), sense.Value()});
             }
-            constexpr auto key = &ProjectPerceptionListenerSelection::listener;
-            std::ranges::sort(policy.listeners, {}, key);
-            if (std::ranges::adjacent_find(policy.listeners, {}, key) != policy.listeners.end())
-                throw std::invalid_argument("Duplicate native Perception listener");
+            SortUnique(policy.listeners, "Duplicate native Perception listener", &ProjectPerceptionListenerSelection::listener);
             return policy;
         }
 
@@ -358,15 +372,12 @@ namespace Horo::Application::Internal {
         try {
             const auto root = ParsePolicy(*read.Value().text);
             const auto schema = root.is_object() && root.contains("schema") ? Unsigned(root["schema"]) : 0;
-            if (schema == 1)
-                RequireFields(root, {"schema", "sceneAsset", "sceneRevision", "worldOriginMillimeters", "controllers"});
-            else if (schema == 2)
-                RequireFields(root, {"schema", "sceneAsset", "sceneRevision", "worldOriginMillimeters", "controllers", "native"});
-            else if (schema == 3)
-                RequireFields(root, {"schema", "sceneAsset", "sceneRevision", "worldOriginMillimeters", "controllers", "native",
-                                     "relationships"});
-            else
+            if (schema < 1 || schema > 3)
                 throw std::invalid_argument("Unsupported Perception policy schema");
+            constexpr std::size_t commonFields = 5;
+            constexpr std::array<std::string_view, 7> fields{"schema", "sceneAsset", "sceneRevision", "worldOriginMillimeters",
+                                                             "controllers", "native", "relationships"};
+            RequireFields(root, std::span{fields}.first(commonFields + static_cast<std::size_t>(schema - 1)));
             if (!root["sceneAsset"].is_string())
                 throw std::invalid_argument("Perception policy requires a Scene AssetId");
             const auto selected = Assets::AssetId::Parse(root["sceneAsset"].get<std::string>());
@@ -390,10 +401,7 @@ namespace Horo::Application::Internal {
             policy.controllers.reserve(controllers.size());
             for (const auto &controller : controllers)
                 policy.controllers.push_back(ReadController(controller, schema));
-            constexpr auto key = &ProjectPerceptionControllerSelection::controller;
-            std::ranges::sort(policy.controllers, {}, key);
-            if (std::ranges::adjacent_find(policy.controllers, {}, key) != policy.controllers.end())
-                throw std::invalid_argument("Duplicate Perception controller");
+            SortUnique(policy.controllers, "Duplicate Perception controller", &ProjectPerceptionControllerSelection::controller);
             if (schema >= 2) {
                 policy.native = ReadNative(root["native"]);
                 if (policy.native->workUnitsPerTick > workUnitsLimit)
@@ -427,25 +435,26 @@ namespace Horo::Application::Internal {
             std::vector<AI::SenseTypeDescriptor> senses;
             std::vector<AI::StimulusTypeDescriptor> stimuli;
             std::vector<AI::PerceptionListenerDescriptor> listeners;
-            const auto authoredHearing = std::ranges::find(policy.listeners, AI::SenseTypeIds::Hearing,
-                                                            &ProjectPerceptionListenerSelection::sense);
-            const bool usesHearing = authoredHearing != policy.listeners.end();
-            senses.reserve(contracts.size() + usesHearing);
-            stimuli.reserve(contracts.size() + usesHearing);
+            senses.reserve(contracts.size() + GameplayEventDescriptors.size());
+            stimuli.reserve(contracts.size() + GameplayEventDescriptors.size());
             listeners.reserve(policy.listeners.size());
             for (const auto &contract : contracts) {
                 if (auto added = AddNativeContract(contract, senses, stimuli); added.HasError())
                     return Output::Failure(std::move(added).ErrorValue());
             }
-            std::optional<GameplayHearingDescriptors> hearing;
-            if (usesHearing) {
-                hearing.emplace();
-                senses.push_back(hearing->sense);
-                stimuli.push_back(hearing->stimulus);
+            const AI::PerceptionDescriptorOrigin origin{.provider = AI::PerceptionProviderId::Create(1).Value()};
+            for (const auto &event : GameplayEventDescriptors) {
+                if (std::ranges::find(policy.listeners, event.sense, &ProjectPerceptionListenerSelection::sense) == policy.listeners.end())
+                    continue;
+                senses.push_back({event.sense, origin, event.senseName, {}});
+                stimuli.push_back({event.stimulus, origin, event.stimulusName, 1, {}});
             }
             for (const auto &listener : policy.listeners) {
-                if (listener.sense == AI::SenseTypeIds::Hearing) {
-                    listeners.push_back(BindListener(listener.listener, hearing->sense, hearing->stimulus));
+                const auto event = std::ranges::find(GameplayEventDescriptors, listener.sense, &GameplayEventDescriptor::sense);
+                if (event != GameplayEventDescriptors.end()) {
+                    const auto sense = std::ranges::find(senses, event->sense, &AI::SenseTypeDescriptor::identity);
+                    const auto stimulus = std::ranges::find(stimuli, event->stimulus, &AI::StimulusTypeDescriptor::identity);
+                    listeners.push_back(BindListener(listener.listener, *sense, *stimulus));
                     continue;
                 }
                 const auto owner = std::ranges::find(contracts, listener.sense, [](const auto &item) {

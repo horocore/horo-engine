@@ -351,6 +351,33 @@ namespace Horo::AI {
             CHECK(Publish(async->continuations[2]) == Stale);
         }
 
+        TEST_CASE("A malformed worker failure terminates the task and releases its job reservation", "[unit][ai][bt_async][jobs]") {
+            class MalformedWork final : public IAiTaskJob {
+            public:
+                Result<void> Run(const AiTaskOperationContext &, const CancellationToken &) const override {
+                    return Result<void>::Failure(Error{});
+                }
+            };
+
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            Fixture fixture(TaskSequence());
+            fixture.probe->outcome[2] = Running;
+            auto async = std::make_shared<AsyncProbe>();
+            CreateService(*async, jobs, 1);
+            async->work[2] = {std::make_shared<int>(1), std::make_shared<MalformedWork>()};
+            auto instance = Instance(fixture, async);
+            REQUIRE(fixture.Evaluate(*instance, 1) == Running);
+            jobs.Shutdown(ShutdownPolicy::Drain);
+
+            REQUIRE(fixture.Evaluate(*instance, 2) == Failed);
+            CHECK(async->jobs->PendingCount() == 0);
+            CHECK(fixture.probe->starts[3] == 0);
+            const auto outcome = instance->TaskResult(Id(2)).Value();
+            REQUIRE(outcome);
+            REQUIRE(outcome->failure);
+            CHECK(outcome->failure->cause.code.Value() == AIErrors::TaskFailureInvalid.code.Value());
+        }
+
         TEST_CASE("Concurrent detached completions admit one candidate and survive owner destruction", "[unit][ai][bt_async][jobs]") {
             JobSystem jobs({.workerCount = 2, .maxQueuedJobs = 4});
             auto [fixture, async, instance] = StartedTask{};
@@ -437,6 +464,89 @@ namespace Horo::AI {
             async->jobs->Shutdown();
             async->jobs->Shutdown();
             ExpectError(async->jobs->Start(async->continuations[1], lease), AIErrors::TaskContextInvalid);
+        }
+
+        TEST_CASE("Malformed agent cancellation cannot strand a worker reservation", "[unit][ai][bt_async][jobs]") {
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            auto [fixture, async, instance] = StartedTask{};
+            CreateService(*async, jobs, 1);
+            const auto continuation = async->continuations[1];
+            const auto agent = continuation.Operation().agent;
+            auto signals = std::make_shared<WorkSignals>();
+            REQUIRE(async->jobs->Start(continuation, {std::make_shared<int>(1), std::make_shared<Work>(signals)}).HasValue());
+            REQUIRE(signals->started.try_acquire_for(std::chrono::seconds(5)));
+            auto expected = Succeeded;
+            SECTION("malformed reason alone keeps the job running") {}
+            SECTION("malformed reason cannot replace a valid cancellation") {
+                async->jobs->CancelAgent(agent, AiTaskCancellationReason::TimedOut);
+                expected = Cancelled;
+            }
+            async->jobs->CancelAgent(agent, AiTaskCancellationReason::Count);
+            signals->release.release();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            async->jobs->Pump();
+
+            CHECK(async->jobs->PendingCount(agent) == 0);
+            REQUIRE(fixture.Evaluate(*instance, 2) == expected);
+            const auto terminal = instance->TaskResult(Id(1)).Value();
+            REQUIRE(terminal);
+            if (expected == Cancelled)
+                CHECK(terminal->cancellationReason == AiTaskCancellationReason::TimedOut);
+            else
+                CHECK_FALSE(terminal->cancellationReason);
+        }
+
+        TEST_CASE("AI job pump cancels queued work after a task finishes independently", "[unit][ai][bt_async][jobs]") {
+            JobSystem jobs({.workerCount = 0, .maxQueuedJobs = 4});
+            auto [fixture, async, instance] = StartedTask{};
+            CreateService(*async, jobs, 1);
+            const auto continuation = async->continuations[1];
+            auto signals = std::make_shared<WorkSignals>();
+            REQUIRE(async->jobs->Start(continuation, {std::make_shared<int>(1), std::make_shared<Work>(signals)}).HasValue());
+            fixture.probe->outcome[1] = Succeeded;
+            REQUIRE(fixture.Evaluate(*instance, 2) == Succeeded);
+            CHECK_FALSE(continuation.IsCurrent());
+            REQUIRE(async->jobs->PendingCount() == 1);
+
+            async->jobs->Pump();
+            CHECK(async->jobs->PendingCount() == 0);
+            signals->release.release();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            CHECK_FALSE(signals->started.try_acquire());
+            REQUIRE(fixture.Evaluate(*instance, 3) == Succeeded);
+            CHECK(fixture.probe->cleanups[1] == 1);
+        }
+
+        TEST_CASE("AI worker cancellation retains its first owner reason through retirement", "[unit][ai][bt_async][jobs]") {
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            auto [fixture, async, instance] = StartedTask{};
+            CreateService(*async, jobs, 1);
+            const auto operation = async->continuations[1].Operation();
+            auto signals = std::make_shared<WorkSignals>();
+            REQUIRE(async->jobs->Start(async->continuations[1], {std::make_shared<int>(1), std::make_shared<Work>(signals)}).HasValue());
+            REQUIRE(signals->started.try_acquire_for(std::chrono::seconds(5)));
+            constexpr auto first = AiTaskCancellationReason::TimedOut;
+            SECTION("task then agent cancellation") {
+                REQUIRE(async->jobs->Cancel(operation.task, first).HasValue());
+                async->jobs->CancelAgent(operation.agent, AiTaskCancellationReason::Superseded);
+            }
+            SECTION("agent then task cancellation") {
+                async->jobs->CancelAgent(operation.agent, first);
+                REQUIRE(async->jobs->Cancel(operation.task, AiTaskCancellationReason::Requested).HasValue());
+            }
+            SECTION("task cancellation followed by shutdown") {
+                REQUIRE(async->jobs->Cancel(operation.task, first).HasValue());
+                async->jobs->Shutdown();
+            }
+            CHECK(async->jobs->PendingCount(operation.agent) == 1);
+            signals->release.release();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            PumpUntilDrained(*async->jobs);
+            CHECK(async->jobs->PendingCount(operation.agent) == 0);
+            REQUIRE(fixture.Evaluate(*instance, 2) == Cancelled);
+            const auto terminal = instance->TaskResult(Id(1)).Value();
+            REQUIRE(terminal);
+            CHECK(terminal->cancellationReason == first);
         }
 
         TEST_CASE("Module deactivation drains real task callbacks before releasing their dependencies", "[unit][ai][bt_async][jobs]") {

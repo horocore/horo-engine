@@ -92,11 +92,19 @@ public final class MemoryObservationTest {
         port.advanceBy(INTERVAL_MS);
         check(owner.conserving && port.reportedState == State.UNAVAILABLE,
                 "An unavailable sample must retain conservation and report its state");
+        long unavailableRevision = port.reportedRevision;
+        owner.memory = State.LOW;
+        port.advanceBy(INTERVAL_MS);
+        check(owner.conserving && port.reportedState == State.CRITICAL && port.reportedRevision == unavailableRevision + 1,
+                "A low sample after an unavailable sample must still report the critical trim");
         owner.memory = State.NORMAL;
         port.advanceBy(INTERVAL_MS - 1);
         check(owner.conserving, "Recovery must wait for the next scheduled observation");
         port.advanceBy(1);
         check(!owner.conserving && port.reportedState == State.NORMAL, "An observed recovery must clear conservation");
+        owner.memory = State.LOW;
+        port.advanceBy(INTERVAL_MS);
+        check(owner.conserving && port.reportedState == State.LOW, "Fresh low pressure must not revive the recovered critical trim");
     }
 
     /** A callback from a retired schedule cannot observe or rearm the current owner. */
@@ -107,6 +115,7 @@ public final class MemoryObservationTest {
         Owner replacement = new Owner();
         first.memory = State.LOW;
         observation.resume(first);
+        observation.trim(first, State.CRITICAL);
         Runnable pausedSample = port.pending;
         check(pausedSample != null && first.conserving, "Foreground pressure must start conservation and schedule recovery");
         observation.pause(first);
@@ -116,6 +125,7 @@ public final class MemoryObservationTest {
         check(first.samples == 1, "Paused owners must not be sampled");
 
         observation.resume(first);
+        check(port.reportedState == State.LOW, "A new foreground admission must not inherit the previous critical trim");
         Runnable resumedSample = port.pending;
         pausedSample.run();
         check(first.samples == 2 && port.pending == resumedSample, "A reused owner must reject its previous schedule");

@@ -393,6 +393,57 @@ def test_export_preserves_existing_files_at_the_destination(tmp_path, export, na
     assert not list(tmp_path.glob(".horo-ai-evaluation-*"))
 
 
+def approved_artifacts(root, approval):
+    for name in ("provider", "model", "workload"):
+        data = name.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        approval["qualification"][name]["sha256"] = digest
+        (root / digest).write_bytes(data)
+    return root / approval["qualification"]["provider"]["sha256"]
+
+
+@pytest.mark.parametrize("operation", ["stream", "stage", "verify", "read"])
+def test_artifact_set_must_survive_until_evidence_is_accepted(tmp_path, export, monkeypatch, capsys, operation):
+    data = json.dumps(frame(3, 2)).encode()
+    approval = approval_for(data)
+    provider = approved_artifacts(tmp_path, approval)
+    manifest = tmp_path / "manifest.json"
+    options = ["--qualification-artifacts", str(tmp_path)]
+    if operation == "stage":
+        sync = os.fsync
+
+        def replace_after_staging(fd):
+            sync(fd)
+            replacement = tmp_path / PRIVATE
+            replacement.write_bytes(provider.read_bytes())
+            replacement.replace(provider)
+
+        monkeypatch.setattr(evaluation.os, "fsync", replace_after_staging)
+        options.extend(["--output", str(manifest)])
+    else:
+        verify = evaluation.verify_artifact
+
+        def change_during_verification(path, label, expected):
+            if label == "Qualification workload artifact":
+                provider.write_bytes(PRIVATE.encode())
+            return verify(path, label, expected)
+
+        monkeypatch.setattr(evaluation, "verify_artifact", change_during_verification)
+
+    if operation in ("verify", "read"):
+        status, _ = export(data, approval, "--output", str(manifest))
+        assert status == 0
+        monkeypatch.setattr(sys, "argv", ["qualify_ai_evaluation.py", str(manifest), "--approval", str(tmp_path / "approval.json"),
+                                         f"--{operation}-retained", "--source-replay", str(tmp_path / "evidence.json"), *options])
+        status = evaluation.main()
+        result = capsys.readouterr()
+    else:
+        status, result = export(data, approval, *options)
+        assert not manifest.exists()
+    assert status == 1 and not result.out
+    assert result.err == "Qualification provider artifact changed after verification\n"
+
+
 def test_artifact_replaced_before_open_is_rejected_even_when_the_bytes_match(tmp_path, export, monkeypatch):
     data = json.dumps(frame(3, 2)).encode()
     approval = approval_for(data)
@@ -583,7 +634,7 @@ def test_read_retained_requires_the_original_replay_argument(monkeypatch, capsys
 
 @pytest.mark.parametrize("scenario", ["matched", "diverged", "same-file", "digest", "tuple", "expired",
                                      "expired-during-comparison", "revoked-during-comparison", "replaced-during-comparison",
-                                     "native-rejection", "wrong-receipt", "timeout"])
+                                     "artifact-removed", "native-rejection", "wrong-receipt", "timeout"])
 def test_approved_replay_comparison_is_digest_bound_and_redacted(tmp_path, monkeypatch, capsys, scenario):
     inputs = [tmp_path / "recorded replay.json", tmp_path / "replayed replay.json"]
     grants = [tmp_path / "recorded approval.json", tmp_path / "replayed approval.json"]
@@ -592,6 +643,11 @@ def test_approved_replay_comparison_is_digest_bound_and_redacted(tmp_path, monke
     recorded = json.dumps(frame(3, 2)).encode()
     replayed = json.dumps(frame(3, 3)).encode() if scenario == "diverged" else recorded
     approvals = [approval_for(recorded), approval_for(replayed)]
+    artifact_options = []
+    if scenario == "artifact-removed":
+        provider = approved_artifacts(tmp_path, approvals[0])
+        approvals[1]["qualification"] = approvals[0]["qualification"]
+        artifact_options = ["--qualification-artifacts", str(tmp_path)]
     if scenario == "digest":
         approvals[1]["replaySha256"] = "a" * 64
     if scenario == "tuple":
@@ -611,6 +667,8 @@ def test_approved_replay_comparison_is_digest_bound_and_redacted(tmp_path, monke
                            "stderr": evaluation.subprocess.DEVNULL, "timeout": 30, "check": False, "text": True}
         if scenario == "timeout":
             raise evaluation.subprocess.TimeoutExpired(arguments, 30)
+        if scenario == "artifact-removed":
+            provider.unlink()
         if scenario == "revoked-during-comparison":
             grants[0].unlink()
         if scenario == "replaced-during-comparison":
@@ -637,11 +695,11 @@ def test_approved_replay_comparison_is_digest_bound_and_redacted(tmp_path, monke
     comparison_input = inputs[0] if scenario == "same-file" else inputs[1]
     monkeypatch.setattr(sys, "argv", ["qualify_ai_evaluation.py", str(inputs[0]), "--approval", str(grants[0]),
                                      "--compare-replay", str(comparison_input), "--comparison-approval", str(grants[1]),
-                                     "--engine", str(engine)])
+                                     "--engine", str(engine), *artifact_options])
     assert evaluation.main() == (0 if scenario == "matched" else 1)
     result = capsys.readouterr()
     if scenario in ("matched", "diverged", "expired-during-comparison", "revoked-during-comparison", "replaced-during-comparison",
-                    "native-rejection", "wrong-receipt", "timeout"):
+                    "artifact-removed", "native-rejection", "wrong-receipt", "timeout"):
         assert calls == [[str(engine.resolve()), "--compare-ai-replay", *(str(path) for path in inputs), "--approved-digests",
                           *(f"sha256:{approval['replaySha256']}" for approval in approvals)]]
     else:

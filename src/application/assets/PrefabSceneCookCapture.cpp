@@ -187,7 +187,8 @@ namespace Horo::Application {
 
             /** @brief Owns exact validated project bytes alongside the independently classified metadata witness. */
             Result<std::pair<ProjectMetadata, std::string>> CaptureProject(const PrefabSceneCookRequest &request,
-                                                                           const ProjectCompatibilitySnapshot &classified) {
+                                                                           const ProjectCompatibilitySnapshot &classified,
+                                                                           const bool release) {
                 using Outcome = Result<std::pair<ProjectMetadata, std::string>>;
                 auto raw = ReadControl(request.assets.sourceRoot, "project.json", 1U * 1024U * 1024U, true);
                 if (raw.HasError())
@@ -195,8 +196,14 @@ namespace Horo::Application {
                 auto document = DecodeProjectSourceDocument(*raw.Value());
                 if (document.HasError())
                     return Outcome::Failure(document.ErrorValue());
-                if (const auto ai = ResolveProjectAiSettings(document.Value()); ai.HasError())
+                const auto ai = ResolveProjectAiSettings(document.Value());
+                if (ai.HasError())
                     return Outcome::Failure(ai.ErrorValue());
+                if (release && ai.Value() && ai.Value()->Scheduler().mode == AI::AiSchedulingMode::BestEffort) {
+                    if (const auto &cache = ai.Value()->QueryCacheLimits())
+                        if (auto validated = cache->ValidateRetentionLimits(); validated.HasError())
+                            return Outcome::Failure(std::move(validated).ErrorValue());
+                }
                 if (const auto &metadata = document.Value().metadata;
                     metadata.horoVersion != classified.metadata->horoVersion ||
                     metadata.persistentContract != classified.metadata->persistentContract)
@@ -233,7 +240,7 @@ namespace Horo::Application {
             auto settings = CaptureSettings(request, classified);
             if (settings.HasError())
                 return Result<HostCapture>::Failure(settings.ErrorValue());
-            auto project = CaptureProject(request, classified);
+            auto project = CaptureProject(request, classified, releasePlan != nullptr);
             if (project.HasError())
                 return Result<HostCapture>::Failure(project.ErrorValue());
             const auto &metadata = project.Value().first;

@@ -1,6 +1,8 @@
 #include "OpenXRFrameCompositorTestFixture.h"
 #include "support/OpenXREventScriptTestSupport.h"
 
+#include <limits>
+
 namespace Horo::Tests::OpenXR {
     namespace {
         constexpr NativePassthroughAuthorization ApprovedPassthrough{nullptr, [](void *, const XRPassthroughScope &) {
@@ -94,6 +96,24 @@ namespace Horo::Tests::OpenXR {
                 CHECK(f.script.projectionFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
                 CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
             }
+            SECTION("loss of the session fence during submission retires the submitted grant") {
+                auto liveReceipt = receipt;
+                f.script.onEnd = [&] {
+                    liveReceipt.scope = differentGrant;
+                    f.native.script.stale = true;
+                };
+                const auto ended = f.compositor.EndPassthroughProjection(frame, plan, targets, liveReceipt);
+                f.native.script.stale = false;
+                f.script.onEnd = {};
+                RequireFailureIdentity(ended, XRErrors::CapabilityStale);
+                CHECK(f.script.ends == 1);
+                CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
+                CHECK(f.native.owner.ReadPassthrough(scope) == NativePassthroughState::Retiring);
+                CHECK_FALSE(f.passthrough.running);
+                CHECK(f.passthrough.pauses == 1);
+                REQUIRE(f.native.owner.StopPassthrough(scope).HasValue());
+                RequireFailureIdentity(f.native.owner.StartPassthrough(scope, ApprovedPassthrough), XRErrors::IdentityStale);
+            }
             SECTION("consent withdrawn during native submission pauses the provider before returning") {
                 f.script.onEnd = [&] {
                     f.native.owner.RevokePassthrough(scope);
@@ -115,7 +135,10 @@ namespace Horo::Tests::OpenXR {
                 liveReceipt.authorization = {&permitted, [](void *context, const XRPassthroughScope &) {
                                                  return *static_cast<const bool *>(context);
                                              }};
-                f.script.onEnd = [&] { permitted = false; };
+                f.script.onEnd = [&] {
+                    permitted = false;
+                    liveReceipt.authorization = ApprovedPassthrough;
+                };
                 REQUIRE(f.compositor.EndPassthroughProjection(frame, plan, targets, liveReceipt).HasValue());
                 f.script.onEnd = {};
                 CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
@@ -334,6 +357,25 @@ namespace Horo::Tests::OpenXR {
             }
             REQUIRE(f.native.owner.StartPassthrough(scope, ApprovedPassthrough).HasValue());
             REQUIRE(f.native.owner.StopPassthrough(scope).HasValue());
+        }
+
+        TEST_CASE("Passthrough revocation retries an unconfirmed native pause", "[unit][xr][compositor][passthrough]") {
+            if (!NativePassthroughExtensionRequest())
+                SKIP("This test requires the Meta Quest provider.");
+            CompositorFixture f{false, false, false, NativeReprojectionRoute::None, true, 2};
+            const XRPassthroughScope scope{f.session, f.local, IdentityValue<XRPassthroughGrant>(1)};
+            REQUIRE(f.native.owner.StartPassthrough(scope, ApprovedPassthrough).HasValue());
+            f.passthrough.pauseResult = XR_TIMEOUT_EXPIRED;
+            f.native.owner.RevokePassthrough(scope);
+            CHECK(f.native.owner.ReadPassthrough(scope) == NativePassthroughState::Retiring);
+            CHECK(f.passthrough.running);
+            CHECK(f.passthrough.pauses == 1);
+
+            f.passthrough.pauseResult = XR_SUCCESS;
+            REQUIRE(f.native.owner.StopPassthrough(scope).HasValue());
+            CHECK(f.passthrough.pauses == 2);
+            CHECK_FALSE(f.passthrough.running);
+            CHECK_FALSE(f.passthrough.liveFeature);
         }
 
         TEST_CASE("Passthrough rollback redacts immediately and retains exact teardown debt", "[unit][xr][compositor][passthrough]") {
@@ -740,6 +782,7 @@ namespace Horo::Tests::OpenXR {
                 resolution.ObserveCompletion(sample, std::chrono::nanoseconds{gpuNanoseconds});
                 resolution.ObserveCompletion(sample, std::chrono::nanoseconds{gpuNanoseconds});
                 CHECK_FALSE(resolution.AwaitsCompletion(frame));
+                resolution.AcceptProjection(frame);
                 ++frame.sequence;
             };
             using enum NativeFrameDeadline;
@@ -761,6 +804,9 @@ namespace Horo::Tests::OpenXR {
             auto last = frame;
             --last.sequence;
             CHECK(begin(last) == 100);
+            CHECK(begin(frame) == 95);
+            CHECK(begin(last, false) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
             CHECK(begin(frame) == 95);
             observe(DisplayMissed, 9'000'000);
             for (std::uint32_t index = 0; index < 12; ++index) {
@@ -784,21 +830,118 @@ namespace Horo::Tests::OpenXR {
             auto recovered = frame;
             ++recovered.session.slot.generation;
             recovered.configuration.session = recovered.session;
+            ++recovered.sequence;
             CHECK(begin(recovered) == 100);
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
             CHECK(resolution.AwaitsCompletion(recovered));
             CHECK(begin(frame, true, 2) == 100);
-            auto replacement = frame;
-            replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(frame.capabilityRevision.Value() + 1);
+            CHECK(resolution.AwaitsCompletion(recovered));
+            auto replacement = recovered;
+            replacement.capabilityRevision = IdentityValue<XRCapabilityRevision>(recovered.capabilityRevision.Value() + 1);
             ++replacement.sequence;
             CHECK(begin(replacement, true, 2) == 100);
+            CHECK(begin(frame, true, 1) == 100);
+            CHECK(begin(frame, false, 1) == 100);
+            CHECK(begin({}) == 100);
+            CHECK(resolution.AwaitsCompletion(replacement));
             resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000, .deadline = DisplayMissed},
                                          std::chrono::milliseconds{9});
             CHECK(resolution.AwaitsCompletion(replacement));
+            resolution.ObserveCompletion({.frame = replacement,
+                                          .predictedPeriodNanoseconds = 10'000'000,
+                                          .deadline = static_cast<NativeFrameDeadline>(255)},
+                                         std::chrono::milliseconds{9});
+            CHECK(resolution.AwaitsCompletion(replacement));
+            resolution.ObserveCompletion({.frame = replacement, .predictedPeriodNanoseconds = 10'000'000, .deadline = WithinBudget},
+                                         std::chrono::milliseconds{9});
+            CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            resolution.AcceptProjection(replacement);
             CHECK(begin(replacement, false, 2) == 100);
             CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            CHECK(begin(frame, true, 1) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            CHECK(begin(replacement, true, 2) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(replacement));
+            auto resumed = replacement;
+            ++resumed.sequence;
+            CHECK(begin(resumed, true, 2) == 100);
+            CHECK(resolution.AwaitsCompletion(resumed));
             CHECK(begin({}) == 100);
             f.Empty(nativeFrame);
+        }
+
+        TEST_CASE("Native XR adaptive resolution ignores GPU timing from projections the runtime never accepted",
+                  "[unit][xr][compositor][resolution]") {
+            CompositorFixture fixture;
+            fixture.Bind();
+            const auto nativeFrame = fixture.Begin();
+            auto frame = nativeFrame;
+            NativeProjectionResolution resolution;
+            for (unsigned index = 0; index < 3; ++index) {
+                CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                ++frame.sequence;
+                resolution.AcceptProjection(frame); // The pending sample belongs to the previous frame.
+            }
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+            for (unsigned index = 0; index < 3; ++index) {
+                CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                resolution.AcceptProjection(frame);
+                ++frame.sequence;
+            }
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 95);
+            fixture.Empty(nativeFrame);
+        }
+
+        TEST_CASE("Native XR adaptive resolution retires timing if the renderer changes within a frame",
+                  "[unit][xr][compositor][resolution]") {
+            CompositorFixture fixture;
+            fixture.Bind();
+            const auto nativeFrame = fixture.Begin();
+            auto frame = nativeFrame;
+            NativeProjectionResolution resolution;
+            const auto complete = [&] {
+                resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
+                resolution.AcceptProjection(frame);
+            };
+            for (unsigned index = 0; index < 3; ++index) {
+                REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 100);
+                complete();
+                ++frame.sequence;
+            }
+            REQUIRE(resolution.BeginFrame(frame, true, 1, 1) == 95);
+            REQUIRE(resolution.AwaitsCompletion(frame));
+
+            std::uint64_t device = 1;
+            std::uint64_t rendererRevision = 1;
+            SECTION("renderer device incarnation changes") {
+                ++device;
+            }
+            SECTION("renderer capability revision changes") {
+                ++rendererRevision;
+            }
+            auto stale = frame;
+            --stale.sequence;
+            CHECK(resolution.BeginFrame(stale, true, 1, 1) == 100);
+            auto foreign = frame;
+            ++foreign.session.slot.generation;
+            foreign.configuration.session = foreign.session;
+            CHECK(resolution.BeginFrame(foreign, true, 1, 1) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(stale, true, device, rendererRevision) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            complete();
+            CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK_FALSE(resolution.AwaitsCompletion(frame));
+            ++frame.sequence;
+            CHECK(resolution.BeginFrame(frame, true, device, rendererRevision) == 100);
+            CHECK(resolution.AwaitsCompletion(frame));
+            fixture.Empty(nativeFrame);
         }
 
         TEST_CASE("Native XR projection submits scaled image rectangles inside the same allocation", "[unit][xr][compositor][resolution]") {
@@ -839,6 +982,16 @@ namespace Horo::Tests::OpenXR {
             };
             const auto submission =
                 GENERATE(Submission::Valid, Submission::WrongOrder, Submission::OversizedInset, Submission::DisplacedInset);
+            const bool optionalReprojection = GENERATE(false, true);
+            CAPTURE(optionalReprojection);
+            std::optional<NativeReprojectionProvider> stereoProvider;
+            if (optionalReprojection) {
+                CompositorFixture stereo{false, true, true};
+                stereo.CreateSynthesisPair();
+                const auto provider = stereo.native.owner.RegisterReprojectionProvider(stereo.session, stereo.native.preflight.Attempt());
+                REQUIRE(provider.HasValue());
+                stereoProvider.emplace(provider.Value());
+            }
             CompositorFixture f{XRFeatureProfile::FoveatedInsetProjection};
             REQUIRE(f.swapScript.created.arraySize == 4);
             f.Bind();
@@ -887,13 +1040,26 @@ namespace Horo::Tests::OpenXR {
                                                        {XRViewAdmissionMode::BoundedNView, 4});
             REQUIRE(plan.HasValue());
             const std::array owners{NativeProjectionTarget{&f.color, image}};
-            CHECK(f.compositor.EndProjection(frame, plan.Value(), owners).HasError());
+            const XRReprojectionInputs inputs{};
+            const auto endProjection = [&]() -> Result<void> {
+                if (!stereoProvider)
+                    return f.compositor.EndProjection(frame, plan.Value(), owners);
+                const NativeReprojectionSubmission synthesis{*stereoProvider, f.motionOwner, f.synthesisDepthOwner, inputs};
+                const auto ended = f.compositor.EndReprojectedProjection(frame, plan.Value(), owners, synthesis);
+                if (ended.HasError())
+                    return Result<void>::Failure(ended.ErrorValue());
+                CHECK(ended.Value() == XRReprojectionStatus::BaselineProjection);
+                return Result<void>::Success();
+            };
+            RequireFailureIdentity(endProjection(), XRErrors::ViewPlanInvalid);
+            CHECK(f.frames.Snapshot().frame == frame);
             CHECK(f.script.ends == 0);
+            CHECK(f.swapScript.releases == 0);
             f.images.complete = true;
             REQUIRE(f.frames.Submit(frame, images) == XRFrameStatus::Ok);
             REQUIRE(f.color.PollRelease().Value());
             REQUIRE(f.frames.Release(frame, image) == XRFrameStatus::Ok);
-            const auto ended = f.compositor.EndProjection(frame, plan.Value(), owners);
+            const auto ended = endProjection();
             if (submission != Submission::Valid) {
                 REQUIRE(ended.HasError());
                 CHECK(ended.ErrorValue().code.Value() == MakeError(XRErrors::ViewPlanInvalid).code.Value());
@@ -901,11 +1067,20 @@ namespace Horo::Tests::OpenXR {
                 f.Empty(frame);
                 return;
             }
-            REQUIRE(ended.HasValue());
+            CHECK(ended.HasValue());
+            if (ended.HasError()) {
+                f.Empty(frame);
+                return;
+            }
+            CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
             CHECK(f.script.ends == 1);
             CHECK(f.script.layers == 1);
+            CHECK(f.swapScript.releases == 1);
+            CHECK(endProjection().HasError());
+            CHECK(f.script.ends == 1);
             REQUIRE(f.script.views == views.size());
             for (std::size_t index = 0; index < views.size(); ++index) {
+                CHECK(f.script.encoded[index].next == nullptr);
                 const auto &subImage = f.script.encoded[index].subImage;
                 CHECK(subImage.imageArrayIndex == layers[index]);
                 CHECK(subImage.imageRect.offset.x == targets[index].renderRectangle.x);
@@ -975,6 +1150,25 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasValue());
         }
 
+        TEST_CASE("Native XR pacing reports a deadline at or before the clock origin", "[unit][xr][compositor][pacing]") {
+            CompositorFixture f;
+            f.Bind();
+            f.script.prediction = GENERATE(XrTime{1'500'000}, XrTime{1'000'000});
+            const auto frame = f.Begin();
+            const auto deadline = f.script.prediction - 1'500'000;
+            const auto early = f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1));
+            const auto late = f.compositor.ObservePacing(frame, XRRenderPredictionTime::Create(std::numeric_limits<XrTime>::max()).Value());
+            f.Empty(frame);
+            REQUIRE(early.HasValue());
+            CHECK(early.Value().deadline == NativeFrameDeadline::CpuSubmissionMissed);
+            CHECK(early.Value().cpuSubmissionDeadlineNanoseconds == deadline);
+            CHECK(early.Value().remainingNanoseconds == deadline - 1);
+            REQUIRE(late.HasValue());
+            CHECK(late.Value().deadline == NativeFrameDeadline::DisplayMissed);
+            CHECK(late.Value().remainingNanoseconds ==
+                  (deadline == 0 ? -std::numeric_limits<XrTime>::max() : std::numeric_limits<XrTime>::min()));
+        }
+
         TEST_CASE("Native XR compositor submits complete released array views and fences reacquisition", "[unit][xr][compositor]") {
             const bool requestSpaceWarp = GENERATE(false, true);
             CompositorFixture f{false, requestSpaceWarp};
@@ -1017,6 +1211,53 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.color.PollRelease().Value());
         }
 
+        TEST_CASE("Native XR projection rejects a foreign owner with a colliding released image identity",
+                  "[unit][xr][compositor][retirement]") {
+            CompositorFixture f;
+            Graphics foreignGraphics;
+            Fence foreignFence;
+            OpenXRNativeSession foreign{f.native.library, foreignGraphics, foreignFence};
+            auto request = f.native.Request();
+            request.candidate = f.session;
+            REQUIRE(foreign.Create(request).HasValue());
+            Images foreignImages;
+            OpenXRSwapchain foreignColor{foreign, foreignImages};
+            REQUIRE(foreignColor.Create(f.allocation, &SwapchainScript::GetProc).HasValue());
+            f.Bind();
+            const auto frame = f.Begin();
+            const auto image = f.Acquire(frame);
+            const auto plan = f.Plan(frame, image);
+            const std::array completed{image};
+            REQUIRE(f.frames.Submit(frame, completed) == XRFrameStatus::Ok);
+            f.images.complete = true;
+            REQUIRE(f.color.PollRelease().Value());
+            REQUIRE(f.frames.Release(frame, image) == XRFrameStatus::Ok);
+
+            REQUIRE(foreignColor.Acquire().HasValue());
+            REQUIRE(foreignColor.Wait(0).Value());
+            const auto foreignImage = foreignColor.Import();
+            REQUIRE(foreignImage.HasValue());
+            REQUIRE(foreignImage.Value().image == image);
+            foreignImages.complete = true;
+            REQUIRE(foreignColor.PollRelease().Value());
+            REQUIRE(foreignColor.BorrowReleased(image).Value().swapchain != f.color.BorrowReleased(image).Value().swapchain);
+
+            const std::array foreignTarget{NativeProjectionTarget{&foreignColor, image}};
+            const auto rejected = f.compositor.EndProjection(frame, plan, foreignTarget);
+            CHECK(rejected.HasError());
+            if (rejected.HasError())
+                CHECK(rejected.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+            CHECK(f.script.ends == 0);
+            CHECK(foreignColor.Close().Value());
+            CHECK(foreign.Close().HasValue());
+
+            const std::array currentTarget{NativeProjectionTarget{&f.color, image}};
+            CHECK(f.compositor.EndProjection(frame, plan, currentTarget).HasValue());
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.layers == 1);
+            CHECK(f.script.encoded.front().subImage.swapchain == f.color.BorrowReleased(image).Value().swapchain);
+        }
+
         TEST_CASE("Native XR depth composition preserves explicit depth conventions and complete view chains",
                   "[unit][xr][compositor][depth]") {
             CompositorFixture f{true};
@@ -1050,11 +1291,23 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.compositor.EndProjection(frame, plan, owners, &convention).HasValue());
             CHECK(f.script.ends == 0);
             convention.maximumDepth = 1;
+            unsigned borrows{};
+            f.spaces.onBorrow = [&] {
+                if (++borrows == 2)
+                    convention = {.minimumDepth = 0.25F, .maximumDepth = 0.75F, .nearMeters = 0.1F, .farMeters = 1000};
+            };
             REQUIRE(f.compositor.EndProjection(frame, plan, owners, &convention).HasValue());
-            CHECK(f.script.depths[0].type == XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR);
-            CHECK(f.script.depths[0].nearZ == 1000);
-            CHECK(f.script.depths[0].farZ == 0.1F);
-            CHECK(f.script.depths[1].subImage.imageArrayIndex == 1);
+            f.spaces.onBorrow = {};
+            CHECK(borrows == 2);
+            for (std::uint32_t eye = 0; eye < 2; ++eye) {
+                const auto &submitted = f.script.depths[eye];
+                CHECK(submitted.type == XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR);
+                CHECK(submitted.minDepth == 0);
+                CHECK(submitted.maxDepth == 1);
+                CHECK(submitted.nearZ == 1000);
+                CHECK(submitted.farZ == 0.1F);
+                CHECK(submitted.subImage.imageArrayIndex == eye);
+            }
         }
 
         TEST_CASE("Native XR compositor rejects partial initialization budgets and unsupported color without native wait",
@@ -1074,6 +1327,57 @@ namespace Horo::Tests::OpenXR {
             f.Empty(frame);
         }
 
+        TEST_CASE("Native XR compositor requires live confirmed color-space setup", "[unit][xr][compositor]") {
+            Fixture native;
+            FrameScript script;
+            Resources resources;
+            XRSessionLifecycle sessions{resources};
+            XRFrameLifecycle frames{sessions};
+            Spaces spaces;
+            OpenXRFrameCompositor compositor{native.owner, frames, spaces};
+            constexpr std::array names{std::string_view{XR_FB_COLOR_SPACE_EXTENSION_NAME}};
+            const std::array extensions{NativeExtensionRequest{names.front()}};
+            native.script.extraExtensions = names;
+            ++native.script.extensionCount;
+            auto request = native.Request();
+            request.extensions = extensions;
+            REQUIRE(native.owner.Create(request).HasValue());
+
+            SECTION("successful selection binds the exact primaries") {
+                REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec2020).HasValue());
+                CHECK(script.colorSpace == XR_COLOR_SPACE_REC2020_FB);
+            }
+            SECTION("an unconfirmed native function pointer cannot bind frames or set color") {
+                script.unconfirmedDispatch = GENERATE("xrWaitFrame", "xrBeginFrame", "xrEndFrame", "xrSetColorSpaceFB");
+                const auto refused = compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709);
+                REQUIRE(refused.HasError());
+                CHECK(refused.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(XR_TIMEOUT_EXPIRED))));
+                CHECK(script.colorSpace == XR_COLOR_SPACE_UNMANAGED_FB);
+                CHECK(compositor.Wait().HasError());
+                script.unconfirmedDispatch = {};
+                REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709).HasValue());
+                CHECK(script.colorSpace == XR_COLOR_SPACE_REC709_FB);
+            }
+            SECTION("a pending loss or undocumented status cannot bind frames") {
+                script.colorSpaceResult = GENERATE(XR_SESSION_LOSS_PENDING, XR_TIMEOUT_EXPIRED);
+                RequireFailureIdentity(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709),
+                                       XRErrors::OperationUnavailable);
+                CHECK(script.colorSpace == XR_COLOR_SPACE_REC709_FB);
+                CHECK(compositor.Wait().HasError());
+            }
+            SECTION("a stale session cannot bind after native selection") {
+                script.onSetColorSpace = [&] {
+                    native.script.stale = true;
+                };
+                REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709).HasError());
+                native.script.stale = false;
+                CHECK(compositor.Wait().HasError());
+            }
+            CHECK(script.waits == 0);
+            REQUIRE(compositor.ResetAfterQuiescence().HasValue());
+            REQUIRE(native.owner.Close().HasValue());
+        }
+
         TEST_CASE("Native XR logical replacement after wait fences native begin before dispatch", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();
@@ -1089,6 +1393,41 @@ namespace Horo::Tests::OpenXR {
             f.Recover();
         }
 
+        TEST_CASE("Native XR wait withdraws prediction when frame authority expires during dispatch", "[unit][xr][compositor][lifecycle]") {
+            CompositorFixture f;
+            f.Bind();
+            const auto replace = GENERATE(false, true);
+            f.script.onWait = [&](XrFrameState &) {
+                if (replace) {
+                    const auto active = f.sessions.Activate(f.native.capabilities, f.native.capabilities.System(),
+                                                            f.native.capabilities.Revision(), f.native.plan);
+                    REQUIRE(active.HasValue());
+                } else {
+                    f.native.script.stale = true;
+                }
+            };
+            const auto refused = f.compositor.Wait();
+            RequireFailureIdentity(refused, replace ? XRErrors::IdentityStale : XRErrors::CapabilityStale);
+            const auto state = f.frames.Snapshot();
+            REQUIRE(state.frame.IsValid());
+            CHECK(state.phase == XRFramePhase::Waited);
+            CHECK_FALSE(state.predictedDisplayTime.IsValid());
+            CHECK_FALSE(state.renderAdmitted);
+            CHECK(f.script.waits == 1);
+            CHECK(f.script.begins == 0);
+
+            if (replace) {
+                CHECK(f.compositor.Begin(state.frame).HasError());
+                f.Recover();
+            } else {
+                f.native.script.stale = false;
+                REQUIRE(f.compositor.Begin(state.frame).HasValue());
+                f.Empty(state.frame);
+                CHECK(f.script.ends == 1);
+                CHECK(f.script.layers == 0);
+            }
+        }
+
         TEST_CASE("Native XR wait failure cancels only its reservation", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();
@@ -1098,6 +1437,26 @@ namespace Horo::Tests::OpenXR {
             f.script.waitResult = XR_SUCCESS;
             const auto frame = f.Begin();
             f.Empty(frame);
+        }
+
+        TEST_CASE("Known native XR wait loss closes admission without creating frame debt", "[unit][xr][compositor][lifecycle]") {
+            const auto loss = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+            CompositorFixture f;
+            f.Bind();
+            f.script.waitResult = loss;
+            const auto failed = f.compositor.Wait();
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().message.find(std::to_string(loss)) != std::string::npos);
+            CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
+            CHECK(f.compositor.RetainedFault() != nullptr);
+            f.script.waitResult = XR_SUCCESS;
+            const auto repeated = f.compositor.Wait();
+            CHECK(repeated.HasError());
+            CHECK(f.script.waits == 1);
+            if (repeated.HasValue() && repeated.Value().frame.IsValid()) {
+                REQUIRE(f.compositor.Begin(repeated.Value().frame).HasValue());
+                f.Empty(repeated.Value().frame);
+            }
         }
 
         TEST_CASE("Native XR unusable Horo prediction preserves exact native cleanup time", "[unit][xr][compositor][lifecycle]") {
@@ -1137,6 +1496,64 @@ namespace Horo::Tests::OpenXR {
             const auto frame = f.Begin();
             REQUIRE_FALSE(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasValue());
             f.Empty(frame);
+        }
+
+        TEST_CASE("Native XR malformed frame state keeps cleanup and suppresses rendering", "[unit][xr][compositor][lifecycle]") {
+            CompositorFixture f;
+            f.Bind();
+            SECTION("unexpected structure type") {
+                f.script.onWait = [](XrFrameState &state) {
+                    state.type = XR_TYPE_UNKNOWN;
+                };
+            }
+            SECTION("unexpected extension chain") {
+                f.script.onWait = [](XrFrameState &state) {
+                    state.next = &state;
+                };
+            }
+            SECTION("invalid render flag") {
+                f.script.onWait = [](XrFrameState &state) {
+                    state.shouldRender = XR_TRUE + 1;
+                };
+            }
+
+            const auto waited = f.compositor.Wait();
+            REQUIRE(waited.HasValue());
+            const auto frame = waited.Value().frame;
+            REQUIRE(frame.IsValid());
+            CHECK(waited.Value().status == XRFrameStatus::InvalidInput);
+            CHECK_FALSE(f.frames.Snapshot().renderAdmitted);
+            CHECK_FALSE(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasValue());
+            REQUIRE(f.compositor.Begin(frame).HasValue());
+            f.Empty(frame);
+            CHECK(f.script.begins == 1);
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.layers == 0);
+        }
+
+        TEST_CASE("Native XR begin retains an empty end when authority expires during dispatch", "[unit][xr][compositor][lifecycle]") {
+            CompositorFixture f;
+            f.Bind();
+            const auto render = GENERATE(false, true);
+            f.script.render = render;
+            const auto waited = f.compositor.Wait();
+            REQUIRE(waited.HasValue());
+            const auto frame = waited.Value().frame;
+            f.script.onBegin = [&] {
+                f.native.script.stale = true;
+            };
+
+            RequireFailureIdentity(f.compositor.Begin(frame), XRErrors::CapabilityStale);
+            CHECK(f.script.begins == 1);
+            CHECK(f.script.ends == 0);
+            CHECK(f.frames.Snapshot().phase == (render ? XRFramePhase::Aborting : XRFramePhase::Begun));
+
+            f.native.script.stale = false;
+            CHECK(f.frames.LocateViews(frame, 2) != XRFrameStatus::Ok);
+            CHECK(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasError());
+            REQUIRE(f.compositor.EndEmpty(frame).HasValue());
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.layers == 0);
         }
 
         TEST_CASE("Native XR begin and end failure require explicit quiescent recovery", "[unit][xr][compositor][lifecycle]") {

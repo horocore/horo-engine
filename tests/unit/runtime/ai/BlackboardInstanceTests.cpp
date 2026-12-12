@@ -200,6 +200,25 @@ namespace Horo::AI {
         ExpectError(BlackboardInstance::Create(binding, valid), AIErrors::BlackboardInstanceInvalid);
     }
 
+    TEST_CASE("Moving a blackboard schema transfers its admission to the new owner", "[unit][ai][blackboard-instance]") {
+        const std::array keys{Key(1, BlackboardValueKind::Boolean)};
+        auto captured = BlackboardSchema::Capture({MakeIdentity<BlackboardSchemaId>(20), 1, BlackboardUnknownValuePolicy::Reject, keys});
+        REQUIRE(captured.HasValue());
+        auto source = std::make_shared<BlackboardSchema>(std::move(captured).Value());
+        const auto binding = Binding(source);
+        auto destination = std::make_shared<const BlackboardSchema>(std::move(*source));
+
+        CHECK_FALSE(source->Identity().IsValid());
+        CHECK(source->Version() == 0);
+        CHECK(source->Keys().empty());
+        ExpectError(BlackboardInstance::Create(binding, source), AIErrors::BlackboardInstanceInvalid);
+        const auto instance = BlackboardInstance::Create(binding, destination);
+        REQUIRE(instance.HasValue());
+        const auto snapshot = instance.Value()->Snapshot();
+        REQUIRE(snapshot.HasValue());
+        CHECK(snapshot.Value().Read(keys.front().key).Value() == keys.front().defaultValue);
+    }
+
     TEST_CASE("Blackboard batch commits atomically in deterministic key order", "[unit][ai][blackboard-instance]") {
         auto schema =
             Schema({Key(3, BlackboardValueKind::Boolean), Key(1, BlackboardValueKind::Boolean), Key(2, BlackboardValueKind::Boolean)});
@@ -220,16 +239,21 @@ namespace Horo::AI {
         auto instance = Instance(schema);
         auto before = instance->Snapshot().Value();
         auto batch = instance->BeginWriteBatch().Value();
-        REQUIRE(batch.Stage({MakeIdentity<BlackboardKeyId>(1), Bool(true)}).HasValue());
+        auto stagedAuthorization = std::make_shared<BlackboardValueAuthorization>();
+        std::weak_ptr<const BlackboardValueAuthorization> stagedLease = stagedAuthorization;
+        REQUIRE(batch.Stage({MakeIdentity<BlackboardKeyId>(1), Bool(true), stagedAuthorization}).HasValue());
+        stagedAuthorization.reset();
         auto authorization = std::make_shared<BlackboardValueAuthorization>();
         std::weak_ptr<const BlackboardValueAuthorization> retained = authorization;
         REQUIRE(batch.Stage({MakeIdentity<BlackboardKeyId>(2), Bool(true), authorization}).HasValue());
         authorization.reset();
         ExpectError(instance->CommitAtBlackboardSync(std::move(batch)), AIErrors::BlackboardValueTypeMismatch);
+        CHECK(stagedLease.expired());
         CHECK(retained.expired());
         CheckConsumed(batch);
         CHECK(before.Revision().Value() == 1);
         CHECK(before.Read(MakeIdentity<BlackboardKeyId>(1)).Value() == std::optional{Bool(false)});
+        CHECK(instance->ReadAtSafePoint(MakeIdentity<BlackboardKeyId>(1)).Value() == std::optional{Bool(false)});
     }
 
     TEST_CASE("Blackboard batches coalesce duplicate writes and reject unknown and stale writes", "[unit][ai][blackboard-instance]") {
@@ -336,6 +360,29 @@ namespace Horo::AI {
         CHECK(current.Binding() == replacementBinding);
         CHECK(current.Read(MakeIdentity<BlackboardKeyId>(1)).Value() == std::optional{Bool(true)});
         CHECK(current.Revision().Value() == 3);
+    }
+
+    TEST_CASE("Blackboard replacement retains explicit absence for an existing optional key", "[unit][ai][blackboard-instance]") {
+        const auto schema = Schema({Key(1, BlackboardValueKind::Boolean, std::nullopt, BlackboardKeyPresence::Optional)});
+        auto instance = Instance(schema);
+        const auto old = instance->Snapshot().Value();
+        const auto existing = MakeIdentity<BlackboardKeyId>(1);
+        REQUIRE_FALSE(old.Read(existing).Value().has_value());
+
+        auto presence = BlackboardKeyPresence::Optional;
+        SECTION("optional destination preserves absence") {}
+        SECTION("required destination uses its default") {
+            presence = BlackboardKeyPresence::Required;
+        }
+        const auto replacement = Schema({Key(1, BlackboardValueKind::Boolean, Bool(true), presence),
+                                         Key(2, BlackboardValueKind::Boolean, Bool(true), BlackboardKeyPresence::Optional)},
+                                        20, 2);
+        REQUIRE(instance->ReplaceAtBlackboardSync(Binding(replacement, 7, 2, 2), replacement).HasValue());
+        const auto snapshot = instance->Snapshot().Value();
+        const auto expected = presence == BlackboardKeyPresence::Required ? std::optional{Bool(true)} : std::nullopt;
+        CHECK(snapshot.Read(existing).Value() == expected);
+        CHECK(snapshot.Read(MakeIdentity<BlackboardKeyId>(2)).Value() == std::optional{Bool(true)});
+        ExpectError(old.Read(existing), AIErrors::BlackboardInstanceStale);
     }
 
     TEST_CASE("Blackboard replacement rejects batches from the previous generation", "[unit][ai][blackboard-instance]") {
@@ -516,6 +563,29 @@ namespace Horo::AI {
         CommitTrueValues(*instance, {1});
         CHECK(probe.calls == 0);
         REQUIRE(instance->TeardownAtBlackboardSync().HasValue());
+    }
+
+    TEST_CASE("Blackboard reset releases displaced permissions after notifying observers", "[unit][ai][blackboard-observer]") {
+        ObserverProbe probe{};
+        std::optional<std::size_t> notificationsAtRelease;
+        const auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
+        const auto instance = Instance(schema);
+        const auto key = MakeIdentity<BlackboardKeyId>(1);
+        const auto observeRelease = [&](const BlackboardValueAuthorization *value) noexcept {
+            notificationsAtRelease = probe.calls;
+            delete value;
+        };
+        auto permission = std::shared_ptr<const BlackboardValueAuthorization>{new BlackboardValueAuthorization, observeRelease};
+        auto write = instance->BeginWriteBatch().Value();
+        REQUIRE(write.Stage({key, Bool(true), std::move(permission)}).HasValue());
+        REQUIRE(instance->CommitAtBlackboardSync(std::move(write)).HasValue());
+        REQUIRE(instance->RegisterObserverAtBlackboardSync({instance->Binding().agent, Task(), key, Observe, &probe}).HasValue());
+
+        const auto reset = instance->ResetAtBlackboardSync();
+        REQUIRE(reset.HasValue());
+        CHECK(probe.revision == reset.Value().revision);
+        REQUIRE(notificationsAtRelease.has_value());
+        CHECK(*notificationsAtRelease == 1);
     }
 
     TEST_CASE("Blackboard reset publishes one revisioned observer batch only when defaults change", "[unit][ai][blackboard-observer]") {

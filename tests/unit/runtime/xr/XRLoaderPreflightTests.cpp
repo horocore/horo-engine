@@ -107,6 +107,20 @@ namespace Horo::XR {
             RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(Request(), evidence), XRErrors::SystemTemporarilyUnavailable);
         }
 
+        TEST_CASE("XR preflight diagnoses an incompatible loader before downstream discovery failures", "[unit][xr][loader]") {
+            auto evidence = AvailableEvidence();
+            evidence.loaderApiVersion = {1, 3, 0};
+            evidence.runtimeGeneration = {};
+            SECTION("the runtime rejected discovery") {
+                evidence.runtime = XRRuntimeAvailability::Rejected;
+                evidence.system = XRSystemAvailability::Unsupported;
+            }
+            SECTION("the system is temporarily unavailable") {
+                evidence.system = XRSystemAvailability::TemporarilyUnavailable;
+            }
+            RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(Request(), evidence), XRErrors::LoaderIncompatible);
+        }
+
         TEST_CASE("XR loader preflight rejects malformed contradictory stale and over-budget evidence", "[unit][xr][loader]") {
             auto request = Request();
             auto evidence = AvailableEvidence();
@@ -122,6 +136,14 @@ namespace Horo::XR {
             SECTION("unsupported loader enum") {
                 evidence.loader = XRLoaderAvailability::Count;
                 RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(request, evidence), XRErrors::LoaderPreflightInvalid);
+            }
+            SECTION("an unopened loader cannot report a partial API version") {
+                for (const auto loader : {XRLoaderAvailability::Absent, XRLoaderAvailability::OpenFailed}) {
+                    for (const auto version : {XRLoaderApiVersion{0, 1, 0}, XRLoaderApiVersion{0, 0, 1}}) {
+                        evidence = {.attempt = request.attempt, .loader = loader, .loaderApiVersion = version, .consumedProbeSteps = 1};
+                        RequireFailureIdentity(CreateXRLoaderPreflightSnapshot(request, evidence), XRErrors::LoaderPreflightInvalid);
+                    }
+                }
             }
             SECTION("zero work") {
                 evidence.consumedProbeSteps = 0;

@@ -66,6 +66,12 @@ namespace Horo::Editor {
 
     /** @brief One editor per view; Zep owns its components, callbacks, display and denied filesystem. */
     struct SourceEditorWidget::Storage final {
+        /** @brief A unique, ordered navigation stop borrowing its description from an owned marker. */
+        struct ReviewLocation final {
+            std::size_t offset{};
+            const Zep::RangeMarker *marker{};
+        };
+
         SourceDocumentSnapshot source;
         std::unique_ptr<Zep::ZepEditor> editor;
         Zep::ZepBuffer *buffer{};
@@ -75,7 +81,9 @@ namespace Horo::Editor {
         SourceSyntaxPresentation syntax;
         SourceReviewStatus reviewStatus{SourceReviewStatus::None};
         std::set<std::shared_ptr<Zep::RangeMarker>> reviewMarkers;
-        std::vector<std::size_t> reviewLocations;
+        std::vector<ReviewLocation> reviewLocations;
+        const Zep::RangeMarker *reviewReadout{};
+        SourceReviewStructuralChange reviewStructure;
         bool pending{};
         bool pointerCaptured{};
         Zep::GlyphIterator pointerAnchor;
@@ -93,10 +101,12 @@ namespace Horo::Editor {
 
         /** @brief Removes native markers before the editor can replace or mutate the mirror. */
         void RemoveReviewMarkers() {
+            reviewReadout = nullptr;
+            reviewStructure = std::monostate{};
+            reviewLocations.clear();
             if (!reviewMarkers.empty())
                 buffer->ClearRangeMarkers(reviewMarkers);
             reviewMarkers.clear();
-            reviewLocations.clear();
         }
 
         /** @brief Preserves the conflict status until a fresh overlay or an explicit dismissal. */
@@ -699,6 +709,7 @@ namespace Horo::Editor {
         if (!state.buffer || state.pending || !state.source.IsCurrent() || !state.source.SharesStateWith(overlay.Source()))
             return false;
         ClearReview();
+        state.reviewStructure = overlay.Structure();
         state.reviewLocations.reserve(overlay.Changes().size());
         const auto bom = state.source.Metadata().utf8Bom ? 3U : 0U;
         ReviewOffset starts{state.source.Text(), bom};
@@ -713,11 +724,13 @@ namespace Horo::Editor {
                                   Zep::RangeMarkerDisplayType::TooltipAtLine;
             // SetRange registers the marker. Insertions still need a non-empty gutter range.
             marker->SetRange({start, std::max(end, start + 1)});
+            const auto *ownedMarker = marker.get();
             state.reviewMarkers.insert(std::move(marker));
-            if (state.reviewLocations.empty() || state.reviewLocations.back() != change.begin)
-                state.reviewLocations.push_back(change.begin);
+            if (state.reviewLocations.empty() || state.reviewLocations.back().offset != change.begin)
+                state.reviewLocations.push_back({change.begin, ownedMarker});
         }
         state.reviewStatus = SourceReviewStatus::Ready;
+        ++reviewPresentationRevision_;
         return true;
     }
 
@@ -731,6 +744,7 @@ namespace Horo::Editor {
     void SourceEditorWidget::ShowReviewConflict() {
         ClearReview();
         storage_->reviewStatus = SourceReviewStatus::Conflicted;
+        ++reviewPresentationRevision_;
     }
 
     /** @copydoc SourceEditorWidget::ReviewStatus */
@@ -741,20 +755,46 @@ namespace Horo::Editor {
         return state.reviewStatus;
     }
 
+    /** @copydoc SourceEditorWidget::ReviewStructure */
+    const SourceReviewStructuralChange *SourceEditorWidget::ReviewStructure() const noexcept {
+        const auto &structure = storage_->reviewStructure;
+        return !std::holds_alternative<std::monostate>(structure) && ReviewStatus() == SourceReviewStatus::Ready ? &structure : nullptr;
+    }
+
+    /** @copydoc SourceEditorWidget::HasReviewLocations */
+    bool SourceEditorWidget::HasReviewLocations() const noexcept {
+        return !storage_->reviewLocations.empty();
+    }
+
     /** @copydoc SourceEditorWidget::NavigateReview */
     bool SourceEditorWidget::NavigateReview(const bool forward) {
-        const auto &locations = storage_->reviewLocations;
+        auto &state = *storage_;
+        const auto &locations = state.reviewLocations;
         if (ReviewStatus() != SourceReviewStatus::Ready || locations.empty())
             return false;
         const auto caret = Selection().caret;
-        std::size_t destination{};
+        auto destination = locations.begin();
         if (forward) {
-            const auto next = std::ranges::upper_bound(locations, caret);
-            destination = next == locations.end() ? locations.front() : *next;
+            const auto next = std::ranges::upper_bound(locations, caret, {}, &Storage::ReviewLocation::offset);
+            destination = next == locations.end() ? locations.begin() : next;
         } else {
-            const auto previous = std::ranges::lower_bound(locations, caret);
-            destination = previous == locations.begin() ? locations.back() : *std::prev(previous);
+            const auto previous = std::ranges::lower_bound(locations, caret, {}, &Storage::ReviewLocation::offset);
+            destination = std::prev(previous == locations.begin() ? locations.end() : previous);
         }
-        return Select({destination, destination});
+        if (!Select({destination->offset, destination->offset}))
+            return false;
+        state.reviewReadout = destination->marker;
+        return true;
+    }
+
+    /** @copydoc SourceEditorWidget::ReviewReadout */
+    std::string_view SourceEditorWidget::ReviewReadout() const noexcept {
+        const auto *marker = storage_->reviewReadout;
+        return marker && ReviewStatus() == SourceReviewStatus::Ready ? std::string_view{marker->GetDescription()} : std::string_view{};
+    }
+
+    /** @copydoc SourceEditorWidget::ClearReviewReadout */
+    void SourceEditorWidget::ClearReviewReadout() noexcept {
+        storage_->reviewReadout = nullptr;
     }
 }  // namespace Horo::Editor

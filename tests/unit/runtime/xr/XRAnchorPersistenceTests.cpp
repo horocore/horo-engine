@@ -3,6 +3,8 @@
 #include "support/TypedIdentityTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <functional>
 
 namespace Horo::XR {
     namespace {
@@ -30,7 +32,9 @@ namespace Horo::XR {
             XRSpatialAnchorId live;
             bool authorized{true};
             bool available{true};
-            bool fault{};
+            const ErrorCodeDescriptor *resolveFault{};
+            std::function<void()> onClock;
+            std::function<void()> onFindLive;
             mutable unsigned lookups{};
 
             Result<void> Admit(const XRAnchorStoreScope &) const override {
@@ -38,10 +42,14 @@ namespace Horo::XR {
             }
 
             std::uint64_t CurrentUnixSeconds() const noexcept override {
+                if (onClock)
+                    onClock();
                 return now;
             }
 
             Result<XRProtectedAnchorEntry> FindLive(const XRAnchorStoreScope &, const XRSpatialAnchorId &anchor) const override {
+                if (onFindLive)
+                    onFindLive();
                 return anchor == live ? Result<XRProtectedAnchorEntry>::Success(entry)
                                       : Result<XRProtectedAnchorEntry>::Failure(MakeError(XRErrors::IdentityStale));
             }
@@ -49,8 +57,8 @@ namespace Horo::XR {
             Result<std::optional<XRProtectedAnchorEntry>> Resolve(const XRAnchorStoreScope &,
                                                                   const XRProtectedAnchorReference &reference) const override {
                 ++lookups;
-                if (fault)
-                    return Result<std::optional<XRProtectedAnchorEntry>>::Failure(MakeError(XRErrors::OperationUnavailable));
+                if (resolveFault)
+                    return Result<std::optional<XRProtectedAnchorEntry>>::Failure(MakeError(*resolveFault));
                 return Result<std::optional<XRProtectedAnchorEntry>>::Success(
                     available && reference == entry.reference ? std::optional{entry} : std::nullopt);
             }
@@ -188,6 +196,22 @@ namespace Horo::XR {
             CHECK(Take(target.owner->Read()).status == XRDurableAnchorStatus::Missing);
             CHECK(target.store->lookups == 1);
         }
+        SECTION("a lookup that changes after preparation cannot publish its old reference") {
+            const bool removed = GENERATE(false, true);
+            auto staged = Take(target.owner->StageRestore(bytes));
+            auto transaction = target.Transaction(std::move(staged.participant));
+            REQUIRE(transaction.Prepare().HasValue());
+            REQUIRE(target.store->lookups == 1);
+            if (removed)
+                target.store->available = false;
+            else
+                ++target.store->entry.expiresAtUnixSeconds;
+            REQUIRE(transaction.Activate(target.Evidence(), *staged.publication).HasValue());
+            const auto loaded = Take(target.owner->Read());
+            CHECK(loaded.status == (removed ? XRDurableAnchorStatus::Missing : XRDurableAnchorStatus::Stale));
+            CHECK_FALSE(loaded.reference);
+            CHECK(target.store->lookups == 2);
+        }
         SECTION("expired lookup bypasses the provider entirely") {
             target.store->now = target.store->entry.expiresAtUnixSeconds;
             auto staged = Take(target.owner->StageRestore(bytes));
@@ -232,10 +256,38 @@ namespace Horo::XR {
         auto transaction = fixture.Transaction(std::move(staged.participant));
         Fixture separate{2};
         CHECK(Take(separate.owner->Read()).status == XRDurableAnchorStatus::Missing);
-        SECTION("failed provider lookup rolls back before publishing") {
-            fixture.store->fault = true;
-            RequireFailureIdentity(transaction.Prepare(), XRErrors::OperationUnavailable);
+        SECTION("failed provider lookup retains its typed reason and rolls back before publishing") {
+            fixture.store->resolveFault = &XRErrors::CapacityExceeded;
+            RequireFailureIdentity(transaction.Prepare(), XRErrors::CapacityExceeded);
             CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
+        }
+        SECTION("a failed final lookup leaves the previous durable reference active") {
+            REQUIRE(transaction.Prepare().HasValue());
+            fixture.store->resolveFault = &XRErrors::CapacityExceeded;
+            RequireFailureIdentity(transaction.Activate(fixture.Evidence(), *staged.publication), XRErrors::CapacityExceeded);
+            CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
+        }
+        SECTION("access withdrawn by the clock callback blocks a previously recorded reference") {
+            fixture.store->onClock = [&store = *fixture.store] {
+                store.authorized = false;
+            };
+            RequireFailureIdentity(fixture.owner->Read(), XRErrors::PermissionDenied);
+            fixture.store->onClock = {};
+            fixture.store->authorized = true;
+            CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
+        }
+        SECTION("the clock cannot release the registry and still expose a durable reference") {
+            fixture.store->onClock = [&fixture] {
+                fixture.anchors.reset();
+            };
+            RequireFailureIdentity(fixture.owner->Read(), XRErrors::IdentityStale);
+        }
+        SECTION("releasing the registry during live lookup prevents recording") {
+            fixture.store->onFindLive = [&fixture] {
+                fixture.anchors.reset();
+            };
+            RequireFailureIdentity(fixture.owner->RecordLocalized(fixture.store->live, Take(XRRuntimeTime::Create(60))),
+                                   XRErrors::IdentityStale);
         }
         SECTION("revoked local access fails the aggregate gate") {
             REQUIRE(transaction.Prepare().HasValue());

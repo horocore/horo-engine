@@ -434,6 +434,10 @@ receipt's view, canvas and revisions. A later receipt can move the plane
 without changing layout. Unpresented output revokes the retained placement.
 World ray callers now pass only a view, canvas and ray in `UiWorldRayQuery`.
 Hosts must supply the actual rendered plane in `UiPresentationReceipt`.
+Nondegenerate small planes retain their authored size. The ray's parallel
+cutoff uses its angle to the plane, independent of the canvas dimensions.
+Ray intersections are computed relative to the presented origin so a small
+pointer movement remains measurable far from the world origin.
 The input debugger follows the same targeting path.
 The scene UI host retains the hit geometry alongside the extracted World
 snapshot. Native presentation admits that exact pair. A headset submission
@@ -441,6 +445,9 @@ retains both until its own completion, including when the mirror presents first.
 The shared pointer recognizer accepts bounded world rays for capture and
 gestures. A ray that crosses the plane outside the canvas can still move a
 captured contact. A tracking-loss cancellation can release it without geometry.
+When a valid ray stops intersecting the plane, the held button stays captured
+until release or cancellation. The missing intersection disqualifies tap
+and long press for that contact and produces no drag or pan update.
 World samples use the presented plane and share the same gesture dispatch and
 control defaults as viewport pointers.
 The application World pointer port routes an admitted context through the
@@ -851,6 +858,9 @@ context. It hit-tests the last successfully presented interaction snapshot. Swit
 ray/direct modes, tracking or session loss, assignment change, modal/route exclusion,
 presentation-revision loss and source destruction release capture and neutralize the
 source. A Physics/Renderer hit is evidence only; it cannot set focus or invoke a widget.
+World canvas input also requires the presented plane to remain current. A
+skipped or failed presentation withdraws input until a successful receipt
+supplies the plane again, even when the logical layout revision stays the same.
 The OpenXR Play host can provide a controller ray and the down state of a
 consumer-selected, registered digital action from one committed tracking cutoff.
 The action must come from the exact controller that supplied the ray. An

@@ -33,10 +33,39 @@ namespace Horo::AI::Detail {
         }
     }
 
+    /** @brief Keeps structural reads on the participant's original manifest and the transaction's initial revision. */
+    class ReducedPopulationFence final {
+    public:
+        ReducedPopulationFence(const std::shared_ptr<AiReducedPopulation> &population,
+                               const std::weak_ptr<AiReducedPopulation::State> &manifest)
+            : population_(population), manifest_(manifest), revision_(population->OwnerRevision()) {}
+
+        /** @brief A callback can replace the shared wrapper or publish a competing transition. */
+        [[nodiscard]] bool IsCurrent() const noexcept {
+            return revision_ != 0 && population_->state_ == manifest_.lock() && population_->OwnerRevision() == revision_;
+        }
+
+    private:
+        std::shared_ptr<const AiReducedPopulation> population_;
+        std::weak_ptr<AiReducedPopulation::State> manifest_;
+        std::uint64_t revision_;
+    };
+
     namespace {
         /** @brief Rejects stale publication without changing the active AI population. */
         template <typename T> Result<T> Failure(const char *message) {
             return Result<T>::Failure(MakeError(AIErrors::SceneActivationInvalid, message));
+        }
+
+        /** @brief Checks the live Scene borrow against the authored owner when activation supplied one. */
+        [[nodiscard]] bool OwnsCurrentScene(const AiSceneRuntimeState &state, const Runtime::RuntimeSceneView &scene) noexcept {
+            return scene.IsCurrent() && state.binding.scene == scene.RuntimeId() &&
+                   (!state.sceneOwner || state.sceneOwner->SameIncarnation(scene));
+        }
+
+        /** @brief Checks whether this slot can issue another exact agent generation when retired. */
+        [[nodiscard]] bool CanRecycleSlot(const AgentRuntimeState &agent) noexcept {
+            return agent.record.handle.slot.generation < std::numeric_limits<std::uint32_t>::max();
         }
 
         using ReducedPositionSource = std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)>;
@@ -64,6 +93,7 @@ namespace Horo::AI::Detail {
             std::vector<PerceptionSourceRef> retiredPerceptionSources;
             AiTaskScheduler *scheduler{};
             std::unique_ptr<AiTaskScheduler::PopulationChange> decisions;
+            std::optional<ReducedPopulationFence> reducedFence;
             std::optional<AiReducedPopulation::Transition> reducedTransition;
             bool published{};
 
@@ -78,10 +108,18 @@ namespace Horo::AI::Detail {
                 return identities;
             }
 
-            Result<void> ValidatePublication() const override {
-                if (!state || state->closed || state->revision != revision || !scene.IsCurrent() ||
-                    state->binding.scene != scene.RuntimeId())
+            /** @brief Host callbacks can retire the Scene or change the resident slots used by staged removals. */
+            Result<void> ValidateOwner() const {
+                if (!state || state->closed || state->revision != revision || !OwnsCurrentScene(*state, scene))
                     return Failure<void>("The staged AI group lost its exact owner or Scene publication.");
+                if (reducedFence && !reducedFence->IsCurrent())
+                    return Failure<void>("The staged AI group lost its reduced population publication.");
+                return Result<void>::Success();
+            }
+
+            Result<void> ValidatePublication() const override {
+                if (auto owner = ValidateOwner(); owner.HasError())
+                    return owner;
                 if (state->scheduler.get() != scheduler)
                     return Failure<void>("The staged AI group lost its decision scheduler.");
                 if (perception && !perception->IsCurrent())
@@ -125,6 +163,8 @@ namespace Horo::AI::Detail {
                 state->lastAgentIdentity = lastAgentIdentity;
                 state->nextTaskSlot = nextTaskSlot;
                 ++state->revision;
+                if (auto &pending = state->decisionReplay; pending && pending->replay && pending->evaluationStarted)
+                    pending->resourcePublicationChanged = true;
                 if (perception)
                     perception->Publish();
                 published = true;
@@ -171,6 +211,8 @@ namespace Horo::AI::Detail {
                 const auto position = positions(candidate.scene, record.owner);
                 if (position.HasError())
                     return Result<void>::Failure(position.ErrorValue());
+                if (auto owner = candidate.ValidateOwner(); owner.HasError())
+                    return owner;
                 demotions.push_back({identity, position.Value().Millimeters()});
             }
             if (promotions.empty() && demotions.empty())
@@ -191,7 +233,10 @@ namespace Horo::AI::Detail {
                                      std::optional<AiScenePerceptionGroupInput> perception,
                                      std::shared_ptr<AiReducedPopulation> reduced = {}, ReducedPositionSource positions = {})
             : runtime_(&runtime), descriptors_(descriptors.begin(), descriptors.end()), perception_(std::move(perception)),
-              reduced_(std::move(reduced)), positions_(std::move(positions)) {}
+              reduced_(std::move(reduced)), positions_(std::move(positions)) {
+            if (reduced_)
+                manifest_ = reduced_->state_;
+        }
 
         Runtime::SceneStructuralOwner Owner() const noexcept override {
             return Runtime::SceneStructuralOwner::AI;
@@ -210,8 +255,7 @@ namespace Horo::AI::Detail {
         Result<std::unique_ptr<Runtime::SceneStructuralCandidate>> PrepareWithHierarchy(
             const Runtime::RuntimeSceneView &scene, std::span<const Runtime::RuntimeEntityView> created,
             std::span<const Runtime::EntityRef> destroyed, const Runtime::SceneStructuralHierarchyView &hierarchy) override {
-            if (runtime_->shutdown_ || !runtime_->active_ || runtime_->active_->closed || !scene.IsCurrent() ||
-                runtime_->active_->binding.scene != scene.RuntimeId())
+            if (runtime_->shutdown_ || !runtime_->active_ || runtime_->active_->closed || !OwnsCurrentScene(*runtime_->active_, scene))
                 return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(
                     "AI structural admission requires the active Scene owner.");
             try {
@@ -234,7 +278,16 @@ namespace Horo::AI::Detail {
             if (candidate->revision == std::numeric_limits<std::uint64_t>::max())
                 return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>("AI structural mutation revision is exhausted.");
 
+            if (reduced_) {
+                candidate->reducedFence.emplace(reduced_, manifest_);
+                if (auto owner = candidate->ValidateOwner(); owner.HasError())
+                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(owner.ErrorValue());
+            }
             auto &state = *candidate->state;
+            const auto catalog = state.controllerCatalog;
+            if (catalog && (!descriptors_.empty() || perception_ || reduced_))
+                return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(
+                    "Use the owned controller catalog for structural activation.");
             if (state.perceptionExecution && !destroyed.empty()) {
                 candidate->retiredPerceptionSources.reserve(destroyed.size());
                 for (const auto entity : destroyed)
@@ -252,8 +305,7 @@ namespace Horo::AI::Detail {
             // Reuse only retired slots with a fresh generation. Exhausted generations remain permanent tombstones.
             for (std::size_t index = 0; index < state.agents.size() && candidate->slots.size() < agents.size(); ++index) {
                 const auto &agent = state.agents[index];
-                if ((agent.retired || std::ranges::find(candidate->removals, index) != candidate->removals.end()) &&
-                    agent.record.handle.slot.generation < std::numeric_limits<std::uint32_t>::max())
+                if ((agent.retired || std::ranges::find(candidate->removals, index) != candidate->removals.end()) && CanRecycleSlot(agent))
                     candidate->slots.push_back({static_cast<std::uint32_t>(index), agent.record.handle.slot.generation + 1});
             }
             const auto appended = agents.size() - candidate->slots.size();
@@ -270,7 +322,9 @@ namespace Horo::AI::Detail {
                             "AI group conflicts with a resident agent identity.");
                 }
             }
-            auto prepared = PrepareStructuralAgents(state.binding, agents, descriptors_, runtime_->settings_, candidate->slots);
+            const auto descriptors =
+                catalog ? std::span<const AiControllerDescriptor>{*catalog} : std::span<const AiControllerDescriptor>{descriptors_};
+            auto prepared = PrepareStructuralAgents(state.binding, agents, descriptors, runtime_->settings_, candidate->slots);
             if (prepared.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(prepared.ErrorValue());
             candidate->additions = std::move(prepared).Value();
@@ -284,6 +338,8 @@ namespace Horo::AI::Detail {
                     PerceptionGroupPublication::Prepare(*perception_, scene, created, destroyed, candidate->additions, hierarchy);
                 if (preparedPerception.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(preparedPerception.ErrorValue());
+                if (auto owner = candidate->ValidateOwner(); owner.HasError())
+                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(owner.ErrorValue());
                 candidate->perception = std::move(preparedPerception).Value();
             }
             if (state.perceptionExecution && !candidate->additions.empty()) {
@@ -308,6 +364,8 @@ namespace Horo::AI::Detail {
             auto additions = runtime_->PrepareCookedDecisionRegistrations(candidate.state, candidate.additions, candidate.nextTaskSlot);
             if (additions.HasError())
                 return Result<void>::Failure(additions.ErrorValue());
+            if (auto owner = candidate.ValidateOwner(); owner.HasError())
+                return owner;
             if (!candidate.scheduler)
                 return additions.Value().empty() ? Result<void>::Success() : Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
             if (additions.Value().empty() && candidate.removals.empty())
@@ -403,6 +461,7 @@ namespace Horo::AI::Detail {
         std::vector<AiControllerDescriptor> descriptors_;
         std::optional<AiScenePerceptionGroupInput> perception_;
         std::shared_ptr<AiReducedPopulation> reduced_;
+        std::weak_ptr<AiReducedPopulation::State> manifest_;
         ReducedPositionSource positions_;
     };
 
@@ -415,13 +474,31 @@ namespace Horo::AI::Detail {
 }  // namespace Horo::AI::Detail
 
 namespace Horo::AI {
+    /** @copydoc AiSceneRuntime::LimitStructuralAdditionsAtSafePoint */
+    Result<std::size_t> AiSceneRuntime::LimitStructuralAdditionsAtSafePoint(const std::size_t requested) const {
+        using Count = Result<std::size_t>;
+        if (const auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
+            return Count::Failure(owner.ErrorValue());
+        const auto &slots = active_->agents;
+        auto capacity = std::min(requested, settings_.maximumAgents - slots.size());
+        for (const auto &slot : slots) {
+            if (capacity == requested)
+                break;
+            if (slot.retired && Detail::CanRecycleSlot(slot))
+                ++capacity;
+        }
+        return Count::Success(capacity);
+    }
+
     /** @copydoc AiSceneRuntime::MakeReducedPopulationStructuralParticipant */
     Result<std::unique_ptr<Runtime::SceneStructuralParticipant>> AiSceneRuntime::MakeReducedPopulationStructuralParticipant(
         const std::span<const AiControllerDescriptor> descriptors, std::shared_ptr<AiReducedPopulation> population,
         std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)> positions,
         std::optional<AiScenePerceptionGroupInput> perception) {
         using Output = Result<std::unique_ptr<Runtime::SceneStructuralParticipant>>;
-        if (!population || !positions)
+        if (!IsOwnerThread())
+            return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        if (!population || !population->OwnerRevision() || !positions || controllerCatalog_)
             return Output::Failure(MakeError(AIErrors::SceneActivationInvalid, "Reduced transfers require a population and world poses."));
         return Output::Success(std::make_unique<Detail::AiSceneStructuralParticipant>(
             *this, descriptors, std::move(perception), std::move(population), std::move(positions)));

@@ -134,6 +134,81 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
     namespace {
         using PreviewNavigation = Editor::EnvironmentQueryPreviewNavigation;
         using PathSamples = Result<std::vector<AI::QueryTestSample>>;
+        using SurfaceSamples = Result<PreviewNavigation::SurfaceSamples>;
+
+        /** @brief Keeps surface sampling and path tests on one isolated, immutable Navigation backend. */
+        struct NavigationPreviewPaths final {
+            std::shared_ptr<const Navigation::INavigationQueryBackend> backend;
+            Navigation::NavigationPathPublication publication;
+            Navigation::NavigationPathRequest path;
+            Math::WorldCoordinate64 start;
+            AI::QueryStageId stage;
+
+            PathSamples operator()(std::span<const Math::WorldCoordinate64> points, const CancellationToken &cancel) const {
+                if (cancel.IsCancellationRequested())
+                    return PathSamples::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
+                if (points.size() > PreviewNavigation::MaximumPaths)
+                    return PathSamples::Failure(MakeError(Navigation::NavigationErrors::CapacityExceeded));
+                std::vector<AI::QueryTestSample> samples;
+                samples.reserve(points.size());
+                for (const auto &point : points) {
+                    const auto sample = AI::EvaluateBuiltinPointNavigationPath(*backend, path, stage, start, point, cancel);
+                    if (sample.HasError())
+                        return PathSamples::Failure(sample.ErrorValue());
+                    samples.push_back(sample.Value());
+                }
+                return PathSamples::Success(std::move(samples));
+            }
+
+            SurfaceSamples Sample(AI::QueryNavigationSurfaceSettings settings, AI::QueryGeneratorProvenance generator, bool includePaths,
+                                  const CancellationToken &cancel) const {
+                using namespace Navigation;
+                const auto capabilities = backend->Capabilities();
+                const auto quality = static_cast<std::size_t>(path.requirement.quality);
+                constexpr auto kind = static_cast<std::size_t>(NavigationQueryKind::SamplePosition);
+                if (quality >= static_cast<std::size_t>(NavigationQualityLevel::Count) ||
+                    capabilities.querySupport[kind][quality] != NavigationSupport::Available)
+                    return SurfaceSamples::Failure(MakeError(NavigationErrors::OperationUnsupported));
+                auto limits = capabilities.queryLimits[kind][quality];
+                const float radius = static_cast<float>(settings.radiusMillimeters) / 1000.0F;
+                if (radius <= 0 || radius > limits.maximumSearchDistanceMeters || settings.maximumCandidates == 0 ||
+                    settings.maximumCandidates > limits.maximumResultPoints)
+                    return SurfaceSamples::Failure(MakeError(NavigationErrors::QueryLimitExceeded));
+                limits.maximumResultPoints = settings.maximumCandidates;
+                const auto axes = start.Millimeters();
+                const Math::Vec3 center{static_cast<float>(static_cast<double>(axes[0]) / 1000.0),
+                                        static_cast<float>(static_cast<double>(axes[1]) / 1000.0),
+                                        static_cast<float>(static_cast<double>(axes[2]) / 1000.0)};
+                const auto sampled = backend->SamplePosition({path.world,
+                                                              path.topology,
+                                                              center,
+                                                              radius,
+                                                              {NavigationQueryKind::SamplePosition, path.requirement.quality, limits}},
+                                                             cancel);
+                if (cancel.IsCancellationRequested())
+                    return SurfaceSamples::Failure(MakeError(NavigationErrors::QueryCancelled));
+                PreviewNavigation::SurfaceSamples output;
+                if (includePaths)
+                    output.paths = *this;
+                if (sampled.HasError()) {
+                    if (sampled.ErrorValue().code.Value() == NavigationErrors::NoNavigationData.code.Value())
+                        return SurfaceSamples::Success(std::move(output));
+                    return SurfaceSamples::Failure(sampled.ErrorValue());
+                }
+                generator.revision = publication.source.snapshot.Value();
+                std::vector<AI::QueryGeneratedItem> items(settings.maximumCandidates);
+                const auto generated = AI::GenerateQueryNavigationSurface({sampled.Value(), publication.source, {}}, publication,
+                                                                          {generator, settings.maximumCandidates, items});
+                if (generated.HasError())
+                    return SurfaceSamples::Failure(generated.ErrorValue());
+                const auto points = std::span{items}.first(generated.Value().itemCount);
+                output.points.reserve(points.size());
+                for (const auto &point : points)
+                    output.points.push_back(std::get<Math::WorldCoordinate64>(point));
+                output.invalidCoordinates = generated.Value().invalidCoordinateCount;
+                return SurfaceSamples::Success(std::move(output));
+            }
+        };
 
         struct NavigationPreviewBatch final {
             std::filesystem::path root;
@@ -163,44 +238,53 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 return CaptureProjectSceneNavigation({*files.Value(), context, registry, definition, scene, target, jobs});
             }
 
-            PathSamples operator()(std::span<const Math::WorldCoordinate64> points, const CancellationToken &cancel) const {
+            Result<NavigationPreviewPaths> Prepare(const CancellationToken &cancel) const {
+                using Prepared = Result<NavigationPreviewPaths>;
+                if (cancel.IsCancellationRequested())
+                    return Prepared::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
+                const auto selected = Select(cancel);
+                if (selected.HasError())
+                    return Prepared::Failure(selected.ErrorValue());
+                const auto &selection = *selected.Value();
+                if (agent.profile != selection.profile)
+                    return Prepared::Failure(MakeError(Navigation::NavigationErrors::AgentDescriptorInvalid));
+                auto backend = PrepareProjectNavigationPreviewBackend(selection, {registry, assets->SceneProvider()}, identity, cancel);
+                if (backend.HasError())
+                    return Prepared::Failure(std::move(backend).ErrorValue());
+                const Navigation::NavigationPathRequest path{.world = identity.world,
+                                                             .topology = identity.topology,
+                                                             .filter = agent.filter,
+                                                             .requirement = selection.policy.MaximumQuery()};
+                // This sealed preview backend contains one committed static topology and no live callers.
+                const auto revision = identity.topology.Value();
+                const Navigation::NavigationOutcomeProvenance provenance{.snapshot =
+                                                                             Navigation::NavigationSnapshotToken::Create(revision).Value(),
+                                                                         .world = identity.world,
+                                                                         .topology = identity.topology,
+                                                                         .obstacleRevision = revision,
+                                                                         .filterRevision = revision,
+                                                                         .profileRevision = selection.policy.Revision().Value(),
+                                                                         .originRevision = revision};
+                return Prepared::Success({std::move(backend).Value(), {identity, provenance, {}}, path, start, stage});
+            }
+
+            PathSamples Evaluate(std::span<const Math::WorldCoordinate64> points, const CancellationToken &cancel) const {
                 if (cancel.IsCancellationRequested())
                     return PathSamples::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
                 if (points.size() > PreviewNavigation::MaximumPaths)
                     return PathSamples::Failure(MakeError(Navigation::NavigationErrors::CapacityExceeded));
                 if (points.empty())
                     return PathSamples::Success({});
-                const auto selected = Select(cancel);
-                if (selected.HasError())
-                    return PathSamples::Failure(selected.ErrorValue());
-                const auto &selection = *selected.Value();
-                if (agent.profile != selection.profile)
-                    return PathSamples::Failure(MakeError(Navigation::NavigationErrors::AgentDescriptorInvalid));
-                const auto backend =
-                    PrepareProjectNavigationPreviewBackend(selection, {registry, assets->SceneProvider()}, identity, cancel);
-                if (backend.HasError())
-                    return PathSamples::Failure(backend.ErrorValue());
-                const Navigation::NavigationPathRequest path{.world = identity.world,
-                                                             .topology = identity.topology,
-                                                             .filter = agent.filter,
-                                                             .requirement = selection.policy.MaximumQuery()};
-                std::vector<AI::QueryTestSample> samples;
-                samples.reserve(points.size());
-                for (const auto &point : points) {
-                    const auto sample = AI::EvaluateBuiltinPointNavigationPath(*backend.Value(), path, stage, start, point, cancel);
-                    if (sample.HasError())
-                        return PathSamples::Failure(sample.ErrorValue());
-                    samples.push_back(sample.Value());
-                }
-                return PathSamples::Success(std::move(samples));
+                const auto prepared = Prepare(cancel);
+                return prepared.HasValue() ? prepared.Value()(points, cancel) : PathSamples::Failure(prepared.ErrorValue());
             }
         };
     }  // namespace
 
-    Result<Editor::EnvironmentQueryPreviewNavigation::Evaluate> ProjectPlaySceneHost::CapturePreviewNavigation(
+    Result<Editor::EnvironmentQueryPreviewNavigation::Captured> ProjectPlaySceneHost::CapturePreviewNavigation(
         const std::filesystem::path &previewRoot, const std::optional<SceneCookSelection> &cook, JobSystem &jobs,
         const Editor::EnvironmentQueryPreviewNavigationRequest &request) const {
-        using Captured = Result<Editor::EnvironmentQueryPreviewNavigation::Evaluate>;
+        using Captured = Result<Editor::EnvironmentQueryPreviewNavigation::Captured>;
         if (!cook || !resources_.assets_)
             return Captured::Failure(MakeError(Navigation::NavigationErrors::NoNavigationData));
         std::error_code error;
@@ -231,9 +315,19 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                                        Navigation::NavigationSceneGeneration::Create(id).Value(),
                                                                        Navigation::NavigationWorldId::Create(id).Value(),
                                                                        Navigation::NavigationGeneration::Create(id).Value()};
-        return Captured::Success(NavigationPreviewBatch{previewRoot, resources_.registry_.Snapshot(), resources_.assets_,
-                                                        std::move(committed).Value(), request.sceneAsset, cook->target, identity, *agent,
-                                                        request.start, request.stage, jobs});
+        const auto batch = std::make_shared<const NavigationPreviewBatch>(
+            NavigationPreviewBatch{previewRoot, resources_.registry_.Snapshot(), resources_.assets_, std::move(committed).Value(),
+                                   request.sceneAsset, cook->target, identity, *agent, request.start, request.stage, jobs});
+        return Captured::Success({.paths =
+                                      [batch](std::span<const Math::WorldCoordinate64> points, const CancellationToken &cancel) {
+            return batch->Evaluate(points, cancel);
+        },
+                                  .surface = [batch](AI::QueryNavigationSurfaceSettings settings, AI::QueryGeneratorProvenance generator,
+                                                     bool includePaths, const CancellationToken &cancel) {
+            const auto prepared = batch->Prepare(cancel);
+            return prepared.HasValue() ? prepared.Value().Sample(settings, generator, includePaths, cancel)
+                                       : SurfaceSamples::Failure(prepared.ErrorValue());
+        }});
     }
 
     /** @copydoc ProjectPlaySceneHost::PrepareNavigation */

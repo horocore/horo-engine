@@ -4,12 +4,20 @@
  * @brief Non-installed OpenXR action ownership, suggested paths and active-profile adapter.
  */
 
+#include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Foundation/Time.h"
 #include "Horo/XR/XRActionBindings.h"
 #include "Horo/XR/XRInteraction.h"
 #include "OpenXRNativeSession.h"
+#include "OpenXROwnerLoss.h"
 
 namespace Horo::XR::OpenXRInternal {
+    /** @brief Exact cause identifying a focus refusal from the authorized native action sync. */
+    extern const ErrorCodeDescriptor NativeActionSyncUnfocused;
+
+    /** @brief Reads definitive native owner loss carried by an exact pose location failure. */
+    [[nodiscard]] NativeOwnerLoss PoseLocationOwnerLoss(const Error &error) noexcept;
+
     /** @brief Registered native profile path; native spellings never enter persistence or gameplay identity. */
     struct NativeInteractionProfilePath final {
         XRInteractionProfileId profile;
@@ -166,17 +174,18 @@ namespace Horo::XR::OpenXRInternal {
         std::size_t count_{};
     };
 
-    /** @brief Complete bounded native view result in the retained base space, before canonical view-plan admission.
-     * @details Native ABI values remain private. Validity flags are preserved independently; absent tracking never
-     * becomes a default-valid camera. The reference-to-World pose comes from the same native time and owned spaces.
-     */
-    struct NativePresentationViews final {
+    /** @brief Bounded native views in the session's exact Local or Stage compositor reference space. */
+    struct NativeProjectionViews {
         std::array<XrView, XRHardLimits::MaximumViews> views{};
         std::uint32_t count{};
         XrViewStateFlags flags{};
         XRCoordinateSpace reference;
         std::array<XRCoordinateSpace, 2> eyes; /**< Left/right physical eye identities shared by the corresponding inset views.
                                                  Issued only after successful xrLocateViews; never native XrSpace children. */
+    };
+
+    /** @brief A projection observation with an independently located, same-prediction relation to authored World. */
+    struct NativePresentationViews final : NativeProjectionViews {
         XRPoseDescriptor referenceToWorld;
     };
 
@@ -237,7 +246,7 @@ namespace Horo::XR::OpenXRInternal {
         /**
          * @brief Queries both active controller profiles as Horo IDs; unrecognized native paths map to unknown identity.
          * @param session Exact retained session generation.
-         * @return Bounded per-role evidence or typed stale/native failure. Host resolves and neutralizes changes before Sync/sample.
+         * @return Bounded per-role evidence or typed stale, busy or native failure. The host resolves changes before Sync/sample.
          */
         [[nodiscard]] Result<std::array<XRActiveInteractionProfile, 2>> Profiles(const XRSessionId &session) const;
         /** @brief Observes actual profiles on the same unpublished session after its sole action-set attachment.
@@ -251,7 +260,7 @@ namespace Horo::XR::OpenXRInternal {
          * @return Success or typed focus/session/native failure; no gameplay or Input mutation occurs here.
          */
         [[nodiscard]] Result<void> Sync(const XRSessionId &session) const;
-        /** @brief Preserves confirmed profile identities across observation and allows startup fallback confirmation.
+        /** @brief Preserves confirmed profiles for attached controller roles and allows startup fallback confirmation.
          * @param previous Profiles retained from the exact preparation or last admitted cutoff.
          * @param current Fresh native observation in canonical role order.
          * @return Success or a typed malformed or changed-profile error. Performs no native calls.
@@ -368,10 +377,20 @@ namespace Horo::XR::OpenXRInternal {
          * @param getProc Resolver retained by that parent's installed loader.
          * @return Original native/currentness/capacity failure or complete dispatch. Actual stereo configuration is
          * enumerated cold; distinct logical eye identities reserve from the SAME bound semantic-space allocator.
-         * No eye identity is exposed until a successful LocatePresentation, and none grants native XrSpace borrowing.
+         * No eye identity is exposed until a successful view location, and none grants native XrSpace borrowing.
          * No frame/capability or tracking validity is published.
          */
         [[nodiscard]] Result<void> PreparePresentation(NativeOpenXRDispatch dispatch);
+
+        /** @brief Locates complete projection views in the retained native base without requesting a World relation.
+         * @param session Exact activated native session owner.
+         * @param prediction Native prediction of the successfully waited/begun frame.
+         * @param expectedViews Actual count of the active view configuration.
+         * @return Validated views, logical eyes, and the matching Local or Stage compositor reference.
+         * @pre PreparePresentation succeeded. Call on the owner lane under canonical frame admission.
+         */
+        [[nodiscard]] Result<NativeProjectionViews> LocateProjectionViews(const XRSessionId &session, XRRenderPredictionTime prediction,
+                                                                          std::uint32_t expectedViews) const;
 
         /**
          * @brief Reads at most one consented gaze sample from the exact synchronized cutoff.
@@ -573,7 +592,10 @@ namespace Horo::XR::OpenXRInternal {
             XrSpace gazeSpace{XR_NULL_HANDLE};
             XRCoordinateSpace gazeIdentity;
             mutable std::uint64_t gazeSequence{};
-            std::uint64_t gazeObservationRevision{};
+            mutable std::uint64_t gazeObservationRevision{};
+            mutable XRRuntimeTime gazeLastCutoff; /**< Latest sampling cutoff, including reads that returned stale data. */
+            mutable XRRuntimeTime gazeLastSample; /**< Latest accepted sample time for the current gaze grant. */
+            mutable XRRuntimeTime gazeLastLoss; /**< Cutoff after which a fresh gaze sample is required. */
 
             /** @brief Checks the exact current native spaces and origin for a reference calibration. */
             [[nodiscard]] Result<void> ValidateCalibrationBinding(const XRCoordinateSpace &reference,
@@ -605,15 +627,27 @@ namespace Horo::XR::OpenXRInternal {
             [[nodiscard]] Result<void> CloseSpaces(const TrackingContext &context);
             /** @brief Destroys pose actions after all their spaces; preserves failed native handles. */
             [[nodiscard]] Result<void> ClosePoseActions(const TrackingContext &context);
+            /** @brief Preserves the exact native tracking query error and phase. */
+            [[nodiscard]] static Error PoseFailure(const char *phase, XrResult result);
+            /** @brief Decodes the independently valid components of an already checked native location. */
+            [[nodiscard]] static XRPoseComponents Components(const XrSpaceLocation &location, const XrSpaceVelocity &velocity);
+            /** @brief Checks the location ABI, exact output chain and independent validity bits. */
+            [[nodiscard]] static Result<void> ValidateLocation(const XrSpaceLocation &location, const void *chain);
+            /** @brief Checks the location and an explicitly requested velocity output chain. */
+            [[nodiscard]] static Result<void> ValidateLocation(const XrSpaceLocation &location, const XrSpaceVelocity &velocity);
+            /** @brief Clears retired pose state while preserving cross-session space and gaze revision counters. */
+            void ResetRetiredState() noexcept;
             /** @brief Validates and normalizes one official locate result without inventing unavailable components. */
             [[nodiscard]] Result<XRPoseDescriptor> Locate(const TrackingContext &context, XrSpace source, const XRCoordinateSpace &identity,
                                                           const LocationTarget &target, const XRTimeEvidence &time) const;
             /** @brief Queries one action's activity then locates independently valid components, or publishes exact loss. */
             [[nodiscard]] Result<NativePoseObservation> LocateAction(const TrackingContext &context, const PoseAction &action,
                                                                      const LocationTarget &target, const XRTimeEvidence &time) const;
-            /** @brief Samples a redacted Stage advisory alongside the admitted World cutoff. */
-            [[nodiscard]] std::optional<XRStageBoundaryProximity> ObserveStageBoundary(const TrackingContext &context,
-                                                                                       const XRTimeEvidence &time) const;
+            /** @brief Samples a redacted Stage advisory alongside the admitted World cutoff.
+             * @return Optional boundary proximity or the original typed runtime loss fencing the whole cutoff.
+             */
+            [[nodiscard]] Result<std::optional<XRStageBoundaryProximity>> ObserveStageBoundary(const TrackingContext &context,
+                                                                                               const XRTimeEvidence &time) const;
             /** @brief Appends actual head evidence to the same fixed packet under the existing sampling operation.
              * @param context Borrowed current action owner. @param target Exact chosen native reference and identity.
              * @param time Validated simulation cutoff. @param samples Candidate packet, never a committed snapshot.
@@ -659,8 +693,10 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> CreateHapticActions(std::span<const NativeHapticActionPath> paths);
         /** @brief Appends explicitly catalogued outputs to the existing native suggestion call for this profile. */
         [[nodiscard]] Result<std::uint32_t> SuggestHaptics(const Profile &profile, std::span<XrActionSuggestedBinding> output) const;
-        /** @brief Checks that the current registered profile and actual bound output source match the admitted baseline. */
-        [[nodiscard]] Result<void> ValidateHapticSource(std::size_t hand) const;
+        /** @brief Requires the admitted profile and exactly one bound output on the dedicated hand action. */
+        [[nodiscard]] Result<void> ValidateHapticSource(std::size_t hand);
+        /** @brief Requests cancellation for submitted output on focus refusal and withdraws session admission on native loss. */
+        void ObserveHapticSessionStatus(XrResult result) noexcept;
         /** @brief Stops one original action; expected focus/loss results retain native debt for the caller's lifecycle. */
         [[nodiscard]] Result<XrResult> StopNativeHaptic(std::size_t hand);
         /** @brief Stops retained outputs before destroying their native actions. Failed destruction remains retryable. */
@@ -701,6 +737,9 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<XRTrackedActionRecord> ReadScalar(const Action &action, const XRTrackedDeviceRecord &device,
                                                                std::uint32_t bindingIndex) const;
         [[nodiscard]] Result<NativeSessionBorrow> Current(const XRSessionId &session) const;
+        /** @brief Locates the bounded base-space views with the owner's operation guard already held. */
+        [[nodiscard]] Result<NativeProjectionViews> LocateBaseViews(const XRSessionId &session, XRRenderPredictionTime prediction,
+                                                                    std::uint32_t expectedViews) const;
         OpenXRNativeSession *session_;
         const std::thread::id controlThread_{std::this_thread::get_id()};
         XRSessionId owner_;
@@ -720,5 +759,6 @@ namespace Horo::XR::OpenXRInternal {
         std::optional<Preparation> preparation_; /**< Attempt-only admission; contains no canonical session or frame authority. */
         Tracking tracking_;
         std::array<HapticAction, 2> haptics_;
+        bool hapticSessionLost_{}; /**< Native loss closes output admission until the bound session retires. */
     };
 }  // namespace Horo::XR::OpenXRInternal

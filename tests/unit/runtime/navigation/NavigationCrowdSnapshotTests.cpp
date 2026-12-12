@@ -16,6 +16,7 @@
 #include <limits>
 #include <semaphore>
 #include <span>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -176,6 +177,7 @@ namespace Horo::Navigation {
             NavigationCrowdQualification evidence;
             std::size_t calls{};
             CancellationSource *cancelAfterFirst{};
+            std::size_t throwOnCall{};
 
             const NavigationCrowdQualification &Qualification() const noexcept override {
                 return evidence;
@@ -184,6 +186,8 @@ namespace Horo::Navigation {
             Result<NavigationAvoidanceOutcome> Solve(const NavigationCrowdSnapshot &capture,
                                                      const NavigationAvoidanceRequest &request) override {
                 ++calls;
+                if (calls == throwOnCall)
+                    throw std::runtime_error("Qualified Crowd provider failed");
                 if (cancelAfterFirst)
                     cancelAfterFirst->RequestCancellation();
                 return Result<NavigationAvoidanceOutcome>::Success(
@@ -251,6 +255,15 @@ namespace Horo::Navigation {
         RequireError(NavigationCrowdBatch::RunQualified(capture, requests, provider, admitted, topology, scene.Token()),
                      NavigationErrors::QueryCancelled);
         CHECK(provider.calls == 7);
+
+        provider.cancelAfterFirst = nullptr;
+        provider.throwOnCall = provider.calls + 2;
+        RequireError(NavigationCrowdBatch::RunQualified(capture, requests, provider, admitted, topology), NavigationErrors::ProviderFailed);
+        CHECK(provider.calls == provider.throwOnCall);
+        const auto retried = NavigationCrowdBatch::RunQualified(capture, requests, provider, admitted, topology);
+        REQUIRE(retried.HasValue());
+        CHECK(QualifiedFixtureDigest(retried.Value()) == golden);
+        CHECK(provider.calls == provider.throwOnCall + requests.size());
     }
 
     TEST_CASE("Built-in deterministic crowd reproduces its free and blocked velocity corpus", "[unit][navigation][crowd][deterministic]") {

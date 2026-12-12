@@ -1,5 +1,6 @@
 #include "Horo/AI/EnvironmentQueryNavigation.h"
 
+#include "EnvironmentQueryPointBounds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/Navigation/NavigationErrors.h"
@@ -207,6 +208,15 @@ namespace Horo::AI {
             return hit.provenance.world != source.world || hit.provenance.topology != source.topology;
         }))
             return Generation::Failure(MakeError(Navigation::NavigationErrors::StaleSnapshot));
+        const auto invalidSample = [](const auto &hit) {
+            return hit.provenance.polygonIndex == Navigation::NavigationPathNoPolygon || !std::isfinite(hit.distanceMeters) ||
+                   hit.distanceMeters < 0;
+        };
+        const auto order = [](const auto &hit) {
+            return std::pair{hit.distanceMeters, hit.provenance.polygonIndex};
+        };
+        if (std::ranges::any_of(samples, invalidSample) || !std::ranges::is_sorted(samples, std::ranges::less{}, order))
+            return Generation::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
 
         QueryGenerationResult result{.provenance = output.provenance};
         const auto origin = surface.origin.Millimeters();
@@ -374,6 +384,7 @@ namespace Horo::AI {
             return Result<bool>::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
         const auto source = submission.source;
         const auto caller = submission.caller;
+        const auto cancellation = submission.cancellation;
         const auto lease = world.Acquire(submission.request.world);
         if (lease.HasError())
             return Result<bool>::Failure(lease.ErrorValue());
@@ -387,6 +398,7 @@ namespace Horo::AI {
         pending_ = accepted.Value();
         activation_ = lease.Value().Descriptor();
         worldCancellation_ = lease.Value().Cancellation();
+        callerCancellation_ = cancellation;
         source_ = source;
         caller_ = caller;
         stage_ = stage;
@@ -398,6 +410,11 @@ namespace Horo::AI {
         using Sample = Result<std::optional<QueryTestSample>>;
         if (!pending_.IsValid())
             return Sample::Success(std::nullopt);
+        // The coordinator checks cancellation at publication. The caller can still retire before BlackboardSync.
+        if (callerCancellation_.IsCancellationRequested()) {
+            Cancel();
+            return Sample::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
+        }
         if (!IsCurrent(current)) {
             Cancel();
             return Sample::Failure(MakeError(Navigation::NavigationErrors::StaleSnapshot));
@@ -412,6 +429,7 @@ namespace Horo::AI {
             return Sample::Success(std::nullopt);
         const auto expected = std::exchange(pending_, {});
         worldCancellation_ = {};
+        callerCancellation_ = {};
         if (completed->handle != expected || completed->caller != caller_ || completed->activation != activation_ ||
             !SameRoot(completed->source, source_) || completed->source.completionTick > current.tick)
             return Sample::Failure(MakeError(Navigation::NavigationErrors::StaleSnapshot));
@@ -432,6 +450,7 @@ namespace Horo::AI {
         if (pending_.IsValid())
             requests_.Abandon(std::exchange(pending_, {}));
         worldCancellation_ = {};
+        callerCancellation_ = {};
     }
 
     /** @copydoc AdmitBuiltinPointNavigationQuery */
@@ -478,8 +497,9 @@ namespace Horo::AI {
 
         auto source =
             std::make_unique<PointNavigationSource>(captured.Value(), scene, querier, *start, settings.deadlineTick, owner, *access);
-        return Admission::Success({captured.Value().generator, captured.Value().Rule(), captured.Value().candidates.WorkUnits(),
-                                   live ? live->maximumCandidates : settings.maximumCandidates, settings.testWorkUnits, std::move(source)});
+        const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.Value().candidates));
+        return Admission::Success({captured.Value().generator, captured.Value().Rule(), captured.Value().candidates.WorkUnits(), capacity,
+                                   settings.testWorkUnits, std::move(source)});
     }
 
     /** @copydoc EvaluateBuiltinPointNavigationPath */

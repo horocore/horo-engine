@@ -70,6 +70,64 @@ namespace Horo::AI {
             CHECK(fixture.Step(*instance, 2) == AiTaskState::Succeeded);
         }
 
+        TEST_CASE("Decision cooked encoding enforces the requested closure limits", "[ai][decision-codec]") {
+            Fixture fixture;
+            const std::array sources{CallingMachine(1, 2, DecisionPlanKind::BehaviorTree), TaskTree(2)};
+            const auto plan = fixture.Compile(sources, 1);
+            const auto &storage = plan->Storage();
+            const auto nodeCount = plan->Graphs()[0].bindings->Nodes().size() + plan->Graphs()[1].bindings->Nodes().size();
+            const auto coreBytes = storage.compiledBytes + storage.coreInstanceBytes + storage.scratchBytes;
+            const auto providerBytes = storage.nativeDeclaredBytes + storage.enforcedVmBytes;
+            DecisionCodecLimits limits{.compilation = {.maximumAssets = sources.size(),
+                                                       .maximumNodes = nodeCount,
+                                                       .maximumCallDepth = storage.maximumCallDepth,
+                                                       .maximumOccurrences = storage.occurrences,
+                                                       .maximumExecutionDepth = storage.maximumExecutionDepth,
+                                                       .maximumTaskSlots = storage.taskSlots,
+                                                       .maximumCoreBytes = coreBytes,
+                                                       .maximumProviderBytes = providerBytes,
+                                                       .memoryPolicy = DecisionMemoryPolicy::IncludeTrustedDeclarations}};
+            const auto encoded = DecisionPlanCodec::EncodeCooked(*plan, limits);
+            REQUIRE(encoded.HasValue());
+            const auto loaded = DecisionPlanCodec::DecodeCooked(encoded.Value(), fixture.Environment(), limits);
+            REQUIRE(loaded.HasValue());
+            REQUIRE(loaded.Value().plan);
+            CHECK(loaded.Value().plan->Digest() == plan->Digest());
+
+            SECTION("asset count") {
+                --limits.compilation.maximumAssets;
+            }
+            SECTION("node count") {
+                --limits.compilation.maximumNodes;
+            }
+            SECTION("call depth") {
+                --limits.compilation.maximumCallDepth;
+            }
+            SECTION("occurrence count") {
+                --limits.compilation.maximumOccurrences;
+            }
+            SECTION("execution depth") {
+                --limits.compilation.maximumExecutionDepth;
+            }
+            SECTION("task slots") {
+                --limits.compilation.maximumTaskSlots;
+            }
+            SECTION("core storage") {
+                --limits.compilation.maximumCoreBytes;
+            }
+            SECTION("provider storage") {
+                --limits.compilation.maximumProviderBytes;
+            }
+            auto expected = AIErrors::DecisionAssetLimitExceeded.code.Value();
+            SECTION("provider memory policy") {
+                limits.compilation.memoryPolicy = DecisionMemoryPolicy::EnforcedTotal;
+                expected = AIErrors::RuntimeUnavailable.code.Value();
+            }
+            const auto refused = DecisionPlanCodec::EncodeCooked(*plan, limits);
+            REQUIRE(refused.HasError());
+            CHECK(refused.ErrorValue().code.Value() == expected);
+        }
+
         TEST_CASE("Unknown authored nodes and opaque values remain inspectable but cannot become an executable plan",
                   "[ai][decision-codec]") {
             Fixture fixture;
@@ -191,6 +249,48 @@ namespace Horo::AI {
             CHECK(encoded.HasError());
             CHECK(std::get<std::int64_t>(state.entryProvider->properties[0].value) == 1);
             CHECK(fixture.probe.factories == 0);
+        }
+
+        TEST_CASE("Decision saves refuse state machine references that would disappear or fail on reload", "[ai][decision-codec]") {
+            auto source = CallingMachine(1, 2, DecisionPlanKind::BehaviorTree);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            auto &state = machine.states.front();
+            auto &transition = machine.transitions.front();
+            SECTION("entry") {
+                state.entry = TaskId{};
+            }
+            SECTION("update") {
+                state.update = TaskId{};
+            }
+            SECTION("exit") {
+                state.exit = TaskId{};
+            }
+            SECTION("event must not become an unconditional transition") {
+                transition.event = StateMachineEventId{};
+            }
+            SECTION("idle child outcome cannot be reopened") {
+                transition.childOutcome = AiTaskState::Idle;
+            }
+            const auto encoded = DecisionPlanCodec::EncodeSource(std::span{&source, 1}, Graph(1));
+            TestSupport::ExpectError(encoded, AIErrors::DecisionAssetSchemaInvalid);
+        }
+
+        TEST_CASE("Decision saves preserve present and absent state machine references", "[ai][decision-codec]") {
+            auto source = CallingMachine(1, 2, DecisionPlanKind::BehaviorTree);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            machine.states.front().entry = MakeIdentity<TaskId>(6001);
+            machine.transitions.front().event = MakeIdentity<StateMachineEventId>(42);
+            const auto encoded = DecisionPlanCodec::EncodeSource(std::span{&source, 1}, Graph(1));
+            REQUIRE(encoded.HasValue());
+            DecisionGraphAssetId root;
+            const auto decoded = DecisionPlanCodec::DecodeSource(encoded.Value(), root);
+            REQUIRE(decoded.HasValue());
+            const auto &reopened = std::get<StateMachineAssetDescriptor>(decoded.Value().front().body);
+            CHECK(reopened.states.front().entry == machine.states.front().entry);
+            CHECK_FALSE(reopened.states.front().update.has_value());
+            CHECK_FALSE(reopened.states.front().exit.has_value());
+            CHECK(reopened.transitions.front().event == machine.transitions.front().event);
+            CHECK(reopened.transitions.front().childOutcome == AiTaskState::Succeeded);
         }
 
         TEST_CASE("Every truncated decision source or cooked prefix rejects without returning partial authority", "[ai][decision-codec]") {

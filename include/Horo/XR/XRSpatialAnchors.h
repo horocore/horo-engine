@@ -128,7 +128,8 @@ namespace Horo::XR {
         XRSpatialAnchors &operator=(const XRSpatialAnchors &) = delete;
 
         /** @brief Atomically activates or replaces the provider and access scope after complete validation.
-         * @param scope Admitted current target space, provider incarnation and unique host grant.
+         * @param scope Admitted target space, provider incarnation and unique host grant. Within a session the provider, origin
+         * and generation of the same space slot cannot regress.
          * @param limits Finite host-approved limits.
          * @param support Selected provider's current support and permission evidence.
          * @return Success invalidates old anchors. Failure leaves the old admission intact. */
@@ -154,7 +155,8 @@ namespace Horo::XR {
         /** @brief Reads detached localization evidence while its authority and lifetime are current.
          * @param scope Exact captured scope of the authorized consumer.
          * @param id Exact live anchor to read.
-         * @param now Current runtime clock. Expired data is replaced with an explicit state and no pose.
+         * @param now Current runtime clock, at or after the last read of this anchor. Expired localization carries its state and sample
+         * timestamp.
          * @return Copy of current evidence, or typed invalid, stale, denied or unavailable failure. */
         [[nodiscard]] Result<XRAnchorSnapshot> Read(const XRAnchorScope &scope, const XRSpatialAnchorId &id, XRRuntimeTime now) const;
 
@@ -173,6 +175,7 @@ namespace Horo::XR {
         struct Slot final {
             XRSpatialAnchorId id;
             XRAnchorObservation observation;
+            mutable XRRuntimeTime lastReadAt; /**< Current-clock high-water mark on the session control lane. */
         };
 
         [[nodiscard]] Result<std::shared_ptr<const XRSessionLifecycle>> ResolveLifecycle() const;

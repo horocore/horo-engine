@@ -63,7 +63,8 @@ namespace Horo::Gameplay {
 
     /** @brief Owner-lane, generation-fenced provider for one Scene's cover point inventory.
      * @details Operations require the construction thread at Scene/decision safe points. A retained selection or
-     * receipt is an immutable value. The provider does not retain any Scene view or backend object.
+     * receipt is an immutable value. The provider retains the Scene's weak incarnation identity and uses a fresh
+     * view supplied by the caller for entity access.
      */
     class TacticalCoverRegistry final {
     public:
@@ -73,7 +74,7 @@ namespace Horo::Gameplay {
         TacticalCoverRegistry &operator=(const TacticalCoverRegistry &) = delete;
 
         /** @brief Publishes the complete resident inventory in stable ID order.
-         * @param scene Fresh Scene view. @param revision Increasing cover publication revision.
+         * @param scene Fresh view of the first published Scene incarnation. @param revision Increasing cover publication revision.
          * @param points Complete bounded descriptors; all anchors must be live.
          * @return Success or typed failure preserving the prior inventory. Unchanged points retain reservations.
          */
@@ -97,6 +98,18 @@ namespace Horo::Gameplay {
                                                                        AI::QueryTestSample reachability,
                                                                        AI::QueryTestSample threatVisibility,
                                                                        AI::QueryStageId contentionStage) const;
+        /** @brief Scores contention relative to a requester without acquiring or releasing any point.
+         * @param scene Fresh Scene view. @param cover Exact candidate sampled by both adapters.
+         * @param reachability Navigation sample. @param threatVisibility Physics clear/blocked sample.
+         * @param contentionStage Authored contention stage.
+         * @param requester Live entity allowed to reuse its own reservation. Pass nullopt for anonymous scoring.
+         * @return Stage-ordered facts as in Score, or a typed failure including stale requester identity.
+         */
+        [[nodiscard]] Result<std::array<AI::QueryTestSample, 3>> ScoreFor(const Runtime::RuntimeSceneView &scene, TacticalCoverHandle cover,
+                                                                          AI::QueryTestSample reachability,
+                                                                          AI::QueryTestSample threatVisibility,
+                                                                          AI::QueryStageId contentionStage,
+                                                                          std::optional<Runtime::EntityRef> requester) const;
         /** @brief Requests occupancy explicitly after a query has selected cover.
          * @param scene Fresh Scene view. @param cover Exact current selection. @param occupant Live requesting entity.
          * @return Receipt, an empty result on contention, or a typed stale/invalid failure.
@@ -123,7 +136,7 @@ namespace Horo::Gameplay {
         [[nodiscard]] bool OnOwnerLane() const noexcept;
         const std::thread::id owner_{std::this_thread::get_id()};
         const TacticalCoverProviderGeneration provider_;
-        Runtime::SceneRuntimeId scene_;
+        Runtime::RuntimeSceneView scene_;
         std::uint64_t revision_{};
         std::uint64_t nextReservation_{};
         std::vector<Entry> points_;

@@ -1,7 +1,8 @@
 # Android window and presentation integration
 
-Delivery identity: HORO-2198 / #2259 [PLT-001.3]. Implementation and qualification
-are in progress; the evidence below does not declare an Android device supported.
+The window and presentation contract is tracked under
+[#2259](https://github.com/horocore/horo-engine/issues/2259). Device support
+is determined separately through the physical host matrix below.
 
 ## Explicit composition and effective profile
 
@@ -205,6 +206,87 @@ The pinned NDK 28.2.13676358 and CMake 3.31.6 are available locally. GameActivit
 3.0.5 was checked against the repository's archive digest. Existing package
 assembly policy remains Linux-only; a macOS native compile does not establish a
 qualified Linux package or physical Android tuple.
+
+For a native-free verification pass, enable `HORO_BUILD_RENDER_VULKAN_ANDROID`
+and `BUILD_TESTING` in an existing host CMake cache. Build
+`HoroAndroidLifecycleTests`, `HoroAndroidWindowHostTests`,
+`HoroRenderVulkanAndroidTests` and `HoroAndroidPresentationAdmissionTests`.
+The Vulkan protocol cases inject native operations to verify headless denial,
+surface loss and replacement, and deferred release while renderer debt is
+outstanding. The admission suite covers pause, stale Activity tokens and one
+simulated hour of throttling, backgrounding and recovery for
+[#2264](https://github.com/horocore/horo-engine/issues/2264).
+
+### Physical host matrix run
+
+For [Android Runtime Host Cross-Device Qualification](https://github.com/horocore/horo-engine/issues/2265),
+declare one row per device, Android OS/API, ABI and renderer path. Record the
+device class, firmware build digest, transport, package digest and source
+revision. Keep phone, tablet and standalone headset rows independent, and log
+the renderer or ABI restriction when a declared combination is unavailable.
+Maintain a separate record for each emulator run.
+
+| Device class | ABI | Renderer profile | Physical result |
+| --- | --- | --- | --- |
+| Phone | arm64-v8a | `vulkan-android` | `NotRun` |
+| Tablet | arm64-v8a | `vulkan-android` | `NotRun` |
+| Physical development device | x86_64 | `vulkan-android` | `NotRun` |
+| Standalone Android XR headset | Actual supported ABI | Declared headset host profile | `NotRun` |
+
+These entries track candidate coverage. Select an exact device and Android
+build before recording a result. The Vulkan development profile requires
+API 29 or newer and the surface features described above.
+
+Use the signed Vulkan development package. Select the expected digests from
+the package output and device inventory before deployment.
+
+```bash
+python3 scripts/project.py android-deploy \
+  --artifact "$PACKAGE_OUTPUT" --profile qualification-vulkan-development \
+  --sdk "$ANDROID_HOME" --device "$DEVICE" --connection usb \
+  --expect-apk-sha256 "$APK_SHA256" --expect-device-build-sha256 "$DEVICE_BUILD_SHA256" \
+  --timeout 180 --observe-seconds 120 --diagnostic-bundle "$CAPTURE_ZIP"
+```
+
+| Scenario | Record for each declared tuple |
+| --- | --- |
+| Lifecycle and presentation | Cold launch, background/resume, Activity recreation and window replacement. Record generation and extent changes, frame-attempt suspension and recovery, and the visible result. |
+| Input, permission and storage | Observe input neutralization over focus loss, relevant grant/denial/revocation, and the storage operations permitted by the test application. Use an application that exercises any capability absent from the Vulkan diagnostic activity. |
+| Pressure and recovery | Record a baseline, the applied workload and refresh mode, observed thermal or memory pressure, pacing changes, and recovery after pressure clears. Repeat with separate windows when one capture cannot cover the sequence. |
+| Deployment and interruption | Retain the redacted completion or partial result, including any disconnect, timeout or cleanup failure. Reuse the declared device selection and digests on reruns. |
+
+Record each scenario's actual outcome and limitation. A deployment result of
+`complete` proves capture completion for the selected build. Approve the
+matrix row after reviewing the required scenarios and keep untested rows
+`NotRun`. Use the resulting host evidence alongside the separate
+[XR device smoke run](xr-device-qualification.md) for a standalone headset.
+
+For an XR release, store the reviewed host result as bounded JSON with
+`schemaVersion: 1`, `evidenceLevel: "PhysicalDeviceQualification"`, and
+`status: "Passed"` after all four scenario groups pass. Set `headsetModel`,
+`hostVersion`, `renderer` and `sourceRevision` to the exact values for this run.
+Include `deviceBuildSha256`, `abi` and `androidApi` from the measured Android host.
+Set `deploymentSha256` to the SHA-256 digest of the successful
+`qualification-vulkan-development` deployment report from the command above.
+Retain the original JSON from stdout or `android/deployment.json` in the
+diagnostic bundle. The release checker requires the same build, ABI, API level
+and source revision, a matching physical ADB connection, and an active native
+presentation with at least one accepted frame and no crash. Pin both the APK
+and Android build digests when collecting this report.
+Current Vulkan diagnostics identify the presentation generation and its own
+accepted-frame count. After a surface replacement, the deployment and release
+checks require an accepted frame from the replacement generation. Older
+receipts with only cumulative counts remain readable.
+Optional pressure readings and observation windows must retain the deployer's
+typed fields and transition order. The release checker rejects incomplete
+windows, duplicate transition identities, and unrecognized fields.
+The `checks` object maps `lifecyclePresentation`, `inputPermissionStorage`,
+`pressureRecovery` and `deploymentInterruption` to SHA-256 digests of the
+redacted observations. Keep the interruption result separately, including a
+partial report when the scenario interrupts deployment. Store the receipt,
+deployment report and observations by digest in the XR evidence directory.
+The XR matrix links the host result through
+`androidHostQualificationSha256`.
 
 ### Native correction-batch runtime evidence
 

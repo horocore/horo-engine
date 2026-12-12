@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 namespace Horo::Gameplay {
@@ -114,38 +115,6 @@ namespace Horo::Gameplay {
             }
         };
 
-        /** @brief Keeps coalescing inside one producer-authorized listener and simulation window. */
-        [[nodiscard]] bool SharesAdmittedWindow(const AI::PerceptionEventDelivery &requested,
-                                                 const CommittedPerceptionDelivery &candidate) noexcept {
-            const auto &delivery = candidate.delivery;
-            return candidate.filter == PerceptionFilterDecision::Accept && delivery.recipient == requested.recipient &&
-                   delivery.listener == requested.listener && delivery.simulationTick == requested.simulationTick;
-        }
-
-        /** @brief Selects the newest admissible sound for the requested source, breaking ties by producer order. */
-        [[nodiscard]] const CommittedPerceptionDelivery &CoalesceHearing(const std::span<const CommittedPerceptionDelivery> records,
-                                                                         const std::size_t requested, const EventFilter &filter) {
-            const auto &delivery = records[requested].delivery;
-            const auto *sound = std::get_if<AI::HearingPerceptionEvent>(&delivery.event);
-            if (!sound)
-                return records[requested];
-            auto selected = requested;
-            auto emitted = sound->emittedTick;
-            for (std::size_t index = 0; index < records.size(); ++index) {
-                const auto &candidate = records[index];
-                if (!SharesAdmittedWindow(delivery, candidate))
-                    continue;
-                const auto *next = std::get_if<AI::HearingPerceptionEvent>(&candidate.delivery.event);
-                if (!next || next->source != sound->source || std::pair{next->emittedTick, index} <= std::pair{emitted, selected})
-                    continue;
-                if (!ValidHearing(*next) || !HearingActiveAt(*next, delivery.simulationTick) || !filter(*next))
-                    continue;
-                selected = index;
-                emitted = next->emittedTick;
-            }
-            return records[selected];
-        }
-
         /** @brief Private AI knowledge is admitted only in the host's current authoritative world. */
         [[nodiscard]] bool Authoritative(const Network::NetworkModeRoleView &role) noexcept {
             return role.role == Network::ReplicationExecutionRole::Standalone ||
@@ -166,7 +135,50 @@ namespace Horo::Gameplay {
                                                  const AI::PerceptionSpatialBroadphase &filtering,
                                                  const std::span<const CommittedPerceptionDelivery> deliveries)
         : capturedScene_(scene), ai_(&ai), host_(&host), role_(authority.role), binding_(authority.binding), registry_(&registry),
-          filtering_(&filtering), filterSnapshot_(filtering.Current()), deliveries_(deliveries.begin(), deliveries.end()) {}
+          filtering_(&filtering), filterSnapshot_(filtering.Current()), deliveries_(deliveries.begin(), deliveries.end()) {
+        CoalesceHearing();
+    }
+
+    /** @copydoc PerceptionEventSource::CoalesceHearing */
+    void PerceptionEventSource::CoalesceHearing() {
+        static_assert(MaximumDeliveries - 1 <= std::numeric_limits<std::uint8_t>::max());
+        std::array<std::uint8_t, MaximumDeliveries> audible;
+        std::size_t count{};
+        for (std::size_t index = 0; index < deliveries_.size(); ++index) {
+            selected_[index] = static_cast<std::uint8_t>(index);
+            const auto &record = deliveries_[index];
+            const auto &delivery = record.delivery;
+            const auto *sound = std::get_if<AI::HearingPerceptionEvent>(&delivery.event);
+            if (!sound || record.filter != PerceptionFilterDecision::Accept || !ValidHearing(*sound) ||
+                !HearingActiveAt(*sound, delivery.simulationTick))
+                continue;
+            const auto recipient = ai_->Find(delivery.recipient);
+            if (recipient.HasValue() && EventFilter{*filterSnapshot_, recipient.Value().owner}(*sound))
+                audible[count++] = selected_[index];
+        }
+
+        // Every member shares the same live authority checks. Keep the original batch order for publication and diagnostics.
+        const auto group = [&](std::uint8_t index) {
+            const auto &delivery = deliveries_[index].delivery;
+            return std::tie(delivery.recipient, delivery.listener, delivery.simulationTick,
+                            std::get<AI::HearingPerceptionEvent>(delivery.event).source);
+        };
+        const auto priority = [&](std::uint8_t index) {
+            return std::pair{std::get<AI::HearingPerceptionEvent>(deliveries_[index].delivery.event).emittedTick, index};
+        };
+        auto remaining = std::span{audible}.first(count);
+        std::ranges::sort(remaining, {}, group);
+        while (!remaining.empty()) {
+            const auto window = std::ranges::find_if_not(remaining, [&](auto index) {
+                return group(index) == group(remaining.front());
+            });
+            const auto members = std::span{remaining.begin(), window};
+            const auto winner = *std::ranges::max_element(members, {}, priority);
+            for (const auto index : members)
+                selected_[index] = winner;
+            remaining = remaining.subspan(members.size());
+        }
+    }
 
     /** @copydoc PerceptionEventSource::Capture */
     Result<PerceptionEventSource> PerceptionEventSource::Capture(const Runtime::RuntimeScene &scene, const AI::AiSceneRuntime &ai,
@@ -175,12 +187,7 @@ namespace Horo::Gameplay {
                                                                  const AI::PerceptionDescriptorRegistry &registry,
                                                                  const AI::PerceptionSpatialBroadphase &filtering,
                                                                  const std::span<const CommittedPerceptionDelivery> deliveries) {
-        auto captured = Capture(scene.View(), ai, host, world, registry, filtering, deliveries);
-        if (captured.HasError())
-            return captured;
-        auto retained = std::move(captured).Value();
-        retained.scene_ = &scene;
-        return Result<PerceptionEventSource>::Success(std::move(retained));
+        return Capture(scene.View(), ai, host, world, registry, filtering, deliveries);
     }
 
     /** @copydoc PerceptionEventSource::Capture */
@@ -195,7 +202,7 @@ namespace Horo::Gameplay {
         const auto role = host.Role(world, scene.RuntimeId());
         if (role.HasError() || !Authoritative(role.Value()))
             return Result<PerceptionEventSource>::Failure(MakeError(AI::AIErrors::PerceptionEventUnauthorized));
-        const auto binding = ai.ActiveBinding();
+        const auto binding = ai.ActiveBinding(scene);
         if (binding.HasError() || binding.Value().scene != role.Value().scene)
             return Result<PerceptionEventSource>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
         if (!filtering.CurrentFor(scene))
@@ -204,20 +211,13 @@ namespace Horo::Gameplay {
             PerceptionEventSource{scene, ai, host, {role.Value(), binding.Value()}, registry, filtering, deliveries});
     }
 
-    /** @copydoc PerceptionEventSource::CurrentScene */
-    Runtime::RuntimeSceneView PerceptionEventSource::CurrentScene() const noexcept {
-        return scene_ ? scene_->View() : capturedScene_;
-    }
-
     /** @copydoc PerceptionEventSource::ValidateCurrent */
     Result<void> PerceptionEventSource::ValidateCurrent() const {
         if (closed_ || host_->ValidateRole(role_).HasError())
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventUnauthorized));
         if (filtering_->Current() != filterSnapshot_)
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
-        const auto scene = CurrentScene();
-        if (const auto binding = ai_->ActiveBinding();
-            binding.HasError() || binding.Value() != binding_ || !scene.IsCurrent() || scene.RuntimeId() != binding_.scene)
+        if (const auto binding = ai_->ActiveBinding(capturedScene_); binding.HasError() || binding.Value() != binding_)
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
         return Result<void>::Success();
     }
@@ -225,7 +225,7 @@ namespace Horo::Gameplay {
     /** @copydoc PerceptionEventSource::ValidateRecipient */
     Result<void> PerceptionEventSource::ValidateRecipient(const AI::PerceptionEventDelivery &delivery,
                                                           const AI::AIPerceptionMemory &memory) const {
-        if (delivery.recipient != memory.Agent() || memory.SceneIncarnation() != binding_.scene.value)
+        if (delivery.simulationTick == 0 || delivery.recipient != memory.Agent() || memory.SceneIncarnation() != binding_.scene.value)
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventInvalid));
         const auto recipient = ai_->Find(delivery.recipient);
         if (recipient.HasError())
@@ -233,7 +233,7 @@ namespace Horo::Gameplay {
         if (recipient.Value().state != AI::AiAgentActivationState::Active ||
             !recipient.Value().stagedCapabilities.Contains(AI::AiCapability::Perception))
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventUnauthorized));
-        if (CurrentScene().Get(recipient.Value().owner).HasError())
+        if (capturedScene_.Get(recipient.Value().owner).HasError())
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
         return Result<void>::Success();
     }
@@ -252,7 +252,7 @@ namespace Horo::Gameplay {
         const auto &record = deliveries_[index];
         if (const auto recipient = ValidateRecipient(record.delivery, memory); recipient.HasError())
             return recipient;
-        const EventValidation validate{CurrentScene(), record.delivery.simulationTick};
+        const EventValidation validate{capturedScene_, record.delivery.simulationTick};
         if (const auto event = std::visit(validate, record.delivery.event); event.HasError())
             return event;
         if (record.filter != PerceptionFilterDecision::Accept)
@@ -261,7 +261,7 @@ namespace Horo::Gameplay {
         const EventFilter filter{*filterSnapshot_, listener};
         if (!std::visit(filter, record.delivery.event))
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventFiltered));
-        const auto &selected = CoalesceHearing(deliveries_, index, filter).delivery;
+        const auto &selected = deliveries_[selected_[index]].delivery;
         if (mode == DeliveryMode::SelectedOnly && &selected != &record.delivery)
             return Result<void>::Success();
         const AI::PerceptionEventAdmission admission{selected, memory};
@@ -279,23 +279,32 @@ namespace Horo::Gameplay {
     }
 
     /** @copydoc PerceptionEventSource::DeliverSensingWindow */
-    Result<void> PerceptionEventSource::DeliverSensingWindow(std::uint64_t tick, const AI::AiControllerPerceptionEndpoints &endpoints,
-                                                             AI::AIPerceptionMemory &memory) const {
+    Result<std::size_t> PerceptionEventSource::DeliverSensingWindow(std::uint64_t tick,
+                                                                    const AI::AiControllerPerceptionEndpoints &endpoints,
+                                                                    AI::AIPerceptionMemory &memory) const {
+        using Outcome = Result<std::size_t>;
         if (const auto current = ValidateCurrent(); current.HasError())
-            return current;
+            return Outcome::Failure(current.ErrorValue());
+        std::optional<AI::AIPerceptionMemory> candidate;
+        std::size_t drops{};
         for (std::size_t index = 0; index < deliveries_.size(); ++index) {
             const auto &delivery = deliveries_[index].delivery;
             if (delivery.simulationTick != tick || delivery.recipient != memory.Agent() ||
-                !std::holds_alternative<AI::HearingPerceptionEvent>(delivery.event) ||
                 !std::ranges::binary_search(endpoints.listeners, delivery.listener))
                 continue;
             if (registry_ != endpoints.registry.get())
-                return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionDependencyMissing));
-            if (auto delivered = DeliverRecord(index, memory, DeliveryMode::SelectedOnly);
-                delivered.HasError() && !IsRejectedDelivery(delivered.ErrorValue()))
-                return delivered;
+                return Outcome::Failure(MakeError(AI::AIErrors::PerceptionDependencyMissing));
+            if (!candidate)
+                candidate.emplace(memory);
+            if (const auto delivered = DeliverRecord(index, *candidate, DeliveryMode::SelectedOnly); delivered.HasError()) {
+                if (!IsRejectedDelivery(delivered.ErrorValue()))
+                    return Outcome::Failure(delivered.ErrorValue());
+                ++drops;
+            }
         }
-        return Result<void>::Success();
+        if (candidate)
+            memory = std::move(*candidate);
+        return Outcome::Success(drops);
     }
 
     /** @copydoc PerceptionEventSource::Close */

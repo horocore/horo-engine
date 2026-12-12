@@ -145,6 +145,10 @@ TEST_CASE("Structured model patch admission rejects stale and untrusted evidence
         patch.replace(patch.find("\"y\""), 3, R"("\u0000")");
         error = &Errors::Invalid;
     }
+    SECTION("escaped ASCII delete is rejected like a raw unified patch control byte") {
+        patch.replace(patch.find("\"y\""), 3, R"("\u007f")");
+        error = &Errors::Invalid;
+    }
     SECTION("two replacements cannot share the same base range") {
         patch.insert(patch.find(']'), R"(,{"offset":4,"before":"x","after":"z"})");
         error = &Errors::Invalid;
@@ -207,11 +211,70 @@ TEST_CASE("Unified patches preserve source line endings and check context", "[ed
     }
     const auto decoded = DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources);
     REQUIRE(decoded.HasValue());
-    const auto &hunk = std::get<EditFile>(decoded.Value().Files().front()).hunks.front();
+    const auto files = decoded.Value().Files();
+    const auto &hunk = std::get<EditFile>(files.front()).hunks.front();
     CHECK(hunk.before == "a\r\nb\r\nc\r\n");
     CHECK(hunk.after == "a\r\nnew\r\nc\r\n");
     patch.replace(patch.find(" c"), 2, " z");
     CHECK(DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources).HasError());
+}
+
+TEST_CASE("Header-only unified file sections cannot propose empty structural changes", "[editor][proposal][patch]") {
+    Fixture fixture;
+    fixture.project.Put("", "remove.cpp");
+    const auto empty = fixture.documents.Reload(fixture.removed.Identity().instance, fixture.removed.Revision()).Value();
+    const std::array sources{fixture.code, empty};
+    constexpr auto create = "--- /dev/null\n+++ b/src/empty.cpp\n";
+    constexpr auto remove = "--- a/remove.cpp\n+++ /dev/null\n";
+    std::string patch;
+    SECTION("a newly announced path has no hunk") {
+        patch = create;
+    }
+    SECTION("an empty source deletion has no hunk") {
+        patch = remove;
+    }
+    SECTION("a complete earlier edit cannot publish before a truncated file section") {
+        patch = "--- a/code.cpp\n+++ b/code.cpp\n@@ -1 +1 @@\n-int x;\n+int y;\n";
+        patch += create;
+    }
+    const auto rejected = DecodeUnifiedPatch(patch, fixture.policy, PatchIdentity(), sources);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Errors::Malformed.code.Value());
+
+    const auto explicitOperations = DecodeStructuredPatch(
+        R"({"version":1,"files":[{"kind":"create","path":"src/empty.cpp","text":""},{"kind":"delete","path":"remove.cpp"}]})",
+        fixture.policy, PatchIdentity(), sources);
+    REQUIRE(explicitOperations.HasValue());
+    REQUIRE(explicitOperations.Value().Files().size() == 2);
+    CHECK(std::get<DeleteFile>(explicitOperations.Value().Files()[0]).base.bytes == 0);
+    CHECK(std::get<CreateFile>(explicitOperations.Value().Files()[1]).text.empty());
+    CHECK(fixture.code.IsCurrent());
+    CHECK(empty.IsCurrent());
+    CHECK(fixture.Disk("code.cpp") == "int x;\n");
+    CHECK(std::filesystem::is_regular_file(fixture.project.directory / "remove.cpp"));
+    CHECK_FALSE(std::filesystem::exists(fixture.project.directory / "src"));
+}
+
+TEST_CASE("Structured patch hunks cannot split a CRLF terminator", "[editor][proposal][patch]") {
+    Fixture fixture;
+    constexpr std::string_view text = "a\r\nb\r\n";
+    const auto changed =
+        fixture.documents.Edit(fixture.code.Identity().instance, {fixture.code.Revision(), 0, fixture.code.Text().size(), text});
+    REQUIRE(changed.HasValue());
+    const std::array sources{changed.Value()};
+    const auto decode = [&](const std::string_view hunk) {
+        const auto prefix = R"({"version":1,"files":[{"kind":"edit","path":"code.cpp","hunks":[)";
+        return DecodeStructuredPatch(std::string{prefix} + std::string{hunk} + "]}]}", fixture.policy, PatchIdentity(), sources);
+    };
+    for (const auto hunk : {R"({"offset":2,"before":"","after":"x"})", R"({"offset":1,"before":"\r","after":""})",
+                            R"({"offset":2,"before":"\n","after":"x"})"}) {
+        const auto rejected = decode(hunk);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Errors::Invalid.code.Value());
+    }
+    REQUIRE(decode(R"({"offset":1,"before":"\r\n","after":"\n"})").HasValue());
+    CHECK(fixture.documents.Snapshot(changed.Value().Identity().instance).Value().SharesStateWith(changed.Value()));
+    CHECK(fixture.Disk("code.cpp") == "int x;\n");
 }
 
 TEST_CASE("Unified patches reject malformed coordinates and stale or ambiguous input", "[editor][proposal][patch]") {
@@ -409,6 +472,17 @@ TEST_CASE("Source proposal policy admits only canonical portable paths and colli
         std::get<RenameFile>(draft.files.back()).destination = Path("outside.cpp");
         CHECK(ChangeSet::Capture(fixture.policy, std::move(draft)).HasError());
     }
+    SECTION("a full set of exact rename endpoints stays bounded") {
+        std::vector<PathRule> rules;
+        for (std::size_t index = 0; index < 2 * Limits{}.maximumFiles; ++index)
+            rules.push_back({Path("src/file-" + std::to_string(index) + ".cpp"), false});
+        const auto policy = ProjectPolicy::Capture("p", 1, rules);
+        REQUIRE(policy.HasValue());
+        CHECK(policy.Value().Allows(rules.back().path));
+        CHECK_FALSE(policy.Value().Allows(Path("src/other.cpp")));
+        rules.push_back({Path("src/other.cpp"), false});
+        CHECK(ProjectPolicy::Capture("p", 1, std::move(rules)).HasError());
+    }
     CHECK(ProjectPolicy::Capture("p", 1, {}).HasError());
     CHECK(ProjectPolicy::Capture("p", 0, {{Path("src"), true}}).HasError());
 }
@@ -430,6 +504,9 @@ TEST_CASE("Source proposal structure text and arithmetic obey finite exact bound
     }
     SECTION("binary create") {
         std::get<CreateFile>(draft.files[0]).text = std::string(1, '\0');
+    }
+    SECTION("ASCII delete cannot enter through the typed create contract") {
+        std::get<CreateFile>(draft.files[0]).text = std::string(1, '\x7f');
     }
     SECTION("malformed UTF8") {
         std::get<CreateFile>(draft.files[0]).text = "\xc0\xaf";
@@ -496,6 +573,28 @@ TEST_CASE("Proposal recovery is canonical checked versioned and non-authorizing"
     duplicate.replace(at, 11, "\"version\":1,\"version\":1");
     CHECK(DecodeRecovery(duplicate, fixture.policy).HasError());
     CHECK(DecodeRecovery(std::string(100, '[') + "0" + std::string(100, ']'), fixture.policy).HasError());
+}
+
+TEST_CASE("Proposal recovery bounds parsed structure under the caller's limits", "[editor][proposal]") {
+    Fixture fixture;
+    auto draft = fixture.Values();
+    draft.files = {std::move(draft.files.back())};
+    Limits limits{.maximumFiles = 1, .maximumHunksPerFile = 1};
+    const auto proposal = ChangeSet::Capture(fixture.policy, std::move(draft), limits);
+    REQUIRE(proposal.HasValue());
+    const auto encoded = EncodeRecovery(proposal.Value(), limits);
+    REQUIRE(encoded.HasValue());
+    const auto decoded = DecodeRecovery(encoded.Value(), fixture.policy, limits);
+    REQUIRE(decoded.HasValue());
+    CHECK(decoded.Value().Digest() == proposal.Value().Digest());
+
+    auto oversized = Json::parse(encoded.Value());
+    oversized["payload"]["files"][0]["hunks"] = std::vector(128, 0);
+    // The event limit must stop decoding before commitment validation.
+    const auto rejected = DecodeRecovery(oversized.dump(), fixture.policy, limits);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+    CHECK(fixture.Disk("old.cpp") == "old\n");
 }
 
 TEST_CASE("Review application and durable save receipts remain distinct with redacted audit", "[editor][proposal]") {

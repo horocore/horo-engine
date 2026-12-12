@@ -1,5 +1,6 @@
 #include "Horo/XR/XRFakeRuntime.h"
 
+#include "Horo/XR/XRSessionErrors.h"
 #include "host/XRFakeRuntimeHostComposition.h"
 
 #include <algorithm>
@@ -55,12 +56,18 @@ namespace Horo::XR {
     /** @copydoc XRFakeRuntime::Activate */
     Result<XRSessionId> XRFakeRuntime::Activate(const XRCapabilitySnapshot &capabilities, const XRFeaturePlan &plan,
                                                 const XRFrameLimits limits, const std::optional<XRSessionPreparation> failStage) {
+        if (!sessions_.IsOwnerThread())
+            return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::WrongThread));
         if (shutdown_)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (failStage && *failStage >= XRSessionPreparation::Count)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationInvalid));
         if (!ValidActivationLimits(capabilities, plan, limits))
             return Result<XRSessionId>::Failure(MakeError(XRErrors::CapacityExceeded));
+        if (plan.Profile() == XRFeatureProfile::FoveatedInsetProjection && limits.maximumViews != plan.Limits().maximumViews)
+            return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationInvalid));
+        if (plan.Decision(XRCapability::SpaceWarp).state == XRFeatureDecisionState::OptionalEnabled)
+            return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnsupported, "Fake XR has no SpaceWarp provider."));
         resources_.failStage = failStage;
 
         struct ResetStage final {
@@ -123,6 +130,9 @@ namespace Horo::XR {
 
     /** @copydoc XRFakeRuntime::ValidateViews */
     XRFrameStatus XRFakeRuntime::ValidateViews(const XRFakeStep &step, const XRSessionId &session) const noexcept {
+        if (step.executeFrame && step.shouldRender && plan_->Profile() == XRFeatureProfile::FoveatedInsetProjection &&
+            step.viewCount != limits_.maximumViews)
+            return XRFrameStatus::InvalidInput;
         for (std::size_t i = 0; i < step.views.size(); ++i) {
             if (i >= step.viewCount) {
                 if (step.views[i])
@@ -155,7 +165,7 @@ namespace Horo::XR {
                 decision != XRFeatureDecisionState::Required && decision != XRFeatureDecisionState::OptionalEnabled)
                 return XRFrameStatus::Unsupported;
             if (std::any_of(step.actions.begin(), step.actions.begin() + i, [&action](const XRFakeAction &prior) {
-                return prior.action == action.action;
+                return prior.action.slot.index == action.action.slot.index;
             }))
                 return XRFrameStatus::Duplicate;
         }
@@ -181,11 +191,13 @@ namespace Horo::XR {
 
     /** @copydoc XRFakeRuntime::LoadScript */
     XRFrameStatus XRFakeRuntime::LoadScript(const XRSessionId &session, const std::span<const XRFakeStep> steps) {
+        if (!sessions_.IsOwnerThread())
+            return XRFrameStatus::WrongThread;
         if (shutdown_)
             return XRFrameStatus::Shutdown;
         if (!session.IsValid())
             return XRFrameStatus::InvalidInput;
-        if (session != sessions_.Snapshot().session)
+        if (session != sessions_.ownedSession_ || sessions_.Snapshot().state == XRSessionState::Lost)
             return XRFrameStatus::StaleSession;
         if (steps.size() > XRFakeLimits::MaximumSteps)
             return XRFrameStatus::CapacityExceeded;
@@ -232,7 +244,7 @@ namespace Horo::XR {
             const auto aborted = frames_.Abort(waited.frame);
             HORO_INVARIANT(aborted == XRFrameStatus::Ok);
         }
-        const auto ended = frames_.End(waited.frame, status == XRFrameStatus::Ok && step.shouldRender ? 1U : 0U);
+        const auto ended = frames_.End(waited.frame, status == XRFrameStatus::Ok && outcome.frame.releasedImages != 0 ? 1U : 0U);
         HORO_INVARIANT(ended == XRFrameStatus::Ok);
         return status;
     }
@@ -242,6 +254,17 @@ namespace Horo::XR {
         using enum XRFakeFailure;
         const XRSwapchainImageId image{{frame.session, {.index = 1, .generation = 1}}, {.index = 1, .generation = 1}};
         auto status = step.failure == Locate ? XRFrameStatus::Unavailable : frames_.LocateViews(frame, step.viewCount);
+        const auto incompleteView = [](const auto &view) {
+            return view->Components().loss != XRTrackingLossState::None;
+        };
+        if (status == XRFrameStatus::Ok && std::ranges::any_of(std::span{step.views}.first(step.viewCount), incompleteView)) {
+            outcome.frame = frames_.Snapshot();
+            if (step.failure != End)
+                outcome.failure = None;
+            const auto aborted = frames_.Abort(frame);
+            HORO_INVARIANT(aborted == XRFrameStatus::Ok);
+            return XRFrameStatus::Ok;
+        }
         bool acquired = false;
         bool released = false;
         if (status == XRFrameStatus::Ok) {
@@ -270,13 +293,18 @@ namespace Horo::XR {
 
     XRFakeOutcome XRFakeRuntime::BeginStep(const XRSessionId &session) const {
         XRFakeOutcome outcome;
+        if (!sessions_.IsOwnerThread()) {
+            outcome.status = XRFrameStatus::WrongThread;
+            return outcome;
+        }
         outcome.nextStep = cursor_;
         outcome.session = sessions_.Snapshot();
         if (shutdown_)
             outcome.status = XRFrameStatus::Shutdown;
         else if (!session.IsValid())
             outcome.status = XRFrameStatus::InvalidInput;
-        else if (session != outcome.session.session)
+        // Idle withdraws the frame publication, but Ready still addresses the retained native owner.
+        else if (session != sessions_.ownedSession_ || outcome.session.state == XRSessionState::Lost)
             outcome.status = XRFrameStatus::StaleSession;
         else
             outcome.status = XRFrameStatus::Ok;
@@ -335,12 +363,9 @@ namespace Horo::XR {
         outcome.views = step.views;
         outcome.actionSampleTime = step.actionSampleTime;
         outcome.actionCount = step.actionCount;
-        bool trackingLost = false;
-        for (std::uint32_t i = 0; i < step.viewCount; ++i)
-            trackingLost = trackingLost || step.views[i]->Components().loss != XRTrackingLossState::None;
         for (std::uint32_t i = 0; i < outcome.actionCount; ++i) {
             outcome.actions[i] = step.actions[i];
-            if (!outcome.session.admitsActions || trackingLost) {
+            if (!outcome.session.admitsActions) {
                 outcome.actions[i].active = false;
                 outcome.actions[i].value = {};
             }
@@ -354,7 +379,7 @@ namespace Horo::XR {
 
     /** @copydoc XRFakeRuntime::Shutdown */
     void XRFakeRuntime::Shutdown() noexcept {
-        if (shutdown_)
+        if (!sessions_.IsOwnerThread() || shutdown_)
             return;
         frames_.Shutdown();
         sessions_.Shutdown();

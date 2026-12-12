@@ -115,6 +115,8 @@ namespace Horo::Editor {
     void GlobalDockMcpPane::FocusAudit(const WorkspaceMcpAuditReference reference) noexcept {
         m_audit = reference;
         m_paused = false;
+        m_revision = 0;
+        m_rows.clear();
         m_search.fill('\0');
         m_filter = Filter::All;
     }
@@ -151,13 +153,17 @@ namespace Horo::Editor {
     void GlobalDockMcpPane::AppendRow(const Log::StructuredLogRecord &record) {
         if (record.category != "mcp.audit" || Number(record, "schema_version") != 1)
             return;
-        const auto labels = ReadLabels(record);
         const auto principal = Number(record, "principal_id");
         const auto session = Number(record, "session_id");
         const auto generation = Number(record, "session_generation");
-        if (!labels || !principal || !session || !generation)
+        if (!principal || !session || !generation)
             return;
         const auto operation = Number(record, "operation_id");
+        if (m_audit && *m_audit != WorkspaceMcpAuditReference{{principal, session, generation}, operation})
+            return;
+        const auto labels = ReadLabels(record);
+        if (!labels)
+            return;
         const auto approval = Number(record, "approval_id");
         const auto *elapsed = Field<std::int64_t>(record, "elapsed_ms");
         m_rows.push_back({record.timestampUtc, principal, session, generation, operation, approval, elapsed ? *elapsed : 0, labels->event,
@@ -218,7 +224,7 @@ namespace Horo::Editor {
     /** @copydoc GlobalDockMcpPane::Matches */
     bool GlobalDockMcpPane::Matches(const Row &row, const EditorGuiContext &context) const {
         if (m_audit)
-            return *m_audit == WorkspaceMcpAuditReference{{row.principal, row.session, row.generation}, row.operation};
+            return true;
         if (m_filter == Filter::Approvals && !row.event.starts_with("approval."))
             return false;
         if (m_filter == Filter::Errors && !IsError(row.status))
@@ -291,8 +297,11 @@ namespace Horo::Editor {
         ImGui::BeginChild("##McpRows", {width, std::max(1.0F, height)}, false, ImGuiWindowFlags_NoSavedSettings);
         if (m_audit) {
             const auto clear = Text(context, "audit.show_all") + "###McpClearAudit";
-            if (Ui::Button({.label = clear.c_str()}))
+            if (Ui::Button({.label = clear.c_str()})) {
                 m_audit.reset();
+                m_paused = false;
+                m_revision = 0;
+            }
         }
         DrawSession(ImGui::GetContentRegionAvail().x, context);
         const auto header = ImGui::GetCursorScreenPos();

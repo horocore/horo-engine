@@ -20,8 +20,8 @@ namespace Horo::XR::OpenXRInternal {
         template <typename T, typename ResolveFunction>
         [[nodiscard]] Result<T> Resolve(const ResolveFunction &getProc, XrInstance instance, const char *name) {
             PFN_xrVoidFunction raw{};
-            if (const XrResult result = getProc(instance, name, &raw); XR_FAILED(result) || !raw)
-                return Result<T>::Failure(NativeError(name, XR_FAILED(result) ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
+            if (const XrResult result = getProc(instance, name, &raw); result != XR_SUCCESS || !raw)
+                return Result<T>::Failure(NativeError(name, result == XR_SUCCESS ? XR_ERROR_FUNCTION_UNSUPPORTED : result));
             return Result<T>::Success(std::bit_cast<T>(raw));
         }
 
@@ -110,12 +110,16 @@ namespace Horo::XR::OpenXRInternal {
             const auto set = Resolve<PFN_xrSetColorSpaceFB>(dispatch.getProc, native.Value().instance, "xrSetColorSpaceFB");
             if (set.HasError())
                 return Result<void>::Failure(set.ErrorValue());
+            if (const auto current = session_->Validate(owner); current.HasError())
+                return current;
             const XrColorSpaceFB selected =
                 colorSpace == NativeCompositorColorSpace::Rec709 ? XR_COLOR_SPACE_REC709_FB : XR_COLOR_SPACE_REC2020_FB;
             const XrResult result = set.Value()(native.Value().session, selected);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeError("set color space", result));
         }
+        if (const auto current = session_->Validate(owner); current.HasError())
+            return current;
         owner_ = owner;
         policy_ = admittedPacing;
         wait_ = wait.Value();
@@ -131,6 +135,14 @@ namespace Horo::XR::OpenXRInternal {
         metrics_.outcomes[static_cast<std::size_t>(outcome)].Add();
     }
 
+    /** @copydoc OpenXRFrameCompositor::RecordPendingSessionLoss */
+    const Error &OpenXRFrameCompositor::RecordPendingSessionLoss(const NativeFrameMetricOutcome outcome) {
+        RecordOutcome(outcome);
+        RecordProjectionInterval(false);
+        fault_ = MakeError(XRErrors::OperationUnavailable, "The OpenXR runtime reported pending session loss during frame composition.");
+        return *fault_;
+    }
+
     /** @copydoc OpenXRFrameCompositor::RecordProjectionInterval */
     void OpenXRFrameCompositor::RecordProjectionInterval(const bool acceptedProjection) noexcept {
         if (!acceptedProjection || !metrics_.acceptedProjectionInterval) {
@@ -138,9 +150,13 @@ namespace Horo::XR::OpenXRInternal {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        if (previousProjectionEnd_)
-            metrics_.acceptedProjectionInterval.Observe(std::chrono::duration<double>{now - *previousProjectionEnd_}.count());
-        previousProjectionEnd_ = now;
+        if (previousProjectionEnd_) {
+            const auto &previous = previousProjectionEnd_->frame;
+            if (previous.configuration == nativeFrame_.configuration && previous.capabilityRevision == nativeFrame_.capabilityRevision &&
+                nativeFrame_.sequence - previous.sequence == 1)
+                metrics_.acceptedProjectionInterval.Observe(std::chrono::duration<double>{now - previousProjectionEnd_->time}.count());
+        }
+        previousProjectionEnd_ = ProjectionEnd{nativeFrame_, now};
     }
 
     /** @copydoc OpenXRFrameCompositor::Wait */
@@ -158,24 +174,45 @@ namespace Horo::XR::OpenXRInternal {
         XrFrameState state{XR_TYPE_FRAME_STATE};
         const XrFrameWaitInfo info{XR_TYPE_FRAME_WAIT_INFO};
         const XrResult result = wait_(native.Value().session, &info, &state);
-        if (XR_FAILED(result)) {
+        if (result != XR_SUCCESS && result != XR_SESSION_LOSS_PENDING) {
             RecordOutcome(NativeFrameMetricOutcome::WaitFailed);
             RecordProjectionInterval(false);
-            static_cast<void>(frames_->CancelWait());
-            return Outcome::Failure(NativeError("wait frame", result));
+            if (XR_FAILED(result)) {
+                static_cast<void>(frames_->CancelWait());
+                auto error = NativeError("wait frame", result);
+                ownerLoss_ = ClassifyOwnerLoss(result);
+                if (ownerLoss_ != NativeOwnerLoss::None)
+                    fault_ = error;
+                return Outcome::Failure(std::move(error));
+            }
+            // An undocumented non-error result leaves native ownership unknown until quiescence.
+            nativeFrame_ = reservation.frame;
+            metrics_.frameDepth.Observe(1);
+            fault_ = NativeError("wait frame", result);
+            return Outcome::Failure(*fault_);
         }
         nativeFrame_ = reservation.frame;
-        RecordOutcome(NativeFrameMetricOutcome::WaitCompleted);
         metrics_.frameDepth.Observe(1);
-        if (state.predictedDisplayPeriod > 0)
-            metrics_.predictedPeriod.Observe(static_cast<double>(state.predictedDisplayPeriod) / 1'000'000'000.0);
-        period_ = state.predictedDisplayPeriod;
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Outcome::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::WaitLossPending));
+        RecordOutcome(NativeFrameMetricOutcome::WaitCompleted);
         nativeDisplayTime_ = state.predictedDisplayTime;
+        if (auto current = ValidateFrame(reservation.frame); current.HasError()) {
+            // Withdraw the prediction while retaining the successful native wait for retirement.
+            period_ = 0;
+            RecordProjectionInterval(false);
+            static_cast<void>(frames_->RecordWaitWithNativePeriod({}, false, {}));
+            return Outcome::Failure(std::move(current).ErrorValue());
+        }
+        const bool validState = state.type == XR_TYPE_FRAME_STATE && !state.next && state.shouldRender <= XR_TRUE;
+        period_ = validState ? state.predictedDisplayPeriod : 0;
         const auto prediction = XRRenderPredictionTime::Create(state.predictedDisplayTime);
         // SYNC: a completed native wait always creates begin/end debt, even with unusable prediction evidence.
         const auto recorded =
-            frames_->RecordWaitWithNativePeriod(prediction.HasValue() ? prediction.Value() : XRRenderPredictionTime{},
-                                                state.shouldRender == XR_TRUE, Duration::FromNanoseconds(state.predictedDisplayPeriod));
+            frames_->RecordWaitWithNativePeriod(validState && prediction.HasValue() ? prediction.Value() : XRRenderPredictionTime{},
+                                                validState && state.shouldRender == XR_TRUE, Duration::FromNanoseconds(period_));
+        if (recorded.status == XRFrameStatus::Ok && period_ > 0)
+            metrics_.predictedPeriod.Observe(static_cast<double>(period_) / 1'000'000'000.0);
         return Outcome::Success(recorded);
     }
 
@@ -203,10 +240,15 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(native.ErrorValue());
         const XrFrameBeginInfo info{XR_TYPE_FRAME_BEGIN_INFO};
         const XrResult result = begin_(native.Value().session, &info);
+        if (result == XR_SESSION_LOSS_PENDING) {
+            begun_ = true;
+            return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::BeginLossPending));
+        }
         if (result != XR_SUCCESS)
             RecordProjectionInterval(false);
-        if (XR_FAILED(result)) {
+        if (result != XR_SUCCESS && result != XR_FRAME_DISCARDED) {
             RecordOutcome(NativeFrameMetricOutcome::BeginFailed);
+            ownerLoss_ = ClassifyOwnerLoss(result);
             fault_ = NativeError("begin frame", result);
             return Result<void>::Failure(*fault_);
         }
@@ -215,6 +257,13 @@ namespace Horo::XR::OpenXRInternal {
         if (frames_->Begin(frame) != XRFrameStatus::Ok) {
             fault_ = MakeError(XRErrors::IdentityStale);
             return Result<void>::Failure(*fault_);
+        }
+        if (auto current = ValidateFrame(frame); current.HasError()) {
+            // A confirmed native begin must still end, but a withdrawn frame may only end empty.
+            period_ = 0;
+            RecordProjectionInterval(false);
+            static_cast<void>(frames_->Abort(frame));
+            return current;
         }
         return Result<void>::Success();
     }
@@ -227,34 +276,44 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(valid.ErrorValue());
         const auto prediction = frames_->Snapshot().predictedDisplayTime;
         const auto reserve = policy_.gpuBudgetNanoseconds + policy_.compositorMarginNanoseconds;
-        if (!now.IsValid() || !prediction.IsValid() || period_ <= 0 || reserve >= period_ || prediction.Nanoseconds() <= reserve)
+        if (!now.IsValid() || !prediction.IsValid() || period_ <= 0 || reserve >= period_)
             return Outcome::Failure(
                 MakeError(XRErrors::TimeDomainIncompatible, "XR prediction period or converted clock cannot satisfy admitted budgets."));
         const auto deadline = prediction.Nanoseconds() - reserve;
+        const auto nowNanoseconds = now.Nanoseconds();
+        constexpr auto Minimum = std::numeric_limits<std::int64_t>::min();
+        const auto remaining = deadline < Minimum + nowNanoseconds ? Minimum : deadline - nowNanoseconds;
         NativeFrameDeadline status = WithinBudget;
         if (now >= prediction)
             status = DisplayMissed;
-        else if (now.Nanoseconds() > deadline)
+        else if (nowNanoseconds > deadline)
             status = CpuSubmissionMissed;
-        return Outcome::Success({frame, prediction, period_, deadline, deadline - now.Nanoseconds(), status, 1});
+        return Outcome::Success({frame, prediction, period_, deadline, remaining, status, 1});
     }
 
     std::uint32_t NativeProjectionResolution::BeginFrame(const XRFrameId &frame, const bool adaptive, const std::uint64_t deviceIncarnation,
                                                          const std::uint64_t rendererRevision) noexcept {
-        if (!adaptive || !frame.IsValid() || deviceIncarnation == 0 || rendererRevision == 0) {
+        if (!frame.IsValid() || (frame.sequence <= frame_.sequence && frame != frame_))
+            return FullPercent;
+        const bool eligible = adaptive && deviceIncarnation != 0 && rendererRevision != 0;
+        const bool sameRenderer = deviceIncarnation == deviceIncarnation_ && rendererRevision == rendererRevision_;
+        const bool sameFrame = frame == frame_;
+        if (sameFrame && eligible && sameRenderer)
+            return frameScale_;
+        if (!eligible || sameFrame) {
             *this = {};
+            frame_ = frame;
+            completed_ = true;
             return scale_;
         }
         if (frame.session != frame_.session || frame.configuration != frame_.configuration ||
-            frame.capabilityRevision != frame_.capabilityRevision || deviceIncarnation != deviceIncarnation_ ||
-            rendererRevision != rendererRevision_)
+            frame.capabilityRevision != frame_.capabilityRevision || !sameRenderer)
             *this = {};
-        if (frame.sequence <= frame_.sequence)
-            return frameScale_;
         if (!completed_ || frame.sequence - frame_.sequence != 1) {
             late_ = 0;
             headroom_ = 0;
         }
+        completion_.reset();
         frame_ = frame;
         deviceIncarnation_ = deviceIncarnation;
         rendererRevision_ = rendererRevision;
@@ -264,18 +323,28 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     bool NativeProjectionResolution::AwaitsCompletion(const XRFrameId &frame) const noexcept {
-        return frame.IsValid() && frame == frame_ && !completed_;
+        return frame.IsValid() && frame == frame_ && !completed_ && !completion_;
     }
 
     /** @copydoc NativeProjectionResolution::ObserveCompletion */
     void NativeProjectionResolution::ObserveCompletion(const NativeFramePacingObservation &observation,
                                                        const std::chrono::nanoseconds gpuElapsed) noexcept {
-        if (!AwaitsCompletion(observation.frame) || observation.predictedPeriodNanoseconds <= 0 || gpuElapsed.count() <= 0)
+        if (!AwaitsCompletion(observation.frame) || observation.predictedPeriodNanoseconds <= 0 || gpuElapsed.count() <= 0 ||
+            observation.deadline > NativeFrameDeadline::DisplayMissed)
             return;
+        completion_ = Completion{observation.predictedPeriodNanoseconds, gpuElapsed, observation.deadline};
+    }
+
+    /** @copydoc NativeProjectionResolution::AcceptProjection */
+    void NativeProjectionResolution::AcceptProjection(const XRFrameId &frame) noexcept {
+        if (frame != frame_ || !completion_)
+            return;
+        const auto sample = *completion_;
+        completion_.reset();
         completed_ = true;
         // Keep one quarter of the native refresh interval outside scene rendering for the compositor.
-        const auto budget = observation.predictedPeriodNanoseconds - observation.predictedPeriodNanoseconds / 4;
-        if (gpuElapsed.count() > budget) {
+        const auto budget = sample.predictedPeriod - sample.predictedPeriod / 4;
+        if (sample.elapsed.count() > budget) {
             headroom_ = 0;
             if (++late_ == LateFrames) {
                 scale_ = std::max(MinimumPercent, scale_ - StepPercent);
@@ -284,7 +353,7 @@ namespace Horo::XR::OpenXRInternal {
             return;
         }
         late_ = 0;
-        if (observation.deadline != NativeFrameDeadline::WithinBudget || gpuElapsed.count() >= budget - budget / 5) {
+        if (sample.deadline != NativeFrameDeadline::WithinBudget || sample.elapsed.count() >= budget - budget / 5) {
             headroom_ = 0;
             return;
         }
@@ -374,6 +443,8 @@ namespace Horo::XR::OpenXRInternal {
                 std::ranges::find(targets.first(index), target.image, &NativeProjectionTarget::image) != targets.first(index).end();
             if (!target.owner || !target.image.IsValid() || !known || duplicate)
                 return Result<void>::Failure(MakeError(XRErrors::ExternalTargetInvalid));
+            if (target.owner->session_ != session_)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         }
         if (!std::ranges::all_of(plan.Targets(), [&](const auto &target) {
             return std::ranges::find(targets, target.image, &NativeProjectionTarget::image) != targets.end();
@@ -537,9 +608,9 @@ namespace Horo::XR::OpenXRInternal {
         const ProjectionEncoding encoding{plan, targets, nullptr};
         if (const auto baseline = ValidateProjection(frame, encoding); baseline.HasError())
             return Outcome::Failure(baseline.ErrorValue());
-        if (plan.Configuration().type != XRViewConfigurationType::PrimaryStereo)
-            return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
-        const auto status = frames_->ValidateReprojection(frame, plan, synthesis.inputs);
+        const auto status = plan.Configuration().type == XRViewConfigurationType::PrimaryStereo
+                                ? frames_->ValidateReprojection(frame, plan, synthesis.inputs)
+                                : XRReprojectionStatus::BaselineProjection;
         const bool ready = status == XRReprojectionStatus::Ready;
         const auto ended = EndEncodedProjection(frame, encoding, ready ? &synthesis : nullptr);
         if (ended.HasError())
@@ -580,8 +651,10 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRFrameCompositor::EndPassthroughProjection */
     Result<void> OpenXRFrameCompositor::EndPassthroughProjection(const XRFrameId &frame, const XRViewRenderPlan &plan,
                                                                  std::span<const NativeProjectionTarget> targets,
-                                                                 const NativePassthroughProjection &passthrough,
+                                                                 const NativePassthroughProjection &receipt,
                                                                  const NativeProjectionDepth *depth) {
+        // Native callbacks can replace the caller's receipt. Keep the submitted grant and its permission source together.
+        const auto passthrough = receipt;
         const ProjectionEncoding encoding{plan, targets, depth};
         if (const auto valid = ValidateProjection(frame, encoding); valid.HasError())
             return valid;
@@ -673,21 +746,37 @@ namespace Horo::XR::OpenXRInternal {
         if (dispatched.HasError())
             return Result<void>::Failure(dispatched.ErrorValue());
         const auto result = dispatched.Value();
-        RecordProjectionInterval(projection && result == XR_SUCCESS);
-        if (XR_FAILED(result)) {
+        const bool lossPending = result == XR_SESSION_LOSS_PENDING;
+        if (result != XR_SUCCESS && !lossPending) {
+            RecordProjectionInterval(false);
             RecordOutcome(NativeFrameMetricOutcome::EndFailed);
+            ownerLoss_ = ClassifyOwnerLoss(result);
             fault_ = passthrough && (result == XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB || result == XR_ERROR_PERMISSION_INSUFFICIENT)
                          ? MakeError(XRErrors::PermissionDenied, "end frame")
                          : NativeError("end frame", result);
             return Result<void>::Failure(*fault_);
         }
-        metrics_.RecordAcceptedEnd(projection);
+        const auto current = lossPending ? Result<void>::Success() : ValidateFrame(frame);
+        const bool accepted = !lossPending && current.HasValue();
+        RecordProjectionInterval(projection && accepted);
+        if (accepted)
+            metrics_.RecordAcceptedEnd(projection);
         metrics_.frameDepth.Observe(0);
-        const auto ended = projection ? frames_->EndProjection(frame, *projection) : frames_->End(frame, 0);
+        // Native end clears the call obligation even when this frame cannot supply projection history.
+        if (!accepted && projection)
+            static_cast<void>(frames_->Abort(frame));
+        const auto ended = projection && accepted ? frames_->EndProjection(frame, *projection) : frames_->End(frame, 0);
         nativeFrame_ = {};
         begun_ = false;
         period_ = 0;
         nativeDisplayTime_ = 0;
+        if (lossPending)
+            return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::EndLossPending));
+        if (current.HasError()) {
+            if (passthrough)
+                session_->RevokePassthrough(passthrough->scope);
+            return current;
+        }
         return ended == XRFrameStatus::Ok ? Result<void>::Success() : Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
     }
 
@@ -705,6 +794,11 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRFrameCompositor::RetainedFault */
     const Error *OpenXRFrameCompositor::RetainedFault() const noexcept {
         return thread_ == std::this_thread::get_id() && fault_ ? &*fault_ : nullptr;
+    }
+
+    /** @copydoc OpenXRFrameCompositor::RetainedOwnerLoss */
+    NativeOwnerLoss OpenXRFrameCompositor::RetainedOwnerLoss() const noexcept {
+        return thread_ == std::this_thread::get_id() ? ownerLoss_ : NativeOwnerLoss::None;
     }
 
     /** @copydoc OpenXRFrameCompositor::BeginShutdown */
@@ -730,6 +824,7 @@ namespace Horo::XR::OpenXRInternal {
         end_ = nullptr;
         begun_ = false;
         fault_.reset();
+        ownerLoss_ = NativeOwnerLoss::None;
         period_ = 0;
         nativeDisplayTime_ = 0;
         return Result<void>::Success();
@@ -868,6 +963,8 @@ namespace Horo::XR::OpenXRInternal {
                 continue;
             const auto released = Release(*owners_[index], registered[index]);
             if (released.HasError()) {
+                if (owners_[index]->RetainedOwnerLoss() != NativeOwnerLoss::None)
+                    return released;
                 if (!failure)
                     failure = released.ErrorValue();
                 continue;

@@ -16,6 +16,23 @@
 
 namespace Horo::AI {
     namespace {
+        /** @brief Prevents provider callbacks from advancing the owner clock, including during nested cancellation. */
+        class QueryPhaseGuard final {
+        public:
+            explicit QueryPhaseGuard(bool &active) noexcept : active_(active), previous_(std::exchange(active, true)) {}
+
+            ~QueryPhaseGuard() {
+                active_ = previous_;
+            }
+
+            QueryPhaseGuard(const QueryPhaseGuard &) = delete;
+            QueryPhaseGuard &operator=(const QueryPhaseGuard &) = delete;
+
+        private:
+            bool &active_;
+            bool previous_;
+        };
+
         /** @brief Bounds native diagnostic reads before constructing their owned representation. */
         std::string_view ExceptionText(const std::exception &error) noexcept {
             const char *text = error.what();
@@ -198,12 +215,17 @@ namespace Horo::AI {
             return actor && scene.Get(*actor).HasError();
         }
 
-        /** @brief Projects only the bounded winning prefix and checks its captured actor generations. */
-        void CopyDebugWinners(QueryDebugSnapshot &snapshot, const QueryExecutionResult &result, const std::size_t limit,
+        /** @brief Projects the terminal outcome and the permitted bounded winning prefix. */
+        void CopyDebugOutcome(QueryDebugSnapshot &snapshot, const QueryExecutionResult &result, const std::size_t limit,
                               const Runtime::RuntimeSceneView &scene) {
             snapshot.terminalStatus = result.status;
             snapshot.failure = result.failure;
             snapshot.winnerCount = result.winners.size();
+            if (result.requiresOutputAuthorization) {
+                if (snapshot.failure)
+                    snapshot.failure->candidateIndex.reset();
+                return;
+            }
             const auto count = std::min(snapshot.winnerCount, limit);
             snapshot.winners.reserve(count);
             for (const auto &winner : std::span{result.winners}.first(count)) {
@@ -216,12 +238,25 @@ namespace Horo::AI {
     struct QueryExecution::CacheBinding final {
         Runtime::RuntimeSceneView scene;
         std::weak_ptr<QueryResultCache> cache;
+        std::uint64_t generation;
         Sha256Digest artifact;
         std::array<std::byte, 5> parameters;
 
+        /** @brief A request admitted before explicit invalidation may only complete uncached. */
+        [[nodiscard]] std::shared_ptr<QueryResultCache> Current() const noexcept {
+            auto owner = cache.lock();
+            if (!owner || owner->generation_ != generation)
+                return {};
+            return owner;
+        }
+
         [[nodiscard]] QueryCacheKey Key(QueryId query) const noexcept {
             // Native lattice and distance kernels only read the cooked plan and captured point contexts.
-            return {query, artifact, parameters, {}, true};
+            return {.query = query,
+                    .artifact = artifact,
+                    .canonicalInputs = parameters,
+                    .completeFootprint = true,
+                    .sharedPointData = true};
         }
     };
 
@@ -232,7 +267,8 @@ namespace Horo::AI {
                                                       .scene = inputs_.contexts->Scene(),
                                                       .contextRevision = inputs_.contexts->Revision(),
                                                       .sourceContext = inputs_.contexts,
-                                                      .generator = provenance} {
+                                                      .generator = provenance,
+                                                      .requiresOutputAuthorization = inputs_.outputAuthorization != nullptr} {
         samples_.resize(scoring_.stages_.size());
         testOrder_.resize(samples_.size());
         std::iota(testOrder_.begin(), testOrder_.end(), std::size_t{0});
@@ -242,7 +278,8 @@ namespace Horo::AI {
         scores_.reserve(settings.maximumCandidates);
         result_.winners.reserve(std::min(settings.maximumCandidates, settings.bestCount));
         if (settings.debugCapture.maximumSamples != 0) {
-            const auto count = std::min(settings.debugCapture.maximumSamples, settings.maximumCandidates);
+            const auto count =
+                result_.requiresOutputAuthorization ? 0 : std::min(settings.debugCapture.maximumSamples, settings.maximumCandidates);
             debug_ = std::make_unique<QueryDebugSnapshot>();
             debug_->query = inputs_.contexts->Query();
             debug_->generator = provenance.stage;
@@ -259,6 +296,10 @@ namespace Horo::AI {
         using Admission = Result<std::unique_ptr<QueryExecution>>;
         if (tests.empty() || tests.size() >= EnvironmentQuerySchemaLimits::Stages)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryStageUnsupported));
+        if (mode != QueryExecutionMode::AdaptiveRealtime && mode != QueryExecutionMode::DeterministicWorkUnits)
+            return Admission::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+        if (settings.maximumCandidates > EnvironmentQuerySchemaLimits::MaximumResults)
+            return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         const auto generator = tests.front().generator;
         settings.generatorWorkUnits = tests.front().generationWorkUnits;
         settings.testWorkUnits = tests.front().testWorkUnits;
@@ -298,7 +339,7 @@ namespace Horo::AI {
         using Admission = Result<std::unique_ptr<QueryExecution>>;
         if (!source || !ValidInputs(inputs, provenance, settings))
             return Admission::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        if (inputs.ownerCancellation.IsCancellationRequested())
+        if (inputs.ownerCancellation.IsCancellationRequested() || !inputs.contexts->scene_.IsCurrent())
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         if (inputs.contexts->query_ != scoring.query_ || provenance.stage != scoring.generatorStage_ ||
             provenance.generator != scoring.generator_ || provenance.provider != scoring.generatorProvider_ ||
@@ -343,15 +384,16 @@ namespace Horo::AI {
         return admitted;
     }
 
-    void QueryExecution::BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse) {
-        if (debug_ || reuse.artifact == Sha256Digest{})
+    /** @copydoc QueryExecution::BindPointCache */
+    void QueryExecution::BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse,
+                                        const std::size_t requestedCandidates) {
+        if ((debug_ && !reuse.allowCachedInspection) || inputs_.outputAuthorization || reuse.artifact == Sha256Digest{})
             return;
         static_assert(EnvironmentQuerySchemaLimits::MaximumResults <= 0xffffU);
-        const auto candidates = settings_.maximumCandidates;
         const auto winners = settings_.bestCount;
-        const std::array parameters{std::byte{1}, std::byte(candidates >> 8U), std::byte(candidates), std::byte(winners >> 8U),
-                                    std::byte(winners)};
-        cache_ = std::make_unique<CacheBinding>(CacheBinding{scene, reuse.cache, reuse.artifact, parameters});
+        const std::array parameters{std::byte{1}, std::byte(requestedCandidates >> 8U), std::byte(requestedCandidates),
+                                    std::byte(winners >> 8U), std::byte(winners)};
+        cache_ = std::make_unique<CacheBinding>(CacheBinding{scene, reuse.cache, reuse.cache->generation_, reuse.artifact, parameters});
     }
 
     /** @copydoc QueryExecution::~QueryExecution */
@@ -369,8 +411,10 @@ namespace Horo::AI {
 
     /** @brief Revokes accepted work before terminal publication or adapter destruction. */
     void QueryExecution::StopTest() noexcept {
-        if (std::exchange(pending_, false))
+        if (std::exchange(pending_, false)) {
+            const QueryPhaseGuard guard{inPhase_};
             source_->CancelTest();
+        }
     }
 
     void QueryExecution::RecordGenerationFailure(Error error) {
@@ -390,6 +434,24 @@ namespace Horo::AI {
         result_.error = std::move(error);
     }
 
+    /** @copydoc QueryExecution::ValidateGeneratedItems */
+    Result<void> QueryExecution::ValidateGeneratedItems(const std::span<const QueryGeneratedItem> items) const {
+        if (scoring_.itemKind_ == QueryItemKind::Point && std::ranges::any_of(items, [](const auto &item) {
+            return !std::holds_alternative<Math::WorldCoordinate64>(item);
+        }))
+            return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+        if (scoring_.itemKind_ == QueryItemKind::Actor) {
+            for (const auto &item : items) {
+                const auto *actor = std::get_if<Runtime::EntityRef>(&item);
+                if (!actor)
+                    return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+                if (inputs_.contexts->scene_.Get(*actor).HasError())
+                    return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
+            }
+        }
+        return Result<void>::Success();
+    }
+
     /** @brief Captures candidates once into preallocated storage. */
     void QueryExecution::Generate() {
         const QueryGeneratorOutput output{result_.generator, items_.size(), items_};
@@ -402,10 +464,14 @@ namespace Horo::AI {
             RecordGenerationFailure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
             return;
         }
+        if (auto validated = ValidateGeneratedItems(std::span{items_}.first(generation.Value().itemCount)); validated.HasError()) {
+            RecordGenerationFailure(std::move(validated).ErrorValue());
+            return;
+        }
         result_.generated = generation.Value().itemCount;
         result_.invalidCoordinates = generation.Value().invalidCoordinateCount;
         generated_ = true;
-        if (debug_)
+        if (debug_ && !result_.requiresOutputAuthorization)
             CaptureDebugCandidates();
     }
 
@@ -433,6 +499,8 @@ namespace Horo::AI {
     /** @brief Scores one completed candidate against its reserved work allowance. */
     void QueryExecution::ScoreCandidate() {
         const auto score = scoring_.Evaluate(static_cast<std::uint32_t>(scores_.size()), 0, samples_);
+        if (debug_ && !result_.requiresOutputAuthorization)
+            debug_->RecordOutcome(score.status);
         if (auto *candidate = CurrentDebugCandidate()) {
             candidate->score = score;
             ++debugSample_;
@@ -452,6 +520,7 @@ namespace Horo::AI {
     void QueryExecution::Advance(const std::uint64_t tick, const QueryExecutionBudget budget) {
         if (!CanAdvance(tick))
             return;
+        const QueryPhaseGuard guard{inPhase_};
         lastAdvance_ = tick;
         if (StopIfInvalidated())
             return;
@@ -477,17 +546,18 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::CanAdvance */
     bool QueryExecution::CanAdvance(const std::uint64_t tick) const noexcept {
-        return !published_ && !cancelled_ && !result_.error && !pending_ && tick == lastSync_ && tick > lastAdvance_;
+        return !inPhase_ && !published_ && !cancelled_ && !result_.error && !pending_ && tick == lastSync_ && tick > lastAdvance_;
     }
 
     /** @brief Gives cancellation precedence when the adapter revokes authority during its input check. */
     std::optional<QueryExecutionStatus> QueryExecution::InputInvalidation() const noexcept {
         if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
             return QueryExecutionStatus::Cancelled;
-        const bool current = !stale_ && source_->IsCurrent(inputs_);
-        if (inputs_.ownerCancellation.IsCancellationRequested())
+        const auto &scene = inputs_.contexts->scene_;
+        const bool current = !stale_ && scene.IsCurrent() && source_->IsCurrent(inputs_);
+        if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
             return QueryExecutionStatus::Cancelled;
-        return current ? std::nullopt : std::optional{QueryExecutionStatus::StaleInputs};
+        return current && scene.IsCurrent() ? std::nullopt : std::optional{QueryExecutionStatus::StaleInputs};
     }
 
     /** @brief Retires provider work immediately and preserves the terminal reason for BlackboardSync. */
@@ -566,14 +636,14 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::Sync */
     bool QueryExecution::Sync(const std::uint64_t tick, const bool finishEarly) {
-        if (published_ || tick <= settings_.submittedTick || tick <= lastSync_)
+        if (inPhase_ || published_ || tick <= settings_.submittedTick || tick <= lastSync_)
             return false;
-        const bool firstSync = lastSync_ == 0;
+        const QueryPhaseGuard guard{inPhase_};
         ValidateTickSequence(tick);
         lastSync_ = tick;
         if (const auto reason = InputInvalidation())
             Publish(*reason);
-        else if (firstSync && tick <= settings_.deadlineTick && TryPublishCached())
+        else if (cache_ && !generated_ && !result_.error && tick <= settings_.deadlineTick && TryPublishCached())
             return true;
         else if (const auto status = TerminalAt(tick, finishEarly))
             Publish(*status);
@@ -581,7 +651,7 @@ namespace Horo::AI {
     }
 
     bool QueryExecution::TryPublishCached() {
-        const auto cache = cache_ ? cache_->cache.lock() : nullptr;
+        const auto cache = cache_ ? cache_->Current() : nullptr;
         if (!cache)
             return false;
         const auto retained = cache->Lookup(cache_->scene, inputs_, *source_, cache_->Key(inputs_.contexts->Query()), lastSync_);
@@ -590,6 +660,19 @@ namespace Horo::AI {
             return true;
         }
         if (!retained)
+            return false;
+        // A retained shortlist must fit the current execution and name its exact generator route.
+        const auto &generator = retained->generator;
+        const auto &admitted = result_.generator;
+        if (generator.stage != admitted.stage || generator.generator != admitted.generator || generator.provider != admitted.provider ||
+            retained->generated > items_.size() || retained->evaluated > retained->generated ||
+            retained->winners.size() > retained->evaluated || retained->winners.size() > settings_.bestCount)
+            return false;
+        if (std::ranges::any_of(retained->winners, [&retained](const auto &winner) {
+            const auto &score = winner.score;
+            return score.itemIndex >= retained->evaluated || score.status != QueryScoreStatus::Eligible ||
+                   score.scoreKey > QueryScoringPlan::ScoreKeyScale;
+        }))
             return false;
         // The lookup has revalidated source authority. Keep the new submission's provenance and publication tick.
         result_.generated = retained->generated;
@@ -600,6 +683,8 @@ namespace Horo::AI {
         result_.status = QueryExecutionStatus::Completed;
         result_.publicationTick = lastSync_;
         published_ = true;
+        if (debug_)
+            debug_->reusedCachedResult = true;
         cache_.reset();
         return true;
     }
@@ -656,7 +741,10 @@ namespace Horo::AI {
 
     /** @brief Reduces the completed candidate prefix and publishes exactly once. */
     void QueryExecution::Publish(QueryExecutionStatus status) {
-        StopTest();
+        if (pending_) {
+            StopTest();
+            status = InputInvalidation().value_or(status);
+        }
         result_.evaluated = scores_.size();
         if (status == QueryExecutionStatus::Completed || status == QueryExecutionStatus::PartialSuccess)
             status = ReduceWinners(status);
@@ -667,7 +755,7 @@ namespace Horo::AI {
         result_.status = status;
         result_.publicationTick = lastSync_;
         published_ = true;
-        if (const auto cache = cache_ ? cache_->cache.lock() : nullptr)
+        if (const auto cache = cache_ ? cache_->Current() : nullptr)
             (void)cache->Store(cache_->scene, inputs_, *source_, cache_->Key(inputs_.contexts->Query()), result_, lastSync_);
         cache_.reset();
     }
@@ -684,15 +772,16 @@ namespace Horo::AI {
         auto snapshot = *debug_;
         snapshot.observedTick = std::max(lastSync_, settings_.submittedTick);
         snapshot.generated = result_.generated;
-        snapshot.evaluated = scores_.size();
+        snapshot.evaluated = published_ ? result_.evaluated : scores_.size();
         snapshot.invalidCoordinates = result_.invalidCoordinates;
         snapshot.stale = stale_ || !inputs_.contexts->MatchesScene(scene) || !InputsAreCurrent() ||
+                         (inputs_.outputAuthorization && !inputs_.outputAuthorization->IsCurrent()) ||
                          (published_ && result_.status == QueryExecutionStatus::StaleInputs);
         snapshot.stale = snapshot.stale || std::ranges::any_of(snapshot.candidates, [&](const QueryDebugCandidate &candidate) {
             return RetiredActor(items_[candidate.index], scene);
         });
         if (published_)
-            CopyDebugWinners(snapshot, result_, settings_.debugCapture.maximumSamples, scene);
+            CopyDebugOutcome(snapshot, result_, settings_.debugCapture.maximumSamples, scene);
         if (snapshot.stale)
             for (auto &candidate : snapshot.candidates)
                 candidate.point.reset();

@@ -3,6 +3,7 @@
 /** @file EditorWorkspaceDecisionAuthoringState.h @brief Owner-lane Decision draft state for one workspace. */
 
 #include "DecisionGraphDocumentHistory.h"
+#include "DecisionWorkspaceNavigation.h"
 #include "Horo/Assets/AssetSourceIdentity.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
 #include "Horo/Foundation/Sha256.h"
@@ -11,8 +12,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
+#include <variant>
 
 namespace Horo::Editor {
     /** @brief Accepted disk identity and bounded authoring state for a single Decision session. */
@@ -30,10 +33,17 @@ namespace Horo::Editor {
         std::shared_ptr<const DocumentRecoveryRecord> acceptedRecovery;
     };
 
-    /** @brief Owns drafts through recovery and coordinated history publication on the workspace lane. */
+    /** @brief Owns graph authoring and source navigation state on the workspace lane. */
     struct EditorWorkspaceController::DecisionAuthoringState final {
         using Drafts = std::map<DocumentInstanceId, DecisionGraphDraft>;
 
+        /** @brief Detached graph or entity location associated with one published Build Output row. */
+        struct PlayDiagnosticTarget final {
+            std::uint64_t sequence;
+            std::variant<PlayDecisionGraphNavigationRequest, PlayDecisionNavigationRequest> request;
+        };
+
         Drafts drafts;
+        std::deque<PlayDiagnosticTarget> playDiagnosticTargets; /**< Sorted by store sequence and bounded by its retention. */
     };
 }  // namespace Horo::Editor

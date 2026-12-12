@@ -8,6 +8,7 @@
 #include "Horo/AI/PerceptionDescriptorRegistry.h"
 #include "Horo/AI/PerceptionMemory.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <variant>
 
@@ -59,6 +60,15 @@ namespace Horo::AI {
     using GameplayPerceptionEvent =
         std::variant<DamagePerceptionEvent, ProximityPerceptionEvent, TeamMessagePerceptionEvent, HearingPerceptionEvent>;
 
+    /** @brief Identifies senses supplied by authoritative Gameplay events instead of spatial provider callbacks.
+     * @param sense Registered sense identity.
+     * @return True when the sense is backed by the Gameplay event feed.
+     */
+    [[nodiscard]] inline bool IsGameplayEventSense(const SenseTypeId sense) noexcept {
+        return sense == SenseTypeIds::Damage || sense == SenseTypeIds::Touch || sense == SenseTypeIds::Team ||
+               sense == SenseTypeIds::Hearing;
+    }
+
     /** @brief One explicit recipient delivery; never implies fan-out to another agent. */
     struct PerceptionEventDelivery final {
         AgentHandle recipient;
@@ -88,8 +98,8 @@ namespace Horo::AI {
         friend class Horo::Gameplay::PerceptionEventSource;
 
         using Validate = Result<void> (*)(const void *owner);
-        using Deliver = Result<void> (*)(const void *owner, std::uint64_t tick, const AiControllerPerceptionEndpoints &endpoints,
-                                         AIPerceptionMemory &memory);
+        using Deliver = Result<std::size_t> (*)(const void *owner, std::uint64_t tick, const AiControllerPerceptionEndpoints &endpoints,
+                                                AIPerceptionMemory &memory);
 
         PerceptionEventFeed(const void *owner, const AiSceneRuntime &runtime, const PerceptionSpatialBroadphase &spatial,
                             Validate validate, Deliver deliver) noexcept

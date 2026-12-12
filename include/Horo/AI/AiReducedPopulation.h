@@ -13,7 +13,8 @@
 namespace Horo::AI {
     namespace Detail {
         class AiSceneStructuralParticipant;
-    }
+        class ReducedPopulationFence;
+    }  // namespace Detail
 
     /** @brief Stationary population sample in exact signed world millimetres. */
     struct AiReducedAgent final {
@@ -59,10 +60,12 @@ namespace Horo::AI {
 
         private:
             friend class AiReducedPopulation;
+
             struct Change final {
                 std::size_t slot;
                 std::optional<std::array<std::int64_t, 3>> demotion;
             };
+
             Transition(const std::shared_ptr<State> &state, std::vector<Change> changes);
 
             std::weak_ptr<State> state_;
@@ -104,6 +107,11 @@ namespace Horo::AI {
 
     private:
         friend class Detail::AiSceneStructuralParticipant;
+        friend class Detail::ReducedPopulationFence;
+        friend class AiSceneRuntime;
+
+        /** @brief Returns the live owner-lane revision, or zero when no manifest can be read. */
+        [[nodiscard]] std::uint64_t OwnerRevision() const noexcept;
 
         /** @brief Finds the next unreserved prefab identity after the Scene's staged high-water mark.
          * @param after Current staged high-water value.

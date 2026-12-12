@@ -6,7 +6,11 @@
 #include "DecisionGraphCompilerTestSupport.h"
 #include "HeadlessCookedDecisionAdmission.h"
 #include "HeadlessSceneLoadBoundary.h"
+#include "Horo/AI/AIErrors.h"
+#include "Horo/AI/AIScenePerceptionSource.h"
+#include "Horo/AI/AITaskScheduler.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/AI/PerceptionSenseProvider.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
@@ -26,11 +30,14 @@
 #include "navigation/NavigationContentPolicyFixture.h"
 
 #include <algorithm>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <thread>
 
 namespace Horo::WorldCook {
@@ -141,7 +148,8 @@ namespace Horo::WorldCook {
                 return std::move(compiled.Value().plan);
             }
 
-            MountedReducedPopulation(A::AssetRegistry &registry, JobSystem &jobs, const GameplayWorldSelection *native) {
+            MountedReducedPopulation(A::AssetRegistry &registry, JobSystem &jobs, const GameplayWorldSelection *native,
+                                     const bool twoNearbyCandidates, const S::SceneObjectId simulationAnchor) {
                 namespace D = AI::DecisionGraphTestSupport;
                 std::vector<std::uint8_t> cookedNativeGraph;
                 const auto plan = CookPlan(native, cookedNativeGraph);
@@ -155,12 +163,12 @@ namespace Horo::WorldCook {
                 S::SceneDefinitionBuilder builder{SceneCook::SceneDefinitionIdForAsset(manifestId), {1}};
                 for (const auto member : {Agent, DistantAgent}) {
                     S::RuntimeEntityDefinition entity{.object = member};
-                    entity.localTransform.translation.x = member == Agent ? -2.0F : 20.0F;
+                    entity.localTransform.translation.x = member == Agent || twoNearbyCandidates ? -2.0F : 20.0F;
                     entity.components.aiAgent = AI::AiAgentComponent{.agent = D::MakeIdentity<AI::AgentId>(member.value)};
                     entity.components.aiController = AI::AiControllerComponent{.controller = controller,
-                                                                                 .decisionAsset = plan->Root(),
-                                                                                 .blackboardSchema = decisions.schema->Identity(),
-                                                                                 .enabled = true};
+                                                                               .decisionAsset = plan->Root(),
+                                                                               .blackboardSchema = decisions.schema->Identity(),
+                                                                               .enabled = true};
                     builder.Add(std::move(entity));
                 }
                 const auto definition = std::move(builder).Build();
@@ -199,16 +207,19 @@ namespace Horo::WorldCook {
                 AI::AiSceneCookedDecisionExecution execution{jobs, {}, {}};
                 execution.scheduler.mode = AI::AiSchedulingMode::BestEffort;
                 execution.scheduler.simulationProfile = AI::AiDecisionSimulationProfile{200, 400, 600, 2, 1};
-                input = std::make_shared<const HeadlessCookedDecisionInput>(HeadlessCookedDecisionInput{
-                    .committed = *assets,
-                    .environment = native ? AI::DecisionCompilationEnvironment{} : decisions.Environment(),
-                    .bindings = native ? std::vector<HeadlessCookedDecisionBinding>{{controller, graphId}}
-                                       : std::vector<HeadlessCookedDecisionBinding>{},
-                    .execution = execution,
-                    .provider = native ? HeadlessDecisionProvider::SelectedNativeGameplay : HeadlessDecisionProvider::Captured,
-                    .simulationAnchor = Anchor,
-                    .reducedPopulation = HeadlessReducedPopulationSelection{
-                        std::make_shared<const S::RuntimeSceneDefinition>(std::move(population).Value()), 1}});
+                input = std::make_shared<const HeadlessCookedDecisionInput>(
+                    HeadlessCookedDecisionInput{.committed = *assets,
+                                                .environment = native ? AI::DecisionCompilationEnvironment{} : decisions.Environment(),
+                                                .bindings = native ? std::vector<HeadlessCookedDecisionBinding>{{controller, graphId}}
+                                                                   : std::vector<HeadlessCookedDecisionBinding>{},
+                                                .execution = execution,
+                                                .provider = native ? HeadlessDecisionProvider::SelectedNativeGameplay
+                                                                   : HeadlessDecisionProvider::Captured,
+                                                .simulationAnchor = simulationAnchor,
+                                                .reducedPopulation =
+                                                    HeadlessReducedPopulationSelection{std::make_shared<const S::RuntimeSceneDefinition>(
+                                                                                           std::move(population).Value()),
+                                                                                       twoNearbyCandidates ? 2U : 1U}});
             }
         };
 
@@ -240,23 +251,90 @@ namespace Horo::WorldCook {
             std::array<std::uint32_t, 3> counts_{};
         };
 
+        /** @brief Keeps a committed decision whose only matching declaration is in the first cooked World cell. */
+        class MountedCellDecision final {
+        public:
+            enum class Admission {
+                Initial,
+                Live,
+                UnknownController,
+                SiblingCell
+            };
+
+            explicit MountedCellDecision(const Admission selected) : selection(selected) {
+                decisions.probe.succeedTick = std::numeric_limits<std::uint64_t>::max();
+            }
+
+            std::shared_ptr<const HeadlessCookedDecisionInput> Prepare(Fixture &fixture, A::AssetRegistry &registry, JobSystem &jobs) {
+                namespace D = AI::DecisionGraphTestSupport;
+                auto source = D::TaskTree(10);
+                source.executionTask = D::MakeIdentity<AI::TaskId>(9000);
+                const auto plan = decisions.Compile(std::span{&source, 1}, source.asset.Value());
+                const auto graph = AI::DecisionPlanCodec::EncodeCooked(*plan);
+                REQUIRE(graph.HasValue());
+                const auto controller = D::MakeIdentity<AI::ControllerTypeId>(4);
+                auto &entity = fixture.entities.front();
+                entity.components.aiAgent = AI::AiAgentComponent{.agent = D::MakeIdentity<AI::AgentId>(11)};
+                entity.components.aiController = AI::AiControllerComponent{.controller = controller,
+                                                                           .decisionAsset = source.asset,
+                                                                           .blackboardSchema = decisions.schema->Identity()};
+
+                const auto graphId = Asset(91);
+                const auto type = A::AssetTypeId::Parse(AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree)).Value();
+                const auto target = T::Target("headless-null");
+                const auto envelope = A::EncodeCookedArtifact(
+                    {.id = graphId, .type = type, .target = target, .payloadDigest = T::DigestOf(graph.Value()), .payload = graph.Value()});
+                REQUIRE(envelope.HasValue());
+                const A::AssetCookManifestEntry entry{graphId, type, graphId.ToString() + ".cooked", T::DigestOf(envelope.Value())};
+                REQUIRE(T::PublishFixture(storage_.path, target, std::span{&entry, 1}, std::span{&envelope.Value(), 1}).HasValue());
+                REQUIRE(registry
+                            .Publish(std::vector<A::AssetRecord>{{graphId, type, ProjectPath::Parse("Assets/cell.horo_bt").Value(),
+                                                                  ProjectPath::Parse("Assets/cell.horo_bt.horo").Value()}})
+                            .status == A::AssetRegistryBuildStatus::Complete);
+                auto committed = CommittedSceneAssets::Capture(NativeDurableFileSystem{}, {storage_.path, target}, registry.Snapshot());
+                REQUIRE(committed.HasValue());
+                assets_ = std::move(committed).Value();
+                const auto requested = selection == Admission::UnknownController ? D::MakeIdentity<AI::ControllerTypeId>(5) : controller;
+                return std::make_shared<const HeadlessCookedDecisionInput>(
+                    HeadlessCookedDecisionInput{.committed = *assets_,
+                                                .environment = decisions.Environment(),
+                                                .bindings = {{requested, graphId}},
+                                                .execution = AI::AiSceneCookedDecisionExecution{jobs, {}, {}}});
+            }
+
+            const Admission selection;
+            AI::DecisionGraphTestSupport::Fixture decisions;
+
+        private:
+            T::TempDir storage_;
+            std::unique_ptr<CommittedSceneAssets> assets_;
+        };
+
         /** @brief Composes the ordinary standalone product over a durable cooked World and observes its exact Scene facade. */
         class MountedCellProduct final {
         public:
+            explicit MountedCellProduct(MountedCellDecision &decision)
+                : MountedCellProduct(decision.selection != MountedCellDecision::Admission::Initial, true, 1, false, std::nullopt, false,
+                                     false, &decision) {}
+
             explicit MountedCellProduct(const bool enableLive, const bool firstDemand, const std::size_t maximumResidents = 1,
                                         const bool withReducedPopulation = false,
                                         const std::optional<GameplayWorldSelection> &gameplay = std::nullopt,
-                                        const bool nativeDecisions = false) {
+                                        const bool nativeDecisions = false, const bool limitCanonicalPopulation = false,
+                                        MountedCellDecision *mountedDecision = nullptr,
+                                        const std::optional<S::SceneObjectId> reducedAnchor = {}) {
                 namespace N = Network;
                 if (withReducedPopulation) {
                     REQUIRE((!nativeDecisions || gameplay.has_value()));
-                    reduced_.emplace(registry_, jobs_, nativeDecisions ? &*gameplay : nullptr);
+                    reduced_.emplace(registry_, jobs_, nativeDecisions ? &*gameplay : nullptr, limitCanonicalPopulation,
+                                     reducedAnchor.value_or(MountedReducedPopulation::Anchor));
                     // These two mutually exclusive cells represent the same moving gameplay anchor.
                     fixture_.entities.front().localTransform.translation.x = -2;
                     fixture_.entities.back().localTransform.translation.x = -1;
                     fixture_.entities.back().object = MountedReducedPopulation::Anchor;
                     std::get<SpatialObjectBinding>(fixture_.objects.back()).entity = MountedReducedPopulation::Anchor;
                 }
+                const auto cellDecisions = mountedDecision ? mountedDecision->Prepare(fixture_, registry_, jobs_) : nullptr;
                 const auto published = fixture_.Publish();
                 REQUIRE(published.HasValue());
                 REQUIRE(published.Value().publication);
@@ -276,8 +354,11 @@ namespace Horo::WorldCook {
                                                         .maximumUnitNanoseconds = 1'000'000,
                                                         .maximumCellEntities = 4,
                                                         .maximumResidentCells = maximumResidents};
-                    selection.liveCell = CommittedWorldLiveSelection{limits, firstDemand ? std::optional{demand_} : std::nullopt};
-                }
+                    const auto &selected =
+                        mountedDecision && mountedDecision->selection == MountedCellDecision::Admission::SiblingCell ? sibling_ : demand_;
+                    selection.liveCell = CommittedWorldLiveSelection{limits, firstDemand ? std::optional{selected} : std::nullopt};
+                } else if (mountedDecision)
+                    selection.initialCell = demand_;
                 S::SceneDefinitionBuilder root{{99}, {1}};
                 S::RuntimeEntityDefinition parent{.object = parentObject_};
                 if (gameplay && !nativeDecisions)
@@ -294,9 +375,11 @@ namespace Horo::WorldCook {
                                                    .aiControllers = reduced_ && !nativeDecisions
                                                                         ? std::span<const AI::AiControllerDescriptor>{reduced_->controllers}
                                                                         : std::span<const AI::AiControllerDescriptor>{},
-                                                   .cookedDecisions = reduced_ ? reduced_->input : nullptr,
+                                                   .cookedDecisions = reduced_ ? reduced_->input : cellDecisions,
                                                    .mountedWorld = std::make_shared<const CommittedWorldSelection>(std::move(selection)),
                                                    .worldJobs = &jobs_};
+                if (limitCanonicalPopulation)
+                    input.aiSettings.maximumAgents = 1;
                 auto composition =
                     ComposeHeadlessSceneNetworkServices(std::make_shared<const S::RuntimeSceneDefinition>(std::move(built).Value()),
                                                         std::move(input), {}, gameplay);
@@ -330,13 +413,22 @@ namespace Horo::WorldCook {
                 auto created = NetworkProductHost::Create(clock_, inputs, std::move(services.factories));
                 REQUIRE(created.HasValue());
                 host_ = std::move(created).Value();
-                Check(host_->Startup());
+                auto started = host_->Startup();
+                if ((mountedDecision || reducedAnchor) && started.HasError()) {
+                    startupError_ = std::move(started).ErrorValue();
+                    return;
+                }
+                Check(started);
                 REQUIRE(scene_);
                 const auto origin = InspectHeadlessWorldOrigin(*scene_);
                 REQUIRE(origin);
                 const auto frame = origin->Get();
                 REQUIRE(frame.HasValue());
                 epoch_ = IdentityFrom<W::PartitionEpoch>(frame.Value().Binding().identity.Value());
+            }
+
+            const std::optional<Error> &StartupError() const noexcept {
+                return startupError_;
             }
 
             void Request() {
@@ -447,7 +539,7 @@ namespace Horo::WorldCook {
         private:
             static void Check(const Result<void> &result) {
                 if (result.HasError())
-                    UNSCOPED_INFO(result.ErrorValue().message);
+                    UNSCOPED_INFO(result.ErrorValue().code.Value() + " - " + result.ErrorValue().message);
                 REQUIRE(result.HasValue());
             }
 
@@ -466,6 +558,7 @@ namespace Horo::WorldCook {
             A::AssetLoadService loads_{jobs_, provider_};
             HeadlessSceneLoadBoundary load_{{}, std::chrono::steady_clock::now() + std::chrono::seconds(30)};
             std::optional<MountedReducedPopulation> reduced_;
+            std::optional<Error> startupError_;
             const Network::INetworkModeService *scene_{};
             std::unique_ptr<NetworkProductHost> host_;
         };
@@ -514,7 +607,28 @@ namespace Horo::WorldCook {
     }  // namespace
 
     TEST_CASE("Mounted World streams a verified cell through the real structural cutoff and detaches only its occurrence",
-              "[world_cook][native][mounted_world][live_cell]") {
+              "[world_cook][native][mounted_world][live_cell][perception]") {
+        /** @brief Observes only the exact sources admitted by the mounted Scene's spatial publication. */
+        class SpatialObserver final : public AI::IPerceptionSenseProvider {
+        public:
+            Result<std::size_t> Evaluate(const AI::PerceptionSenseInput &input, const std::span<AI::PerceptionSenseSample> output,
+                                         AI::AiWorkBudget &budget) override {
+                for (std::size_t index = 0; index < input.candidates.size(); ++index) {
+                    if (!budget.Consume())
+                        return Result<std::size_t>::Failure(MakeError(AI::AIErrors::SchedulerBudgetExhausted));
+                    output[index] = {static_cast<std::uint32_t>(index), true};
+                }
+                return Result<std::size_t>::Success(input.candidates.size());
+            }
+        };
+
+        enum class InitialDemand {
+            Attach,
+            CancelAndRetry,
+            Shutdown
+        };
+        const auto initialDemand = GENERATE(InitialDemand::Attach, InitialDemand::CancelAndRetry, InitialDemand::Shutdown);
+        CAPTURE(static_cast<int>(initialDemand));
         const auto parentPoint = Math::WorldCoordinate64::FromMillimeters(-1000, 0, 0);
         const W::WorldSpatialAssignmentCandidate parent{Endpoint(3).address,
                                                         Endpoint(3).revision,
@@ -526,6 +640,8 @@ namespace Horo::WorldCook {
         auto agentEntity = fixture.entities.front();
         agentEntity.components.aiAgent = controller.agent.agent;
         agentEntity.components.aiController = controller.agent.controller;
+        auto &required = agentEntity.components.aiController->requiredCapabilities;
+        required = required.Union(AI::AiCapabilitySet::Of(AI::AiCapability::Perception));
         agentEntity.parent = S::SceneObjectId{10};
         agentEntity.localTransform.translation.x = 0.25F;
         const std::array cellEntities{S::RuntimeEntityDefinition{.object = {10}, .localTransform = {.translation = {-1.0F, 0, 0}}},
@@ -556,42 +672,80 @@ namespace Horo::WorldCook {
         using AI::TestSupport::MakeIdentity;
         const AI::PerceptionDescriptorOrigin origin{AI::PerceptionDescriptorSourceKind::Native, MakeIdentity<AI::PerceptionProviderId>(91),
                                                     1};
-        const auto sense = AI::SenseTypeIds::Sight;
+        const auto sense = MakeIdentity<AI::SenseTypeId>(91);
         const auto stimulus = MakeIdentity<AI::StimulusTypeId>(92);
         const auto listener = MakeIdentity<AI::PerceptionListenerTypeId>(93);
-        const std::array senses{AI::SenseTypeDescriptor{sense, origin, "Sight"}};
+        const auto capabilities = AI::PerceptionCapabilitySet::Of(AI::PerceptionCapability::SpatialCandidateQuery);
+        const std::array senses{AI::SenseTypeDescriptor{sense, origin, "Spatial observation", capabilities}};
         const std::array stimuli{AI::StimulusTypeDescriptor{stimulus, origin, "Observation"}};
         const std::array listeners{AI::PerceptionListenerDescriptor{.identity = listener,
                                                                     .origin = origin,
-                                                                    .displayName = "Sight",
+                                                                    .displayName = "Spatial observer",
                                                                     .sense = sense,
                                                                     .stimuli = {{stimulus}},
                                                                     .stimulusCount = 1}};
-        auto descriptors = AI::PerceptionDescriptorRegistry::Capture({senses, stimuli, listeners}, {});
+        auto descriptors = AI::PerceptionDescriptorRegistry::Capture({senses, stimuli, listeners}, capabilities);
         REQUIRE(descriptors.HasValue());
+        auto resident = AI::TestSupport::MakeFixture(815, 814, 101, 0);
+        resident.agent.controller->requiredCapabilities = required;
+        const AI::PerceptionBlackboardProjection keys{MakeIdentity<AI::BlackboardKeyId>(94), MakeIdentity<AI::BlackboardKeyId>(95)};
+        const auto collection = [](const AI::BlackboardKeyId key, const AI::BlackboardValueKind kind) {
+            return AI::BlackboardKeyDescriptor{.key = key,
+                                               .kind = kind,
+                                               .cardinality = AI::BlackboardValueCardinality::Collection,
+                                               .maximumCollectionElements = 1,
+                                               .defaultValue = AI::BlackboardValue{AI::BlackboardCollectionValue{.elementKind = kind}}};
+        };
+        const auto unrelated = resident.schema->Keys().front().key;
+        const std::array schemaKeys{resident.schema->Keys().front(), collection(keys.sources, AI::BlackboardValueKind::EntityReference),
+                                    collection(keys.positions, AI::BlackboardValueKind::WorldCoordinate)};
+        auto schema = AI::BlackboardSchema::Capture(
+            {MakeIdentity<AI::BlackboardSchemaId>(816), 1, AI::BlackboardUnknownValuePolicy::Reject, schemaKeys});
+        REQUIRE(schema.HasValue());
+        resident.schema = std::make_shared<const AI::BlackboardSchema>(std::move(schema).Value());
+        resident.plan = AI::TestSupport::MakePlan(resident.schema, 817);
+        resident.descriptor.decisionAsset = resident.plan->Asset();
+        resident.descriptor.blackboardSchema = resident.schema;
+        resident.descriptor.decisionPlan = resident.plan;
+        resident.agent.controller->decisionAsset = resident.plan->Asset();
+        resident.agent.controller->blackboardSchema = resident.schema->Identity();
         const auto perception = std::make_shared<const ProjectScenePerceptionPolicy>(
             ProjectScenePerceptionPolicy{.definition = {99},
                                          .revision = {1},
                                          .controllers = {{.controller = controller.descriptor.controller,
                                                           .listeners = {listener},
-                                                          .sources = {sense}}}});
+                                                          .sources = {sense}},
+                                                         {.controller = resident.descriptor.controller,
+                                                          .listeners = {listener},
+                                                          .blackboardProjection = keys}}});
         auto catalog =
             BindProjectPerceptionEndpoints(*perception,
                                            std::make_shared<const AI::PerceptionDescriptorRegistry>(std::move(descriptors).Value()),
-                                           std::array{controller.descriptor});
+                                           std::array{controller.descriptor, resident.descriptor});
         REQUIRE(catalog.HasValue());
+        const AI::PerceptionSenseFactory factory{.create = [](void *) -> AI::IPerceptionSenseProvider * {
+            return new SpatialObserver;
+        }, .destroy = [](void *, AI::IPerceptionSenseProvider *provider) noexcept {
+            delete provider;
+        }};
+        const AI::PerceptionSenseRegistration registration{{senses.front(), stimuli.front(), sizeof(SpatialObserver), 2, 1}, factory};
+        const auto generation =
+            AI::PerceptionSenseGeneration::Capture(std::span{&registration, 1}, std::make_shared<std::atomic_bool>(true));
+        REQUIRE(generation.HasValue());
+        const AI::AiScenePerceptionExecution execution{.generation = generation.Value(),
+                                                       .capabilities = capabilities,
+                                                       .radiusMillimeters = 2000,
+                                                       .visibleLayers = 1,
+                                                       .workUnitsPerTick = 32};
         const auto positions = MakeProjectPerceptionPositionSources(perception);
         AI::PerceptionSpatialBroadphase spatial;
         auto createdAi = AI::AiSceneRuntime::Create();
         REQUIRE(createdAi.HasValue());
         auto ai = std::move(createdAi).Value();
         S::RuntimeSceneService scene{registry, loads, S::RuntimeSceneAssetLimits{}, S::SceneRuntimeId{101}};
-        REQUIRE(
-            scene
-                .AddActivationParticipant(
-                    std::make_unique<AI::AiSceneActivationParticipant>(ai, catalog.Value(),
-                                                                       AI::AiScenePerceptionActivationInput{spatial, {}, positions.scene}))
-                .HasValue());
+        const AI::AiScenePerceptionActivationInput perceptionInput{spatial, {}, positions.scene, execution};
+        REQUIRE(scene.AddActivationParticipant(std::make_unique<AI::AiSceneActivationParticipant>(ai, catalog.Value(), perceptionInput))
+                    .HasValue());
         REQUIRE(scene
                     .AddStructuralParticipant(
                         ai.MakeStructuralParticipant(catalog.Value(),
@@ -599,7 +753,7 @@ namespace Horo::WorldCook {
                                                                                      .positionsWithHierarchy = positions.group}))
                     .HasValue());
         S::SceneDefinitionBuilder startup{{99}, {1}};
-        startup.Add({.object = {42}});
+        startup.Add({.object = {42}, .components = {.aiAgent = resident.agent.agent, .aiController = resident.agent.controller}});
         auto definition = std::move(startup).Build();
         REQUIRE(definition.HasValue());
         const HeadlessSceneLoadBoundary boundary{{}, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
@@ -662,14 +816,14 @@ namespace Horo::WorldCook {
         W::TestSupport::RequireError(*progress.duplicate, W::WorldArtifactErrors::Stale);
         REQUIRE_FALSE(attached());
 
-        SECTION("Cold teardown drains an in-flight preparation without shutting down the unrelated parent") {
+        if (initialDemand == InitialDemand::Shutdown) {
             host->Shutdown();
             mount.reset();
             REQUIRE_FALSE(attached());
             return;
         }
 
-        SECTION("Cancelling submitted preparation cannot attach a Scene or block fresh demand") {
+        if (initialDemand == InitialDemand::CancelAndRetry) {
             REQUIRE(mount->WithdrawLiveCell().HasValue());
             until([&](const Result<Stage> &last) {
                 return last.HasError();
@@ -699,6 +853,8 @@ namespace Horo::WorldCook {
         REQUIRE(originalOwner.HasValue());
         const auto originalSpatial = spatial.Current();
         REQUIRE(originalSpatial);
+        CHECK(originalSpatial->ListenerCount() == 2);
+        CHECK(originalSpatial->SourceCount() == 1);
         const auto originalPosition = originalSpatial->ListenerPosition(originalOwner.Value());
         REQUIRE(originalPosition.HasValue());
         CHECK(originalPosition.Value() == Math::WorldCoordinate64::FromMillimeters(-750, 0, 0));
@@ -708,6 +864,61 @@ namespace Horo::WorldCook {
         CHECK(cellReadiness.Value().navigation == MountedWorldCellNavigationReadiness::NotDeclared);
         const auto originalScene = scene.ActiveScene();
         REQUIRE(originalScene);
+        const auto observer = originalScene->Find({42});
+        REQUIRE(observer);
+        const auto observerAgent = capability.ResolveAgent(resident.agent.agent.agent);
+        REQUIRE(observerAgent.HasValue());
+        const auto trueValue = AI::BlackboardValue{AI::BlackboardScalarValue{true}};
+        auto opened = capability.BeginBlackboardWrite(observerAgent.Value());
+        REQUIRE(opened.HasValue());
+        auto write = std::move(opened).Value();
+        REQUIRE(write.Stage({unrelated, trueValue}).HasValue());
+        REQUIRE(capability.CommitBlackboardWrite(observerAgent.Value(), std::move(write)).HasValue());
+        const auto snapshot = [&]() {
+            auto captured = ai.CaptureDecisionSnapshotAtSafePoint(observerAgent.Value());
+            REQUIRE(captured.HasValue());
+            return std::move(captured).Value();
+        };
+        const auto checkUnrelated = [&](const AI::BlackboardSnapshot &board) {
+            const auto value = board.Read(unrelated);
+            REQUIRE(value.HasValue());
+            CHECK(value.Value() == trueValue);
+        };
+        const auto checkProjection = [&](const AI::BlackboardSnapshot &board, const std::optional<S::EntityRef> source) {
+            const auto sources = board.Read(keys.sources);
+            const auto positions = board.Read(keys.positions);
+            REQUIRE(sources.HasValue());
+            REQUIRE(positions.HasValue());
+            REQUIRE(sources.Value());
+            REQUIRE(positions.Value());
+            const auto &sourceList = std::get<AI::BlackboardCollectionValue>(*sources.Value());
+            const auto &positionList = std::get<AI::BlackboardCollectionValue>(*positions.Value());
+            REQUIRE(sourceList.count == static_cast<std::size_t>(source.has_value()));
+            REQUIRE(positionList.count == sourceList.count);
+            if (source) {
+                CHECK(std::get<AI::BlackboardStoredEntityReference>(sourceList.elements[0]) ==
+                      AI::BlackboardStoredEntityReference{source->runtime.value, source->entity.index, source->entity.generation});
+                CHECK(std::get<Math::WorldCoordinate64>(positionList.elements[0]) == originalPosition.Value());
+            }
+            checkUnrelated(board);
+        };
+        const auto initialBoard = snapshot();
+        checkProjection(initialBoard, std::nullopt);
+        const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+        REQUIRE(ai.PollPerceptionAtSensePoll(*originalScene, spatial, 1, quantum).HasValue());
+        const auto observed = ai.ReadPerceptionAtSafePoint(*originalScene, *observer);
+        REQUIRE(observed.HasValue());
+        REQUIRE(observed.Value().count == 1);
+        const auto originalSource = AI::ProjectPerceptionSource(originalOwner.Value());
+        CHECK(observed.Value().entries[0].key.source == originalSource);
+        CHECK(observed.Value().entries[0].firstSensedTick == 1);
+        const auto stagedBoard = snapshot();
+        CHECK(stagedBoard.CapturedRevision() == initialBoard.CapturedRevision());
+        checkProjection(stagedBoard, std::nullopt);
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*originalScene, spatial, 1).HasValue());
+        const auto firstBoard = snapshot();
+        CHECK(firstBoard.CapturedRevision() == initialBoard.CapturedRevision() + 1);
+        checkProjection(firstBoard, originalOwner.Value());
         const auto originalFence = cellReadiness.Value().fence;
         CHECK(mount->IsLiveRegionPublished(*originalScene, request.occurrence, originalFence));
         CHECK_FALSE(mount->IsLiveRegionPublished(*originalScene, sibling.occurrence, originalFence));
@@ -735,6 +946,10 @@ namespace Horo::WorldCook {
         stage(Stage::Active);
         REQUIRE(attached());
         REQUIRE(siblingAttached());
+        REQUIRE(scene.ActiveScene());
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*scene.ActiveScene(), spatial, 1).HasValue());
+        const auto beforeWithdrawal = snapshot();
+        checkProjection(beforeWithdrawal, originalOwner.Value());
         REQUIRE(ai.ConfigureTaskSchedulerAtSafePoint(jobs).HasValue());
         const auto scheduler = ai.TaskSchedulerAtSafePoint();
         REQUIRE(scheduler.HasValue());
@@ -754,11 +969,25 @@ namespace Horo::WorldCook {
         CHECK(originalLifetime.Value().IsCancellationRequested());
         CHECK_FALSE(originalPolicy->IsCurrent());
         REQUIRE(spatial.Current());
+        CHECK(spatial.Current()->ListenerCount() == 1);
+        CHECK(spatial.Current()->SourceCount() == 0);
         CHECK(spatial.Current()->ListenerPosition(originalOwner.Value()).HasError());
         CHECK(capability.ResolveAgent(authoredAgent).HasError());
         CHECK(capability.CompleteTask(original.Value(), originalTask.Value()).HasError());
         REQUIRE(scene.ActiveScene());
+        CHECK(scene.ActiveScene()->Find({42}) == observer);
+        const auto withdrawnMemory = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
+        REQUIRE(withdrawnMemory.HasValue());
+        CHECK(withdrawnMemory.Value().count == 0);
         CHECK(scene.ActiveScene()->Get(originalOwner.Value()).HasError());
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.sources), AI::AIErrors::BlackboardInstanceStale);
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.positions), AI::AIErrors::BlackboardInstanceStale);
+        checkUnrelated(beforeWithdrawal);
+        REQUIRE(ai.PollPerceptionAtSensePoll(*scene.ActiveScene(), spatial, 2, quantum).HasValue());
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*scene.ActiveScene(), spatial, 2).HasValue());
+        const auto withdrawnBoard = snapshot();
+        CHECK(withdrawnBoard.CapturedRevision() == beforeWithdrawal.CapturedRevision() + 1);
+        checkProjection(withdrawnBoard, std::nullopt);
         CHECK_FALSE(mount->IsLiveRegionPublished(*scene.ActiveScene(), request.occurrence, originalFence));
         frame();
         stage(Stage::Active);
@@ -791,10 +1020,32 @@ namespace Horo::WorldCook {
         REQUIRE(replacementOwner.HasValue());
         CHECK(replacementOwner.Value() != originalOwner.Value());
         REQUIRE(spatial.Current());
+        CHECK(spatial.Current()->ListenerCount() == 2);
+        CHECK(spatial.Current()->SourceCount() == 1);
         CHECK(spatial.Current()->ListenerPosition(originalOwner.Value()).HasError());
         const auto replacementPosition = spatial.Current()->ListenerPosition(replacementOwner.Value());
         REQUIRE(replacementPosition.HasValue());
         CHECK(replacementPosition.Value() == originalPosition.Value());
+        CHECK(scene.ActiveScene()->Find({42}) == observer);
+        const auto beforeReacquisition = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
+        REQUIRE(beforeReacquisition.HasValue());
+        CHECK(beforeReacquisition.Value().count == 0);
+        REQUIRE(scene.ActiveScene()->Find(agentEntity.object) == replacementOwner.Value());
+        REQUIRE(ai.PollPerceptionAtSensePoll(*scene.ActiveScene(), spatial, 3, quantum).HasValue());
+        const auto reacquired = ai.ReadPerceptionAtSafePoint(*scene.ActiveScene(), *observer);
+        REQUIRE(reacquired.HasValue());
+        REQUIRE(reacquired.Value().count == 1);
+        const auto &currentStimulus = reacquired.Value().entries[0];
+        CHECK(currentStimulus.key.source == AI::ProjectPerceptionSource(replacementOwner.Value()));
+        CHECK(currentStimulus.key.source != originalSource);
+        CHECK(currentStimulus.firstSensedTick == 3);
+        CHECK(snapshot().CapturedRevision() == withdrawnBoard.CapturedRevision());
+        REQUIRE(ai.PublishPerceptionBlackboardsAtBlackboardSync(*scene.ActiveScene(), spatial, 3).HasValue());
+        const auto replacementBoard = snapshot();
+        CHECK(replacementBoard.CapturedRevision() == withdrawnBoard.CapturedRevision() + 1);
+        checkProjection(replacementBoard, replacementOwner.Value());
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.sources), AI::AIErrors::BlackboardInstanceStale);
+        W::TestSupport::RequireError(beforeWithdrawal.Read(keys.positions), AI::AIErrors::BlackboardInstanceStale);
         CHECK_FALSE(ai.Find(replacement.Value()).Value().hasRunningTask);
         CHECK(capability.CompleteTask(replacement.Value(), originalTask.Value()).HasError());
         CHECK(capability.CompleteTask(original.Value(), originalTask.Value()).HasError());
@@ -812,7 +1063,11 @@ namespace Horo::WorldCook {
         using Population = MountedReducedPopulation;
         std::optional<GameplayWorldSelection> gameplay;
         std::optional<NativeDecisionCounters> native;
+        bool limitCanonicalPopulation = false;
         SECTION("with only Scene and AI owners") {}
+        SECTION("one canonical slot bounds two nearby promotion candidates") {
+            limitCanonicalPopulation = true;
+        }
         SECTION("with a selected native Gameplay owner") {
             gameplay.emplace();
             gameplay->moduleId = "game.tests";
@@ -830,8 +1085,10 @@ namespace Horo::WorldCook {
             REQUIRE((revision >> gameplay->descriptorRevision));
             native.emplace(gameplay->nativeArtifact);
         }
-        MountedCellProduct product{true, false, 1, true, gameplay, native.has_value()};
-        const auto starts = [&] { return native ? native->Starts() : product.ReducedDecisions().starts; };
+        MountedCellProduct product{true, false, 1, true, gameplay, native.has_value(), limitCanonicalPopulation};
+        const auto starts = [&] {
+            return native ? native->Starts() : product.ReducedDecisions().starts;
+        };
         const auto initialHeight = product.ParentHeight();
         REQUIRE_FALSE(product.Find(Population::Anchor));
         REQUIRE_FALSE(product.Find(Population::Agent));
@@ -851,6 +1108,14 @@ namespace Horo::WorldCook {
         CHECK(product.WorldPosition(*first).Value() == Math::WorldCoordinate64::FromMillimeters(-1000, 0, 0));
         if (gameplay && !native)
             CHECK(product.ParentHeight() < initialHeight);
+        if (limitCanonicalPopulation) {
+            for (int frame = 0; frame < 4; ++frame)
+                static_cast<void>(product.RunFrame());
+            CHECK(product.Find(Population::Agent) == first);
+            CHECK_FALSE(product.Find(Population::DistantAgent));
+            CHECK(starts() == 1);
+            return;
+        }
 
         product.Withdraw();
         static_cast<void>(product.UntilAttached(false));
@@ -877,6 +1142,68 @@ namespace Horo::WorldCook {
         CHECK(product.WorldPosition(*replacement).Value() == Math::WorldCoordinate64::FromMillimeters(-1000, 0, 0));
         CHECK(starts() == 2);
         CHECK_FALSE(product.Find(Population::DistantAgent));
+    }
+
+    TEST_CASE("Mounted headless World rejects its own reduced template as the simulation anchor",
+              "[world_cook][native][mounted_world][live_cell][product][reduced-population]") {
+        MountedCellProduct product{true, false, 1, true, std::nullopt, false, false, nullptr, MountedReducedPopulation::Agent};
+        CHECK(product.ReducedDecisions().starts == 0);
+        REQUIRE(product.StartupError());
+        CHECK(product.StartupError()->domain.Value() == AI::AIErrors::SceneActivationInvalid.domain.Value());
+        CHECK(product.StartupError()->code.Value() == AI::AIErrors::SceneActivationInvalid.code.Value());
+    }
+
+    TEST_CASE("Standalone cooked AI admits the exact controller authored only in the selected World cell",
+              "[world_cook][native][mounted_world][product][cell-decision]") {
+        using Admission = MountedCellDecision::Admission;
+        const auto mode = GENERATE(Admission::Initial, Admission::Live, Admission::UnknownController, Admission::SiblingCell);
+        CAPTURE(static_cast<int>(mode));
+        MountedCellDecision fixture{mode};
+        MountedCellProduct product{fixture};
+        if (mode == Admission::UnknownController || mode == Admission::SiblingCell) {
+            REQUIRE(product.StartupError());
+            CHECK(product.StartupError()->code.Value() == AI::AIErrors::ControllerDescriptorMissing.code.Value());
+            CHECK(fixture.decisions.probe.starts == 0);
+            return;
+        }
+        if (product.StartupError())
+            UNSCOPED_INFO(product.StartupError()->message);
+        REQUIRE_FALSE(product.StartupError());
+        const auto root = product.Find({42});
+        REQUIRE(root);
+        static_cast<void>(product.UntilAttached(true));
+        static_cast<void>(product.RunFrame());
+        const auto member = product.Find({11});
+        REQUIRE(member);
+        REQUIRE(fixture.decisions.probe.starts == 1);
+        const auto retired = fixture.decisions.probe.continuation;
+        REQUIRE(retired.IsCurrent());
+        if (mode == Admission::Initial)
+            return;
+
+        product.Withdraw();
+        static_cast<void>(product.UntilAttached(false));
+        CHECK_FALSE(retired.IsCurrent());
+        CHECK(fixture.decisions.probe.aborts == 1);
+        CHECK(fixture.decisions.probe.cleanups == 1);
+        CHECK(product.Find({42}) == root);
+        {
+            INFO("Releasing the old mount reservation after structural detachment");
+            static_cast<void>(product.RunFrame());
+        }
+        {
+            INFO("Admitting the same authored cell through a fresh mount reservation");
+            product.Request();
+            static_cast<void>(product.UntilAttached(true));
+        }
+        static_cast<void>(product.RunFrame());
+        const auto replacement = product.Find({11});
+        REQUIRE(replacement);
+        CHECK(replacement != member);
+        CHECK(product.Find({42}) == root);
+        CHECK(fixture.decisions.probe.starts == 2);
+        CHECK(fixture.decisions.probe.continuation.IsCurrent());
+        CHECK_FALSE(retired.IsCurrent());
     }
 
     TEST_CASE("Standalone mounted CoreEcs demand starts in the product frame and withdraws through the same Scene owner",

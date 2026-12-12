@@ -15,9 +15,17 @@ namespace Horo::Editor {
     public:
         explicit ViewportInteractionCapture(IViewportCaptureCancellationSink &sink) noexcept;
 
+        /** @brief Retires the prior capture before borrowing the next workspace's input owner.
+         * @param router Input owner that remains alive through detachment.
+         * @param workspaceContext Workspace token that remains alive through detachment.
+         */
         void Attach(Input::InputRouter &router, Input::InputContextToken &workspaceContext) noexcept;
         void Detach() noexcept;
 
+        /** @brief Acquires capture only from the current eligible workspace context.
+         * @param button Pointer button that drives the interaction.
+         * @return True after successfully acquiring the tool context and pointer.
+         */
         [[nodiscard]] bool Begin(Input::PointerButton button);
         void Finish() noexcept;
         void Cancel(Input::CaptureCancellationReason reason) noexcept;

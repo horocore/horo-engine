@@ -14,6 +14,25 @@ namespace Horo::XR::OpenXRInternal {
     struct NativeFeatureProviderIssuer final {};
 
     namespace {
+        /** @brief Keeps an owner-lane reservation active through nested calls and exception unwinding. */
+        class OwnerCallScope final {
+        public:
+            explicit OwnerCallScope(bool &active) noexcept : active_(active), previous_(active) {
+                active_ = true;
+            }
+
+            OwnerCallScope(const OwnerCallScope &) = delete;
+            OwnerCallScope &operator=(const OwnerCallScope &) = delete;
+
+            ~OwnerCallScope() {
+                active_ = previous_;
+            }
+
+        private:
+            bool &active_;
+            bool previous_;
+        };
+
         /** @brief Maps native result categories without discarding phase or numeric evidence. */
         const ErrorCodeDescriptor &NativeErrorDescriptor(XrResult result) noexcept {
             switch (result) {
@@ -64,7 +83,7 @@ namespace Horo::XR::OpenXRInternal {
         Result<void> Resolve(GetProc getProc, XrInstance instance, const char *name, Function &destination) {
             PFN_xrVoidFunction function{};
             const XrResult result = getProc(instance, name, &function);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeError(name, result));
             if (!function)
                 return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible, std::string{name} + " dispatch is absent"));
@@ -394,7 +413,16 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::CheckCurrent(const NativeSessionRequest &request) const {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR native owner requires its control thread"));
-        if (!request.candidate.IsValid() || request.preflight.RuntimeGeneration() != request.candidate.system.runtime)
+        // Host validation may call back into this owner or mutate the caller's borrowed request.
+        const OwnerCallScope scope{validatingOwner_};
+        const auto candidate = request.candidate;
+        if (discovery_ && discovery_->phase == DiscoveryPhase::SessionPrepared) {
+            if (const auto current = CheckPreparation({request.preflight, request.activeAttempt}); current.HasError())
+                return current;
+            if (candidate != request.candidate || candidate != preparing_)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        }
+        if (!candidate.IsValid() || request.preflight.RuntimeGeneration() != candidate.system.runtime)
             return Result<void>::Failure(MakeError(XRErrors::IdentityInvalid));
         if (request.preflight.ProductMode() != request.productMode)
             return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightStale));
@@ -403,11 +431,15 @@ namespace Horo::XR::OpenXRInternal {
         if (admitted.HasError())
             return admitted;
         if (const auto featureStatus =
-                ValidateXRFeaturePlan(request.plan, request.capabilities, request.candidate.system, request.capabilities.Revision());
+                ValidateXRFeaturePlan(request.plan, request.capabilities, candidate.system, request.capabilities.Revision());
             featureStatus != XRFeatureNegotiationStatus::Ok)
             return Result<void>::Failure(FeaturePlanError(featureStatus));
-        admitted = fence_->Validate(request.candidate, request.preflight, request.plan);
-        return admitted.HasError() ? admitted : graphics_->Validate(request.candidate);
+        admitted = fence_->Validate(candidate, request.preflight, request.plan);
+        if (admitted.HasValue())
+            admitted = graphics_->Validate(candidate);
+        if (admitted.HasValue() && candidate != request.candidate)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        return admitted;
     }
 
     /** @copydoc OpenXRNativeSession::CollectExtensions */
@@ -419,12 +451,12 @@ namespace Horo::XR::OpenXRInternal {
             extension.type = XR_TYPE_EXTENSION_PROPERTIES;
         std::uint32_t count{};
         auto result = dispatch_.enumerateExtensions(layer, 0, &count, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateInstanceExtensionProperties/count", result));
         if (count > publication.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         result = dispatch_.enumerateExtensions(layer, static_cast<std::uint32_t>(publication.size()), &count, publication.data());
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateInstanceExtensionProperties/list", result));
         if (count > publication.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -465,12 +497,12 @@ namespace Horo::XR::OpenXRInternal {
             layer.type = XR_TYPE_API_LAYER_PROPERTIES;
         std::uint32_t count{};
         XrResult result = dispatch_.enumerateLayers(0, &count, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateApiLayerProperties/count", result));
         if (count > availableLayers.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         result = dispatch_.enumerateLayers(static_cast<std::uint32_t>(availableLayers.size()), &count, availableLayers.data());
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateApiLayerProperties/list", result));
         if (count > availableLayers.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -630,9 +662,11 @@ namespace Horo::XR::OpenXRInternal {
             info.enabledExtensionCount = names_.extensionCount;
             result = create();
         }
-        if (XR_FAILED(result))
+        // Keep ownership for rollback even when the result cannot publish a prepared instance.
+        if (XR_SUCCEEDED(result))
+            instance_ = candidate;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrCreateInstance", result));
-        instance_ = candidate;
         if (instance_ == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "xrCreateInstance returned an empty success"));
         return Result<void>::Success();
@@ -655,11 +689,14 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRNativeSession::SelectSystem */
     Result<void> OpenXRNativeSession::SelectSystem() {
         const XrSystemGetInfo info{XR_TYPE_SYSTEM_GET_INFO, nullptr, XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
-        const auto result = dispatch_.getSystem(instance_, &info, &system_);
-        if (XR_FAILED(result))
+        XrSystemId candidate{XR_NULL_SYSTEM_ID};
+        const auto result = dispatch_.getSystem(instance_, &info, &candidate);
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrGetSystem", result));
-        return system_ != XR_NULL_SYSTEM_ID ? Result<void>::Success()
-                                            : Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "xrGetSystem returned zero"));
+        if (candidate == XR_NULL_SYSTEM_ID)
+            return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "xrGetSystem returned zero"));
+        system_ = candidate;
+        return Result<void>::Success();
     }
 
     /** @copydoc OpenXRNativeSession::CreateSession */
@@ -681,9 +718,11 @@ namespace Horo::XR::OpenXRInternal {
         const XrSessionCreateInfo info{XR_TYPE_SESSION_CREATE_INFO, binding.Value(), 0, system_};
         XrSession candidate{XR_NULL_HANDLE};
         const auto result = dispatch_.createSession(instance_, &info, &candidate);
-        if (XR_FAILED(result))
+        // A nonnegative response may have created a native child even when it cannot publish a prepared session.
+        if (XR_SUCCEEDED(result))
+            session_ = candidate;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrCreateSession", result));
-        session_ = candidate;
         if (session_ != XR_NULL_HANDLE)
             ++nativeSessionIncarnation_;
         return session_ != XR_NULL_HANDLE
@@ -701,7 +740,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::Create(const NativeSessionRequest &request) {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR native owner requires its control thread"));
-        if (discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
+        if (validatingOwner_ || discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
             return Result<void>::Failure(
                 MakeError(XRErrors::OperationUnavailable, "Owner must retire before reuse; replacement uses a separate owner"));
         if (const auto current = CheckCurrent(request); current.HasError())
@@ -765,17 +804,20 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRNativeSession::Validate */
     Result<void> OpenXRNativeSession::Validate(const XRSessionId &session) const {
+        if (controlThread_ != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR native owner requires its control thread"));
         if (const auto admitted = ValidateXRSession(session, owner_); admitted.HasError())
             return admitted;
         if (!retainedPreflight_ || !retainedPlan_)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const OwnerCallScope scope{validatingOwner_};
         const auto current = fence_->Validate(session, *retainedPreflight_, *retainedPlan_);
         return current.HasError() ? current : graphics_->Validate(session);
     }
 
     /** @copydoc OpenXRNativeSession::Session */
     XRSessionId OpenXRNativeSession::Session() const noexcept {
-        return owner_;
+        return controlThread_ == std::this_thread::get_id() ? owner_ : XRSessionId{};
     }
 
     /** @copydoc OpenXRNativeSession::HasExtension */
@@ -829,6 +871,7 @@ namespace Horo::XR::OpenXRInternal {
             return admission;
         auto failed = std::move(admission).Value();
         failed.state = NativeExtensionState::ProviderFailed;
+        failed.coreVersion.reset();
         return Result<NativeExtensionAdmission>::Success(failed);
     }
 
@@ -854,30 +897,22 @@ namespace Horo::XR::OpenXRInternal {
         if (controlThread_ != std::this_thread::get_id() || registeringProvider_)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
 
-        struct RegistrationScope final {
-            bool &registering;
-
-            explicit RegistrationScope(bool &active) noexcept : registering(active) {
-                active = true;
-            }
-
-            RegistrationScope(const RegistrationScope &) = delete;
-            RegistrationScope &operator=(const RegistrationScope &) = delete;
-
-            ~RegistrationScope() {
-                registering = false;
-            }
-        };
-
-        const RegistrationScope scope{registeringProvider_};
-        const auto current = Borrow(session);
+        const OwnerCallScope scope{registeringProvider_};
+        // Borrow runs host validation callbacks. Resolve borrowed route names first, retaining owner error precedence.
+        const auto admittedSession = session;
+        const bool validName = ValidName(route.extension, XR_MAX_EXTENSION_NAME_SIZE);
+        const auto slot = validName ? ExtensionSlot(route.extension) : extensionEvidenceCount_;
+        std::array<char, XR_MAX_EXTENSION_NAME_SIZE> symbol{};
+        const bool validSymbol =
+            slot < extensionEvidenceCount_ &&
+            CopyPolicyName(extensionEvidence_[slot].admission.coreVersion ? route.coreSymbol : route.extensionSymbol, symbol);
+        const auto current = Borrow(admittedSession);
         if (current.HasError())
             return Outcome::Failure(current.ErrorValue());
         if (current.Value().instance == XR_NULL_HANDLE || (prepared && prepared->incarnation != current.Value().incarnation))
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        if (!ValidName(route.extension, XR_MAX_EXTENSION_NAME_SIZE))
+        if (!validName)
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
-        const auto slot = ExtensionSlot(route.extension);
         if (slot == extensionEvidenceCount_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported, "Native feature provider has no host-admitted route"));
         const auto admission = extensionEvidence_[slot].admission;
@@ -887,15 +922,14 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible, "Native feature provider is already registered"));
         if (providerGeneration_ == std::numeric_limits<std::uint64_t>::max())
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
-        std::array<char, XR_MAX_EXTENSION_NAME_SIZE> symbol{};
-        if (!CopyPolicyName(admission.coreVersion ? route.coreSymbol : route.extensionSymbol, symbol))
+        if (!validSymbol)
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Selected native feature provider has no valid symbol"));
 
         PFN_xrVoidFunction function = prepared ? prepared->function : nullptr;
         const auto result = prepared ? XR_SUCCESS : dispatch_.getProc(current.Value().instance, symbol.data(), &function);
-        if (const auto fenced = Borrow(session); fenced.HasError())
+        if (const auto fenced = Borrow(admittedSession); fenced.HasError())
             return Outcome::Failure(fenced.ErrorValue());
-        if (owner_ != session || nativeSessionIncarnation_ != current.Value().incarnation)
+        if (owner_ != admittedSession || nativeSessionIncarnation_ != current.Value().incarnation)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         const bool ready = result == XR_SUCCESS && function != nullptr;
         auto &provider = featureProviders_[slot];
@@ -908,7 +942,7 @@ namespace Horo::XR::OpenXRInternal {
         if (!providerIssuer_)
             providerIssuer_ = std::make_shared<const NativeFeatureProviderIssuer>();
         provider = {function, ++providerGeneration_};
-        return Outcome::Success({providerIssuer_, session, current.Value().incarnation, slot, provider.generation});
+        return Outcome::Success({providerIssuer_, admittedSession, current.Value().incarnation, slot, provider.generation});
     }
 
     /** @copydoc OpenXRNativeSession::OwnsFeatureProvider */
@@ -923,14 +957,16 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<NativeFeatureProviderBorrow>;
         if (controlThread_ != std::this_thread::get_id())
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (!OwnsFeatureProvider(handle))
+        const auto admitted = handle;
+        if (!OwnsFeatureProvider(admitted))
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        auto current = Borrow(handle.session_);
+        auto current = Borrow(admitted.session_);
         if (current.HasError())
             return Outcome::Failure(std::move(current).ErrorValue());
-        if (!OwnsFeatureProvider(handle))
+        if (!OwnsFeatureProvider(admitted))
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        return Outcome::Success({current.Value(), extensionEvidence_[handle.slot_].admission, featureProviders_[handle.slot_].function});
+        return Outcome::Success(
+            {current.Value(), extensionEvidence_[admitted.slot_].admission, featureProviders_[admitted.slot_].function});
     }
 
     /** @copydoc OpenXRNativeSession::RevokeFeatureProvider */

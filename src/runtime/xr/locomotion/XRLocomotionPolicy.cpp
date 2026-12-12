@@ -1,6 +1,7 @@
 #include "Horo/XR/XRLocomotionPolicy.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRLocomotionCutoff.h"
 
 #include <algorithm>
 #include <cmath>
@@ -88,6 +89,22 @@ namespace Horo::XR {
                    (sample.leftHand && sample.rightHand && (*hands)[0] != (*hands)[1] && current((*hands)[0]) && current((*hands)[1]));
         }
 
+        /** @brief A button can remain active without a pose, but never on a disconnected or replaced source. */
+        Result<void> ValidateActionSource(const std::optional<XRDeviceId> &source, bool actionAvailable,
+                                          const XRTrackingSnapshot &tracking) {
+            if (!source)
+                return Result<void>::Success();
+            if (!actionAvailable || !source->IsValid() || source->session != tracking.Session())
+                return RejectPolicy<void>(XRErrors::OperationInvalid);
+            const auto devices = tracking.Devices();
+            const auto device = std::ranges::find(devices, *source, &XRTrackedDeviceRecord::id);
+            if (device == devices.end())
+                return RejectPolicy<void>(XRErrors::IdentityStale);
+            if (device->state == XRTrackedDeviceState::Disconnected)
+                return RejectPolicy<void>(XRErrors::OperationUnavailable);
+            return Result<void>::Success();
+        }
+
         /** @brief Checks committed action values and provided calibrated pose coordinates. */
         bool ValidSample(const XRLocomotionSample &sample) noexcept {
             const auto finite = [](const std::optional<Math::Vec3> &position) {
@@ -96,10 +113,10 @@ namespace Horo::XR {
             const auto validYaw = [](float yaw) {
                 return std::abs(yaw) <= std::numbers::pi_v<float>;
             };
-            return sample.fixedStepNanoseconds > 0 && UnitAxis(sample.move.x) && UnitAxis(sample.move.y) && UnitAxis(sample.turn) &&
-                   validYaw(sample.gameplayYawRadians) && validYaw(sample.trackingYawRadians.value_or(0.0F)) &&
-                   validYaw(sample.trackingToGameplayYawRadians.value_or(0.0F)) && finite(sample.head) && finite(sample.leftHand) &&
-                   finite(sample.rightHand) && ValidPoseSources(sample);
+            return sample.fixedStepNanoseconds > 0 && UnitAxis(sample.move.x) && UnitAxis(sample.move.y) &&
+                   UnitAxis(sample.turn.value_or(0.0F)) && validYaw(sample.gameplayYawRadians) &&
+                   validYaw(sample.trackingYawRadians.value_or(0.0F)) && validYaw(sample.trackingToGameplayYawRadians.value_or(0.0F)) &&
+                   finite(sample.head) && finite(sample.leftHand) && finite(sample.rightHand) && ValidPoseSources(sample);
         }
 
         /** @brief Turns off policy emission on focus, visibility or tracking loss. */
@@ -163,15 +180,17 @@ namespace Horo::XR {
         }
 
         /** @brief Produces one absolute heading on an engage crossing after observed release. */
-        std::optional<Math::Quaternion> SnapHeading(const std::optional<XRSnapTurn> &turn, float action, float heading,
+        std::optional<Math::Quaternion> SnapHeading(const std::optional<XRSnapTurn> &turn, std::optional<float> action, float heading,
                                                     bool &armed) noexcept {
-            if (!turn)
+            if (!turn || !action) {
+                armed = false;
                 return {};
-            if (std::abs(action) <= turn->release)
+            }
+            if (std::abs(*action) <= turn->release)
                 armed = true;
-            if (std::abs(action) < turn->engage || !std::exchange(armed, false))
+            if (std::abs(*action) < turn->engage || !std::exchange(armed, false))
                 return {};
-            return Math::Quaternion::FromAxisAngle(Up, heading + std::copysign(turn->angleRadians, action));
+            return Math::Quaternion::FromAxisAngle(Up, heading + std::copysign(turn->angleRadians, *action));
         }
 
         /** @brief Applies the neutral transition without accepting a held action as a new edge. */
@@ -224,6 +243,10 @@ namespace Horo::XR {
         if (!useTeleport)
             return Result<Destination>::Success({});
         if (!sample.teleportPressed) {
+            next.teleportArmed = false;
+            return Result<Destination>::Success({});
+        }
+        if (!*sample.teleportPressed) {
             next.teleportArmed = true;
             return Result<Destination>::Success({});
         }
@@ -233,22 +256,30 @@ namespace Horo::XR {
         if (!owner)
             return explicitTeleport ? RejectPolicy<Destination>(XRErrors::OperationUnsupported) : Result<Destination>::Success({});
         auto result = owner->Resolve(sample);
-        if (result.HasValue() && result.Value() && !ValidDestination(*result.Value(), sample.scope.tracking))
+        if (result.HasError()) {
+            const auto code = result.ErrorValue().code.Value();
+            if (!explicitTeleport &&
+                (code == XRErrors::OperationUnavailable.code.Value() || code == XRErrors::OperationUnsupported.code.Value()))
+                return Result<Destination>::Success({});
+            return result;
+        }
+        if (result.Value() && !ValidDestination(*result.Value(), sample.scope.tracking))
             return RejectPolicy<Destination>(XRErrors::CoordinateSpaceIncompatible);
         return result;
     }
 
     /** @brief Resolves the selected translation and combines it with the current turn edge. */
     Result<Operation> XRLocomotionPolicy::Select(const XRLocomotionSample &sample, History &next) const {
-        const auto &cutoff = sample.scope.tracking;
-        const auto elapsed = cutoff.sampledAt.Nanoseconds() - next.cutoff.sampledAt.Nanoseconds();
-        if (elapsed < 0)
-            return RejectPolicy<Operation>(XRErrors::TrackingSnapshotStale);
+        const auto elapsed = sample.scope.tracking.sampledAt.Nanoseconds() - lastCutoff_.sampledAt.Nanoseconds();
         auto destination = SelectTeleport(sample, next);
         if (destination.HasError())
             return Result<Operation>::Failure(destination.ErrorValue());
         if (destination.Value()) {
-            next.snapArmed = false;
+            if (const auto &turn = profile_.turn; turn && sample.turn) {
+                const float action = std::abs(*sample.turn);
+                next.snapArmed = action <= turn->release || (next.snapArmed && action < turn->engage);
+            } else
+                next.snapArmed = false;
             return Result<Operation>::Success(*std::move(destination).Value());
         }
         const auto turn = SnapHeading(profile_.turn, sample.turn, sample.gameplayYawRadians, next.snapArmed);
@@ -302,16 +333,26 @@ namespace Horo::XR {
         if (sample.tick <= tick_ || sample.sequence <= sequence_ || sample.scope.player != player_ ||
             sample.scope.assignmentRevision != assignmentRevision_)
             return RejectPolicy<void>(XRErrors::IdentityStale);
-        if (const auto &cutoff = sample.scope.tracking; cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking))
+        const auto &cutoff = sample.scope.tracking;
+        if (cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking) ||
+            !LocomotionInternal::CurrentOrNewer(cutoff, latestCutoff_))
             return RejectPolicy<void>(XRErrors::TrackingSnapshotStale);
         return Result<void>::Success();
     }
 
     /** @brief Keeps tentative state private and contains foreign callback failures. */
     Result<Operation> XRLocomotionPolicy::ResolveOperation(const XRLocomotionSample &sample, History &next) {
+        if (next.turnSource != sample.turnSource) {
+            next.turnSource = sample.turnSource;
+            next.snapArmed = false;
+        }
+        if (next.teleportSource != sample.teleportSource) {
+            next.teleportSource = sample.teleportSource;
+            next.teleportArmed = false;
+        }
         if (next.neutralRequired) {
-            next.snapArmed = profile_.turn && std::abs(sample.turn) <= profile_.turn->release;
-            next.teleportArmed = !sample.teleportPressed;
+            next.snapArmed = profile_.turn && sample.turn && std::abs(*sample.turn) <= profile_.turn->release;
+            next.teleportArmed = sample.teleportPressed == false;
             return Result<Operation>::Success(NeutralOperation());
         }
         evaluating_ = true;
@@ -329,18 +370,31 @@ namespace Horo::XR {
         }
     }
 
-    /** @brief Publishes only a successful active observation; repeated poses never become a new baseline. */
+    /** @brief Updates pose baselines only at a fresh time and withdraws them immediately on source loss or replacement. */
     void XRLocomotionPolicy::Commit(const XRLocomotionSample &sample, History &next) {
-        if (const auto &cutoff = sample.scope.tracking; next.neutralRequired || cutoff.sampledAt != next.cutoff.sampledAt) {
-            next.cutoff = cutoff;
+        const bool refreshPose = next.neutralRequired || sample.scope.tracking.sampledAt != lastCutoff_.sampledAt;
+        if (refreshPose) {
             next.head = sample.head;
+            next.headSource = sample.headSource;
+        } else if (!sample.head || next.headSource != sample.headSource) {
+            next.head.reset();
+        }
+        if (refreshPose) {
             next.leftHand = sample.leftHand;
             next.rightHand = sample.rightHand;
             next.handSources = sample.handSources;
-            next.headSource = sample.headSource;
+        } else if (!sample.leftHand || !sample.rightHand || next.handSources != sample.handSources) {
+            next.leftHand.reset();
+            next.rightHand.reset();
         }
         next.neutralRequired = false;
         history_ = std::move(next);
+        RecordAcceptedSample(sample);
+    }
+
+    /** @copydoc XRLocomotionPolicy::RecordAcceptedSample */
+    void XRLocomotionPolicy::RecordAcceptedSample(const XRLocomotionSample &sample) noexcept {
+        lastCutoff_ = sample.scope.tracking;
         tick_ = sample.tick;
         sequence_ = sample.sequence;
     }
@@ -375,26 +429,34 @@ namespace Horo::XR {
     /** @copydoc XRLocomotionPolicy::EvaluateFrame */
     Result<XRLocomotionFrame> XRLocomotionPolicy::EvaluateFrame(const XRLocomotionSample &sample, const XRTrackingSnapshot &tracking) {
         using Frame = Result<XRLocomotionFrame>;
-        if (auto valid = ValidateScope(sample, tracking); valid.HasError())
+        // Keep the accepted Input sample stable across the call to the destination owner.
+        const auto admitted = sample;
+        if (auto valid = ValidateScope(admitted, tracking); valid.HasError())
             return Frame::Failure(valid.ErrorValue());
+        latestCutoff_ = admitted.scope.tracking;
         if (!Available(tracking)) {
             history_ = {};
-            tick_ = sample.tick;
-            sequence_ = sample.sequence;
+            RecordAcceptedSample(admitted);
             return Frame::Success({});
         }
-        if (!ValidSample(sample))
+        if (!ValidSample(admitted))
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationInvalid);
-        auto next = SameReference(history_.cutoff, sample.scope.tracking) ? history_ : History{};
-        auto operation = ResolveOperation(sample, next);
+        if (auto turn = ValidateActionSource(admitted.turnSource, admitted.turn.has_value(), tracking); turn.HasError())
+            return Frame::Failure(turn.ErrorValue());
+        if (auto teleport = ValidateActionSource(admitted.teleportSource, admitted.teleportPressed.has_value(), tracking);
+            teleport.HasError())
+            return Frame::Failure(teleport.ErrorValue());
+        auto next = SameReference(lastCutoff_, admitted.scope.tracking) ? history_ : History{};
+        auto operation = ResolveOperation(admitted, next);
         if (stopped_)
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationUnavailable);
         if (operation.HasError())
             return Frame::Failure(operation.ErrorValue());
-        Commit(sample, next);
+        Commit(admitted, next);
         if (operation.Value()) {
             const auto opacity = VignetteOpacity(*operation.Value());
-            return Frame::Success({XRLocomotionIntent{sample.scope, sample.tick, sample.sequence, *std::move(operation).Value()}, opacity});
+            return Frame::Success(
+                {XRLocomotionIntent{admitted.scope, admitted.tick, admitted.sequence, *std::move(operation).Value()}, opacity});
         }
         return Frame::Success({});
     }

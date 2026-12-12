@@ -153,7 +153,7 @@ namespace Horo::XR {
                 return Outcome::Failure(reference.ErrorValue());
             const auto stored = owner_->store_->Resolve(owner_->storeScope_, reference.Value());
             if (stored.HasError())
-                return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+                return Outcome::Failure(stored.ErrorValue());
             if (!stored.Value())
                 return Outcome::Success({});
             const auto &entry = *stored.Value();
@@ -171,7 +171,19 @@ namespace Horo::XR {
                 return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
             if (expectedRevision_ == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-            candidate_ = AtTime(*candidate_, now.Value());
+            auto candidate = AtTime(*candidate_, now.Value());
+            if (candidate.reference) {
+                const auto lookup = Resolve(now.Value());
+                if (lookup.HasError())
+                    return Result<void>::Failure(lookup.ErrorValue());
+                const auto current = owner_->CheckCurrent();
+                if (current.HasError())
+                    return Result<void>::Failure(current.ErrorValue());
+                if (owner_->revision_ != expectedRevision_)
+                    return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+                candidate = AtTime(lookup.Value(), current.Value());
+            }
+            candidate_ = candidate;
             armed_ = true;
             return Result<void>::Success();
         }
@@ -239,27 +251,30 @@ namespace Horo::XR {
         const auto revision = revision_;
         if (revision == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        const auto anchors = anchors_.lock();
-        if (!anchors)
-            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-        const auto snapshot = anchors->Read(liveScope_, id, now);
-        if (snapshot.HasError())
-            return Result<void>::Failure(snapshot.ErrorValue());
-        if (snapshot.Value().Observation().state != XRAnchorLocalization::Localized)
-            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        // Never keep the host's registry alive across protected-store callbacks.
+        const auto checkLocalized = [&]() -> Result<void> {
+            const auto anchors = anchors_.lock();
+            if (!anchors)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+            const auto snapshot = anchors->Read(liveScope_, id, now);
+            if (snapshot.HasError())
+                return Result<void>::Failure(snapshot.ErrorValue());
+            if (snapshot.Value().Observation().state != XRAnchorLocalization::Localized)
+                return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+            return Result<void>::Success();
+        };
+        if (const auto localized = checkLocalized(); localized.HasError())
+            return localized;
         const auto stored = store_->FindLive(storeScope_, id);
         if (stored.HasError())
-            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+            return Result<void>::Failure(stored.ErrorValue());
         const auto current = CheckCurrent();
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
         if (revision != revision_)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-        const auto revalidated = anchors->Read(liveScope_, id, now);
-        if (revalidated.HasError())
-            return Result<void>::Failure(revalidated.ErrorValue());
-        if (revalidated.Value().Observation().state != XRAnchorLocalization::Localized)
-            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (const auto localized = checkLocalized(); localized.HasError())
+            return localized;
         const auto &entry = stored.Value();
         if (!entry.reference.IsValid() || entry.expiresAtUnixSeconds <= current.Value())
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
@@ -332,14 +347,17 @@ namespace Horo::XR {
         using Outcome = Result<std::uint64_t>;
         if (std::this_thread::get_id() != owner_)
             return Outcome::Failure(MakeError(XRSessionErrors::WrongThread));
+        if (anchors_.expired())
+            return Outcome::Failure(MakeError(XRErrors::IdentityStale));
+        // A host-supplied clock may withdraw storage access while reading the time.
+        const auto now = store_->CurrentUnixSeconds();
+        if (const auto authorized = store_->Admit(storeScope_); authorized.HasError())
+            return Outcome::Failure(authorized.ErrorValue());
+        if (now == 0 || now < lastUnixSeconds_)
+            return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         const auto anchors = anchors_.lock();
         if (!anchors)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
-        if (const auto authorized = store_->Admit(storeScope_); authorized.HasError())
-            return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
-        const auto now = store_->CurrentUnixSeconds();
-        if (now == 0 || now < lastUnixSeconds_)
-            return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         const auto live = anchors->CheckScope(liveScope_);
         if (live.HasError())
             return Outcome::Failure(live.ErrorValue());

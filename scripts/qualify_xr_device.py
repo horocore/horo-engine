@@ -29,8 +29,14 @@ DESKTOP_PREFLIGHT_RECORD = "horo-xr-desktop-qualification-v2"
 DESKTOP_DISPLAY_PREFLIGHT_RECORD = "horo-xr-desktop-qualification-v3"
 DESKTOP_PREFLIGHT_MARKERS = frozenset(name.encode("ascii") for name in (
     "horo-xr-desktop-qualification-v1", DESKTOP_PREFLIGHT_RECORD, DESKTOP_DISPLAY_PREFLIGHT_RECORD,
+    "horo-xr-package-probe-v1", "horo-xr-package-probe-v2", "horo-xr-package-probe-failure-v1",
 ))
-ANDROID_RECEIPT_FIELDS = {"schema", "status", "stage", "artifact", "qualification", "device", "observed", "cleanup"}
+OBSERVATION_PREFIX_BYTES = max(map(len, DESKTOP_PREFLIGHT_MARKERS)) + 1
+DESKTOP_PREFLIGHT_TOKEN = re.compile(
+    rb"(?<=\s)(?:" + b"|".join(map(re.escape, sorted(DESKTOP_PREFLIGHT_MARKERS))) + rb")(?=\s)"
+)
+ANDROID_DEPLOYMENT_FIELDS = {"schema", "status", "stage", "artifact", "qualification", "device", "observed"}
+ANDROID_RECEIPT_FIELDS = ANDROID_DEPLOYMENT_FIELDS | {"cleanup"}
 DESKTOP_CONNECTIONS = {"Tethered": "tethered", "WirelessStreaming": "wireless-streaming"}
 DESKTOP_PREFLIGHT_MAXIMA = (65535, 65535, 4294967295, 4294967295, 4294967295, 4294967295, 16, 128, 15)
 DESKTOP_REQUIRED_ROUTES = 0b0011
@@ -39,7 +45,8 @@ DESKTOP_RENDERER = "vulkan"
 CATEGORIES = {"Reference", "Compatibility", "Enterprise", "Conditional", "Future"}
 LEVELS = {"StaticContract", "DeterministicFake", "SimulatorReplay",
           "RuntimeCompatibility", "PhysicalDeviceQualification"}
-STATUSES = {"Passed", "PassedWithLimitations", "Failed", "Blocked", "NotRun"}
+OBSERVED_STATUSES = {"Passed", "PassedWithLimitations", "Failed"}
+STATUSES = OBSERVED_STATUSES | {"Blocked", "NotRun"}
 CONNECTION_MODES = {"Tethered", "WirelessStreaming", "Standalone"}
 IDENTITY_FIELDS = (
     "buildSha256", "packageReceiptSha256", "headsetModel", "runtime", "runtimeVersion",
@@ -47,6 +54,7 @@ IDENTITY_FIELDS = (
     "driverClass", "driverVersion", "deviceClass", "connectionMode",
     "interactionProfile", "admittedExtensions",
 )
+STREAMING_CLIENT_FIELDS = {"application", "version", "operatingSystem", "operatingSystemVersion"}
 CORE_CHECKS = {"setup", "input", "displayEnumeration", "renderTiming",
                "comfort", "lifecycle", "recovery"}
 OPTIONAL_CHECKS = {"haptics", "optionalMR"}
@@ -91,6 +99,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 SOURCE_REVISION = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+/:@-]{0,127}")
 EXTENSION = re.compile(r"XR_[A-Za-z0-9_]{1,125}")
+NATIVE_INTERACTION_PROFILE = re.compile(r"/interaction_profiles/[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*")
 
 
 def require(condition: bool, message: str) -> None:
@@ -106,9 +115,13 @@ def unique_members(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
+def reject_non_json_constant(_: str) -> None:
+    raise ValueError("Invalid JSON numeric constant")
+
+
 def decode_record(data: bytes) -> object:
     require(len(data) <= MAX_RECORD_BYTES, "Record exceeds the size limit")
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members, parse_constant=reject_non_json_constant)
 
 
 def load_record(path: Path) -> object:
@@ -131,24 +144,35 @@ def verify_artifact(path: Path, digest: str, *, bounded_json: bool = False) -> b
     size = 0
     first_content = b""
     last_content = b""
+    observation_tail = b"\n"
     record_bytes = bytearray()
     with path.open("rb") as source:
         while chunk := source.read(1024 * 1024):
-            if bounded_json and not first_content:
+            if bounded_json:
+                observation_chunk = chunk if size else chunk.removeprefix(UTF8_BOM)
+                window = observation_tail + observation_chunk
+                require(b"horo-xr-" not in window or not DESKTOP_PREFLIGHT_TOKEN.search(window),
+                        "Physical observation refers to an XR preflight receipt")
+                observation_tail = window[-OBSERVATION_PREFIX_BYTES:]
+            if bounded_json and len(first_content) < OBSERVATION_PREFIX_BYTES:
                 prefix = chunk if size else chunk.removeprefix(UTF8_BOM)
-                first_content = prefix.lstrip()[:1]
-            if first_content == b"[":
+                if not first_content:
+                    prefix = prefix.lstrip()
+                first_content += prefix[:OBSERVATION_PREFIX_BYTES - len(first_content)]
+            if first_content.startswith(b"["):
                 last_content = chunk.rstrip()[-1:] or last_content
             size += len(chunk)
             require(size <= MAX_ARTIFACT_BYTES, f"Artifact exceeds the size budget: {digest}")
-            if first_content == b"{":
+            if first_content.startswith(b"{"):
                 require(size <= MAX_RECORD_BYTES, "Physical observation JSON exceeds the size limit")
             hasher.update(chunk)
             if size <= MAX_RECORD_BYTES:
                 record_bytes.extend(chunk)
-    require(first_content != b"[" or last_content != b"]" or size <= MAX_RECORD_BYTES,
+    require(not first_content.startswith(b"[") or last_content != b"]" or size <= MAX_RECORD_BYTES,
             "Physical observation JSON exceeds the size limit")
     require(size > 0 and hasher.hexdigest() == digest, f"Artifact content does not match {digest}")
+    require(not DESKTOP_PREFLIGHT_TOKEN.search(observation_tail + b"\n"),
+            "Physical observation refers to an XR preflight receipt")
     return bytes(record_bytes) if size <= MAX_RECORD_BYTES else None
 
 
@@ -159,6 +183,17 @@ def fields(value: object, required: set[str], name: str) -> dict:
 
 def is_token(value: object) -> bool:
     return isinstance(value, str) and value == value.strip() and TOKEN.fullmatch(value) is not None
+
+
+def is_desktop_target_label(value: object) -> bool:
+    """Match the native desktop probe's bounds on the exact UTF-8 target label bytes."""
+    if not isinstance(value, str) or not value or value.startswith("-"):
+        return False
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return len(encoded) < 256 and not any(byte < 0x20 or byte == 0x7f for byte in encoded)
 
 
 def is_digest(value: object) -> bool:
@@ -173,8 +208,20 @@ def in_set(value: object, choices: set[str]) -> bool:
     return isinstance(value, str) and value in choices
 
 
+def is_json_integer(value: object) -> bool:
+    """Exclude JSON booleans from integer fields."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def validate_identity(value: object, *, complete: bool) -> dict:
-    identity = fields(value, set(IDENTITY_FIELDS), "tuple")
+    keys = set(IDENTITY_FIELDS)
+    if isinstance(value, dict) and "streamingClient" in value:
+        keys.add("streamingClient")
+    identity = fields(value, keys, "tuple")
+    host = identity["hostPlatform"]
+    connection = identity["connectionMode"]
+    desktop_pcvr = (isinstance(host, str) and host.lower() in DESKTOP_HOSTS
+                    and isinstance(connection, str) and connection in DESKTOP_CONNECTIONS)
     for key in IDENTITY_FIELDS[:-1]:
         entry = identity[key]
         if entry is None and not complete:
@@ -183,6 +230,11 @@ def validate_identity(value: object, *, complete: bool) -> dict:
             require(in_set(entry, CONNECTION_MODES), "Invalid connection mode")
         elif key.endswith("Sha256"):
             require(is_digest(entry), f"Invalid digest in {key}")
+        elif desktop_pcvr and key in {"runtime", "headsetModel"}:
+            require(is_desktop_target_label(entry), f"Invalid identity in {key}")
+        elif key == "interactionProfile" and isinstance(entry, str) and entry.startswith("/"):
+            require(len(entry) <= 255 and NATIVE_INTERACTION_PROFILE.fullmatch(entry) is not None,
+                    "Invalid OpenXR interaction profile path")
         else:
             require(is_token(entry), f"Invalid identity in {key}")
     extensions = identity["admittedExtensions"]
@@ -190,13 +242,20 @@ def validate_identity(value: object, *, complete: bool) -> dict:
     require(all(isinstance(name, str) and EXTENSION.fullmatch(name) for name in extensions),
             "Invalid OpenXR extension name")
     require(extensions == sorted(set(extensions)), "Extensions must be unique and sorted")
+    if "streamingClient" in identity:
+        require(identity["connectionMode"] == "WirelessStreaming", "Streaming client requires a wireless streaming tuple")
+        client = fields(identity["streamingClient"], STREAMING_CLIENT_FIELDS, "streaming client")
+        for key in sorted(STREAMING_CLIENT_FIELDS):
+            require(is_token(client[key]), f"Invalid identity in streaming client {key}")
+    elif complete and identity["connectionMode"] == "WirelessStreaming":
+        raise ValueError("Wireless streaming requires a client identity")
     return identity
 
 
 def validate_check(value: object, name: str) -> None:
     check = fields(value, {"status", "evidenceSha256", "issue"}, f"{name} check")
     require(in_set(check["status"], STATUSES), f"Invalid {name} status")
-    if check["status"] in {"Passed", "PassedWithLimitations", "Failed"}:
+    if check["status"] in OBSERVED_STATUSES:
         require(is_digest(check["evidenceSha256"]), f"{name} requires observed evidence")
     elif check["evidenceSha256"] is not None:
         require(is_digest(check["evidenceSha256"]), f"Invalid {name} evidence digest")
@@ -217,14 +276,14 @@ def validate_display_values(display: dict) -> None:
     """Validate the bounded display values shared by the capture and smoke record."""
     refresh = display["refreshMilliHertz"]
     require(isinstance(refresh, list) and len(refresh) <= MAX_DISPLAY_RATES, "Invalid refresh inventory")
-    require(all(type(rate) is int and 0 < rate <= 1_000_000 for rate in refresh),
+    require(all(is_json_integer(rate) and 0 < rate <= 1_000_000 for rate in refresh),
             "Refresh values must be positive integer millihertz")
     require(refresh == sorted(set(refresh)), "Refresh values must be unique and sorted")
     views = display["viewExtents"]
     require(isinstance(views, list) and len(views) in {1, 2, 4}, "Invalid runtime view count")
     for view in views:
         extent = fields(view, {"width", "height"}, "view extent")
-        require(all(type(size) is int and 0 < size <= 65536 for size in extent.values()), "Invalid runtime view extent")
+        require(all(is_json_integer(size) and 0 < size <= 65536 for size in extent.values()), "Invalid runtime view extent")
 
 
 def check_display_capture(data: bytes, record: dict) -> None:
@@ -233,7 +292,7 @@ def check_display_capture(data: bytes, record: dict) -> None:
     require(len(data) <= MAX_RECORD_BYTES, "Display capture exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == display["evidenceSha256"], "Display capture digest does not match")
     capture = fields(decode_record(data), DISPLAY_CAPTURE_FIELDS, "display capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported display capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported display capture schema")
     validate_identity(capture["tuple"], complete=True)
     validate_provenance(capture["provenance"], capture["tuple"], observed=True)
     require(capture["tuple"] == record["tuple"], "Display capture is from a different product tuple")
@@ -245,7 +304,7 @@ def check_display_capture(data: bytes, record: dict) -> None:
 
 def validate_timing_limits(value: object) -> None:
     limits = fields(value, set(TIMING_LIMITS), "render timing limits")
-    require(all(type(limits[name]) is int and lower <= limits[name] <= upper
+    require(all(is_json_integer(limits[name]) and lower <= limits[name] <= upper
                 for name, (lower, upper) in TIMING_LIMITS.items()), "Invalid render timing limits")
 
 
@@ -255,14 +314,15 @@ def check_render_timing(data: bytes, record: dict, limits: dict) -> None:
     digest = record["checks"]["renderTiming"]["evidenceSha256"]
     require(hashlib.sha256(data).hexdigest() == digest, "Render timing capture digest does not match")
     capture = fields(decode_record(data), RENDER_TIMING_CAPTURE_FIELDS, "render timing capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported render timing capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported render timing capture schema")
     require(capture["tuple"] == record["tuple"], "Render timing capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], "Render timing capture is from a different smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     refresh = capture["targetRefreshMilliHertz"]
-    require(type(refresh) is int and refresh in record["display"]["refreshMilliHertz"], "Render timing target was not enumerated")
+    require(is_json_integer(refresh) and refresh in record["display"]["refreshMilliHertz"], "Render timing target was not enumerated")
     duration, frames, peak, missed, failures = (capture[name] for name in (
         "durationNs", "frameCount", "peakFrameIntervalNs", "missedDeadlines", "swapchainFailures"))
-    require(all(type(value) is int for value in (duration, frames, peak, missed, failures)) and
+    require(all(is_json_integer(value) for value in (duration, frames, peak, missed, failures)) and
             0 < peak <= duration <= MAX_TIMING_WINDOW_NS and
             0 < frames <= MAX_TIMING_FRAMES and 0 <= missed <= frames and 0 <= failures <= frames,
             "Invalid render timing measurements")
@@ -282,13 +342,17 @@ def check_render_timing_file(path: Path, record: dict, limits: dict) -> None:
 def validate_summary(status: str, checks: dict) -> None:
     """Reject aggregate outcomes that contradict the individual observations."""
     check_statuses = {check["status"] for check in checks.values()}
-    if status == "Passed":
+    require("Failed" not in check_statuses or status == "Failed", "A failed check requires a Failed record")
+    if status == "Failed":
+        require("Failed" in check_statuses, "A Failed record requires a failed check")
+    elif status == "Passed":
         require(check_statuses == {"Passed"}, "A fully passed record requires every check to pass")
     elif status == "PassedWithLimitations":
-        require("Failed" not in check_statuses, "A failed check requires a Failed record")
         require(bool(check_statuses & {"Passed", "PassedWithLimitations"}),
                 "A record passed with limitations requires a passing observation")
         require(check_statuses != {"Passed"}, "Record the limitation in the affected check")
+    elif status == "Blocked":
+        require(bool(check_statuses & {"Blocked", "NotRun"}), "A Blocked record requires an incomplete check")
     elif status == "NotRun":
         require(check_statuses == {"NotRun"}, "A NotRun record cannot contain completed checks")
 
@@ -315,13 +379,19 @@ def validate_provenance(value: object, identity: dict, *, observed: bool) -> Non
     """Validate the test identity and any independently captured Android system build."""
     keys = {"testPlan", "runId"}
     if isinstance(value, dict):
-        keys |= value.keys() & {"sourceRevision", "androidDeviceBuildSha256"}
+        keys |= value.keys() & {"sourceRevision", "androidDeviceBuildSha256", "androidAbi", "androidApi"}
     provenance = fields(value, keys, "provenance")
     if "sourceRevision" in provenance:
         require(is_source_revision(provenance["sourceRevision"]), "Invalid device evidence source revision")
     if "androidDeviceBuildSha256" in provenance:
         require(is_digest(provenance["androidDeviceBuildSha256"]), "Invalid Android system build digest")
         require(is_standalone_android(identity), "Android system build digest requires a standalone Android tuple")
+    if "androidAbi" in provenance or "androidApi" in provenance:
+        require(is_standalone_android(identity) and "androidDeviceBuildSha256" in provenance,
+                "Android platform evidence requires a standalone Android build")
+        require(in_set(provenance.get("androidAbi"), {"arm64-v8a", "x86_64"}), "Invalid Android evidence ABI")
+        api = provenance.get("androidApi")
+        require(is_json_integer(api) and 0 < api <= 65535, "Invalid Android evidence API level")
     require(is_token(provenance["testPlan"]), "Missing test-plan revision")
     require(is_token(provenance["runId"]) if observed else provenance["runId"] is None or is_token(provenance["runId"]),
             "Missing or invalid provenance run identity")
@@ -329,34 +399,34 @@ def validate_provenance(value: object, identity: dict, *, observed: bool) -> Non
 
 def validate_record(value: object) -> dict:
     record = fields(value, SMOKE_RECORD_FIELDS, "record")
-    require(type(record["schemaVersion"]) is int and record["schemaVersion"] == 1, "Unsupported XR evidence schema")
+    require(is_json_integer(record["schemaVersion"]) and record["schemaVersion"] == 1, "Unsupported XR evidence schema")
     require(in_set(record["category"], CATEGORIES), "Invalid planning category")
     require(in_set(record["evidenceLevel"], LEVELS), "Invalid evidence level")
     require(in_set(record["status"], STATUSES), "Invalid record status")
-    observed = record["status"] not in {"Blocked", "NotRun"}
-    validate_identity(record["tuple"], complete=observed and record["evidenceLevel"] == "PhysicalDeviceQualification")
-    validate_provenance(record["provenance"], record["tuple"], observed=observed)
     checks = fields(record["checks"], ALL_CHECKS, "checks")
     for name, check in checks.items():
         validate_check(check, name)
     validate_summary(record["status"], checks)
+    # A run blocked partway through still needs an exact identity for its completed checks.
+    observed = any(check["status"] in OBSERVED_STATUSES for check in checks.values())
+    validate_identity(record["tuple"], complete=observed and record["evidenceLevel"] == "PhysicalDeviceQualification")
+    validate_provenance(record["provenance"], record["tuple"], observed=observed)
     validate_display_check(record["display"], checks["displayEnumeration"])
     return record
 
 
 def validate_declaration(value: object, optional: set[str]) -> dict:
-    """Validate an exact tuple and the scope of any optional MR claim."""
-    claims_mr = "optionalMR" in optional
+    """Validate an exact tuple and the declared scope of mixed-reality evidence."""
     keys = {"tuple", "testPlan"}
-    if claims_mr:
+    if "optionalMR" in optional or (isinstance(value, dict) and "mixedRealityCapabilities" in value):
         keys.add("mixedRealityCapabilities")
     expected = fields(value, keys, "release declaration")
     require(is_token(expected["testPlan"]), "Missing required test-plan revision")
     validate_identity(expected["tuple"], complete=True)
-    if claims_mr:
+    if "mixedRealityCapabilities" in expected:
         capabilities = expected["mixedRealityCapabilities"]
         require(isinstance(capabilities, list) and 0 < len(capabilities) <= len(MR_CAPABILITIES),
-                "An optionalMR claim requires declared MR capabilities")
+                "Mixed reality requires declared MR capabilities")
         require(all(isinstance(name, str) and name in MR_CAPABILITIES for name in capabilities),
                 "Invalid declared MR capability")
         require(len(set(capabilities)) == len(capabilities), "Duplicate declared MR capability")
@@ -365,6 +435,11 @@ def validate_declaration(value: object, optional: set[str]) -> dict:
             missing = MR_CAPABILITIES[capability].extensions - admitted
             require(not missing, f"Declared {capability} capability is missing admitted OpenXR extensions {', '.join(sorted(missing))}")
     return expected
+
+
+def reported_mixed_reality(record: dict) -> bool:
+    """A positive MR result requires a typed observation even outside a release claim."""
+    return record["checks"]["optionalMR"]["status"] in {"Passed", "PassedWithLimitations"}
 
 
 def check_mixed_reality_capture(data: bytes, record: dict, capabilities: list[str]) -> None:
@@ -377,10 +452,11 @@ def check_mixed_reality_capture(data: bytes, record: dict, capabilities: list[st
     except (ValueError, RecursionError) as error:
         raise ValueError("Invalid mixed reality capture JSON") from error
     capture = fields(document, MIXED_REALITY_CAPTURE_FIELDS, "mixed reality capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported mixed reality capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported mixed reality capture schema")
     require(capture["evidenceLevel"] == "PhysicalDeviceQualification", "Mixed reality capture requires physical headset evidence")
     require(capture["tuple"] == record["tuple"], "Mixed reality capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], "Mixed reality capture is from a different smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     results = fields(capture["capabilities"], set(capabilities), "mixed reality capabilities")
     for name, observed in results.items():
         checks = fields(observed, MR_COMMON_CHECKS | MR_CAPABILITIES[name].extra_checks, f"{name} evidence")
@@ -395,9 +471,12 @@ def check_physical_gate(record: dict, declaration: object, optional: set[str], *
     require(record["status"] in {"Passed", "PassedWithLimitations"}, "Physical smoke record did not pass")
     for name in sorted(CORE_CHECKS | optional):
         require(record["checks"][name]["status"] == "Passed", f"Required physical check {name} did not pass")
-    if "optionalMR" in optional:
-        require(mr_capture is not None, "Required mixed reality capture was not provided")
+    if reported_mixed_reality(record):
+        require("mixedRealityCapabilities" in expected, "Reported mixed reality requires declared capabilities")
+        require(mr_capture is not None, "Reported mixed reality capture was not provided")
         check_mixed_reality_capture(mr_capture, record, expected["mixedRealityCapabilities"])
+    else:
+        require(mr_capture is None, "Mixed reality capture requires a reported result")
 
 
 def physical_check_capture(path: Path, record: dict, check: str) -> str:
@@ -408,19 +487,23 @@ def physical_check_capture(path: Path, record: dict, check: str) -> str:
     digest = record["checks"][check]["evidenceSha256"]
     require(hashlib.sha256(data).hexdigest() == digest, f"{check} capture digest does not match")
     capture = fields(decode_record(data), PHYSICAL_CHECK_RECEIPT_FIELDS, f"{check} capture")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, f"Unsupported {check} capture schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, f"Unsupported {check} capture schema")
     require(capture["evidenceLevel"] == record["evidenceLevel"], f"{check} capture must identify physical evidence")
     require(capture["check"] == check, f"{check} capture is for a different check")
     require(capture["tuple"] == record["tuple"], f"{check} capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], f"{check} capture is from a different smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     artifact = capture["artifactSha256"]
     require(is_digest(artifact), "Missing or invalid artifact digest")
     return artifact
 
 
 def required_physical_check_receipts(record: dict, optional: set[str]) -> Iterator[tuple[str, str]]:
-    """List the required checks whose captures use the generic receipt format."""
-    for check in sorted((CORE_CHECKS | optional) - SPECIALIZED_PHYSICAL_CHECKS):
+    """List generic receipts required by the gate or by a reported haptics result."""
+    checks = CORE_CHECKS | optional
+    if record["checks"]["haptics"]["status"] in {"Passed", "PassedWithLimitations"}:
+        checks.add("haptics")
+    for check in sorted(checks - SPECIALIZED_PHYSICAL_CHECKS):
         yield check, record["checks"][check]["evidenceSha256"]
 
 
@@ -468,25 +551,27 @@ def private_xr_observation_key(key: str) -> bool:
 def verify_observation_record(capture: dict, record: dict) -> None:
     """Check redaction and any embedded qualification claim in the observation."""
     require(not any(map(private_xr_observation_key, capture)), "Physical observation contains a private XR field")
-    require(not ANDROID_RECEIPT_FIELDS <= capture.keys(), "Physical observation refers to an XR preflight receipt")
+    require(not ANDROID_DEPLOYMENT_FIELDS <= capture.keys(), "Physical observation refers to an XR preflight artifact")
     if {"tuple", "provenance", "evidenceLevel"}.isdisjoint(capture):
         return
     require(not PHYSICAL_CHECK_RECEIPT_FIELDS <= capture.keys(), "Physical observation refers to a physical check receipt")
     require(not SMOKE_RECORD_FIELDS <= capture.keys(), "Physical observation refers to a smoke summary")
     require(OBSERVATION_IDENTITY_FIELDS <= capture.keys(), "Physical observation is missing qualification identity")
-    require(type(capture["schemaVersion"]) is int and capture["schemaVersion"] == 1, "Unsupported physical observation schema")
+    require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported physical observation schema")
     require(capture.get("evidenceLevel", record["evidenceLevel"]) == record["evidenceLevel"],
             "Physical observation must identify physical evidence")
     require(capture["tuple"] == record["tuple"] and capture["provenance"] == record["provenance"],
             "Physical observation capture is from a different product tuple or smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     require(not any(required <= capture.keys() for required in SPECIALIZED_CAPTURE_FIELDS),
             "Physical observation refers to a specialized XR capture")
 
 
 def verify_physical_observations(root: Path, record: dict, observations: set[str],
-                                 *, preflight_artifacts: frozenset[str] = frozenset()) -> None:
+                                 *, preflight_artifacts: frozenset[str] = frozenset(),
+                                 other_products: frozenset[str] = frozenset()) -> None:
     """Validate direct observations, including embedded qualification identities."""
-    product_artifacts = {record["tuple"]["buildSha256"], record["tuple"]["packageReceiptSha256"]}
+    product_artifacts = other_products | {record["tuple"]["buildSha256"], record["tuple"]["packageReceiptSha256"]}
     require(observations.isdisjoint(preflight_artifacts), "Physical observation refers to an XR preflight artifact")
     for artifact in sorted(observations):
         require(artifact not in product_artifacts, "Physical observation refers to a product build or package receipt")
@@ -494,8 +579,6 @@ def verify_physical_observations(root: Path, record: dict, observations: set[str
         if data is None:
             continue
         candidate = data.removeprefix(UTF8_BOM).lstrip()
-        require(candidate.partition(b" ")[0] not in DESKTOP_PREFLIGHT_MARKERS,
-                "Physical observation refers to an XR preflight receipt")
         for capture in observation_records(candidate):
             verify_observation_record(capture, record)
 
@@ -549,6 +632,10 @@ def check_desktop_display_field(field: str) -> int:
 def check_desktop_preflight(data: bytes, identity: dict, receipt_digest: str,
                             component_digest: str | None = None) -> int | None:
     """Match a retired package probe to its tuple and return the view count when measured."""
+    require(receipt_digest != identity["buildSha256"], "Desktop preflight receipt cannot identify the qualified executable")
+    require(component_digest is None or component_digest not in {
+        identity["buildSha256"], identity["packageReceiptSha256"], receipt_digest,
+    }, "Desktop component identity cannot identify a product artifact or preflight receipt")
     require(0 < len(data) <= MAX_DESKTOP_PREFLIGHT_BYTES, "Desktop preflight exceeds the size limit")
     require(hashlib.sha256(data).hexdigest() == receipt_digest,
             "Desktop preflight does not match the declared receipt digest")
@@ -577,11 +664,12 @@ def check_desktop_preflight(data: bytes, identity: dict, receipt_digest: str,
     return view_count
 
 
-def check_desktop_preflight_file(path: Path, identity: dict, preflight: str | None, component: str | None) -> None:
-    """Verify either the package receipt itself or an independently identified preflight."""
+def check_desktop_preflight_file(path: Path, identity: dict, preflight: str | None, component: str | None) -> frozenset[str]:
+    """Verify the receipt and return the artifact identities reserved for Desktop preflight."""
     digest = desktop_receipt_digest(identity["packageReceiptSha256"], preflight, component)
     with path.open("rb") as receipt:
         check_desktop_preflight(receipt.read(MAX_DESKTOP_PREFLIGHT_BYTES + 1), identity, digest, component)
+    return frozenset((digest,)) if component is None else frozenset((digest, component))
 
 
 def parse_options(parser: argparse.ArgumentParser) -> argparse.Namespace:
@@ -599,7 +687,7 @@ def parse_options(parser: argparse.ArgumentParser) -> argparse.Namespace:
     parser.add_argument("--android-preflight-declaration", type=Path, help="Independent Android preflight declaration")
     parser.add_argument("--android-apk", type=Path, help="Exact diagnostic APK identified by the Android preflight declaration")
     parser.add_argument("--require", choices=sorted(OPTIONAL_CHECKS), action="append", default=[])
-    parser.add_argument("--mr-capture", type=Path, help="Redacted physical MR capability evidence for --require optionalMR")
+    parser.add_argument("--mr-capture", type=Path, help="Redacted physical capability evidence for a reported MR result")
     options = parser.parse_args()
     if options.require and options.expect is None:
         parser.error("--require needs --expect")
@@ -610,8 +698,10 @@ def parse_options(parser: argparse.ArgumentParser) -> argparse.Namespace:
     timing = (options.render_timing_capture, options.render_timing_limits)
     if any(timing) and (not all(timing) or options.display_capture is None):
         parser.error("Render timing requires --render-timing-capture, --render-timing-limits and --display-capture")
-    if (options.mr_capture is not None) != ("optionalMR" in options.require):
-        parser.error("--mr-capture and --require optionalMR must be used together")
+    if "optionalMR" in options.require and options.mr_capture is None:
+        parser.error("--require optionalMR needs --mr-capture")
+    if options.mr_capture is not None and options.expect is None:
+        parser.error("--mr-capture needs --expect")
     if options.desktop_preflight is not None and options.expect is None:
         parser.error("--desktop-preflight needs --expect")
     if options.desktop_preflight is None and (options.desktop_preflight_sha256 is not None or options.desktop_component_sha256 is not None):
@@ -641,10 +731,16 @@ def main() -> int:
                 with options.mr_capture.open("rb") as source:
                     mr_capture = source.read(MAX_RECORD_BYTES + 1)
             check_physical_gate(record, load_record(options.expect), set(options.require), mr_capture=mr_capture)
-        android_artifacts = validate_android_capture(options, record) if options.android_preflight is not None else frozenset()
+        preflight_artifacts = frozenset()
+        if options.android_preflight is not None:
+            preflight_artifacts = validate_android_capture(options, record)
+        if options.desktop_preflight is not None:
+            preflight_artifacts |= check_desktop_preflight_file(
+                options.desktop_preflight, record["tuple"], options.desktop_preflight_sha256, options.desktop_component_sha256,
+            )
         if options.physical_check_evidence_dir is not None:
             verify_physical_checks(options.physical_check_evidence_dir, record, set(options.require),
-                                   preflight_artifacts=android_artifacts)
+                                   preflight_artifacts=preflight_artifacts)
         if options.display_capture is not None:
             with options.display_capture.open("rb") as source:
                 check_display_capture(source.read(MAX_RECORD_BYTES + 1), record)
@@ -652,9 +748,6 @@ def main() -> int:
             limits = load_record(options.render_timing_limits)
             validate_timing_limits(limits)
             check_render_timing_file(options.render_timing_capture, record, limits)
-        if options.desktop_preflight is not None:
-            check_desktop_preflight_file(options.desktop_preflight, record["tuple"], options.desktop_preflight_sha256,
-                                         options.desktop_component_sha256)
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"XR qualification record rejected: {error}\n")
     print("Physical smoke evidence matches the declaration" if options.expect else "XR evidence record is valid")

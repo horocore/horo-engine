@@ -684,9 +684,15 @@ namespace Horo::Application::Internal {
     }
 
     namespace {
-        /** @brief Copies only finite counters from the selected world's latest committed AI work. */
-        HeadlessAiHealth CollectAiHealth(const WorldRecord &record, const std::uint64_t committedTick) {
+        /** @brief Reads bounded counters from the current AI roster and latest committed work. */
+        std::optional<HeadlessAiHealth> CollectAiHealth(const WorldRecord &record, const std::uint64_t committedTick) {
+            const auto roster = record.ai->Snapshot();
+            if (roster.HasError())
+                return std::nullopt;
             HeadlessAiHealth health;
+            health.degradedAgents = static_cast<std::size_t>(
+                std::ranges::count(roster.Value().Agents(), AI::AiAgentActivationState::Degraded, &AI::AiAgentRuntimeRecord::state));
+            health.degraded = health.degradedAgents != 0;
             if (record.navigationPath) {
                 health.crowdPressure = record.navigationPath->CrowdPressure(committedTick);
                 health.crowdMetrics = record.navigationPath->CrowdMetrics(committedTick);
@@ -703,7 +709,8 @@ namespace Horo::Application::Internal {
                 health.deferred = report->deferred;
                 health.exhausted = report->exhausted;
                 health.failed = report->failed;
-                health.degraded = report->failed != 0 || report->exhausted != 0 || report->firstFailure || report->firstAdvisoryFailure;
+                health.degraded = health.degraded || report->failed != 0 || report->exhausted != 0 || report->firstFailure ||
+                                  report->firstAdvisoryFailure;
             }
             if (health.crowdPressure)
                 health.degraded = health.degraded || health.crowdPressure->IsSaturated();

@@ -73,6 +73,7 @@ namespace Horo::Audio::Backend {
             auto wrongBus = fixture.route;
             wrongBus.bus.owner = AudioRuntimeId::Create(10).Value();
             CHECK(ReadAudioMonitorBlock(buffer, wrongBus, {5, 21'000}, block, pcm) == AudioMonitorRead::Cancelled);
+            CHECK(ReadAudioMonitorBlock(buffer, fixture.route, {6, 21'000}, block, pcm) == AudioMonitorRead::Cancelled);
             CHECK((pcm == std::array{0.0F, 0.0F, 99.0F}));
             REQUIRE(ReadAudioMonitorBlock(buffer, fixture.route, {5, 21'000}, block, pcm) == AudioMonitorRead::Copied);
             CHECK(block.sequence == 1);

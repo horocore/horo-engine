@@ -1030,9 +1030,13 @@ replacement starts a new revision with an empty undo and redo history.
 
 **Merge Disk Changes into Draft** compares the accepted revision, the draft
 and the current disk files. It combines independent graph and layout edits and
-reconciles placements by node ID. Divergent graph edits or incompatible
-placements leave the draft and both disk files available. A successful merge
-adopts the disk revision as the new save base and starts a new undo history.
+reconciles placements by node ID. Behavior Tree edits merge by stable node and
+edge identity when the Tree and Decision metadata match and the combined
+topology validates. Utility edits merge canonical options and score bindings
+by their stable identities. Overlapping records, incompatible topology or
+conflicting placements leave the draft and both disk files available. A
+successful merge adopts the disk revision as the new save base and starts a
+new undo history.
 
 **Keep Local Draft for Next Save** accepts the current disk identities as the
 save base and keeps the local graph and layout in memory. A later explicit save
@@ -1045,6 +1049,8 @@ Query merge combines independent display, result-contract and stage changes.
 The staged result must pass the Query descriptor registry and authoring
 validation. Keeping the local draft accepts the current registered source and
 metadata as the next save's base.
+Moving adjacent point Query tests updates their authored execution order in
+one history entry. Stage IDs and properties remain bound to the same tests.
 
 Query autosave captures the authored Query into the shared AI document recovery
 queue. Each checkpoint records the accepted source bytes and metadata digest.
@@ -1132,15 +1138,30 @@ The task palette projects roles, capabilities and source origin from the
 admitted provider catalog. Family-specific authoring restrictions disable the
 affected rows with a reason. The catalog supplies inert data for the inspector,
 while shared editor controls and validated document commands own any edit.
+An open palette selection is scoped to the exact ordered visible provider rows.
+Saved schema or filter changes that alter those rows require opening the picker
+again before selecting a provider.
 Compilation is revision-correlated derived work and does not clear dirty state.
 Live PIE blackboards, nodes, tasks and query results never enter document history;
 importing reviewed runtime data requires a separate typed editor command.
+
+The Files creation dialog can start a Behavior Tree with a query Task. An
+explicit review captures its saved query and Blackboard and lists the writable
+keys compatible with the registered Task and query result. Creation rechecks
+those sources and the selected Task generation through the shared authored
+asset publisher. The dialog draws the detached review without reading project
+files or running query providers.
 
 The `BlackboardSchemaDocument` authoring model pairs ordered source rows with the
 immutable schema validated by `BlackboardSchema::Capture`. Display edits retain
 the same runtime projection and stable key IDs. A command creates an exact
 semantic history entry only after the candidate validates. Changing or deleting
 a key from the opened durable source requires a reference-resolution transaction.
+Collection defaults retain their element type and order. The shared key form
+can author an empty collection explicitly, including for a required key. It
+can append, replace and remove Boolean, numeric and world-coordinate items
+within the key's declared capacity. An edited item commits only after its full
+typed input validates. Removing the last item leaves an explicit empty default.
 The model opens the registered `core.blackboard_schema` source and encodes its
 validated revision for the shared source writer. The authoring envelope retains
 labels and row order. Legacy semantic-only assets open with unlabeled rows in
@@ -1181,10 +1202,14 @@ Decision document tabs project canonical graph nodes, pins and edges into a
 shared visual snapshot. The private imgui-node-editor adapter owns canvas
 navigation and selection for each open revision. Selected authored nodes and
 links drive their family controls. State Machine link gestures submit normal
-revision-fenced document commands. A released drag or explicitly accepted
-automatic layout records bounded logical placement by stable node identity in
-the same document history. The canonical .meta sidecar binds placement to
-both the Asset Registry and graph identities. It has its own accepted file
+revision-fenced document commands. Connecting an existing Behavior Tree branch
+input to another supported composite output moves the branch through the same
+history. The edit retains the branch and edge identities and keeps the relative
+order of existing siblings. The controller checks both parents' child limits
+and validates the complete tree before committing the new connection. A node
+placement drag or explicitly accepted automatic layout records bounded logical
+positions by stable node identity in the same document history. The canonical
+.meta sidecar binds placement to both the Asset Registry and graph identities. It has its own accepted file
 identity and publication receipt under the Project mutation lease. Saving
 placement alone leaves runtime source bytes untouched. Each durable receipt
 advances its own saved baseline, so a failed second write keeps its changes
@@ -1208,6 +1233,10 @@ source decoder. The same Decision compiler checks cycles, dependency bounds,
 Blackboard compatibility and providers before authoring, replay and save
 publication. The source retains the reviewed graph identity and exact graph
 schema version. Cross-family and legacy calls remain inspectable.
+Problems can open a matching node in the registered saved subtree or a key in
+the shared saved Blackboard. Each action stays bound to its exact report row
+and document revision. A subtree document with an unsaved draft or a different
+source revision keeps its current state and the caller remains focused.
 
 The workspace usage review submits one bounded Project-owned read of the exact
 durable schema bytes and registered Decision and Environment Query sources. The

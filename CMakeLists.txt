@@ -208,7 +208,7 @@ endforeach()
 # Native prefab gameplay fixtures link the Scene runtime closure into a module.
 # Keep this host-only link closure independent from the exported Physics SDK.
 foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
-        HoroAnimationSceneModel HoroGameplayAiIntegration HoroAISceneIntegration
+        HoroRuntimeSceneDefinition HoroAnimationSceneModel HoroGameplayAiIntegration HoroAISceneIntegration
         HoroRuntimeUi HoroAudioApi HoroAudioSceneModel HoroVfxApi HoroAI HoroNavigationApi HoroRenderApi harfbuzz)
     get_target_property(target_type ${target} TYPE)
     if(target_type STREQUAL "STATIC_LIBRARY")

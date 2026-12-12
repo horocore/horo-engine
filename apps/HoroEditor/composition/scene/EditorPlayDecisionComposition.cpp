@@ -1,13 +1,36 @@
 #include "EditorProjectSceneHostOwner.h"
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/AiAssetTypes.h"
 #include "Horo/Application/ProjectAiSettings.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
 #include <array>
 #include <new>
+#include <utility>
 
 namespace Horo::Application::Internal::EditorProjectSceneDetail {
     namespace {
+        /** @brief Projects the already-selected runtime timing without publishing an execution contract. */
+        std::optional<Editor::EditorPlayDecisionTiming> DescribeDecisionTiming(AI::AiCookedDecisionTiming timing) noexcept {
+            using Timing = Editor::EditorPlayDecisionTiming;
+            using enum AI::AiCookedDecisionTiming;
+            switch (timing) {
+                case Deterministic:
+                    return Timing::Deterministic;
+                case BestEffortExternalFeedback:
+                    return Timing::ExternalFeedback;
+                case BestEffortReactive:
+                    return Timing::ReactivePerception;
+                case BestEffortQueries:
+                    return Timing::AdaptiveQueries;
+                case BestEffortRelevance:
+                    return Timing::SimulationRelevance;
+            }
+            return std::nullopt;
+        }
+
         /** @brief Authoritative scheduler settings and the effective development grant for one Play startup. */
         struct EditorDecisionPolicy final {
             AI::AiTaskSchedulerSettings scheduler;
@@ -78,6 +101,14 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                  .entity = report->entity,
                                                  .graph = origin.asset,
                                                  .node = origin.node};
+    }
+
+    /** @copydoc Editor::EditorPlaySceneHost::ReadActiveAiPolicy */
+    std::optional<Editor::EditorPlayAiPolicy> ProjectPlaySceneHost::ReadActiveAiPolicy() const noexcept {
+        if (sceneClosed_ || !scenes_ || std::this_thread::get_id() != ownerLane_)
+            return std::nullopt;
+        const auto scene = scenes_->ActiveScene();
+        return scene && scene->IsCurrent() ? activeAiPolicy_ : std::nullopt;
     }
 
     /** @copydoc Editor::EditorPlaySceneHost::AgentInspectionTick */
@@ -166,7 +197,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
     /** @copydoc ProjectPlaySceneHost::HasDecisionBreakpoint */
     bool ProjectPlaySceneHost::HasDecisionBreakpoint(const AI::DecisionStepTrace &trace,
                                                      const Editor::EditorPlayDecisionBreakpoint &breakpoint) {
-        if (!breakpoint.graph.IsValid() || !breakpoint.node.IsValid())
+        if (!breakpoint.graph.IsValid() || !breakpoint.node.IsValid() || breakpoint.planDigest != trace.Header().planDigest)
             return false;
         return std::ranges::any_of(trace.Records(), [&](const AI::DecisionStepRecord &record) {
             return record.kind != AI::DecisionStepRecordKind::UtilityScore && breakpoint.graph == record.occurrence.graph &&
@@ -180,7 +211,6 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             !HasDecisionBreakpoint(*committedDecisionTrace_, *command.breakpoint))
             return false;
         decisionDebug_->breakpoint = command.breakpoint;
-        decisionBreakpointPlan_ = committedDecisionTrace_->Header().planDigest;
         return true;
     }
 
@@ -211,13 +241,15 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
 
     /** @copydoc ProjectPlaySceneHost::CommitDecisionDebugTick */
     void ProjectPlaySceneHost::CommitDecisionDebugTick() noexcept {
+        const auto steppedAgent = std::exchange(pendingDecisionStep_, std::nullopt);
         if (!decisionDebug_)
             return;
         auto &state = *decisionDebug_;
-        state.stepPending = false;
+        if (steppedAgent == state.agent)
+            state.stepPending = false;
         if (!state.breakpoint || !committedDecisionTrace_ || committedDecisionTrace_->Header().tick != committedDecisionTick_)
             return;
-        if (committedDecisionTrace_->Header().planDigest != decisionBreakpointPlan_) {
+        if (committedDecisionTrace_->Header().planDigest != state.breakpoint->planDigest) {
             state.breakpoint.reset();
             return;
         }
@@ -234,6 +266,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         if (!agent || ai_->ArmDecisionTraceAtSafePoint(*agent, tick).HasError())
             return std::nullopt;
         lastDecisionTraceTick_ = tick;
+        pendingDecisionTrace_.emplace();
         return agent;
     }
 
@@ -242,7 +275,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         if (const auto scene = scenes_->ActiveScene()) {
             auto trace = ai_->TakeDecisionTraceAtSafePoint(*scene, agent, tick);
             if (trace.HasValue()) {
-                pendingDecisionTrace_ = std::move(trace).Value();
+                pendingDecisionTrace_.emplace(std::move(trace).Value());
                 return;
             }
         }
@@ -273,6 +306,153 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         return liveOwner.HasValue() && liveOwner.Value() == owner;
     }
 
+    /** @copydoc Editor::EditorPlaySceneHost::ReadDecisionReloadRequest */
+    std::optional<Editor::EditorPlayDecisionReloadRequest> ProjectPlaySceneHost::ReadDecisionReloadRequest(
+        const Runtime::EntityRef owner, const AI::AgentHandle agent) const {
+        if (!decisionReload_ || !IsAgentInspectionCurrent(owner, agent))
+            return std::nullopt;
+        const auto entity = scenes_->ActiveScene()->Get(owner);
+        if (entity.HasError() || !entity.Value().components || !entity.Value().components->aiController)
+            return std::nullopt;
+        const auto controller = entity.Value().components->aiController->controller;
+        const auto binding = std::ranges::find(decisionReload_->bindings, controller, &CookedDecisionSceneBinding::controller);
+        const auto plan = ai_->ReadCookedControllerPlanAtSafePoint(controller);
+        if (binding == decisionReload_->bindings.end() || !plan)
+            return std::nullopt;
+        return Editor::EditorPlayDecisionReloadRequest{owner, agent, controller, binding->artifact, plan->Digest()};
+    }
+
+    /** @copydoc Editor::EditorPlaySceneHost::QueueDecisionReload */
+    Result<void> ProjectPlaySceneHost::QueueDecisionReload(const Editor::EditorPlayDecisionReloadRequest &request) {
+        using Queued = Result<void>;
+        if (!decisionReload_ || !decisionJobs_ || ReadDecisionReloadRequest(request.owner, request.agent) != request)
+            return Queued::Failure(MakeError(AI::AIErrors::DecisionAssetActivationInvalid));
+        auto &reload = *decisionReload_;
+        if (reload.job) {
+            if (reload.outcome && reload.outcome->request == request)
+                return Queued::Success();
+            return Queued::Failure(MakeError(AI::AIErrors::DecisionAssetActivationInvalid));
+        }
+        const auto descriptor = std::ranges::find(controllers_, request.controller, &AI::AiControllerDescriptor::controller);
+        const auto previous = ai_->ReadCookedControllerPlanAtSafePoint(request.controller);
+        if (descriptor == controllers_.end() || !previous)
+            return Queued::Failure(MakeError(AI::AIErrors::DecisionAssetActivationInvalid));
+        try {
+            auto completion = std::make_shared<DecisionReloadCompletion>();
+            auto submitted =
+                decisionJobs_->SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Io},
+                                            [completion, baseline = resources_.assets_, selection = reload.source,
+                                             registry = resources_.registry_.Snapshot(), scene = reload.scene, artifact = request.artifact,
+                                             controller = *descriptor, previous, providers = reload.providers,
+                                             limits = reload.limits](const CancellationToken &cancellation) {
+                if (cancellation.IsCancellationRequested())
+                    return JobCancelled();
+                const NativeDurableFileSystem files;
+                auto captured = CommittedSceneAssets::Capture(files, selection, registry, [scene, artifact](const auto &assets) {
+                    std::vector<Assets::AssetId> selected{scene, artifact};
+                    for (const auto &entry : assets.Artifacts())
+                        if (entry.type.Value() == AI::BlackboardSchemaAssetType)
+                            selected.push_back(entry.id);
+                    return Result<std::vector<Assets::AssetId>>::Success(std::move(selected));
+                });
+                if (captured.HasError())
+                    return Result<void>::Failure(captured.ErrorValue());
+                const auto &published = *captured.Value();
+                auto candidate = previous;
+                if (published.ManifestDigest() != baseline->ManifestDigest() || previous != controller.cookedPlan) {
+                    auto admitted = AdmitCookedSceneControllerReload(*baseline, published, scene, artifact, controller, providers, limits,
+                                                                     cancellation);
+                    if (admitted.HasError())
+                        return Result<void>::Failure(std::move(admitted).ErrorValue());
+                    candidate = std::move(admitted).Value();
+                }
+                if (cancellation.IsCancellationRequested())
+                    return JobCancelled();
+                std::lock_guard lock(completion->mutex);
+                completion->plan = std::move(candidate);
+                return Result<void>::Success();
+            });
+            if (submitted.HasError())
+                return Queued::Failure(submitted.ErrorValue());
+            reload.job.emplace(std::move(submitted).Value());
+            reload.completion = std::move(completion);
+            reload.predecessor = previous;
+            reload.outcome.emplace(Editor::EditorPlayDecisionReloadOutcome{request});
+            return Queued::Success();
+        } catch (const std::bad_alloc &) {
+            return Queued::Failure(MakeError(AI::AIErrors::DecisionAssetStorageUnavailable));
+        }
+    }
+
+    /** @copydoc Editor::EditorPlaySceneHost::ReadDecisionReloadOutcome */
+    std::optional<Editor::EditorPlayDecisionReloadOutcome> ProjectPlaySceneHost::ReadDecisionReloadOutcome() const {
+        return decisionReload_ ? decisionReload_->outcome : std::nullopt;
+    }
+
+    /** @copydoc ProjectPlaySceneHost::AdvanceDecisionReload */
+    void ProjectPlaySceneHost::AdvanceDecisionReload(const CancellationToken &cancellation) {
+        using State = Editor::EditorPlayDecisionReloadState;
+        if (!decisionReload_ || !decisionReload_->job || decisionTickPending_)
+            return;
+        auto &reload = *decisionReload_;
+        if (cancellation.IsCancellationRequested())
+            static_cast<void>(reload.job->RequestCancel());
+        const auto job = reload.job->Snapshot();
+        if (!job || job->state == JobState::Running || job->state == JobState::Queued)
+            return;
+        auto &outcome = *reload.outcome;
+        const auto reject = [&outcome](const ErrorCode &code) {
+            outcome.state = State::Rejected;
+            outcome.error = code;
+        };
+        reload.job.reset();
+        const auto completion = std::move(reload.completion);
+        const auto previous = std::move(reload.predecessor);
+        if (job->state != JobState::Succeeded || cancellation.IsCancellationRequested()) {
+            reject(job->error ? job->error->code : AI::AIErrors::DecisionAssetActivationInvalid.code);
+            return;
+        }
+        std::shared_ptr<const AI::CookedDecisionPlan> candidate;
+        {
+            std::lock_guard lock(completion->mutex);
+            candidate = std::move(completion->plan);
+        }
+        const auto &request = outcome.request;
+        const auto scene = scenes_->ActiveScene();
+        if (!scene || !candidate || ReadDecisionReloadRequest(request.owner, request.agent) != request ||
+            ai_->ReadCookedControllerPlanAtSafePoint(request.controller) != previous) {
+            reject(AI::AIErrors::DecisionAssetActivationInvalid.code);
+            return;
+        }
+        if (candidate->Digest() == previous->Digest()) {
+            outcome.state = State::AlreadyCurrent;
+            return;
+        }
+        const auto published = ai_->ReplaceCookedControllerAtSafePoint(*scene, request.controller, previous, std::move(candidate));
+        if (published.HasError()) {
+            reject(published.ErrorValue().code);
+            return;
+        }
+        if (decisionTraceOwner_) {
+            const auto inspected = scene->Get(*decisionTraceOwner_);
+            if (inspected.HasValue() && inspected.Value().components && inspected.Value().components->aiController &&
+                inspected.Value().components->aiController->controller == request.controller) {
+                committedDecisionTrace_.reset();
+                if (decisionDebug_ && decisionDebug_->breakpoint && decisionDebug_->breakpoint->planDigest == previous->Digest() &&
+                    IsAgentInspectionCurrent(*decisionTraceOwner_, decisionDebug_->agent))
+                    decisionDebug_->breakpoint.reset();
+            }
+        }
+        outcome.state = State::Applied;
+    }
+
+    /** @copydoc ProjectPlaySceneHost::CloseDecisionReload */
+    void ProjectPlaySceneHost::CloseDecisionReload() noexcept {
+        if (decisionReload_ && decisionReload_->job)
+            static_cast<void>(decisionReload_->job->RequestCancel());
+        decisionReload_.reset();
+    }
+
     /** @copydoc Editor::EditorPlaySceneHost::ReadAgentInspection */
     std::optional<Editor::EditorPlayAgentInspection> ProjectPlaySceneHost::ReadAgentInspection(const Runtime::EntityRef owner) const {
         const auto tick = AgentInspectionTick();
@@ -301,8 +481,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                      committedDecisionTrace_ && decisionTraceOwner_ == owner &&
                                                              committedDecisionTrace_->Header().blackboard.agent == *handle
                                                          ? committedDecisionTrace_
-                                                         : nullptr,
-                                                     inspectionPolicy_};
+                                                         : nullptr};
         } catch (const std::bad_alloc &) {
             return std::nullopt;
         }
@@ -415,7 +594,16 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (!reactive && mode == AI::AiSchedulingMode::BestEffort)
                 execution.timing = AI::AiCookedDecisionTiming::BestEffortQueries;
         }
-        const auto inspection =
+        using DebugAccess = Editor::EditorPlayDecisionDebugAccess;
+        using QueryInspectionAccess = Editor::EditorPlayQueryInspectionAccess;
+        auto debugAccess = DebugAccess::ReadOnly;
+        if (policy.decisions->decisionDebugGranted)
+            debugAccess = configured.debugGranted ? DebugAccess::ControlsGranted : DebugAccess::DeniedByProject;
+        auto queryInspectionAccess = QueryInspectionAccess::NoLiveSource;
+        if (decisionQueries_)
+            queryInspectionAccess =
+                configured.queryInspectionGranted ? QueryInspectionAccess::AllowedByProject : QueryInspectionAccess::DeniedByProject;
+        const auto activePolicy =
             Editor::EditorPlayAiPolicy{.scheduler = execution.scheduler,
                                        .perceptionLimit = configured.perceptionWorkUnitsLimit,
                                        .scenePerceptionWork = playPerception_
@@ -424,11 +612,25 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                        .queryLimit = configured.queryWorkUnitsLimit,
                                        .queryCache = decisionQueries_ && mode == AI::AiSchedulingMode::BestEffort
                                                          ? configured.queryCacheLimits
-                                                         : std::nullopt};
+                                                         : std::nullopt,
+                                       .debugAccess = debugAccess,
+                                       .queryInspectionAccess = queryInspectionAccess,
+                                       .decisionTiming = DescribeDecisionTiming(execution.timing)};
+        if (mode == AI::AiSchedulingMode::Deterministic && !execution.scheduler.simulationProfile && !execution.queryTasks &&
+            !execution.intents && !execution.localPolicies && !playPerception_ && !policy.saveFactory && !policy.world &&
+            !policy.prefabGranted && !policy.aiControllers.empty() && std::ranges::all_of(policy.aiControllers, [](const auto &controller) {
+            return controller.cookedPlan != nullptr;
+        })) {
+            decisionReload_.emplace(DecisionReloadState{.source = *policy.cooked,
+                                                        .scene = policy.decisions->scene,
+                                                        .bindings = std::move(policy.decisions->controllers),
+                                                        .providers = providers.Value(),
+                                                        .limits = {}});
+        }
         auto admitted = RegisterPresentationParticipants(policy, std::move(execution));
         if (admitted.HasValue()) {
             localPolicies_ = std::move(models);
-            inspectionPolicy_ = inspection;
+            activeAiPolicy_ = activePolicy;
             inspectionKeys_ = std::move(policy.decisions->inspectionKeys);
             decisionDebugGranted_ = settings.Value().debugGranted;
             queryInspectionGranted_ = settings.Value().queryInspectionGranted;
@@ -452,6 +654,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         }
         if (armed)
             CaptureSelectedDecisionTrace(*armed, tick);
+        if (decisionDebug_ && decisionDebug_->stepPending && scheduler.WasAgentEvaluatedAtCompletedTick(decisionDebug_->agent, tick))
+            pendingDecisionStep_ = decisionDebug_->agent;
         return Result<void>::Success();
     }
 

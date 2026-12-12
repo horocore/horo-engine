@@ -57,7 +57,7 @@ namespace Horo::App {
 
     /** @copydoc NpcDialogueProjectActivation::Grant */
     AI::NpcDialogueGrant NpcDialogueProjectActivation::Grant() const noexcept {
-        return {route_, generation_, std::span{fields_}.first(count_)};
+        return {route_, generation_, std::span{fields_}.first(count_), binding_ ? binding_->approval : CancellationToken{}};
     }
 
     /** @copydoc NpcDialogueProjectActivation::Binding */

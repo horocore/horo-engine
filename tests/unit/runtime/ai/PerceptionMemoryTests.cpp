@@ -131,6 +131,34 @@ namespace Horo::AI {
             REQUIRE(memory.StoredCount() == 0);
         }
 
+        TEST_CASE("perception memory preserves survivor order across a full-capacity expiry", "[unit][ai][perception][memory]") {
+            auto memory = Memory({.listenerMaximumEntries = MaximumPerceptionMemoryEntries,
+                                  .profileMaximumEntries = MaximumPerceptionMemoryEntries,
+                                  .memoryDurationSeconds = 3,
+                                  .decayPerSecond = 0.25,
+                                  .forgetThreshold = 0.5});
+            for (std::uint32_t slot = 1; slot <= MaximumPerceptionMemoryEntries; ++slot)
+                REQUIRE(memory.Observe(Observation(Key(slot)), 1).HasValue());
+            for (std::uint32_t slot = 1; slot <= MaximumPerceptionMemoryEntries; slot += 2) {
+                REQUIRE(memory.Observe(Observation(Key(slot), slot), 2).HasValue());
+                if (slot % 4 == 3)
+                    REQUIRE(memory.MarkLost(Key(slot), 2).HasValue());
+            }
+
+            const auto snapshot = memory.Snapshot(4, Live());
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().count == MaximumPerceptionMemoryEntries / 4);
+            for (std::size_t index = 0; index < snapshot.Value().count; ++index) {
+                const auto &entry = snapshot.Value().entries[index];
+                CHECK(entry.key.source.slot == 4 * index + 1);
+                CHECK(entry.lastKnownPosition.Millimeters()[0] == entry.key.source.slot);
+                CHECK(entry.firstSensedTick == 1);
+                CHECK(entry.lastSensedTick == 2);
+                CHECK(entry.ageSeconds == 2.0);
+                CHECK(entry.isCurrentlySensed);
+            }
+        }
+
         TEST_CASE("perception memory pauses with simulation time and replays after explicit reset", "[unit][ai][perception][memory]") {
             auto memory = Memory();
             REQUIRE(memory.Observe(Observation(Key(1)), 0).HasValue());

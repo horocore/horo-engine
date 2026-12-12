@@ -36,12 +36,26 @@ namespace Horo::Mcp {
          */
         [[nodiscard]] Result<nlohmann::json> Call(const McpRequest &request) const;
 
+        /** @brief Submits through a captured session without redirecting work after replacement.
+         * @param expected Exact session previously captured from this adapter.
+         * @param request Bounded decoded request.
+         * @return Controller outcome or typed session failure.
+         */
+        [[nodiscard]] Result<nlohmann::json> CallForSession(McpSessionHandle expected, const McpRequest &request) const;
+
         /**
          * @brief Cooperatively cancels an active request by its original identity.
          * @param requestId String or integer request identity.
          * @return Success only for an active request in this generation.
          */
         [[nodiscard]] Result<void> Cancel(const nlohmann::json &requestId) const;
+
+        /** @brief Cancels an active request only in the given session.
+         * @param expected Exact session previously captured from this adapter.
+         * @param requestId Original string or integer request identity.
+         * @return Success for cancellation in that session or a typed failure.
+         */
+        [[nodiscard]] Result<void> CancelForSession(McpSessionHandle expected, const nlohmann::json &requestId) const;
 
         /**
          * @brief Revokes old project-bound work and adopts a new host-approved project binding.

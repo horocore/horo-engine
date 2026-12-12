@@ -23,8 +23,10 @@ namespace Horo::Network::NativeQualification {
         /** @brief Verifies native task completion and Blackboard access belong to the authority session alone. */
         void Verify(const Application::Internal::NetworkProductHost &host, const INetworkModeService &scene, NetworkModeWorld world,
                     bool authority) const;
-        /** @brief Captures the unfinished authority task before shutting down the live product. */
-        void CapturePendingAtShutdown();
+        /** @brief Retains the unfinished authority task for later continuity and retirement checks. */
+        void CapturePendingTask();
+        /** @brief Checks that the same unfinished authority task remains live across peer reconnection. */
+        void VerifyPendingTaskUnchanged() const;
         /** @brief Checks pending task cleanup and stale continuation fencing after the peer has stopped. */
         void VerifyRetirement(bool authority) const;
 

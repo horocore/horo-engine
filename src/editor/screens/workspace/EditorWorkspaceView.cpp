@@ -975,6 +975,8 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawDockContent */
     void EditorWorkspaceView::DrawDockContent(const WorkspaceDockArea area, const std::shared_ptr<IWorkspacePanel> &panel,
                                               const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand) const {
+        if (area == WorkspaceDockArea::Document)
+            m_sourceSession->ClearInactiveReviewReadout(viewModel.ActiveDocument());
         const auto prefab = FindActivePrefabDocument(viewModel);
         if (area != WorkspaceDockArea::Document && prefab.document && panel &&
             (panel->GetId() == "horo.hierarchy" || panel->GetId() == "horo.inspector")) {

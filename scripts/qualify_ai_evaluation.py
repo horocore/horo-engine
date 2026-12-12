@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 
 REPLAY_FORMAT = "horo-ai-replay-evidence"
@@ -329,7 +330,13 @@ def artifact_identity(info: os.stat_result, label: str) -> tuple[int, ...]:
     return file_identity(info)
 
 
-def hash_qualification_artifact(path: Path, label: str) -> str:
+class VerifiedArtifact(NamedTuple):
+    path: Path
+    label: str
+    identity: tuple[int, ...]
+
+
+def verify_artifact(path: Path, label: str, expected: str) -> VerifiedArtifact:
     try:
         before = path.lstat()
         identity = artifact_identity(before, label)
@@ -345,20 +352,35 @@ def hash_qualification_artifact(path: Path, label: str) -> str:
                 observed.update(chunk)
             require(artifact_identity(os.fstat(stream.fileno()), label) == identity, f"{label} changed while reading")
         require(size == before.st_size and artifact_identity(path.lstat(), label) == identity, f"{label} changed while reading")
-        return observed.hexdigest()
+        require(observed.hexdigest() == expected, f"{label} does not match its approved digest")
+        return VerifiedArtifact(path, label, identity)
     except OSError:
         raise _EvidenceError(f"{label} could not be read as a regular file") from None
 
 
-def verify_qualification_artifacts(qualification: dict, root: Path) -> None:
+def verify_qualification_artifacts(qualification: dict, root: Path | None) -> tuple[VerifiedArtifact, ...]:
     """Check the approved provider, optional model and workload bytes without exporting them."""
+    if root is None:
+        return ()
+    verified = []
     for name in ("provider", "model", "workload"):
         component = qualification[name]
         if component is None:
             continue
         expected = component["sha256"]
         label = f"Qualification {name} artifact"
-        require(hash_qualification_artifact(root / expected, label) == expected, f"{label} does not match its approved digest")
+        verified.append(verify_artifact(root / expected, label, expected))
+    return tuple(verified)
+
+
+def require_current_artifacts(artifacts: tuple[VerifiedArtifact, ...]) -> None:
+    """Revalidate the complete set at use without rereading large model files."""
+    for artifact in artifacts:
+        try:
+            current = artifact_identity(artifact.path.lstat(), artifact.label)
+        except OSError:
+            raise _EvidenceError(f"{artifact.label} is no longer available") from None
+        require(current == artifact.identity, f"{artifact.label} changed after verification")
 
 
 def json_line(value: dict) -> str:
@@ -431,12 +453,13 @@ def compare_approved_replays(args: argparse.Namespace, approval: object, today: 
     right, replayed = approved_replay_digest(inputs[1], comparison_approval, today)
     qualification = recorded["qualification"]
     require(qualification == replayed["qualification"], "Replay approvals use different qualification tuples")
-    if args.qualification_artifacts is not None:
-        verify_qualification_artifacts(qualification, args.qualification_artifacts)
+    artifacts = verify_qualification_artifacts(qualification, args.qualification_artifacts)
     expiry = min(recorded["expiresOnUtc"], replayed["expiresOnUtc"])
     approvals = ((args.approval, left, recorded), (args.comparison_approval, right, replayed))
+    require_current_artifacts(artifacts)
     require_current_comparison(approvals, expiry)
     result = native_replay_status(args.engine, inputs, (left, right))
+    require_current_artifacts(artifacts)
     require_current_comparison(approvals, expiry)
     emit_json({"format": REPLAY_COMPARISON_FORMAT, "schemaVersion": 1,
                "status": "matched" if result == 0 else "diverged", "expiresOnUtc": expiry,
@@ -445,7 +468,7 @@ def compare_approved_replays(args: argparse.Namespace, approval: object, today: 
     return result
 
 
-def publish_manifest(path: Path, manifest: dict, approval: Path) -> None:
+def publish_manifest(path: Path, manifest: dict, approval: Path, artifacts: tuple[VerifiedArtifact, ...]) -> None:
     """Publish a complete new manifest while its approval is current."""
     data = json_line(manifest).encode("utf-8")
     try:
@@ -455,6 +478,7 @@ def publish_manifest(path: Path, manifest: dict, approval: Path) -> None:
                 output.write(data)
                 output.flush()
                 os.fsync(output.fileno())
+            require_current_artifacts(artifacts)
             require_current_manifest_approval(approval, manifest)
             os.link(staged, path)
     except FileExistsError:
@@ -514,8 +538,8 @@ def main() -> int:
             record = validate_retained_manifest(decode(read_bounded(args.input, MAX_MANIFEST_BYTES)), approval, today)
             if args.source_replay is not None:
                 verify_source_evidence(record, args.source_replay)
-                if args.qualification_artifacts is not None:
-                    verify_qualification_artifacts(record["qualification"], args.qualification_artifacts)
+                artifacts = verify_qualification_artifacts(record["qualification"], args.qualification_artifacts)
+                require_current_artifacts(artifacts)
             require_current_manifest_approval(args.approval, record)
             if args.read_retained:
                 emit_json(record)
@@ -523,15 +547,15 @@ def main() -> int:
         data, replay_digest = read_replay(args.input)
         allowed = validate_approval(approval, replay_digest, today)
         evidence = summarize_source(data)
-        if args.qualification_artifacts is not None:
-            verify_qualification_artifacts(allowed["qualification"], args.qualification_artifacts)
+        artifacts = verify_qualification_artifacts(allowed["qualification"], args.qualification_artifacts)
         manifest = {"format": MANIFEST_FORMAT, "schemaVersion": 1, "purpose": APPROVAL_PURPOSE,
                     "qualificationSource": QUALIFICATION_SOURCE, "sourceReplaySha256": replay_digest, **allowed, "evidence": evidence}
         if args.output is None:
+            require_current_artifacts(artifacts)
             require_current_manifest_approval(args.approval, manifest)
             emit_json(manifest)
         else:
-            publish_manifest(args.output, manifest, args.approval)
+            publish_manifest(args.output, manifest, args.approval, artifacts)
     except _EvidenceError as error:
         print(error, file=sys.stderr)
         return 1

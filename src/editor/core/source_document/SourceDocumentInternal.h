@@ -200,9 +200,10 @@ namespace Horo::Editor {
         [[nodiscard]] const ErrorCodeDescriptor *TrySourceMove(const StagedMove &rename, DurableFileSystem &files,
                                                                AtomicFileReplacementReceipt &receipt,
                                                                CancellationToken cancellation) const noexcept;
-        /** @brief Moves a group under its leases and restores visible moves in reverse order on failure. */
+        /** @brief Moves a group under its leases and restores visible moves if any final evidence, including draft vacancy, fails. */
         [[nodiscard]] Result<void> MoveSources(std::span<StagedMove> renames, DurableFileSystem &files, CancellationToken cancellation,
-                                               const SourceBatchDiskEvidence *evidence = nullptr, const StagedBatch *edits = nullptr) const;
+                                               const SourceBatchDiskEvidence *evidence = nullptr, const StagedBatch *edits = nullptr,
+                                               std::span<const DraftRequest> drafts = {}) const;
         /** @brief Publishes rekeys and retires deleted records after every physical move reaches durability. */
         void PublishMoves(std::span<StagedMove> moves) noexcept;
         /** @brief Reserves disk read scratch alongside the staged text, then verifies every original disk base. */
@@ -210,9 +211,9 @@ namespace Horo::Editor {
         /** @brief Verifies the exact ordered worker evidence and current metadata before publishing. */
         [[nodiscard]] Result<void> VerifyBatchEvidence(const StagedBatch &batch, const SourceBatchDiskEvidence &evidence,
                                                        const DurableFileSystem &files, CancellationToken cancellation) const;
-        /** @brief Prepares the history reversal against the exact publication in the supplied receipt. */
+        /** @brief Prepares a history reversal against the receipt or its admitted durable save. */
         [[nodiscard]] Result<StagedBatchUndo> StageBatchUndo(const SourceBatchItem &item, CancellationToken cancellation,
-                                                             std::size_t reservedBytes);
+                                                             std::size_t reservedBytes, bool allowSavedEdit);
         /** @brief Validates save intent/path and read reservation before filesystem callback admission. */
         [[nodiscard]] Result<std::filesystem::path> PrepareSavePath(const Record &record, const SourceSaveRequest &request,
                                                                     const DocumentIdentity &identity, std::filesystem::path path,

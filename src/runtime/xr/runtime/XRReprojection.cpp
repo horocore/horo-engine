@@ -162,6 +162,13 @@ namespace Horo::XR {
             return status;
         if (const auto status = ValidateReprojectionImage(image); status != XRFrameStatus::Ok)
             return status;
+        if (current_.phase == XRFramePhase::ImagesAcquired && image.image.IsValid() && image.image.target.session == frame.session) {
+            for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
+                const auto &registered = reprojectionImages_[index];
+                if (images_[index].target.slot.index == image.image.target.slot.index || (registered && registered->kind == image.kind))
+                    return XRFrameStatus::Duplicate;
+            }
+        }
         if (const auto status = Acquire(frame, image.image); status != XRFrameStatus::Ok)
             return status;
         reprojectionImages_[current_.acquiredImages - 1] = image;
@@ -284,7 +291,7 @@ namespace Horo::XR {
     /** @copydoc XRFrameLifecycle::ObserveReprojectionHistory */
     std::optional<XRObservedReprojectionHistory> XRFrameLifecycle::ObserveReprojectionHistory(const XRFrameId &frame,
                                                                                               const XRViewRenderPlan &plan) const noexcept {
-        if (ValidateCurrent(frame) != XRFrameStatus::Ok || !reprojection_ ||
+        if (ValidateCurrent(frame) != XRFrameStatus::Ok || aborted_ || !reprojection_ ||
             reprojection_->cadence != XRReprojectionCadenceMode::ObservedNativePeriods || !previousProjection_ ||
             lastEnded_.session != frame.session || frame.sequence <= 1 || lastEnded_.sequence != frame.sequence - 1)
             return std::nullopt;
@@ -293,11 +300,18 @@ namespace Horo::XR {
             return std::nullopt;
         const auto &previous = *previousProjection_;
         const auto prediction = plan.PredictedDisplayTime();
-        if (prediction != current_.predictedDisplayTime || !CompatibleHistory(plan, previous.plan) ||
+        if (plan.Views().size() != current_.locatedViews || current_.locatedViews != reprojection_->viewCount ||
+            prediction != current_.predictedDisplayTime || !CompatibleHistory(plan, previous.plan) ||
             !UnchangedReference(plan, currentReference_, previous.plan, previous.reference))
             return std::nullopt;
         const auto interval = prediction.Nanoseconds() - previous.plan.PredictedDisplayTime().Nanoseconds();
         if (interval <= 0 || interval > std::min(currentPeriod_, previous.period).ToNanoseconds())
+            return std::nullopt;
+        // History compares layout across acquisitions. The current plan must own its ordinary images separately.
+        if (std::ranges::any_of(plan.Targets(), [this](const auto &target) {
+            const auto index = FindImage(target.image);
+            return index == XRFrameHardLimits::MaximumImages || reprojectionImages_[index].has_value();
+        }))
             return std::nullopt;
         return XRObservedReprojectionHistory{lastEnded_.sequence,
                                              previous.plan.PredictedDisplayTime(),

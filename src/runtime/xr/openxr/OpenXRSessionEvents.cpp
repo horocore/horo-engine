@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <string>
@@ -114,23 +115,37 @@ namespace Horo::XR::OpenXRInternal {
         if (event.session != session)
             return Result<void>::Success();
         if (event.state <= XR_SESSION_STATE_UNKNOWN || event.state > XR_SESSION_STATE_EXITING)
-            return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
-        if ((sessions_->Snapshot().state == XRSessionState::Focused && event.state != XR_SESSION_STATE_FOCUSED) ||
+            return RecordLoss(NativeSessionEventLoss::EventHistory);
+        const auto previous = sessions_->Snapshot().state;
+        if (auto applied = ApplyState(event.state, previous); applied.HasError())
+            return applied;
+        if ((previous == XRSessionState::Focused && event.state != XR_SESSION_STATE_FOCUSED) ||
             event.state == XR_SESSION_STATE_STOPPING || event.state == XR_SESSION_STATE_EXITING)
             native_->RevokeCompositionObservations();
         observed_ = event.state;
-        switch (event.state) {
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRSessionEvents::ApplyState */
+    Result<void> OpenXRSessionEvents::ApplyState(const XrSessionState next, const XRSessionState previous) {
+        switch (next) {
             using enum Horo::XR::XRSessionEvent;
+            case XR_SESSION_STATE_IDLE:
+                // IDLE cannot substitute for retiring the native running epoch and its frame obligations.
+                if (running_)
+                    return RecordLoss(NativeSessionEventLoss::EventHistory);
+                if (previous == XRSessionState::Stopping)
+                    return sessions_->ApplyEvent(session_, Idle);
+                return Result<void>::Success();
             case XR_SESSION_STATE_READY:
                 return sessions_->ApplyEvent(session_, Ready);
             case XR_SESSION_STATE_VISIBLE:
-                return sessions_->ApplyEvent(session_, sessions_->Snapshot().state == XRSessionState::Focused ? FocusLost : BecameVisible);
+                return sessions_->ApplyEvent(session_, previous == XRSessionState::Focused ? FocusLost : BecameVisible);
             case XR_SESSION_STATE_FOCUSED:
                 return sessions_->ApplyEvent(session_, BecameFocused);
             case XR_SESSION_STATE_SYNCHRONIZED:
-                if (sessions_->Snapshot().state == XRSessionState::Visible || sessions_->Snapshot().state == XRSessionState::Focused)
-                    return sessions_->ApplyEvent(session_, VisibilityLost);
-                return Result<void>::Success();
+                // Only a running epoch may synchronize. Reject an invalid transition before it replaces READY or STOPPING.
+                return sessions_->ApplyEvent(session_, VisibilityLost);
             case XR_SESSION_STATE_STOPPING:
                 return sessions_->ApplyEvent(session_, Stopping);
             case XR_SESSION_STATE_LOSS_PENDING:
@@ -201,11 +216,11 @@ namespace Horo::XR::OpenXRInternal {
         }
         if (end) {
             const auto result = dispatch_.end(current.Value().session);
-            if (result == XR_SUCCESS)
-                running_ = false;
+            // OpenXR ends the running epoch even on error. Keep failed canonical progress fenced until native IDLE.
+            running_ = false;
+            exitRequested_ = false;
             if (auto checked = CheckCall("xrEndSession", result); checked.HasError() || loss_ != NativeSessionEventLoss::None)
                 return checked;
-            exitRequested_ = false;
             return sessions_->ApplyEvent(session_, XRSessionEvent::Idle);
         }
         return Result<void>::Success();
@@ -235,7 +250,10 @@ namespace Horo::XR::OpenXRInternal {
         if (event.poseValid == XR_TRUE) {
             const auto &p = event.poseInPreviousSpace.position;
             const auto &q = event.poseInPreviousSpace.orientation;
-            if (!Math::IsFinite(Math::Vec3{p.x, p.y, p.z}) || Math::Quaternion{q.x, q.y, q.z, q.w}.TryNormalized().HasError())
+            const auto lengthSquared = Math::LengthSquared(Math::Vec4{q.x, q.y, q.z, q.w});
+            constexpr float UnitTolerance = 1.0e-4F;
+            if (!Math::IsFinite(Math::Vec3{p.x, p.y, p.z}) || !std::isfinite(lengthSquared) ||
+                std::abs(lengthSquared - 1.0F) > UnitTolerance)
                 return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed OpenXR recenter pose."));
         }
         return Outcome::Success(XRReferenceSpaceChange{session_, kind, time.Value(), event.poseValid == XR_TRUE});
@@ -244,13 +262,14 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRSessionEvents::ProcessEvent */
     Result<void> OpenXRSessionEvents::ProcessEvent(const XrEventDataBuffer &buffer, const XrSession_T *session,
                                                    NativeSessionEventObservation &observation) {
+        // A successful poll must replace the input buffer with an event. Missing evidence can hide a focus or loss transition.
+        if (buffer.type == XR_TYPE_EVENT_DATA_BUFFER || buffer.type == XR_TYPE_UNKNOWN || buffer.type == XR_STRUCTURE_TYPE_MAX_ENUM)
+            return RecordLoss(NativeSessionEventLoss::EventHistory);
         if (buffer.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             XrEventDataSessionStateChanged state;
             std::memcpy(&state, &buffer, sizeof(state));
-            const bool admitted = sessions_->Snapshot().admitsActions;
             if (auto changed = StateChanged(state, session); changed.HasError())
                 return Result<void>::Failure(changed.ErrorValue());
-            observation.actionsInterrupted |= admitted && !sessions_->Snapshot().admitsActions;
             observation.exitRequested |= state.session == session && state.state == XR_SESSION_STATE_EXITING;
         } else if (buffer.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             return RecordLoss(NativeSessionEventLoss::Instance);
@@ -309,6 +328,7 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(current.ErrorValue());
         NativeSessionEventObservation observation;
         for (std::uint32_t index = 0; index < MaximumEventsPerPoll; ++index) {
+            const bool admitted = sessions_->Snapshot().admitsActions;
             const auto received = ReadEvent(current.Value(), observation);
             if (received.HasError())
                 return Outcome::Failure(received.ErrorValue());
@@ -322,12 +342,29 @@ namespace Horo::XR::OpenXRInternal {
                 if (auto progressed = Progress(wantsPlay); progressed.HasError())
                     return Outcome::Failure(progressed.ErrorValue());
             }
+            // Loss can be reported by an event or by a native progress call in the same iteration.
+            observation.actionsInterrupted |= admitted && !sessions_->Snapshot().admitsActions;
             observation.loss = loss_;
             if (!received.Value() || loss_ != NativeSessionEventLoss::None || observation.exitRequested)
                 return Outcome::Success(observation);
         }
         observation.morePending = true;
         return Outcome::Success(observation);
+    }
+
+    /** @copydoc OpenXRSessionEvents::ObserveInputFocusRefusal */
+    Result<void> OpenXRSessionEvents::ObserveInputFocusRefusal(const XRSessionId &session) {
+        if (std::this_thread::get_id() != lane_ || dispatching_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (!running_ || session != session_ || !session.IsValid())
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const DispatchScope scope{dispatching_};
+        if (const auto current = Current(); current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        if (auto applied = sessions_->ApplyEvent(session, XRSessionEvent::FocusLost); applied.HasError())
+            return applied;
+        native_->RevokeCompositionObservations();
+        return Result<void>::Success();
     }
 
     /** @copydoc OpenXRSessionEvents::Running */

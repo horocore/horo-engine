@@ -109,6 +109,12 @@ namespace Horo::Render {
          * @return Success or a typed validation, exhaustion, owner or lifecycle failure. */
         [[nodiscard]] Result<void> UpdateOutputExtent(FramebufferExtent targetExtent);
 
+        /** @brief Starts a new timing generation after interruption without changing the committed extents or scale.
+         * @return Success or a typed lifecycle, owner or exhaustion failure.
+         * @details Pending proposals and delayed samples from the previous generation become stale.
+         */
+        [[nodiscard]] Result<void> InvalidateTiming();
+
         /** @brief Projects the committed scale onto a prospective output size without changing the active generation.
          * @param targetExtent Requested display size.
          * @return Projected scene extent or a typed lifecycle, owner or configuration failure. */

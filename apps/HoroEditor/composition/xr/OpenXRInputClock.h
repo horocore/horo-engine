@@ -4,7 +4,7 @@
  */
 #include "Horo/Runtime/FrameScheduler.h"
 #include "Horo/XR/XRSpacePose.h"
-#include "OpenXRNativeSession.h"
+#include "OpenXRPlatformTime.h"
 
 namespace Horo::Application::Internal {
     /** @brief Timestamp in a monotonic clock domain supplied by the application. */
@@ -45,14 +45,7 @@ namespace Horo::Application::Internal {
         std::optional<OpenXRInputCaptureInterval> captureInterval;
     };
 
-    /** @brief Returns the single platform time route shared by cold discovery, preflight and actual runtime sampling. */
-    [[nodiscard]] constexpr XR::OpenXRInternal::NativeFeatureProviderRoute OpenXRPlatformTimeRoute() noexcept {
-#if defined(_WIN32)
-        return {"XR_KHR_win32_convert_performance_counter_time", "xrConvertWin32PerformanceCounterToTimeKHR"};
-#else
-        return {"XR_KHR_convert_timespec_time", "xrConvertTimespecTimeToTimeKHR"};
-#endif
-    }
+    using XR::OpenXRInternal::OpenXRPlatformTimeRoute;
 
     /** @brief One same-owner native conversion bound to the existing scheduler, never a clock or tick issuer.
      * @details Bind is cold composition. Read accepts only the SAME scheduler's active BuildInputSnapshot dispatch,
@@ -135,7 +128,6 @@ namespace Horo::Application::Internal {
          * @return Positive same-instance XrTime, or original lane/currentness/native error without publication.
          */
         [[nodiscard]] Result<XR::XRRuntimeTime> PresentationSample() const;
-        [[nodiscard]] static Result<XR::XRRuntimeTime> NativeSample(XrInstance instance, PFN_xrVoidFunction convert);
         XR::OpenXRInternal::OpenXRNativeSession *native_;
         Runtime::RuntimeDispatchSource source_;
         Duration fixedStep_;

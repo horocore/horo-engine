@@ -19,6 +19,19 @@ namespace Horo::XR::OpenXRInternal {
             return MakeError(code, std::format("OpenXR {} failed; native result={}", operation, static_cast<std::int32_t>(result)));
         }
 
+        /** @brief Recognizes the native outcomes that invalidate the current foveation target. */
+        bool FoveationSessionLost(const XrResult result) noexcept {
+            return result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST;
+        }
+
+        /** @brief Count actual runtime responses without recording profile selection or eye coordinates. */
+        NativeSwapchainMetricOutcome FoveationOutcome(const XrResult result) noexcept {
+            using enum NativeSwapchainMetricOutcome;
+            if (result == XR_SUCCESS)
+                return FoveationApplied;
+            return FoveationSessionLost(result) ? FoveationOwnerLost : FoveationFailed;
+        }
+
         /** @brief Maps declared Horo uses without introducing additional native uses. */
         [[nodiscard]] XrSwapchainUsageFlags NativeUsage(const Render::RenderTextureDescriptor &texture,
                                                         const NativeSwapchainRole role) noexcept {
@@ -89,6 +102,25 @@ namespace Horo::XR::OpenXRInternal {
         metrics_.outcomes[static_cast<std::size_t>(outcome)].Add();
     }
 
+    /** @copydoc OpenXRSwapchain::RecordPendingSessionLoss */
+    Error OpenXRSwapchain::RecordPendingSessionLoss(const NativeSwapchainMetricOutcome outcome, const char *operation) {
+        lost_ = true;
+        releasedImage_ = {};
+        RecordOutcome(outcome);
+        return NativeFailure(operation, XR_SESSION_LOSS_PENDING);
+    }
+
+    /** @copydoc OpenXRSwapchain::RecordImageFailure */
+    Error OpenXRSwapchain::RecordImageFailure(const NativeSwapchainMetricOutcome outcome, const char *operation, const XrResult result) {
+        RecordOutcome(outcome);
+        ownerLoss_ = ClassifyOwnerLoss(result);
+        lost_ = ownerLoss_ != NativeOwnerLoss::None;
+        imageProtocolFault_ = XR_SUCCEEDED(result);
+        if (lost_ || imageProtocolFault_)
+            releasedImage_ = {};
+        return NativeFailure(operation, result);
+    }
+
     /** @copydoc OpenXRSwapchain::~OpenXRSwapchain */
     OpenXRSwapchain::~OpenXRSwapchain() {
         HORO_INVARIANT_MSG(native_ == XR_NULL_HANDLE, "OpenXR swapchain requires successful explicit Close before destruction");
@@ -106,7 +138,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRSwapchain::CheckCurrent() const {
         if (auto thread = CheckThread(); thread.HasError())
             return thread;
-        if (closing_ || lost_ || native_ == XR_NULL_HANDLE || phase_ == NativeSwapchainPhase::Prepared)
+        if (closing_ || lost_ || imageProtocolFault_ || native_ == XR_NULL_HANDLE || phase_ == NativeSwapchainPhase::Prepared)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (auto session = session_->Validate(request_.target.session); session.HasError())
             return session;
@@ -123,13 +155,13 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<RuntimeFormats>;
         RuntimeFormats formats{};
         auto result = dispatch_.formats(session, 0, &formats.count, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Outcome::Failure(NativeFailure("enumerate swapchain formats", result));
         if (formats.count == 0 || formats.count > formats.entries.size())
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
         const std::uint32_t capacity = formats.count;
         result = dispatch_.formats(session, capacity, &formats.count, formats.entries.data());
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Outcome::Failure(NativeFailure("enumerate swapchain formats", result));
         if (formats.count == 0 || formats.count > capacity)
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -165,13 +197,17 @@ namespace Horo::XR::OpenXRInternal {
                                          1,
                                          texture.layerCount,
                                          texture.mipCount};
-        auto result = dispatch_.create(session, &info, &native_);
-        if (XR_FAILED(result))
+        XrSwapchain created{XR_NULL_HANDLE};
+        auto result = dispatch_.create(session, &info, &created);
+        // A loss-pending creation can still return a swapchain that must be destroyed.
+        if (XR_SUCCEEDED(result))
+            native_ = created;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("create swapchain", result));
         if (native_ == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         result = dispatch_.enumerate(native_, 0, &count_, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("enumerate swapchain images", result));
         if (count_ == 0 || count_ > MaximumImages)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -274,6 +310,7 @@ namespace Horo::XR::OpenXRInternal {
             return dispatch;
         closing_ = false;
         lost_ = false;
+        ownerLoss_ = NativeOwnerLoss::None;
         malformedAcquisition_ = false;
         try {
             auto prepared = PrepareReprojection(session, owner.Value(), allocation);
@@ -322,6 +359,103 @@ namespace Horo::XR::OpenXRInternal {
         return Result<void>::Success();
     }
 
+    /** @copydoc OpenXRSwapchain::PrepareColorProjection */
+    Result<void> OpenXRSwapchain::PrepareColorProjection(const NativeSessionPreparation &session, const NativeSessionBorrow &owner,
+                                                         const Render::RenderTextureDescriptor &texture) {
+        const auto validateOwner = [&]() -> Result<void> {
+            const auto current = session_->BorrowPreparedSession(session);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            if (current.Value().incarnation != owner.incarnation)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+            return Result<void>::Success();
+        };
+        const auto formats = ReadRuntimeFormats(owner.session);
+        if (formats.HasError())
+            return Result<void>::Failure(formats.ErrorValue());
+        const auto available = std::span{formats.Value().entries}.first(formats.Value().count);
+        const auto selected = images_->SelectPreparedColorFormat(texture, available);
+        if (selected.HasError())
+            return Result<void>::Failure(selected.ErrorValue());
+        if (std::ranges::find(available, selected.Value()) == available.end())
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
+        if (auto current = validateOwner(); current.HasError())
+            return current;
+        if (auto created = CreateAllocation(owner.session, texture, NativeSwapchainRole::Color, selected.Value()); created.HasError())
+            return created;
+        const OpenXRSwapchainImageEnumeration enumeration{native_, dispatch_.enumerate};
+        if (auto images = images_->EnumeratePreparedColor(texture, count_, enumeration); images.HasError())
+            return images;
+        if (auto current = validateOwner(); current.HasError())
+            return current;
+        stagedColorProjection_.emplace(texture, owner.incarnation);
+        phase_ = NativeSwapchainPhase::Prepared;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRSwapchain::AdoptColorProjection */
+    Result<void> OpenXRSwapchain::AdoptColorProjection(const XRSwapchainTargetId &target) {
+        if (auto thread = CheckThread(); thread.HasError())
+            return thread;
+        if (!target.IsValid() || phase_ != NativeSwapchainPhase::Prepared || !stagedColorProjection_ || closing_ || lost_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (lastTarget_.IsValid() && target.session == lastTarget_.session && target.slot.index == lastTarget_.slot.index &&
+            target.slot.generation <= lastTarget_.slot.generation)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const auto owner = session_->Borrow(target.session);
+        if (owner.HasError())
+            return Result<void>::Failure(owner.ErrorValue());
+        const auto incarnation = stagedColorProjection_->incarnation;
+        if (owner.Value().incarnation != incarnation)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const NativeSwapchainRequest request{target, stagedColorProjection_->texture};
+        if (auto adopted = images_->AdoptPrepared(request); adopted.HasError())
+            return adopted;
+        const auto current = session_->Borrow(target.session);
+        if (current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        if (current.Value().incarnation != incarnation)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        request_ = request;
+        lastTarget_ = target;
+        releasedImage_ = {};
+        stagedColorProjection_.reset();
+        phase_ = NativeSwapchainPhase::Available;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRSwapchain::StageColorProjection */
+    Result<std::uint32_t> OpenXRSwapchain::StageColorProjection(const NativeSessionPreparation &session,
+                                                                const Render::RenderTextureDescriptor &texture,
+                                                                PFN_xrGetInstanceProcAddr getProc) {
+        using Outcome = Result<std::uint32_t>;
+        if (const auto lane = CheckThread(); lane.HasError())
+            return Outcome::Failure(lane.ErrorValue());
+        if (!getProc || native_ != XR_NULL_HANDLE || phase_ != NativeSwapchainPhase::Empty || !texture.IsValid() ||
+            texture.layerCount != 2 || texture.sampleCount != 1 || texture.mipCount != 1 ||
+            texture.dimension != Render::RenderTextureDimension::TwoD)
+            return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        const auto owner = session_->BorrowPreparedSession(session);
+        if (owner.HasError())
+            return Outcome::Failure(owner.ErrorValue());
+        if (auto resolved = Resolve(getProc, owner.Value().instance); resolved.HasError())
+            return Outcome::Failure(resolved.ErrorValue());
+        closing_ = false;
+        lost_ = false;
+        ownerLoss_ = NativeOwnerLoss::None;
+        malformedAcquisition_ = false;
+        try {
+            const auto prepared = PrepareColorProjection(session, owner.Value(), texture);
+            if (prepared.HasValue())
+                return Outcome::Success(count_);
+            const auto rollback = Close();
+            return Outcome::Failure(rollback.HasError() ? WithCause(prepared.ErrorValue(), rollback.ErrorValue()) : prepared.ErrorValue());
+        } catch (...) {
+            (void)Close();
+            throw;
+        }
+    }
+
     Result<bool> OpenXRSwapchain::StageFixedProjection(const NativeSessionPreparation &session,
                                                        const Render::RenderTextureDescriptor &texture, const std::int64_t format,
                                                        const std::array<Render::FramebufferExtent, 2> eyes,
@@ -342,6 +476,14 @@ namespace Horo::XR::OpenXRInternal {
         if (owner.HasError())
             return Staged::Failure(owner.ErrorValue());
         const auto &native = owner.Value();
+        const auto validateOwner = [&]() -> Result<void> {
+            const auto current = session_->BorrowPreparedSession(session);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            if (current.Value().incarnation != native.incarnation)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+            return Result<void>::Success();
+        };
         PFN_xrApplyFoveationHTC apply{};
         if (auto route = Load(getProc, native.instance, "xrApplyFoveationHTC", apply); route.HasError())
             return Staged::Success(false);
@@ -360,30 +502,36 @@ namespace Horo::XR::OpenXRInternal {
         const auto formats = ReadRuntimeFormats(native.session);
         if (formats.HasError())
             return Staged::Failure(formats.ErrorValue());
+        if (const auto current = validateOwner(); current.HasError())
+            return Staged::Failure(current.ErrorValue());
         const auto offered = std::span{formats.Value().entries}.first(formats.Value().count);
         if (std::ranges::find(offered, format) == offered.end())
             return Staged::Success(false);
         closing_ = false;
         lost_ = false;
+        ownerLoss_ = NativeOwnerLoss::None;
         if (auto allocated = CreateAllocation(native.session, texture, NativeSwapchainRole::Color, format); allocated.HasError())
             return Staged::Failure(allocated.ErrorValue());
+        if (const auto current = validateOwner(); current.HasError())
+            return Staged::Failure(current.ErrorValue());
         for (auto &view : subImages)
             view.swapchain = native_;
         const XrFoveationApplyInfoHTC info{XR_TYPE_FOVEATION_APPLY_INFO_HTC, nullptr, XR_FOVEATION_MODE_FIXED_HTC,
                                            static_cast<std::uint32_t>(subImages.size()), subImages.data()};
         const auto applied = apply(native.session, &info);
+        RecordOutcome(FoveationOutcome(applied));
         if (applied != XR_SUCCESS) {
             const auto closed = Close();
             if (closed.HasError())
                 return Staged::Failure(closed.ErrorValue());
-            if (!closed.Value() || applied == XR_SESSION_LOSS_PENDING || applied == XR_ERROR_SESSION_LOST ||
-                applied == XR_ERROR_INSTANCE_LOST)
+            if (!closed.Value() || FoveationSessionLost(applied))
                 return Staged::Failure(NativeFailure("apply fixed foveation", applied));
-            return Staged::Success(false);
         }
-        const auto current = session_->BorrowPreparedSession(session);
-        if (current.HasError() || current.Value().incarnation != native.incarnation)
-            return Staged::Failure(MakeError(XRErrors::IdentityStale));
+        // Ordinary projection fallback also needs the same live session after native rollback.
+        if (const auto current = validateOwner(); current.HasError())
+            return Staged::Failure(current.ErrorValue());
+        if (applied != XR_SUCCESS)
+            return Staged::Success(false);
         applyFoveation_ = apply;
         foveationExtents_ = eyes;
         stagedFixedProjection_.emplace(texture, native.incarnation);
@@ -425,7 +573,9 @@ namespace Horo::XR::OpenXRInternal {
             return current;
         if (phase_ != NativeSwapchainPhase::Available || !applyFoveation_)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (!centers && !gazeProfileApplied_)
+        if (foveationState_ == FoveationState::Applying || (centers && foveationState_ == FoveationState::RestoreRequired))
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (!centers && foveationState_ == FoveationState::Fixed)
             return Outcome::Success();
         if (centers && !std::ranges::all_of(*centers, [](const auto &point) {
             return std::abs(point.x) <= 1.0F && std::abs(point.y) <= 1.0F;
@@ -449,13 +599,20 @@ namespace Horo::XR::OpenXRInternal {
         const XrFoveationApplyInfoHTC info{XR_TYPE_FOVEATION_APPLY_INFO_HTC, centers ? &custom : nullptr,
                                            centers ? XR_FOVEATION_MODE_CUSTOM_HTC : XR_FOVEATION_MODE_FIXED_HTC, count, subImages.data()};
         // A failed native update may have changed runtime state. Keep rollback debt until fixed is positively restored.
-        gazeProfileApplied_ = gazeProfileApplied_ || centers.has_value();
+        foveationState_ = FoveationState::Applying;
         const auto applied = applyFoveation_(owner.Value().session, &info);
+        RecordOutcome(FoveationOutcome(applied));
+        foveationState_ = FoveationState::RestoreRequired;
+        if (FoveationSessionLost(applied)) {
+            // The loss result can precede its event. Fence the available target until explicit teardown.
+            lost_ = true;
+            releasedImage_ = {};
+        }
         if (applied != XR_SUCCESS)
             return Outcome::Failure(NativeFailure("update gaze foveation", applied));
         if (auto current = CheckCurrent(); current.HasError())
             return current;
-        gazeProfileApplied_ = centers.has_value();
+        foveationState_ = centers ? FoveationState::Custom : FoveationState::Fixed;
         return Outcome::Success();
     }
 
@@ -488,21 +645,29 @@ namespace Horo::XR::OpenXRInternal {
             return current;
         if (phase_ != NativeSwapchainPhase::Available)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (foveationState_ == FoveationState::Applying || foveationState_ == FoveationState::RestoreRequired)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Confirm fixed foveation before acquiring an image."));
         if (generation_ == std::numeric_limits<std::uint32_t>::max())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         const XrSwapchainImageAcquireInfo info{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         const XrResult result = dispatch_.acquire(native_, &info, &index_);
-        RecordOutcome(XR_FAILED(result) ? NativeSwapchainMetricOutcome::AcquireFailed : NativeSwapchainMetricOutcome::AcquireCompleted);
-        if (XR_FAILED(result)) {
-            lost_ = result == XR_ERROR_SESSION_LOST;
-            return Result<void>::Failure(NativeFailure("acquire swapchain image", result));
-        }
+        if (result != XR_SUCCESS && result != XR_SESSION_LOSS_PENDING)
+            return Result<void>::Failure(RecordImageFailure(NativeSwapchainMetricOutcome::AcquireFailed, "acquire swapchain image", result));
         releasedImage_ = {};
         phase_ = NativeSwapchainPhase::Acquired;
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Result<void>::Failure(
+                RecordPendingSessionLoss(NativeSwapchainMetricOutcome::AcquireLossPending, "acquire swapchain image"));
+        RecordOutcome(NativeSwapchainMetricOutcome::AcquireCompleted);
         ++generation_;
         malformedAcquisition_ = index_ >= count_;
         if (malformedAcquisition_)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Runtime returned an out-of-bounds swapchain image."));
+        // The native acquisition remains owed even when the owner cannot publish its image generation.
+        if (auto current = CheckCurrent(); current.HasError()) {
+            closing_ = true;
+            return current;
+        }
         acquisition_.image = {request_.target, {.index = index_, .generation = generation_}};
         return Result<void>::Success();
     }
@@ -511,7 +676,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<bool> OpenXRSwapchain::Wait(const XrDuration timeout) {
         if (auto thread = CheckThread(); thread.HasError())
             return Result<bool>::Failure(thread.ErrorValue());
-        if (phase_ != NativeSwapchainPhase::Acquired || lost_ || timeout < 0 || timeout > MaximumWait)
+        if (phase_ != NativeSwapchainPhase::Acquired || lost_ || imageProtocolFault_ || timeout < 0 || timeout > MaximumWait)
             return Result<bool>::Failure(MakeError(XRErrors::OperationInvalid));
         const XrSwapchainImageWaitInfo info{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, nullptr, timeout};
         const XrResult result = dispatch_.wait(native_, &info);
@@ -519,13 +684,19 @@ namespace Horo::XR::OpenXRInternal {
             RecordOutcome(NativeSwapchainMetricOutcome::WaitTimeout);
             return Result<bool>::Success(false);
         }
-        if (XR_FAILED(result)) {
-            RecordOutcome(NativeSwapchainMetricOutcome::WaitFailed);
-            lost_ = result == XR_ERROR_SESSION_LOST;
-            return Result<bool>::Failure(NativeFailure("wait swapchain image", result));
-        }
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Result<bool>::Failure(RecordPendingSessionLoss(NativeSwapchainMetricOutcome::WaitLossPending, "wait swapchain image"));
+        if (result != XR_SUCCESS)
+            return Result<bool>::Failure(RecordImageFailure(NativeSwapchainMetricOutcome::WaitFailed, "wait swapchain image", result));
         RecordOutcome(NativeSwapchainMetricOutcome::WaitReady);
         phase_ = NativeSwapchainPhase::Ready;
+        if (!closing_) {
+            if (auto current = CheckCurrent(); current.HasError()) {
+                // A finished native wait can still be released after render admission is withdrawn.
+                closing_ = true;
+                return Result<bool>::Failure(std::move(current).ErrorValue());
+            }
+        }
         return Result<bool>::Success(true);
     }
 
@@ -547,7 +718,10 @@ namespace Horo::XR::OpenXRInternal {
             closing_ = true;
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Renderer returned an invalid external registration."));
         }
-        return Current();
+        auto current = Current();
+        if (current.HasError())
+            closing_ = true;
+        return current;
     }
 
     /** @copydoc OpenXRSwapchain::Current */
@@ -574,30 +748,46 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRSwapchain::ReleaseReady */
     Result<bool> OpenXRSwapchain::ReleaseReady() {
-        if (!lost_) {
+        XrResult result = XR_SUCCESS;
+        if (!lost_ && !imageProtocolFault_) {
             const XrSwapchainImageReleaseInfo info{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            const XrResult result = dispatch_.release(native_, &info);
-            RecordOutcome(XR_FAILED(result) ? NativeSwapchainMetricOutcome::ReleaseFailed : NativeSwapchainMetricOutcome::ReleaseCompleted);
-            if (XR_FAILED(result)) {
-                lost_ = result == XR_ERROR_SESSION_LOST;
-                return Result<bool>::Failure(NativeFailure("release swapchain image", result));
-            }
+            result = dispatch_.release(native_, &info);
+            if (result != XR_SUCCESS && result != XR_SESSION_LOSS_PENDING)
+                return Result<bool>::Failure(
+                    RecordImageFailure(NativeSwapchainMetricOutcome::ReleaseFailed, "release swapchain image", result));
+            if (result == XR_SUCCESS)
+                RecordOutcome(NativeSwapchainMetricOutcome::ReleaseCompleted);
         }
-        releasedImage_ = lost_ ? XRSwapchainImageId{} : acquisition_.image;
+        const auto released = acquisition_.image;
+        releasedImage_ = {};
         acquisition_ = {};
         retireRequested_ = false;
         phase_ = NativeSwapchainPhase::Available;
+        if (result == XR_SESSION_LOSS_PENDING)
+            return Result<bool>::Failure(
+                RecordPendingSessionLoss(NativeSwapchainMetricOutcome::ReleaseLossPending, "release swapchain image"));
+        // Confirm cleanup independently of whether this release can authorize compositor submission.
+        if (released.IsValid() && CheckCurrent().HasValue() && phase_ == NativeSwapchainPhase::Available &&
+            request_.target == released.target && generation_ == released.slot.generation)
+            releasedImage_ = released;
         return Result<bool>::Success(true);
     }
 
     /** @copydoc OpenXRSwapchain::PollRelease */
     Result<bool> OpenXRSwapchain::PollRelease() {
+        return ProgressImageRetirement(false);
+    }
+
+    /** @copydoc OpenXRSwapchain::ProgressImageRetirement */
+    Result<bool> OpenXRSwapchain::ProgressImageRetirement(const bool closing) {
         if (auto thread = CheckThread(); thread.HasError())
             return Result<bool>::Failure(thread.ErrorValue());
         using enum NativeSwapchainPhase;
         if (phase_ == Empty || phase_ == Available || phase_ == Closing)
             return Result<bool>::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (phase_ == Acquired && !lost_)
+        if (imageProtocolFault_ && !closing)
+            return Result<bool>::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (phase_ == Acquired && !lost_ && !imageProtocolFault_)
             return Result<bool>::Failure(MakeError(XRErrors::OperationUnavailable, "Wait must complete before native release."));
         if (phase_ == Imported) {
             // Revoke retained plans before calling out; a failed retirement remains retryable but unpublishable.
@@ -630,16 +820,18 @@ namespace Horo::XR::OpenXRInternal {
         phase_ = NativeSwapchainPhase::Closing;
         if (native_ != XR_NULL_HANDLE) {
             const XrResult result = dispatch_.destroy(native_);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<bool>::Failure(NativeFailure("destroy swapchain", result));
             native_ = XR_NULL_HANDLE;
         }
         count_ = 0;
         stagedReprojection_.reset();
+        stagedColorProjection_.reset();
         stagedFixedProjection_.reset();
         applyFoveation_ = nullptr;
         foveationExtents_ = {};
-        gazeProfileApplied_ = false;
+        foveationState_ = FoveationState::Fixed;
+        imageProtocolFault_ = false;
         phase_ = NativeSwapchainPhase::Empty;
         return Result<bool>::Success(true);
     }
@@ -650,13 +842,15 @@ namespace Horo::XR::OpenXRInternal {
         if (auto thread = CheckThread(); thread.HasError())
             return Result<bool>::Failure(thread.ErrorValue());
         closing_ = true;
-        if (phase_ == Acquired && !lost_) {
+        if (foveationState_ == FoveationState::Applying)
+            return Result<bool>::Success(false);
+        if (phase_ == Acquired && !lost_ && !imageProtocolFault_) {
             auto waited = Wait(0);
             if (waited.HasError() || !waited.Value())
                 return waited;
         }
         if (phase_ == Acquired || phase_ == Ready || phase_ == Imported || phase_ == Retiring) {
-            auto released = PollRelease();
+            auto released = ProgressImageRetirement(true);
             if (released.HasError() || !released.Value())
                 return released;
         }
@@ -692,6 +886,11 @@ namespace Horo::XR::OpenXRInternal {
         if (!image.IsValid() || image != releasedImage_ || phase_ != NativeSwapchainPhase::Available)
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         return Outcome::Success({native_, request_});
+    }
+
+    /** @copydoc OpenXRSwapchain::RetainedOwnerLoss */
+    NativeOwnerLoss OpenXRSwapchain::RetainedOwnerLoss() const noexcept {
+        return thread_ == std::this_thread::get_id() ? ownerLoss_ : NativeOwnerLoss::None;
     }
 
     /** @copydoc OpenXRSwapchain::Phase */

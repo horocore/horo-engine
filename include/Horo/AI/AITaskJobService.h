@@ -95,13 +95,17 @@ namespace Horo::AI {
         [[nodiscard]] Result<void> Start(AiTaskContinuation continuation, AiTaskJobLease lease);
         /** @brief Requests downstream cancellation, preserving already terminal scheduler results.
          * @param task Exact execution identity. @param reason Typed cancellation origin.
+         * @details The first owner request supplies the reason if the worker completes as cancelled.
          * @return Success when absent/already cancelled, or typed invalid-input failure.
          */
         [[nodiscard]] Result<void> Cancel(TaskHandle task, AiTaskCancellationReason reason);
-        /** @brief Processes at most capacity records once; contention retains candidates for the next owner phase. */
+        /** @brief Processes at most capacity records once and cancels work with a retired continuation.
+         * @details A live contended terminal candidate is retained for the next owner phase.
+         */
         void Pump();
         /** @brief Cancels all exact-agent records; running records retain capacity until terminal.
-         * @param agent Exact agent generation. @param reason Valid cancellation origin. */
+         * @param agent Exact agent generation. @param reason Valid cancellation origin.
+         * @details Only valid cancellation requests affect tracked work. */
         void CancelAgent(AgentHandle agent, AiTaskCancellationReason reason) noexcept;
         /** @brief Cancels tracked work and suppresses publication of completed or future results.
          * @param agent Exact agent generation. Tracking slots remain reserved until workers report terminal.

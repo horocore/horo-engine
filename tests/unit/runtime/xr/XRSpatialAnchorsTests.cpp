@@ -104,6 +104,8 @@ namespace Horo::XR {
         const auto expired = Value(fixture.anchors.Read(scope, id, At(81)));
         CHECK(expired.Observation().state == XRAnchorLocalization::Expired);
         CHECK_FALSE(expired.Observation().pose);
+        RequireFailureIdentity(fixture.anchors.Read(scope, id, boundary), XRErrors::TimeDomainIncompatible);
+        CHECK(Value(fixture.anchors.Read(scope, id, At(81))).Observation().state == XRAnchorLocalization::Expired);
 
         REQUIRE(fixture.anchors.Publish(scope, id, {At(82), XRAnchorLocalization::Limited, {}}).HasValue());
         CHECK_FALSE(Value(fixture.anchors.Read(scope, id, At(82))).Observation().pose);
@@ -158,10 +160,45 @@ namespace Horo::XR {
         RequireFailureIdentity(fixture.anchors.Publish(original, id, Localized(62)), XRErrors::IdentityStale);
         RequireFailureIdentity(fixture.anchors.Read(replacement, id, At(62)), XRErrors::IdentityStale);
         const auto current = Value(fixture.anchors.Create(replacement, At(62)));
+        REQUIRE(fixture.anchors.Publish(replacement, current, Localized(63)).HasValue());
+        const auto staleOrigin = fixture.Scope(3, 1, 2);
+        RequireFailureIdentity(fixture.anchors.Activate(staleOrigin, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+        CHECK(Value(fixture.anchors.Read(replacement, current, At(64))).Observation().state == XRAnchorLocalization::Localized);
         REQUIRE(fixture.anchors.Withdraw(replacement, XRAnchorWithdrawal::AccessRevoked).HasValue());
         REQUIRE(fixture.anchors.Withdraw(replacement, XRAnchorWithdrawal::ProviderStopped).HasValue());
         RequireFailureIdentity(fixture.anchors.Read(replacement, current, At(65)), XRErrors::PermissionDenied);
         RequireFailureIdentity(fixture.anchors.Activate(replacement, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+    }
+
+    TEST_CASE("A fresh anchor grant cannot reactivate a superseded provider or space", "[xr][anchors]") {
+        Fixture fixture;
+        auto current = fixture.Scope(1, 2, 2);
+        current.space.id.slot.generation = 3;
+        REQUIRE(fixture.anchors.Activate(current, Limits, XRCapabilityState::Available).HasValue());
+        const auto id = Value(fixture.anchors.Create(current, At(50)));
+        REQUIRE(fixture.anchors.Publish(current, id, Localized(60)).HasValue());
+
+        auto candidate = fixture.Scope(2, 3, 2);
+        candidate.space.id.slot.generation = 3;
+        SECTION("newer origin with an obsolete provider") {
+            candidate.provider = fixture.Scope().provider;
+        }
+        SECTION("newer origin with a recycled space slot") {
+            --candidate.space.id.slot.generation;
+        }
+        RequireFailureIdentity(fixture.anchors.Activate(candidate, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+        CHECK(Value(fixture.anchors.Read(current, id, At(61))).Observation().state == XRAnchorLocalization::Localized);
+        REQUIRE(fixture.anchors.Withdraw(current, XRAnchorWithdrawal::AccessRevoked).HasValue());
+        RequireFailureIdentity(fixture.anchors.Activate(candidate, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+        RequireFailureIdentity(fixture.anchors.Read(current, id, At(62)), XRErrors::PermissionDenied);
+
+        // Independent slots and replacement sessions have their own generation sequences.
+        auto replacement = fixture.Scope(2, 3, 2);
+        replacement.space.id.slot.index = 1;
+        REQUIRE(fixture.anchors.Activate(replacement, Limits, XRCapabilityState::Available).HasValue());
+        RequireFailureIdentity(fixture.anchors.Read(replacement, id, At(63)), XRErrors::IdentityStale);
+        fixture.session = fixture.ActivateSession(2);
+        REQUIRE(fixture.anchors.Activate(fixture.Scope(3), Limits, XRCapabilityState::Available).HasValue());
     }
 
     TEST_CASE("XR canonical focus, idle, runtime replacement and shutdown fence live anchors", "[xr][anchors]") {

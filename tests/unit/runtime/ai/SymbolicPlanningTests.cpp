@@ -54,13 +54,15 @@ namespace Horo::AI {
                                           .nodes = {{.id = Id<DecisionNodeId>(1), .source = source, .intrinsic = root},
                                                     {.id = Id<DecisionNodeId>(2), .type = providerType, .source = source},
                                                     {.id = Id<DecisionNodeId>(3),
-                                                     .type = second == DecisionControlKind::Unspecified ? providerType : DecisionNodeTypeId{},
+                                                     .type =
+                                                         second == DecisionControlKind::Unspecified ? providerType : DecisionNodeTypeId{},
                                                      .source = source,
                                                      .intrinsic = second}},
                                           .source = source};
-            const std::array descriptors{DecisionNodeDescriptor{.type = providerType,
-                                                                .origin = {DecisionDescriptorSourceKind::Native, Id<DecisionProviderId>(501), 1},
-                                                                .source = source}};
+            const std::array descriptors{
+                DecisionNodeDescriptor{.type = providerType,
+                                       .origin = {DecisionDescriptorSourceKind::Native, Id<DecisionProviderId>(501), 1},
+                                       .source = source}};
             auto compiled = DecisionAssetCompiler::Compile(asset, {}, descriptors, std::array{scene.schema});
             REQUIRE(compiled.HasValue());
             REQUIRE(compiled.Value().IsValid());
@@ -128,7 +130,7 @@ namespace Horo::AI {
             CHECK(plan.Cost() == 3);
         }
 
-        TEST_CASE("A full GOAP frontier still admits a provably cheaper queued goal", "[ai][planning]") {
+        TEST_CASE("A full GOAP frontier still admits a queued goal with provably minimum cost", "[ai][planning]") {
             const DomainFixture input;
             std::array<SymbolicFactId, 9> facts;
             std::array<SymbolicLiteral, facts.size()> effects;
@@ -162,6 +164,17 @@ namespace Horo::AI {
             CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
             CHECK(exhausted.Steps().empty());
             CHECK(exhausted.Cost() == 0);
+
+            // The shortcut occupies a slot, so the first omitted state now costs four actions.
+            // Reaching the goal at that same cost still proves it is optimal.
+            withShortcut.back().cost = 4;
+            const auto tiedDomain = SymbolicDomain::Capture(facts, withShortcut, input.Registry());
+            REQUIRE(tiedDomain.HasValue());
+            const auto tied = tiedDomain.Value().Search({}, effects, SymbolicDomain::MaximumWork);
+            REQUIRE(tied.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(tied.Steps().size() == 1);
+            CHECK(tied.Steps().front().action == withShortcut.back().action);
+            CHECK(tied.Cost() == withShortcut.back().cost);
         }
 
         TEST_CASE("Symbolic searches distinguish cancellation, no plan and work exhaustion", "[ai][planning]") {
@@ -218,18 +231,21 @@ namespace Horo::AI {
             DomainFixture input;
             using enum SymbolicPlanStatus;
             const auto expected = GENERATE(Solved, NoPlan, BudgetExhausted);
-            const auto actions = expected == NoPlan ? std::span<const SymbolicActionSource>{} : std::span<const SymbolicActionSource>{input.actions};
+            const auto actions =
+                expected == NoPlan ? std::span<const SymbolicActionSource>{} : std::span<const SymbolicActionSource>{input.actions};
             auto domain = SymbolicDomain::Capture(input.facts, actions, input.Registry());
             REQUIRE(domain.HasValue());
             const auto job = SymbolicPlanningJob::Create(std::make_shared<const SymbolicDomain>(std::move(domain).Value()), {}, input.goal,
-                                                        expected == BudgetExhausted ? 1 : 1024);
+                                                         expected == BudgetExhausted ? 1 : 1024);
             REQUIRE(job.HasValue());
             const auto incarnation = Id<AiRuntimeIncarnation>(1);
-            AiTaskOperationContext operation{.taskDefinition = input.openTask, .task = {incarnation, {2, 1}}, .agent = {incarnation, {1, 1}}};
+            AiTaskOperationContext operation{.taskDefinition = input.openTask,
+                                             .task = {incarnation, {2, 1}},
+                                             .agent = {incarnation, {1, 1}}};
             CancellationToken worker;
-            const auto scope = GENERATE(&AiTaskOperationContext::cancellation, &AiTaskOperationContext::capabilityCancellation,
-                                        &AiTaskOperationContext::ownerCancellation,
-                                        static_cast<CancellationToken AiTaskOperationContext::*>(nullptr));
+            const auto scope =
+                GENERATE(&AiTaskOperationContext::cancellation, &AiTaskOperationContext::capabilityCancellation,
+                         &AiTaskOperationContext::ownerCancellation, static_cast<CancellationToken AiTaskOperationContext::*>(nullptr));
             CancellationSource owner;
             (scope ? operation.*scope : worker) = owner.Token();
             REQUIRE(job.Value()->Run(operation, worker).HasValue());
@@ -352,6 +368,77 @@ namespace Horo::AI {
             CHECK(solved.Cost() == 10);
         }
 
+        TEST_CASE("HTN solves shallow sibling groups within the exact work allowance", "[ai][planning][htn]") {
+            DomainFixture input;
+            const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
+            const auto root = Id<SymbolicCompoundId>(1);
+            const auto group = Id<SymbolicCompoundId>(2);
+            const auto pick = Id<SymbolicActionId>(10);
+            const auto open = Id<SymbolicActionId>(20);
+            constexpr std::size_t groupCount = 4;
+            constexpr auto tasksPerGroup = SymbolicHierarchy::MaximumChildren;
+            std::array<SymbolicSubtask, groupCount> groups;
+            groups.fill(group);
+            std::array<SymbolicSubtask, tasksPerGroup> children;
+            for (std::size_t index = 0; index < children.size(); ++index)
+                children[index] = index % 2 == 0 ? pick : open;
+            const std::array methods{SymbolicMethodSource{Id<SymbolicMethodId>(1), root, {}, groups},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(2), group, {}, children}};
+            const auto hierarchy = SymbolicHierarchy::Capture(primitives, methods);
+            REQUIRE(hierarchy.HasValue());
+
+            // Each compound and method spends one unit apiece, and each scheduled child is charged on enqueue and execution.
+            constexpr auto work = 2 + groupCount + groupCount * (2 + 2 * tasksPerGroup);
+            const auto exhausted = hierarchy.Value().Search({}, root, work - 1);
+            CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(exhausted.Steps().empty());
+            CHECK(exhausted.Cost() == 0);
+
+            const auto solved = hierarchy.Value().Search({}, root, work);
+            CHECK(solved.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(solved.Steps().size() == groupCount * tasksPerGroup);
+            CHECK(solved.Cost() == groupCount * tasksPerGroup / 2 * 3);
+            for (std::size_t index = 0; index < solved.Steps().size(); ++index) {
+                CHECK(solved.Steps()[index].action == (index % 2 == 0 ? pick : open));
+                CHECK(solved.Steps()[index].task == (index % 2 == 0 ? input.pickTask : input.openTask));
+            }
+        }
+
+        TEST_CASE("HTN deterministic sibling groups do not exhaust backtracking frames", "[ai][planning][htn]") {
+            const DomainFixture input;
+            const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
+            const auto root = Id<SymbolicCompoundId>(1);
+            const auto group = Id<SymbolicCompoundId>(2);
+            const auto pair = Id<SymbolicCompoundId>(3);
+            constexpr std::size_t width = 8;
+            std::array<SymbolicSubtask, width> groups;
+            groups.fill(group);
+            std::array<SymbolicSubtask, width> pairs;
+            pairs.fill(pair);
+            const std::array<SymbolicSubtask, 2> actions{Id<SymbolicActionId>(10), Id<SymbolicActionId>(20)};
+            const std::array methods{SymbolicMethodSource{Id<SymbolicMethodId>(1), root, {}, groups},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(2), group, {}, pairs},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(3), pair, {}, actions}};
+            const auto hierarchy = SymbolicHierarchy::Capture(primitives, methods);
+            REQUIRE(hierarchy.HasValue());
+
+            // Each compound visits one method and schedules its children. Each primitive also spends one execution unit.
+            constexpr auto pairWork = 2 + 2 * actions.size();
+            constexpr auto groupWork = 2 + width + width * pairWork;
+            constexpr auto work = 2 + width + width * groupWork;
+            const auto exhausted = hierarchy.Value().Search({}, root, work - 1);
+            CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(exhausted.Steps().empty());
+            CHECK(exhausted.Cost() == 0);
+
+            const auto solved = hierarchy.Value().Search({}, root, work);
+            REQUIRE(solved.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(solved.Steps().size() == width * width * actions.size());
+            CHECK(solved.Cost() == width * width * 3);
+            for (std::size_t index = 0; index < solved.Steps().size(); ++index)
+                CHECK(solved.Steps()[index].task == (index % 2 == 0 ? input.pickTask : input.openTask));
+        }
+
         TEST_CASE("HTN validates references and caps recursive decomposition", "[ai][planning][htn]") {
             DomainFixture input;
             const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
@@ -404,6 +491,10 @@ namespace Horo::AI {
             const auto capped = hierarchy.Value().Search(input.picked, root, 1024);
             CHECK(capped.Status() == SymbolicPlanStatus::BudgetExhausted);
             CHECK(capped.Steps().empty());
+            // The fallback method applies, but its primitive requires a closed door.
+            const auto failedFallback = hierarchy.Value().Search(input.goal, root, 1024);
+            CHECK(failedFallback.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(failedFallback.Steps().empty());
             const auto exhausted = hierarchy.Value().Search({}, root, 3);
             CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
             CHECK(exhausted.Steps().empty());

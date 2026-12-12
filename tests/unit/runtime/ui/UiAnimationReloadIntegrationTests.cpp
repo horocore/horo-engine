@@ -45,8 +45,17 @@ TEST_CASE("Visual accessibility survives Runtime UI asset replacement with the s
         const auto focused = style.Value().state.Contains(UiVisualStateMask{UiVisualState::Focused});
         CHECK(std::get<UiStyleColor>(fill->value).red == (focused ? 1.0F : 0.0F));
     }
+    REQUIRE(participant.SetVisualAccessibility({21, false, false}).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto regular = Frame(participant);
+    const auto regularStyle = regular.Styles().Get(regular.Controls().front().source.element);
+    REQUIRE(regularStyle.HasValue());
+    CHECK_FALSE(regularStyle.Value().state.Contains(UiVisualStateMask{UiVisualState::HighContrast}));
+    const auto retainedStyle = current.Styles().Get(current.Controls().front().source.element);
+    REQUIRE(retainedStyle.HasValue());
+    CHECK(retainedStyle.Value().state.Contains(UiVisualStateMask{UiVisualState::HighContrast}));
     fixture.host->Shutdown();
-    CHECK(participant.SetVisualAccessibility({21, false, false}).HasError());
+    CHECK(participant.SetVisualAccessibility({22, true, true}).HasError());
 }
 
 TEST_CASE("Real asset generation re-admission uses the same canvas issuer and rejects old animation and input incarnations",

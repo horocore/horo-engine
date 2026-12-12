@@ -37,6 +37,12 @@ namespace {
         SECTION("duplicate field") {
             text.insert(1, "\"version\":1,");
         }
+        SECTION("a complete synthetic scenario cannot omit steps") {
+            constexpr std::string_view dropped = "\"dropped\":0";
+            const auto position = text.find(dropped);
+            REQUIRE(position != std::string::npos);
+            text.replace(position, dropped.size(), "\"dropped\":1");
+        }
         SECTION("unsupported version") {
             const auto position = text.find("\"version\":1");
             REQUIRE(position != std::string::npos);

@@ -71,8 +71,12 @@ namespace Horo::Editor {
 
     /** @copydoc XRSimulatorPanelView::DrawControls */
     void XRSimulatorPanelView::DrawControls(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
+        using enum XR::XRTrackedDeviceRole;
         auto controls = snapshot.controls;
-        bool changed{};
+        bool changed = CanEnableXRSimulatorAim(controls, LeftController) && Button(context, "enable_left_aim") &&
+                       EnableXRSimulatorAim(controls, LeftController);
+        changed |= CanEnableXRSimulatorAim(controls, RightController) && Button(context, "enable_right_aim") &&
+                   EnableXRSimulatorAim(controls, RightController);
         for (std::size_t index = 0; index < controls.sourceCount; ++index)
             changed |= DrawXRSimulatorSource(controls, index, textScope_, context.localization);
         changed |= DrawXRSimulatorMovement(controls, textScope_, context.localization);
@@ -82,8 +86,8 @@ namespace Horo::Editor {
 
     /** @copydoc XRSimulatorPanelView::DrawHands */
     void XRSimulatorPanelView::DrawHands(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
-        const bool enableHands = Button(context, "enable_hands");
         auto controls = snapshot.controls;
+        const bool enableHands = controls.jointCount == 0 && Button(context, "enable_hands");
         if (DrawXRSimulatorHands(controls, selectedJoint_, enableHands, textScope_, context.localization))
             ResultMessage(model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Controls, controls}));
     }

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <fstream>
 #include <imgui_internal.h>
@@ -62,17 +63,35 @@ namespace Horo::Editor {
                 Theme::ApplyCurrentTheme();
             }
 
-            const DecisionTaskChoice *DrawPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft) {
+            const DecisionTaskChoice *DrawPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft,
+                                                  ImGuiID *lastItem = nullptr) {
                 bool textInputOwned{};
                 imgui.BeginFrame();
                 ImGui::SetNextWindowPos({0, 0});
                 ImGui::SetNextWindowSize({220, 210});
                 ImGui::Begin("Decision palette test", nullptr, ImGuiWindowFlags_NoSavedSettings);
                 const auto *choice = DrawDecisionTaskPalette(catalog, draft, context, textInputOwned);
+                if (lastItem)
+                    *lastItem = ImGui::GetItemID();
                 ImGui::End();
                 imgui.EndFrame();
                 REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
                 return choice;
+            }
+
+            void ArmFirstPaletteRow(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft, ImGuiID field) {
+                auto *window = ImGui::FindWindowByName("Decision palette test");
+                REQUIRE(window);
+                REQUIRE(field != 0);
+                ImGui::FocusWindow(window);
+                ImGui::ActivateItemByID(field);
+                REQUIRE(DrawPalette(catalog, draft) == nullptr);
+                const auto &popups = GImGui->OpenPopupStack;
+                REQUIRE_FALSE(popups.empty());
+                auto *popup = popups.back().Window;
+                REQUIRE(popup);
+                ImGui::FocusWindow(popup);
+                ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, popup->GetID(1)));
             }
 
             void DrawDialogs(AssetBrowserInteractionState &state, const AssetBrowserDialogsView &view, const AssetBrowserCommandSink &emit,
@@ -152,6 +171,87 @@ namespace Horo::Editor {
 
         draw({});
         CHECK(textInputOwned);
+    }
+
+    TEST_CASE("An open Decision task palette cannot activate a replacement catalog row", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        constexpr std::uint64_t revision = 0x100000004;
+        const auto first = DecisionNodeTypeId::Create(101).Value();
+        const auto second = DecisionNodeTypeId::Create(102).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const std::array original{DecisionTaskChoice{first, provider, 1, "Original task"}};
+        const std::array replacement{DecisionTaskChoice{second, provider, 1, "Replacement task"}};
+        const DecisionTaskPaletteCatalog initial{original, revision};
+        const DecisionTaskPaletteCatalog current{replacement, revision + 0x100000000};
+        DecisionTaskPaletteDraft draft;
+
+        ImGuiID field{};
+        REQUIRE(fixture.DrawPalette(initial, draft, &field) == nullptr);
+        CHECK_FALSE(draft.selected.IsValid());
+        fixture.ArmFirstPaletteRow(initial, draft, field);
+
+        CHECK(fixture.DrawPalette(current, draft, &field) == nullptr);
+        REQUIRE_FALSE(draft.selected.IsValid());
+        fixture.ArmFirstPaletteRow(current, draft, field);
+        CHECK(fixture.DrawPalette(current, draft) == &replacement.front());
+        CHECK(draft.selected == second);
+    }
+
+    TEST_CASE("A saved Blackboard revision cannot retarget an open Decision palette row", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        AuthoringWidgetsFixture fixture;
+        Fixture providers;
+        const auto firstKey = MakeIdentity<BlackboardKeyId>(1);
+        const auto secondKey = MakeIdentity<BlackboardKeyId>(2);
+        std::array registrations{Registration(providers.probe, 501), Registration(providers.probe, 502)};
+        registrations[0].contract.descriptor.requirements = {
+            {.key = firstKey, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadWrite, .source = Location()}};
+        registrations[1].contract.descriptor.requirements = {
+            {.key = secondKey, .kind = BlackboardValueKind::Boolean, .access = BlackboardKeyAccess::ReadWrite, .source = Location()}};
+        const auto nodes = DecisionNodeGeneration::Capture(registrations, providers.admission);
+        REQUIRE(nodes.HasValue());
+        const auto metadata = DecisionBlackboardProviderMetadata::Capture(*nodes.Value());
+        REQUIRE(metadata.HasValue());
+        const auto makeChoice = [](const DecisionNodeRegistration &entry, const char *label) {
+            const auto &descriptor = entry.contract.descriptor;
+            return DecisionTaskChoice{descriptor.type, descriptor.origin.provider, descriptor.origin.version, label};
+        };
+        const std::array choices{makeChoice(registrations[0], "First task"), makeChoice(registrations[1], "Replacement task")};
+
+        const auto capture = [&](BlackboardKeyId available, BlackboardKeyId unavailable) {
+            const std::array keys{BlackboardKeyDescriptor{.key = available, .kind = BlackboardValueKind::Boolean},
+                                  BlackboardKeyDescriptor{.key = unavailable, .kind = BlackboardValueKind::SignedInteger}};
+            return BlackboardSchema::Capture({SchemaId(), 1, BlackboardUnknownValuePolicy::Reject, keys});
+        };
+        const auto original = capture(firstKey, secondKey);
+        const auto refreshed = capture(secondKey, firstKey);
+        REQUIRE(original.HasValue());
+        REQUIRE(refreshed.HasValue());
+        REQUIRE(original.Value().Identity() == refreshed.Value().Identity());
+        REQUIRE(original.Value().Version() == refreshed.Value().Version());
+
+        constexpr std::uint64_t catalogRevision = 0x100000004;
+        const DecisionTaskPaletteCatalog initial{choices, catalogRevision, metadata.Value().get(), &original.Value()};
+        const DecisionTaskPaletteCatalog current{choices, catalogRevision, metadata.Value().get(), &refreshed.Value()};
+        DecisionTaskPaletteDraft draft{.verifiedCompatibleOnly = true};
+        ImGuiID field{};
+        REQUIRE(fixture.DrawPalette(initial, draft, &field) == nullptr);
+        fixture.ArmFirstPaletteRow(initial, draft, field);
+
+        SECTION("the open row selects its original provider when the saved source is unchanged") {
+            CHECK(fixture.DrawPalette(initial, draft) == &choices[0]);
+            CHECK(draft.selected == choices[0].type);
+        }
+        SECTION("a newly compatible provider requires a fresh press") {
+            CHECK(fixture.DrawPalette(current, draft, &field) == nullptr);
+            REQUIRE_FALSE(draft.selected.IsValid());
+            fixture.ArmFirstPaletteRow(current, draft, field);
+            CHECK(fixture.DrawPalette(current, draft) == &choices[1]);
+            CHECK(draft.selected == choices[1].type);
+        }
+        CHECK(providers.probe.factories == 0);
     }
 
     TEST_CASE("Decision task palette filters actual capability and provider declarations", "[unit][editor][decision][palette]") {
@@ -301,8 +401,114 @@ namespace Horo::Editor {
         CHECK(draft.score->schemaSource == Sha256Digest{});
     }
 
+    TEST_CASE("New Behavior Tree can select the only registered query Task before its output is bound",
+              "[unit][editor][decision][palette]") {
+        using namespace AI;
+        AuthoringWidgetsFixture fixture;
+        const auto schema = Assets::AssetId::FromBytes({7});
+        const auto query = Assets::AssetId::FromBytes({8});
+        const auto task = DecisionNodeTypeId::Create(102).Value();
+        const auto provider = DecisionProviderId::Create(202).Value();
+        const auto key = BlackboardKeyId::Create(4).Value();
+        const std::array schemas{DecisionSchemaChoice{schema, "assets/guard.horo_bb"}};
+        const std::array queries{DecisionSchemaChoice{query, "assets/cover.horo_eqs"}};
+        const std::array choices{DecisionTaskChoice{task, provider, 7, "Query output", true}};
+        AssetBrowserDialogsView view{.decisionSchemas = schemas, .taskChoices = choices, .taskCatalogRevision = 3, .queries = queries};
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateTaskDecision("assets", DecisionPlanKind::BehaviorTree, view.taskCatalogRevision);
+        auto &state = browser.State();
+        auto &draft = state.createTaskDecision;
+        draft.name = "Guard";
+        draft.schema = schema;
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, view, emit, textInputOwned);
+        };
+        draw();
+        CHECK_FALSE(draft.task.IsValid());
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateTaskDecision");
+        REQUIRE(window);
+        const auto revision = std::to_string(view.taskCatalogRevision);
+        const auto visibility = std::to_string(state.initialTaskPalette.visibleRevision);
+        const auto visibleScope = ImHashStr(visibility.c_str(), 0, window->GetID(revision.c_str()));
+        const auto scope = ImHashStr("##DecisionTaskChoice", 0, visibleScope);
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(ImHashStr("Combo#####DecisionTaskChoice", 0, scope));
+        draw();
+        const auto &popups = GImGui->OpenPopupStack;
+        REQUIRE(popups.size() == 2);
+        auto *picker = popups.back().Window;
+        REQUIRE(picker);
+        ImGui::FocusWindow(picker);
+        ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, picker->GetID(1)));
+        draw();
+        REQUIRE(draft.task == task);
+        CHECK(draft.provider == provider);
+        CHECK(draft.version == 7);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        const auto &confirm = fixture.labels.Get("editor", "workspace.decision_graph.create_task_graph");
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(confirm.c_str()));
+        draw();
+        CHECK(commands.empty());
+
+        const auto selectFirst = [&](const char *id) {
+            const auto scope = window->GetID(id);
+            const auto combo = std::string{"Combo###"} + id;
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(combo.c_str(), 0, scope));
+            draw();
+            REQUIRE(GImGui->OpenPopupStack.size() == 2);
+            auto *choicesWindow = GImGui->OpenPopupStack.back().Window;
+            REQUIRE(choicesWindow);
+            ImGui::FocusWindow(choicesWindow);
+            ImGui::ActivateItemByID(ImHashStr("###combo_option_1", 0, choicesWindow->GetID(1)));
+            draw();
+        };
+        selectFirst("##NewTreeQuerySource");
+        REQUIRE(draft.queryOutput);
+        CHECK(draft.queryOutput->query == query);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+
+        const auto &reviewLabel = fixture.labels.Get("editor", "workspace.decision_graph.review_query");
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(reviewLabel.c_str()));
+        draw();
+        REQUIRE(commands.size() == 1);
+        const auto *requested = std::get_if<InitialTreeQueryReviewRequest>(&commands.front());
+        REQUIRE(requested);
+        CHECK(*requested == InitialTreeQueryReviewRequest{schema, query, {task, provider, 7, 3}});
+        const InitialTreeQueryReview reviewed{*requested, {}, {{key, "Cover position"}}};
+        view.initialTreeQueryReview = &reviewed;
+        draw();
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+        selectFirst("##NewTreeQueryKey");
+        CHECK(AssetBrowserInteractionSession::CanConfirmTaskDecision(draft));
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(window->GetID(confirm.c_str()));
+        draw();
+        REQUIRE(commands.size() == 2);
+        const auto *created = std::get_if<TaskDecisionCreationRequest>(&commands.back());
+        REQUIRE(created);
+        REQUIRE(created->queryOutput);
+        CHECK(created->queryOutput->key == key);
+        CHECK(created->queryOutput->query == query);
+        CHECK(created->queryOutput->timeoutTicks == 60);
+        CHECK(created->queryOutput->reviewedSources.has_value());
+    }
+
     TEST_CASE("Blackboard creation keeps numeric input ownership and emits a typed request", "[unit][editor][blackboard][assets]") {
         using namespace AI;
+        const auto kind = GENERATE(BlackboardValueKind::SignedInteger, BlackboardValueKind::WorldCoordinate);
+        const bool coordinate = kind == BlackboardValueKind::WorldCoordinate;
         AuthoringWidgetsFixture fixture;
         AssetBrowserInteractionSession browser;
         browser.OpenCreateBlackboard("assets");
@@ -310,9 +516,10 @@ namespace Horo::Editor {
         auto &draft = state.createBlackboard;
         draft.request.name = "Guard";
         draft.request.keyName = "Counter";
-        draft.request.key.kind = BlackboardValueKind::SignedInteger;
+        draft.request.key.kind = kind;
         draft.request.key.presence = BlackboardKeyPresence::Required;
         draft.numericDefault = "9223372036854775807";
+        draft.coordinateDefault = {"-9223372036854775808", "9007199254740993", "9223372036854775807"};
 
         std::vector<AssetBrowserCommand> commands;
         const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
@@ -331,7 +538,7 @@ namespace Horo::Editor {
         auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
         REQUIRE(window);
         ImGui::FocusWindow(window);
-        ImGui::ActivateItemByID(window->GetID("BlackboardNumericDefault"));
+        ImGui::ActivateItemByID(window->GetID(coordinate ? "BlackboardCoordinateDefaultX" : "BlackboardNumericDefault"));
         draw();
         CHECK(textInputOwned);
         CHECK_FALSE(draft.request.key.defaultValue);
@@ -339,7 +546,11 @@ namespace Horo::Editor {
         auto &io = ImGui::GetIO();
         io.AddKeyEvent(ImGuiKey_Enter, true);
         draw();
-        const BlackboardValue expected = BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()};
+        const BlackboardValue expected =
+            coordinate ? BlackboardScalarValue{Math::WorldCoordinate64::FromMillimeters(std::numeric_limits<std::int64_t>::min(),
+                                                                                        9'007'199'254'740'993LL,
+                                                                                        std::numeric_limits<std::int64_t>::max())}
+                       : BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()};
         REQUIRE(draft.request.key.defaultValue == expected);
         io.AddKeyEvent(ImGuiKey_Enter, false);
         draw();
@@ -355,6 +566,167 @@ namespace Horo::Editor {
         CHECK(created->keyName == "Counter");
         CHECK(created->key.defaultValue == expected);
         CHECK(textInputOwned);
+    }
+
+    TEST_CASE("New Blackboard confirms a required typed collection default within capacity", "[unit][editor][blackboard][assets]") {
+        using namespace AI;
+        const bool populate = GENERATE(false, true);
+        AuthoringWidgetsFixture fixture;
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateBlackboard("assets");
+        auto &state = browser.State();
+        auto &draft = state.createBlackboard;
+        draft.request.name = "Guard checks";
+        draft.request.keyName = "Check results";
+        draft.request.key.kind = BlackboardValueKind::Boolean;
+        draft.request.key.cardinality = BlackboardValueCardinality::Collection;
+        draft.request.key.maximumCollectionElements = 2;
+        draft.request.key.presence = BlackboardKeyPresence::Required;
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, {}, emit, textInputOwned);
+        };
+        draw();
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
+        REQUIRE(window);
+        const auto press = [&](std::string_view key) {
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(window->GetID(fixture.labels.Get("editor", key).c_str()));
+            draw();
+        };
+        CHECK_FALSE(draft.request.key.defaultValue);
+        CHECK_FALSE(AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft));
+        press("workspace.blackboard.create_confirm");
+        CHECK(commands.empty());
+        press("workspace.blackboard.use_empty_collection_default");
+        const auto collection = [&]() -> const BlackboardCollectionValue & {
+            REQUIRE(draft.request.key.defaultValue);
+            const auto *typed = std::get_if<BlackboardCollectionValue>(&*draft.request.key.defaultValue);
+            REQUIRE(typed);
+            return *typed;
+        };
+        CHECK(collection().elementKind == BlackboardValueKind::Boolean);
+        REQUIRE(collection().count == 0);
+        CHECK(AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft));
+        if (populate) {
+            press("workspace.blackboard.add_default_element");
+            REQUIRE(collection().count == 1);
+            const auto &element = fixture.labels.Get("editor", "workspace.blackboard.collection_default_item");
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(element.c_str(), 0, window->GetID(0)));
+            draw();
+            REQUIRE(collection().elements.front() == BlackboardScalarValue{true});
+            press("workspace.blackboard.add_default_element");
+            REQUIRE(collection().count == 2);
+            press("workspace.blackboard.add_default_element");
+            CHECK(collection().count == 2);
+            CHECK(collection().elements[0] == BlackboardScalarValue{true});
+            CHECK(collection().elements[1] == BlackboardScalarValue{false});
+            const auto &remove = fixture.labels.Get("editor", "workspace.blackboard.remove_default_element");
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(remove.c_str(), 0, window->GetID(0)));
+            draw();
+            CHECK(collection().count == 1);
+            CHECK(collection().elements.front() == BlackboardScalarValue{false});
+        }
+        const auto expected = collection();
+        press("workspace.blackboard.create_confirm");
+        REQUIRE(commands.size() == 1);
+        const auto *created = std::get_if<BlackboardCreationRequest>(&commands.front());
+        REQUIRE(created);
+        CHECK(created->key.presence == BlackboardKeyPresence::Required);
+        CHECK(created->key.cardinality == BlackboardValueCardinality::Collection);
+        CHECK(created->key.maximumCollectionElements == 2);
+        CHECK(created->key.defaultValue == BlackboardValue{expected});
+    }
+
+    TEST_CASE("New Blackboard authors exact numeric and coordinate collection items", "[unit][editor][blackboard][assets]") {
+        using namespace AI;
+        using enum BlackboardValueKind;
+        const auto kind = GENERATE(SignedInteger, Scalar, WorldCoordinate);
+        const bool coordinate = kind == WorldCoordinate;
+        AuthoringWidgetsFixture fixture;
+        AssetBrowserInteractionSession browser;
+        browser.OpenCreateBlackboard("assets");
+        auto &state = browser.State();
+        auto &draft = state.createBlackboard;
+        draft.request.name = "Guard checks";
+        draft.request.keyName = "Check results";
+        draft.request.key.kind = kind;
+        draft.request.key.cardinality = BlackboardValueCardinality::Collection;
+        draft.request.key.maximumCollectionElements = 1;
+        draft.request.key.presence = BlackboardKeyPresence::Required;
+        const BlackboardCollectionValue empty{.elementKind = kind};
+        draft.request.key.defaultValue = empty;
+
+        std::vector<AssetBrowserCommand> commands;
+        const AssetBrowserCommandSink emit = [&](AssetBrowserCommand command) {
+            commands.push_back(std::move(command));
+        };
+        bool textInputOwned{};
+        const auto draw = [&] {
+            fixture.DrawDialogs(state, {}, emit, textInputOwned);
+        };
+        draw();
+        auto *window = ImGui::FindWindowByName("##ContentBrowserCreateBlackboard");
+        REQUIRE(window);
+        const auto press = [&](std::string_view key) {
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(window->GetID(fixture.labels.Get("editor", key).c_str()));
+            draw();
+        };
+        const auto collection = [&]() -> const BlackboardCollectionValue & {
+            return std::get<BlackboardCollectionValue>(*draft.request.key.defaultValue);
+        };
+
+        draft.numericDefault = kind == SignedInteger ? "9223372036854775808" : "NaN";
+        draft.coordinateDefault = {"-9223372036854775808", "", "9223372036854775807"};
+        press("workspace.blackboard.add_default_element");
+        CHECK(collection() == empty);
+
+        draft.numericDefault = kind == SignedInteger ? "9223372036854775807" : "0.10000000000000002";
+        draft.coordinateDefault[1] = "9007199254740993";
+        const BlackboardScalarValue exact =
+            coordinate ? BlackboardScalarValue{Math::WorldCoordinate64::FromMillimeters(std::numeric_limits<std::int64_t>::min(),
+                                                                                        9'007'199'254'740'993LL,
+                                                                                        std::numeric_limits<std::int64_t>::max())}
+            : kind == SignedInteger ? BlackboardScalarValue{std::numeric_limits<std::int64_t>::max()}
+                                    : BlackboardScalarValue{0.10000000000000002};
+        press("workspace.blackboard.add_default_element");
+        REQUIRE(collection().count == 1);
+        REQUIRE(collection().elements.front() == exact);
+        press("workspace.blackboard.add_default_element");
+        CHECK(collection().count == 1);
+        CHECK(collection().elements.front() == exact);
+
+        draft.numericDefault = kind == SignedInteger ? "17" : "-0.75";
+        draft.coordinateDefault[1] = "42";
+        draw();
+        CHECK(collection().elements.front() == exact);
+        press("workspace.blackboard.apply_default");
+        const BlackboardScalarValue replacement =
+            coordinate ? BlackboardScalarValue{Math::WorldCoordinate64::FromMillimeters(std::numeric_limits<std::int64_t>::min(), 42,
+                                                                                        std::numeric_limits<std::int64_t>::max())}
+            : kind == SignedInteger ? BlackboardScalarValue{std::int64_t{17}}
+                                    : BlackboardScalarValue{-0.75};
+        CHECK(collection().count == 1);
+        CHECK(collection().elements.front() == replacement);
+
+        press("workspace.blackboard.remove_default_element");
+        CHECK(collection() == empty);
+        CHECK(AssetBrowserInteractionSession::CanConfirmCreateBlackboard(draft));
+        press("workspace.blackboard.create_confirm");
+        REQUIRE(commands.size() == 1);
+        const auto *created = std::get_if<BlackboardCreationRequest>(&commands.front());
+        REQUIRE(created);
+        CHECK(created->key.presence == BlackboardKeyPresence::Required);
+        CHECK(created->key.maximumCollectionElements == 1);
+        CHECK(created->key.defaultValue == BlackboardValue{empty});
     }
 
     TEST_CASE("Package Decision contributions follow shared theme tokens without calling provider code",

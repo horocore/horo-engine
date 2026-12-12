@@ -337,6 +337,24 @@ namespace Horo::Application::PrefabAtomicTest {
             REQUIRE(replacement.HasValue());
             CHECK(replacement.Value()->SourceCount() == 1);
             CHECK(replacement.Value()->ListenerCount() == 1);
+
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1},
+                         .components = {.aiAgent = fixture.controller.agent.agent, .aiController = fixture.controller.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), replacementScene.RuntimeId());
+            REQUIRE(foreign.HasValue());
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE_FALSE(replacementScene.SameIncarnation(foreignView));
+            REQUIRE(foreignView.Find({1}) == replacementScene.Find({1}));
+            const auto rejected = fixture.ai.PublishPerceptionAtSafePoint(foreignView, 3, replacementPositions.Value(), broadphase);
+            CHECK(rejected.HasError());
+            if (rejected.HasError())
+                AI::TestSupport::ExpectError(rejected, AI::AIErrors::PerceptionSpatialStale);
+            CHECK(broadphase.Current() == replacement.Value());
+            CHECK(replacement.Value()->ReadAuthorization()->IsCurrent());
+            CHECK(fixture.ai.PublishPerceptionAtSafePoint(replacementScene, 3, replacementPositions.Value(), broadphase).HasValue());
         }
 
         TEST_CASE("Configured headless Scene requires authored Perception endpoints and authoritative positions",
@@ -361,7 +379,13 @@ namespace Horo::Application::PrefabAtomicTest {
                                                          loader,
                                                          load,
                                                          catalog};
-            input.perceptionPositions = PerceptionPositions;
+            Math::WorldCoordinate64 location;
+            input.perceptionPositions = [&](const Runtime::RuntimeSceneView &scene) {
+                auto positions = std::move(PerceptionPositions(scene)).Value();
+                for (auto &position : positions)
+                    position.position = location;
+                return Result<std::vector<AI::AiScenePerceptionPosition>>::Success(std::move(positions));
+            };
             bool admitted = false;
             auto role = NetworkProjectRole::Standalone;
             auto world = NetworkModeWorldKind::Standalone;
@@ -410,6 +434,7 @@ namespace Horo::Application::PrefabAtomicTest {
                     REQUIRE(physics.HasValue());
                     REQUIRE(physics.Value()->Prepare().HasValue());
                     REQUIRE(physics.Value()->Activate().HasValue());
+                    location = Math::WorldCoordinate64::FromMillimeters(500, 0, 0);
                     REQUIRE(physics.Value()->RunPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
                     const auto refreshed = Internal::InspectHeadlessPerception(sceneService);
                     REQUIRE(refreshed);
@@ -665,7 +690,43 @@ namespace Horo::Application::PrefabAtomicTest {
             bool admitAuthoredSource = true;
             bool isolateFault = false;
             bool rotating = false;
+            bool checkIdleProjection = false;
+            std::int64_t sourceOffset = 0;
+            const AI::PerceptionBlackboardProjection projection{AI::TestSupport::MakeIdentity<AI::BlackboardKeyId>(80),
+                                                                AI::TestSupport::MakeIdentity<AI::BlackboardKeyId>(81)};
             SECTION("bounded fixed dispatch and paired shutdown") {}
+            SECTION("Idle frames preserve projected facts until a real spatial change") {
+                checkIdleProjection = true;
+                const auto collection = [](const AI::BlackboardKeyId key, const AI::BlackboardValueKind kind) {
+                    return AI::BlackboardKeyDescriptor{.key = key,
+                                                       .kind = kind,
+                                                       .cardinality = AI::BlackboardValueCardinality::Collection,
+                                                       .maximumCollectionElements = 1,
+                                                       .defaultValue =
+                                                           AI::BlackboardValue{AI::BlackboardCollectionValue{.elementKind = kind}}};
+                };
+                const std::array keys{controller.schema->Keys().front(),
+                                      collection(projection.sources, AI::BlackboardValueKind::EntityReference),
+                                      collection(projection.positions, AI::BlackboardValueKind::WorldCoordinate)};
+                auto schema = AI::BlackboardSchema::Capture(
+                    {controller.schema->Identity(), controller.schema->Version(), AI::BlackboardUnknownValuePolicy::Reject, keys});
+                REQUIRE(schema.HasValue());
+                auto &descriptor = catalog.front();
+                descriptor.blackboardSchema = std::make_shared<const AI::BlackboardSchema>(std::move(schema).Value());
+                descriptor.decisionPlan = AI::TestSupport::MakePlan(descriptor.blackboardSchema, descriptor.decisionAsset.Value());
+                auto endpoints = *native.endpoints;
+                endpoints.blackboardProjection = projection;
+                descriptor.perceptionEndpoints = std::make_shared<const AI::AiControllerPerceptionEndpoints>(std::move(endpoints));
+                input.perceptionPositions = [&](const Runtime::RuntimeSceneView &scene) {
+                    auto positions = std::move(PerceptionPositions(scene)).Value();
+                    const auto source = scene.Find({2});
+                    REQUIRE(source);
+                    const auto position = std::ranges::find(positions, *source, &AI::AiScenePerceptionPosition::entity);
+                    REQUIRE(position != positions.end());
+                    position->position = Math::WorldCoordinate64::FromMillimeters(1000 + sourceOffset, 0, 0);
+                    return Result<std::vector<AI::AiScenePerceptionPosition>>::Success(std::move(positions));
+                };
+            }
             SECTION("a provider exception suspends its recipient while the other recipient and fixed tick continue") {
                 isolateFault = true;
             }
@@ -797,6 +858,37 @@ namespace Horo::Application::PrefabAtomicTest {
             }
             if (isolateFault)
                 RequirePerceptionFaultIsolation(*physics.Value(), native.probe, *observer, *source, quantum, cancellation.Token());
+            if (checkIdleProjection) {
+                const auto read = [&](const AI::BlackboardKeyId key) {
+                    return Internal::InspectHeadlessDecisionValue(*physics.Value(), observerId, key);
+                };
+                const auto positions = [&] {
+                    const auto value = read(projection.positions);
+                    REQUIRE(value.HasValue());
+                    REQUIRE(value.Value());
+                    return std::get<AI::BlackboardCollectionValue>(*value.Value());
+                };
+                const auto structural = [&] {
+                    return physics.Value()->RunPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges);
+                };
+                const auto first = positions();
+                REQUIRE(first.count == 1);
+                REQUIRE(structural().HasValue());
+                REQUIRE(structural().HasValue());
+                CHECK(positions() == first);
+                REQUIRE(read(projection.sources).HasValue());
+                CHECK(native.probe.module[1] == 2);
+
+                sourceOffset = 300;
+                REQUIRE(structural().HasValue());
+                const auto revoked = read(projection.positions);
+                REQUIRE(revoked.HasError());
+                CHECK(revoked.ErrorValue().code.Value() == AI::AIErrors::BlackboardInstanceStale.code.Value());
+                REQUIRE(physics.Value()->RunFixedTick({2, quantum, cancellation.Token()}).HasValue());
+                const auto moved = positions();
+                REQUIRE(moved.count == 1);
+                CHECK(std::get<Math::WorldCoordinate64>(moved.elements.front()) == Math::WorldCoordinate64::FromMillimeters(1300, 0, 0));
+            }
             sceneService.Value()->Shutdown();
             CHECK(Internal::InspectHeadlessPerceptionMemory(*physics.Value(), *observer).HasError());
             CHECK(native.probe.module[2] == 2);
@@ -942,6 +1034,33 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(Internal::FreezeProjectNativePerceptionRegistry(*policy.Value()->native, std::span{&contract, 1}).HasError());
         }
 
+        TEST_CASE("Project Perception binds all built-in Gameplay event types without a native provider",
+                  "[prefab][integration][ai][perception][host]") {
+            const auto asset = Assets::AssetId::Parse("5c881920-450f-4ca7-b938-d151696ea419").Value();
+            const auto definition = std::move(Runtime::SceneDefinitionBuilder{{7}, {42}}).Build().Value();
+            const auto policy = CaptureProjectPerception(definition, asset, R"({
+                "schema": 2,
+                "sceneAsset": "5c881920-450f-4ca7-b938-d151696ea419",
+                "sceneRevision": 42,
+                "worldOriginMillimeters": [0,0,0],
+                "controllers": [{"controller":11,"listeners":[91,92,93,94],"sources":[2,3,4,5],"layers":1,"mask":1}],
+                "native": {"listeners":[{"id":91,"sense":2},{"id":92,"sense":3},{"id":93,"sense":4},{"id":94,"sense":5}],
+                           "radiusMillimeters":4000,"visibleLayers":1,"workUnitsPerTick":64}
+            })");
+            REQUIRE(policy.HasValue());
+            REQUIRE(policy.Value()->native);
+            const auto captured = Internal::FreezeProjectNativePerceptionRegistry(*policy.Value()->native, {});
+            REQUIRE(captured.HasValue());
+            const auto listeners = captured.Value()->Listeners();
+            const std::array expected{AI::StimulusTypeIds::Sound, AI::StimulusTypeIds::Damage, AI::StimulusTypeIds::Contact,
+                                      AI::StimulusTypeIds::Team};
+            REQUIRE(listeners.size() == expected.size());
+            for (std::size_t index = 0; index < expected.size(); ++index) {
+                CHECK(listeners[index].availability == AI::PerceptionListenerAvailability::Available);
+                CHECK(listeners[index].descriptor.stimuli[0].identity == expected[index]);
+            }
+        }
+
         /** @brief Returns a well-formed authored controller for which the captured catalog has no descriptor. */
         AI::AiControllerComponent UnavailableController(AI::AiControllerComponent component) {
             component.controller = AI::TestSupport::MakeIdentity<AI::ControllerTypeId>(999);
@@ -1012,7 +1131,7 @@ namespace Horo::Application::PrefabAtomicTest {
             REQUIRE(limited.HasValue());
             REQUIRE(smaller.HasValue());
             Sha256Builder replayProfile;
-            constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v3"};
+            constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v5"};
             (void)replayProfile.Update(std::as_bytes(std::span{scheduleContract.data(), scheduleContract.size()}));
             (void)replayProfile.Update(std::as_bytes(std::span{digest.bytes}));
             CHECK(defaults.Value()->ReplayProfile() == replayProfile.Finalize());
@@ -1274,6 +1393,7 @@ namespace Horo::Application::PrefabAtomicTest {
             std::string_view missingController;
             std::string_view perceptionPolicy;
             std::string_view refusal{"Selected cooked AI artifact has the wrong family."};
+            std::size_t degradedAgents{};
         };
 
         /** @brief Runs the real terminal executable and checks its bounded admission outcome. */
@@ -1326,10 +1446,13 @@ namespace Horo::Application::PrefabAtomicTest {
             const std::string_view diagnostic = expected == 0 ? "network product completed 2 frames" : options.refusal;
             CHECK(output.find(diagnostic) != std::string::npos);
             if (expected == 0) {
-                CHECK(output.find("AI health ready decision_tick=") != std::string::npos);
+                const bool degraded = options.degradedAgents != 0;
+                CHECK(output.find(degraded ? "AI health degraded decision_tick=" : "AI health ready decision_tick=") != std::string::npos);
+                CHECK(output.find(" degraded_agents=" + std::to_string(options.degradedAgents) + '\n') != std::string::npos);
                 if (!options.perceptionPolicy.empty())
                     CHECK(output.find("perception_listeners=2") != std::string::npos);
-            }
+            } else
+                CHECK(output.find("AI health ") == std::string::npos);
         }
 
         TEST_CASE("Configured headless Scene admits exact committed cooked AI plans before publishing its controller",
@@ -1374,6 +1497,14 @@ namespace Horo::Application::PrefabAtomicTest {
             std::optional<AI::PerceptionSenseContract> nativeSense;
             bool prefabOnly = false;
             bool prefabQuery = false;
+            enum class QueryCompanion {
+                None,
+                Unused,
+                Selected,
+                DuplicateIdentity,
+                InvalidRecipe
+            };
+            auto queryCompanion = QueryCompanion::None;
             bool perceptionQuery = false;
             bool physicsQuery = false;
             bool limitedQueryWork = false;
@@ -1483,6 +1614,21 @@ namespace Horo::Application::PrefabAtomicTest {
                 SECTION("default query budget publishes replacement results") {}
                 SECTION("one work unit per tick defers replacement results") {
                     limitedQueryWork = true;
+                }
+                SECTION("an unreferenced contributed query needs no live provider") {
+                    queryCompanion = QueryCompanion::Unused;
+                }
+                SECTION("a selected contributed query still requires its live descriptor") {
+                    queryCompanion = QueryCompanion::Selected;
+                    expected = &AI::AIErrors::EnvironmentQueryDescriptorUnavailable;
+                }
+                SECTION("distinct committed assets cannot duplicate a semantic QueryId") {
+                    queryCompanion = QueryCompanion::DuplicateIdentity;
+                    expected = &AI::AIErrors::EnvironmentQueryIdentityConflict;
+                }
+                SECTION("an invalid cooked query recipe cannot enter the identity inventory") {
+                    queryCompanion = QueryCompanion::InvalidRecipe;
+                    expected = &AI::AIErrors::EnvironmentQuerySchemaInvalid;
                 }
             }
             SECTION("native prefab-only scheduler refusal rolls back the entire spawn without dispatch") {
@@ -1626,6 +1772,7 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto queryKey = Decisions::MakeIdentity<AI::BlackboardKeyId>(QueryKeyValue);
             std::shared_ptr<const AI::QuerySchemaRegistry> queryRegistry;
             std::vector<std::uint8_t> queryBytes;
+            std::vector<std::uint8_t> companionBytes;
             if (replayReferenceGeneration) {
                 const std::array keys{
                     AI::BlackboardKeyDescriptor{.key = Decisions::MakeIdentity<AI::BlackboardKeyId>(1),
@@ -1661,6 +1808,49 @@ namespace Horo::Application::PrefabAtomicTest {
                 auto encoded = AI::EnvironmentQueryCookedCodec::Encode(query.Value(), registry.Value());
                 REQUIRE(encoded.HasValue());
                 queryBytes = std::move(encoded).Value();
+                auto selectedQuery = query.Value().Id();
+                if (queryCompanion == QueryCompanion::DuplicateIdentity)
+                    companionBytes = queryBytes;
+                if (queryCompanion == QueryCompanion::InvalidRecipe) {
+                    companionBytes = queryBytes;
+                    companionBytes.pop_back();
+                }
+                if (queryCompanion == QueryCompanion::Selected || queryCompanion == QueryCompanion::Unused) {
+                    const auto &result = query.Value().ResultSchema();
+                    const auto property = Decisions::MakeIdentity<AI::QueryPropertyId>(601);
+                    const AI::QueryTestDescriptor descriptor{.id = Decisions::MakeIdentity<AI::QueryTestId>(602),
+                                                             .origin = {AI::QueryDescriptorSourceKind::Native,
+                                                                        Decisions::MakeIdentity<AI::QueryProviderId>(603), 2},
+                                                             .inputItemType = result.itemType,
+                                                             .inputItemVersion = result.itemVersion,
+                                                             .properties = {{property, AI::QueryPropertyKind::Unsigned64, true}}};
+                    const auto extended = AI::CaptureBuiltinQuerySchema({}, std::span{&descriptor, 1});
+                    REQUIRE(extended.HasValue());
+                    AI::QueryAssetSource source{.id = Decisions::MakeIdentity<AI::QueryId>(604),
+                                                .displayName = "Optional contributed position test",
+                                                .result = result,
+                                                .stages = {query.Value().Stages().begin(), query.Value().Stages().end()}};
+                    source.stages.push_back({.id = Decisions::MakeIdentity<AI::QueryStageId>(605),
+                                             .kind = AI::QueryStageKind::Test,
+                                             .executionOrder = 1,
+                                             .test = descriptor.id,
+                                             .descriptorVersion = {2, 2},
+                                             .properties = {{property, std::uint64_t{470}}}});
+                    const auto authored = AI::EnvironmentQueryAsset::Capture(source);
+                    REQUIRE(authored.HasValue());
+                    auto cooked = AI::EnvironmentQueryCookedCodec::Encode(authored.Value(), extended.Value());
+                    REQUIRE(cooked.HasValue());
+                    REQUIRE(AI::EnvironmentQueryCookedCodec::Decode(cooked.Value(), extended.Value()).HasValue());
+                    const auto identity = AI::EnvironmentQueryCookedCodec::ReadIdentity(cooked.Value());
+                    REQUIRE(identity.HasValue());
+                    CHECK(identity.Value() == source.id);
+                    const auto absent = AI::EnvironmentQueryCookedCodec::Decode(cooked.Value(), registry.Value());
+                    REQUIRE(absent.HasError());
+                    CHECK(absent.ErrorValue().code.Value() == AI::AIErrors::EnvironmentQueryDescriptorUnavailable.code.Value());
+                    companionBytes = std::move(cooked).Value();
+                    if (queryCompanion == QueryCompanion::Selected)
+                        selectedQuery = source.id;
+                }
                 queryRegistry = std::make_shared<const AI::QuerySchemaRegistry>(std::move(registry).Value());
 
                 const std::array keys{
@@ -1674,7 +1864,7 @@ namespace Horo::Application::PrefabAtomicTest {
                 task.requirements = {
                     {.key = queryKey, .kind = kind, .access = AI::BlackboardKeyAccess::ReadWrite, .source = Decisions::Location()}};
                 const auto &result = query.Value().ResultSchema();
-                const AI::BehaviorTreeQueryOutput output{query.Value().Id(), result.id, result.version, result.itemType, queryKey, 10};
+                const AI::BehaviorTreeQueryOutput output{selectedQuery, result.id, result.version, result.itemType, queryKey, 10};
                 task.properties.emplace_back(Decisions::MakeIdentity<AI::BehaviorTreePropertyId>(10), "output",
                                              AI::BehaviorTreePropertyKind::QueryOutput, output);
                 const auto executionTask = graphSource.executionTask;
@@ -1745,6 +1935,17 @@ namespace Horo::Application::PrefabAtomicTest {
                 manifest.push_back({queryAsset, queryType, queryAsset.ToString() + ".cooked", queryDigest});
                 records.push_back({queryAsset, queryType, ProjectPath::Parse("assets/position.horo_eqs").Value(),
                                    ProjectPath::Parse("assets/position.horo_eqs.horo").Value()});
+            }
+            if (!companionBytes.empty()) {
+                const auto queryAsset = Assets::AssetId::FromBytes({106});
+                const auto queryType = Output::Type(AI::EnvironmentQuerySourceAssetType);
+                const auto queryDigest = Put(raw, queryAsset, queryType, target, std::move(companionBytes));
+                auto queryEnvelope = raw.Load(queryAsset, {});
+                REQUIRE(queryEnvelope.HasValue());
+                artifacts.push_back(std::move(queryEnvelope).Value());
+                manifest.push_back({queryAsset, queryType, queryAsset.ToString() + ".cooked", queryDigest});
+                records.push_back({queryAsset, queryType, ProjectPath::Parse("assets/optional.horo_eqs").Value(),
+                                   ProjectPath::Parse("assets/optional.horo_eqs.horo").Value()});
             }
             auto controller = CookedController(ai, plan);
             controller.agent.controller->decisionAsset = declaredRoot;
@@ -1960,9 +2161,16 @@ namespace Horo::Application::PrefabAtomicTest {
                     ExpectDecisionProductExit(3, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
                                               artifactId, strict);
                     options.missingController = "degrade";
+                    options.degradedAgents = 1;
                 }
                 ExpectDecisionProductExit(0, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
                                           artifactId, options);
+                if (!preserveInactive) {
+                    auto permissive = options;
+                    permissive.missingController = "degrade";
+                    ExpectDecisionProductExit(0, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
+                                              artifactId, permissive);
+                }
                 ExpectDecisionProductExit(3, project.path, directory.path, target, sceneId, *gameplay, controller.descriptor.controller,
                                           sceneId, options);
                 return;
@@ -2066,6 +2274,11 @@ namespace Horo::Application::PrefabAtomicTest {
             if (expected) {
                 REQUIRE(prepared.HasError());
                 CHECK(prepared.ErrorValue().code.Value() == expected->code.Value());
+                if (queryCompanion != QueryCompanion::None) {
+                    CHECK(prepared.ErrorValue().domain.Value() == expected->domain.Value());
+                    REQUIRE(nativeProbe);
+                    CHECK((nativeProbe->decision == std::array<std::uint32_t, 3>{}));
+                }
             } else {
                 REQUIRE(prepared.HasValue());
                 const auto physics = composed.Value().factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Physics)](
@@ -2211,6 +2424,7 @@ namespace Horo::Application::PrefabAtomicTest {
             AI::PerceptionSpatialBroadphase spatial;
             std::size_t captures{};
             bool supplied = true;
+            bool foreignPredecessor = false;
             Fault fault = Fault::None;
             const ErrorCodeDescriptor *failure = nullptr;
             AI::AiScenePerceptionGroupInput group{spatial,
@@ -2241,6 +2455,9 @@ namespace Horo::Application::PrefabAtomicTest {
                 fault = Fault::GameplayDescriptor;
                 failure = &Gameplay::GameplayErrors::BehaviorNotRegistered;
             }
+            SECTION("foreign spatial predecessor with the same Scene ID cannot be adopted") {
+                foreignPredecessor = true;
+            }
             Fixture fixture{true, fault, {.requirePerceptionEndpoints = true}, PerceptionEndpoints(), group};
             const auto baseline = *fixture.scenes.ActiveScene();
             const auto positions = PerceptionPositions(baseline);
@@ -2248,6 +2465,48 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto initial = fixture.ai.PublishPerceptionAtSafePoint(baseline, 1, positions.Value(), spatial);
             REQUIRE(initial.HasValue());
             REQUIRE(initial.Value()->SourceCount() == 1);
+            if (foreignPredecessor) {
+                Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+                builder.Add({.object = {1}});
+                const auto definition = std::move(builder).Build();
+                REQUIRE(definition.HasValue());
+                const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), baseline.RuntimeId());
+                REQUIRE(foreign.HasValue());
+                const auto foreignView = foreign.Value()->View();
+                REQUIRE_FALSE(baseline.SameIncarnation(foreignView));
+                REQUIRE(foreignView.Find({1}) == baseline.Find({1}));
+                const auto foreignPublication = spatial.Publish(foreignView, 2, {}, {});
+                REQUIRE(foreignPublication.HasValue());
+                fixture.Tick(1);
+                const auto spawn = fixture.SpawnOperation();
+                fixture.AwaitState(spawn, Prefab::PrefabSpawnState::Failed);
+                REQUIRE(spawn.Failure());
+                CHECK(spawn.Failure()->code.Value() == AI::AIErrors::PerceptionSpatialStale.code.Value());
+                const auto operationsError = fixture.scenes.TakeOperationError();
+                REQUIRE(operationsError);
+                CHECK(operationsError->code.Value() == AI::AIErrors::PerceptionSpatialStale.code.Value());
+                CHECK(baseline.IsCurrent());
+                CHECK(spatial.CurrentFor(foreignView) == foreignPublication.Value());
+                CHECK(foreignPublication.Value()->ReadAuthorization()->IsCurrent());
+                CHECK(foreignPublication.Value()->ReadPolicyAuthorization()->IsCurrent());
+                CHECK(captures == 0);
+                RequireAllOwners(fixture, 1, 0);
+
+                const auto restored = fixture.ai.PublishPerceptionAtSafePoint(baseline, 3, positions.Value(), spatial);
+                REQUIRE(restored.HasValue());
+                CHECK_FALSE(foreignPublication.Value()->ReadAuthorization()->IsCurrent());
+                fixture.RestartGameplay();
+                fixture.Tick(2);
+                fixture.Reach(3);
+                RequireAllOwners(fixture, 3, 1);
+                CHECK(captures == 1);
+                const auto published = spatial.CurrentFor(*fixture.scenes.ActiveScene());
+                REQUIRE(published);
+                CHECK(published->SourceCount() == 3);
+                CHECK(published->ListenerCount() == 3);
+                CHECK(published->Revision() == 4);
+                return;
+            }
             fixture.Tick(1);
             if (failure) {
                 const auto rejected = fixture.AwaitRejection();

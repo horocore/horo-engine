@@ -106,6 +106,75 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR admission pins the candidate and prepared parents through host validation", "[unit][xr][native]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        SECTION("legacy validation cannot redirect creation to another generation") {
+            fixture.fence.onValidate = [&request] {
+                ++request.candidate.slot.generation;
+            };
+            RequireFailureIdentity(fixture.owner.Create(request), XRErrors::IdentityStale);
+            CHECK(fixture.script.liveInstances == 0);
+            CHECK(fixture.script.liveSessions == 0);
+        }
+        SECTION("staged activation rejects substitution and allows retry with the reserved candidate") {
+            REQUIRE(fixture.owner.PrepareDiscovery(Discovery(fixture)).HasValue());
+            REQUIRE(fixture.owner.PrepareSession(Preparation(fixture)).HasValue());
+            fixture.fence.onValidate = [&] {
+                RequireFailureIdentity(fixture.owner.RetireSession(), XRErrors::OperationUnavailable);
+                RequireFailureIdentity(fixture.owner.Close(), XRErrors::OperationUnavailable);
+                RequireFailureIdentity(fixture.owner.Activate(request), XRErrors::OperationUnavailable);
+                ++request.candidate.slot.generation;
+            };
+            RequireFailureIdentity(fixture.owner.Activate(request), XRErrors::IdentityStale);
+            CHECK_FALSE(fixture.owner.Session().IsValid());
+            CHECK(fixture.script.liveInstances == 1);
+            CHECK(fixture.script.liveSessions == 1);
+            fixture.fence.onValidate = {};
+            REQUIRE(fixture.owner.Activate(fixture.Request()).HasValue());
+            CHECK(fixture.owner.Session() == fixture.Request().candidate);
+        }
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR session creation rejects an unexpected success status and retires the returned child", "[unit][xr][native]") {
+        Fixture fixture;
+        fixture.script.fail = "session";
+        fixture.script.failureResult = XR_SESSION_LOSS_PENDING;
+        REQUIRE(fixture.owner.PrepareDiscovery(Discovery(fixture)).HasValue());
+        const auto preparation = Preparation(fixture);
+        REQUIRE(fixture.owner.PrepareSession(preparation).HasError());
+        CHECK(fixture.owner.BorrowPreparedSession(preparation).HasError());
+        CHECK_FALSE(fixture.owner.Session().IsValid());
+        CHECK(fixture.script.liveSessions == 0);
+        CHECK(std::ranges::count(fixture.script.calls, "destroy-session") == 1);
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.script.liveInstances == 0);
+    }
+
+    TEST_CASE("OpenXR retirement keeps ownership until the runtime reports complete destruction", "[unit][xr][native]") {
+        Fixture fixture;
+        REQUIRE(fixture.owner.PrepareDiscovery(Discovery(fixture)).HasValue());
+        REQUIRE(fixture.owner.PrepareSession(Preparation(fixture)).HasValue());
+        fixture.script.failureResult = XR_SESSION_LOSS_PENDING;
+        SECTION("session retirement retains the child and blocks instance destruction") {
+            fixture.script.fail = "destroy-session";
+            REQUIRE(fixture.owner.Close().HasError());
+            CHECK(fixture.script.liveSessions == 1);
+            CHECK(std::ranges::count(fixture.script.calls, "destroy-instance") == 0);
+        }
+        SECTION("instance retirement retains only the instance after session destruction") {
+            fixture.script.fail = "destroy-instance";
+            REQUIRE(fixture.owner.Close().HasError());
+            CHECK(fixture.script.liveSessions == 0);
+        }
+        CHECK(fixture.script.liveInstances == 1);
+        fixture.script.fail = {};
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.script.liveSessions == 0);
+        CHECK(fixture.script.liveInstances == 0);
+    }
+
     TEST_CASE("OpenXR optional reprojection instance refusal preserves baseline discovery authority", "[unit][xr][native][reprojection]") {
         Fixture fixture;
         fixture.script.synthesisExtension = true;
@@ -248,6 +317,9 @@ namespace Horo::Tests::OpenXR {
         }
         SECTION("unsupported compiled API") {
             discovery.requestedApi = {2, 0, 0};
+        }
+        SECTION("the admitted loader interval crosses a major version") {
+            discovery.selection.admittedLoaderVersions.maximum = {2, 0, 0};
         }
         SECTION("unapproved developer selection") {
             discovery.selection.runtimeSelection = XRRuntimeSelectionPolicy::ApprovedDeveloperOverride;

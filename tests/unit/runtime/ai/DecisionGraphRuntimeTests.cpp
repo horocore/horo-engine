@@ -1,4 +1,5 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "Horo/AI/AIReplayEvidence.h"
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
@@ -54,8 +55,95 @@ namespace Horo::AI {
                 CHECK(record.transitionCount == index + 1);
                 CHECK(record.occurrence.graph == Graph(1));
             }
+            const auto &terminal = trace.Records().back();
+            CHECK(terminal.kind == DecisionStepRecordKind::StateMachineStep);
+            CHECK(terminal.node == Node(StateMachineLimits::TransitionsPerStep + 1));
+            CHECK(terminal.state == AiTaskState::Succeeded);
             CHECK(trace.DroppedRecords() == 0);
             CheckTraceReplay(sources, trace, {});
+        }
+
+        TEST_CASE("Decision replay locates the first changed operation in the original trace", "[ai][decision-graph-runtime][replay]") {
+            Fixture fixture;
+            auto source = TransitionChain(1);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            const std::array events{MakeIdentity<StateMachineEventId>(1)};
+            // External events apply only to the first transition of a step.
+            auto alternative = machine.transitions.front();
+            alternative.id = Node(500);
+            alternative.event = events.front();
+            alternative.priority = 1;
+            machine.transitions.push_back(alternative);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 1);
+
+            AiReplayManifest manifest;
+            manifest.decisionSubject = MakeIdentity<AgentId>(1);
+            manifest.boundaries[static_cast<std::size_t>(AiReplayBoundary::Decision)] = {AiReplayCoverage::Deterministic,
+                                                                                         DecisionTraceHeader::CurrentVersion,
+                                                                                         plan->Digest()};
+            const auto capture = [&](DecisionStepTrace &trace, std::span<const StateMachineEventId> input, bool cancel = false) {
+                auto instance = fixture.Instance(plan);
+                const auto snapshot = fixture.blackboard->Snapshot();
+                REQUIRE(snapshot.HasValue());
+                if (cancel)
+                    fixture.cancellation.RequestCancellation();
+                REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), input}, trace).HasValue());
+                AiReplayTick tick{.tick = 1};
+                tick.decision =
+                    AiReplayDecisionObservation{manifest.decisionSubject, fixture.binding, snapshot.Value().CapturedRevision(), &trace};
+                return tick;
+            };
+            DecisionStepTrace baseline, candidate;
+            const std::array recorded{capture(baseline, {})};
+            const auto compare = [&](const AiReplayTick &tick) {
+                const auto difference = CompareAiReplayEvidence(manifest, recorded, manifest, std::span{&tick, 1});
+                REQUIRE(difference.HasValue());
+                REQUIRE(difference.Value());
+                CHECK(difference.Value()->boundary == AiReplayBoundary::Decision);
+                return difference.Value()->decisionRecordIndex;
+            };
+            SECTION("a different committed edge reaches the same terminal state") {
+                const auto index = compare(capture(candidate, events));
+                REQUIRE(index == 0);
+                CHECK(baseline.Header().outcome == candidate.Header().outcome);
+                CHECK(baseline.Records()[*index].node == Node(200));
+                CHECK(candidate.Records()[*index].node == alternative.id);
+            }
+            SECTION("cancelled evaluation has no first record") {
+                CHECK(compare(capture(candidate, {}, true)) == 0);
+                CHECK(candidate.Records().empty());
+            }
+            SECTION("different owner generation with identical operations has no record mismatch") {
+                ++fixture.binding.schemaGeneration;
+                auto replacement = BlackboardInstance::Create(fixture.binding, fixture.schema);
+                REQUIRE(replacement.HasValue());
+                fixture.blackboard = std::move(replacement).Value();
+                CHECK_FALSE(compare(capture(candidate, {})));
+            }
+        }
+
+        TEST_CASE("Decision traces retain an initially terminal HSM leaf after its path closes", "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            auto source = TerminalMachine(1, DecisionStateTerminal::Failed);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            machine.initial = Node(2);
+            machine.states.front().parent = machine.initial;
+            machine.states.push_back({.id = machine.initial, .initialChild = Node(1), .source = Location()});
+            const std::array sources{source};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), {}}, trace).Value() == AiTaskState::Failed);
+            REQUIRE(trace.Records().size() == 1);
+            const auto &record = trace.Records().front();
+            CHECK(record.kind == DecisionStepRecordKind::StateMachineStep);
+            CHECK(record.node == Node(1));
+            CHECK(record.state == AiTaskState::Failed);
+            CHECK(record.task == source.executionTask);
+            CHECK(record.handle.IsValid());
+            CHECK(record.transitionCount == 0);
+            CheckTraceReplay(sources, trace, fixture.probe.tasks);
         }
 
         TEST_CASE("HSM chain trace overflow preserves all independent call outcomes", "[ai][decision-graph-runtime][trace]") {
@@ -94,6 +182,33 @@ namespace Horo::AI {
             CHECK(trace.Records()[0].node == Node(200));
             CHECK(trace.Header().outcome == AiTaskState::Failed);
             CHECK(fixture.probe.aborts == 1);
+            CHECK(fixture.probe.cleanups == 1);
+        }
+
+        TEST_CASE("Nested HSM action failures identify the authored provider in budgeted decision diagnostics",
+                  "[ai][decision-graph-runtime]") {
+            Fixture fixture;
+            auto machine = TransitionChain(2);
+            auto &state = std::get<StateMachineAssetDescriptor>(machine.body).states[2];
+            state.entry = MakeIdentity<TaskId>(6001);
+            state.entryProvider = StateMachineProviderAction{{.id = Node(500), .type = Type(501), .source = Location()}, {}};
+            const std::array sources{CallTree(1, 2, DecisionPlanKind::StateMachine), machine};
+            const auto plan = fixture.Compile(sources, 1);
+            auto instance = fixture.Instance(plan);
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const auto error = MakeError(AIErrors::CapabilityUnavailable, "Entry provider failed.");
+            fixture.probe.startOutcome = Result<AiTaskState>::Failure(error);
+            AiWorkBudget budget{plan->MaximumDecisionWorkUnits().value()};
+            std::optional<DecisionProviderFailure> failure;
+            const auto step = instance->StepBudgeted({1, fixture.binding, snapshot.Value(), {}}, budget, &failure);
+            REQUIRE(step.HasError());
+            REQUIRE(failure.has_value());
+            CHECK(failure->asset == Graph(2));
+            CHECK(failure->node == Node(500));
+            CHECK(failure->error.code.Value() == error.code.Value());
+            CHECK(failure->error.message == error.message);
+            CHECK(fixture.probe.starts == 1);
             CHECK(fixture.probe.cleanups == 1);
         }
 

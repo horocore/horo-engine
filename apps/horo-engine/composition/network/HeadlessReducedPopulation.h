@@ -16,9 +16,10 @@ namespace Horo::Application::Internal {
     public:
         /** @brief Validates the complete committed manifest before reserving runtime population state. */
         static Result<HeadlessReducedPopulation> Create(const HeadlessReducedPopulationSelection &selection,
-                                                         const Runtime::RuntimeSceneDefinition &root,
-                                                         const AI::AiDecisionSimulationProfile &profile,
-                                                         const WorldStreaming::OriginFrame &origin) {
+                                                        const Runtime::RuntimeSceneDefinition &root,
+                                                        const Runtime::SceneObjectId simulationAnchor,
+                                                        const AI::AiDecisionSimulationProfile &profile,
+                                                        const WorldStreaming::OriginFrame &origin) {
             using Output = Result<HeadlessReducedPopulation>;
             const auto &definition = *selection.definition;
             if (definition.Entities().empty() || !definition.AssetDependencies().empty() || !definition.ChildScenes().empty() ||
@@ -32,6 +33,10 @@ namespace Horo::Application::Internal {
             std::vector<const Runtime::RuntimeEntityDefinition *> templates;
             templates.reserve(definition.Entities().size());
             for (const auto &entity : definition.Entities()) {
+                if (entity.object == simulationAnchor)
+                    return Output::Failure(
+                        MakeError(AI::AIErrors::SceneActivationInvalid,
+                                  "The simulation anchor cannot use a Scene object identity reserved for a reduced population template."));
                 if (!IsIndependentAgent(entity) || resident.contains(entity.components.aiAgent->agent) ||
                     std::ranges::binary_search(root.Entities(), entity.object, {}, &Runtime::RuntimeEntityDefinition::object))
                     return Output::Failure(MakeError(AI::AIErrors::SceneActivationInvalid,

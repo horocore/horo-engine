@@ -70,9 +70,9 @@ namespace Horo::AI {
                    binding.access == BlackboardKeyAccess::ReadWrite;
         }
 
-        /** @brief Converts only the admitted native winner types, with a fresh entity-generation fence. */
         /** @brief Detaches stable task metadata and the first ranked item before observer reentry. */
         DecisionQueryPublication ObservePublication(const DecisionQueryTaskDescriptor &descriptor, const QueryExecutionResult &result) {
+            const auto mayDetachWinner = !result.requiresOutputAuthorization && !result.winners.empty();
             return {descriptor,
                     result.status,
                     result.mode,
@@ -82,11 +82,12 @@ namespace Horo::AI {
                     result.generated,
                     result.evaluated,
                     result.invalidCoordinates,
-                    result.winners.empty() ? std::nullopt : std::optional{result.winners.front()},
+                    mayDetachWinner ? std::optional{result.winners.front()} : std::nullopt,
                     false,
                     result.failure};
         }
 
+        /** @brief Converts only the admitted native winner types, with a fresh entity-generation fence. */
         Result<BlackboardScalarValue> WinnerValue(const QueryGeneratedItem &item, const Runtime::RuntimeSceneView &scene,
                                                   const BlackboardValueKind kind) {
             if (const auto *point = std::get_if<Math::WorldCoordinate64>(&item); point && kind == BlackboardValueKind::WorldCoordinate)
@@ -186,8 +187,7 @@ namespace Horo::AI {
         continuation_ = {};
         wakePending_ = false;
         resolvedTick_ = 0;
-        ready_ = false;
-        outputCommitted_ = false;
+        outputState_ = OutputState::Idle;
         outputFailure_.reset();
         if (retired)
             retired->Cancel();
@@ -241,16 +241,17 @@ namespace Horo::AI {
                                                   const AiTaskOperationContext &operation) noexcept {
         if (providerCall_ || !query_ || !Matches(operation))
             return Result<AiTaskState>::Success(AiTaskState::Cancelled);
-        if (operation.IsCancellationRequested() || !Accepts(context) || context.blackboard.Binding() != destination_ || !InputsCurrent()) {
+        if (operation.IsCancellationRequested() || !Accepts(context) || context.blackboard.Binding() != destination_ ||
+            outputState_ == OutputState::Stale || !InputsCurrent()) {
             Discard();
             return Result<AiTaskState>::Success(AiTaskState::Cancelled);
         }
         const auto *result = query_->Published();
-        if (outputCommitted_)
+        if (outputState_ == OutputState::Committed)
             return Result<AiTaskState>::Success(AiTaskState::Succeeded);
         if (outputFailure_)
             return TaskFailure(*outputFailure_);
-        if (ready_) {
+        if (outputState_ == OutputState::Ready) {
             if (context.tick == resolvedTick_)
                 return Result<AiTaskState>::Success(AiTaskState::Running);
             Discard();
@@ -274,7 +275,7 @@ namespace Horo::AI {
         if (point != (kind_ == BlackboardValueKind::WorldCoordinate))
             return Failure<AiTaskState>(AIErrors::BlackboardValueTypeMismatch);
         resolvedTick_ = context.tick;
-        ready_ = true;
+        outputState_ = OutputState::Ready;
         return Result<AiTaskState>::Success(AiTaskState::Running);
     }
 
@@ -347,11 +348,23 @@ namespace Horo::AI {
 
     /** @copydoc DecisionQueryTask::RejectOutput */
     Result<bool> DecisionQueryTask::RejectOutput(Error error) {
-        ready_ = false;
+        outputState_ = OutputState::Idle;
         outputFailure_.emplace(std::move(error));
         wakePending_ = true;
         FlushWake();
         return Result<bool>::Success(false);
+    }
+
+    /** @copydoc DecisionQueryTask::RejectStaleOutput */
+    Result<bool> DecisionQueryTask::RejectStaleOutput() {
+        if (!query_ || operation_.IsCancellationRequested()) {
+            Discard();
+        } else {
+            outputState_ = OutputState::Stale;
+            wakePending_ = true;
+            FlushWake();
+        }
+        return Failure<bool>(AIErrors::EnvironmentQueryContextStale);
     }
 
     /** @copydoc DecisionQueryTask::CommitOutput */
@@ -364,22 +377,21 @@ namespace Horo::AI {
     }
 
     Result<bool> DecisionQueryTask::PrepareOutput(const std::uint64_t tick, const Runtime::RuntimeSceneView &scene) {
-        if (providerCall_ || !ready_ || tick <= resolvedTick_)
+        if (providerCall_ || outputState_ != OutputState::Ready || tick <= resolvedTick_)
             return Result<bool>::Success(false);
-        if (tick != resolvedTick_ + 1 || operation_.IsCancellationRequested() || !InputsCurrent() || !scene.IsCurrent() ||
-            scene.RuntimeId() != query_->Published()->scene) {
-            Discard();
-            return Failure<bool>(AIErrors::EnvironmentQueryContextStale);
+        if (tick == resolvedTick_ + 1 && !operation_.IsCancellationRequested() && InputsCurrent()) {
+            const auto *published = query_ ? query_->Published() : nullptr;
+            const auto sourceContext = published ? published->sourceContext.lock() : nullptr;
+            if (sourceContext && sourceContext->MatchesScene(scene))
+                return Result<bool>::Success(true);
         }
-        return Result<bool>::Success(true);
+        return RejectStaleOutput();
     }
 
     Result<bool> DecisionQueryTask::CommitPreparedOutput(const Runtime::RuntimeSceneView &scene, BlackboardInstance &blackboard,
                                                          std::optional<DecisionQueryPublication> *publication) {
-        if (operation_.IsCancellationRequested() || blackboard.Binding() != destination_) {
-            Discard();
-            return Failure<bool>(AIErrors::EnvironmentQueryContextStale);
-        }
+        if (operation_.IsCancellationRequested() || blackboard.Binding() != destination_)
+            return RejectStaleOutput();
         const auto &result = *query_->Published();
         auto value = WinnerValue(result.winners.front().item, scene, kind_);
         if (value.HasError()) {
@@ -396,7 +408,7 @@ namespace Horo::AI {
         // Hide the pending output while notifying observers, which may synchronously call back.
         const auto task = operation_.task;
         auto detached = publication ? std::optional{ObservePublication(descriptor_, result)} : std::nullopt;
-        ready_ = false;
+        outputState_ = OutputState::Idle;
         auto committed = blackboard.CommitAtBlackboardSync(std::move(write));
         if (detached && committed.HasValue()) {
             detached->blackboardCommitted = true;
@@ -406,7 +418,7 @@ namespace Horo::AI {
             return Result<bool>::Success(committed.HasValue());
         if (committed.HasError())
             return RejectOutput(std::move(committed).ErrorValue());
-        outputCommitted_ = true;
+        outputState_ = OutputState::Committed;
         wakePending_ = true;
         FlushWake();
         return Result<bool>::Success(true);

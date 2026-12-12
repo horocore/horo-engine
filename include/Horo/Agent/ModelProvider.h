@@ -6,6 +6,7 @@
  */
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -65,6 +66,8 @@ namespace Horo::Agent {
 
     /** @brief One bounded model request; no provider credential or native SDK value is stored here. */
     struct ModelRequest final {
+        static constexpr std::size_t MaximumMessages = 128; /**< Shared bound for provider requests and retained turn history. */
+
         std::string model;
         std::vector<ModelMessage> messages;
         std::vector<ModelTool> tools;

@@ -2,6 +2,7 @@
 
 /** @file Sdl3CaptureStream.h @brief Private SDL input callback and its bounded PCM owner. */
 #include "Horo/Audio/Internal/Sdl3AudioBackend.h"
+#include "Horo/Audio/Internal/Sdl3CaptureClock.h"
 
 #include <SDL3/SDL_audio.h>
 #include <atomic>
@@ -49,7 +50,7 @@ namespace Horo::Audio::Backend::Sdl3Detail {
         std::atomic<Sdl3CaptureActivityState> activity_{Sdl3CaptureActivityState::AwaitingFrames};
         std::atomic<AudioSample> peak_{};
         std::uint64_t firstFrame_{};
-        std::uint64_t clockOrigin_{};
+        CaptureClock clock_;
     };
 
     /** @brief Associates a capture identity with one private SDL recording endpoint. */

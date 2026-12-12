@@ -1,4 +1,5 @@
 #include "MacOnDeviceSpeechProvider.h"
+#include "MacSpeechRecognitionState.h"
 
 #include "Horo/Security/SecureMemory.h"
 
@@ -9,7 +10,6 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
-#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -34,37 +34,57 @@ namespace Horo::Editor {
             /** @brief Replaces a partial or records the first terminal result. Late callbacks are ignored. */
             void Publish(SFSpeechRecognitionResult *result, NSError *error) noexcept {
                 const std::lock_guard lock{mutex_};
-                if (closed_ || terminal_)
-                    return;
-                latest_ = result;
-                failed_ = error != nil && !result.isFinal;
-                terminal_ = failed_ || result.isFinal;
+                using enum MacSpeechRecognitionState::Callback;
+                switch (state_.Publish(result.isFinal, error != nil)) {
+                    case Keep:
+                        latest_ = result;
+                        break;
+                    case Clear:
+                        latest_ = nil;
+                        break;
+                    case Ignore:
+                        break;
+                }
             }
 
-            /** @brief Takes one result. Holds an early final until the worker explicitly seals input. */
-            SFSpeechRecognitionResult *Read(const bool sealed, bool &failed) noexcept {
+            /** @brief Checks for a native terminal event before submitting the next buffer. */
+            bool AcceptsAudio() noexcept {
                 const std::lock_guard lock{mutex_};
-                failed = failed_;
-                if (!sealed && latest_.isFinal)
-                    return nil;
+                return state_.AcceptsAudio();
+            }
+
+            /** @brief Records the worker's input seal before calling endAudio without the mailbox lock. */
+            bool SealInput() noexcept {
+                const std::lock_guard lock{mutex_};
+                return state_.Seal();
+            }
+
+            /** @brief Takes one result or a terminal failure. */
+            SFSpeechRecognitionResult *Read(bool &failed) noexcept {
+                const std::lock_guard lock{mutex_};
+                failed = state_.Failed();
                 SFSpeechRecognitionResult *result = latest_;
                 latest_ = nil;
                 return result;
             }
 
+            /** @brief Checks whether the copied result still agrees with the request's latest terminal state. */
+            MacSpeechRecognitionState::Delivery Deliver(const bool final) noexcept {
+                const std::lock_guard lock{mutex_};
+                return state_.Deliver(final);
+            }
+
             /** @brief Rejects later callbacks and releases queued recognition data before native cancellation. */
             void Close() noexcept {
                 const std::lock_guard lock{mutex_};
-                closed_ = true;
+                state_.Close();
                 latest_ = nil;
             }
 
         private:
             std::mutex mutex_;
             __strong SFSpeechRecognitionResult *latest_{nil};
-            bool closed_{};
-            bool terminal_{};
-            bool failed_{};
+            MacSpeechRecognitionState state_;
         };
 
         /** @brief Maps Speech's audio-relative offset into the exact admitted Audio clock without overflow. */
@@ -80,15 +100,19 @@ namespace Horo::Editor {
 
         /** @brief Copies no more than the worker's transcript budget in canonical UTF-8. */
         std::size_t CopyTranscript(NSString *text, const std::span<char> output) noexcept {
-            const auto size = [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-            if (size == 0 || size > output.size())
+            NSUInteger size{};
+            NSRange remaining{};
+            if (![text getBytes:output.data()
+                          maxLength:output.size()
+                         usedLength:&size
+                           encoding:NSUTF8StringEncoding
+                            options:0
+                              range:NSMakeRange(0, text.length)
+                     remainingRange:&remaining] || remaining.length != 0) {
+                Security::SecureZero(std::as_writable_bytes(output));
                 return 0;
-            NSData *encoded = [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
-            if (encoded.length != size)
-                return 0;
-            const std::span source{static_cast<const char *>(encoded.bytes), static_cast<std::size_t>(size)};
-            std::ranges::copy(source, output.begin());
-            return source.size();
+            }
+            return size;
         }
 
         /** @brief Uses the least confident segment, without inventing confidence for partial hypotheses. */
@@ -133,13 +157,17 @@ namespace Horo::Editor {
             bool Append(const Audio::Backend::AudioCapturedBlock &block, const std::span<const Audio::AudioSample> pcm,
                         const std::stop_token stop) noexcept override {
                 @autoreleasepool {
-                    if (sealed_ || !Authorized(stop) || !ValidBlock(block, pcm.size()))
+                    if (!Authorized(stop) || !ValidBlock(block, pcm.size()) || !mailbox_->AcceptsAudio())
                         return false;
                     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format_ frameCapacity:block.frames];
                     if (!buffer.floatChannelData)
                         return false;
                     buffer.frameLength = block.frames;
                     CopyPcm(buffer, pcm);
+                    if (!Authorized(stop) || !mailbox_->AcceptsAudio()) {
+                        ClearPcm(buffer);
+                        return false;
+                    }
                     if (!origin_)
                         origin_ = block.start;
                     [request_ appendAudioPCMBuffer:buffer];
@@ -153,8 +181,14 @@ namespace Horo::Editor {
                 @autoreleasepool {
                     if (!Authorized(stop) || !origin_)
                         return false;
-                    if (!std::exchange(sealed_, true))
-                        [request_ endAudio];
+                    if (sealed_)
+                        return true;
+                    if (!mailbox_->SealInput())
+                        return false;
+                    if (!Authorized(stop))
+                        return false;
+                    sealed_ = true;
+                    [request_ endAudio];
                     return true;
                 }
             }
@@ -166,12 +200,21 @@ namespace Horo::Editor {
                     if (!Authorized(stop))
                         return SpeechProviderUnavailable{};
                     bool failed{};
-                    SFSpeechRecognitionResult *result = mailbox_->Read(sealed_, failed);
+                    SFSpeechRecognitionResult *result = mailbox_->Read(failed);
                     if (failed)
                         return SpeechProviderUnavailable{};
                     if (!result)
                         return {};
-                    return View(result);
+                    auto view = View(result);
+                    const bool authorized = Authorized(stop);
+                    const auto delivery = mailbox_->Deliver(result.isFinal);
+                    using enum MacSpeechRecognitionState::Delivery;
+                    if (delivery == Ready && authorized)
+                        return view;
+                    ClearTranscript();
+                    if (delivery == Failed || !authorized)
+                        return SpeechProviderUnavailable{};
+                    return {};
                 }
             }
 
@@ -196,7 +239,7 @@ namespace Horo::Editor {
             /** @brief Checks revocation before every worker handoff. */
             bool Authorized(const std::stop_token stop) const noexcept {
                 return request_ != nil && !stop.stop_requested() && recognizer_.supportsOnDeviceRecognition &&
-                       ObserveMacSpeechAuthorization() == MacSpeechAuthorization::Granted;
+                       ObserveMacSpeechAuthorization() == MacSpeechAuthorization::Granted && !stop.stop_requested();
             }
 
             /** @brief Admits only the negotiated block shape and the same Audio clock. */
@@ -218,6 +261,13 @@ namespace Horo::Editor {
                         planes[channel][frame] = pcm[frame * channels + channel];
             }
 
+            /** @brief Scrubs a copied buffer when the framework never received it. */
+            void ClearPcm(AVAudioPCMBuffer *buffer) const noexcept {
+                auto *const planes = buffer.floatChannelData;
+                for (std::size_t channel = 0; channel < format_.channelCount; ++channel)
+                    Security::SecureZero(std::as_writable_bytes(std::span{planes[channel], buffer.frameLength}));
+            }
+
             /** @brief Projects bounded native text, confidence and segment timing into a borrowed hypothesis. */
             SpeechProviderPoll View(SFSpeechRecognitionResult *result) noexcept {
                 SFTranscription *transcription = result.bestTranscription;
@@ -226,9 +276,22 @@ namespace Horo::Editor {
                     return MissingTiming(result.isFinal);
                 if (segments.count > MaximumSegments)
                     return SpeechProviderInvalidTranscript{};
-                const auto start = MapTimestamp(*origin_, segments.firstObject.timestamp);
-                SFTranscriptionSegment *last = segments.lastObject;
-                const auto end = MapTimestamp(*origin_, last.timestamp + last.duration);
+                MacSpeechSegmentRange range;
+                bool hasUntimedSegment{};
+                for (SFTranscriptionSegment *segment in segments) {
+                    const double start = segment.timestamp;
+                    const double duration = segment.duration;
+                    if (start == 0.0 && duration == 0.0) {
+                        hasUntimedSegment = true;
+                        continue;
+                    }
+                    if (!range.Add(start, duration, MaximumTimestampSeconds))
+                        return SpeechProviderInvalidTranscript{};
+                }
+                if (hasUntimedSegment || !range.HasTiming())
+                    return MissingTiming(result.isFinal);
+                const auto start = MapTimestamp(*origin_, range.Start());
+                const auto end = MapTimestamp(*origin_, range.End());
                 if (!start || !end)
                     return SpeechProviderInvalidTranscript{};
                 if (start->nanoseconds >= end->nanoseconds)

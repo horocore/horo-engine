@@ -3,6 +3,7 @@
 #include "support/AllocationProbe.h"
 #include "support/xr/XRHandTestSupport.h"
 
+#include <cmath>
 #include <limits>
 #include <type_traits>
 
@@ -124,6 +125,34 @@ namespace Horo::XR {
                       XRErrors::OperationUnavailable));
     }
 
+    TEST_CASE("XR hand publication rejects same-hand joints from different reference or simulation evidence", "[xr][hands]") {
+        HandFixture fixture;
+        auto descriptor = fixture.Descriptor();
+        const auto thumb = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip);
+        auto index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip);
+        const std::array coherent{thumb, index};
+        descriptor.handJoints = coherent;
+        REQUIRE(Accepted(fixture, descriptor));
+
+        auto candidate = Pose(fixture.session);
+        const ErrorCodeDescriptor *expected{};
+        SECTION("same origin with a different exact target space") {
+            ++candidate.target.id.slot.index;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
+        }
+        SECTION("same runtime timestamp with a different simulation time") {
+            candidate.time.simulation = Value<XRSimulationTime>(101);
+            expected = &XRErrors::TimeDomainIncompatible;
+        }
+        const auto pose = XRPoseSample::Create(candidate, fixture.session, Origin());
+        REQUIRE(pose.HasValue());
+        index.sample = pose.Value();
+        const std::array mixed{thumb, index};
+        descriptor.handJoints = mixed;
+        REQUIRE(expected);
+        CHECK(ErrorIs(XRTrackingSnapshot::Create(descriptor, fixture.session, Origin()), *expected));
+    }
+
     TEST_CASE("Canonical XR hand loss publishes empty evidence rather than stale joints", "[xr][hands]") {
         HandFixture fixture;
         fixture.device.state = XRTrackedDeviceState::TrackingLost;
@@ -190,6 +219,55 @@ namespace Horo::XR {
         CHECK(noTip.Value().Candidates().empty());
     }
 
+    TEST_CASE("XR contact policy rejects mixed hand provenance even for overlapping tips", "[xr][hands][gesture]") {
+        HandFixture fixture;
+        XRContactPinchGesturePolicy contact;
+        const auto thumb = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip);
+        auto index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip);
+        REQUIRE(contact.Classify(std::array{thumb, index}).has_value());
+
+        SECTION("opposite hands") {
+            index.hand = XRHandedness::Right;
+        }
+        SECTION("a replaced device generation") {
+            ++index.device.slot.generation;
+        }
+        SECTION("a different simulation cutoff") {
+            index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip, 101);
+        }
+        CHECK_FALSE(contact.Classify(std::array{thumb, index}).has_value());
+    }
+
+    TEST_CASE("XR contact policy preserves pinch geometry across finite coordinate scales", "[xr][hands][gesture]") {
+        HandFixture fixture;
+        float radius = 1e-25F;
+        float separation = 4e-25F;
+        bool expected = false;
+        SECTION("separated tiny tips do not round into contact") {}
+        SECTION("touching large tips remain comparable") {
+            radius = 1e25F;
+            separation = 2e25F;
+            expected = true;
+        }
+        auto thumb = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip);
+        auto index = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip);
+        auto pose = Pose(fixture.session);
+        pose.components.positionMeters.value = Math::Vec3{};
+        thumb.sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        pose.components.positionMeters.value = Math::Vec3{separation, 0, 0};
+        index.sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        thumb.radiusMeters = index.radiusMeters = radius;
+        auto descriptor = fixture.Descriptor();
+        const std::array joints{thumb, index};
+        descriptor.handJoints = joints;
+        const auto snapshot = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
+        REQUIRE(snapshot.HasValue());
+        const auto gestures =
+            DeriveXRHandGestures(snapshot.Value(), fixture.session, descriptor.revision, Origin(), XRContactPinchGesturePolicy{});
+        REQUIRE(gestures.HasValue());
+        CHECK(gestures.Value().Candidates().size() == (expected ? 1 : 0));
+    }
+
     TEST_CASE("Legacy native XR snapshots default to no hands and preserve existing enum ordinals", "[xr][hands]") {
         static_assert(static_cast<int>(XRTrackedDeviceRole::GenericTracker) == 3);
         static_assert(static_cast<int>(XRTrackedDeviceCapability::Haptics) == 5);
@@ -229,6 +307,27 @@ namespace Horo::XR {
         CHECK(ray.direction.x < -0.999F);
         CHECK(Math::LengthSquared(ray.direction) >= 0.999F);
         CHECK(ray.maximumDistance == 4.0F);
+        auto scaled = probes.front();
+        constexpr auto large = std::numeric_limits<float>::max();
+        scaled.shape = XRInteractionRayProbe{{large, 0.0F, -large}, 4.0F};
+        const auto scaledGeometry = BuildXRInteractionCandidates(sample.Value(), cutoff, std::span{&scaled, 1});
+        REQUIRE(scaledGeometry.HasValue());
+        const auto scaledRay = std::get<Math::Ray>(scaledGeometry.Value().Candidates().front().shape);
+        CHECK(scaledRay.direction.x < -0.7F);
+        CHECK(scaledRay.direction.z < -0.7F);
+        CHECK(std::abs(Math::LengthSquared(scaledRay.direction) - 1.0F) < 1.0e-5F);
+        CHECK(scaledRay.maximumDistance == ray.maximumDistance);
+        for (const float magnitude : {1.0F, 1.0e-7F, std::numeric_limits<float>::min(), std::numeric_limits<float>::denorm_min()}) {
+            CAPTURE(magnitude);
+            scaled.shape = XRInteractionRayProbe{{magnitude, 0.0F, -magnitude}, 4.0F};
+            const auto equivalent = BuildXRInteractionCandidates(sample.Value(), cutoff, std::span{&scaled, 1});
+            REQUIRE(equivalent.HasValue());
+            const auto &equivalentRay = std::get<Math::Ray>(equivalent.Value().Candidates().front().shape);
+            CHECK(equivalentRay.origin == scaledRay.origin);
+            CHECK(Math::NearlyEqual(equivalentRay.direction, scaledRay.direction));
+            CHECK(equivalentRay.minimumDistance == scaledRay.minimumDistance);
+            CHECK(equivalentRay.maximumDistance == scaledRay.maximumDistance);
+        }
         const auto point = std::get<Math::Vec3>(candidates[1].shape);
         CHECK((point == Math::Vec3{1, 2, 3}));
         const auto sphere = std::get<Math::BoundingSphere>(candidates[2].shape);
@@ -253,6 +352,8 @@ namespace Horo::XR {
         auto malformed = direct;
         malformed.shape = XRInteractionRayProbe{{0, 0, 0}, 4};
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, malformed}), XRErrors::OperationInvalid));
+        malformed.shape = XRInteractionRayProbe{{std::numeric_limits<float>::quiet_NaN(), 0, -1}, 4};
+        CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, malformed}), XRErrors::OperationInvalid));
         malformed.shape = XRInteractionProximityProbe{std::numeric_limits<float>::infinity()};
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), cutoff, std::array{direct, malformed}), XRErrors::OperationInvalid));
         auto stale = cutoff;
@@ -263,27 +364,70 @@ namespace Horo::XR {
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), stale, probes), XRErrors::TrackingSnapshotStale));
     }
 
-    TEST_CASE("One interaction batch cannot combine separate World spaces from the same cutoff", "[xr][interaction]") {
+    TEST_CASE("An interaction probe cannot use a retired generation of its World slot as its source", "[xr][interaction]") {
         HandFixture fixture;
-        std::array joints{fixture.joints.front(), Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip)};
         auto pose = Pose(fixture.session);
         pose.target.kind = XRSpaceKind::World;
-        for (auto &joint : joints) {
-            const auto sample = XRPoseSample::Create(pose, fixture.session, Origin());
-            REQUIRE(sample.HasValue());
-            joint.sample = sample.Value();
-            ++pose.target.id.slot.index;
+        pose.target.id.slot = {pose.source.id.slot.index, pose.source.id.slot.generation + 1};
+        fixture.joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        const auto snapshot = XRTrackingSnapshot::Create(fixture.Descriptor(), fixture.session, Origin());
+        REQUIRE(snapshot.HasValue());
+        const auto cutoff = DescribeXRInteractionCutoff(snapshot.Value());
+        const std::array probes{
+            XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{}, XRTrackingConfidence::High}};
+        CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::CoordinateSpaceIncompatible));
+    }
+
+    TEST_CASE("One interaction batch requires a common World space and simulation time across hands", "[xr][interaction]") {
+        HandFixture fixture;
+        auto right = fixture.device;
+        ++right.id.slot.index;
+        right.role = XRTrackedDeviceRole::RightHand;
+        const std::array devices{fixture.device, right};
+        std::array joints{fixture.joints.front(), Joint(fixture.session, right.id, XRHandedness::Right, XRHandJoint::IndexTip)};
+        auto pose = Pose(fixture.session);
+        pose.target.kind = XRSpaceKind::World;
+        joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        const ErrorCodeDescriptor *expected{};
+        SECTION("both hands share the same cutoff") {}
+        SECTION("distinct source slots can have independent generations") {
+            pose.source.id.slot = {4, 2};
         }
+        SECTION("one source slot cannot represent two hand space generations") {
+            ++pose.source.id.slot.generation;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
+        }
+        SECTION("one source slot cannot represent both an action and a reference space") {
+            pose.source.kind = XRSpaceKind::Local;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
+        }
+        SECTION("separate World spaces") {
+            ++pose.target.id.slot.index;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
+        }
+        SECTION("same runtime sample at different simulation cutoffs") {
+            pose.time.simulation = Value<XRSimulationTime>(101);
+            expected = &XRErrors::TimeDomainIncompatible;
+        }
+        joints.back().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
         auto descriptor = fixture.Descriptor();
+        descriptor.devices = devices;
         descriptor.handJoints = joints;
         const auto snapshot = XRTrackingSnapshot::Create(descriptor, fixture.session, Origin());
         REQUIRE(snapshot.HasValue());
         const auto cutoff = DescribeXRInteractionCutoff(snapshot.Value());
-        const std::array probes{
-            XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{}, XRTrackingConfidence::High},
-            XRInteractionProbe{fixture.device.id, XRHandJoint::IndexTip, XRInteractionProximityProbe{0.25F}, XRTrackingConfidence::High}};
+        const std::array probes{XRInteractionProbe{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{},
+                                                   XRTrackingConfidence::High},
+                                XRInteractionProbe{right.id, XRHandJoint::IndexTip, XRInteractionProximityProbe{0.25F},
+                                                   XRTrackingConfidence::High}};
         CHECK(BuildXRInteractionCandidates(snapshot.Value(), cutoff, std::span{probes}.first(1)).HasValue());
         CHECK(BuildXRInteractionCandidates(snapshot.Value(), cutoff, std::span{probes}.last(1)).HasValue());
-        CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::CoordinateSpaceIncompatible));
+        const auto batch = BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes);
+        if (expected)
+            CHECK(ErrorIs(batch, *expected));
+        else {
+            REQUIRE(batch.HasValue());
+            CHECK(batch.Value().Candidates().size() == probes.size());
+        }
     }
 }  // namespace Horo::XR

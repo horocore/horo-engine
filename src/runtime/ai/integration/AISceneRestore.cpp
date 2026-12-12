@@ -4,6 +4,7 @@
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <new>
 #include <utility>
@@ -35,8 +36,9 @@ namespace Horo::AI {
 
     namespace {
         /** @brief Checks the exact destination Scene borrow and lifecycle incarnation. */
-        [[nodiscard]] Result<void> ValidateScene(const Runtime::RuntimeSceneView scene, const AiSceneActivationBinding binding) {
-            if (!binding.IsValid() || !scene.IsCurrent() || scene.RuntimeId() != binding.scene)
+        [[nodiscard]] Result<void> ValidateScene(const Runtime::RuntimeSceneView scene, const Detail::AiSceneRuntimeState &state) {
+            if (!state.binding.IsValid() || !scene.IsCurrent() || scene.RuntimeId() != state.binding.scene ||
+                (state.sceneOwner && !state.sceneOwner->SameIncarnation(scene)))
                 return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreStale));
             return Result<void>::Success();
         }
@@ -96,26 +98,6 @@ namespace Horo::AI {
                     return valid;
             }
             return Result<void>::Success();
-        }
-
-        /** @brief Captures durable base state without copying task/cancellation/provider/observer identities. */
-        [[nodiscard]] Result<AiAgentCanonicalState> CaptureAgent(const Detail::AgentRuntimeState &slot,
-                                                                 const Runtime::RuntimeSceneView scene) {
-            AiAgentCanonicalState result{.authored = slot.record.agent,
-                                         .state = slot.record.state == AiAgentActivationState::Active ? AiCanonicalAgentState::Active
-                                                                                                      : AiCanonicalAgentState::Disabled};
-            if (slot.record.controller) {
-                result.controller = AiBaseControllerCanonicalState{.authored = *slot.record.controller};
-                if (slot.blackboard) {
-                    auto captured = slot.blackboard->CaptureCanonical();
-                    if (captured.HasError())
-                        return Result<AiAgentCanonicalState>::Failure(captured.ErrorValue());
-                    if (const auto valid = ValidateEntities(scene, captured.Value()); valid.HasError())
-                        return Result<AiAgentCanonicalState>::Failure(valid.ErrorValue());
-                    result.controller->blackboard = std::move(captured).Value();
-                }
-            }
-            return Result<AiAgentCanonicalState>::Success(std::move(result));
         }
 
         /** @brief Checks canonical base-agent shape and requires the same authored destination contract. */
@@ -230,7 +212,7 @@ namespace Horo::AI {
                                               const AiSceneRuntimeSettings &settings) {
         if (input.cancellation.IsCancellationRequested())
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
-        if (const auto valid = ValidateScene(input.scene, destination.binding); valid.HasError())
+        if (const auto valid = ValidateScene(input.scene, destination); valid.HasError())
             return valid;
         if (const auto valid = ValidatePopulation(input.state, destination, settings.maximumAgents); valid.HasError())
             return valid;
@@ -249,6 +231,37 @@ namespace Horo::AI {
 
     AiSceneRestoreCandidate::~AiSceneRestoreCandidate() = default;
 
+    /** @copydoc AiSceneRuntime::CaptureCanonicalAgent */
+    Result<AiAgentCanonicalState> AiSceneRuntime::CaptureCanonicalAgent(const Detail::AgentRuntimeState &slot,
+                                                                        const Runtime::RuntimeSceneView scene) {
+        using Agent = Result<AiAgentCanonicalState>;
+        AiAgentCanonicalState result{.authored = slot.record.agent,
+                                     .state = slot.record.state == AiAgentActivationState::Active ? AiCanonicalAgentState::Active
+                                                                                                  : AiCanonicalAgentState::Disabled};
+        if (!slot.record.controller)
+            return Agent::Success(std::move(result));
+        result.controller = AiBaseControllerCanonicalState{.authored = *slot.record.controller};
+        if (!slot.blackboard)
+            return Agent::Success(std::move(result));
+
+        auto captured = [&] {
+            if (slot.sensing) {
+                if (auto lease = slot.sensing->projectedAuthorization.lock()) {
+                    const auto &projection = *slot.perceptionEndpoints->blackboardProjection;
+                    const std::array keys{projection.sources, projection.positions};
+                    return slot.blackboard->CaptureCanonicalWithoutProjection(keys, lease.get());
+                }
+            }
+            return slot.blackboard->CaptureCanonical();
+        }();
+        if (captured.HasError())
+            return Agent::Failure(std::move(captured).ErrorValue());
+        if (const auto valid = ValidateEntities(scene, captured.Value()); valid.HasError())
+            return Agent::Failure(valid.ErrorValue());
+        result.controller->blackboard = std::move(captured).Value();
+        return Agent::Success(std::move(result));
+    }
+
     /** @copydoc AiSceneRuntime::CaptureCanonicalState */
     Result<AiCanonicalState> AiSceneRuntime::CaptureCanonicalState(const Runtime::RuntimeSceneView scene) const {
         return CaptureCanonicalState(scene, std::numeric_limits<std::size_t>::max());
@@ -256,9 +269,9 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::CaptureCanonicalState(Runtime::RuntimeSceneView, std::size_t) const */
     Result<AiCanonicalState> AiSceneRuntime::CaptureCanonicalState(const Runtime::RuntimeSceneView scene, std::size_t maximumBytes) const {
-        if (shutdown_ || !active_)
+        if (IsShutdown() || !active_)
             return Result<AiCanonicalState>::Failure(MakeError(AIErrors::RuntimeUnavailable));
-        if (const auto valid = ValidateScene(scene, active_->binding); valid.HasError())
+        if (const auto valid = ValidateScene(scene, *active_); valid.HasError())
             return Result<AiCanonicalState>::Failure(valid.ErrorValue());
         const auto count = static_cast<std::size_t>(std::ranges::count_if(active_->agents, [](const auto &slot) {
             return !slot.retired;
@@ -280,7 +293,7 @@ namespace Horo::AI {
                         return Result<AiCanonicalState>::Failure(MakeError(AIErrors::CanonicalStateInvalid));
                     maximumBytes -= keys * sizeof(BlackboardCanonicalEntry);
                 }
-                auto captured = CaptureAgent(slot, scene);
+                auto captured = CaptureCanonicalAgent(slot, scene);
                 if (captured.HasError())
                     return Result<AiCanonicalState>::Failure(captured.ErrorValue());
                 state.agents.push_back(std::move(captured).Value());
@@ -299,11 +312,11 @@ namespace Horo::AI {
         const Runtime::RuntimeSceneView scene, const AiSceneActivationBinding expectedBinding, const AiCanonicalState &state,
         const std::span<const BlackboardSchemaMigration> migrations, CancellationToken cancellation) const {
         using RestoreResult = Result<std::unique_ptr<AiSceneRestoreCandidate>>;
-        if (shutdown_ || !active_)
+        if (IsShutdown() || !active_)
             return RestoreResult::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (cancellation.IsCancellationRequested())
             return RestoreResult::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
-        if (const auto valid = ValidateScene(scene, expectedBinding); valid.HasError())
+        if (const auto valid = ValidateScene(scene, *active_); valid.HasError())
             return RestoreResult::Failure(valid.ErrorValue());
         if (expectedBinding != active_->binding || active_->revision == std::numeric_limits<std::uint64_t>::max())
             return RestoreResult::Failure(MakeError(AIErrors::CanonicalRestoreStale));
@@ -318,7 +331,7 @@ namespace Horo::AI {
             staged->runtime = this;
             staged->scene = scene;
             staged->binding = expectedBinding;
-            staged->publication = activePublicationToken_;
+            staged->publication = lastPublishedToken_;
             staged->revision = active_->revision;
             staged->cancellation = std::move(cancellation);
             staged->agents.reserve(state.agents.size());
@@ -341,16 +354,16 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::CommitRestoreAtSafePoint */
     Result<void> AiSceneRuntime::CommitRestoreAtSafePoint(std::unique_ptr<AiSceneRestoreCandidate> candidate) {
-        if (shutdown_ || !active_)
+        if (IsShutdown() || !active_)
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (!candidate || !candidate->state_ || candidate->state_->runtime != this)
             return Result<void>::Failure(MakeError(AIErrors::CanonicalStateInvalid));
         auto &staged = *candidate->state_;
         if (staged.cancellation.IsCancellationRequested())
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
-        if (const auto valid = ValidateScene(staged.scene, staged.binding); valid.HasError())
+        if (const auto valid = ValidateScene(staged.scene, *active_); valid.HasError())
             return valid;
-        if (staged.binding != active_->binding || staged.publication != activePublicationToken_ || staged.revision != active_->revision)
+        if (staged.binding != active_->binding || staged.publication != lastPublishedToken_ || staged.revision != active_->revision)
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreStale));
         for (const auto &agent : staged.agents) {
             const auto *slot = Detail::FindAgent(*active_, agent.handle);

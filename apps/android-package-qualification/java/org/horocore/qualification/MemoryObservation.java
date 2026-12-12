@@ -22,6 +22,7 @@ final class MemoryObservation<T> {
     private State previous;
     private long revision;
     private boolean conserving;
+    private boolean criticalPressure;
     private boolean samplingSupported;
 
     MemoryObservation(Port<T> port, boolean pollWhileNormal) {
@@ -56,8 +57,8 @@ final class MemoryObservation<T> {
 
     private void sample() {
         State measured = port.sample(owner);
-        // System MemoryInfo reports only low/normal. Preserve a more severe running trim until recovery.
-        publish(measured == State.LOW && previous == State.CRITICAL ? State.CRITICAL : measured);
+        // A binary low sample cannot clear a critical trim, even after an unavailable observation.
+        publish(measured == State.LOW && criticalPressure ? State.CRITICAL : measured);
         samplingSupported = measured != State.UNSUPPORTED;
         scheduleSample();
     }
@@ -72,6 +73,8 @@ final class MemoryObservation<T> {
     }
 
     private void publish(State state) {
+        if (state == State.CRITICAL) criticalPressure = true;
+        if (state == State.NORMAL || state == State.INACTIVE) criticalPressure = false;
         if (state == State.LOW || state == State.CRITICAL) setConserving(true);
         if (state == State.NORMAL) setConserving(false);
         if (state == previous) return;

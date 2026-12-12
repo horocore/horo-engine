@@ -56,7 +56,9 @@ namespace Horo::Application::Internal {
         Result<std::optional<Editor::EditorVulkanXrViewportAccess::AuxiliaryImages>> AcquireCoordinated(
             Render::RenderFrontend &frontend, const XR::XRFrameId &candidate, const XR::XRSwapchainImageId &projection);
         /** @brief Progresses omitted native debts without delaying an ordinary projection. */
-        void PollOmitted(Render::RenderFrontend &frontend);
+        Result<void> PollOmitted(Render::RenderFrontend &frontend);
+        /** @brief Returns the definitive loss from either of the exact paired allocations. */
+        [[nodiscard]] XR::OpenXRInternal::NativeOwnerLoss RetainedOwnerLoss() const noexcept;
         /** @brief Retires all touched auxiliary images before the ordinary projection may finish. */
         Result<bool> Retire(Render::RenderFrontend &frontend);
         /** @brief Closes every native child; only a supplied lost session allows destructive lost retirement. */
@@ -102,6 +104,15 @@ namespace Horo::Application::Internal {
         };
 
         std::optional<PassthroughFrame> passthrough;
+
+        /** @brief Pins the exact workspace review and tracked Edit scope used by a bound ghost frame. */
+        struct EditorReviewFrame final {
+            std::uint64_t review;
+            CancellationToken lifetime;
+            CancellationToken trackedScope;
+        };
+
+        std::optional<EditorReviewFrame> editorReview;
         std::optional<Render::MultiviewMotionFrame> motionFrame;
         std::optional<XR::XRLightEstimateScope> nativeLightingScope; /**< Exact authorization for pixels in this projection. */
         std::optional<XR::XRFrameId> coverageFrame;
@@ -130,6 +141,17 @@ namespace Horo::Application::Internal {
         [[nodiscard]] bool GazeProfileCurrent() const;
         [[nodiscard]] Result<void> RestoreFixedGazeProfile();
         [[nodiscard]] Result<void> UpdateGazeProfile();
+        /** @brief Checks whether this frame still presents its exact live review, or carries only committed draws. */
+        [[nodiscard]] bool EditorReviewCurrent() const noexcept;
+        /** @brief Exact Scene and coordinate basis retaining the submitted draw resources. */
+        struct CanvasOcclusionOwner final {
+            std::weak_ptr<SceneState> scene;
+            XR::XRCoordinateSpace world;
+        };
+
+        Editor::XrSceneDetail::CanvasOcclusionFrames canvasOcclusion;
+        CanvasOcclusionOwner pendingCanvasOcclusionOwner;
+        CanvasOcclusionOwner presentedCanvasOcclusionOwner;
         std::optional<Editor::EditorVulkanXrViewportAccess::ProjectionSubmission> encoded;
         std::uint64_t hostFrameNumber{}; /**< Exact successful bind receipt, not another frame issuer. */
         bool canvasBound{};
@@ -152,9 +174,12 @@ namespace Horo::Application::Internal {
             return Result<bool>::Failure(error);
         }
 
-        /** @brief Starts the sole native prediction and closes non-renderable waits with the same zero-layer protocol. */
+        /** @brief Refreshes gaze for a new prediction and closes non-renderable waits with the same zero-layer protocol. */
         Result<bool> StartPrediction() {
             using Output = Result<bool>;
+            coverageFrame.reset();
+            if (const auto profile = UpdateGazeProfile(); profile.HasError())
+                return Output::Failure(profile.ErrorValue());
             auto state = host.frames_.Snapshot();
             if (writer && writer->frame.IsValid())
                 return Output::Failure(MakeError(XR::XRErrors::OperationIncompatible));
@@ -169,6 +194,7 @@ namespace Horo::Application::Internal {
             views.reset();
             plan.reset();
             passthrough.reset();
+            editorReview.reset();
             motionFrame.reset();
             nativeLightingScope.reset();
             reduction.reset();
@@ -200,10 +226,12 @@ namespace Horo::Application::Internal {
             using Output = Result<bool>;
             const auto state = host.frames_.Snapshot();
             const auto pacing = ObservePacing(state.frame);
-            host.composition_.metrics.RecordCpuDeadline(pacing.HasValue() ? std::optional{pacing.Value().deadline} : std::nullopt);
-            if (pacing.HasError())
+            if (pacing.HasError()) {
+                host.composition_.metrics.RecordCpuDeadline(std::nullopt);
                 return Fail(pacing.ErrorValue());
-            if (pacing.Value().deadline != XR::OpenXRInternal::NativeFrameDeadline::WithinBudget) {
+            }
+            if (const auto deadline = pacing.Value().deadline; deadline != XR::OpenXRInternal::NativeFrameDeadline::WithinBudget) {
+                host.composition_.metrics.RecordCpuDeadline(deadline);
                 if (auto aborted = host.AbortRenderFrame(); aborted.HasError())
                     return Output::Failure(aborted.ErrorValue());
                 if (auto tail = host.ProgressTail(); tail.HasError())
@@ -221,6 +249,15 @@ namespace Horo::Application::Internal {
             return compositor.ObservePacing(frame, now.Value());
         }
 
+        /** @brief Requires tracked eye and reference components to admit native Edit planning. */
+        [[nodiscard]] static bool HasTrackedEditorViews(const XR::OpenXRInternal::NativePresentationViews &observed) noexcept {
+            constexpr XrViewStateFlags tracked = XR_VIEW_STATE_POSITION_TRACKED_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+            const auto &components = observed.referenceToWorld.components;
+            return (observed.flags & tracked) == tracked && components.positionMeters.validity == XR::XRPoseComponentValidity::Tracked &&
+                   components.orientation.validity == XR::XRPoseComponentValidity::Tracked &&
+                   components.loss == XR::XRTrackingLossState::None;
+        }
+
         /** @brief Captures the late presentation-only views for the exact begun prediction. */
         Result<void> LocatePresentationViews() {
             const auto state = host.frames_.Snapshot();
@@ -228,11 +265,16 @@ namespace Horo::Application::Internal {
             if (time.HasError())
                 return Result<void>::Failure(time.ErrorValue());
             auto observedViews = host.composition_.session.LocatePresentation(session, time.Value());
-            if (observedViews.HasError())
+            if (observedViews.HasError()) {
+                host.WithdrawEditorPreviewEvidence();
                 return Result<void>::Failure(observedViews.ErrorValue());
-            if (host.frames_.LocateViews(state.frame, observedViews.Value().count) != XR::XRFrameStatus::Ok)
+            }
+            const auto &observed = observedViews.Value();
+            if (host.OwnsEditorPreview() && !HasTrackedEditorViews(observed))
+                host.WithdrawEditorPreviewEvidence();
+            if (host.frames_.LocateViews(state.frame, observed.count) != XR::XRFrameStatus::Ok)
                 return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
-            this->views.emplace(std::move(observedViews).Value());
+            views.emplace(std::move(observedViews).Value());
             return Result<void>::Success();
         }
 

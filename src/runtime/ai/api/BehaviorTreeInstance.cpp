@@ -163,6 +163,10 @@ namespace Horo::AI {
             const auto &node = nodes[index];
             if (node.execution.operation == BehaviorTreeOperation::TimeLimit)
                 include(state.startedTick, node.execution.durationTicks);
+            // A yielded iteration reset its child, so no task remains to signal the next iteration.
+            if (node.execution.operation == BehaviorTreeOperation::Loop &&
+                states_[plan_->Children()[node.firstChild]].status == AiTaskState::Idle)
+                include(tick_, 1);
             for (std::size_t service = node.firstService; service < node.firstService + node.serviceCount; ++service) {
                 if (services[service].mode == BehaviorTreeServiceMode::Periodic && services_[service].active)
                     include(services_[service].tick, services[service].intervalTicks);
@@ -209,11 +213,11 @@ namespace Horo::AI {
     }
 
     Result<AiTaskState> BehaviorTreeInstance::EvaluateBody(const BlackboardSnapshot &blackboard) {
+        if (Terminal(states_[0].status))
+            return Result<AiTaskState>::Success(states_[0].status);
         executor_->Pump();
         if (EvaluationCancelled(binding_.agent))
             return CancelEvaluation(binding_.agent);
-        if (Terminal(states_[0].status))
-            return Result<AiTaskState>::Success(states_[0].status);
         const auto observed = ObservePriority(blackboard);
         if (EvaluationCancelled(binding_.agent))
             return CancelEvaluation(binding_.agent);
@@ -673,11 +677,12 @@ namespace Horo::AI {
 
     /** @copydoc BehaviorTreeInstance::AdmitReplacement */
     Result<void> BehaviorTreeInstance::AdmitReplacement(const std::shared_ptr<const BehaviorTreeExecutionPlan> &candidate,
-                                                        const IBehaviorTreeExecutor *replacementExecutor) const {
+                                                        const IBehaviorTreeExecutor *replacementExecutor) {
         if (!candidate || shutdown_ || evaluating_)
             return Failure<void>(AIErrors::DecisionAssetActivationInvalid);
         if (candidate->Bindings().BlackboardSchema() != plan_->Bindings().BlackboardSchema())
             return Failure<void>(AIErrors::DecisionAssetSchemaIncompatible);
+        const EvaluationGuard guard(evaluating_);
         const auto &executor = replacementExecutor ? *replacementExecutor : *executor_;
         if (!ValidInstanceTasks(binding_, *candidate) || !SupportsCalls(*candidate, executor))
             return Failure<void>(AIErrors::TaskContextInvalid);

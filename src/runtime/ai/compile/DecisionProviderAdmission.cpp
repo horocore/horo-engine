@@ -44,7 +44,7 @@ namespace Horo::AI::Detail {
 
         /** @brief Requires one typed writable output declaration for a query task. */
         Result<void> ValidateQueryOutput(std::span<const BehaviorTreeProperty> properties, const DecisionAssetNode &node,
-                                         const DecisionNodeContract &contract) {
+                                         const DecisionNodeContract &contract, DecisionPlanKind family) {
             const auto output = std::ranges::find(properties, BehaviorTreePropertyKind::QueryOutput, &BehaviorTreeProperty::kind);
             if (output == properties.end()) {
                 if (const auto declared =
@@ -53,7 +53,8 @@ namespace Horo::AI::Detail {
                     return Result<void>::Failure(MakeError(AIErrors::DecisionAssetSchemaInvalid));
                 return Result<void>::Success();
             }
-            if (contract.role != DecisionNodeRole::Task ||
+            // Direct state actions have no task execution plan for the query binder. A called tree or Utility plan does.
+            if (family == DecisionPlanKind::StateMachine || contract.role != DecisionNodeRole::Task ||
                 std::ranges::find(std::ranges::subrange{output + 1, properties.end()}, BehaviorTreePropertyKind::QueryOutput,
                                   &BehaviorTreeProperty::kind) != properties.end())
                 return Result<void>::Failure(MakeError(AIErrors::DecisionAssetSchemaInvalid));
@@ -87,7 +88,7 @@ namespace Horo::AI::Detail {
             auto properties = BindDecisionProperties(*contract, configuration->properties);
             if (properties.HasError())
                 return Result<void>::Failure(properties.ErrorValue());
-            if (auto output = ValidateQueryOutput(configuration->properties, node, *contract); output.HasError())
+            if (auto output = ValidateQueryOutput(configuration->properties, node, *contract, source.metadata.kind); output.HasError())
                 return output;
             return ValidateReferences(properties.Value(), source.metadata);
         }

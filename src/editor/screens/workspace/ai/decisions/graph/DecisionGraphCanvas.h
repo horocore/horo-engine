@@ -27,7 +27,7 @@ namespace Horo::Editor {
         std::optional<AI::DecisionNodeId> node;
         std::optional<AI::DecisionNodeId> transition;
         std::optional<AI::DecisionNodeId> revealed; /**< Focus destination confirmed in the visible native canvas. */
-        std::optional<StateMachineEditRequest> edit;
+        std::optional<DecisionCanvasEdit> edit;
         std::optional<DecisionGraphLayoutRequest> layout;
     };
 

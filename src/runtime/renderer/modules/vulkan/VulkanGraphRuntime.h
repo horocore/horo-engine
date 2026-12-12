@@ -30,7 +30,8 @@ namespace Horo::Render::Detail {
         const std::function<PFN_vkVoidFunction(VkDevice, const char *)> &resolver;
         bool vertexLayerEnabled{false};
         const VkPhysicalDeviceProperties
-            *properties{}; /**< Actual selected device facts; absent old fake ports expose no particle execution. */
+            *properties{};      /**< Actual selected device facts; absent old fake ports expose no particle execution. */
+        bool shaderFree{false}; /**< Restricts this device graph to attachment clears, copies and ordering passes. */
     };
 
     /** @brief Bounded render-owner graph recorder; native parents outlive its explicit drain. */
@@ -40,7 +41,7 @@ namespace Horo::Render::Detail {
         ~VulkanGraphRuntime();
         VulkanGraphRuntime(const VulkanGraphRuntime &) = delete;
         VulkanGraphRuntime &operator=(const VulkanGraphRuntime &) = delete;
-        /** @brief Prepares fixed graph scratch/retention storage and required Vulkan1.3 dispatch.
+        /** @brief Prepares fixed graph scratch/retention storage and required dispatch for the admitted route.
          * @param request Selected device, exact queue topology, bounded frames, timeline limit, canonical identity,
          * borrowed same-device registry/resolver, and actual enabled vertex-layer feature.
          * @return Success or original typed rollback-safe failure. */

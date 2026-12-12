@@ -386,6 +386,8 @@ namespace Horo::Editor {
 
     /** @copydoc DrawViewportMissingRendererMessage */
     void DrawViewportMissingRendererMessage(const ImVec2 origin, const ImVec2 size, const ILocalizationService &localization) {
+        if (size.x <= 0.0F || size.y <= 0.0F)
+            return;
         const std::string &message = localization.GetScoped("editor", "workspace.viewport", "renderer_missing");
         const float messageWidth = ImGui::CalcTextSize(message.c_str()).x;
         ImGui::SetCursorScreenPos(ImVec2(origin.x + size.x * 0.5F - messageWidth * 0.5F, origin.y + size.y * 0.52F));

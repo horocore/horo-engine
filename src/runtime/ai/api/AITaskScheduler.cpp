@@ -51,6 +51,11 @@ namespace Horo::AI {
             return reasons;
         }
 
+        /** @brief Keeps reactive work available when relevance replaces the registered polling cadence. */
+        [[nodiscard]] bool UsesReactiveSchedule(std::uint64_t interval, AiSimulationTier tier) noexcept {
+            return tier != AiSimulationTier::Suspended && (interval == 0 || tier == AiSimulationTier::EventOnly);
+        }
+
         /** @brief Remaining deterministic allowance after each admitted registration. */
         struct DeterministicAllowance final {
             std::size_t evaluations;
@@ -97,21 +102,36 @@ namespace Horo::AI {
         bool intents{};
         bool blackboardWakeQueued{};
         std::optional<std::vector<PerceptionListenerTypeId>> perceptionWatches;
+        InspectionFailure inspectionFailure;
     };
 
     /** @brief Bounded tier state independent of the cold executor and canonical agent storage. */
     struct AiTaskScheduler::RelevanceSlot final {
         std::uint64_t demotionSince{};
+        std::uint64_t trustedWakeSince{};
         AiSimulationTier requested{AiSimulationTier::Full};
         AiSimulationTier current{AiSimulationTier::Full};
         AiSimulationTier demotionTarget{AiSimulationTier::Full};
         AiSimulationTier next{AiSimulationTier::Full};
-        bool trustedWake{};
+        bool perceptionWake{};
+        bool explicitWake{};
+
+        /** @brief Keeps only externally admitted wake reasons eligible to prevent suspension. */
+        [[nodiscard]] DecisionWakeReasons TrustedWakeReasons() const noexcept {
+            return {.perception = perceptionWake, .explicitRequest = explicitWake};
+        }
+
+        /** @brief Checks whether the same demotion has been requested for the full dwell period. */
+        [[nodiscard]] bool DemotionIsDue(const AiSimulationTier target, const std::uint64_t tick,
+                                         const std::uint64_t delay) const noexcept {
+            return demotionSince != 0 && target == demotionTarget && tick - demotionSince >= delay;
+        }
 
         /** @brief Stages a changed tier from admitted facts without invoking callbacks. */
         [[nodiscard]] bool Stage(const std::uint64_t tick, const std::uint64_t delay) noexcept {
-            next = current == AiSimulationTier::Suspended && requested == current && trustedWake ? AiSimulationTier::EventOnly
-                                                                                                 : requested;
+            next = current == AiSimulationTier::Suspended && requested == current && TrustedWakeReasons().Any()
+                       ? AiSimulationTier::EventOnly
+                       : requested;
             if (next <= current) {
                 demotionSince = 0;
                 return next != current;
@@ -121,7 +141,7 @@ namespace Horo::AI {
                 demotionSince = tick;
                 return false;
             }
-            return tick - demotionSince >= delay;
+            return DemotionIsDue(next, tick, delay);
         }
     };
 
@@ -141,6 +161,11 @@ namespace Horo::AI {
                 if (const auto *entry = scheduler.Find(agent))
                     removals.push_back(static_cast<std::size_t>(entry - scheduler.entries_.data()));
             }
+            return ReserveRetirements();
+        }
+
+        /** @brief Sorts exact retiring slots and reserves the publication's callback-free retirement storage. */
+        [[nodiscard]] Result<void> ReserveRetirements() {
             if (!Unique(removals))
                 return Result<void>::Failure(MakeError(AIErrors::DescriptorConflict));
             retired.reserve(removals.size());
@@ -148,8 +173,8 @@ namespace Horo::AI {
         }
 
         /** @brief Resolves final capacity, uniqueness and deterministic allowances before staging any admission. */
-        [[nodiscard]] Result<void> PrepareAdditions(AiTaskScheduler &scheduler, std::span<const AiScheduledDecisionRegistration> requested,
-                                                    const Entry *predecessor = nullptr) {
+        [[nodiscard]] Result<void> PrepareAdditions(AiTaskScheduler &scheduler,
+                                                    std::span<const AiScheduledDecisionRegistration> requested) {
             if (requested.empty())
                 return Result<void>::Success();
 
@@ -181,7 +206,9 @@ namespace Horo::AI {
             for (const auto &input : requested) {
                 if (!scheduler.ValidRegistration(input))
                     return Result<void>::Failure(MakeError(AIErrors::SchedulerPolicyInvalid));
-                if (const auto *active = scheduler.Find(input.agent); active && active != predecessor)
+                if (const auto *active = scheduler.Find(input.agent);
+                    active && (!decisionReplacement ||
+                               !std::ranges::binary_search(removals, static_cast<std::size_t>(active - scheduler.entries_.data()))))
                     return Result<void>::Failure(MakeError(AIErrors::DescriptorConflict));
                 if (deterministic && !allowance.Reserve(input.policy))
                     return Result<void>::Failure(MakeError(AIErrors::SchedulerBudgetExhausted));
@@ -219,6 +246,10 @@ namespace Horo::AI {
         if (!scheduler_ || !scheduler_->CanChangePopulation(!storage_->additions.empty()) || scheduler_->populationRevision_ != revision_ ||
             scheduler_->report_.tick != tick_)
             return Result<void>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        if (storage_->decisionReplacement && std::ranges::any_of(storage_->removals, [this](const std::size_t index) {
+            return scheduler_->entries_[index].cancellation.IsCancellationRequested();
+        }))
+            return Result<void>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
         if (std::ranges::any_of(storage_->additions, [](const auto &addition) {
             return addition.second.cancellation.IsCancellationRequested();
         }))
@@ -433,42 +464,78 @@ namespace Horo::AI {
         return entry ? entry->executor.get() : nullptr;
     }
 
-    /** @copydoc AiTaskScheduler::ValidateDecisionReplacement */
-    Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionReplacement(const AgentHandle agent,
-                                                                                const std::shared_ptr<const void> &previousImage) {
+    /** @copydoc AiTaskScheduler::InspectFailureIdentity */
+    const AiTaskScheduler::InspectionFailure *AiTaskScheduler::InspectFailureIdentity(const AgentHandle agent) noexcept {
+        const auto *report = CompletedReportAtSafePoint();
+        const auto *entry = report ? Find(agent) : nullptr;
+        if (!entry || entry->cancellation.IsCancellationRequested() || entry->inspectionFailure.tick != report->tick)
+            return nullptr;
+        return &entry->inspectionFailure;
+    }
+
+    /** @copydoc AiTaskScheduler::ValidateDecisionAtTickStart */
+    Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionAtTickStart(const AgentHandle agent,
+                                                                                const std::shared_ptr<const void> &image) {
         using Validated = Result<IAiScheduledDecision *>;
-        if (!CanChangePopulation(true) || settings_.mode != AiSchedulingMode::Deterministic ||
-            report_.tick == std::numeric_limits<std::uint64_t>::max())
+        if (!CanChangePopulation(true) || report_.tick == std::numeric_limits<std::uint64_t>::max())
             return Validated::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
-        const auto *entry = FindBoundDecision(agent, previousImage);
+        const auto *entry = FindBoundDecision(agent, image);
         if (!entry)
             return Validated::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
         return Validated::Success(entry->executor.get());
     }
 
+    /** @copydoc AiTaskScheduler::ValidateDecisionReplacement */
+    Result<IAiScheduledDecision *> AiTaskScheduler::ValidateDecisionReplacement(const AgentHandle agent,
+                                                                                const std::shared_ptr<const void> &previousImage) {
+        if (settings_.mode != AiSchedulingMode::Deterministic)
+            return Result<IAiScheduledDecision *>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        return ValidateDecisionAtTickStart(agent, previousImage);
+    }
+
     /** @copydoc AiTaskScheduler::PublishRetainedDecisionImage */
     void AiTaskScheduler::PublishRetainedDecisionImage(const AgentHandle agent, std::shared_ptr<const void> image) noexcept {
-        Find(agent)->image = std::move(image);
+        auto &entry = *Find(agent);
+        entry.image = std::move(image);
+        entry.inspectionFailure = {};
         ++populationRevision_;
     }
 
     /** @copydoc AiTaskScheduler::PrepareDecisionReplacement */
     Result<std::unique_ptr<AiTaskScheduler::PopulationChange>> AiTaskScheduler::PrepareDecisionReplacement(
         const AiScheduledDecisionRegistration &replacement, const std::shared_ptr<const void> &previousImage) {
+        return PrepareDecisionReplacements(std::span{&replacement, 1}, std::span{&previousImage, 1});
+    }
+
+    /** @copydoc AiTaskScheduler::PrepareDecisionReplacements */
+    Result<std::unique_ptr<AiTaskScheduler::PopulationChange>> AiTaskScheduler::PrepareDecisionReplacements(
+        const std::span<const AiScheduledDecisionRegistration> replacements,
+        const std::span<const std::shared_ptr<const void>> previousImages) {
         using Prepared = Result<std::unique_ptr<PopulationChange>>;
-        if (auto valid = ValidateDecisionReplacement(replacement.agent, previousImage); valid.HasError())
-            return Prepared::Failure(valid.ErrorValue());
-        const auto *old = Find(replacement.agent);
-        if (old->identity != replacement.identity || old->image == replacement.image || old->executor == replacement.executor)
-            return Prepared::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+        if (settings_.mode != AiSchedulingMode::Deterministic || !CanChangePopulation(true) ||
+            report_.tick == std::numeric_limits<std::uint64_t>::max())
+            return Prepared::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        if (replacements.empty() || replacements.size() != previousImages.size())
+            return Prepared::Failure(MakeError(AIErrors::TaskContextInvalid));
+        if (replacements.size() > settings_.maximumAgents)
+            return Prepared::Failure(MakeError(AIErrors::AgentCapacityExceeded));
         try {
             std::unique_ptr<PopulationChange> candidate(new PopulationChange(*this));
             auto &storage = *candidate->storage_;
-            if (auto removed = storage.PrepareRemovals(*this, std::span{&replacement.agent, 1}); removed.HasError())
+            storage.removals.reserve(replacements.size());
+            for (std::size_t index = 0; index < replacements.size(); ++index) {
+                const auto &replacement = replacements[index];
+                const auto *old = FindBoundDecision(replacement.agent, previousImages[index]);
+                if (!old || old->identity != replacement.identity || old->image == replacement.image ||
+                    old->executor == replacement.executor)
+                    return Prepared::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
+                storage.removals.push_back(static_cast<std::size_t>(old - entries_.data()));
+            }
+            if (auto removed = storage.ReserveRetirements(); removed.HasError())
                 return Prepared::Failure(removed.ErrorValue());
-            if (auto added = storage.PrepareAdditions(*this, std::span{&replacement, 1}, old); added.HasError())
-                return Prepared::Failure(added.ErrorValue());
             storage.decisionReplacement = true;
+            if (auto added = storage.PrepareAdditions(*this, replacements); added.HasError())
+                return Prepared::Failure(added.ErrorValue());
             return Prepared::Success(std::move(candidate));
         } catch (const std::bad_alloc &) {
             return Prepared::Failure(MakeError(AIErrors::BehaviorTreeStorageUnavailable));
@@ -481,7 +548,14 @@ namespace Horo::AI {
         if (closed_)
             return;
         auto *entry = FindBoundDecision(agent, plan);
-        if (!entry || entry->policy.intervalTicks != 0 || CurrentTier(*entry) == AiSimulationTier::Suspended || entry->blackboardWakeQueued)
+        if (!entry || entry->blackboardWakeQueued)
+            return;
+        const auto tier = CurrentTier(*entry);
+        // A write can precede the Decision boundary that suppresses the recipient's periodic cadence.
+        const bool enteringEventOnly =
+            tier < AiSimulationTier::EventOnly && !relevance_.empty() &&
+            relevance_[static_cast<std::size_t>(entry - entries_.data())].requested == AiSimulationTier::EventOnly;
+        if (!UsesReactiveSchedule(entry->policy.intervalTicks, tier) && !enteringEventOnly)
             return;
         entry->blackboardWakeQueued = std::ranges::any_of(plan->Graphs(), [&](const DecisionCompiledGraph &graph) {
             return std::ranges::any_of(graph.bindings->Bindings(), [&](const DecisionPlanBlackboardBinding &binding) {
@@ -523,10 +597,16 @@ namespace Horo::AI {
         reasons = AdmittedWake(tier, reasons);
         if (!reasons.Any())
             return Result<void>::Success();
-        if (tier == AiSimulationTier::Suspended)
-            relevance_[static_cast<std::size_t>(entry - entries_.data())].trustedWake = true;
+        const auto wakeTick = report_.tick == 0 ? 1 : report_.tick;
+        if (!relevance_.empty()) {
+            auto &state = relevance_[static_cast<std::size_t>(entry - entries_.data())];
+            if (state.trustedWakeSince == 0 && (reasons.perception || reasons.explicitRequest))
+                state.trustedWakeSince = wakeTick;
+            state.perceptionWake |= reasons.perception;
+            state.explicitWake |= reasons.explicitRequest;
+        }
         if (!entry->pending.Any())
-            entry->waitingSince = report_.tick == 0 ? 1 : report_.tick;
+            entry->waitingSince = wakeTick;
         entry->pending.activation |= reasons.activation;
         entry->pending.blackboard |= reasons.blackboard;
         entry->pending.perception |= reasons.perception;
@@ -623,7 +703,6 @@ namespace Horo::AI {
         const auto previous = state.current;
         state.current = tier;
         state.demotionSince = 0;
-        state.trustedWake = false;
         entry.pending.polling = false;
         const auto interval = PeriodicInterval(entry);
         entry.nextTick = interval == 0 ? 0 : Next(entry.evaluatedTick, interval);
@@ -651,8 +730,19 @@ namespace Horo::AI {
             if (closed_)
                 break;
             auto &entry = entries_[slot];
-            if (entry.executor && !entry.cancellation.IsCancellationRequested())
-                ChangeTier(entry, relevance_[slot].next);
+            if (!entry.executor || entry.cancellation.IsCancellationRequested())
+                continue;
+            const auto &state = relevance_[slot];
+            const auto trusted = state.TrustedWakeReasons();
+            if (state.next == AiSimulationTier::Suspended && trusted.Any()) {
+                // A due suspension may drop ordinary work, but must still deliver an admitted owner wake.
+                entry.pending = trusted;
+                entry.waitingSince = state.trustedWakeSince;
+                if (state.current != AiSimulationTier::EventOnly)
+                    ChangeTier(entry, AiSimulationTier::EventOnly);
+            } else {
+                ChangeTier(entry, state.next);
+            }
         }
     }
 
@@ -700,9 +790,9 @@ namespace Horo::AI {
     }
 
     /** @copydoc AiTaskScheduler::Order */
-    void AiTaskScheduler::Order(const bool admitReactiveWakes) {
+    void AiTaskScheduler::Order(const bool decisionPhase) {
         order_.clear();
-        for (std::size_t i = 0; i < entries_.size(); ++i) {
+        for (std::size_t i = 0; !closed_ && i < entries_.size(); ++i) {
             auto &entry = entries_[i];
             if (!entry.executor)
                 continue;
@@ -713,21 +803,26 @@ namespace Horo::AI {
                     entry.waitingSince = entry.nextTick;
                 entry.pending.polling = true;
             }
-            if (admitReactiveWakes)
+            if (decisionPhase && UsesReactiveSchedule(entry.policy.intervalTicks, CurrentTier(entry))) {
                 AdmitReactiveWakes(entry);
+                if (closed_)
+                    return;
+                if (RetireIfCancelled(entry))
+                    continue;
+            }
             if (entry.pending.Any() || entry.intents)
                 order_.push_back(i);
         }
-        std::ranges::sort(order_, [this](const auto lhs, const auto rhs) {
-            return Before(entries_[lhs], entries_[rhs]);
+        std::ranges::sort(order_, [this, decisionPhase](const auto lhs, const auto rhs) {
+            return Before(entries_[lhs], entries_[rhs], decisionPhase);
         });
     }
 
     /** @copydoc AiTaskScheduler::AdmitReactiveWakes */
     void AiTaskScheduler::AdmitReactiveWakes(Entry &entry) noexcept {
-        if (entry.policy.intervalTicks != 0 || CurrentTier(entry) == AiSimulationTier::Suspended)
-            return;
         const auto deadline = entry.executor->NextFixedWakeTick();
+        if (closed_ || entry.cancellation.IsCancellationRequested())
+            return;
         if (deadline && *deadline <= report_.tick) {
             if (!entry.pending.Any())
                 entry.waitingSince = *deadline;
@@ -741,22 +836,41 @@ namespace Horo::AI {
     }
 
     /** @copydoc AiTaskScheduler::Before */
-    bool AiTaskScheduler::Before(const Entry &a, const Entry &b) const noexcept {
+    bool AiTaskScheduler::Before(const Entry &a, const Entry &b, const bool decisionPhase) const noexcept {
         if (settings_.mode == AiSchedulingMode::Deterministic)
             return a.identity < b.identity;
-        const auto aSince = a.intents ? std::min(a.waitingSince, a.intentSince) : a.waitingSince;
-        const auto bSince = b.intents ? std::min(b.waitingSince, b.intentSince) : b.waitingSince;
-        const bool aStarved = (a.pending.Any() || a.intents) && report_.tick - aSince >= settings_.starvationTicks;
-        if (const bool bStarved = (b.pending.Any() || b.intents) && report_.tick - bSince >= settings_.starvationTicks;
-            aStarved != bStarved)
+        const auto aSince = decisionPhase ? a.waitingSince : a.intentSince;
+        const auto bSince = decisionPhase ? b.waitingSince : b.intentSince;
+        const bool aStarved = report_.tick - aSince >= settings_.starvationTicks;
+        const bool bStarved = report_.tick - bSince >= settings_.starvationTicks;
+        if (aStarved != bStarved)
             return aStarved;
         if (aStarved && aSince != bSince)
             return aSince < bSince;
         if (a.policy.priority != b.policy.priority)
             return a.policy.priority > b.policy.priority;
-        if (a.waitingSince != b.waitingSince)
-            return a.waitingSince < b.waitingSince;
+        if (aSince != bSince)
+            return aSince < bSince;
         return a.identity < b.identity;
+    }
+
+    /** @copydoc AiTaskScheduler::RecordInspectionFailure */
+    void AiTaskScheduler::RecordInspectionFailure(Entry &entry, const ErrorDomainId &domain, const ErrorCode &code) noexcept {
+        try {
+            entry.inspectionFailure = {report_.tick, domain, code};
+        } catch (const std::bad_alloc &) {
+            // Inspection storage cannot affect callback results or scheduling.
+            entry.inspectionFailure = {};
+        }
+    }
+
+    /** @copydoc AiTaskScheduler::DiscardFailedSlice */
+    void AiTaskScheduler::DiscardFailedSlice(Entry &entry) noexcept {
+        entry.intents = false;
+        // Already completed workers can still publish into the next evaluation through the owner pump.
+        if (settings_.mode == AiSchedulingMode::BestEffort)
+            jobs_->DiscardAgentWork(entry.agent);
+        entry.executor->Cancel();
     }
 
     /** @copydoc AiTaskScheduler::EvaluateEntry */
@@ -774,6 +888,12 @@ namespace Horo::AI {
         entry.evaluatedTick = tick;
         entry.context = {entry.agent, tick, entry.pending, entry.cancellation, CurrentTier(entry)};
         entry.pending = {};
+        if (!relevance_.empty()) {
+            auto &state = relevance_[static_cast<std::size_t>(&entry - entries_.data())];
+            state.trustedWakeSince = 0;
+            state.perceptionWake = false;
+            state.explicitWake = false;
+        }
         const auto interval = PeriodicInterval(entry);
         entry.nextTick = interval == 0 ? 0 : Next(tick, interval);
         AiWorkBudget budget{units};
@@ -784,16 +904,16 @@ namespace Horo::AI {
         evaluatingBudget_ = nullptr;
         if (closed_ || RetireIfCancelled(entry))
             return;
-        if (!report_.firstAdvisoryFailure) {
-            auto failure = entry.executor->TakeProviderFailure(tick);
-            if (closed_ || RetireIfCancelled(entry))
-                return;
-            if (failure && failure->asset.IsValid() && failure->node.IsValid()) {
+        auto failure = entry.executor->TakeProviderFailure(tick);
+        if (closed_ || RetireIfCancelled(entry))
+            return;
+        if (failure && failure->asset.IsValid() && failure->node.IsValid()) {
+            RecordInspectionFailure(entry, failure->error.domain, failure->error.code);
+            if (!report_.firstAdvisoryFailure)
                 report_.firstAdvisoryFailure.emplace(
                     AiSchedulingAdvisoryFailure{std::move(failure->error),
                                                 {entry.agent, entry.identity, AiSchedulingFailurePhase::Evaluate, failure->asset,
                                                  failure->node, true}});
-            }
         }
         if (evaluated.HasError() || evaluated.Value() >= AiSliceOutcome::Count) {
             ++report_.failed;
@@ -801,7 +921,11 @@ namespace Horo::AI {
                 report_.firstFailure = evaluated.HasError() ? evaluated.ErrorValue() : MakeError(AIErrors::SchedulerPolicyInvalid);
                 report_.firstFailureOrigin = AiSchedulingFailureOrigin{entry.agent, entry.identity, AiSchedulingFailurePhase::Evaluate};
             }
-            entry.executor->Cancel();
+            if (evaluated.HasError())
+                RecordInspectionFailure(entry, evaluated.ErrorValue().domain, evaluated.ErrorValue().code);
+            else
+                RecordInspectionFailure(entry, AIErrors::SchedulerPolicyInvalid.domain, AIErrors::SchedulerPolicyInvalid.code);
+            DiscardFailedSlice(entry);
             return;
         }
         entry.intents = true;
@@ -812,7 +936,8 @@ namespace Horo::AI {
             ++report_.exhausted;
         if (outcome != AiSliceOutcome::Complete || exhausted) {
             ++report_.yielded;
-            const bool retry = entry.policy.intervalTicks == 0 ? exhausted : !settings_.simulationProfile;
+            // Event-only agents have no periodic tick to resume an unfinished slice.
+            const bool retry = interval == 0 ? exhausted : !settings_.simulationProfile;
             if (retry) {
                 entry.pending.explicitRequest = true;
                 entry.waitingSince = tick;
@@ -865,11 +990,18 @@ namespace Horo::AI {
             for (auto &entry : entries_) {
                 entry.submitted = 0;
                 entry.commands = 0;
-                if (std::exchange(entry.blackboardWakeQueued, false)) {
-                    if (!entry.pending.Any())
-                        entry.waitingSince = tick;
-                    entry.pending.blackboard = true;
+                if (!std::exchange(entry.blackboardWakeQueued, false))
+                    continue;
+                const auto tier = CurrentTier(entry);
+                if (!UsesReactiveSchedule(entry.policy.intervalTicks, tier)) {
+                    const auto &relevance = relevance_[static_cast<std::size_t>(&entry - entries_.data())];
+                    if (relevance.requested != AiSimulationTier::EventOnly ||
+                        !relevance.DemotionIsDue(AiSimulationTier::EventOnly, tick, settings_.simulationProfile->demotionDelayTicks))
+                        continue;
                 }
+                if (!entry.pending.Any())
+                    entry.waitingSince = tick;
+                entry.pending.blackboard = true;
             }
         }
         inPhase_ = true;
@@ -899,7 +1031,9 @@ namespace Horo::AI {
         // Reserve the finite command slice before callbacks, including cancellation or zero-work yield.
         entry.commands += units;
         report_.commands += units;
-        const auto committed = entry.executor->Commit(entry.context, budget);
+        auto context = entry.context;
+        context.dispatchTick = report_.tick;
+        const auto committed = entry.executor->Commit(context, budget);
         if (closed_)
             return;
         if (RetireIfCancelled(entry))
@@ -910,8 +1044,8 @@ namespace Horo::AI {
                 report_.firstFailure = committed.ErrorValue();
                 report_.firstFailureOrigin = AiSchedulingFailureOrigin{entry.agent, entry.identity, AiSchedulingFailurePhase::Commit};
             }
-            entry.executor->Cancel();
-            entry.intents = false;
+            RecordInspectionFailure(entry, committed.ErrorValue().domain, committed.ErrorValue().code);
+            DiscardFailedSlice(entry);
         } else {
             entry.intents = !committed.Value();
             if (entry.intents)
@@ -947,6 +1081,15 @@ namespace Horo::AI {
     /** @copydoc AiTaskScheduler::CompletedReportAtSafePoint */
     const AiSchedulingReport *AiTaskScheduler::CompletedReportAtSafePoint() const noexcept {
         return committed_ && !inPhase_ && !closed_ ? &report_ : nullptr;
+    }
+
+    /** @copydoc AiTaskScheduler::WasAgentEvaluatedAtCompletedTick */
+    bool AiTaskScheduler::WasAgentEvaluatedAtCompletedTick(const AgentHandle agent, const std::uint64_t tick) noexcept {
+        const auto *report = CompletedReportAtSafePoint();
+        if (!report || report->tick != tick)
+            return false;
+        const auto *entry = Find(agent);
+        return entry && entry->evaluatedTick == tick && !entry->cancellation.IsCancellationRequested();
     }
 
     /** @copydoc AiTaskScheduler::SubmitWorker */

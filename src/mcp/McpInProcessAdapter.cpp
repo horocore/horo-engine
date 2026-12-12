@@ -27,10 +27,24 @@ namespace Horo::Mcp {
         return manager_->Dispatch(session, request);
     }
 
+    /** @copydoc McpInProcessAdapter::CallForSession */
+    Result<nlohmann::json> McpInProcessAdapter::CallForSession(const McpSessionHandle expected, const McpRequest &request) const {
+        if (!expected.IsValid() || Session() != expected)
+            return Result<nlohmann::json>::Failure(MakeError(McpErrors::SessionUnavailable));
+        return manager_->Dispatch(expected, request);
+    }
+
     /** @copydoc McpInProcessAdapter::Cancel */
     Result<void> McpInProcessAdapter::Cancel(const nlohmann::json &requestId) const {
         const McpSessionHandle session = Session();
         return manager_->Cancel(session, requestId);
+    }
+
+    /** @copydoc McpInProcessAdapter::CancelForSession */
+    Result<void> McpInProcessAdapter::CancelForSession(const McpSessionHandle expected, const nlohmann::json &requestId) const {
+        if (!expected.IsValid() || Session() != expected)
+            return Result<void>::Failure(MakeError(McpErrors::SessionUnavailable));
+        return manager_->Cancel(expected, requestId);
     }
 
     /** @copydoc McpInProcessAdapter::SwitchProject */

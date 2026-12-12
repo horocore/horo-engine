@@ -8,14 +8,27 @@
 #include "Horo/Runtime/Scene/EntityIdentity.h"
 #include "Horo/Runtime/Scene/SceneIdentity.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
+
+namespace Horo::AI {
+    class DecisionAssetValidationReport;
+}
 
 namespace Horo::Editor {
-    /** @brief Exact reviewed finding and Blackboard key selected for a Decision document. */
-    struct DecisionDiagnosticKeyRequest final {
+    /** @brief Available authored navigation targets within one verified compiler finding. */
+    enum class DecisionDiagnosticDestination : std::uint8_t {
+        BlackboardKey,
+        SubtreeNode
+    };
+
+    /** @brief Exact immutable report row and destination selected in the current Decision document. */
+    struct DecisionDiagnosticFindingRequest final {
         DecisionGraphDocumentFence fence;
-        AI::BlackboardSchemaId schema;
-        AI::BlackboardKeyId key;
+        std::weak_ptr<const AI::DecisionAssetValidationReport> report;
+        std::size_t finding{};
+        DecisionDiagnosticDestination destination{DecisionDiagnosticDestination::BlackboardKey};
     };
 
     /** @brief Exact typed entity navigation issued for the on-screen Decision problem. */

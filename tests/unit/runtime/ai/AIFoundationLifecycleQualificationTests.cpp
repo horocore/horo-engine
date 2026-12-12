@@ -63,6 +63,38 @@ namespace Horo::AI {
             CHECK(capability.ReadBlackboard(scene.handle, key).Value() == std::optional{BlackboardValue{BlackboardScalarValue{true}}});
         }
 
+        TEST_CASE("AI foundation inspection distinguishes running work from terminal cleanup", "[ai][qualification][lifecycle]") {
+            RestoreHarness scene;
+            const auto capability = scene.runtime.CapabilityAtSafePoint();
+            CancellationSource cancellation;
+            const AiCapabilityTaskDescriptor descriptor{.task = MakeIdentity<TaskId>(41)};
+            const auto task = capability.StartTask(scene.handle, descriptor, cancellation.Token());
+            REQUIRE(task.HasValue());
+            const auto running = scene.runtime.Snapshot().Value();
+            REQUIRE(running.Find(scene.handle).Value().hasRunningTask);
+
+            auto terminalState = AiTaskState::Cancelled;
+            SECTION("successful completion") {
+                REQUIRE(capability.CompleteTask(scene.handle, task.Value()).HasValue());
+                terminalState = AiTaskState::Succeeded;
+            }
+            SECTION("requested cancellation") {
+                REQUIRE(capability.CancelTask(scene.handle, task.Value()).HasValue());
+            }
+            SECTION("observed cancellation") {
+                cancellation.RequestCancellation();
+                REQUIRE(capability.InspectTask(scene.handle, task.Value()).Value().state == terminalState);
+            }
+
+            CHECK_FALSE(scene.runtime.Find(scene.handle).Value().hasRunningTask);
+            CHECK_FALSE(scene.runtime.Snapshot().Value().Find(scene.handle).Value().hasRunningTask);
+            CHECK(running.Find(scene.handle).Value().hasRunningTask);
+            CHECK(capability.InspectTask(scene.handle, task.Value()).Value().state == terminalState);
+            ExpectError(capability.StartTask(scene.handle, descriptor), AIErrors::TaskTransitionInvalid);
+            REQUIRE(capability.ReleaseTask(scene.handle, task.Value()).HasValue());
+            ExpectError(capability.InspectTask(scene.handle, task.Value()), AIErrors::HandleInvalid);
+        }
+
         /** @brief Publishes a typed flag through the scene-owned blackboard sync boundary. */
         void CommitFlag(const AiRuntimeCapability &capability, const AgentHandle agent, const BlackboardKeyId key, const bool value) {
             auto preparedWrites = capability.BeginBlackboardWrite(agent);

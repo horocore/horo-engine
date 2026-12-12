@@ -39,7 +39,7 @@ namespace Horo::Editor {
     /** @brief Immutable worker observation of exact saved bytes and their native mutation witnesses. */
     class SourceBatchDiskEvidence final {
     public:
-        /** @brief Reads and checks the saved bytes of every supplied source without accessing the editor owner.
+        /** @brief Reads the saved bytes of every supplied source and rechecks native identities after the scan.
          * @param root Existing authorized project root. @param sources Exact immutable source leases in batch order.
          * @param files Host filesystem metadata authority. @param cancellation Cooperative observer.
          * @return Detached disk evidence or a typed refusal.
@@ -138,8 +138,10 @@ namespace Horo::Editor {
                                                                     const SourceBatchDiskEvidence &evidence, const DurableFileSystem &files,
                                                                     CancellationToken cancellation = {});
         /** @brief Replays all changed documents in an exact batch receipt backward as one owner-lane operation.
-         * @param batch Receipt for the current publications. @param cancellation Cooperative observer.
+         * @param batch Receipt for current publications or their immediate durable in-place saves.
+         * @param cancellation Cooperative observer.
          * @return Updated snapshots in the order of changed items, or failure preserving all buffers and history.
+         * @details Only buffers change. A durable saved base remains on disk until the user saves again.
          */
         [[nodiscard]] Result<std::vector<SourceDocumentSnapshot>> UndoBatch(const SourceEditBatch &batch,
                                                                             CancellationToken cancellation = {});

@@ -3,6 +3,7 @@
 /** @file ViewportSceneReviewDecision.h @brief Detached local response to an exact scene review. */
 
 #include <cstdint>
+#include <string>
 
 namespace Horo::Editor {
     /** @brief Explicit local decision for the exact currently displayed review. */
@@ -14,5 +15,6 @@ namespace Horo::Editor {
         };
         std::uint64_t id{};
         Action action{Action::Discard};
+        std::string workspaceIdentity; /**< Workspace incarnation that displayed the review. */
     };
 }  // namespace Horo::Editor

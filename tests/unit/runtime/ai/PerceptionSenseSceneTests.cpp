@@ -1,6 +1,7 @@
 #include "AiSceneTestSupport.h"
 #include "Horo/AI/AISceneActivation.h"
 #include "Horo/AI/AIScenePerceptionSource.h"
+#include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/PerceptionSenseScene.h"
 #include "Horo/Gameplay/LuaPerceptionSense.h"
 #include "PerceptionSenseTestSupport.h"
@@ -17,7 +18,9 @@ namespace Horo::AI {
         struct State final {
             std::atomic_bool admission{true};
             std::function<void()> callback;
+            std::function<void()> factoryCallback;
             std::size_t calls{};
+            std::size_t destroyed{};
             bool sensed{true};
         };
 
@@ -78,8 +81,12 @@ namespace Horo::AI {
                                                           4,
                                                           2},
                                                          {state.get(), [](void *raw) -> IPerceptionSenseProvider * {
-                    return new Sense{*static_cast<State *>(raw)};
-                }, [](void *, IPerceptionSenseProvider *provider) noexcept {
+                    auto &test = *static_cast<State *>(raw);
+                    if (test.factoryCallback)
+                        test.factoryCallback();
+                    return new Sense{test};
+                }, [](void *raw, IPerceptionSenseProvider *provider) noexcept {
+                    ++static_cast<State *>(raw)->destroyed;
                     delete provider;
                 }}};
                 auto captured = PerceptionSenseGeneration::Capture(std::span{&registration, 1},
@@ -114,6 +121,57 @@ namespace Horo::AI {
             }
         };
 
+        TEST_CASE("Detached perception query admission requires live subject and emitter identities", "[unit][ai][sense-scene][eqs]") {
+            Fixture fixture;
+            AiWorkBudget senseBudget{100};
+            REQUIRE(fixture.Run(1, senseBudget).HasValue());
+            const auto view = fixture.scene->View();
+            const auto spatial = fixture.spatial.CurrentFor(view);
+            REQUIRE(spatial);
+            const auto snapshot = fixture.memory->Snapshot(1, PerceptionSceneLiveness(*fixture.scene));
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().count == 2);
+            PerceptionQueryInput input{view,
+                                       fixture.binding.agent,
+                                       spatial->Revision(),
+                                       snapshot.Value(),
+                                       spatial->ReadPolicyAuthorization(),
+                                       fixture.generation};
+            const auto registry = CaptureBuiltinQuerySchema();
+            REQUIRE(registry.HasValue());
+            const auto asset = CreateBuiltinPerceptionQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
+                                                            MakeIdentity<QueryStageId>(2), MakeIdentity<QueryResultSchemaId>(1),
+                                                            "Current perception", QueryPerceptionMatch::CurrentlySensed, 2);
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry.Value());
+            REQUIRE(providers.HasValue());
+            QueryContextCapture capture;
+            const auto contexts = capture.Capture(plan.Value(), registry.Value(), providers.Value(), view,
+                                                  {.querier = fixture.listener, .executionRevision = 1});
+            REQUIRE(contexts.HasValue());
+            const QueryExecutionSettings settings{.submittedTick = 1, .deadlineTick = 5, .maximumCandidates = 2, .bestCount = 1};
+            const auto admit = [&] {
+                return AdmitBuiltinPerceptionQuery(plan.Value(), registry.Value(), {fixture.binding.agent, contexts.Value()}, input,
+                                                   settings);
+            };
+            REQUIRE(admit().HasValue());
+
+            auto &record = input.memory.entries.front();
+            SECTION("foreign subject with the same entity slot") {
+                ++record.key.source.sceneIncarnation;
+            }
+            SECTION("retired subject generation") {
+                ++record.key.source.generation;
+            }
+            SECTION("live subject with retired emitter") {
+                record.provenance = ProjectPerceptionSource(fixture.sources.back().entity);
+                ++record.provenance.generation;
+            }
+            ExpectError(admit(), AIErrors::EnvironmentQueryContextStale);
+        }
+
         TEST_CASE("Custom spatial senses stage captured facts and retain omitted memory under truncation", "[unit][ai][sense-scene]") {
             Fixture fixture;
             AiWorkBudget budget{100};
@@ -145,8 +203,45 @@ namespace Horo::AI {
             CHECK(fixture.memory->StoredCount() == 0);
         }
 
-        TEST_CASE("Scene agent inspection reports admitted provider capabilities and revocation", "[unit][ai][sense-scene]") {
+        TEST_CASE("Scene provider activation publishes only while its admission is current", "[unit][ai][sense-scene]") {
             Fixture fixture;
+            enum class Admission {
+                Immediate,
+                Nested,
+                Rejected,
+                Shutdown,
+                PollShutdown,
+                PollNested,
+                ForeignRefresh,
+                ForeignActivation,
+                ForeignPoll
+            };
+            auto admission = Admission::Immediate;
+            SECTION("initial Scene preparation publishes admitted capabilities") {}
+            SECTION("a deferred factory cannot enter nested Perception activation") {
+                admission = Admission::Nested;
+            }
+            SECTION("a rejected deferred factory leaves activation retryable") {
+                admission = Admission::Rejected;
+            }
+            SECTION("a deferred factory retiring the runtime cannot publish a provider") {
+                admission = Admission::Shutdown;
+            }
+            SECTION("retirement keeps the polling provider alive until its callback returns") {
+                admission = Admission::PollShutdown;
+            }
+            SECTION("nested sensing cannot advance the Scene tick while polling a provider") {
+                admission = Admission::PollNested;
+            }
+            SECTION("a same-ID Scene cannot replace the linked spatial publication") {
+                admission = Admission::ForeignRefresh;
+            }
+            SECTION("a same-ID Scene cannot start the linked native provider") {
+                admission = Admission::ForeignActivation;
+            }
+            SECTION("a same-ID Scene cannot consume the linked native provider's sensing tick") {
+                admission = Admission::ForeignPoll;
+            }
             auto controller = TestSupport::MakeFixture(1, 11, 1, 0);
             controller.agent.controller->requiredCapabilities =
                 controller.agent.controller->requiredCapabilities.Union(AiCapabilitySet::Of(AiCapability::Perception));
@@ -174,9 +269,11 @@ namespace Horo::AI {
                                                        .radiusMillimeters = 10'000,
                                                        .visibleLayers = 1,
                                                        .workUnitsPerTick = 100};
+            const bool initialExecution = admission == Admission::Immediate || admission == Admission::PollShutdown ||
+                                          admission == Admission::PollNested || admission == Admission::ForeignPoll;
             const AiScenePerceptionActivationInput perception{spatial, {}, [entity](const Runtime::RuntimeSceneView &) {
                 return Result<std::vector<AiScenePerceptionPosition>>::Success({{*entity, {}}});
-            }, execution};
+            }, initialExecution ? std::optional{execution} : std::nullopt};
             AiSceneActivationParticipant participant{runtime, descriptors, perception};
             const auto prepared = participant.Prepare(definition.Value(), view);
             REQUIRE(prepared.HasValue());
@@ -184,6 +281,90 @@ namespace Horo::AI {
             prepared.Value()->Publish();
             const auto agent = runtime.CapabilityAtSafePoint().ResolveAgent(controller.agent.agent.agent);
             REQUIRE(agent.HasValue());
+            const auto activate = [&] {
+                return runtime.ActivatePerceptionAtSafePoint(view, spatial, execution);
+            };
+            if (admission == Admission::ForeignRefresh || admission == Admission::ForeignActivation ||
+                admission == Admission::ForeignPoll) {
+                const auto replacement = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+                REQUIRE(replacement.HasValue());
+                const auto foreign = replacement.Value()->View();
+                REQUIRE_FALSE(view.SameIncarnation(foreign));
+                REQUIRE(foreign.Find({1}) == entity);
+                if (admission == Admission::ForeignRefresh) {
+                    const auto previous = spatial.Current();
+                    const std::array positions{AiScenePerceptionPosition{*entity, {}}};
+                    ExpectError(runtime.PublishPerceptionAtSafePoint(foreign, previous->Revision() + 1, positions, spatial),
+                                AIErrors::PerceptionSpatialStale);
+                    CHECK(spatial.CurrentFor(view) == previous);
+                    REQUIRE(runtime.PublishPerceptionAtSafePoint(view, previous->Revision() + 1, positions, spatial).HasValue());
+                } else if (admission == Admission::ForeignActivation) {
+                    int factoryCalls{};
+                    fixture.state->factoryCallback = [&] {
+                        ++factoryCalls;
+                    };
+                    ExpectError(runtime.ActivatePerceptionAtSafePoint(foreign, spatial, execution), AIErrors::PerceptionSpatialStale);
+                    CHECK(factoryCalls == 0);
+                    REQUIRE(activate().HasValue());
+                    CHECK(factoryCalls == 1);
+                } else {
+                    const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+                    ExpectError(runtime.PollPerceptionAtSensePoll(foreign, spatial, 1, quantum), AIErrors::PerceptionSpatialStale);
+                    CHECK(fixture.state->calls == 0);
+                    REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum).HasValue());
+                    CHECK(fixture.state->calls == 1);
+                    ExpectError(runtime.ReadPerceptionAtSafePoint(foreign, *entity), AIErrors::PerceptionSpatialStale);
+                    REQUIRE(runtime.ReadPerceptionAtSafePoint(view, *entity).HasValue());
+                }
+                return;
+            }
+            if (admission == Admission::Nested) {
+                fixture.state->factoryCallback = [&] {
+                    ExpectError(activate(), AIErrors::PerceptionDescriptorConflict);
+                    ExpectError(runtime.ReadPerceptionAtSafePoint(view, *entity), AIErrors::RuntimeUnavailable);
+                };
+                REQUIRE(activate().HasValue());
+            } else if (admission == Admission::Rejected) {
+                fixture.state->factoryCallback = [] {
+                    throw std::runtime_error("test factory refused admission");
+                };
+                ExpectError(activate(), AIErrors::PerceptionProviderFailed);
+                ExpectError(runtime.ReadPerceptionAtSafePoint(view, *entity), AIErrors::RuntimeUnavailable);
+                fixture.state->factoryCallback = {};
+                REQUIRE(activate().HasValue());
+            } else if (admission == Admission::Shutdown) {
+                fixture.state->factoryCallback = [&] {
+                    runtime.BeginShutdown();
+                };
+                ExpectError(activate(), AIErrors::PerceptionSpatialStale);
+                CHECK(fixture.state->destroyed == 1);
+                ExpectError(runtime.ActiveBinding(), AIErrors::RuntimeUnavailable);
+                return;
+            }
+            if (admission == Admission::PollShutdown) {
+                fixture.state->callback = [&] {
+                    runtime.BeginShutdown();
+                    CHECK(fixture.state->destroyed == 0);
+                };
+                const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+                ExpectError(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum), AIErrors::RuntimeUnavailable);
+                CHECK(fixture.state->calls == 1);
+                CHECK(fixture.state->destroyed == 1);
+                ExpectError(runtime.ActiveBinding(), AIErrors::RuntimeUnavailable);
+                return;
+            }
+            if (admission == Admission::PollNested) {
+                const auto quantum = Duration::FromNanoseconds(execution.memory.fixedStep.count());
+                fixture.state->callback = [&] {
+                    ExpectError(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum), AIErrors::SchedulerPhaseInvalid);
+                };
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum).HasValue());
+                CHECK(fixture.state->calls == 1);
+                fixture.state->callback = {};
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum).HasValue());
+                CHECK(fixture.state->calls == 2);
+                return;
+            }
             const auto active = runtime.CaptureAgentInspectionAtSafePoint(view, agent.Value(), {});
             REQUIRE(active.HasValue());
             REQUIRE(active.Value().senseProviders.size() == 1);
@@ -229,6 +410,21 @@ namespace Horo::AI {
                 CHECK(rejected);
                 CHECK(fixture.state->calls == 0);
             }
+            SECTION("foreign Scene with the same runtime and listener IDs") {
+                const Fixture replacement;
+                const auto foreign = replacement.scene->View();
+                REQUIRE_FALSE(fixture.scene->View().SameIncarnation(foreign));
+                REQUIRE(replacement.listener == fixture.listener);
+                ExpectError(RunPerceptionSenseAtSensePoll(foreign, fixture.spatial, *fixture.instance, fixture.query, 1, *fixture.memory,
+                                                          budget, budget),
+                            AIErrors::PerceptionSpatialStale);
+                CHECK(fixture.state->calls == 0);
+                CHECK(budget.Remaining() == 100);
+                CHECK(fixture.memory->StoredCount() == 0);
+                REQUIRE(fixture.Run(1, budget).HasValue());
+                CHECK(fixture.state->calls == 1);
+                return;
+            }
             SECTION("nested callback") {
                 fixture.state->callback = [&] {
                     AiWorkBudget nested{100};
@@ -246,9 +442,19 @@ namespace Horo::AI {
 
         TEST_CASE("Custom spatial senses reject callback-side publication and Scene changes atomically", "[unit][ai][sense-scene]") {
             Fixture fixture;
+            std::optional<Fixture> foreign;
             SECTION("publication replacement") {
                 fixture.state->callback = [&] {
                     fixture.Publish(2);
+                };
+            }
+            SECTION("the memory slot is reused for another agent generation") {
+                auto replacement = fixture.binding.agent;
+                ++replacement.slot.generation;
+                const auto next = AIPerceptionMemory::Create(fixture.memory->SceneIncarnation(), replacement);
+                REQUIRE(next.HasValue());
+                fixture.state->callback = [&, memory = next.Value()] {
+                    *fixture.memory = memory;
                 };
             }
             SECTION("source despawn") {
@@ -258,10 +464,46 @@ namespace Horo::AI {
                     REQUIRE(fixture.scene->Commit(commands).HasValue());
                 };
             }
+            SECTION("publication moves to a foreign Scene with matching IDs") {
+                foreign.emplace();
+                REQUIRE(foreign->listener == fixture.listener);
+                fixture.state->callback = [&] {
+                    REQUIRE(fixture.spatial.Publish(foreign->scene->View(), 2, std::span{&foreign->spatialListener, 1}, foreign->sources)
+                                .HasValue());
+                };
+            }
             AiWorkBudget budget{100};
             ExpectError(fixture.Run(1, budget), AIErrors::PerceptionSpatialStale);
             CHECK(fixture.state->calls == 1);
             CHECK(fixture.memory->StoredCount() == 0);
+        }
+
+        TEST_CASE("An empty custom sense poll cannot age memory after the listener owner retires", "[unit][ai][sense-scene]") {
+            Fixture fixture;
+            AiWorkBudget budget{100};
+            REQUIRE(fixture.Run(1, budget).HasValue());
+            REQUIRE(fixture.memory->StoredCount() == 2);
+
+            CancellationSource listener;
+            fixture.spatialListener.ownerCancellation = listener.Token();
+            fixture.Publish(2);
+            fixture.query.visibleLayers = 2;
+            fixture.state->callback = [&] {
+                listener.RequestCancellation();
+            };
+            ExpectError(fixture.Run(10000, budget), AIErrors::PerceptionSpatialStale);
+            CHECK(fixture.state->calls == 2);
+            const auto prior = fixture.memory->Snapshot(1, PerceptionSceneLiveness(*fixture.scene));
+            REQUIRE(prior.HasValue());
+            CHECK(prior.Value().count == 2);
+
+            fixture.state->callback = {};
+            fixture.spatialListener.ownerCancellation = {};
+            fixture.query.visibleLayers = 1;
+            fixture.Publish(3);
+            const auto reacquired = fixture.Run(10001, budget);
+            REQUIRE(reacquired.HasValue());
+            CHECK(reacquired.Value().samples == 2);
         }
 
         TEST_CASE("Custom spatial sense callback failure leaves previous memory intact", "[unit][ai][sense-scene]") {

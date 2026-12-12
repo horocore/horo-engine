@@ -125,6 +125,10 @@ namespace Horo::AI::Detail {
         }
 
         void WriteReference(DecisionWriter &writer, const BlackboardStoredAssetReference &value) {
+            if (!value.IsValid()) {
+                writer.Reject();
+                return;
+            }
             writer.Bytes(value.canonicalBytes);
         }
 

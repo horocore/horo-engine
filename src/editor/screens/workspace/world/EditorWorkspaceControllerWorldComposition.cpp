@@ -63,7 +63,9 @@ namespace Horo::Editor {
         RefreshWorldStreamingPreview();
         if (!forceQuery && presentation.document == lease)
             return;
-        if (presentation.document != lease)
+        if (static_cast<bool>(presentation.document) != static_cast<bool>(lease))
+            InvalidateAgentSceneSelection();
+        else if (presentation.document != lease)
             InvalidateAgentViewport();
         presentation.document = lease;
         presentation.browser.reset();

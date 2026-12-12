@@ -49,9 +49,9 @@ namespace Horo::XR {
          * @param estimate Current observation, or nullptr when the source has withdrawn it.
          * @return Current projected lighting, empty for withdrawal, or a typed failure.
          * @pre Owner lane. A grant or origin replacement requires a fresh projection owner.
-         * @post Failures and withdrawal clear the held output. A repeated timestamp can withdraw components but cannot
-         * restore them or extend their lifetime. Successful updates allocate no memory, invoke no native calls, and never edit authored
-         * state.
+         * @post Failures and withdrawal clear the held output. Malformed light values still retire their checked source timestamp.
+         * A repeated timestamp can withdraw components but cannot restore them or extend their lifetime. Successful updates allocate
+         * no memory, invoke no native calls, and never edit authored state.
          */
         [[nodiscard]] Result<std::optional<XRProjectedLighting>> Update(const XRLightEstimateScope &active, XRRuntimeTime now,
                                                                         const XRLightEstimate *estimate);

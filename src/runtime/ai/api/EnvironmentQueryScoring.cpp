@@ -27,9 +27,9 @@ namespace Horo::AI {
         /** @brief Converts a finite metric using only plan-declared coefficients. */
         [[nodiscard]] double WeightedScore(const QueryScoreRange &range, const double metric) noexcept {
             const double bounded = std::clamp(metric, range.minimum, range.maximum);
-            double score = (bounded - range.minimum) / (range.maximum - range.minimum);
-            if (range.direction == QueryScoreDirection::Lower)
-                score = 1 - score;
+            // Subtract before dividing so a lower-is-better score at the inclusive threshold stays on it.
+            const double distance = range.direction == QueryScoreDirection::Lower ? range.maximum - bounded : bounded - range.minimum;
+            double score = distance / (range.maximum - range.minimum);
             if (range.curve == QueryScoreCurve::SmoothStep)
                 score = score * score * (3 - 2 * score);
             else if (range.curve == QueryScoreCurve::Threshold)
@@ -165,8 +165,12 @@ namespace Horo::AI {
         };
         if (rules.size() != static_cast<std::size_t>(std::ranges::count_if(plan.Stages(), isTest)) || tieBreak >= QueryScoreTieBreak::Count)
             return CaptureResult::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+        const auto *item = registry.Find(plan.ResultSchema().itemType);
+        if (!item)
+            return CaptureResult::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
         QueryScoringPlan captured;
         captured.query_ = plan.Id();
+        captured.itemKind_ = item->kind;
         if (rules.size() + 1 == plan.Stages().size()) {
             const auto &generator = plan.Stages().front();
             if (const auto *descriptor = registry.Find(generator.generator)) {
@@ -191,6 +195,13 @@ namespace Horo::AI {
         if (weight.HasError())
             return CaptureResult::Failure(weight.ErrorValue());
         captured.totalWeight_ = weight.Value();
+        // Normalize subnormal weights before multiplying by scores, which could round away the contribution.
+        if (std::fpclassify(captured.totalWeight_) == FP_SUBNORMAL) {
+            for (auto &stage : captured.stages_)
+                if (stage.rule.score)
+                    stage.rule.score->weight /= captured.totalWeight_;
+            captured.totalWeight_ = 1;
+        }
         return CaptureResult::Success(std::move(captured));
     }
 
@@ -200,6 +211,30 @@ namespace Horo::AI {
         QueryCandidateScore result{.itemIndex = itemIndex, .tieBreakKey = tieBreakKey};
         if (itemIndex >= EnvironmentQuerySchemaLimits::MaximumResults || samples.size() > stages_.size())
             return result;
+
+        // A complete explicit filter rejection removes the candidate from scoring. Keep the original numeric diagnostic
+        // when later evidence is missing, unavailable, or otherwise inconclusive.
+        const auto diagnoseInvalidScore = [&](std::size_t next) noexcept {
+            if (samples.size() != stages_.size())
+                return result;
+            for (; next < samples.size(); ++next) {
+                const auto &stage = stages_[next];
+                const auto &sample = samples[next];
+                if (sample.stage != stage.rule.stage)
+                    break;
+                const auto status = Status(sample, stage.rule);
+                if (status == QueryScoreStatus::Filtered) {
+                    result.status = status;
+                    result.failedStage = stage.rule.stage;
+                    result.failedProvider = stage.provider;
+                    break;
+                }
+                if (status != QueryScoreStatus::Eligible && status != QueryScoreStatus::InvalidScore)
+                    break;
+            }
+            return result;
+        };
+
         double score = 0;
         for (std::size_t index = 0; index < stages_.size(); ++index) {
             const auto &stage = stages_[index];
@@ -211,13 +246,15 @@ namespace Horo::AI {
             }
             const auto &sample = samples[index];
             result.status = Status(sample, stage.rule);
+            if (result.status == QueryScoreStatus::InvalidScore)
+                return diagnoseInvalidScore(index + 1);
             if (result.status != QueryScoreStatus::Eligible)
                 return result;
             if (stage.rule.score)
                 score += WeightedScore(*stage.rule.score, *sample.metric);
             if (!std::isfinite(score)) {
                 result.status = QueryScoreStatus::InvalidScore;
-                return result;
+                return diagnoseInvalidScore(index + 1);
             }
         }
         const double normalized = totalWeight_ > 0 ? std::clamp(score / totalWeight_, 0.0, 1.0) : 0;
@@ -254,7 +291,8 @@ namespace Horo::AI {
             return Selection::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         std::bitset<EnvironmentQuerySchemaLimits::MaximumResults> seen;
         for (const auto &candidate : candidates) {
-            if (candidate.itemIndex >= EnvironmentQuerySchemaLimits::MaximumResults || candidate.scoreKey > ScoreKeyScale)
+            if (candidate.itemIndex >= EnvironmentQuerySchemaLimits::MaximumResults || candidate.scoreKey > ScoreKeyScale ||
+                candidate.status > QueryScoreStatus::InvalidScore)
                 return Selection::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
             if (seen.test(candidate.itemIndex))
                 return Selection::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));

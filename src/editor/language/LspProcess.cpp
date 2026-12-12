@@ -107,7 +107,7 @@ namespace Horo::Editor::Language {
     /** @copydoc LspProcess::TakeInput */
     std::size_t LspProcess::TakeInput(const std::span<char> destination) noexcept {
         const std::scoped_lock lock(mutex_);
-        if (outgoing_.empty())
+        if (cancellation_.Token().IsCancellationRequested() || outgoing_.empty())
             return 0;
         const auto &frame = outgoing_.front();
         const auto bytes = std::string_view{frame}.substr(outgoingOffset_, destination.size());
@@ -125,6 +125,9 @@ namespace Horo::Editor::Language {
     bool LspProcess::AcceptOutput(const std::span<const char> bytes) noexcept {
         try {
             const std::scoped_lock lock(mutex_);
+            // Let the runner drain the retired process without retaining any late protocol bytes.
+            if (cancellation_.Token().IsCancellationRequested())
+                return true;
             if (incoming_.size() == IncomingChunks || bytes.size() > QueueBytes - incomingBytes_)
                 return false;
             incoming_.emplace_back(bytes.data(), bytes.size());

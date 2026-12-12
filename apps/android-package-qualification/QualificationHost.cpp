@@ -175,6 +175,7 @@ namespace Horo::AndroidQualification {
         bool closing{}, drained{};
         std::array<std::uint64_t, 3> pending{};
         std::uint64_t presentAccepted{}; /**< At most one accepted Present per bounded frame request; never completion evidence. */
+        std::uint64_t presentationAccepted{}; /**< Accepted presents since the current native presentation was admitted. */
         std::optional<HostObservation> observation;
         std::optional<FramePacing::Mode> observedPacing;
         bool reportNextOutcome{true}, reportFirstPresent{true};
@@ -210,6 +211,8 @@ namespace Horo::AndroidQualification {
                                        current.hasPresentation};
             if (observation && *observation == next)
                 return;
+            if (!observation || observation->presentation != next.presentation || !next.hasPresentation)
+                presentationAccepted = 0;
             observation = next;
             reportNextOutcome = true;
             reportFirstPresent = true;
@@ -242,20 +245,23 @@ namespace Horo::AndroidQualification {
         }
 
         /** @brief Counts exact observed outcomes; each counter is bounded by the existing nonwrapping request sequence. */
-        Result<void> FinishAttempt(Result<void> outcome, FrameStage stage) {
+        Result<void> FinishAttempt(Result<void> outcome, FrameStage stage, AndroidPresentationGeneration generation) {
             const bool acceptedPresent = outcome.HasValue() && stage == FrameStage::Present;
-            if (acceptedPresent)
+            if (acceptedPresent) {
                 ++presentAccepted;
-            else if (outcome.HasError() && IsVulkanAndroidBackpressure(outcome.ErrorValue()))
+                ++presentationAccepted;
+            } else if (outcome.HasError() && IsVulkanAndroidBackpressure(outcome.ErrorValue()))
                 ++pending[static_cast<std::size_t>(stage)];
             if (ReportOutcome(acceptedPresent))
                 __android_log_print(ANDROID_LOG_INFO, "HoroPackageQualification",
                                     "host-frame stage=%s outcome=%s attempts=%llu presentAccepted=%llu beginPending=%llu "
                                     "executePending=%llu "
-                                    "presentPending=%llu completion=unobserved",
+                                    "presentPending=%llu completion=unobserved presentation=%llu presentationAccepted=%llu",
                                     StageName(stage), OutcomeName(outcome), static_cast<unsigned long long>(frame),
                                     static_cast<unsigned long long>(presentAccepted), static_cast<unsigned long long>(pending[0]),
-                                    static_cast<unsigned long long>(pending[1]), static_cast<unsigned long long>(pending[2]));
+                                    static_cast<unsigned long long>(pending[1]), static_cast<unsigned long long>(pending[2]),
+                                    static_cast<unsigned long long>(generation.value),
+                                    static_cast<unsigned long long>(presentationAccepted));
             return RetryOrFailure(std::move(outcome));
         }
 
@@ -327,12 +333,12 @@ namespace Horo::AndroidQualification {
         }
 
         /** @brief Encodes one admitted native clear; exact nonblocking backpressure skips work, never counts as a presented frame. */
-        Result<void> Render(FramebufferExtent extent) {
+        Result<void> Render(FramebufferExtent extent, AndroidPresentationGeneration generation) {
             if (frame == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(FrameRequestExhausted));
             auto begun = backend->BeginFrame({++frame, extent});
             if (begun.HasError())
-                return FinishAttempt(Result<void>::Failure(begun.ErrorValue()), FrameStage::Begin);
+                return FinishAttempt(Result<void>::Failure(begun.ErrorValue()), FrameStage::Begin, generation);
             const auto token = begun.Value();
 
             struct AbortGuard {
@@ -351,10 +357,10 @@ namespace Horo::AndroidQualification {
                                                          .primaryOutput = PrimaryOutputAttachment{
                                                              .clearColor = {.red = .08F, .green = .16F, .blue = .24F, .alpha = 1.F}}}};
             if (auto executed = backend->Execute({token, passes}); executed.HasError())
-                return FinishAttempt(std::move(executed), FrameStage::Execute);
+                return FinishAttempt(std::move(executed), FrameStage::Execute, generation);
             auto presented = backend->Present(token);
             guard.committed = presented.HasValue();
-            return FinishAttempt(std::move(presented), FrameStage::Present);
+            return FinishAttempt(std::move(presented), FrameStage::Present, generation);
         }
     };
 
@@ -424,7 +430,7 @@ namespace Horo::AndroidQualification {
         state_->ObservePacing(mode);
         if (!state_->pacing.TryAdmit(lifecycle.Value(), FramePacing::Clock::now(), mode))
             return Result<void>::Success();
-        return state_->Render(extent);
+        return state_->Render(extent, lifecycle.Value().presentationGeneration);
     }
 
     /** @copydoc QualificationHost::PollShutdown */

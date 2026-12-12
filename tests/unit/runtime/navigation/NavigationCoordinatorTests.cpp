@@ -350,6 +350,56 @@ namespace Horo::Navigation {
         }
     }
 
+    TEST_CASE("Abandoning every consumer of a queued batch releases its worker slot at owner collection",
+              "[unit][navigation][coordinator][lifecycle]") {
+        JobSystem jobs{{.workerCount = 0, .maxQueuedJobs = 1}};
+        auto world = std::move(NavigationWorldLifecycle::Create(4)).Value();
+        Activate(world, std::make_unique<ControlledBackend>());
+        auto coordinator = std::move(NavigationCoordinator::Create(jobs, Limits())).Value();
+        const auto first = Admit(coordinator, world);
+        const auto second = Admit(coordinator, world, Input(Caller(2)));
+        REQUIRE(coordinator.Dispatch(1) == 2);
+        const auto snapshot = jobs.SnapshotIfChanged(0);
+        REQUIRE(snapshot);
+        REQUIRE(snapshot->jobs.size() == 1);
+        const auto job = snapshot->jobs.front().id;
+        REQUIRE(snapshot->jobs.front().state == JobState::Queued);
+
+        REQUIRE(coordinator.Abandon(first));
+        coordinator.CollectRetiredAtSafePoint();
+        const auto mixed = jobs.Find(job);
+        REQUIRE(mixed);
+        CHECK(mixed->state == JobState::Queued);
+        CHECK(coordinator.IsRetained(first));
+        CHECK_FALSE(coordinator.Take(first));
+
+        SECTION("A remaining consumer receives the path from the same batch") {
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            const std::array callers{Caller(), Caller(2)};
+            REQUIRE(coordinator.Commit(Current(callers, 2)) == 1);
+            const auto result = coordinator.Take(second);
+            REQUIRE(result);
+            CHECK(result->job == job);
+            REQUIRE(result->result.HasValue());
+            CHECK(result->result.Value().status == NavigationPathStatus::Reachable);
+        }
+        SECTION("The last abandonment cancels the queued batch at the next collection") {
+            REQUIRE(coordinator.Abandon(second));
+            const auto abandoned = jobs.Find(job);
+            REQUIRE(abandoned);
+            CHECK(abandoned->state == JobState::Queued);
+            CHECK(coordinator.IsRetained(second));
+            coordinator.CollectRetiredAtSafePoint();
+            const auto cancelled = jobs.Find(job);
+            REQUIRE(cancelled);
+            CHECK(cancelled->state == JobState::Cancelled);
+            CHECK_FALSE(coordinator.Take(second));
+        }
+        CHECK_FALSE(coordinator.IsRetained(first));
+        CHECK_FALSE(coordinator.IsRetained(second));
+        CHECK(coordinator.IsDrained());
+    }
+
     TEST_CASE("Out of order workers cannot grant an earlier publication slot", "[unit][navigation][coordinator]") {
         JobSystem jobs{{.workerCount = 2}};
         auto gate = std::make_shared<Gate>();

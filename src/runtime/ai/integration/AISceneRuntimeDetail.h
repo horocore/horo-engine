@@ -25,11 +25,15 @@ namespace Horo::AI::Detail {
         std::vector<ScenePerceptionSense> senses;
         std::size_t workUnits{};
         std::optional<Error> suspension; /**< Original provider fault once no listener remains active. */
+        std::optional<AiInspectionFailure> partialFailure; /**< First quarantined fault while another listener remains active. */
         std::size_t projectionCapacity{};
         std::size_t projectionDrops{};
         std::uint64_t projectedTick{};
         std::uint64_t projectedSpatialRevision{};
+        std::weak_ptr<const BlackboardValueAuthorization>
+            projectedAuthorization; /**< Exact committed lease, observed for canonical capture. */
         std::size_t nextSense{};
+        std::size_t eventDrops{};
     };
 
     /** @brief Separates a provider fault from a failure of the Scene's sensing window. */
@@ -59,7 +63,8 @@ namespace Horo::AI::Detail {
         BlackboardInstanceBinding blackboardBinding;
         std::unique_ptr<BlackboardInstance> blackboard;
         std::unique_ptr<AiTaskLifecycle> task;
-        std::unique_ptr<SceneAgentPerception> sensing;
+        std::shared_ptr<SceneAgentPerception>
+            sensing; /**< A synchronous sensing pass pins the provider through callback-side retirement. */
         CancellationSource cancellation;
         bool retired{};
     };
@@ -75,6 +80,8 @@ namespace Horo::AI::Detail {
         std::shared_ptr<DecisionStepTrace> trace;
         std::optional<AiReplayDecisionObservation> observed;
         bool replay{};
+        bool evaluationStarted{};          /**< The selected Decision began evaluating its frozen input. */
+        bool resourcePublicationChanged{}; /**< A Scene resource transaction committed after evaluation began. */
     };
 
     /** @brief Complete spatial candidate prepared against the current owner and detached entity evidence. */
@@ -82,7 +89,7 @@ namespace Horo::AI::Detail {
         PerceptionSpatialBroadphase *owner{};
         std::shared_ptr<const PerceptionSpatialSnapshot> previous;
         std::shared_ptr<const PerceptionSpatialSnapshot> next;
-        Runtime::RuntimeSceneView preparedScene; /**< Exact Scene revision used to build the detached endpoints. */
+        Runtime::RuntimeSceneView preparedScene; /**< Captured revision for preparation and weak incarnation for retirement. */
 
         /** @brief Projects the complete detached initial population or a committed recapture using the same position rules. */
         [[nodiscard]] static Result<PerceptionGroupPublication> PrepareScene(PerceptionSpatialBroadphase &spatial,
@@ -100,7 +107,7 @@ namespace Horo::AI::Detail {
         /** @brief Publishes detached spatial state while every Scene owner commits. */
         void Publish() noexcept;
         /** @brief Revokes only the retiring Scene's spatial authority, including later structural revisions. */
-        void RetireScene(Runtime::SceneRuntimeId scene) noexcept;
+        void RetireScene() noexcept;
     };
 
     /** @brief Exact Scene/entity generation hash for the owner index. */
@@ -122,6 +129,8 @@ namespace Horo::AI::Detail {
         const DiagnosticCapture captureDiagnostics; /**< Immutable original host image allocation authority. */
         const std::thread::id owner{std::this_thread::get_id()};
         AiSceneActivationBinding binding;
+        std::optional<Runtime::RuntimeSceneView> sceneOwner; /**< Weak identity of the Scene that published this population. */
+        std::shared_ptr<const std::vector<AiControllerDescriptor>> controllerCatalog; /**< Exact opt-in catalog for this population. */
         std::vector<AgentRuntimeState> agents;
         std::unordered_multimap<Runtime::EntityRef, std::size_t, EntityRefHash> agentsByOwner;
         std::uint32_t nextTaskSlot{};
@@ -136,6 +145,8 @@ namespace Horo::AI::Detail {
         std::optional<Error> perceptionPollFailure; /**< Same-tick retries cannot replay native callbacks. */
         bool replacingDecision{};                   /**< Owner-lane fence across replacement provider callbacks. */
         bool closed{};
+        bool activatingPerception{}; /**< Owner-lane fence across deferred Perception factory callbacks. */
+        bool processingPerception{}; /**< Sensing and Blackboard projection cannot reenter one another through callbacks. */
     };
 
     /** @brief Resolves node declarations to unique admitted listener identities. */

@@ -73,7 +73,7 @@ namespace Horo::AI {
         [[nodiscard]] static Result<std::vector<DecisionGraphSource>> DecodeSource(std::span<const std::uint8_t> bytes,
                                                                                    DecisionGraphAssetId &root,
                                                                                    DecisionCodecLimits limits = {});
-        /** @brief Encodes a compiler-admitted closure with its canonical semantic inputs and declared layout. */
+        /** @brief Encodes an admitted closure and its declared layout within the requested limits. */
         [[nodiscard]] static Result<std::vector<std::uint8_t>> EncodeCooked(const CookedDecisionPlan &plan,
                                                                             DecisionCodecLimits limits = {});
         /** @brief Validates format, content identity, limits and current provider/schema compatibility before admission. */

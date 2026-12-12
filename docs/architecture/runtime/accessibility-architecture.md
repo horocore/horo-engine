@@ -284,6 +284,9 @@ struct VisualAccessibilitySettings {
   selected using the snapshot-backed `IColorAccessibilityQuery`.
 - Motion and flash suppression settings provide explicit hooks in camera and particle
   systems to clamp or skip strobe effects.
+- The Editor captures visual settings once at frame start. Runtime UI, viewport
+  camera shake, particle extraction and both Editor theme layers use that admitted
+  revision. Configuration committed during the frame takes effect on the next one.
 - The Camera owner samples a cosmetic world-space translation at frame commit.
   The host projects the scale from its committed visual-safety snapshot. Translation
   affects only the copied render camera and look target, including both cross-fade

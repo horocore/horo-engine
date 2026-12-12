@@ -1,12 +1,12 @@
 #include "../packages/PackageArchiveTestSupport.h"
-#include "Horo/Foundation/OperationStore.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/PrefabSceneCookHost.h"
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Packages/PackageRequest.h"
 #include "Horo/Prefab/CookedPrefab.h"
 #include "Horo/Prefab/PrefabDocument.h"
@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo;
@@ -650,11 +651,18 @@ TEST_CASE("Release cook handoff pins the actual generation and rejects changed f
 
 TEST_CASE("Release content cooking rejects invalid AI policy without replacing a valid generation",
           "[native][prefab-cook][host][release][ai]") {
+    const bool unusableCache = GENERATE(false, true);
+    CAPTURE(unusableCache);
     HostFixture fixture;
     auto host = fixture.MakeHost();
     std::optional<AssetCookGeneration> prior;
     SECTION("first cook") {}
     SECTION("replacement after a successful release cook") {
+        fixture.WriteProjectMetadata(R"({
+            "schemaVersion":1,
+            "scheduler":{"mode":"bestEffort"},
+            "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":256,"maximumBytes":4096,"lifetimeTicks":1}}
+        })");
         const auto release = PrepareHostRelease(fixture);
         ReleaseTestFixtures::FixedReleaseFacts facts{release.facts};
         const auto cooked = host.CookForRelease(*release.preflight.plan, facts, fixture.request, {});
@@ -665,16 +673,42 @@ TEST_CASE("Release content cooking rejects invalid AI policy without replacing a
         prior = baseline.Value();
     }
 
-    fixture.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"maximumAgents":4,"evaluationsPerTick":8}})");
+    if (unusableCache)
+        fixture.WriteProjectMetadata(R"({
+            "schemaVersion":1,
+            "scheduler":{"mode":"bestEffort"},
+            "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":1}}
+        })");
+    else
+        fixture.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"maximumAgents":4,"evaluationsPerTick":8}})");
     const auto release = PrepareHostRelease(fixture);
     ReleaseTestFixtures::FixedReleaseFacts current{release.facts};
     const auto denied = host.CookForRelease(*release.preflight.plan, current, fixture.request, {});
     REQUIRE(denied.HasError());
-    CHECK(denied.ErrorValue().code.Value() == AI::AIErrors::SchedulerPolicyInvalid.code.Value());
+    const auto &expected = unusableCache ? AI::AIErrors::EnvironmentQueryLimitExceeded : AI::AIErrors::SchedulerPolicyInvalid;
+    CHECK(denied.ErrorValue().domain.Value() == expected.domain.Value());
+    CHECK(denied.ErrorValue().code.Value() == expected.code.Value());
     if (prior)
         fixture.AssertRetained(*prior);
     else
         CHECK(ResolveCurrentCookGeneration(fixture.files, fixture.cooked.path).HasError());
+}
+
+TEST_CASE("Release content cooking leaves deterministic query cache settings inactive", "[native][prefab-cook][host][release][ai]") {
+    HostFixture fixture;
+    fixture.WriteProjectMetadata(R"({
+        "schemaVersion":1,
+        "scheduler":{"mode":"deterministic"},
+        "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":1}}
+    })");
+    auto host = fixture.MakeHost();
+    const auto release = PrepareHostRelease(fixture);
+    ReleaseTestFixtures::FixedReleaseFacts facts{release.facts};
+    const auto cooked = host.CookForRelease(*release.preflight.plan, facts, fixture.request, {});
+    REQUIRE(cooked.HasValue());
+    const auto generation = ResolveCurrentCookGeneration(fixture.files, fixture.cooked.path);
+    REQUIRE(generation.HasValue());
+    CHECK(generation.Value().manifestDigest == cooked.Value().bytesDigest);
 }
 
 TEST_CASE("Release executor packages the concrete static prefab cook generation", "[native][prefab-cook][host][release]") {

@@ -180,13 +180,21 @@ namespace Horo::Application::Internal {
                 case Decision: {
                     const auto &decision = frame.at("decision");
                     auto summary = SelectFields(decision, {"rootGraphId"}, {"outcome"});
+                    summary["planDigest"] = FormatSha256(ReadHeadlessReplayDigest(decision.at("planDigest")));
                     summary["blackboardRevision"] = std::to_string(ReadHeadlessReplayWord(decision.at("blackboard").at("revision")));
                     return summary;
                 }
                 case Navigation:
                     return digest("navigation", {"topology"});
                 case Gameplay:
-                    return digest("gameplay", {"revision"});
+                    if (const auto gameplay = frame.find("gameplay"); gameplay != frame.end()) {
+                        auto summary = DigestFields(*gameplay, {"revision"});
+                        const auto &records = gameplay->at("records");
+                        summary["callbacks"] = records.at("callbacks");
+                        summary["sceneCommandsQueued"] = records.at("sceneCommandsQueued");
+                        return summary;
+                    }
+                    return nullptr;
                 case Physics:
                     return digest("physics", {"publicationRevision"});
                 case AchievedCharacterMotion:
@@ -282,8 +290,11 @@ namespace Horo::Application::Internal {
         const auto left = RecordsFor(recorded, boundary);
         const auto right = RecordsFor(replayed, boundary);
         const auto common = std::min(left.Size(), right.Size());
+        const auto sameRecord = [boundary](const Json &a, const Json &b) {
+            return boundary == Decision ? ReadHeadlessReplayDecisionRecord(a) == ReadHeadlessReplayDecisionRecord(b) : a == b;
+        };
         std::size_t ordinal{};
-        while (ordinal < common && left.values->at(ordinal) == right.values->at(ordinal))
+        while (ordinal < common && sameRecord(left.values->at(ordinal), right.values->at(ordinal)))
             ++ordinal;
         const bool operationChanged = ordinal < std::max(left.Size(), right.Size());
         const auto tickText = std::to_string(tick);

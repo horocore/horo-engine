@@ -28,6 +28,11 @@ namespace Horo::Agent::Detail {
     bool StreamParser::Line(std::string_view line) {
         if (line.empty() || line == "\r")
             return true;
+        if (m_protocol == Protocol::Ollama && m_done) {
+            m_cancelled = m_stop.stop_requested();
+            m_error = !m_cancelled;
+            return false;
+        }
         if (m_protocol == Protocol::OpenAI) {
             if (!line.starts_with("data:"))
                 return true;

@@ -132,8 +132,10 @@ namespace Horo::XR {
             now.Nanoseconds() - timestamp.Nanoseconds() > policy_.maximumAge.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         auto next = Project(*estimate, policy_);
-        if (next.HasError())
+        if (next.HasError()) {
+            lastSample_ = timestamp;
             return Outcome::Failure(next.ErrorValue());
+        }
         if (timestamp == lastSample_) {
             current_ = RetainRepeatedObservation(std::move(previous), *estimate);
             return Outcome::Success(current_);

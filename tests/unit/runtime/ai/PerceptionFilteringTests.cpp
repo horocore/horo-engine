@@ -262,6 +262,35 @@ namespace Horo::AI {
                     .count == 0);
         }
 
+        TEST_CASE("Perception publication rejects filtering from a different Scene with the same IDs", "[unit][ai][perception][filter]") {
+            PublicationFixture owner;
+            PublicationFixture foreign;
+            const auto view = owner.scene->View();
+            REQUIRE(view.RuntimeId() == foreign.scene->View().RuntimeId());
+            REQUIRE_FALSE(view.SameIncarnation(foreign.scene->View()));
+            REQUIRE(owner.listener.entity == foreign.listener.entity);
+            REQUIRE(owner.source.entity == foreign.source.entity);
+            foreign.source.visibility = PerceptionGameplayVisibility::Hidden;
+            foreign.Publish(2);
+
+            const auto publishForeign = [&](const std::uint64_t tick) {
+                return owner.Publication().PublishAtBlackboardSync(*owner.scene, foreign.broadphase, owner.memory, *owner.blackboard, tick);
+            };
+            const auto initialRevision = owner.blackboard->RevisionAtSafePoint();
+            ExpectError(publishForeign(1), AIErrors::PerceptionSpatialStale);
+            CHECK(owner.blackboard->RevisionAtSafePoint() == initialRevision);
+            const auto admitted = owner.Sync();
+            REQUIRE(admitted.HasValue());
+            REQUIRE(admitted.Value().memory.count == 1);
+
+            ExpectError(publishForeign(2), AIErrors::PerceptionSpatialStale);
+            CHECK(owner.blackboard->RevisionAtSafePoint() == admitted.Value().blackboardRevision);
+            const auto current = owner.Publication().Current(view, owner.broadphase, *owner.blackboard);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value().revision == admitted.Value().revision);
+            CHECK(owner.Read(owner.keys.sources).count == 1);
+        }
+
         TEST_CASE("EQS perceived candidates use only current authorized actors in stable order", "[unit][ai][eqs][generator]") {
             PublicationFixture fixture(3);
             auto view = fixture.scene->View();
@@ -341,7 +370,12 @@ namespace Horo::AI {
             CHECK(policyAuthority->IsCurrent());
             CHECK(fixture.broadphase.Current()->ReadPolicyAuthorization() == policyAuthority);
 
-            fixture.source.visibility = PerceptionGameplayVisibility::Hidden;
+            SECTION("Gameplay visibility changes") {
+                fixture.source.visibility = PerceptionGameplayVisibility::Hidden;
+            }
+            SECTION("the source changes its host-defined affiliation") {
+                ++fixture.source.affiliation;
+            }
             fixture.Publish(3);
             CHECK_FALSE(policyAuthority->IsCurrent());
             CHECK(fixture.broadphase.Current()->ReadPolicyAuthorization()->IsCurrent());
@@ -396,6 +430,39 @@ namespace Horo::AI {
             const auto next = fixture.Sync(2);
             REQUIRE(next.HasValue());
             CHECK(next.Value().memory.count == 1);
+        }
+
+        TEST_CASE("Perception withholds a publication revoked by a blackboard observer", "[unit][ai][perception][filter]") {
+            PublicationFixture fixture;
+
+            struct Probe final {
+                PublicationFixture &fixture;
+                bool replaced{};
+            } probe{fixture};
+
+            const auto replace = [](void *context, const BlackboardNotificationBatch &) noexcept {
+                auto &state = *static_cast<Probe *>(context);
+                auto &fixture = state.fixture;
+                fixture.source.visibility = PerceptionGameplayVisibility::Hidden;
+                state.replaced =
+                    fixture.broadphase.Publish(fixture.scene->View(), 2, std::span{&fixture.listener, 1}, std::span{&fixture.source, 1})
+                        .HasValue();
+            };
+            const auto observer = fixture.blackboard->RegisterObserverAtBlackboardSync(
+                {fixture.agent, {fixture.agent.incarnation, {1, 1}}, fixture.keys.sources, replace, &probe});
+            REQUIRE(observer.HasValue());
+            const auto refused = fixture.Sync();
+            CHECK(probe.replaced);
+            ExpectError(refused, AIErrors::PerceptionSpatialStale);
+            ExpectError(fixture.Publication().Current(fixture.scene->View(), fixture.broadphase, *fixture.blackboard),
+                        AIErrors::PerceptionSpatialStale);
+            ExpectError(fixture.blackboard->Snapshot().Value().Read(fixture.keys.sources), AIErrors::BlackboardInstanceStale);
+
+            REQUIRE(fixture.blackboard->RemoveObserverAtBlackboardSync(observer.Value()).Value());
+            const auto recovered = fixture.Sync();
+            REQUIRE(recovered.HasValue());
+            CHECK(recovered.Value().memory.count == 0);
+            CHECK(fixture.Read(fixture.keys.sources).count == 0);
         }
 
         TEST_CASE("Staged perception refreshes and forgetting publish once per listener tick", "[unit][ai][perception][filter]") {

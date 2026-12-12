@@ -77,10 +77,13 @@ namespace {
             entered.store(true, std::memory_order_release);
             while (!stop.IsCancellationRequested())
                 std::this_thread::sleep_for(2ms);
+            if (!acknowledgesCancellation)
+                return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Exited, 0});
             return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Cancelled, 1, ProcessStopCause::Cancellation});
         }
 
         std::atomic_bool entered{};
+        bool acknowledgesCancellation{true};
     };
 
     /** @brief Runs one configured test while optionally simulating a concurrent source change. */
@@ -222,5 +225,36 @@ namespace {
         } else {
             CHECK(terminal.state == OperationState::Succeeded);
         }
+    }
+
+    TEST_CASE("Cancelled approved gameplay tests cannot launch or publish a successful child", "[gameplay][test-service]") {
+        BlockingTestRunner process;
+        std::atomic_bool checkingSources{};
+        process.acknowledgesCancellation = false;
+        Fixture fixture{process};
+        fixture.WriteInventory("");
+        auto approved = PublishedBuild(fixture);
+        bool beforeLaunch{};
+        SECTION("cancellation arrives during approved source verification") {
+            beforeLaunch = true;
+            approved.request.validateSources = [&](const CancellationToken &stop) {
+                checkingSources.store(true, std::memory_order_release);
+                while (!stop.IsCancellationRequested())
+                    std::this_thread::sleep_for(2ms);
+                return Result<void>::Success();
+            };
+        }
+        SECTION("the test runner reports a zero exit after cancellation") {}
+        const auto operation = fixture.tests.StartForBuild(std::move(approved), fixture.environment);
+        REQUIRE(operation.HasValue());
+        const auto &admission = beforeLaunch ? checkingSources : process.entered;
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        while (!admission.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(2ms);
+        REQUIRE(admission.load(std::memory_order_acquire));
+        REQUIRE(fixture.tests.RequestCancel(operation.Value()));
+        CHECK(fixture.Await(operation.Value()).state == OperationState::Cancelled);
+        CHECK(process.entered.load(std::memory_order_acquire) == !beforeLaunch);
+        fixture.CheckOutput(operation.Value(), BuildOutputResult::Cancelled, OperationState::Cancelled);
     }
 }  // namespace

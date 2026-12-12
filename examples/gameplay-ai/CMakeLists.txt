@@ -5,6 +5,7 @@ find_package(HoroEngineGameplay CONFIG REQUIRED)
 horo_add_gameplay_module(HoroGameGameplay
     MODULE_ID game.example.guard
     SOURCES source/gameplay/GuardModule.cpp
+            source/gameplay/GuardPatrolNode.cpp
             source/gameplay/GuardProximitySense.cpp
             source/gameplay/GuardTargetBeacon.cpp
 )

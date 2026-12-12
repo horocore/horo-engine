@@ -132,6 +132,11 @@ namespace Horo::Editor {
             return std::nullopt;
         }
 
+        /** @brief Copies the admitted Scene's read-only policy independently of agent selection or tick sampling. */
+        [[nodiscard]] virtual std::optional<EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept {
+            return std::nullopt;
+        }
+
         /** @brief Last fully committed Decision tick available for inspection, or zero before readiness. */
         [[nodiscard]] virtual std::uint64_t AgentInspectionTick() const noexcept {
             return 0;
@@ -170,6 +175,20 @@ namespace Horo::Editor {
 
         /** @brief Returns the visible lease's current control state when session policy grants it. */
         [[nodiscard]] virtual std::optional<EditorPlayDecisionDebugState> ReadDecisionDebugState() const noexcept {
+            return std::nullopt;
+        }
+
+        /** @brief Copies the exact currently reloadable authored controller scope for the selected Play agent. */
+        [[nodiscard]] virtual std::optional<EditorPlayDecisionReloadRequest> ReadDecisionReloadRequest(Runtime::EntityRef,
+                                                                                                       AI::AgentHandle) const {
+            return std::nullopt;
+        }
+
+        /** @brief Queues an already published cooked Decision for admission at the Scene owner's cutoff. */
+        [[nodiscard]] virtual Result<void> QueueDecisionReload(const EditorPlayDecisionReloadRequest &);
+
+        /** @brief Copies the latest detached outcome, scoped to the request that initiated it. */
+        [[nodiscard]] virtual std::optional<EditorPlayDecisionReloadOutcome> ReadDecisionReloadOutcome() const {
             return std::nullopt;
         }
 

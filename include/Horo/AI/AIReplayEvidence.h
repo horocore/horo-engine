@@ -89,6 +89,9 @@ namespace Horo::AI {
         std::optional<AiReplayBoundary> boundary; /**< Absence denotes a missing tick in one recording. */
         std::optional<AiReplayStamp> recorded;
         std::optional<AiReplayStamp> replayed;
+        /** @brief First differing zero-based index in the original decision traces, when available.
+         * @details An index equal to one trace's record count marks its missing suffix. Header-only differences have no index. */
+        std::optional<std::size_t> decisionRecordIndex{};
     };
 
     /** @brief Hashes a detached base-agent snapshot through the canonical AI record encoder.

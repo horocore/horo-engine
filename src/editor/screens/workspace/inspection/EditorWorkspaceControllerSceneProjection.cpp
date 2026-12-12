@@ -1,25 +1,27 @@
 #include "../commands/EditorInspectionCommandEndpoint.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
-#include "editor/renderer/EditorViewportProjection.h"
 #include "../commands/EditorInspectionMath.h"
 #include "EditorInspectionPhysics.h"
+#include "EditorPlayState.h"
+#include "EditorSceneCameraImpact.h"
 #include "Horo/Editor/PhysicsInspector.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/project_model/EditorTransformTool.h"
 #include "editor/project_model/EditorViewportModel.h"
+#include "editor/renderer/EditorViewportProjection.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "editor/project_model/EditorTransformTool.h"
-#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +29,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace Horo::Editor {
@@ -632,13 +635,26 @@ namespace Horo::Editor {
         const auto &selection = m_selection.Current();
         if (m_viewModel->projectRoot.empty() || !SceneState().document.State().IsValid())
             return std::nullopt;
-        if (purpose == AgentSceneSelectionPurpose::ImmersivePlay) {
-            if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
+        using enum AgentSceneSelectionPurpose;
+        switch (purpose) {
+            case ImmersivePlay:
+                if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
+                    return std::nullopt;
+                break;
+            case ImmersiveEdit:
+                if (m_playSession->State() != EditorPlaySessionState::Idle || !InspectSceneRevision().HasValue() ||
+                    selection.objects.size() > AgentSceneSelectionSnapshot::MaximumObjects)
+                    return std::nullopt;
+                break;
+            case SelectedObjects:
+                if (m_viewModel->HasWorldDocument() || !selection.revision.value || selection.objects.empty())
+                    return std::nullopt;
+                break;
+            default:
                 return std::nullopt;
-        } else if (m_viewModel->HasWorldDocument() || !selection.revision.value || selection.objects.empty())
-            return std::nullopt;
+        }
         auto captured = CaptureAgentSelectionValues(AgentSceneSelectionLifetime());
-        if (purpose == AgentSceneSelectionPurpose::ImmersivePlay && m_mountedWorldPlaySelected) {
+        if (purpose == ImmersivePlay && m_mountedWorldPlaySelected) {
             captured.objectCount = 0;
             captured.truncated = false;
         }
@@ -682,27 +698,36 @@ namespace Horo::Editor {
             return false;
         }
 
+        /** @brief Owner-lane classification with an optional authored label borrowed for immediate copying. */
+        struct ClassifiedAgentReference final {
+            AgentSceneReferenceState state;
+            std::string_view displayName{};
+        };
+
         /** @brief Checks candidate eligibility against authored state and committed Play membership. */
-        AgentSceneReferenceState ClassifyAgentReference(const std::span<const SceneObjectSnapshot> objects, const bool admitted,
+        ClassifiedAgentReference ClassifyAgentReference(const std::span<const SceneObjectSnapshot> objects, const bool admitted,
                                                         const Runtime::RuntimeSceneView &play, const SceneObjectId object) {
             using enum AgentSceneReferenceState;
-            if (std::ranges::find(objects, object, &SceneObjectSnapshot::id) == objects.end())
-                return Deleted;
+            const auto authored = std::ranges::find(objects, object, &SceneObjectSnapshot::id);
+            if (authored == objects.end())
+                return {Deleted};
             if (!admitted)
-                return OutOfScope;
+                return {OutOfScope};
             const auto editorState = ResolveSceneObjectEditorState(objects, object);
             if (!editorState)
-                return OutOfScope;
+                return {OutOfScope};
             if (!editorState->effectivelyVisible)
-                return Hidden;
-            if (editorState->effectivelyLocked)
-                return Locked;
-            return play.Find({object.value}) ? Available : OutOfScope;
+                return {Hidden};
+            if (!play.Find({object.value}))
+                return {OutOfScope};
+            const auto name = IsValidSceneObjectName(authored->name) ? std::string_view{authored->name} : std::string_view{};
+            return {editorState->effectivelyLocked ? Locked : Available, name};
         }
 
         /** @brief Mounted references come from committed runtime content under an exact structural revision. */
-        AgentSceneReferenceState ClassifyMountedReference(const Runtime::RuntimeSceneView &play, const SceneObjectId object) {
-            return play.Find({object.value}) ? AgentSceneReferenceState::Available : AgentSceneReferenceState::OutOfScope;
+        ClassifiedAgentReference ClassifyMountedReference(const Runtime::RuntimeSceneView &play, const SceneObjectId object) {
+            using enum AgentSceneReferenceState;
+            return {play.Find({object.value}) ? Available : OutOfScope};
         }
 
         /** @brief Projects press-time coordinates only for objects still eligible in this Play scene. */
@@ -716,11 +741,11 @@ namespace Horo::Editor {
                 if (!Math::IsFinite(location.worldPosition))
                     return std::nullopt;
                 const SceneObjectId object{location.object};
-                const auto state =
+                const auto reference =
                     review.mounted ? ClassifyMountedReference(play, object) : ClassifyAgentReference(objects, true, play, object);
                 auto &candidate = review.candidates[review.count++];
-                candidate = {location.object, state};
-                if (state == AgentSceneReferenceState::Available)
+                candidate = {.object = location.object, .state = reference.state, .displayName = std::string{reference.displayName}};
+                if (reference.state == AgentSceneReferenceState::Available)
                     candidate.worldPosition = location.worldPosition;
             }
             return review;
@@ -738,9 +763,11 @@ namespace Horo::Editor {
                 const SceneObjectId id{object};
                 const bool admitted =
                     request.source == AgentSceneReferenceSource::Pointing || std::ranges::find(selection, id) != selection.end();
-                const auto state =
+                const auto reference =
                     review.mounted ? ClassifyMountedReference(play, id) : ClassifyAgentReference(objects, admitted, play, id);
-                review.candidates[review.count++] = {object, state};
+                review.candidates[review.count++] = {.object = object,
+                                                     .state = reference.state,
+                                                     .displayName = std::string{reference.displayName}};
             }
             return review;
         }
@@ -778,7 +805,7 @@ namespace Horo::Editor {
                 if (peer.HasError() || !peer.Value().authoredObject)
                     return std::nullopt;
                 const auto object = peer.Value().authoredObject->value;
-                if (ClassifyAgentReference(objects, true, play, {object}) != AgentSceneReferenceState::Available)
+                if (ClassifyAgentReference(objects, true, play, {object}).state != AgentSceneReferenceState::Available)
                     return std::nullopt;
                 review.contacts[review.count++] = {object, *kind};
             }
@@ -830,13 +857,17 @@ namespace Horo::Editor {
         if (!play || !CanReviewSelectedPlayReferences())
             return std::nullopt;
         const auto selection = CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
-        if (!selection || selection->truncated)
+        if (!selection)
             return std::nullopt;
-        return ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
-                                           .documentRevision = selection->documentRevision,
-                                           .worldGeneration = play->RuntimeId().value,
-                                           .objects = std::span{selection->objects}.first(selection->objectCount),
-                                           .lifetime = selection->lifetime});
+        const auto candidateCount = selection->truncated ? 0 : selection->objectCount;
+        auto review = ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
+                                                  .documentRevision = selection->documentRevision,
+                                                  .worldGeneration = play->RuntimeId().value,
+                                                  .objects = std::span{selection->objects}.first(candidateCount),
+                                                  .lifetime = selection->lifetime});
+        if (review && selection->truncated)
+            review->outcome = AgentSceneReferenceReview::Outcome::SelectionLimitExceeded;
+        return review;
     }
 
     /** @copydoc EditorWorkspaceController::CanReviewSelectedPlayReferences */
@@ -869,7 +900,7 @@ namespace Horo::Editor {
         const auto &selection = m_selection.Current();
         const auto primary = selection.primary;
         const auto objects = SceneState().document.Objects();
-        if (ClassifyAgentReference(objects, true, *play, *primary) != AgentSceneReferenceState::Available)
+        if (ClassifyAgentReference(objects, true, *play, *primary).state != AgentSceneReferenceState::Available)
             return std::nullopt;
         const auto entity = play->Find({primary->value});
         if (!entity)
@@ -890,7 +921,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::CaptureAgentViewport */
     std::optional<AgentSceneSelectionSnapshot> EditorWorkspaceController::CaptureAgentViewport(const AgentViewportComponents components) {
         const auto &camera = m_viewport.Current().camera;
-        if (!InspectSceneRevision().HasValue() || m_cameraPreview || m_activeTerrainDocument || !camera.IsValid())
+        if (!InspectSceneRevision().HasValue() || m_cameraPreview || m_activePrefabDocument || m_activeTerrainDocument || !camera.IsValid())
             return std::nullopt;
         if (!m_agentViewportLifetime) {
             m_agentViewportLifetime.emplace();
@@ -901,6 +932,44 @@ namespace Horo::Editor {
         if (!FillViewportTransforms(snapshot, m_viewModel->objects, components))
             return std::nullopt;
         return snapshot;
+    }
+
+    namespace {
+        /** @brief Follows the exact ancestry used to resolve one committed Scene camera pose. */
+        Result<bool> CameraPlacementMayChange(const Runtime::RuntimeSceneView &scene, Runtime::RuntimeEntityView entity,
+                                              const std::span<const std::uint64_t> transforms) {
+            constexpr std::size_t MaximumCameraAncestors = 64;  // Matches SceneCamera's bounded pose resolution.
+            for (std::size_t depth = 0; depth < MaximumCameraAncestors; ++depth) {
+                if (entity.authoredObject && std::ranges::find(transforms, entity.authoredObject->value) != transforms.end())
+                    return Result<bool>::Success(true);
+                if (!entity.parent)
+                    break;
+                const auto parent = scene.Get(*entity.parent);
+                if (parent.HasError())
+                    return Result<bool>::Failure(parent.ErrorValue());
+                entity = parent.Value();
+            }
+            return Result<bool>::Success(false);
+        }
+    }  // namespace
+
+    /** @copydoc ReadAgentSceneCameraImpact */
+    Result<bool> ReadAgentSceneCameraImpact(const Runtime::RuntimeSceneView &scene, const std::span<const std::uint64_t> transforms,
+                                            const std::span<const std::uint64_t> removals) {
+        const auto slots = scene.SlotCount();
+        for (std::size_t slot = 0; slot < slots; ++slot) {
+            const auto entity = scene.EntityAt(slot);
+            if (!entity || !entity->components || !entity->components->camera)
+                continue;
+            if (entity->authoredObject && std::ranges::find(removals, entity->authoredObject->value) != removals.end())
+                return Result<bool>::Success(true);
+            if (!transforms.empty()) {
+                const auto moved = CameraPlacementMayChange(scene, *entity, transforms);
+                if (moved.HasError() || moved.Value())
+                    return moved;
+            }
+        }
+        return Result<bool>::Success(false);
     }
 
     namespace {
@@ -951,6 +1020,24 @@ namespace Horo::Editor {
             }
             return PreviewAgentSceneEdits(scene, updates, renames, lifetime, std::move(authorized), lights, removals, creations);
         };
+        const auto inspectCameraImpact = [this](const InspectionSceneRevision scene,
+                                                const std::span<const AgentViewportTransform> transforms,
+                                                const std::span<const AgentSceneObjectRemoval> removals) {
+            std::array<std::uint64_t, ObjectInspectionRequest::MaximumObjects> targets{};
+            if (transforms.size() > targets.size() || removals.size() > targets.size() - transforms.size())
+                return Result<bool>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Invalid)));
+            std::ranges::transform(transforms, targets.begin(), &AgentViewportTransform::object);
+            std::ranges::transform(removals, targets.begin() + transforms.size(), &AgentSceneObjectRemoval::object);
+            const auto admitted = InspectAgentSceneEditTargets(scene, std::span{targets}.first(transforms.size() + removals.size()));
+            if (admitted.HasError())
+                return Result<bool>::Failure(admitted.ErrorValue());
+            const auto active = ReadAuthoredRuntimeScene();
+            if (!active || !active->IsCurrent() || active->DefinitionRevision().value != SceneState().document.State().value)
+                return Result<bool>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Stale)));
+            const auto editTargets = std::span{targets};
+            return ReadAgentSceneCameraImpact(*active, editTargets.first(transforms.size()),
+                                              editTargets.subspan(transforms.size(), removals.size()));
+        };
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
             .project = std::move(project),
             .authorizationRevision = authorizationRevision,
@@ -971,10 +1058,17 @@ namespace Horo::Editor {
                                                      [this](InspectionSceneRevision scene, std::span<const std::uint64_t> objects) {
             return InspectAgentSceneEditTargets(scene, objects);
         }),
+            .inspectCameraImpact = BindInspectionCall(owner, lifetime, inspectCameraImpact),
+            .isSceneReviewPending = BindInspectionCall(owner, lifetime,
+                                                       [this](const std::uint64_t review) {
+            const auto &active = SceneState().agentReview;
+            return Result<bool>::Success(active && active->id == review && !active->context.cancellation.IsCancellationRequested());
+        }),
             .retire =
                 [source]() noexcept {
             source.RequestCancellation();
         },
+            .lifetime = lifetime,
         });
         RetireSceneInspectionBinding();
         m_inspectionCommandEndpoint = std::move(endpoint);

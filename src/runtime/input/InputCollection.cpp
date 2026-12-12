@@ -33,13 +33,7 @@ namespace Horo::Input {
     Result<void> InputCollectionLifetime::ValidateSource(const std::size_t slot, const std::uint64_t generation) const {
         if (auto owner = Borrow(); owner.HasError())
             return Result<void>::Failure(owner.ErrorValue());
-        if (slot >= sources.size() || generation == 0)
-            return Stale<void>();
-        if (const auto &source = sources[slot];
-            source.generation != generation || source.retiring || source.configuration != router->impl_->configurationRevision ||
-            !AssignmentCurrent(source.assignment) || !router->TokenActive(source.context) ||
-            (source.device &&
-             (!router->Snapshot().FindGamepad(*source.device) || router->PlayerForGamepad(*source.device) != source.player)))
+        if (slot >= sources.size() || generation == 0 || !SourceCurrent(sources[slot], generation))
             return Stale<void>();
         return Result<void>::Success();
     }

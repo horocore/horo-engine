@@ -14,7 +14,6 @@ namespace Horo::Editor {
         using JsonResult = Result<Json>;
         constexpr auto MaximumObjects = ObjectInspectionRequest::MaximumObjects;
         constexpr auto SmallestPositiveNumber = std::numeric_limits<double>::denorm_min();
-        constexpr std::string_view SceneEditsTool = "scene.propose_edits";
         constexpr std::string_view SceneTransformsTool = "scene.propose_transforms";
         enum class SceneProposalKind {
             Transforms,
@@ -720,15 +719,59 @@ namespace Horo::Editor {
             return Result<Mcp::McpToolDraftScope>::Success(std::move(scope));
         }
 
+        /** @brief Reads camera impact without exposing hierarchy or component values to the proposal. */
+        bool ChangesAuthoredCamera(const EditorInspectionCommandEndpoint &endpoint, const DecodedSceneProposal &edits) {
+            if (!endpoint.inspectCameraImpact || (edits.transforms.empty() && edits.removals.empty()))
+                return false;
+            const auto response = endpoint.inspectCameraImpact(edits.revision, edits.transforms, edits.removals);
+            return response.HasValue() && response.Value();
+        }
+
+        /** @brief Copies the proposed values from the shared typed staging payload. */
+        EditorScenePlanImpact ProjectSceneImpact(const DecodedSceneProposal &edits) {
+            using enum EditorScenePlanImpact::Kind;
+            EditorScenePlanImpact impact;
+            impact.entries.reserve(edits.transforms.size() + edits.renames.size() + edits.lights.size() + edits.removals.size() +
+                                   edits.creations.size());
+            impact.changesPlacementOrRemovesObjects = !edits.transforms.empty() || !edits.removals.empty() || !edits.creations.empty();
+            for (const auto &row : edits.transforms) {
+                const auto &[x, y, z] = row.translation;
+                const auto &[qx, qy, qz, qw] = row.rotation;
+                const auto &[sx, sy, sz] = row.scale;
+                impact.entries.push_back({.kind = Transform,
+                                          .object = row.object,
+                                          .proposedLocalPose = Math::Transform{{x, y, z}, {qx, qy, qz, qw}, {sx, sy, sz}}});
+            }
+            for (const auto &row : edits.renames)
+                impact.entries.push_back({Rename, row.object, row.name});
+            for (const auto &row : edits.lights)
+                impact.entries.push_back({row.enabled ? EnableLight : DisableLight, row.object});
+            for (const auto &row : edits.removals)
+                impact.entries.push_back({Remove, row.object});
+            for (const auto &row : edits.creations)
+                impact.entries.push_back(
+                    {.kind = Create, .name = row.name, .proposedLocalPose = row.transform, .primitive = row.primitive});
+            return impact;
+        }
+
         /** @brief Sends the shared validated Scene payload to the existing preview owner. */
         Result<std::uint64_t> StageSceneProposal(const EditorInspectionCommandEndpoint &endpoint, const Json &arguments,
                                                  std::function<bool()> authorized) {
+            using Output = Result<std::uint64_t>;
+            const auto admitted = [lifetime = endpoint.lifetime, authorized = std::move(authorized)] {
+                return !lifetime.IsCancellationRequested() && authorized && authorized() && !lifetime.IsCancellationRequested();
+            };
+            if (!admitted())
+                return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
             const auto proposal = ReadSceneProposal(arguments);
             if (proposal.HasError())
-                return Result<std::uint64_t>::Failure(proposal.ErrorValue());
+                return Output::Failure(proposal.ErrorValue());
             const auto &edits = proposal.Value();
-            return endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals, edits.creations,
-                                         std::move(authorized));
+            auto staged = endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals,
+                                                edits.creations, admitted);
+            if (staged.HasValue() && !admitted())
+                return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+            return staged;
         }
 
         /** @brief Stages the exact proposal on the editor lane and retains a revocable, weak principal lease. */
@@ -764,7 +807,7 @@ namespace Horo::Editor {
                                                       const SceneProposalKind kind) {
             const bool broader = kind == SceneProposalKind::Edits;
             return {.descriptor =
-                        {.id = {std::string{broader ? SceneEditsTool : SceneTransformsTool}},
+                        {.id = {std::string{broader ? EditorSceneEditsTool : SceneTransformsTool}},
                          .description = broader
                                             ? "Preview authored object creation, removal, names, local transforms, and light enablement for local review."
                                             : "Preview authored local transforms in the viewport for local operator review.",
@@ -811,13 +854,31 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc InspectEditorScenePlanImpact */
+    Result<EditorScenePlanImpact> InspectEditorScenePlanImpact(const EditorInspectionCommandEndpoint &endpoint, const std::string_view tool,
+                                                               const nlohmann::json &arguments) {
+        using Output = Result<EditorScenePlanImpact>;
+        if (endpoint.owner != std::this_thread::get_id() || endpoint.lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        if (tool != EditorSceneEditsTool && tool != SceneTransformsTool)
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+        const auto edits = ReadSceneProposal(arguments);
+        if (edits.HasError())
+            return Output::Failure(edits.ErrorValue());
+        auto impact = ProjectSceneImpact(edits.Value());
+        impact.changesCamera = ChangesAuthoredCamera(endpoint, edits.Value());
+        if (endpoint.lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        return Output::Success(std::move(impact));
+    }
+
     /** @copydoc StageEditorScenePlan */
     Result<std::uint64_t> StageEditorScenePlan(const EditorInspectionCommandEndpoint &endpoint, const std::string_view tool,
                                                const nlohmann::json &arguments, std::function<bool()> authorized) {
         using Output = Result<std::uint64_t>;
         if (endpoint.owner != std::this_thread::get_id() || !endpoint.proposeEdits)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-        if ((tool != SceneEditsTool && tool != SceneTransformsTool) || !authorized || !authorized())
+        if (tool != EditorSceneEditsTool && tool != SceneTransformsTool)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         return StageSceneProposal(endpoint, arguments, std::move(authorized));
     }

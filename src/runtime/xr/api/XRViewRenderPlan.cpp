@@ -90,7 +90,8 @@ namespace Horo::XR {
                     view.recommendedExtent.width > view.maximumExtent.width || view.recommendedExtent.height > view.maximumExtent.height)
                     return Reject<void>(XRErrors::ViewPlanInvalid);
                 for (std::size_t priorIndex = 0; priorIndex < index; ++priorIndex) {
-                    if (descriptor.views[priorIndex].id == view.id)
+                    // Both views belong to the same active session, which can publish only one generation per slot.
+                    if (descriptor.views[priorIndex].id.slot.index == view.id.slot.index)
                         return Reject<void>(XRErrors::ViewPlanInvalid);
                 }
                 if (auto pose = XRPoseSample::Create(view.pose, activeSession, activeOriginRevision); pose.HasError())
@@ -102,10 +103,8 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        /** @brief Validates both peripheral/inset pairs while preserving the runtime's full ordering. */
-        [[nodiscard]] bool HasQuadRoles(const std::span<const XRViewDescriptor> views) noexcept {
-            using enum XRViewRole;
-            constexpr std::array roles{PrimaryLeft, PrimaryRight, FoveatedInsetLeft, FoveatedInsetRight};
+        /** @brief Checks the complete eye set while retaining runtime order and each view's target bindings. */
+        [[nodiscard]] bool HasEyeRoles(const std::span<const XRViewDescriptor> views, const std::span<const XRViewRole> roles) noexcept {
             return std::ranges::all_of(roles, [views](const XRViewRole role) {
                 return std::ranges::find(views, role, &XRViewDescriptor::role) != views.end();
             });
@@ -119,7 +118,12 @@ namespace Horo::XR {
                 return views.front().role == XRViewRole::Primary;
             if (mode == PrimaryStereo)
                 return views[0].role == XRViewRole::PrimaryLeft && views[1].role == XRViewRole::PrimaryRight;
-            return descriptor.configuration.type != XRViewConfigurationType::QuadView || HasQuadRoles(views);
+            constexpr std::array stereo{XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight};
+            constexpr std::array quad{XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight, XRViewRole::FoveatedInsetLeft,
+                                      XRViewRole::FoveatedInsetRight};
+            if (descriptor.configuration.type == XRViewConfigurationType::PrimaryStereo)
+                return HasEyeRoles(views, stereo);
+            return descriptor.configuration.type != XRViewConfigurationType::QuadView || HasEyeRoles(views, quad);
         }
 
         /** @brief Finds the runtime order associated with one exact view identity. */
@@ -205,15 +209,19 @@ namespace Horo::XR {
             return true;
         }
 
-        /** @brief Detects contradictory images or aliased subresources in prior target bindings. */
+        /** @brief Detects contradictory image layouts or aliased subresources in prior target bindings. */
         [[nodiscard]] bool InvalidImageAliasing(const std::span<const XRExternalRenderTargetDescriptor> priorTargets,
                                                 const XRExternalRenderTargetDescriptor &target) noexcept {
             std::size_t index = 0;
             while (index < priorTargets.size()) {
                 const auto &prior = priorTargets[index];
-                const bool differentImageForTarget = prior.target == target.target && prior.image != target.image;
-                if (const bool duplicateImageLayer = prior.image == target.image && prior.arrayLayer == target.arrayLayer;
-                    differentImageForTarget || duplicateImageLayer)
+                const bool differentImageForTarget = prior.target.slot.index == target.target.slot.index && prior.image != target.image;
+                const bool incompatibleSharedImage =
+                    prior.image == target.image &&
+                    (prior.arrayLayer == target.arrayLayer || prior.format != target.format ||
+                     prior.allocationExtent != target.allocationExtent || prior.arrayLayerCount != target.arrayLayerCount ||
+                     prior.sampleCount != target.sampleCount);
+                if (differentImageForTarget || incompatibleSharedImage)
                     return true;
                 ++index;
             }
@@ -244,11 +252,11 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        /** @brief Checks whether an acquired image was already listed earlier in the same bounded set. */
-        [[nodiscard]] bool DuplicateAcquiredImage(const std::span<const XRSwapchainImageId> acquiredImages,
-                                                  const std::size_t index) noexcept {
+        /** @brief Rejects multiple current acquisitions for the same stable image slot, including different generations. */
+        [[nodiscard]] bool DuplicateAcquiredImageSlot(const std::span<const XRSwapchainImageId> acquiredImages,
+                                                      const std::size_t index) noexcept {
             for (std::size_t priorIndex = 0; priorIndex < index; ++priorIndex) {
-                if (acquiredImages[priorIndex] == acquiredImages[index])
+                if (SameImageSlot(acquiredImages[priorIndex], acquiredImages[index]))
                     return true;
             }
             return false;
@@ -287,7 +295,7 @@ namespace Horo::XR {
                 return Reject<void>(XRErrors::ExternalTargetInvalid);
             if (auto target = ValidateXRSessionObject(active.target, activeSession); target.HasError())
                 return target;
-            if (DuplicateAcquiredImage(acquiredImages, index) || !KnownTargetSlot(targets, active))
+            if (DuplicateAcquiredImageSlot(acquiredImages, index) || !KnownTargetSlot(targets, active))
                 return Reject<void>(XRErrors::ExternalTargetInvalid);
             return Result<void>::Success();
         }

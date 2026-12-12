@@ -131,6 +131,16 @@ namespace Horo::XR {
         return owner_ == std::this_thread::get_id();
     }
 
+    XRSessionLifecycle::ResourceTransition::ResourceTransition(XRSessionLifecycle &owner) noexcept : lifecycle(owner) {
+        lifecycle.resourceTransition_ = true;
+    }
+
+    XRSessionLifecycle::ResourceTransition::~ResourceTransition() {
+        lifecycle.resourceTransition_ = false;
+        if (lifecycle.destroyed_)
+            lifecycle.FinishShutdown();
+    }
+
     /** @copydoc XRSessionLifecycle::Activate */
     Result<XRSessionId> XRSessionLifecycle::Activate(const XRCapabilitySnapshot &capabilities, const XRSystemId &activeSystem,
                                                      const XRCapabilityRevision expectedRevision, const XRFeaturePlan &plan,
@@ -139,7 +149,11 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::WrongThread));
         if (destroyed_)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnavailable));
-        if (cancellation.IsCancellationRequested())
+        if (resourceTransition_)
+            return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationIncompatible));
+        // The host may reuse its token variable for a later request during a preparation callback.
+        const auto admittedCancellation = cancellation;
+        if (admittedCancellation.IsCancellationRequested())
             return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         switch (ValidateXRFeaturePlan(plan, capabilities, activeSystem, expectedRevision)) {
             case XRFeatureNegotiationStatus::Ok:
@@ -159,23 +173,37 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRErrors::CapacityExceeded));
 
         // A failed private candidate is never reissued, even if its adapter leaked an observation.
-        const XRSessionId candidate = CandidateSession(capabilities.System(), ++lastSessionGeneration_);
+        const auto admittedPlan = plan;
+        const ResourceTransition transition{*this};
+        const XRSessionId candidate = CandidateSession(admittedPlan.System(), ++lastSessionGeneration_);
         PreparedSession rollback{*resources_, candidate};
         for (const auto &step : PreparationOrder) {
-            if (auto prepared = resources_->Prepare(step.stage, candidate, plan); prepared.HasError())
+            auto prepared = Result<void>::Success();
+            try {
+                prepared = resources_->Prepare(step.stage, candidate, admittedPlan);
+            } catch (...) {
+                return Result<XRSessionId>::Failure(
+                    MakeError(XRSessionErrors::ActivationFailed, std::string{"XR session adapter threw during "} + std::string{step.name}));
+            }
+            if (prepared.HasError())
                 return Result<XRSessionId>::Failure(WrapError(XRSessionErrors::ActivationFailed, std::move(prepared).ErrorValue(),
                                                               std::string{"XR session activation failed at "} + std::string{step.name}));
             rollback.CompleteStage();
-            if (cancellation.IsCancellationRequested())
+            if (destroyed_ || admittedCancellation.IsCancellationRequested())
                 return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         }
 
-        // Preparation is complete; old-generation retirement and publication cannot fail.
-        Retire(ownedSession_);
+        // Withdraw the outgoing publication before invoking release callbacks, which may request shutdown.
+        const auto outgoing = std::exchange(ownedSession_, {});
+        snapshot_ = {};
+        acceptedPlan_.reset();
+        Retire(outgoing);
+        if (destroyed_)
+            return Result<XRSessionId>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
         ownedSession_ = candidate;
         snapshot_.session = candidate;
-        snapshot_.capabilityRevision = capabilities.Revision();
-        acceptedPlan_ = plan;
+        snapshot_.capabilityRevision = admittedPlan.Revision();
+        acceptedPlan_ = admittedPlan;
         PublishState(XRSessionState::Ready);
         trackingContinuity_ = 1;
         rollback.Commit();
@@ -186,6 +214,8 @@ namespace Horo::XR {
     Result<void> XRSessionLifecycle::ApplyEvent(const XRSessionId &source, const XRSessionEvent event) {
         if (!IsOwnerThread())
             return Result<void>::Failure(MakeError(XRSessionErrors::WrongThread));
+        if (resourceTransition_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (!source.IsValid() || event > XRSessionEvent::Ready)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         if (source != ownedSession_)
@@ -217,14 +247,21 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::IdentityInvalid));
         if (session != snapshot_.session)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-        if (needsFocus ? !snapshot_.admitsActions : !snapshot_.admitsFrames)
+        if (resourceTransition_ || (needsFocus ? !snapshot_.admitsActions : !snapshot_.admitsFrames))
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         return Result<void>::Success();
     }
 
     /** @copydoc XRSessionLifecycle::Snapshot */
     XRSessionSnapshot XRSessionLifecycle::Snapshot() const noexcept {
-        return IsOwnerThread() ? snapshot_ : XRSessionSnapshot{};
+        if (!IsOwnerThread())
+            return {};
+        auto snapshot = snapshot_;
+        if (resourceTransition_) {
+            snapshot.admitsFrames = false;
+            snapshot.admitsActions = false;
+        }
+        return snapshot;
     }
 
     /** @copydoc XRSessionLifecycle::AcceptedPlan */
@@ -254,10 +291,15 @@ namespace Horo::XR {
             return;
         destroyed_ = true;
         PublishState(XRSessionState::Destroyed);
-        Retire(ownedSession_);
-        ownedSession_ = {};
         snapshot_.session = {};
         snapshot_.capabilityRevision = {};
         acceptedPlan_.reset();
+        if (!resourceTransition_)
+            FinishShutdown();
+    }
+
+    /** @brief Releases the last owner only after its publication has been withdrawn. */
+    void XRSessionLifecycle::FinishShutdown() noexcept {
+        Retire(std::exchange(ownedSession_, {}));
     }
 }  // namespace Horo::XR

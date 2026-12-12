@@ -68,6 +68,7 @@ namespace Horo::Editor {
         if (!preserveRecovery)
             m_viewModel->recoveryAvailable = false;
         m_lastAutosavedState = {};
+        m_sceneAutosaveFingerprint.reset();
         m_requestedSceneRecovery.reset();
         m_autosaveElapsedSeconds = 0.0F;
         m_autosaveRetryDelaySeconds = 0.0F;
@@ -192,6 +193,7 @@ namespace Horo::Editor {
         m_selection.Clear();
         m_viewModel->recoveryAvailable = false;
         m_lastAutosavedState = SceneState().document.State();
+        m_sceneAutosaveFingerprint.reset();
         m_requestedSceneRecovery.reset();
         m_autosaveSuppressedForDiscard = false;
         RefreshSceneProjections();
@@ -209,6 +211,7 @@ namespace Horo::Editor {
         }
         m_viewModel->recoveryAvailable = false;
         m_lastAutosavedState = {};
+        m_sceneAutosaveFingerprint.reset();
         m_requestedSceneRecovery.reset();
         m_autosaveSuppressedForDiscard = true;
         LOG_INFO("editor.scene_recovery", "Recovery state discarded explicitly.");

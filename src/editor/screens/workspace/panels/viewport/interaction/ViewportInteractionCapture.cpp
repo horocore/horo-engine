@@ -3,7 +3,9 @@
 namespace Horo::Editor {
     ViewportInteractionCapture::ViewportInteractionCapture(IViewportCaptureCancellationSink &sink) noexcept : sink_(&sink) {}
 
+    /** @copydoc ViewportInteractionCapture::Attach */
     void ViewportInteractionCapture::Attach(Input::InputRouter &router, Input::InputContextToken &workspaceContext) noexcept {
+        Detach();
         router_ = &router;
         workspaceContext_ = &workspaceContext;
     }
@@ -16,8 +18,10 @@ namespace Horo::Editor {
         router_ = nullptr;
     }
 
+    /** @copydoc ViewportInteractionCapture::Begin */
     bool ViewportInteractionCapture::Begin(const Input::PointerButton button) {
-        if (router_ == nullptr || workspaceContext_ == nullptr || pointerCapture_.IsActive())
+        if (router_ == nullptr || workspaceContext_ == nullptr || pointerCapture_.IsActive() ||
+            !router_->IsContextActive(*workspaceContext_))
             return false;
         toolContext_ = router_->PushContext(Input::InputContextId{"editor.viewport.capture"}, Input::InputContextKind::EditorToolCapture);
         Result<Input::PointerCaptureToken> captured = router_->CapturePointer(toolContext_, button, *this);

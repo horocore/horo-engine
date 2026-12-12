@@ -17,27 +17,36 @@ assume the intended platform compiler is on `PATH`.
 ```sh
 cmake -S . -B build/xr-foundation-off -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DHORO_BUILD_EDITOR_GUI=OFF -DHORO_ENABLE_IMGUI_UI_TESTS=OFF -DHORO_BUILD_XR_OPENXR=OFF -DHORO_VERIFY_XR_DISABLED=ON
 cmake -S . -B build/xr-foundation -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DHORO_BUILD_EDITOR_GUI=OFF -DHORO_ENABLE_IMGUI_UI_TESTS=OFF -DHORO_BUILD_XR_OPENXR=ON -DHORO_BUILD_RENDER_VULKAN=ON
-cmake --build build/xr-foundation --target HoroXRApiPublicHeaderConsumer HoroXRRuntimePublicHeaderConsumer HoroXRFakeRuntimeHostCompositionConsumer HoroXRInputBindingsPublicHeaderConsumer HoroXRApiTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXROpenXRTests
-ctest --test-dir build/xr-foundation -R "^HoroXR(Api|Runtime|ActionBinding|OpenXR)Tests::" --timeout 20 --no-tests=error --output-on-failure
+cmake --build build/xr-foundation --target HoroXRCoreApiPublicHeaderConsumer HoroXRViewPlanPublicHeaderConsumer HoroXRApiPublicHeaderConsumer HoroXRRuntimePublicHeaderConsumer HoroXRFakeRuntimeHostCompositionConsumer HoroXRInputBindingsPublicHeaderConsumer HoroXRCoreTests HoroXRApiTests HoroXRRuntimeTests HoroXRActionBindingTests HoroXROpenXRTests
+ctest --test-dir build/xr-foundation -R "^HoroXR(Core|Api|Runtime|ActionBinding|OpenXR)Tests::" --timeout 20 --no-tests=error --output-on-failure
 ```
 
 | Contract | Evidence level | Reproducible exercise |
 |---|---|---|
 | Native XR omitted and headers remain target-owned | StaticContract | XR-disabled dependency-policy configure plus the XR API, Runtime, Input Bindings, and fake host consumers |
-| Backend-neutral identity, time, spaces, tracking, and view shapes | DeterministicFake | `HoroXRApiTests` checks malformed and stale generations, composition and snapshot limits, and mono, stereo, and quad data. Unsupported production view configurations reject intact. |
+| Backend-neutral identity, time, spaces, tracking, and view shapes | DeterministicFake | `HoroXRCoreTests` checks identities, tracking snapshots, and pose and time domains. `HoroXRApiTests` checks projection limits and mono, stereo, and quad render plans. Unsupported production view configurations reject intact. |
 | `XRProjection1_0` and `XRTrackedInteraction1_0` admission | DeterministicFake | `HoroXRRuntimeTests` exercises every required feature, checks all unavailable state categories under both profiles, and verifies explicit optional fallback or disablement, finite limits, and stale plan rejection. |
 | Session, frame, and tracking transitions | DeterministicFake | `HoroXRRuntimeTests` checks wrong-thread use, invalid order, partial preparation rollback, cancellation, focus or tracking loss, runtime replacement, repeated Ready transitions, cleanup debt, and shutdown. |
 | Canonical Input handoff | DeterministicFake | `HoroXRActionBindingTests` exercises the Input cutoff, owner and revision fencing, neutral state on profile loss, cancellation, and declared fallback. |
-| Loader and native lifecycle boundaries | DeterministicFake | `HoroXRApiTests` exercises loader absence, system and runtime availability, and policy failure. `HoroXROpenXRTests` checks native dispatch order, partial enumeration, frame/image and action cleanup, and explicit retry after staged failure. |
+| Loader and native lifecycle boundaries | DeterministicFake | `HoroXRCoreTests` exercises loader absence, system and runtime availability, and policy failure. `HoroXROpenXRTests` checks native dispatch order, partial enumeration, frame/image and action cleanup, and explicit retry after staged failure. |
 
 Keep the configuration result and CTest output with the tested revision,
 compiler, and platform. A native-enabled build with injected dispatch is still
 deterministic fake evidence.
 
 The XRA-001.8 run on Windows x64 with MSVC 19.44.35229 and CMake 4.3.1
-in Debug passed the XR-disabled graph check and built all four listed consumers.
+in Debug passed the XR-disabled graph check and built the four header consumers
+that existed at the time.
 All 249 headless CTests passed (60 API, 63 Runtime, 14 Input Bindings, and
 112 OpenXR dispatch tests). The run used no real runtime session or device.
+
+The modular build was also checked in Debug on macOS arm64 with AppleClang
+21.0.0 and CMake 4.1.2. With `HORO_BUILD_XR_OPENXR=OFF` and
+`HORO_VERIFY_XR_DISABLED=ON`, configuration confirmed that the native targets
+and SDK were absent. The four backend-neutral suites passed all 182 CTests
+(56 Core, 22 API, 86 Runtime, and 18 Input Bindings). To reproduce this subset,
+use the XR-disabled build directory in the commands above and omit
+`HoroXROpenXRTests` from the target list and test filter.
 
 ## Open release evidence
 

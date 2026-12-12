@@ -44,17 +44,6 @@ namespace Horo::AI {
             return row;
         }
 
-        /** @brief Reads only failures explicitly attributed to the selected agent generation. */
-        std::optional<AiInspectionFailure> InspectDecision(const AiSchedulingReport *report, const AgentHandle agent) {
-            if (!report)
-                return std::nullopt;
-            if (report->firstFailure && report->firstFailureOrigin && report->firstFailureOrigin->agent == agent)
-                return FailureIdentity(*report->firstFailure);
-            if (report->firstAdvisoryFailure && report->firstAdvisoryFailure->origin.agent == agent)
-                return FailureIdentity(report->firstAdvisoryFailure->error);
-            return std::nullopt;
-        }
-
         /** @brief Retains only the immutable identity and age of memory entries. */
         void InspectMemory(AiAgentInspectionSnapshot &result, const PerceptionMemorySnapshot &memory) {
             result.stimuli.reserve(memory.count);
@@ -86,14 +75,16 @@ namespace Horo::AI {
             return Snapshot::Failure(MakeError(AIErrors::BlackboardSchemaInvalid));
         const auto *selected = Detail::FindAgent(*active_, agent);
         if (!selected || selected->record.state != AiAgentActivationState::Active || !selected->blackboard || !scene.IsCurrent() ||
-            scene.RuntimeId() != active_->binding.scene || !scene.Get(selected->record.owner).HasValue())
+            scene.RuntimeId() != active_->binding.scene || (active_->sceneOwner && !active_->sceneOwner->SameIncarnation(scene)) ||
+            !scene.Get(selected->record.owner).HasValue())
             return Snapshot::Failure(MakeError(AIErrors::HandleInvalid));
         try {
             const auto &board = *selected->blackboard;
             const auto schema = board.SchemaAtSafePoint();
             if (!schema)
                 return Snapshot::Failure(MakeError(AIErrors::HandleInvalid));
-            const auto *report = active_->scheduler ? active_->scheduler->CompletedReportAtSafePoint() : nullptr;
+            auto *scheduler = active_->scheduler.get();
+            const auto *report = scheduler ? scheduler->CompletedReportAtSafePoint() : nullptr;
             AiAgentInspectionSnapshot result{.agent = agent,
                                              .owner = selected->record.owner,
                                              .sceneRevision = scene.StructuralRevision(),
@@ -101,8 +92,9 @@ namespace Horo::AI {
                                              .blackboard = board.Binding(),
                                              .blackboardRevision = board.RevisionAtSafePoint(),
                                              .keys = InspectBlackboard(board, *schema, disclosedKeys),
-                                             .task = InspectTask(selected->task.get()),
-                                             .decisionFailure = InspectDecision(report, agent)};
+                                             .task = InspectTask(selected->task.get())};
+            if (const auto *failure = report ? scheduler->InspectFailureIdentity(agent) : nullptr)
+                result.decisionFailure = AiInspectionFailure{failure->domain, failure->code};
             if (report && selected->cookedPlan) {
                 std::array<DecisionActiveTask, AiAgentInspectionSnapshot::MaximumDecisionTasks> tasks{};
                 const auto total = CopyCookedDecisionTasks(agent, selected->cookedPlan, tasks);
@@ -112,12 +104,21 @@ namespace Horo::AI {
             }
             if (selected->sensing) {
                 result.perceptionProjectionDrops = selected->sensing->projectionDrops;
+                result.perceptionEventDrops = selected->sensing->eventDrops;
                 InspectSenseProviders(result, *selected->sensing);
                 const auto memory = ReadPerceptionAtSafePoint(scene, result.owner);
                 if (memory.HasError())
                     result.perceptionFailure = FailureIdentity(memory.ErrorValue());
-                else
+                else {
                     InspectMemory(result, memory.Value());
+                    if (const auto &failure = selected->sensing->partialFailure; failure) {
+                        try {
+                            result.perceptionFailure.emplace(*failure);
+                        } catch (const std::bad_alloc &) {
+                            // Keep valid observations if the advisory copy exceeds the available storage.
+                        }
+                    }
+                }
             }
             return Snapshot::Success(std::move(result));
         } catch (const std::bad_alloc &) {

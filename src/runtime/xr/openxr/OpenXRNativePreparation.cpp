@@ -29,11 +29,10 @@ namespace Horo::XR::OpenXRInternal {
                 return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightInvalid));
             if (selection.cancellationRequested)
                 return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightCancelled));
-            if (!selection.admittedLoaderVersions.minimum.IsValid() || !selection.admittedLoaderVersions.maximum.IsValid() ||
-                selection.admittedLoaderVersions.minimum > selection.admittedLoaderVersions.maximum ||
-                request.requestedApi < selection.admittedLoaderVersions.minimum ||
-                request.requestedApi > selection.admittedLoaderVersions.maximum || request.requestedApi.major != 1 ||
-                request.requestedApi.minor > XR_VERSION_MINOR(XR_CURRENT_API_VERSION))
+            const auto &versions = selection.admittedLoaderVersions;
+            if (!versions.minimum.IsValid() || !versions.maximum.IsValid() || versions.minimum.major != versions.maximum.major ||
+                versions.minimum > versions.maximum || request.requestedApi < versions.minimum || request.requestedApi > versions.maximum ||
+                request.requestedApi.major != 1 || request.requestedApi.minor > XR_VERSION_MINOR(XR_CURRENT_API_VERSION))
                 return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible));
             if (const bool developerOverride = selection.runtimeSelection == XRRuntimeSelectionPolicy::ApprovedDeveloperOverride;
                 developerOverride != selection.developerOverrideApproved ||
@@ -47,7 +46,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::PrepareDiscovery(const NativeDiscoveryRequest &request) {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR discovery requires its control thread"));
-        if (discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
+        if (validatingOwner_ || discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Retire the previous native owner before preparation"));
         if (const auto selected = ValidateSelection(request); selected.HasError())
             return selected;
@@ -170,6 +169,8 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::Activate(const NativeSessionRequest &request) {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR activation requires its control thread"));
+        if (validatingOwner_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (!discovery_ || discovery_->phase != DiscoveryPhase::SessionPrepared || session_ == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         // The canonical lifecycle issued this identity only after real session census produced a complete plan.
@@ -183,8 +184,7 @@ namespace Horo::XR::OpenXRInternal {
         lastRuntime_ = request.candidate.system.runtime.Value();
         lastSessionGeneration_ = request.candidate.slot.generation;
         if (const auto activated = CapturePreparation([this, &request] {
-            auto current = CheckPreparation({request.preflight, request.activeAttempt});
-            return current.HasError() ? current : CheckCurrent(request);
+            return CheckCurrent(request);
         });
             activated.HasError())
             // The staged caller may already own attached action/reference-space children.

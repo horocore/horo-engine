@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace Horo::AI {
@@ -32,10 +33,10 @@ namespace Horo::AI {
                                                                    const UtilityConsideration &consideration) noexcept {
             const auto keys = schema.Keys();
             const auto key = std::ranges::lower_bound(keys, consideration.key, {}, &BlackboardKeyDescriptor::key);
-            const auto width = consideration.maximum - consideration.minimum;
             if (key == keys.end() || key->key != consideration.key || key->kind != BlackboardValueKind::Scalar ||
-                key->cardinality != BlackboardValueCardinality::Scalar || !std::isfinite(width) || width <= 0 ||
-                !UnitValue(consideration.weight) || !ValidParameter(consideration))
+                key->cardinality != BlackboardValueCardinality::Scalar ||
+                !IsValidUtilityRange(consideration.minimum, consideration.maximum) || !UnitValue(consideration.weight) ||
+                !ValidParameter(consideration))
                 return std::nullopt;
             return static_cast<std::size_t>(key - keys.begin());
         }
@@ -46,11 +47,22 @@ namespace Horo::AI {
                    !option.considerations.empty() && option.considerations.size() <= UtilitySelector::MaximumConsiderations;
         }
 
+        /** @brief Scales wide intervals before subtraction and measures from the requested end to avoid cancellation. */
+        [[nodiscard]] double Normalize(const UtilityConsideration &consideration, const double input) noexcept {
+            auto low = consideration.minimum;
+            auto high = consideration.maximum;
+            auto bounded = std::clamp(input, low, high);
+            constexpr auto halfLimit = std::numeric_limits<double>::max() / 2;
+            if (low < 0 && high > 0 && (low < -halfLimit || high > halfLimit)) {
+                low /= 2;
+                high /= 2;
+                bounded /= 2;
+            }
+            return (consideration.invert ? high - bounded : bounded - low) / (high - low);
+        }
+
         [[nodiscard]] double Respond(const UtilityConsideration &consideration, const double input) noexcept {
-            const auto bounded = std::clamp(input, consideration.minimum, consideration.maximum);
-            auto value = (bounded - consideration.minimum) / (consideration.maximum - consideration.minimum);
-            if (consideration.invert)
-                value = 1 - value;
+            const auto value = Normalize(consideration, input);
             switch (consideration.curve) {
                 case UtilityResponseCurve::Power:
                     return std::pow(value, consideration.parameter);

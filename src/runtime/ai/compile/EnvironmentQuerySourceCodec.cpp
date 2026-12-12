@@ -191,6 +191,39 @@ namespace Horo::AI {
                 return Result<std::vector<std::uint8_t>>::Failure(canonical.ErrorValue());
             return EnvironmentQuerySourceCodec::Encode(canonical.Value());
         }
+
+        /** @brief Owns the canonical recipe and borrows its fingerprint and wire bytes from the input. */
+        struct CookedRecipe final {
+            EnvironmentQueryAsset asset;
+            std::span<const std::uint8_t> fingerprint;
+            std::span<const std::uint8_t> bytes;
+        };
+
+        /** @brief Validates the complete cooked envelope and canonical inner source independently of provider admission. */
+        Result<CookedRecipe> ReadCookedRecipe(std::span<const std::uint8_t> bytes) {
+            using Recipe = Result<CookedRecipe>;
+            if (bytes.size() > EnvironmentQueryCookedCodec::MaximumBytes)
+                return Recipe::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+            DecisionReader reader{bytes};
+            if (!std::ranges::equal(reader.Bytes(CookedSignature.size()), CookedSignature))
+                return Recipe::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+            const auto version = reader.Unsigned(4);
+            if (reader.Valid() && version != CookedVersion)
+                return Recipe::Failure(MakeError(AIErrors::EnvironmentQueryVersionIncompatible));
+            const auto expected = reader.Bytes(Sha256Digest{}.bytes.size());
+            const auto recipe = reader.Bytes(reader.Count(EnvironmentQuerySourceCodec::MaximumBytes));
+            if (!reader.Complete())
+                return Recipe::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+            auto asset = EnvironmentQuerySourceCodec::Decode(recipe);
+            if (asset.HasError())
+                return Recipe::Failure(asset.ErrorValue());
+            const auto canonical = EncodeRecipe(asset.Value());
+            if (canonical.HasError())
+                return Recipe::Failure(canonical.ErrorValue());
+            if (!std::ranges::equal(canonical.Value(), recipe))
+                return Recipe::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+            return Recipe::Success({std::move(asset).Value(), expected, recipe});
+        }
     }  // namespace
 
     /** @copydoc EnvironmentQuerySourceCodec::Encode */
@@ -291,36 +324,30 @@ namespace Horo::AI {
         }
     }
 
+    /** @copydoc EnvironmentQueryCookedCodec::ReadIdentity */
+    Result<QueryId> EnvironmentQueryCookedCodec::ReadIdentity(std::span<const std::uint8_t> bytes) {
+        try {
+            const auto recipe = ReadCookedRecipe(bytes);
+            return recipe.HasValue() ? Result<QueryId>::Success(recipe.Value().asset.Id()) : Result<QueryId>::Failure(recipe.ErrorValue());
+        } catch (const std::bad_alloc &) {
+            return Result<QueryId>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+        }
+    }
+
     /** @copydoc EnvironmentQueryCookedCodec::Decode */
     Result<EnvironmentQueryPlan> EnvironmentQueryCookedCodec::Decode(std::span<const std::uint8_t> bytes,
                                                                      const QuerySchemaRegistry &registry) {
         using Plan = Result<EnvironmentQueryPlan>;
-        if (bytes.size() > MaximumBytes)
-            return Plan::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         try {
-            DecisionReader reader{bytes};
-            if (!std::ranges::equal(reader.Bytes(CookedSignature.size()), CookedSignature))
-                return Plan::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            const auto version = reader.Unsigned(4);
-            if (reader.Valid() && version != CookedVersion)
-                return Plan::Failure(MakeError(AIErrors::EnvironmentQueryVersionIncompatible));
-            const auto expected = reader.Bytes(Sha256Digest{}.bytes.size());
-            const auto recipe = reader.Bytes(reader.Count(EnvironmentQuerySourceCodec::MaximumBytes));
-            if (!reader.Complete())
-                return Plan::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            const auto asset = EnvironmentQuerySourceCodec::Decode(recipe);
-            if (asset.HasError())
-                return Plan::Failure(asset.ErrorValue());
-            const auto canonical = EncodeRecipe(asset.Value());
-            if (canonical.HasError())
-                return Plan::Failure(canonical.ErrorValue());
-            if (!std::ranges::equal(canonical.Value(), recipe))
-                return Plan::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-            auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry);
+            const auto recipe = ReadCookedRecipe(bytes);
+            if (recipe.HasError())
+                return Plan::Failure(recipe.ErrorValue());
+            const auto &cooked = recipe.Value();
+            auto plan = EnvironmentQueryPlan::Compile(cooked.asset, registry);
             if (plan.HasError())
                 return plan;
-            const auto admitted = AdmissionDigest(plan.Value(), registry, recipe);
-            if (!std::ranges::equal(expected, admitted.bytes))
+            const auto admitted = AdmissionDigest(plan.Value(), registry, cooked.bytes);
+            if (!std::ranges::equal(cooked.fingerprint, admitted.bytes))
                 return Plan::Failure(MakeError(AIErrors::EnvironmentQueryVersionIncompatible));
             return plan;
         } catch (const std::bad_alloc &) {

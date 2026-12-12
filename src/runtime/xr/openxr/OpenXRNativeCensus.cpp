@@ -20,7 +20,7 @@ namespace Horo::XR::OpenXRInternal {
         template <typename Function> Result<Function> Resolve(const NativeDiscoveryBorrow &owner, const char *name) {
             PFN_xrVoidFunction function{};
             const auto result = owner.getProc(owner.instance, name, &function);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<Function>::Failure(QueryFailure(name, result));
             if (!function)
                 return Result<Function>::Failure(MakeError(XRErrors::LoaderIncompatible, name));
@@ -32,13 +32,13 @@ namespace Horo::XR::OpenXRInternal {
         Result<std::uint32_t> Enumerate(Function function, const char *name, std::array<Element, Size> &storage, Prefix... prefix) {
             std::uint32_t count{};
             auto result = function(prefix..., 0, &count, nullptr);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<std::uint32_t>::Failure(QueryFailure(name, result));
             if (count == 0 || count > storage.size())
                 return Result<std::uint32_t>::Failure(MakeError(count == 0 ? XRErrors::OperationUnsupported : XRErrors::CapacityExceeded));
             const auto expected = count;
             result = function(prefix..., static_cast<std::uint32_t>(storage.size()), &count, storage.data());
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<std::uint32_t>::Failure(QueryFailure(name, result));
             if (count != expected || count > storage.size())
                 return Result<std::uint32_t>::Failure(
@@ -140,7 +140,7 @@ namespace Horo::XR::OpenXRInternal {
             if (instance.HasError())
                 return Result<void>::Failure(instance.ErrorValue());
             auto result = instance.Value()(owner.instance, &census.runtime);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(QueryFailure("xrGetInstanceProperties", result));
             const auto system = Resolve<PFN_xrGetSystemProperties>(owner, "xrGetSystemProperties");
             if (system.HasError())
@@ -154,7 +154,7 @@ namespace Horo::XR::OpenXRInternal {
                                     hands.type == XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT && !hands.next &&
                                     hands.supportsHandTracking <= XR_TRUE;
             census.system.next = nullptr;
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(QueryFailure("xrGetSystemProperties", result));
             if (!validChain || census.system.systemId != owner.system || census.system.graphicsProperties.maxSwapchainImageWidth == 0 ||
                 census.system.graphicsProperties.maxSwapchainImageHeight == 0 || census.system.graphicsProperties.maxLayerCount == 0 ||
@@ -370,7 +370,7 @@ namespace Horo::XR::OpenXRInternal {
             std::uint32_t count{};
             const auto result = enumerate.Value()(owner.instance, owner.system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
                                                   static_cast<std::uint32_t>(views.size()), &count, views.data());
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return result == XR_ERROR_SIZE_INSUFFICIENT ? XRCapabilityState::Incompatible : XRCapabilityState::TemporarilyUnavailable;
             if (count != views.size())
                 return XRCapabilityState::Incompatible;
@@ -395,7 +395,7 @@ namespace Horo::XR::OpenXRInternal {
             XrSystemSpaceWarpPropertiesFB spaceWarp{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};
             XrSystemProperties system{XR_TYPE_SYSTEM_PROPERTIES, legacy ? &spaceWarp : nullptr};
             const auto result = get.Value()(owner.instance, owner.system, &system);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return XRCapabilityState::TemporarilyUnavailable;
             if (system.type != XR_TYPE_SYSTEM_PROPERTIES || system.systemId != owner.system ||
                 system.next != (legacy ? &spaceWarp : nullptr) || !system.graphicsProperties.maxSwapchainImageWidth ||
@@ -443,7 +443,7 @@ namespace Horo::XR::OpenXRInternal {
             XrResult status{};
             const auto count = Enumerate([&](XrSession target, std::uint32_t capacity, std::uint32_t *written, float *values) {
                 status = query.Value()(target, capacity, written, values);
-                return status == XR_SESSION_LOSS_PENDING ? XR_ERROR_SESSION_LOST : status;
+                return status;
             }, operation, storage, session);
             if (status == XR_SESSION_LOSS_PENDING || status == XR_ERROR_SESSION_LOST || status == XR_ERROR_INSTANCE_LOST)
                 return Outcome::Failure(QueryFailure(operation, status));

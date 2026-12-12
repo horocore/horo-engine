@@ -73,13 +73,16 @@ namespace Horo::XR::OpenXRInternal {
             VkDevice device;
             VkQueue queue;
             std::uint32_t family;
+            std::uint64_t incarnation;
             Render::VulkanApiVersion api;
             bool operator==(const CompatibilityDevice &) const noexcept = default;
         };
 
         [[nodiscard]] Result<CompatibilityDevice> ObserveCompatibilityDevice() const;
+        [[nodiscard]] static CompatibilityDevice DeviceIdentity(const Render::Detail::IVulkanEditorGraphicsPort &port,
+                                                                const Render::Detail::VulkanGraphicsDevice &device) noexcept;
+        std::optional<CompatibilityDevice> boundDevice_;
         std::optional<CompatibilityDevice> compatibilityDevice_;
         bool acquired_{};
-        bool bound_{};
     };
 }  // namespace Horo::XR::OpenXRInternal

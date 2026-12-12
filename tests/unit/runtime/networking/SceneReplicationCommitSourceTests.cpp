@@ -190,7 +190,12 @@ namespace Horo::Network {
         REQUIRE(decoded.Fields().size() == 1);
         CHECK(std::get<std::int64_t>(decoded.Fields().front().value) == tag);
         const std::array updates{ReplicationApplyUpdate{fixture.mapping, StateCodecTestSupport::Recipient(), decoded}};
-        REQUIRE(apply->Prepare(updates).Value()->Commit({}).HasValue());
+        const auto beforeAction = fixture.scene.scene->View();
+        auto action = apply->Prepare(updates);
+        REQUIRE(action.HasValue());
+        REQUIRE(action.Value()->Commit({}).HasValue());
+        CHECK(beforeAction.IsCurrent());
+        CHECK(action.Value()->Commit({}).HasError());
         CHECK(fixture.scene.scene->View().Get(fixture.mapping.entity).Value().localTransform->translation == Math::Vec3{3, 4, 5});
         REQUIRE(fixture.Step().HasValue());
         tag = -1;
@@ -305,6 +310,30 @@ namespace Horo::Network {
         const auto heading = Math::Quaternion::FromAxisAngle({0, 1, 0}, 0.5F);
         fixture.observer->applyReplica = [&wire, &replica, &fixture, entity, heading](const Runtime::FrameContext &frame) {
             const auto before = replica->ActiveScene().value();
+            // A velocity-only snapshot must not override a Character pose or retire other readers.
+            const std::array velocity{SceneReplicationFieldBinding{FieldIdValue(1), SceneReplicationProperty::LinearVelocityX}};
+            const auto presentation =
+                SceneReplicationApplyOwner::CreateForService(replica, before, frame.dispatchEvidence, fixture.mapping.provenance.schema,
+                                                             fixture.mapping.provenance.schemaVersion, velocity);
+            REQUIRE(presentation.HasValue());
+            const std::array motion{ReplicationApplyUpdate{fixture.mapping, Codec::Recipient(), wire.decoded}};
+            const auto outside = SceneReplicationApplyOwner::CreateForService(replica, before, {}, fixture.mapping.provenance.schema,
+                                                                              fixture.mapping.provenance.schemaVersion, velocity);
+            REQUIRE(outside.HasValue());
+            auto unauthorized = outside.Value()->Prepare(motion);
+            REQUIRE(unauthorized.HasValue());
+            CHECK(unauthorized.Value()->Commit({}).HasError());
+            auto cancelled = presentation.Value()->Prepare(motion);
+            REQUIRE(cancelled.HasValue());
+            CancellationSource stop;
+            stop.RequestCancellation();
+            CHECK(cancelled.Value()->Commit(stop.Token()).HasError());
+            auto displayed = presentation.Value()->Prepare(motion);
+            REQUIRE(displayed.HasValue());
+            REQUIRE(displayed.Value()->Commit({}).HasValue());
+            REQUIRE(before.IsCurrent());
+            CHECK(before.Get(entity).Value().replicaPresentationTransform == nullptr);
+
             Runtime::SceneCommandBuffer priorPose;
             priorPose.SetLocalTransform(entity, {.translation = {0, 6, 7}, .rotation = heading}, {.scene = before.RuntimeId()});
             REQUIRE(replica->CommitReplicaTransformBatch(before, priorPose, frame.dispatchEvidence).HasValue());

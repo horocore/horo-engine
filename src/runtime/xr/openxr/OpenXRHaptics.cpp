@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace Horo::XR::OpenXRInternal {
     namespace {
@@ -108,13 +109,15 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRActionBindings::ValidateHapticSource */
-    Result<void> OpenXRActionBindings::ValidateHapticSource(const std::size_t hand) const {
+    Result<void> OpenXRActionBindings::ValidateHapticSource(const std::size_t hand) {
         const auto &action = haptics_[hand];
         if (action.native == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported, "No vibration output is admitted for this controller."));
         XrInteractionProfileState observed{XR_TYPE_INTERACTION_PROFILE_STATE};
-        if (const auto result = dispatch_.profile(native_.session, hands_[hand], &observed); result != XR_SUCCESS)
+        if (const auto result = dispatch_.profile(native_.session, hands_[hand], &observed); result != XR_SUCCESS) {
+            ObserveHapticSessionStatus(result);
             return Result<void>::Failure(HapticFailure("observe vibration profile", result));
+        }
         if (observed.type != XR_TYPE_INTERACTION_PROFILE_STATE || observed.next != nullptr)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "OpenXR vibration profile observation is malformed."));
         const auto profile = std::ranges::find(profiles_, observed.interactionProfile, &Profile::native);
@@ -125,17 +128,33 @@ namespace Horo::XR::OpenXRInternal {
         if (auto current = ValidateOwner(); current.HasError())
             return current;
         const XrBoundSourcesForActionEnumerateInfo request{XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO, nullptr, action.native};
-        XrPath source{};
         std::uint32_t count{};
-        const auto result = dispatch_.boundHaptics(native_.session, &request, 1, &count, &source);
-        if (result == XR_ERROR_SIZE_INSUFFICIENT || (result == XR_SUCCESS && count > 1))
-            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "Vibration output has multiple bound native sources."));
-        if (result != XR_SUCCESS)
+        // OpenXR bound source values are opaque. The dedicated action already scopes the query to one hand.
+        const auto result = dispatch_.boundHaptics(native_.session, &request, 0, &count, nullptr);
+        if (result != XR_SUCCESS) {
+            ObserveHapticSessionStatus(result);
             return Result<void>::Failure(HapticFailure("observe bound vibration output", result));
-        if (count != 1 || source != action.source)
+        }
+        if (count > 1)
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "Vibration output has multiple bound native sources."));
+        if (count == 0)
             return Result<void>::Failure(
                 MakeError(XRErrors::OperationUnsupported, "The admitted vibration output is not bound by the runtime."));
         return ValidateOwner();
+    }
+
+    /** @copydoc OpenXRActionBindings::ObserveHapticSessionStatus */
+    void OpenXRActionBindings::ObserveHapticSessionStatus(const XrResult result) noexcept {
+        if (result == XR_SESSION_NOT_FOCUSED) {
+            // A focus refusal cannot create an effect, but can precede the event that revokes both existing outputs.
+            for (auto &action : haptics_)
+                action.stopRequested |= action.submitted;
+            return;
+        }
+        if (result != XR_SESSION_LOSS_PENDING && result != XR_ERROR_SESSION_LOST && result != XR_ERROR_INSTANCE_LOST)
+            return;
+        hapticSessionLost_ = true;
+        RequestHapticCancellation();
     }
 
     /** @copydoc OpenXRActionBindings::ApplyHaptic */
@@ -146,32 +165,50 @@ namespace Horo::XR::OpenXRInternal {
         if (sampling_)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{sampling_};
-        const auto current = Current(session);
-        if (current.HasError())
-            return Result<void>::Failure(current.ErrorValue());
         const auto hand = HapticHand(role);
         if (!hand || !std::isfinite(vibration.amplitude) || vibration.amplitude < 0.0F || vibration.amplitude > 1.0F ||
             vibration.duration.ToNanoseconds() <= 0)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         auto &action = haptics_[*hand];
+        // The first owner check can itself deliver a focus or device cancellation.
+        const Operation submission{action.submitting};
+        const auto current = Current(session);
+        if (current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        if (hapticSessionLost_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "The OpenXR vibration session is retiring."));
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Previous vibration cancellation is pending."));
-        const Operation submission{action.submitting};
-        if (auto available = ValidateHapticSource(*hand); available.HasError())
+        if (auto available = ValidateHapticSource(*hand); available.HasError()) {
+            // A lost binding can precede the device event. Retire the old effect before accepting a rebound source.
+            action.stopRequested |= action.submitted;
             return available;
+        }
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Vibration admission was revoked."));
         const XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO, nullptr, action.native, hands_[*hand]};
         const XrHapticVibration effect{XR_TYPE_HAPTIC_VIBRATION, nullptr, vibration.duration.ToNanoseconds(), XR_FREQUENCY_UNSPECIFIED,
                                        vibration.amplitude};
         const auto result = dispatch_.applyHaptic(native_.session, &info, reinterpret_cast<const XrHapticBaseHeader *>(&effect));
-        if (result == XR_SUCCESS || result == XR_SESSION_LOSS_PENDING)
+        // An unexpected positive result does not confirm the command, but may have changed the output.
+        if (XR_SUCCEEDED(result) && result != XR_SESSION_NOT_FOCUSED) {
             action.submitted = true;
-        if (result != XR_SUCCESS)
+            action.stopRequested |= result != XR_SUCCESS;
+        }
+        if (result != XR_SUCCESS) {
+            ObserveHapticSessionStatus(result);
             return Result<void>::Failure(HapticFailure("submit vibration", result));
+        }
+        // An accepted native effect remains ours to stop if final host validation revokes its owner.
+        if (!action.stopRequested) {
+            if (auto valid = ValidateOwner(); valid.HasError()) {
+                action.stopRequested = true;
+                return valid;
+            }
+        }
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Vibration cancellation is pending."));
-        return ValidateOwner();
+        return Result<void>::Success();
     }
 
     /** @copydoc OpenXRActionBindings::StopNativeHaptic */
@@ -184,6 +221,7 @@ namespace Horo::XR::OpenXRInternal {
         action.stopRequested = true;
         const XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO, nullptr, action.native, hands_[hand]};
         const auto result = dispatch_.stopHaptic(native_.session, &info);
+        ObserveHapticSessionStatus(result);
         if (result == XR_SUCCESS) {
             action.submitted = false;
             action.stopRequested = false;
@@ -241,31 +279,36 @@ namespace Horo::XR::OpenXRInternal {
         const auto current = Current(session);
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
+        std::optional<Error> failure;
         for (std::size_t hand = 0; hand < haptics_.size(); ++hand) {
             if (!haptics_[hand].stopRequested)
                 continue;
-            if (auto stopped = StopNativeHaptic(hand); stopped.HasError())
-                return Result<void>::Failure(stopped.ErrorValue());
+            if (auto stopped = StopNativeHaptic(hand); stopped.HasError() && !failure)
+                failure = std::move(stopped).ErrorValue();
             if (auto stillCurrent = ValidateOwner(); stillCurrent.HasError())
                 return stillCurrent;
         }
-        return Result<void>::Success();
+        return failure ? Result<void>::Failure(std::move(*failure)) : Result<void>::Success();
     }
 
     /** @copydoc OpenXRActionBindings::CloseHaptics */
     Result<void> OpenXRActionBindings::CloseHaptics() {
+        std::optional<Error> failure;
         for (std::size_t hand = 0; hand < haptics_.size(); ++hand)
-            if (auto stopped = StopNativeHaptic(hand); stopped.HasError())
-                return Result<void>::Failure(stopped.ErrorValue());
+            if (auto stopped = StopNativeHaptic(hand); stopped.HasError() && !failure)
+                failure = std::move(stopped).ErrorValue();
+        if (failure)
+            return Result<void>::Failure(std::move(*failure));
         for (auto &action : haptics_) {
             if (action.native == XR_NULL_HANDLE)
                 continue;
             const auto result = dispatch_.destroyAction(action.native);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(HapticFailure("destroy vibration action", result));
             action.native = XR_NULL_HANDLE;
         }
         haptics_ = {};
+        hapticSessionLost_ = false;
         return Result<void>::Success();
     }
 }  // namespace Horo::XR::OpenXRInternal

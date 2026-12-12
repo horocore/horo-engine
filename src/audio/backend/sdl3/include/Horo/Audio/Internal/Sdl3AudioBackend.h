@@ -232,6 +232,7 @@ namespace Horo::Audio::Backend {
          * @param generation Exact active capture generation.
          * @param grant Current owner admission for the same recording. Revocation discards PCM.
          * @return Detached buffer, or typed stale, health or permission failure.
+         * @details A different capture purpose is rejected before reconciling the grant.
          * @pre Audio control lane. The caller owns the buffer through finalization or discards it.
          */
         [[nodiscard]] Result<AudioCaptureBuffer> FinishRecording(std::uint64_t generation, const Sdl3CaptureGrant &grant);
@@ -240,6 +241,7 @@ namespace Horo::Audio::Backend {
          * @param generation Exact active speech capture generation.
          * @param grant Current speech admission. Withdrawal or loss discards the queue.
          * @return Detached gap-free tail for the speech worker, or typed stale, health, overflow or permission failure.
+         * @details A different capture purpose is rejected before reconciling the grant.
          */
         [[nodiscard]] Result<AudioCaptureBuffer> FinishSpeech(std::uint64_t generation, const Sdl3CaptureGrant &grant);
 

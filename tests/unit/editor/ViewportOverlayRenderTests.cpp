@@ -4,11 +4,14 @@
 #include "editor/core/project_model/EditorViewportAxisView.h"
 #include "editor/screens/workspace/panels/viewport/ViewportOverlay.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSurfacePresentation.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <imgui_internal.h>
 #include <string>
@@ -25,6 +28,17 @@ namespace {
                                              (std::string{locale} + ".json")));
         REQUIRE(localization.Prepare(LocaleTag{locale}));
         REQUIRE(localization.ActivatePrepared());
+    }
+
+    /** @brief Finds the stable scrolling region within a direct review presentation. */
+    ImGuiWindow *FindSceneReviewChild(const char *parentName) {
+        const auto *parent = ImGui::FindWindowByName(parentName);
+        REQUIRE(parent);
+        for (auto *window : ImGui::GetCurrentContext()->Windows)
+            if (window->Active && window->ParentWindow == parent &&
+                std::string_view{window->Name}.find("##SceneReview") != std::string_view::npos)
+                return window;
+        return nullptr;
     }
 }  // namespace
 
@@ -130,23 +144,29 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
     const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
     LocalizationService localization{LocaleTag{locale}};
     LoadViewportCatalog(localization, locale);
-    AgentSceneReviewView review{.id = 42, .objectCount = 1};
+    AgentSceneReviewView review{.id = 42, .objectCount = 1, .workspaceIdentity = "workspace-one"};
+    ViewportSceneReviewScrollState scrollState;
     const auto draw = [&] {
         gui.BeginFrame();
         ImGui::SetNextWindowPos({0, 0});
         ImGui::SetNextWindowSize({228, 400});
         ImGui::Begin("Scene review test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-        const auto decision = DrawViewportSceneReview(review, gui.Fonts(), localization);
+        const auto decision = DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization);
         ImGui::End();
         gui.EndFrame();
         return decision;
     };
     const auto activate = [&](const std::string_view key) {
-        auto *window = ImGui::FindWindowByName("Scene review test");
+        auto *window = FindSceneReviewChild("Scene review test");
         REQUIRE(window);
-        const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+        const auto label = std::string{"###"}.append(key);
+        const auto workspaceId = window->GetID(review.workspaceIdentity.c_str());
+        const int high = static_cast<int>(review.id >> 32U);
+        const int low = static_cast<int>(review.id & 0xffffffffU);
+        const auto highId = ImHashData(&high, sizeof high, workspaceId);
+        const auto reviewId = ImHashData(&low, sizeof low, highId);
         ImGui::FocusWindow(window);
-        ImGui::ActivateItemByID(window->GetID(label.c_str()));
+        ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, reviewId));
     };
 
     SECTION("Discard keeps the displayed identity") {
@@ -156,6 +176,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         const auto decision = draw();
         REQUIRE(decision);
         CHECK(decision->id == review.id);
+        CHECK(decision->workspaceIdentity == review.workspaceIdentity);
         CHECK(decision->action == Action::Discard);
     }
 
@@ -167,6 +188,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         const auto confirmation = draw();
         REQUIRE(confirmation);
         CHECK(confirmation->id == review.id);
+        CHECK(confirmation->workspaceIdentity == review.workspaceIdentity);
         CHECK(confirmation->action == Action::ConfirmImpact);
         CHECK_FALSE(draw());
 
@@ -176,6 +198,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         const auto decision = draw();
         REQUIRE(decision);
         CHECK(decision->id == review.id);
+        CHECK(decision->workspaceIdentity == review.workspaceIdentity);
         CHECK(decision->action == Action::Apply);
     }
 
@@ -189,6 +212,244 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
         CHECK(decision->id == review.id);
         CHECK(decision->action == Action::ConfirmImpact);
     }
+
+    SECTION("A queued impact confirmation cannot apply an already confirmed review") {
+        review.requiresSpatialWarning = true;
+        CHECK_FALSE(draw());
+        activate("confirm_spatial_impact");
+        review.impactConfirmed = true;
+        CHECK_FALSE(draw());
+        activate("apply");
+        const auto decision = draw();
+        REQUIRE(decision);
+        CHECK(decision->action == Action::Apply);
+    }
+
+    SECTION("A queued keyboard activation cannot apply a replacement proposal") {
+        CHECK_FALSE(draw());
+        activate("apply");
+        SECTION("A different proposal shares the low 32 bits of the serial") {
+            review.id += std::uint64_t{1} << 32U;
+        }
+        SECTION("A different workspace uses the same review serial") {
+            review.workspaceIdentity = "workspace-two";
+        }
+        CHECK_FALSE(draw());
+        activate("apply");
+        const auto fresh = draw();
+        REQUIRE(fresh);
+        CHECK(fresh->id == review.id);
+        CHECK(fresh->action == Action::Apply);
+    }
+}
+
+TEST_CASE("Viewport review details reset scroll only when their review owner changes", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const bool changeWorkspace = GENERATE(false, true);
+    CAPTURE(changeWorkspace);
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{"tr-TR"}};
+    LoadViewportCatalog(localization, "tr-TR");
+    AgentSceneReviewView review{.id = 0x1'0000'002A, .objectCount = 8, .workspaceIdentity = "workspace-one"};
+    ViewportSceneReviewScrollState scrollState;
+    for (std::uint64_t object = 1; object <= review.objectCount; ++object)
+        review.renames.push_back({object, "Uzun özgün sahne nesnesi adı", "Uzun önerilen sahne nesnesi adı"});
+
+    const auto draw = [&] {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({185, 360});
+        ImGui::Begin("Scene review scrolling test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        CHECK_FALSE(DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization));
+        ImGui::End();
+        gui.EndFrame();
+    };
+    const auto detailsWindow = []() -> ImGuiWindow * {
+        return FindSceneReviewChild("Scene review scrolling test");
+    };
+
+    draw();
+    draw();
+    auto *details = detailsWindow();
+    REQUIRE(details);
+    REQUIRE(details->ScrollMax.y > 0);
+    CHECK(details->Scroll.y == 0);
+    ImGui::SetScrollY(details, details->ScrollMax.y);
+    draw();
+    const auto scroll = details->Scroll.y;
+    REQUIRE(scroll > 0);
+    draw();
+    CHECK(details->Scroll.y == scroll);
+
+    if (changeWorkspace)
+        review.workspaceIdentity = "workspace-two";
+    else
+        review.id += 0x1'0000'0000;
+    draw();
+    REQUIRE(detailsWindow() == details);
+    CHECK(details->Scroll.y == 0);
+}
+
+TEST_CASE("Viewport scene review keeps localized approval labels legible at narrow widths", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    const auto *locale = GENERATE("en-US", "tr-TR");
+    const bool removal = GENERATE(false, true);
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{locale}};
+    LoadViewportCatalog(localization, locale);
+    AgentSceneReviewView review{.id = 41, .objectCount = 1, .requiresSpatialWarning = true, .workspaceIdentity = "workspace"};
+    ViewportSceneReviewScrollState scrollState;
+    if (removal)
+        review.removals.push_back({12, "Review target"});
+
+    const auto withoutLayoutWhitespace = [](std::string text) {
+        std::erase_if(text, [](const char value) {
+            return value == ' ' || value == '\n' || value == '\r';
+        });
+        return text;
+    };
+    const auto draw = [&](const float width, const bool narrow) {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({width, 500});
+        ImGui::Begin("Scaled scene approval", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        const auto available = ImGui::GetContentRegionAvail().x;
+        const std::array keys{review.impactConfirmed ? "apply" : (removal ? "confirm_removal_impact" : "confirm_spatial_impact"),
+                              "discard"};
+        ImGui::LogToBuffer();
+        CHECK_FALSE(DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization));
+        const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+        ImGui::LogFinish();
+        for (const auto *key : keys) {
+            CAPTURE(locale, key, width);
+            const auto &label = localization.GetScoped("editor", "workspace.viewport.agent_review", key);
+            const auto letters = withoutLayoutWhitespace(label);
+            const auto &metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), DesignSystem::ComponentSize::Medium);
+            const Theme::ScopedTextStyle font{nullptr, metrics.fontSize, Theme::FontPx::Sans};
+            if (narrow)
+                CHECK(ImGui::CalcTextSize(label.c_str()).x + 2.0F * metrics.paddingX > available);
+            std::size_t matches = 0;
+            for (auto begin = output.find('['); begin != std::string::npos; begin = output.find('[', begin + 1)) {
+                const auto end = output.find(']', begin + 1);
+                REQUIRE(end != std::string::npos);
+                const auto button = std::string_view{output}.substr(begin + 1, end - begin - 1);
+                if (withoutLayoutWhitespace(std::string{button}) == letters) {
+                    ++matches;
+                    CHECK((button.find('\n') != std::string_view::npos) == narrow);
+                }
+            }
+            CHECK(matches == 1);
+        }
+        CHECK(ImGui::GetWindowWidth() == width);
+        ImGui::End();
+        gui.EndFrame();
+    };
+    Theme::ApplyUiScale(100, 1.0F, 2.0F);
+    draw(134.0F, true);
+    review.impactConfirmed = true;
+    draw(134.0F, true);
+    Theme::ApplyUiScale(100, 1.0F, 1.0F);
+    draw(650.0F, false);
+}
+
+TEST_CASE("Short scaled viewport shows how to reach Scene review actions by keyboard", "[unit][editor][viewport]") {
+    using namespace Horo::Editor;
+    using Action = AgentSceneReviewDecision::Action;
+    const auto *locale = GENERATE("tr-TR", "en-US");
+    const bool removal = GENERATE(true, false);
+    const bool discard = GENERATE(false, true);
+    CAPTURE(locale, removal, discard);
+    const Tests::HeadlessEditorGuiFixture gui{{900, 600}};
+    LocalizationService localization{LocaleTag{locale}};
+    LoadViewportCatalog(localization, locale);
+    Theme::ApplyUiScale(100, 1.0F, 2.0F);
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    AgentSceneReviewView review{.id = 0x1'0000'002A,
+                                .objectCount = removal ? 2U : 1U,
+                                .requiresSpatialWarning = true,
+                                .hasSpatialPreview = true,
+                                .workspaceIdentity = "workspace"};
+    review.transforms.push_back({12, "Dünya uzayındaki sahne kamerası", {}, Horo::Math::Transform{.translation = {1, 0, 0}}});
+    if (removal)
+        review.removals.push_back({13, "Öneride kaldırılacak sahne nesnesi"});
+    ViewportSceneReviewScrollState scrollState;
+    float remainingHeight{};
+    const auto draw = [&] {
+        gui.BeginFrame();
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({228, 225});
+        ImGui::Begin("Short Scene viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+        ViewportSurfaceFrame frame;
+        {
+            const ViewportSurfaceScope surface{{192, 190}};
+            frame = surface.BeginContent(&review, scrollState, gui.Fonts(), localization);
+            const auto &[origin, width, height] = frame.layout;
+            remainingHeight = height;
+            DrawViewportMissingRendererMessage(origin, {width, height}, localization);
+        }
+        ImGui::End();
+        gui.EndFrame();
+        return frame.reviewDecision;
+    };
+
+    CHECK_FALSE(draw());
+    CHECK_FALSE(draw());
+    CHECK_FALSE(draw());
+    CHECK(remainingHeight == 0.0F);
+    auto *host = ImGui::FindWindowByName("Short Scene viewport");
+    REQUIRE(host);
+    ImGuiWindow *owner{};
+    for (auto *window : ImGui::GetCurrentContext()->Windows) {
+        if (window->Active && window->RootWindow == host && window != host && window->ScrollMax.y > 0.0F) {
+            REQUIRE(owner == nullptr);
+            owner = window;
+        }
+    }
+    REQUIRE(owner);
+    CHECK(owner->ScrollbarY);
+    const auto actionId = [&](const char *label) {
+        const auto workspaceId = owner->GetID(review.workspaceIdentity.c_str());
+        const int high = static_cast<int>(review.id >> 32U);
+        const int low = static_cast<int>(review.id & 0xffffffffU);
+        const auto highId = ImHashData(&high, sizeof high, workspaceId);
+        const auto reviewId = ImHashData(&low, sizeof low, highId);
+        return ImHashStr(label, 0, reviewId);
+    };
+    const auto press = [&](const ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        const auto decision = draw();
+        io.AddKeyEvent(key, false);
+        CHECK_FALSE(draw());
+        return decision;
+    };
+
+    const auto confirmId = actionId(removal ? "###confirm_removal_impact" : "###confirm_spatial_impact");
+    const auto discardId = actionId("###discard");
+    const auto expected = discard ? discardId : confirmId;
+    ImGui::FocusWindow(owner);
+    ImGui::SetFocusID(discard ? confirmId : discardId, owner);
+    ImGui::SetNavCursorVisible(true);
+    CHECK_FALSE(draw());
+    if (!discard)
+        io.AddKeyEvent(ImGuiMod_Shift, true);
+    CHECK_FALSE(press(ImGuiKey_Tab));
+    if (!discard)
+        io.AddKeyEvent(ImGuiMod_Shift, false);
+    CHECK_FALSE(draw());
+
+    const auto *context = ImGui::GetCurrentContext();
+    REQUIRE(context->NavWindow == owner);
+    REQUIRE(context->NavId == expected);
+    const auto focused = ImGui::WindowRectRelToAbs(owner, owner->NavRectRel[ImGuiNavLayer_Main]);
+    CHECK(focused.GetHeight() > 0.0F);
+    CHECK(focused.Min.y >= owner->InnerClipRect.Min.y - 1.0F);
+    CHECK(focused.Max.y <= owner->InnerClipRect.Max.y + 1.0F);
+    const auto decision = press(ImGuiKey_Enter);
+    REQUIRE(decision);
+    CHECK(decision->id == review.id);
+    CHECK(decision->workspaceIdentity == review.workspaceIdentity);
+    CHECK(decision->action == (discard ? Action::Discard : Action::ConfirmImpact));
 }
 
 TEST_CASE("Viewport status keeps the object badge when a localized action cannot fit", "[unit][editor][viewport]") {

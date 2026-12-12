@@ -1,6 +1,7 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
+#include "../../support/GatedFailedReviewBuild.h"
 #include "../../support/SourceReviewTestWorkspace.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
@@ -8,7 +9,6 @@
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Platform/ExternalProcess.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -18,16 +18,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
-#include <condition_variable>
 #include <fstream>
 #include <iterator>
-#include <mutex>
 #include <thread>
 
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
     using namespace Horo::Editor::Proposals;
+    using Horo::TestSupport::GatedFailedReviewBuild;
     using Horo::TestSupport::SourceReviewTestWorkspace;
 
     TEST_CASE("Recovered multi-file reviews apply only the approved text", "[editor][source][review][history]") {
@@ -89,55 +88,6 @@ namespace {
         CHECK(readDisk("b.cpp") == "base");
     }
 
-    /** @brief Holds one approved native invocation until the test owner stages its source edit. */
-    class GatedFailedReviewBuild final : public IExternalProcessRunner {
-    public:
-        Result<ExternalProcessResult> Run(const ExternalProcessRequest &, const CancellationToken &cancellation) override {
-            std::unique_lock lock{mutex_};
-            cancellation_ = cancellation;
-            ++calls_;
-            changed_.notify_all();
-            changed_.wait(lock, [this] {
-                return released_;
-            });
-            if (cancellation.IsCancellationRequested())
-                return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Cancelled, 1, ProcessStopCause::Cancellation});
-            return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Exited, 1});
-        }
-
-        [[nodiscard]] bool WaitForInvocation() {
-            std::unique_lock lock{mutex_};
-            return changed_.wait_for(lock, std::chrono::seconds{10}, [this] {
-                return calls_ != 0;
-            });
-        }
-
-        void Release() {
-            {
-                std::scoped_lock lock{mutex_};
-                released_ = true;
-            }
-            changed_.notify_all();
-        }
-
-        [[nodiscard]] unsigned Calls() const {
-            std::scoped_lock lock{mutex_};
-            return calls_;
-        }
-
-        [[nodiscard]] bool CancellationRequested() const {
-            std::scoped_lock lock{mutex_};
-            return cancellation_.IsCancellationRequested();
-        }
-
-    private:
-        mutable std::mutex mutex_;
-        std::condition_variable changed_;
-        CancellationToken cancellation_;
-        unsigned calls_{};
-        bool released_{};
-    };
-
     /** @brief Drives the production workspace commands with isolated application service owners. */
     struct ReviewBuildWorkspace final {
         using Command = EditorWorkspaceViewCommand;
@@ -166,7 +116,7 @@ namespace {
         EditorWorkspaceViewCommandData ApplyReview(
             const std::string_view patch =
                 R"({"version":1,"files":[{"kind":"edit","path":"source.cpp","hunks":[{"offset":12,"before":"1","after":"2"}]}]})",
-            const EditorPatchDestination *destination = nullptr, const Validation expected = Validation::SaveRequired) {
+            const EditorPatchReviewFiles *destination = nullptr, const Validation expected = Validation::SaveRequired) {
             workspace->ProcessCommand(
                 {.command = Command::OpenSourceFile,
                  .sourceOpenRequest = SourceOpenRequest{.path = project.directory / "source.cpp", .mode = SourceOpenMode::EmbeddedOnly}});
@@ -321,17 +271,16 @@ namespace {
         const auto original = fixture.project.directory / "source.cpp";
         REQUIRE(std::filesystem::create_directory(fixture.project.directory / "nested"));
         const auto renamed = fixture.project.directory / "nested/renamed.cpp";
-        const EditorPatchDestination destination{SourceDocumentId::Parse("nested/renamed.cpp").Value(), fixture.project.directory,
-                                                 fixture.files, fixture.lifetime.Token()};
-        REQUIRE(ObserveSourceDestination(destination.path, destination.root, destination.files, destination.stop) ==
-                SourcePathState::Absent);
+        const std::array paths{SourceDocumentId::Parse("nested/renamed.cpp").Value()};
+        const EditorPatchReviewFiles destination{paths, fixture.project.directory, fixture.files, fixture.lifetime.Token()};
+        REQUIRE(ObserveSourceDestination(paths.front(), destination.root, destination.files, destination.stop) == SourcePathState::Absent);
         constexpr auto patch =
             R"({"version":1,"files":[{"kind":"rename","path":"source.cpp","destination":"nested/renamed.cpp","hunks":[]}]})";
         auto approved = fixture.ApplyReview(patch, &destination, Validation::Ready);
         REQUIRE(workspace.ReadSourceReviewStatus().disposition == SourceReviewDisposition::Saved);
         REQUIRE_FALSE(std::filesystem::exists(original));
         const auto renamedSource = workspace.ViewModel().Source().documents.front();
-        REQUIRE(renamedSource.Identity().key.source == destination.path);
+        REQUIRE(renamedSource.Identity().key.source == paths.front());
         REQUIRE_FALSE(renamedSource.Dirty());
         {
             std::ifstream disk(renamed, std::ios::binary);

@@ -1,6 +1,7 @@
 #include "Horo/XR/XRProjectSettings.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <numbers>
 
@@ -325,6 +326,43 @@ namespace Horo::XR {
             CHECK(admitted.Value().Decision(XRCapability::QuadViews).state == XRFeatureDecisionState::Required);
         }
 
+        TEST_CASE("XR quad settings report the winning source of incompatible projection features", "[unit][xr][settings][quad]") {
+            const auto key = GENERATE("xr.features.fixed_foveation", "xr.features.space_warp");
+            const bool override = GENERATE(false, true);
+            CAPTURE(key, override);
+            constexpr auto requestFeature = static_cast<std::int64_t>(XRProjectFeaturePolicy::OptionalProjection);
+            constexpr auto unrequested = static_cast<std::int64_t>(XRProjectFeaturePolicy::Unrequested);
+            const SourceLocation packaged{"xr-profile.json", 21, 7};
+            const SourceLocation invocation{"editor-command-line", 1, 15};
+            ConfigurationResolutionRequest request;
+            request.packagedProfile.emplace(SettingKey{key}, ConfigurationInputValue{requestFeature, packaged});
+            if (override) {
+                Project(request, key, unrequested);
+                request.invocation.emplace(SettingKey{key}, ConfigurationInputValue{requestFeature, invocation});
+            }
+            Evidence evidence;
+            REQUIRE(AdmitXRProjectSettings(Enabled(request), evidence.Admission()).HasValue());
+
+            Project(request, "xr.enabled", true);
+            Project(request, "xr.capability_profile", static_cast<std::int64_t>(XRFeatureProfile::FoveatedInsetProjection));
+            Project(request, "xr.limits.views", std::int64_t{4});
+            auto unrequestedQuad = request;
+            unrequestedQuad.invocation.insert_or_assign(SettingKey{key}, ConfigurationInputValue{unrequested, invocation});
+            evidence.capabilities = evidence.Capabilities(4);
+            REQUIRE(AdmitXRProjectSettings(Enabled(unrequestedQuad), evidence.Admission()).HasValue());
+
+            const auto rejected = ResolveXRProjectSettings(Configuration(request));
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+            const auto &diagnostics = rejected.ErrorValue().diagnostics;
+            REQUIRE(diagnostics.size() == 1);
+            CHECK(diagnostics.front().path == key);
+            const auto &expected = override ? invocation : packaged;
+            CHECK(diagnostics.front().location.source == expected.source);
+            CHECK(diagnostics.front().location.line == expected.line);
+            CHECK(diagnostics.front().location.column == expected.column);
+        }
+
         TEST_CASE("XR retained settings reject replacement, owner shutdown and incompatible renderer", "[unit][xr][settings]") {
             const auto settings = Enabled();
             const Evidence evidence;
@@ -397,6 +435,46 @@ namespace Horo::XR {
             evidence.request.cancellationRequested = true;
             REQUIRE(AdmitXRProjectSettings(settings, evidence.Admission()).ErrorValue().code.Value() ==
                     XRErrors::LoaderPreflightCancelled.code.Value());
+        }
+
+        TEST_CASE("XR preflight distinguishes a denied permission from a pending request", "[unit][xr][settings][preflight]") {
+            const auto state = GENERATE(XRCapabilityState::Denied, XRCapabilityState::PermissionRequired);
+            Evidence evidence;
+            XRCapabilityDescriptor descriptor{
+                .system = evidence.capabilities.System(),
+                .revision = evidence.capabilities.Revision(),
+                .limits = evidence.capabilities.Limits(),
+            };
+            descriptor.states.fill(XRCapabilityState::Available);
+            descriptor.states[static_cast<std::size_t>(XRCapability::HandTracking)] = state;
+            const auto capabilities = XRCapabilitySnapshot::Create(descriptor);
+            REQUIRE(capabilities.HasValue());
+            evidence.capabilities = capabilities.Value();
+
+            ConfigurationResolutionRequest request;
+            const std::string key = "xr.features.hand_tracking";
+            SECTION("Required hand tracking reports the winning setting and the appropriate recovery action") {
+                Project(request, key, static_cast<std::int64_t>(XRProjectFeaturePolicy::Required));
+                const auto plan = AdmitXRProjectSettings(Enabled(request), evidence.Admission());
+                REQUIRE(plan.HasError());
+                const auto &error = plan.ErrorValue();
+                const bool denied = state == XRCapabilityState::Denied;
+                const auto &expected = denied ? XRErrors::PermissionDenied : XRErrors::OperationUnavailable;
+                CHECK(error.code.Value() == expected.code.Value());
+                CHECK(error.message.find(denied ? "privacy settings" : "permission request") != std::string::npos);
+                REQUIRE_FALSE(error.diagnostics.empty());
+                CHECK(error.diagnostics.front().code.Value() == expected.code.Value());
+                CHECK(error.diagnostics.front().path == key);
+                CHECK(error.diagnostics.front().location.source == "project.json");
+            }
+            SECTION("Optional hand tracking uses its declared fallback without blocking startup") {
+                Project(request, key, static_cast<std::int64_t>(XRProjectFeaturePolicy::OptionalDisable));
+                const auto plan = AdmitXRProjectSettings(Enabled(request), evidence.Admission());
+                REQUIRE(plan.HasValue());
+                const auto decision = plan.Value().Decision(XRCapability::HandTracking);
+                CHECK(decision.state == XRFeatureDecisionState::OptionalDisabled);
+                CHECK(decision.observed == state);
+            }
         }
 
         TEST_CASE("XR admission preserves failure provenance for unavailable required feature and finite budgets", "[unit][xr][settings]") {

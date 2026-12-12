@@ -20,17 +20,29 @@ SPEC.loader.exec_module(xr)
 DIGEST = "1" * 64
 
 
+def set_connection(identity, mode):
+    identity["connectionMode"] = mode
+    if mode == "WirelessStreaming":
+        identity["streamingClient"] = {
+            "application": "Synthetic XR Client", "version": "2.7.1",
+            "operatingSystem": "Headset OS", "operatingSystemVersion": "4.3.2",
+        }
+    else:
+        identity.pop("streamingClient", None)
+
+
 @pytest.fixture
 def smoke():
     identity = dict.fromkeys(xr.IDENTITY_FIELDS, "synthetic")
     identity.update(buildSha256=DIGEST, packageReceiptSha256=DIGEST,
                     connectionMode="Tethered", admittedExtensions=["XR_EXT_fixture"])
+    checks = {name: {"status": "Passed", "evidenceSha256": DIGEST, "issue": None} for name in xr.ALL_CHECKS}
+    checks["optionalMR"].update(status="NotRun", evidenceSha256=None, issue="outside-test-plan")
     return {
         "schemaVersion": 1, "category": "Reference", "evidenceLevel": "PhysicalDeviceQualification",
-        "status": "Passed", "tuple": identity,
+        "status": "PassedWithLimitations", "tuple": identity,
         "provenance": {"testPlan": "xr-smoke-v1", "runId": "synthetic-fixture"},
-        "checks": {name: {"status": "Passed", "evidenceSha256": DIGEST, "issue": None}
-                   for name in xr.ALL_CHECKS},
+        "checks": checks,
         "display": {"evidenceSha256": DIGEST, "refreshMilliHertz": [72000, 90000],
                     "viewExtents": [{"width": 1024, "height": 800}, {"width": 1032, "height": 808}]},
     }
@@ -131,8 +143,32 @@ def test_identified_physical_observation_requires_matching_level_and_schema(tmp_
         xr.verify_physical_observations(tmp_path, smoke, {digest})
 
 
+@pytest.mark.parametrize("receipt", [False, True])
+def test_bound_physical_evidence_requires_a_typed_android_api(tmp_path, smoke, receipt):
+    smoke["tuple"].update(hostPlatform="Android", connectionMode="Standalone")
+    smoke["provenance"].update(androidDeviceBuildSha256=DIGEST, androidAbi="arm64-v8a", androidApi=29)
+    xr.validate_record(smoke)
+    capture = {"schemaVersion": 1, "tuple": smoke["tuple"], "evidenceLevel": smoke["evidenceLevel"],
+               "provenance": dict(smoke["provenance"], androidApi=29.0)}
+    if receipt:
+        capture.update(check="input", artifactSha256=DIGEST)
+    data = json.dumps(capture).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    path = tmp_path / digest
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="Invalid Android evidence API level"):
+        if receipt:
+            smoke["checks"]["input"]["evidenceSha256"] = digest
+            xr.physical_check_capture(path, smoke, "input")
+        else:
+            xr.verify_physical_observations(tmp_path, smoke, {digest})
+
+
 @pytest.mark.parametrize(("data", "error"), [
     (b'{"schemaVersion": 1, "schemaVersion": 1}', "Invalid physical observation JSON"),
+    (b'{"timing": NaN}', "Invalid physical observation JSON"),
+    (b'[{"timing": Infinity}]', "Invalid physical observation JSON"),
+    (b'{"timing": -Infinity}', "Invalid physical observation JSON"),
     (b'\xef\xbb\xbf{"tuple":', "Invalid physical observation JSON"),
     (b'{"schemaVersion": 1, "evidenceLevel": "PhysicalDeviceQualification"}', "missing qualification identity"),
     (b'{"data": "redacted observation"}', None),
@@ -173,11 +209,11 @@ def test_android_system_build_digest_is_scoped_to_standalone_android(smoke):
 
 @pytest.mark.parametrize("mode", sorted(xr.CONNECTION_MODES))
 def test_each_connection_matches_only_its_own_complete_tuple(smoke, mode):
-    smoke["tuple"]["connectionMode"] = mode
+    set_connection(smoke["tuple"], mode)
     expected = declared(smoke)
     xr.check_physical_gate(xr.validate_record(smoke), expected, set())
     for other in xr.CONNECTION_MODES - {mode}:
-        expected["tuple"]["connectionMode"] = other
+        set_connection(expected["tuple"], other)
         with pytest.raises(ValueError, match="declared product tuple"):
             xr.check_physical_gate(smoke, expected, set())
     expected = declared(smoke)
@@ -229,7 +265,7 @@ def test_device_cli_checks_runtime_display_capture(tmp_path, smoke, change, erro
     if change == "run":
         capture["provenance"]["runId"] = "another-run"
     if change == "connection":
-        capture["tuple"]["connectionMode"] = "WirelessStreaming"
+        set_connection(capture["tuple"], "WirelessStreaming")
     if change == "eye-order":
         capture["viewExtents"].reverse()
     data = json.dumps(capture).encode("utf-8")
@@ -275,6 +311,80 @@ def test_a_limited_record_requires_a_passing_observation(smoke):
         xr.validate_record(smoke)
 
 
+def test_blocked_smoke_record_cannot_hide_a_failed_optional_check(smoke):
+    smoke["status"] = "Blocked"
+    smoke["checks"]["haptics"].update(status="Failed", issue="pulse-cancellation-failed")
+    with pytest.raises(ValueError, match="A failed check requires a Failed record"):
+        xr.validate_record(smoke)
+
+    smoke["status"] = "Failed"
+    assert xr.validate_record(smoke)["status"] == "Failed"
+
+
+@pytest.mark.parametrize("optional_status", ["Passed", "PassedWithLimitations"])
+def test_blocked_smoke_record_requires_an_incomplete_check(smoke, optional_status):
+    smoke["status"] = "Blocked"
+    optional = smoke["checks"]["optionalMR"]
+    optional.update(status=optional_status, evidenceSha256=DIGEST,
+                    issue=None if optional_status == "Passed" else "limited-mr-observation")
+    with pytest.raises(ValueError, match="A Blocked record requires an incomplete check"):
+        xr.validate_record(smoke)
+
+    smoke["status"] = optional_status
+    assert xr.validate_record(smoke)["status"] == optional_status
+
+
+def test_failed_smoke_record_requires_a_failed_observation(smoke):
+    smoke["status"] = "Failed"
+    with pytest.raises(ValueError, match="A Failed record requires a failed check"):
+        xr.validate_record(smoke)
+
+
+def test_partially_observed_blocked_run_requires_a_run_identity(smoke):
+    smoke["status"] = "Blocked"
+    smoke["checks"]["input"].update(status="Blocked", evidenceSha256=None, issue="controller-unavailable")
+    smoke["provenance"]["runId"] = None
+    with pytest.raises(ValueError, match="Missing or invalid provenance run identity"):
+        xr.validate_record(smoke)
+
+    smoke["provenance"]["runId"] = "partial-run"
+    assert xr.validate_record(smoke)["status"] == "Blocked"
+
+
+@pytest.mark.parametrize(("field", "error"), [
+    ("headsetModel", "Invalid identity in headsetModel"),
+    ("runtimeVersion", "Invalid identity in runtimeVersion"),
+    ("buildSha256", "Invalid digest in buildSha256"),
+    ("connectionMode", "Invalid connection mode"),
+    ("streamingClient", "Wireless streaming requires a client identity"),
+])
+@pytest.mark.parametrize("result", ["Passed", "PassedWithLimitations"])
+def test_blocked_physical_run_binds_first_observation_to_a_complete_tuple(smoke, field, error, result):
+    smoke["status"] = "Blocked"
+    smoke["display"] = None
+    for check in smoke["checks"].values():
+        check.update(status="Blocked", evidenceSha256=None, issue="controller-unavailable")
+    identity = smoke["tuple"]
+    set_connection(identity, "WirelessStreaming")
+    complete = deepcopy(identity)
+    if field == "streamingClient":
+        del identity[field]
+    elif field == "connectionMode":
+        del identity["streamingClient"]
+        identity[field] = None
+    else:
+        identity[field] = None
+    assert xr.validate_record(smoke)["status"] == "Blocked"
+
+    smoke["checks"]["setup"].update(status=result, evidenceSha256=DIGEST,
+                                     issue="limited-setup" if result == "PassedWithLimitations" else None)
+    with pytest.raises(ValueError, match=error):
+        xr.validate_record(smoke)
+
+    smoke["tuple"] = complete
+    assert xr.validate_record(smoke)["status"] == "Blocked"
+
+
 def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke):
     smoke["tuple"]["admittedExtensions"].insert(0, "XR_ANDROID_light_estimation")
     record_path = tmp_path / "device.json"
@@ -287,7 +397,8 @@ def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke)
                }}}
     data = json.dumps(capture).encode()
     capture_path.write_bytes(data)
-    smoke["checks"]["optionalMR"]["evidenceSha256"] = hashlib.sha256(data).hexdigest()
+    smoke["status"] = "Passed"
+    smoke["checks"]["optionalMR"].update(status="Passed", evidenceSha256=hashlib.sha256(data).hexdigest(), issue=None)
     record_path.write_text(json.dumps(smoke), encoding="utf-8")
     declaration = dict(declared(smoke), mixedRealityCapabilities=["lightEstimation"])
     declaration_path.write_text(json.dumps(declaration), encoding="utf-8")
@@ -295,7 +406,7 @@ def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke)
 
     missing = subprocess.run(command, capture_output=True, text=True, check=False)
     assert missing.returncode != 0
-    assert "must be used together" in missing.stderr
+    assert "--require optionalMR needs --mr-capture" in missing.stderr
     valid = subprocess.run([*command, "--mr-capture", str(capture_path)], capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stderr
 
@@ -390,6 +501,51 @@ def test_desktop_preflight_cli_checks_exact_receipt_and_physical_gate(tmp_path, 
     assert b"Physical headset evidence is required" in rejected.stderr
 
 
+def test_desktop_preflight_cli_preserves_exact_native_target_labels(tmp_path, smoke, desktop_identity, monkeypatch, capsys):
+    desktop_identity.update(runtime="Selected Runtime (Preview)", headsetModel="HMD Édition")
+    receipt = tmp_path / "receipt.txt"
+    data = desktop_preflight_receipt(desktop_identity)
+    receipt.write_bytes(data)
+    desktop_identity["packageReceiptSha256"] = hashlib.sha256(data).hexdigest()
+    command = desktop_preflight_command(tmp_path, smoke, receipt)
+    monkeypatch.setattr(sys, "argv", command[1:])
+    assert xr.main() == 0
+    assert "Physical smoke evidence matches the declaration" in capsys.readouterr().out
+
+    desktop_identity["headsetModel"] = "HMD Edition"
+    command = desktop_preflight_command(tmp_path, smoke, receipt)
+    monkeypatch.setattr(sys, "argv", command[1:])
+    with pytest.raises(SystemExit) as rejected:
+        xr.main()
+    assert rejected.value.code == 1
+    assert "Desktop preflight uses a different runtime or system" in capsys.readouterr().err
+    assert receipt.read_bytes() == data
+
+
+@pytest.mark.parametrize(("field", "label"), [
+    ("runtime", "-runtime"), ("headsetModel", "HMD\x00Other"), ("runtime", "Runtime\x1fControl"),
+    ("headsetModel", "HMD\x7fControl"), ("runtime", "é" * 128), ("headsetModel", "HMD \ud800"),
+])
+def test_desktop_preflight_rejects_malformed_native_target_labels(smoke, desktop_identity, field, label):
+    desktop_identity[field] = label
+    with pytest.raises(ValueError, match=f"Invalid identity in {field}"):
+        xr.validate_record(smoke)
+
+
+@pytest.mark.parametrize(("host", "connection", "field"), [
+    ("Linux", "Tethered", "runtimeVersion"),
+    ("Other", "Tethered", "runtime"),
+    ("Android", "Standalone", "runtime"),
+])
+def test_native_target_label_shape_is_limited_to_desktop_pcvr_names(smoke, host, connection, field):
+    identity = smoke["tuple"]
+    identity["hostPlatform"] = host
+    set_connection(identity, connection)
+    identity[field] = "Runtime (Preview)"
+    with pytest.raises(ValueError, match=f"Invalid identity in {field}"):
+        xr.validate_record(smoke)
+
+
 @pytest.mark.parametrize(("component", "corrupt_digest", "error"), [
     ("2" * 64, False, None),
     (None, False, "Separate Desktop preflight requires the package component digest"),
@@ -415,6 +571,14 @@ def test_desktop_preflight_cli_can_verify_a_separate_receipt(tmp_path, smoke, de
             xr.main()
         assert rejected.value.code == 1
         assert error in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("field", ["buildSha256", "packageReceiptSha256"])
+def test_desktop_preflight_component_cannot_replace_a_product_artifact(desktop_identity, field):
+    component = desktop_identity[field]
+    data = desktop_preflight_receipt(desktop_identity).replace(f"sha256:{'2' * 64}".encode(), f"sha256:{component}".encode(), 1)
+    with pytest.raises(ValueError, match="Desktop component identity cannot identify a product artifact"):
+        xr.check_desktop_preflight(data, desktop_identity, hashlib.sha256(data).hexdigest(), component)
 
 
 @pytest.mark.parametrize(("field", "different", "message"), [

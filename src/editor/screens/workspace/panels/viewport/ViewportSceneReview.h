@@ -33,12 +33,12 @@ namespace Horo::Editor {
             std::string name;
         };
 
-        /** @brief Identity, name and placement of a proposed root object. */
+        /** @brief Identity, name and effective local pose of a proposed root object. */
         struct Creation final {
             std::uint64_t object{};
             std::string name;
-            Math::Vec3 position;
-            std::optional<std::string> primitive;
+            Math::Transform localTransform;
+            std::optional<std::string> primitive; /**< Admitted catalog ID used to localize the mesh label. */
         };
 
         /** @brief Effective enabled-state change for an existing light on an authored object. */
@@ -64,17 +64,27 @@ namespace Horo::Editor {
         std::vector<Light> lights;
         std::vector<Transform> transforms;
         bool requiresSpatialWarning{};
+        bool requiresCameraWarning{}; /**< Effective changes affect a committed Scene camera. */
         bool impactConfirmed{};
         bool hasSpatialPreview{};
+        std::string workspaceIdentity; /**< Identity of the workspace instance that issued this review. */
     };
 
-    /** @brief Draws review evidence and offers a local decision in the current viewport window.
+    /** @brief Remembers the review that last occupied the viewport's scrollable child. */
+    struct ViewportSceneReviewScrollState final {
+        std::optional<std::uint64_t> reviewId;
+        std::string workspaceIdentity;
+    };
+
+    /** @brief Draws review evidence and local decisions in a bounded scrollable region of the viewport.
      * @param review Validated evidence borrowed for this draw only.
+     * @param scrollState Presentation state owned by the viewport across draws.
      * @param fonts Borrowed fonts for the current frame.
      * @param localization Borrowed localization service for the current frame.
      * @return The detached decision for this review identity, or no action.
      */
     [[nodiscard]] std::optional<AgentSceneReviewDecision> DrawViewportSceneReview(const AgentSceneReviewView &review,
+                                                                                  ViewportSceneReviewScrollState &scrollState,
                                                                                   const Theme::Fonts &fonts,
                                                                                   const ILocalizationService &localization);
 }  // namespace Horo::Editor

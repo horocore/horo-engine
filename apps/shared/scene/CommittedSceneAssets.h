@@ -51,6 +51,8 @@ namespace Horo::Application::Internal {
         [[nodiscard]] const Assets::AssetCookArtifact *Find(Assets::AssetId id) const noexcept;
         /** @brief Borrows verified retained artifacts for typed catalog admission. */
         [[nodiscard]] std::span<const Assets::AssetCookArtifact> Artifacts() const noexcept;
+        /** @brief Returns the manifest digest from the same publication that supplied every retained artifact. */
+        [[nodiscard]] const Sha256Digest &ManifestDigest() const noexcept;
         /** @brief Decodes one verified Scene payload with its canonical embedded nonzero revision.
          * @param id Stable Scene asset identity. @return Fully validated definition bound to its derived stable Scene ID.
          * @details Parent v6 references must resolve to exact leaf payloads in the same captured generation.
@@ -64,6 +66,7 @@ namespace Horo::Application::Internal {
             const Runtime::SceneChildDefinitionReference &reference) const;
 
     private:
+        Sha256Digest manifestDigest_{};
         std::vector<Assets::AssetCookArtifact> artifacts_;
         Assets::MemoryAssetProvider provider_;
         Assets::MemoryAssetProvider artifactProvider_;

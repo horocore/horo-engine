@@ -92,7 +92,9 @@ namespace Horo::AI {
             return Invalid<void>(AIErrors::TaskTransitionInvalid);
         BehaviorTreeEvaluationContext context{action.node, graph.bindings->BindingsForNode(action.node), invocation.blackboard,
                                               invocation.tick};
-        return Complete(action, provider->Start(context, operation));
+        auto result = provider->Start(context, operation);
+        StepObservation::ObserveTaskFailure(owner, index, action.node, result);
+        return Complete(action, std::move(result));
     }
 
     Result<void> DecisionGraphInstance::ActionAdapter::Complete(Action &action, Result<AiTaskState> result) {

@@ -258,6 +258,51 @@ namespace Horo::Runtime::Ui {
             RequireError(snapshot.HitTestWorld(unbounded, presented), UiErrors::HitTestInvalid);
         }
 
+        TEST_CASE_METHOD(HitTestFixture, "World hit testing uses the presented plane at small and large scales",
+                         "[runtime_ui][hit_test][world]") {
+            auto store = HitStore(UiRenderMode::WorldSpace);
+            const auto publication = store.Publish(layout, projection);
+            REQUIRE(publication.HasValue());
+            const auto &snapshot = publication.Value();
+            constexpr UiWorldCanvasProjection smallPlane{{}, {0.015625F, 0, 0}, {0, -0.015625F, 0}};
+            const auto small = Presented(layout.Descriptor().canvas, layout.Descriptor().interaction, 1, smallPlane);
+            const UiWorldRayQuery query{
+                View(), layout.Descriptor().canvas, {{0.00390625F, -0.00390625F, 0.1F}, {0, 0, -1}, 0, 1}};
+            const auto hit = snapshot.HitTestWorld(query, small);
+            REQUIRE(hit.HasValue());
+            REQUIRE(hit.Value());
+            CHECK(hit.Value()->element == projection[2].element);
+            CHECK(hit.Value()->logicalPosition == UiLogicalPoint{50, 50});
+
+            constexpr UiWorldCanvasProjection largePlane{{}, {4, 0, 0}, {0, -4, 0}};
+            const auto large = Presented(layout.Descriptor().canvas, layout.Descriptor().interaction, 1, largePlane);
+            const UiWorldRayQuery grazing{
+                View(), layout.Descriptor().canvas, {{0, -1, 0.0000005F}, {1, 0, -0.0000005F}, 0, 2}};
+            const auto miss = snapshot.HitTestWorld(grazing, large);
+            REQUIRE(miss.HasValue());
+            CHECK_FALSE(miss.Value());
+        }
+
+        TEST_CASE_METHOD(HitTestFixture, "World canvas hits preserve local offsets far from the world origin",
+                         "[runtime_ui][hit_test][world]") {
+            auto store = HitStore(UiRenderMode::WorldSpace);
+            const auto snapshot = std::move(store.Publish(layout, projection)).Value();
+            const auto canvas = layout.Descriptor().canvas;
+            const auto interaction = layout.Descriptor().interaction;
+            for (const float originX : {0.0F, 16'777'216.0F}) {
+                CAPTURE(originX);
+                const UiWorldCanvasProjection plane{{originX, 0, 0}, {2, 0, 0}, {0, -2, 0}};
+                const auto presented = Presented(canvas, interaction, 1, plane);
+                const UiWorldRayQuery query{View(), canvas, {{originX, -0.5F, 0.8F}, {0.6F, 0, -0.8F}, 0, 2}};
+                const auto hit = snapshot.HitTestWorld(query, presented);
+                REQUIRE(hit.HasValue());
+                REQUIRE(hit.Value());
+                CHECK(hit.Value()->element == projection[2].element);
+                CHECK(hit.Value()->logicalPosition == UiLogicalPoint{60, 50});
+                CHECK(hit.Value()->rayDistance == 1.0F);
+            }
+        }
+
         TEST_CASE_METHOD(HitTestFixture, "World hit testing uses the exact successful placement and revokes it on presentation loss",
                          "[runtime_ui][hit_test][world]") {
             auto store = HitStore(UiRenderMode::WorldSpace);

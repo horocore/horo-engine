@@ -1,3 +1,4 @@
+#include "AITaskSchedulerTestSupport.h"
 #include "AiSceneTestSupport.h"
 #include "AllocationProbe.h"
 #include "DecisionGraphCompilerTestSupport.h"
@@ -5,6 +6,8 @@
 #include "Horo/AI/DecisionQueryTask.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "PerceptionSenseTestSupport.h"
 
@@ -12,6 +15,7 @@
 #include <array>
 #include <bit>
 #include <catch2/generators/catch_generators.hpp>
+#include <functional>
 #include <thread>
 
 namespace Horo::AI {
@@ -188,6 +192,54 @@ namespace Horo::AI {
             REQUIRE(scheduler->CommitAtIntentDispatch(2).HasValue());
             CHECK(fixture.probe.starts == 2);
             CHECK(fixture.probe.resumes == 0);
+        }
+
+        TEST_CASE("Agent inspection identifies each active State Machine runner alongside its child task",
+                  "[unit][ai][scene][decision_reservation][inspection]") {
+            Fixture fixture;
+            auto root = ParallelCalls(1, 2, DecisionPlanKind::StateMachine);
+            root.executionTask = MakeIdentity<TaskId>(9000);
+            const std::array sources{root, CallingMachine(2, 3, DecisionPlanKind::BehaviorTree), TaskTree(3)};
+            const auto plan = fixture.Compile(sources, 1);
+            auto scene = SceneFixture(fixture, *plan);
+            scene.descriptor.cookedPlan = plan;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
+            REQUIRE(live.HasValue());
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            const auto units = plan->MaximumDecisionWorkUnits().value();
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {.workUnitsPerTick = units}}).Value();
+            auto publication = TestSupport::Publish(runtime, scene);
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            const auto inspect = [&](std::uint64_t tick) {
+                REQUIRE(scheduler->EvaluateAtDecision(tick).Value().failed == 0);
+                REQUIRE(scheduler->CommitAtIntentDispatch(tick).HasValue());
+                auto captured = runtime.CaptureAgentInspectionAtSafePoint(live.Value()->View(), agent, {});
+                REQUIRE(captured.HasValue());
+                return std::move(captured).Value();
+            };
+            const auto active = inspect(1);
+            REQUIRE(active.decisionTasks.size() == 4);
+            CHECK(active.omittedDecisionTasks == 0);
+            REQUIRE(fixture.probe.tasks.size() == 2);
+            for (std::size_t index = 0; index < 2; ++index) {
+                const auto &runner = active.decisionTasks[index * 2];
+                const auto &child = active.decisionTasks[index * 2 + 1];
+                CHECK(runner.occurrence.graph == Graph(2));
+                CHECK(runner.node == Node(1));
+                CHECK(runner.task == sources[1].executionTask);
+                CHECK(runner.execution.IsValid());
+                CHECK(child.occurrence.parent == runner.occurrence.occurrence);
+                CHECK(child.execution == fixture.probe.tasks[index]);
+            }
+            CHECK(active.decisionTasks[0].execution != active.decisionTasks[2].execution);
+            CHECK(inspect(2).decisionTasks.empty());
+            CHECK(fixture.probe.starts == 2);
+            CHECK(fixture.probe.resumes == 2);
         }
 
         TEST_CASE("A suspended cooked decision resumes under the same Scene agent generation",
@@ -385,6 +437,54 @@ namespace Horo::AI {
             CHECK_FALSE(fixture.probe.continuation.IsCurrent());
         }
 
+        TEST_CASE("Reactive loops wake between iterations without polling a running task",
+                  "[unit][ai][scene][decision_reservation][scheduler]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 1;
+            auto loop = TreeNode(2, DecisionControlKind::Loop);
+            loop.kind = BehaviorTreeNodeKind::Decorator;
+            loop.minimumChildren = 1;
+            loop.maximumChildren = 1;
+            loop.control.iterations = 3;
+            auto source = Tree(11, {TreeNode(1, DecisionControlKind::Root), loop, TreeNode(3, DecisionControlKind::Task)},
+                               {Edge(1, 1, 2), Edge(2, 2, 3)});
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto scene = SceneFixture(fixture, *plan);
+            scene.descriptor.cookedPlan = plan;
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            auto publication = TestSupport::Publish(runtime, scene);
+            REQUIRE(runtime
+                        .ActivateCookedDecisionsAtSafePoint({.jobs = jobs,
+                                                             .scheduler = {.mode = AiSchedulingMode::BestEffort},
+                                                             .agent = {.intervalTicks = 0},
+                                                             .timing = AiCookedDecisionTiming::BestEffortReactive})
+                        .HasValue());
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            const auto tick = [&](std::uint64_t number) {
+                const auto report = scheduler->EvaluateAtDecision(number);
+                REQUIRE(report.HasValue());
+                REQUIRE(report.Value().failed == 0);
+                REQUIRE(scheduler->CommitAtIntentDispatch(number).HasValue());
+                return report.Value().evaluated;
+            };
+            REQUIRE(tick(1) == 1);
+            CHECK(fixture.probe.starts == 1);
+            fixture.probe.succeedTick = 4;
+            REQUIRE(tick(2) == 1);
+            CHECK(fixture.probe.starts == 2);
+            CHECK(tick(3) == 0);
+            CHECK(fixture.probe.resumes == 0);
+            REQUIRE(fixture.probe.continuation.NotifyEvent() == AiTaskPublicationDisposition::Accepted);
+            REQUIRE(tick(4) == 1);
+            CHECK(fixture.probe.resumes == 1);
+            CHECK(tick(5) == 1);
+            CHECK(fixture.probe.starts == 3);
+            CHECK(fixture.probe.cleanups == 3);
+            CHECK(tick(6) == 0);
+        }
+
         TEST_CASE("Scene cooked tasks receive the admitted scheduler event after idle ticks",
                   "[unit][ai][scene][decision_reservation][scheduler]") {
             Fixture fixture;
@@ -508,6 +608,16 @@ namespace Horo::AI {
                                                              .timing = AiCookedDecisionTiming::BestEffortReactive})
                         .HasValue());
             auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
+            REQUIRE(live.HasValue());
+            const auto view = live.Value()->View();
+            TestSupport::ExpectError(runtime.ArmDecisionReplayAtSafePoint(agent, 1), AIErrors::RuntimeUnavailable);
+            REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, 1).HasValue());
             AiTaskPublicationDisposition feedback = AiTaskPublicationDisposition::Stale;
             bool reentrantRejected{};
             fixture.probe.onStart = [&] {
@@ -519,15 +629,83 @@ namespace Horo::AI {
             CHECK(reentrantRejected);
             CHECK(scheduler->EvaluateAtDecision(1).Value().evaluated == 1);
             CHECK(fixture.probe.resumes == 0);
+            TestSupport::ExpectError(runtime.TakeDecisionTraceAtSafePoint(view, agent, 1), AIErrors::SchedulerPhaseInvalid);
             REQUIRE(scheduler->CommitAtIntentDispatch(1).HasValue());
+            TestSupport::ExpectError(runtime.CaptureDecisionReplayAtSafePoint(view, 1, 4096), AIErrors::CanonicalStateInvalid);
+            const auto trace = runtime.TakeDecisionTraceAtSafePoint(view, agent, 1);
+            REQUIRE(trace.HasValue());
+            CHECK(trace.Value()->Header().blackboard.agent == agent);
+            CHECK(trace.Value()->Header().planDigest == plan->Digest());
+            CHECK(trace.Value()->Header().tick == 1);
 
             REQUIRE(scheduler->EvaluateAtDecision(2).Value().evaluated == 1);
             CHECK(fixture.probe.resumes == 1);
             CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
             REQUIRE(scheduler->CommitAtIntentDispatch(2).HasValue());
+            REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, 3).HasValue());
             CHECK(scheduler->EvaluateAtDecision(3).Value().evaluated == 0);
             REQUIRE(scheduler->CommitAtIntentDispatch(3).HasValue());
+            TestSupport::ExpectError(runtime.TakeDecisionTraceAtSafePoint(view, agent, 3), AIErrors::CanonicalRestoreStale);
             runtime.BeginShutdown();
+        }
+
+        TEST_CASE("Cooked decisions still observe subscribed writes when relevance suppresses their cadence",
+                  "[unit][ai][scene][decision_reservation][simulation-tier]") {
+            const auto writeTick = GENERATE(std::uint64_t{2}, std::uint64_t{3});
+            Fixture fixture;
+            fixture.probe.succeedTick = 100;
+            const auto watched = MakeIdentity<BlackboardKeyId>(1);
+            auto node = TreeNode(2, DecisionControlKind::Task);
+            node.requirements = {{.key = watched, .kind = BlackboardValueKind::Boolean, .source = Location()}};
+            auto source = Tree(11, {TreeNode(1, DecisionControlKind::Root), node}, {Edge(1, 1, 2)});
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto scene = SceneFixture(fixture, *plan);
+            scene.descriptor.cookedPlan = plan;
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            auto publication = TestSupport::Publish(runtime, scene);
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            const AiDecisionSimulationProfile relevance{.fullDistanceMillimeters = 1000,
+                                                        .reducedDistanceMillimeters = 2000,
+                                                        .suspensionDistanceMillimeters = 3000,
+                                                        .reducedIntervalTicks = 8,
+                                                        .demotionDelayTicks = 1};
+            REQUIRE(runtime
+                        .ActivateCookedDecisionsAtSafePoint(
+                            {.jobs = jobs,
+                             .scheduler = {.mode = AiSchedulingMode::BestEffort, .simulationProfile = relevance},
+                             .agent = {.intervalTicks = 4},
+                             .intents = std::make_shared<CommitProbe>(),
+                             .timing = AiCookedDecisionTiming::BestEffortExternalFeedback})
+                        .HasValue());
+            auto &scheduler = *runtime.TaskSchedulerAtSafePoint().Value();
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 2500}).HasValue());
+            REQUIRE(scheduler.EvaluateAtDecision(1).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(1).HasValue());
+            if (writeTick > 2) {
+                REQUIRE(scheduler.EvaluateAtDecision(2).Value().evaluated == 0);
+                REQUIRE(scheduler.CommitAtIntentDispatch(2).HasValue());
+            }
+
+            const auto capability = runtime.CapabilityAtSafePoint();
+            auto opened = capability.BeginBlackboardWrite(agent);
+            REQUIRE(opened.HasValue());
+            auto batch = std::move(opened).Value();
+            REQUIRE(batch.Stage({watched, BlackboardValue{BlackboardScalarValue{false}}}).HasValue());
+            REQUIRE(capability.CommitBlackboardWrite(agent, std::move(batch)).Value().changedKeyCount == 1);
+            CHECK(scheduler.EvaluateAtDecision(writeTick).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(writeTick).HasValue());
+            REQUIRE(scheduler.SimulationTier(agent).Value() == AiSimulationTier::EventOnly);
+            CHECK(fixture.probe.resumes == 1);
+            CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
+            CHECK(scheduler.EvaluateAtDecision(writeTick + 1).Value().evaluated == 0);
+            REQUIRE(scheduler.CommitAtIntentDispatch(writeTick + 1).HasValue());
+            REQUIRE(fixture.probe.continuation.IsCurrent());
+            REQUIRE(fixture.probe.continuation.NotifyEvent() == AiTaskPublicationDisposition::Accepted);
+            CHECK(scheduler.EvaluateAtDecision(writeTick + 2).Value().evaluated == 1);
+            REQUIRE(scheduler.CommitAtIntentDispatch(writeTick + 2).HasValue());
+            CHECK(fixture.probe.resumes == 2);
         }
 
         TEST_CASE("Event-only cooked graphs wake for active service and timeout deadlines",
@@ -593,6 +771,7 @@ namespace Horo::AI {
             bool sees{true};
             bool fails{};
             std::uint32_t evaluations{};
+            std::function<void()> onEvaluate;
         };
 
         class WakeSense final : public IPerceptionSenseProvider {
@@ -602,6 +781,8 @@ namespace Horo::AI {
             Result<std::size_t> Evaluate(const PerceptionSenseInput &input, std::span<PerceptionSenseSample> output,
                                          AiWorkBudget &budget) override {
                 ++control_.evaluations;
+                if (control_.onEvaluate)
+                    control_.onEvaluate();
                 if (control_.fails)
                     return Result<std::size_t>::Failure(MakeError(AIErrors::PerceptionProviderFailed));
                 for (std::size_t index = 0; index < input.candidates.size(); ++index) {
@@ -628,13 +809,14 @@ namespace Horo::AI {
             }}};
         }
 
-        /** @brief Captures both listener routes independently against the actual provider registrations. */
-        PerceptionDescriptorRegistry WakeSenseRegistry(const std::array<PerceptionSenseRegistration, 2> &registrations,
-                                                       const std::array<PerceptionListenerTypeId, 2> &ids,
+        /** @brief Captures the listener routes independently against the actual provider registrations. */
+        PerceptionDescriptorRegistry WakeSenseRegistry(const std::array<PerceptionSenseRegistration, 3> &registrations,
+                                                       const std::array<PerceptionListenerTypeId, 3> &ids,
                                                        const PerceptionCapabilitySet capabilities) {
-            const std::array senses{registrations[0].contract.sense, registrations[1].contract.sense};
-            const std::array stimuli{registrations[0].contract.stimulus, registrations[1].contract.stimulus};
-            std::array<PerceptionListenerDescriptor, 2> listeners{};
+            const std::array senses{registrations[0].contract.sense, registrations[1].contract.sense, registrations[2].contract.sense};
+            const std::array stimuli{registrations[0].contract.stimulus, registrations[1].contract.stimulus,
+                                     registrations[2].contract.stimulus};
+            std::array<PerceptionListenerDescriptor, 3> listeners{};
             for (std::size_t index = 0; index < listeners.size(); ++index) {
                 listeners[index].identity = ids[index];
                 listeners[index].origin = senses[index].origin;
@@ -673,6 +855,15 @@ namespace Horo::AI {
             authored.descriptor.cookedPlan = plan;
             WakeSenseControl primary;
             WakeSenseControl secondary;
+            WakeSenseControl expensive;
+            enum class BudgetScenario {
+                Full,
+                Rotate,
+                ExpireWhileWaiting,
+                MixedCosts
+            };
+            const auto budgetScenario =
+                GENERATE(BudgetScenario::Full, BudgetScenario::Rotate, BudgetScenario::ExpireWhileWaiting, BudgetScenario::MixedCosts);
             const PerceptionSenseTestSupport::InputFixture native;
             const auto listener = native.binding.listenerType;
             const auto otherListener = MakeIdentity<PerceptionListenerTypeId>(41);
@@ -680,17 +871,29 @@ namespace Horo::AI {
                 authored.agent.controller->requiredCapabilities.Union(AiCapabilitySet::Of(AiCapability::Perception));
             const auto sense = MakeIdentity<SenseTypeId>(20);
             const auto otherSense = MakeIdentity<SenseTypeId>(21);
-            const std::array registrations{RegisterWakeSense(sense, MakeIdentity<StimulusTypeId>(21), native.capabilities, primary),
-                                           RegisterWakeSense(otherSense, MakeIdentity<StimulusTypeId>(22), native.capabilities, secondary)};
+            const auto thirdSense = MakeIdentity<SenseTypeId>(22);
+            const auto thirdListener = MakeIdentity<PerceptionListenerTypeId>(42);
+            std::array registrations{RegisterWakeSense(sense, MakeIdentity<StimulusTypeId>(21), native.capabilities, primary),
+                                     RegisterWakeSense(otherSense, MakeIdentity<StimulusTypeId>(22), native.capabilities, secondary),
+                                     RegisterWakeSense(thirdSense, MakeIdentity<StimulusTypeId>(23), native.capabilities, expensive)};
+            if (budgetScenario == BudgetScenario::MixedCosts) {
+                registrations[1].contract.workUnits = 3;
+                registrations[2].contract.workUnits = 8;
+            }
             auto generation = PerceptionSenseGeneration::Capture(registrations, std::make_shared<std::atomic_bool>(true));
             REQUIRE(generation.HasValue());
-            authored.descriptor.perceptionEndpoints = std::make_shared<const AiControllerPerceptionEndpoints>(
-                AiControllerPerceptionEndpoints{.registry = std::make_shared<const PerceptionDescriptorRegistry>(
-                                                    WakeSenseRegistry(registrations, {listener, otherListener}, native.capabilities)),
-                                                .listeners = {listener, otherListener},
-                                                .sources = {sense, otherSense},
-                                                .decisionWatches = {{Node(2), listener}},
-                                                .blackboardProjection = keys});
+            auto endpoints = AiControllerPerceptionEndpoints{.registry = std::make_shared<const PerceptionDescriptorRegistry>(
+                                                                 WakeSenseRegistry(registrations, {listener, otherListener, thirdListener},
+                                                                                   native.capabilities)),
+                                                             .listeners = {listener, otherListener},
+                                                             .sources = {sense, otherSense},
+                                                             .decisionWatches = {{Node(2), listener}},
+                                                             .blackboardProjection = keys};
+            if (budgetScenario == BudgetScenario::MixedCosts) {
+                endpoints.listeners.push_back(thirdListener);
+                endpoints.sources.push_back(thirdSense);
+            }
+            authored.descriptor.perceptionEndpoints = std::make_shared<const AiControllerPerceptionEndpoints>(std::move(endpoints));
 
             auto malformed = authored.descriptor;
             auto wrongKeys = std::make_shared<AiControllerPerceptionEndpoints>(*malformed.perceptionEndpoints);
@@ -725,19 +928,14 @@ namespace Horo::AI {
                                                                                 .radiusMillimeters = 5000,
                                                                                 .visibleLayers = 1,
                                                                                 .workUnitsPerTick = 100}};
-            enum class BudgetScenario { Full, Rotate, ExpireWhileWaiting };
-            auto budgetScenario = BudgetScenario::Full;
-            SECTION("two agents with two listeners each share one listener allowance") {
-                budgetScenario = BudgetScenario::Rotate;
-            }
-            SECTION("a watched observation expires on the tick when another agent uses the sensing budget") {
-                budgetScenario = BudgetScenario::ExpireWhileWaiting;
+            if (budgetScenario == BudgetScenario::ExpireWhileWaiting)
                 sensing.execution->memory.memoryDurationSeconds = 0.001;
-            }
             if (budgetScenario != BudgetScenario::Full) {
                 sensing.execution->scheduling = AiScenePerceptionScheduling::RotateUnderBudget;
                 sensing.execution->workUnitsPerTick =
                     registrations.front().contract.workUnits + PerceptionSenseGeneration::ValidationWorkUnits + 1;
+                if (budgetScenario == BudgetScenario::MixedCosts)
+                    sensing.execution->workUnitsPerTick = 16;
             }
 
             JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
@@ -785,6 +983,24 @@ namespace Horo::AI {
                 CHECK(secondary.evaluations == 0);
                 return;
             }
+            if (budgetScenario == BudgetScenario::MixedCosts) {
+                // Costs 5, 6 and 11 leave only five units for the second agent on the first three ticks.
+                const auto work = [&] {
+                    return primary.evaluations * 5 + secondary.evaluations * 6 + expensive.evaluations * 11;
+                };
+                for (std::uint64_t tick = 1; tick <= 5; ++tick) {
+                    const auto before = work();
+                    (void)evaluate(tick);
+                    CHECK(work() - before <= sensing.execution->workUnitsPerTick);
+                }
+                CHECK(expensive.evaluations == 2);
+                for (const auto id : {1U, 2U}) {
+                    const auto memory = runtime.ReadPerceptionAtSafePoint(view, *view.Find(Runtime::SceneObjectId{id}));
+                    REQUIRE(memory.HasValue());
+                    CHECK(memory.Value().count == 3);
+                }
+                return;
+            }
             if (budgetScenario == BudgetScenario::Rotate) {
                 const auto first = *view.Find(Runtime::SceneObjectId{1});
                 const auto second = *view.Find(Runtime::SceneObjectId{2});
@@ -801,7 +1017,15 @@ namespace Horo::AI {
                 }
                 return;
             }
+            std::optional<Result<void>> prematureProjection;
+            primary.onEvaluate = [&] {
+                if (!prematureProjection)
+                    prematureProjection = runtime.PublishPerceptionBlackboardsAtBlackboardSync(view, spatial, 1);
+            };
             CHECK(evaluate(1) == 2);
+            primary.onEvaluate = {};
+            REQUIRE(prematureProjection.has_value());
+            TestSupport::ExpectError(*prematureProjection, AIErrors::SchedulerPhaseInvalid);
             const auto oldBoard = runtime.CaptureDecisionSnapshotAtSafePoint(agent);
             REQUIRE(oldBoard.HasValue());
             const auto oldSources = oldBoard.Value().Read(keys.sources);
@@ -848,17 +1072,33 @@ namespace Horo::AI {
                 REQUIRE(retained.HasValue());
                 REQUIRE(retained.Value().count == 1);
                 CHECK(retained.Value().entries[0].key.listener == otherListener);
-                const auto inspection = runtime.CaptureAgentInspectionAtSafePoint(view, agent, {});
-                REQUIRE(inspection.HasValue());
-                REQUIRE(inspection.Value().senseProviders.size() == 2);
-                CHECK_FALSE(inspection.Value().senseProviders[0].available);
-                CHECK(inspection.Value().senseProviders[1].available);
+                const auto checkPartialInspection = [&](const std::uint64_t tick) {
+                    const auto inspection = runtime.CaptureAgentInspectionAtSafePoint(view, agent, {});
+                    REQUIRE(inspection.HasValue());
+                    CHECK(inspection.Value().agent == agent);
+                    CHECK(inspection.Value().owner == recipient);
+                    CHECK(inspection.Value().decisionTick == tick);
+                    REQUIRE(inspection.Value().senseProviders.size() == 2);
+                    CHECK_FALSE(inspection.Value().senseProviders[0].available);
+                    CHECK(inspection.Value().senseProviders[1].available);
+                    REQUIRE(inspection.Value().stimuli.size() == 1);
+                    CHECK(inspection.Value().stimuli.front().key.listener == otherListener);
+                    const auto &failure = inspection.Value().perceptionFailure;
+                    REQUIRE(failure);
+                    CHECK(failure->domain.Value() == AIErrors::PerceptionProviderFailed.domain.Value());
+                    CHECK(failure->code.Value() == AIErrors::PerceptionProviderFailed.code.Value());
+                };
+                checkPartialInspection(6);
 
                 const auto failedPolls = primary.evaluations;
                 const auto activePolls = secondary.evaluations;
                 CHECK(evaluate(7) == 0);
                 CHECK(primary.evaluations == failedPolls);
                 CHECK(secondary.evaluations == activePolls + 2);
+                checkPartialInspection(7);
+                auto stale = agent;
+                ++stale.slot.generation;
+                TestSupport::ExpectError(runtime.CaptureAgentInspectionAtSafePoint(view, stale, {}), AIErrors::HandleInvalid);
                 secondary.fails = true;
                 CHECK(evaluate(8) == 0);
                 TestSupport::ExpectError(runtime.ReadPerceptionAtSafePoint(view, recipient), AIErrors::PerceptionProviderFailed);
@@ -970,8 +1210,10 @@ namespace Horo::AI {
             REQUIRE(scheduler->CommitAtIntentDispatch(2).HasValue());
 
             std::optional<Result<void>> nestedReplacement;
-            replacementFactory.beforeCreate = [&nestedReplacement, &runtime, agent, &previous, &replacement] {
+            std::optional<Result<void>> nestedTrace;
+            replacementFactory.beforeCreate = [&nestedReplacement, &nestedTrace, &runtime, agent, &previous, &replacement] {
                 if (!nestedReplacement.has_value()) {
+                    nestedTrace = runtime.ArmDecisionTraceAtSafePoint(agent, 3);
                     nestedReplacement = Result<void>::Success();
                     nestedReplacement = runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement);
                 }
@@ -983,6 +1225,8 @@ namespace Horo::AI {
             REQUIRE(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement).HasValue());
             REQUIRE(nestedReplacement.has_value());
             TestSupport::ExpectError(*nestedReplacement, AIErrors::SchedulerPhaseInvalid);
+            REQUIRE(nestedTrace.has_value());
+            TestSupport::ExpectError(*nestedTrace, AIErrors::SchedulerPhaseInvalid);
             CHECK(next.probe.factories == 1);
             CHECK(evaluationDuringAbortRejected);
             REQUIRE(old.probe.abortReasons.size() == 1);
@@ -1009,6 +1253,169 @@ namespace Horo::AI {
             CHECK(next.probe.tasks.front().slot.index == old.probe.tasks.front().slot.index + previous->Storage().taskSlots + 1);
             CHECK(old.probe.aborts == 1);
             CHECK(old.probe.cleanups == 1);
+        }
+
+        TEST_CASE("Scene controller reload preserves a complete population on rejection and admits future agents from the new catalog",
+                  "[unit][ai][scene][decision_reservation][scheduler][controller_reload]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 100;
+
+            struct ReloadFactory final {
+                Probe &probe;
+                int rejectOn{};
+            } factory{fixture.probe};
+
+            auto registration = Registration(fixture.probe);
+            registration.factory.userData = &factory;
+            registration.factory.create = [](void *user, std::span<const BehaviorTreeProperty> properties) -> IBehaviorTreeExecutor * {
+                auto &state = *static_cast<ReloadFactory *>(user);
+                if (state.rejectOn > 0 && --state.rejectOn == 0)
+                    return nullptr;
+                return Create(&state.probe, properties);
+            };
+            auto provider = DecisionNodeGeneration::Capture({&registration, 1}, fixture.admission);
+            REQUIRE(provider.HasValue());
+            fixture.providers = std::move(provider).Value();
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto leaf = TreeNode(3, DecisionControlKind::Task);
+            auto edited = Tree(11, {TreeNode(1, DecisionControlKind::Root), leaf}, {Edge(1, 1, 3)});
+            edited.executionTask = source.executionTask;
+            const auto prior = fixture.Compile(std::span{&source, 1}, 11);
+            const auto compatible = fixture.Compile(std::span{&source, 1}, 11);
+            const auto changed = fixture.Compile(std::span{&edited, 1}, 11);
+            edited.executionTask = {};
+            const auto withoutRunner = fixture.Compile(std::span{&edited, 1}, 11);
+            auto authored = SceneFixture(fixture, *prior);
+            authored.descriptor.cookedPlan = prior;
+            auto unrelated = authored.descriptor;
+            unrelated.controller = MakeIdentity<ControllerTypeId>(99);
+            auto unoccupied = authored.descriptor;
+            unoccupied.controller = MakeIdentity<ControllerTypeId>(98);
+
+            const auto components = [&](const std::uint64_t id, const ControllerTypeId controller) {
+                auto agent = authored.agent.agent;
+                agent.agent = MakeIdentity<AgentId>(id);
+                auto binding = *authored.agent.controller;
+                binding.controller = controller;
+                return Runtime::RuntimeComponentSet{.aiAgent = agent, .aiController = binding};
+            };
+            const auto controller = authored.descriptor.controller;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = components(1, controller)});
+            builder.Add({.object = {2}, .components = components(2, controller)});
+            builder.Add({.object = {3}, .components = components(3, unrelated.controller)});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            REQUIRE(runtime.UseCookedControllerCatalogAtSafePoint({authored.descriptor, unrelated, unoccupied}).HasValue());
+            CHECK_FALSE(runtime.ReadCookedControllerPlanAtSafePoint(controller));
+            Assets::AssetRegistry registry;
+            REQUIRE(registry.Publish(std::vector<Assets::AssetRecord>{}).status == Assets::AssetRegistryBuildStatus::Complete);
+            Assets::MemoryAssetProvider bytes;
+            Assets::AssetLoadService loads{jobs, bytes};
+            Runtime::RuntimeSceneService scenes{registry, loads, {}, authored.binding.scene};
+            REQUIRE(scenes
+                        .AddActivationParticipant(
+                            std::make_unique<AiSceneActivationParticipant>(runtime, std::span<const AiControllerDescriptor>{}))
+                        .HasValue());
+            REQUIRE(scenes.AddStructuralParticipant(runtime.MakeStructuralParticipant({})).HasValue());
+            REQUIRE(scenes.Startup({}).HasValue());
+            REQUIRE(scenes.QueuePreparation(definition.Value()).HasValue());
+            const CancellationToken cancellation;
+            const auto cutoff = [&](const std::uint64_t frame) {
+                REQUIRE(scenes
+                            .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
+                                     {.frameNumber = frame, .cancellation = cancellation})
+                            .HasValue());
+            };
+            cutoff(1);
+            auto scene = scenes.ActiveScene();
+            REQUIRE(scene);
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == prior);
+            TestSupport::ExpectError(runtime.ReplaceCookedControllerAtSafePoint(*scene, unoccupied.controller, prior, withoutRunner),
+                                     AIErrors::TaskContextInvalid);
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, unoccupied.controller, prior, compatible).HasValue());
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            std::vector<AiTaskContinuation> starts;
+            starts.reserve(8);
+            fixture.probe.onStart = [&] {
+                starts.push_back(fixture.probe.continuation);
+            };
+            const auto tick = [&](const std::uint64_t value) {
+                REQUIRE(scheduler->EvaluateAtDecision(value).HasValue());
+                REQUIRE(scheduler->CommitAtIntentDispatch(value).HasValue());
+            };
+            tick(1);
+            REQUIRE(starts.size() == 3);
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, controller, prior, compatible).HasValue());
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == compatible);
+            const auto first = starts[0];
+            const auto second = starts[1];
+            const auto unrelatedTask = starts[2];
+            CHECK(first.IsCurrent());
+            CHECK(second.IsCurrent());
+            CHECK(fixture.probe.aborts == 0);
+
+            factory.rejectOn = 2;
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, controller, compatible, changed).HasError());
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == compatible);
+            CHECK(factory.rejectOn == 0);
+            CHECK(first.IsCurrent());
+            CHECK(second.IsCurrent());
+            CHECK(unrelatedTask.IsCurrent());
+            CHECK(fixture.probe.aborts == 0);
+
+            const auto spawn = [&](const std::uint64_t id, const std::uint64_t frame) {
+                Runtime::SceneCommandBuffer commands;
+                const Runtime::SceneStructuralAdmission admission{scene->RuntimeId(), registry.Snapshot().Revision()};
+                REQUIRE(
+                    commands
+                        .CreateGroup({{.info = {.authoredObject = Runtime::SceneObjectId{id}, .components = components(id, controller)}}},
+                                     {}, admission)
+                        .HasValue());
+                const auto queued = scenes.QueueTrackedStructuralCommands(std::move(commands));
+                REQUIRE(queued.HasValue());
+                cutoff(frame);
+                REQUIRE(queued.Value()->Complete());
+                REQUIRE(queued.Value()->ResultValue());
+                scene = scenes.ActiveScene();
+                REQUIRE(scene);
+            };
+            spawn(4, 2);
+            tick(2);
+            REQUIRE(starts.size() == 4);
+            CHECK(starts.back().Operation().taskDefinition == first.Operation().taskDefinition);
+
+            auto shadow = Runtime::RuntimeScene::Create(definition.Value(), Runtime::SceneRuntimeId{81});
+            REQUIRE(shadow.HasValue());
+            AiSceneActivationParticipant shadowOwner{runtime, {}};
+            auto stale = shadowOwner.Prepare(definition.Value(), shadow.Value()->View());
+            REQUIRE(stale.HasValue());
+            REQUIRE(stale.Value()->ValidatePublication().HasValue());
+            REQUIRE(runtime.ReplaceCookedControllerAtSafePoint(*scene, controller, compatible, changed).HasValue());
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(controller) == changed);
+            CHECK(runtime.ReadCookedControllerPlanAtSafePoint(unrelated.controller) == prior);
+            TestSupport::ExpectError(stale.Value()->ValidatePublication(), AIErrors::DecisionAssetActivationInvalid);
+            CHECK_FALSE(first.IsCurrent());
+            CHECK_FALSE(second.IsCurrent());
+            CHECK(unrelatedTask.IsCurrent());
+            CHECK(fixture.probe.aborts == 3);
+            CHECK(starts.size() == 4);
+
+            spawn(5, 3);
+            tick(3);
+            REQUIRE(starts.size() == 8);
+            const auto spawned = runtime.CapabilityAtSafePoint().ResolveAgent(MakeIdentity<AgentId>(5));
+            REQUIRE(spawned.HasValue());
+            const auto latest = std::ranges::find_if(starts, [&](const auto &task) {
+                return task.Operation().agent == spawned.Value();
+            });
+            REQUIRE(latest != starts.end());
+            CHECK(latest->Operation().taskDefinition == leaf.task);
+            CHECK(unrelatedTask.IsCurrent());
         }
 
         TEST_CASE("Scene decision reload publishes a migrated Blackboard and retires the old generation at one cutoff",
@@ -1088,6 +1495,47 @@ namespace Horo::AI {
             REQUIRE(scheduler->EvaluateAtDecision(3).Value().failed == 0);
             REQUIRE(scheduler->CommitAtIntentDispatch(3).HasValue());
             CHECK(next.probe.starts == 1);
+        }
+
+        TEST_CASE("Scene recook preserves pending decision evidence until the host consumes or discards it",
+                  "[unit][ai][scene][decision_reservation][scheduler]") {
+            Fixture fixture;
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto previous = fixture.Compile(std::span{&source, 1}, 11);
+            const auto replacement = fixture.Compile(std::span{&source, 1}, 11);
+            REQUIRE(previous != replacement);
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            auto scene = SceneFixture(fixture, *previous);
+            scene.descriptor.cookedPlan = previous;
+            auto publication = TestSupport::Publish(runtime, scene);
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+
+            SECTION("an armed replay can be discarded before evaluation") {
+                REQUIRE(runtime.ArmDecisionReplayAtSafePoint(agent, 1).HasValue());
+                TestSupport::ExpectError(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement),
+                                         AIErrors::SchedulerPhaseInvalid);
+                runtime.DiscardDecisionReplayAtSafePoint(agent, 1);
+            }
+            SECTION("an evaluated trace remains readable after dispatch") {
+                Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+                builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
+                auto definition = std::move(builder).Build();
+                REQUIRE(definition.HasValue());
+                const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
+                REQUIRE(live.HasValue());
+                auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+                REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, 1).HasValue());
+                REQUIRE(scheduler->EvaluateAtDecision(1).Value().evaluated == 1);
+                REQUIRE(scheduler->CommitAtIntentDispatch(1).HasValue());
+                TestSupport::ExpectError(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement),
+                                         AIErrors::SchedulerPhaseInvalid);
+                const auto trace = runtime.TakeDecisionTraceAtSafePoint(live.Value()->View(), agent, 1);
+                REQUIRE(trace.HasValue());
+                CHECK(trace.Value()->Header().planDigest == previous->Digest());
+            }
+            REQUIRE(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement).HasValue());
         }
 
         TEST_CASE("A compatible Scene recook retains the exact running task and detached completion",
@@ -1354,6 +1802,7 @@ namespace Horo::AI {
                 CHECK_FALSE(runtime.ReadDecisionFailureAtSafePoint(scene.Value()->View()).Value());
                 CHECK(fixture.probe.starts == 1);
             }
+            REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent.handle, failureTick).HasValue());
             const auto evaluated = scheduler.Value()->EvaluateAtDecision(failureTick);
             REQUIRE(evaluated.HasValue());
             CHECK(evaluated.Value().failed == 0);
@@ -1364,6 +1813,28 @@ namespace Horo::AI {
             CHECK(fixture.probe.starts == 2);
             CHECK(fixture.probe.resumes == failureTick - 1);
             CHECK(fixture.probe.cleanups == 2);
+            const auto view = scene.Value()->View();
+            const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+            REQUIRE(foreign.HasValue());
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE(foreignView.Find({1}) == view.Find({1}));
+            REQUIRE_FALSE(view.SameIncarnation(foreignView));
+            const auto foreignDiagnostic = runtime.ReadDecisionFailureAtSafePoint(foreignView);
+            CHECK(foreignDiagnostic.HasError());
+            if (foreignDiagnostic.HasError())
+                TestSupport::ExpectError(foreignDiagnostic, AIErrors::TaskContextInvalid);
+            const auto foreignTrace = runtime.TakeDecisionTraceAtSafePoint(foreignView, agent.handle, failureTick);
+            CHECK(foreignTrace.HasError());
+            if (foreignTrace.HasError())
+                TestSupport::ExpectError(foreignTrace, AIErrors::CanonicalRestoreStale);
+            const auto trace = runtime.TakeDecisionTraceAtSafePoint(view, agent.handle, failureTick);
+            CHECK(trace.HasValue());
+            if (trace.HasValue()) {
+                CHECK(trace.Value()->Header().tick == failureTick);
+                CHECK(trace.Value()->Header().planDigest == plan->Digest());
+            }
+            TestSupport::ExpectError(runtime.TakeDecisionTraceAtSafePoint(view, agent.handle, failureTick),
+                                     AIErrors::CanonicalRestoreStale);
             const auto diagnostic = runtime.ReadDecisionFailureAtSafePoint(scene.Value()->View());
             REQUIRE(diagnostic.HasValue());
             REQUIRE(diagnostic.Value().has_value() == advisory);
@@ -1481,12 +1952,38 @@ namespace Horo::AI {
             Sha256Digest queryContent;
         };
 
+        /** @brief Declares the same typed write on every graph family tested below. */
+        DecisionBlackboardRequirement PointOutput(BlackboardKeyId key) {
+            return {.key = key,
+                    .kind = BlackboardValueKind::WorldCoordinate,
+                    .access = BlackboardKeyAccess::ReadWrite,
+                    .source = Location()};
+        }
+
+        /** @brief Binds the authored query to a task with its own execution plan. */
+        DecisionGraphSource PointDecisionSource(DecisionPlanKind family, BlackboardKeyId key, const DecisionNodeContract &contract) {
+            if (family == DecisionPlanKind::Utility) {
+                auto source = UtilitySource();
+                auto &action = std::get<UtilityDecisionSource>(source.body).options.front();
+                action.properties = contract.properties;
+                action.provider.requirements = {PointOutput(key)};
+                return source;
+            }
+            auto task = TreeNode(2, DecisionControlKind::Task);
+            task.properties = contract.properties;
+            task.requirements = {PointOutput(key)};
+            return Tree(11, {TreeNode(1, DecisionControlKind::Root), task}, {Edge(1, 1, 2)});
+        }
+
         /** @brief Admits one reference-free Scene-owned query and its authored cooked decision. */
-        PointDecision PreparePointDecision(Fixture &fixture) {
+        PointDecision PreparePointDecision(Fixture &fixture, DecisionPlanKind family = DecisionPlanKind::BehaviorTree) {
             const auto key = MakeIdentity<BlackboardKeyId>(22);
-            const std::array keys{BlackboardKeyDescriptor{.key = key,
-                                                          .kind = BlackboardValueKind::WorldCoordinate,
-                                                          .presence = BlackboardKeyPresence::Optional}};
+            std::vector<BlackboardKeyDescriptor> keys{
+                {.key = key, .kind = BlackboardValueKind::WorldCoordinate, .presence = BlackboardKeyPresence::Optional}};
+            if (family == DecisionPlanKind::Utility)
+                keys.push_back({.key = MakeIdentity<BlackboardKeyId>(101),
+                                .kind = BlackboardValueKind::Scalar,
+                                .defaultValue = BlackboardValue{BlackboardScalarValue{1.0}}});
             auto schema = BlackboardSchema::Capture({.identity = SchemaId(), .keys = keys});
             REQUIRE(schema.HasValue());
             fixture.schema = std::make_shared<const BlackboardSchema>(std::move(schema).Value());
@@ -1508,36 +2005,68 @@ namespace Horo::AI {
             auto providers = DecisionNodeGeneration::Capture({&registration, 1}, fixture.admission);
             REQUIRE(providers.HasValue());
             fixture.providers = std::move(providers).Value();
-            auto task = TreeNode(2, DecisionControlKind::Task);
-            task.properties = registration.contract.properties;
-            task.requirements = {
-                {.key = key, .kind = BlackboardValueKind::WorldCoordinate, .access = BlackboardKeyAccess::ReadWrite, .source = Location()}};
-            auto graph = Tree(11, {TreeNode(1, DecisionControlKind::Root), task}, {Edge(1, 1, 2)});
+            auto graph = PointDecisionSource(family, key, registration.contract);
             graph.executionTask = MakeIdentity<TaskId>(9000);
-            return {key, fixture.Compile(std::span{&graph, 1}, 11), std::move(queryPlan).Value(), std::move(registry).Value(),
-                    ComputeSha256(std::as_bytes(std::span{cookedQuery.Value()}))};
+            return {key, fixture.Compile(std::span{&graph, 1}, graph.asset.Value()), std::move(queryPlan).Value(),
+                    std::move(registry).Value(), ComputeSha256(std::as_bytes(std::span{cookedQuery.Value()}))};
+        }
+
+        TEST_CASE("Direct state actions reject query bindings before publishing a decision plan", "[unit][ai][decision_reservation][eqs]") {
+            Fixture fixture;
+            const auto prepared = PreparePointDecision(fixture);
+            auto graph = TerminalMachine(11);
+            auto &state = std::get<StateMachineAssetDescriptor>(graph.body).states.front();
+            state.entry = MakeIdentity<TaskId>(5002);
+            state.entryProvider = StateMachineProviderAction{{.id = Node(2),
+                                                              .type = Type(501),
+                                                              .descriptorVersion = {1, 1},
+                                                              .requirements = {PointOutput(prepared.key)},
+                                                              .source = Location()},
+                                                             fixture.providers->Contracts().front().properties};
+            const auto rejected = DecisionGraphCompiler::Compile(graph.asset, std::span{&graph, 1}, fixture.Environment());
+            REQUIRE(rejected.HasValue());
+            CHECK_FALSE(rejected.Value().plan);
+            CHECK(rejected.Value().validation.HasErrors());
+            CHECK(fixture.probe.factories == 0);
         }
 
         TEST_CASE("Cooked Scene query tasks wake on both publication boundaries and inherit agent retirement",
                   "[unit][ai][scene][decision_reservation][scheduler][eqs]") {
+            const auto family = GENERATE(DecisionPlanKind::BehaviorTree, DecisionPlanKind::Utility);
             const bool eventOnly = GENERATE(false, true);
+            bool replaceBeforeOutput = false;
+            SECTION("current result reaches BlackboardSync") {}
+            SECTION("a structural replacement cancels an already-ready output") {
+                replaceBeforeOutput = true;
+            }
             Fixture fixture;
-            auto preparedDecision = PreparePointDecision(fixture);
+            auto preparedDecision = PreparePointDecision(fixture, family);
             const auto &plan = preparedDecision.decision;
             const auto key = preparedDecision.key;
             auto scene = SceneFixture(fixture, *plan);
             scene.descriptor.cookedPlan = plan;
             Runtime::SceneDefinitionBuilder builder{{7}, {1}};
-            builder.Add({.object = {1}});
+            builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
             const auto definition = std::move(builder).Build();
             REQUIRE(definition.HasValue());
             const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
             REQUIRE(live.HasValue());
+            const auto view = live.Value()->View();
+            const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+            REQUIRE(foreign.HasValue());
+            const auto foreignView = foreign.Value()->View();
+            REQUIRE(foreignView.Find({1}) == view.Find({1}));
+            REQUIRE_FALSE(view.SameIncarnation(foreignView));
             auto owner = std::make_shared<PointQueryOwner>(*live.Value(), scene.owner, std::move(preparedDecision.query),
                                                            std::move(preparedDecision.registry));
             JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
             auto runtime = std::move(AiSceneRuntime::Create()).Value();
-            auto publication = TestSupport::Publish(runtime, scene);
+            const std::array descriptors{scene.descriptor};
+            AiSceneActivationParticipant participant{runtime, descriptors};
+            auto publication = participant.Prepare(definition.Value(), view);
+            REQUIRE(publication.HasValue());
+            REQUIRE(publication.Value()->ValidatePublication().HasValue());
+            publication.Value()->Publish();
 
             TestSupport::ExpectError(runtime.ActivateCookedDecisionsAtSafePoint({jobs, {}, {}}), AIErrors::CapabilityUnavailable);
             CHECK(runtime.TaskSchedulerAtSafePoint().HasError());
@@ -1545,6 +2074,7 @@ namespace Horo::AI {
             AiSceneCookedDecisionExecution execution{jobs, {}, {}, owner};
             if (eventOnly) {
                 execution.scheduler.mode = AiSchedulingMode::BestEffort;
+                execution.scheduler.evaluationsPerTick = 1;
                 execution.agent.intervalTicks = 0;
                 execution.timing = AiCookedDecisionTiming::BestEffortReactive;
             }
@@ -1562,12 +2092,77 @@ namespace Horo::AI {
             REQUIRE(owner->task);
             const auto agent = owner->observed->agent;
             bool published = false;
+            std::size_t resultPublications{};
             std::size_t resumedSlices{};
             for (std::uint64_t tick = 1; tick < 16 && !published; ++tick) {
+                if (replaceBeforeOutput && resultPublications == 1) {
+                    Runtime::SceneCommandBuffer commands;
+                    REQUIRE(commands.Create({}).IsValid());
+                    REQUIRE(live.Value()->Commit(std::move(commands)).HasValue());
+                    const auto current = live.Value()->View();
+                    REQUIRE(current.SameIncarnation(view));
+                    REQUIRE_FALSE(view.IsCurrent());
+                    REQUIRE(current.Get(scene.owner).HasValue());
+
+                    std::optional<DecisionQueryPublication> observed;
+                    TestSupport::ExpectError(runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, current, tick, &observed),
+                                             AIErrors::EnvironmentQueryContextStale);
+                    CHECK_FALSE(observed);
+                    CHECK(owner->task->ActiveAgent() == agent);
+
+                    if (eventOnly) {
+                        const AgentHandle urgent{agent.incarnation, {1, 1}};
+                        auto blocker = std::make_shared<SchedulerTestSupport::Probe>();
+                        REQUIRE(scheduler.Value()
+                                    ->Register(urgent, MakeIdentity<AgentId>(99), {.priority = AiTaskPriority::Urgent}, plan, blocker)
+                                    .HasValue());
+                        const auto saturated = scheduler.Value()->EvaluateAtDecision(tick);
+                        REQUIRE(saturated.HasValue());
+                        CHECK(saturated.Value().deferred == 1);
+                        CHECK(blocker->evaluations == 1);
+                        REQUIRE(scheduler.Value()->CommitAtIntentDispatch(tick).HasValue());
+                        REQUIRE(scheduler.Value()->Unregister(urgent).HasValue());
+                        ++tick;
+                        CHECK_FALSE(runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, current, tick, &observed).Value());
+                    }
+                    const auto cancelled = scheduler.Value()->EvaluateAtDecision(tick);
+                    REQUIRE(cancelled.HasValue());
+                    CHECK(cancelled.Value().evaluated == 1);
+                    CHECK(cancelled.Value().failed == 0);
+                    REQUIRE(scheduler.Value()->CommitAtIntentDispatch(tick).HasValue());
+                    CHECK_FALSE(owner->task->ActiveAgent().IsValid());
+                    const auto snapshot = runtime.CaptureDecisionSnapshotAtSafePoint(agent);
+                    REQUIRE(snapshot.HasValue());
+                    CHECK_FALSE(snapshot.Value().Read(key).Value());
+                    CHECK_FALSE(observed);
+                    CHECK(owner->admissions == 1);
+                    if (eventOnly) {
+                        const auto idle = scheduler.Value()->EvaluateAtDecision(tick + 1);
+                        REQUIRE(idle.HasValue());
+                        CHECK(idle.Value().evaluated == 0);
+                        REQUIRE(scheduler.Value()->CommitAtIntentDispatch(tick + 1).HasValue());
+                    }
+                    return;
+                }
                 if (tick != 1) {
-                    const auto sync = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, live.Value()->View(), tick);
+                    std::optional<DecisionQueryPublication> rejectedPublication;
+                    const auto rejected = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, foreignView, tick, &rejectedPublication);
+                    CHECK(rejected.HasError());
+                    if (rejected.HasError())
+                        TestSupport::ExpectError(rejected, AIErrors::EnvironmentQueryContextStale);
+                    CHECK_FALSE(rejectedPublication);
+                    std::optional<DecisionQueryPublication> observed;
+                    const auto sync = runtime.SyncDecisionQueryAtBlackboardSync(*owner->task, view, tick, &observed);
                     REQUIRE(sync.HasValue());
                     published = sync.Value();
+                    if (observed) {
+                        CHECK(observed->status == QueryExecutionStatus::Completed);
+                        CHECK(observed->blackboardCommitted == published);
+                        if (!observed->blackboardCommitted)
+                            ++resultPublications;
+                    }
+                    if (published)
+                        CHECK(observed);
                     const auto snapshot = runtime.CaptureDecisionSnapshotAtSafePoint(agent);
                     REQUIRE(snapshot.HasValue());
                     const auto value = snapshot.Value().Read(key);
@@ -1586,12 +2181,147 @@ namespace Horo::AI {
                 AiWorkBudget budget{tick < 3 ? 0U : 128U};
                 owner->task->AdvanceQuery(tick, {budget, budget, budget});
             }
+            CHECK(resultPublications == 1);
             REQUIRE(published);
             if (eventOnly)
                 CHECK(resumedSlices == 2);
             CHECK_FALSE(owner->task->ActiveAgent().IsValid());
             runtime.BeginShutdown();
             CHECK(owner->observed->IsCancellationRequested());
+        }
+
+        /** @brief Rejects the detached resource transaction after its AI identity phase prepared. */
+        class RejectReplayResourceReplacement final : public Runtime::SceneStructuralParticipant {
+        public:
+            Runtime::SceneStructuralOwner Owner() const noexcept override {
+                return Runtime::SceneStructuralOwner::Gameplay;
+            }
+
+            Result<std::unique_ptr<Runtime::SceneStructuralCandidate>> Prepare(const Runtime::RuntimeSceneView &,
+                                                                               std::span<const Runtime::RuntimeEntityView>,
+                                                                               std::span<const Runtime::EntityRef>) override {
+                return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(MakeError(AIErrors::SceneActivationInvalid));
+            }
+        };
+
+        TEST_CASE("Cooked decision replay cannot adopt a resource transaction published after evaluation starts",
+                  "[unit][ai][scene][decision_reservation][replay]") {
+            enum class Boundary {
+                Observed,
+                Evaluating,
+                Armed,
+                Inspection,
+                Rejected
+            };
+            const auto boundary =
+                GENERATE(Boundary::Observed, Boundary::Evaluating, Boundary::Armed, Boundary::Inspection, Boundary::Rejected);
+            Fixture fixture;
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto authored = SceneFixture(fixture, *plan);
+            authored.descriptor.cookedPlan = plan;
+            const std::array descriptors{authored.descriptor};
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = authored.agent.agent, .aiController = authored.agent.controller}});
+            builder.Add({.object = {2}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            Assets::AssetRegistry registry;
+            REQUIRE(registry.Publish(std::vector<Assets::AssetRecord>{}).status == Assets::AssetRegistryBuildStatus::Complete);
+            Assets::MemoryAssetProvider bytes;
+            Assets::AssetLoadService loads{jobs, bytes};
+            Runtime::RuntimeSceneService scenes{registry, loads, {}, authored.binding.scene};
+            REQUIRE(scenes.AddActivationParticipant(std::make_unique<AiSceneActivationParticipant>(runtime, descriptors)).HasValue());
+            REQUIRE(scenes.AddStructuralParticipant(runtime.MakeStructuralParticipant(descriptors)).HasValue());
+            if (boundary == Boundary::Rejected)
+                REQUIRE(scenes.AddStructuralParticipant(std::make_unique<RejectReplayResourceReplacement>()).HasValue());
+            REQUIRE(scenes.Startup({}).HasValue());
+            REQUIRE(scenes.QueuePreparation(definition.Value()).HasValue());
+            const CancellationToken cancellation;
+            const auto cutoff = [&](const std::uint64_t frame) {
+                REQUIRE(scenes
+                            .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
+                                     {.frameNumber = frame, .cancellation = cancellation})
+                            .HasValue());
+            };
+            cutoff(1);
+            const auto original = scenes.ActiveScene();
+            REQUIRE(original);
+            const auto unrelated = original->Find({2});
+            REQUIRE(unrelated);
+            const auto agent = runtime.CapabilityAtSafePoint().ResolveAgent(authored.agent.agent.agent).Value();
+            const auto scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+
+            constexpr std::uint64_t tick = 1;
+            constexpr std::size_t canonicalBudget = 4096;
+            if (boundary == Boundary::Inspection)
+                REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, tick).HasValue());
+            else
+                REQUIRE(runtime.ArmDecisionReplayAtSafePoint(agent, tick).HasValue());
+            const auto evaluate = [&](const std::uint64_t fixedTick) {
+                REQUIRE(scheduler->EvaluateAtDecision(fixedTick).Value().evaluated == 1);
+                REQUIRE(scheduler->CommitAtIntentDispatch(fixedTick).HasValue());
+            };
+            if (boundary != Boundary::Armed && boundary != Boundary::Evaluating)
+                evaluate(tick);
+
+            const auto revision = original->StructuralRevision();
+            const Runtime::SceneStructuralAdmission admission{original->RuntimeId(), registry.Snapshot().Revision()};
+            Runtime::SceneCommandBuffer replacement;
+            replacement.Destroy(*unrelated);
+            REQUIRE(replacement.CreateGroup({{.info = {.authoredObject = Runtime::SceneObjectId{2}}}}, {}, admission).HasValue());
+            const auto tracked = scenes.QueueTrackedStructuralCommands(std::move(replacement));
+            REQUIRE(tracked.HasValue());
+            if (boundary == Boundary::Evaluating) {
+                fixture.probe.onStart = [&] {
+                    cutoff(2);
+                };
+                evaluate(tick);
+                fixture.probe.onStart = {};
+            } else {
+                cutoff(2);
+            }
+            const auto current = scenes.ActiveScene();
+            REQUIRE(current);
+            REQUIRE(current->SameIncarnation(*original));
+            REQUIRE(tracked.Value()->Complete());
+            if (boundary == Boundary::Rejected) {
+                REQUIRE(tracked.Value()->Failure());
+                CHECK(tracked.Value()->Failure()->code.Value() == AIErrors::SceneActivationInvalid.code.Value());
+                CHECK(current->StructuralRevision() == revision);
+                CHECK(current->Find({2}) == unrelated);
+            } else {
+                REQUIRE(tracked.Value()->ResultValue());
+                CHECK(current->StructuralRevision() > revision);
+                REQUIRE(current->Find({2}));
+                CHECK(current->Find({2}) != unrelated);
+            }
+            CHECK(runtime.CapabilityAtSafePoint().ResolveAgent(authored.agent.agent.agent).Value() == agent);
+
+            if (boundary == Boundary::Armed)
+                evaluate(tick);
+            if (boundary == Boundary::Observed || boundary == Boundary::Evaluating) {
+                TestSupport::ExpectError(runtime.CaptureDecisionReplayAtSafePoint(*current, tick, canonicalBudget),
+                                         AIErrors::CanonicalRestoreStale);
+                REQUIRE(runtime.TakeDecisionTraceAtSafePoint(*current, agent, tick).HasValue());
+                REQUIRE(runtime.ArmDecisionReplayAtSafePoint(agent, tick + 1).HasValue());
+                evaluate(tick + 1);
+                const auto next = runtime.CaptureDecisionReplayAtSafePoint(*current, tick + 1, canonicalBudget);
+                REQUIRE(next.HasValue());
+                CHECK(next.Value().sceneStructureRevision == current->StructuralRevision());
+            } else if (boundary == Boundary::Inspection) {
+                const auto trace = runtime.TakeDecisionTraceAtSafePoint(*current, agent, tick);
+                REQUIRE(trace.HasValue());
+                CHECK(trace.Value()->Header().tick == tick);
+            } else {
+                const auto replay = runtime.CaptureDecisionReplayAtSafePoint(*current, tick, canonicalBudget);
+                REQUIRE(replay.HasValue());
+                CHECK(replay.Value().sceneStructureRevision == current->StructuralRevision());
+            }
         }
 
         /** @brief Hashes explicitly selected fixture values without serializing host memory layout. */

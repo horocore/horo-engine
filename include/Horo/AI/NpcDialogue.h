@@ -54,6 +54,12 @@ namespace Horo::AI {
         NpcDialogueRoute route;
         std::uint64_t providerGeneration{};
         std::span<const NpcDialogueFactId> fields; /**< Explicitly permitted fields in increasing ID order. */
+        CancellationToken lifetime{};              /**< Optional revocation of this field grant independently of endpoint approval. */
+
+        /** @brief A replacement grant cannot renew an earlier disclosure, even with identical fields. */
+        [[nodiscard]] bool HasLiveLifetime(const CancellationToken &captured) const noexcept {
+            return lifetime == captured && !lifetime.IsCancellationRequested();
+        }
 
         /** @brief Checks the bounded disclosure list before it authorizes a request or cue.
          * @return Whether all field IDs are valid, strictly increasing, and within the turn capacity.
@@ -97,9 +103,9 @@ namespace Horo::AI {
          * @return A complete bounded turn or an error before any provider data is exposed.
          */
         [[nodiscard]] static Result<NpcDialogueTurn> Capture(const NpcDialogueRequestIdentity &identity, const NpcDialogueRoute &route,
-                                                            const NpcDialogueGrant &grant, std::span<const NpcDialogueFact> facts,
-                                                            std::span<const NpcDialogueCueId> cues, NpcDialogueCueId fallback,
-                                                            std::uint64_t deadlineTick);
+                                                             const NpcDialogueGrant &grant, std::span<const NpcDialogueFact> facts,
+                                                             std::span<const NpcDialogueCueId> cues, NpcDialogueCueId fallback,
+                                                             std::uint64_t deadlineTick);
 
         NpcDialogueTurn(const NpcDialogueTurn &) = delete;
         NpcDialogueTurn &operator=(const NpcDialogueTurn &) = delete;
@@ -113,8 +119,8 @@ namespace Horo::AI {
          * @return Call-duration view for immediate dispatch on the owner lane, or no payload on denial or expiry.
          */
         [[nodiscard]] std::optional<std::span<const NpcDialogueFact>> Context(const NpcDialogueRequestIdentity &current,
-                                                                            const NpcDialogueGrant &grant, std::uint64_t tick,
-                                                                            const CancellationToken &cancellation) const noexcept;
+                                                                              const NpcDialogueGrant &grant, std::uint64_t tick,
+                                                                              const CancellationToken &cancellation) const noexcept;
 
         /** @brief Consumes the reply once, selecting an allowed cue or the deterministic fallback.
          * @param current Current local identity. @param grant Current disclosure grant.
@@ -122,9 +128,9 @@ namespace Horo::AI {
          * @param cancellation Turn cancellation token. @param reply Approved decoder outcome, or empty on failure.
          * @return Presentation-only outcome. Stale, cancelled and consumed turns produce no cue.
          */
-        [[nodiscard]] NpcDialogueOutcome Resolve(const NpcDialogueRequestIdentity &current, const NpcDialogueGrant &grant, std::uint64_t tick,
-                                                  const CancellationToken &cancellation,
-                                                  const std::optional<NpcDialogueReply> &reply) noexcept;
+        [[nodiscard]] NpcDialogueOutcome Resolve(const NpcDialogueRequestIdentity &current, const NpcDialogueGrant &grant,
+                                                 std::uint64_t tick, const CancellationToken &cancellation,
+                                                 const std::optional<NpcDialogueReply> &reply) noexcept;
 
     private:
         NpcDialogueTurn() = default;
@@ -132,6 +138,7 @@ namespace Horo::AI {
         [[nodiscard]] bool AllowsProjection(const NpcDialogueGrant &grant) const noexcept;
         NpcDialogueRequestIdentity identity_;
         NpcDialogueRoute route_;
+        CancellationToken grantLifetime_;
         std::uint64_t deadlineTick_{};
         std::array<NpcDialogueFact, MaximumFacts> facts_{};
         std::array<NpcDialogueCueId, MaximumCues> cues_{};
@@ -152,8 +159,8 @@ namespace Horo::AI {
          * @return Moderated, decoded cue, or a failure. Never returns free-form text or an executable action.
          */
         [[nodiscard]] virtual Result<NpcDialogueCueId> RequestCue(std::span<const NpcDialogueFact> facts,
-                                                                std::chrono::steady_clock::time_point deadline,
-                                                                const CancellationToken &cancellation) const = 0;
+                                                                  std::chrono::steady_clock::time_point deadline,
+                                                                  const CancellationToken &cancellation) const = 0;
     };
 
     /** @brief Explicit host binding of a provider implementation and its code lifetime. */
@@ -175,10 +182,10 @@ namespace Horo::AI {
          * @return A tracked request, or a failure leaving the original turn available for fallback.
          */
         [[nodiscard]] static Result<NpcDialogueJob> Start(const JobSystem &jobs, NpcDialogueTurn &&turn,
-                                                        const NpcDialogueRequestIdentity &current, const NpcDialogueGrant &grant,
-                                                        const NpcDialogueProviderBinding &binding, std::uint64_t tick,
-                                                        std::chrono::steady_clock::time_point deadline,
-                                                        const CancellationToken &cancellation);
+                                                          const NpcDialogueRequestIdentity &current, const NpcDialogueGrant &grant,
+                                                          const NpcDialogueProviderBinding &binding, std::uint64_t tick,
+                                                          std::chrono::steady_clock::time_point deadline,
+                                                          const CancellationToken &cancellation);
 
         NpcDialogueJob(const NpcDialogueJob &) = delete;
         NpcDialogueJob &operator=(const NpcDialogueJob &) = delete;
@@ -191,15 +198,17 @@ namespace Horo::AI {
         /** @brief Polls from the owner lane during normal presentation and whenever policy changes.
          * @param current Latest turn identity. @param grant Latest disclosure grant. @param tick Current owner tick.
          * @return No value while work remains pending, or a terminal presentation outcome.
+         * @details A tick earlier than submission or a previous poll retires the turn as stale.
          */
         [[nodiscard]] std::optional<NpcDialogueOutcome> Poll(const NpcDialogueRequestIdentity &current, const NpcDialogueGrant &grant,
-                                                            std::uint64_t tick);
+                                                             std::uint64_t tick);
 
     private:
         struct Work;
-        NpcDialogueJob(NpcDialogueTurn &&turn, JobHandle &&job, std::shared_ptr<Work> work) noexcept;
+        NpcDialogueJob(NpcDialogueTurn &&turn, JobHandle &&job, std::shared_ptr<Work> work, std::uint64_t submittedTick) noexcept;
         NpcDialogueTurn turn_;
         JobHandle job_;
         std::shared_ptr<Work> work_;
+        std::uint64_t lastTick_;
     };
 }  // namespace Horo::AI

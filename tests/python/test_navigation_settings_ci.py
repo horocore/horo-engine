@@ -18,7 +18,9 @@ def test_navigation_settings_has_real_build_and_discovery_closure() -> None:
         declaration = f"add_executable({name}"
         assert declaration in cmake
         assert not cmake_conditions_at(cmake, cmake.index(declaration))
-    assert 'horo_register_catch_test(HoroNavigationProjectSettingsTests LABELS "unit;editor;navigation;headless;ci-navigation")' in cmake
+    settings_registration = cmake.split("horo_register_catch_test(HoroNavigationProjectSettingsTests ", 1)[1].split(")", 1)[0].split()
+    assert settings_registration == ['LABELS', '"unit;editor;navigation;headless;ci-navigation"',
+                                     'WINDOWS_FOCUSED_OWNER', 'HoroEditorNavigationProjectSettings']
     assert "add_test(NAME HoroNavigationProjectSettingsPublicConsumer COMMAND HoroNavigationProjectSettingsPublicConsumer)" in cmake
     for source in (
         "NavigationProjectSettingsTests.cpp",

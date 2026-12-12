@@ -14,6 +14,7 @@
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Application/ProjectSurfaceSettings.h"
+#include "Horo/Foundation/JobHandle.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Prefab/PrefabSpawnService.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <mutex>
 #include <utility>
 
 namespace Horo::Application::Internal::EditorProjectSceneDetail {
@@ -431,6 +433,12 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 };
             }
             controllers_ = policy.aiControllers;
+            if (decisionReload_) {
+                if (auto owned = ai_->UseCookedControllerCatalogAtSafePoint(controllers_); owned.HasError())
+                    decisionReload_.reset();
+            }
+            const auto descriptors =
+                decisionReload_ ? std::span<const AI::AiControllerDescriptor>{} : std::span{std::as_const(controllers_)};
             std::optional<AI::AiScenePerceptionActivationInput> perception;
             std::optional<AI::AiScenePerceptionGroupInput> perceptionGroups;
             if (playPerception_) {
@@ -442,10 +450,10 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                                          .positionsWithHierarchy = capture.positions.group});
             }
             if (auto added = scenes_->AddActivationParticipant(
-                    std::make_unique<AI::AiSceneActivationParticipant>(*ai_, controllers_, std::move(perception), std::move(restore)));
+                    std::make_unique<AI::AiSceneActivationParticipant>(*ai_, descriptors, std::move(perception), std::move(restore)));
                 added.HasError())
                 return added;
-            if (auto added = scenes_->AddStructuralParticipant(ai_->MakeStructuralParticipant(controllers_, std::move(perceptionGroups)));
+            if (auto added = scenes_->AddStructuralParticipant(ai_->MakeStructuralParticipant(descriptors, std::move(perceptionGroups)));
                 added.HasError())
                 return added;
             selectedXrHost_ = policy.xrHost;
@@ -511,6 +519,9 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         /** @copydoc Editor::EditorPlaySceneHost::ReadDecisionProblem */
         std::optional<Editor::EditorPlayDecisionProblem> ReadDecisionProblem() const override;
 
+        /** @copydoc Editor::EditorPlaySceneHost::ReadActiveAiPolicy */
+        [[nodiscard]] std::optional<Editor::EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept override;
+
         std::uint64_t AgentInspectionTick() const noexcept override;
         bool IsAgentInspectionCurrent(Runtime::EntityRef owner, AI::AgentHandle agent) const override;
         std::optional<Editor::EditorPlayAgentInspection> ReadAgentInspection(Runtime::EntityRef owner) const override;
@@ -522,6 +533,10 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         void SetDecisionDebugView(std::optional<AI::AgentHandle> agent) override;
         bool ApplyDecisionDebugCommand(const Editor::EditorPlayDecisionDebugCommand &command) override;
         [[nodiscard]] std::optional<Editor::EditorPlayDecisionDebugState> ReadDecisionDebugState() const noexcept override;
+        [[nodiscard]] std::optional<Editor::EditorPlayDecisionReloadRequest> ReadDecisionReloadRequest(
+            Runtime::EntityRef owner, AI::AgentHandle agent) const override;
+        [[nodiscard]] Result<void> QueueDecisionReload(const Editor::EditorPlayDecisionReloadRequest &request) override;
+        [[nodiscard]] std::optional<Editor::EditorPlayDecisionReloadOutcome> ReadDecisionReloadOutcome() const override;
         [[nodiscard]] std::optional<Editor::EditorPlayAgentNavigation> ReadAgentNavigation(Runtime::EntityRef owner) const;
 
         [[nodiscard]] Result<Editor::EnvironmentQueryPreviewPhysics::Visibility> CapturePreviewVisibility(
@@ -530,7 +545,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         [[nodiscard]] Result<std::optional<Editor::InspectionPenetrationSample>> CapturePreviewPenetration(
             const Runtime::RuntimeSceneView &scene, const Runtime::PhysicsBodyReference &source,
             const Runtime::PhysicsBodyReference &target, std::string_view channelId);
-        [[nodiscard]] Result<Editor::EnvironmentQueryPreviewNavigation::Evaluate> CapturePreviewNavigation(
+        [[nodiscard]] Result<Editor::EnvironmentQueryPreviewNavigation::Captured> CapturePreviewNavigation(
             const std::filesystem::path &previewRoot, const std::optional<SceneCookSelection> &cook, JobSystem &jobs,
             const Editor::EnvironmentQueryPreviewNavigationRequest &request) const;
 
@@ -553,6 +568,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                     return prepared;
             if (auto committed = scenes_->OnPhase(phase, frame); committed.HasError())
                 return committed;
+            AdvanceDecisionReload(frame.cancellation);
             AdvanceNavigationRebuild(frame.cancellation);
             if (auto mounted = CompleteWorldStartup(frame); mounted.HasError()) {
                 Shutdown();
@@ -677,8 +693,10 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (decisionTickPending_) {
                 ++committedDecisionTick_;
                 decisionTickPending_ = false;
-                if (pendingDecisionTrace_)
-                    committedDecisionTrace_ = std::move(pendingDecisionTrace_);
+                if (pendingDecisionTrace_) {
+                    committedDecisionTrace_ = std::move(*pendingDecisionTrace_);
+                    pendingDecisionTrace_.reset();
+                }
                 CommitDecisionDebugTick();
                 if (decisionQueries_) {
                     if (auto snapshot = decisionQueries_->TakeInspection())
@@ -697,6 +715,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 animation_->AbortFixedUpdate(context);
             decisionTickPending_ = false;
             pendingDecisionTrace_.reset();
+            pendingDecisionStep_.reset();
             if (decisionQueries_)
                 static_cast<void>(decisionQueries_->TakeInspection());
         }
@@ -708,6 +727,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 return;
             saves_.ShutdownSave();
             sceneClosed_ = true;
+            CloseDecisionReload();
+            pendingDecisionStep_.reset();
             CloseNpcDialogue();
             saves_.ClosePhysicsSaveSource();
             QuiesceGameplay();
@@ -866,11 +887,34 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                                             const EditorProjectScenePolicy &policy);
         std::optional<EditorProjectScenePolicy> pendingDecisionPolicy_;
         JobSystem *decisionJobs_{};
+
+        struct DecisionReloadCompletion final {
+            std::mutex mutex; /**< The I/O job writes the result once. The Play owner takes it after terminal job observation. */
+            std::shared_ptr<const AI::CookedDecisionPlan> plan;
+        };
+
+        struct DecisionReloadState final {
+            SceneCookSelection source;
+            Assets::AssetId scene;
+            std::vector<CookedDecisionSceneBinding> bindings;
+            std::shared_ptr<const AI::DecisionNodeGeneration> providers;
+            AI::DecisionCodecLimits limits;
+            std::optional<JobHandle> job;
+            std::shared_ptr<DecisionReloadCompletion> completion;
+            std::shared_ptr<const AI::CookedDecisionPlan> predecessor;
+            std::optional<Editor::EditorPlayDecisionReloadOutcome> outcome;
+        };
+
+        /** @brief Publishes one fully prepared plan at the existing Scene owner cutoff. */
+        void AdvanceDecisionReload(const CancellationToken &cancellation);
+        /** @brief Revokes queued reload work without extending this host's lifetime. */
+        void CloseDecisionReload() noexcept;
+        std::optional<DecisionReloadState> decisionReload_;
         std::unique_ptr<PlayPerception> playPerception_;
         std::vector<EditorPlayInspectionKey> inspectionKeys_;
-        std::optional<Editor::EditorPlayAiPolicy> inspectionPolicy_;
+        std::optional<Editor::EditorPlayAiPolicy> activeAiPolicy_;
         std::optional<Editor::EditorPlayDecisionDebugState> decisionDebug_;
-        Sha256Digest decisionBreakpointPlan_{};
+        std::optional<AI::AgentHandle> pendingDecisionStep_; /**< Charged debug slice awaiting fixed Scene commit. */
         bool decisionDebugGranted_{};
         bool queryInspectionGranted_{};
         std::optional<SceneQueryInspectionSelection> liveQueryInspection_;
@@ -878,7 +922,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         std::shared_ptr<const AI::QueryDebugSnapshot> committedQueryInspection_;
         std::optional<Runtime::EntityRef> decisionTraceOwner_;
         std::uint64_t lastDecisionTraceTick_{};
-        std::shared_ptr<const AI::DecisionStepTrace> pendingDecisionTrace_;
+        std::optional<std::shared_ptr<const AI::DecisionStepTrace>> pendingDecisionTrace_; /**< An armed tick may have no observation. */
         std::shared_ptr<const AI::DecisionStepTrace> committedDecisionTrace_;
         std::uint64_t committedDecisionTick_{};
         bool decisionTickPending_{};

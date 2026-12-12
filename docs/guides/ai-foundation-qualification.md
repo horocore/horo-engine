@@ -94,6 +94,107 @@ batch preparation is allocation-free. Regression coverage checks consumption
 on successful, invalid, stale and reentrant exits, authorization release on
 rejection, and unchanged values, revisions and observer notifications.
 
+## Built-in Perception qualification
+
+| Workload | Observed result |
+| --- | --- |
+| Clustered spatial queries against 8,192 Scene sources | Each of 512 listeners returned the same bounded prefix of 128 candidates from its cluster. The run examined 131,072 sources, with at most 256 examined per query, and recorded zero C++ allocation requests during the query loop. A retained snapshot rejected queries after Scene teardown. |
+| Canonical sight against native Physics | A burst of 129 candidates returned 128 outcomes. With eight rays admitted, eight outcomes reported occlusion and 120 reported budget exhaustion. Separate fixtures verify sight gain and loss, cancel pending rays when an endpoint retires, and reacquire a fresh entity generation. |
+| Mixed committed Gameplay facts | The event window rejected 129 deliveries and accepted 128. Memory held four entries across hearing, damage, contact, and team. After source removal two entries remained at tick five, and at tick six memory was empty. |
+| Authoritative fixed-step hearing | The headless product propagated committed sound into agent memory with no Audio service. |
+| Cooked World cell attach, withdraw, and reacquire | The Scene published one Perception listener and source at the expected hierarchical position. Withdrawing the cell removed both endpoints, invalidated its previous authorization and pending agent task, and left the sibling cell resident. Mounting it again used fresh entity and agent generations at the same authored position. The fixture also exercises cancellation before attach and shutdown while preparation is in flight. |
+
+On Windows x64 Debug with native Physics enabled and a Ryzen 7 9800X3D, five
+isolated runs of the clustered fixture spent 65.0–71.3 ms in the full 512-query
+loop (69.5 ms median). The sample excludes Scene creation and spatial snapshot
+publication. The allocation probe covers that same loop. Streaming throughput
+and whole-frame cost need separate measurements.
+
+```sh
+cmake --build build --parallel 5 --target HoroAITests HoroAISightTests HoroGameplayPhysicsTests HoroWorldCookIntegrationTests
+build/tests/HoroAITests '[perception]'
+build/tests/HoroAITests 'Clustered Perception bursts bound worker visits and retained candidates through teardown' -s
+build/tests/HoroAISightTests '[canonical]'
+build/tests/HoroAISightTests '[allocation]'
+build/tests/HoroGameplayPhysicsTests '[ai][perception][hearing]'
+build/tests/HoroWorldCookIntegrationTests '[perception]'
+```
+
+## Environment Query qualification
+
+The deterministic distance fixture evaluated 4,096 authored points and returned
+the same four ranked winners with debug capture disabled and with a 64-sample
+budget. Each profile charged 69,632 work units and requested zero C++ allocations
+between admission and terminal publication. Capture retained 64 candidate rows
+and 64 stage rows without world positions. On Windows x64 Debug on a Ryzen 7
+9800X3D, five paired runs took 3.78–3.85 ms with capture off and 3.82–4.03 ms
+with capture on. The timing excludes admission, plan creation, and reading the
+copied diagnostic snapshot.
+
+The same build passed 83 `[eqs]` cases across `HoroAITests`,
+`HoroAINavigationTests`, and `HoroAISightTests`, with native Navigation and
+Physics enabled. These include real reachability and occlusion for cover,
+stable scoring and tie breaks, partial paths, exact cache invalidation, and
+pending work retirement on cancellation or Scene replacement. Streaming-package
+I/O was outside this run.
+
+```sh
+cmake --build build --parallel 5 --target HoroAITests HoroAINavigationTests HoroAISightTests
+build/tests/HoroAITests '[eqs]'
+build/tests/HoroAINavigationTests '[eqs]'
+build/tests/HoroAISightTests '[eqs]'
+```
+
+## Reduced population qualification
+
+The reduced provider evaluated 65,536 registered agents with a two-transfer
+limit. A changed anchor with no eligible agents forced a full scan. In five
+isolated Windows x64 Debug runs on a Ryzen 7 9800X3D, it took 0.90–1.65 ms.
+Repeating the exact anchor at the same population revision reused the empty
+selection in 0.8–2.1 µs. Both paths requested zero C++ allocations on the owner
+thread. The timed interval covers `EvaluatePromotions` and excludes population
+creation and structural transfer. A populated selection returned eligible
+agents in stable identity order and obeyed the two-transfer limit.
+
+The mounted headless fixture separately moved the streamed anchor through
+an independently cooked Scene, including a controller admitted from the
+selected native module. It exercised transfer through the actual Scene and AI
+owners. The 65,536-agent measurement covers reduced selection. The mounted
+fixture qualifies transfer behavior for a small population.
+
+```sh
+cmake --build build --parallel 5 --target HoroAITests HoroWorldCookIntegrationTests
+build/tests/HoroAITests '[reduced-population]'
+build/tests/HoroAITests 'Reduced population proposes a bounded batch without constructing full agents' -s
+build/tests/HoroWorldCookIntegrationTests 'Mounted headless World transfers reduced agents*'
+```
+
+## Authoring and product qualification
+
+| Windows x64 Debug route | Executed evidence |
+| --- | --- |
+| Fresh editor workspace | The workspace fixture creates and saves an authored Blackboard and Decision graph, then cooks the exact saved revisions. Ten ImGui widget tests exercised the palette, schema feedback, and typed property controls. |
+| Fresh SDK example | CTest configured a fresh copy of the Guard SDK sample and ran its fixed-tick waypoint and native proximity checks. The cover sample selected and released its protected point. The cooked PatrolPoints test used the checked-in GuardPatrol schema for its actual Blackboard output. |
+| Release cook | The release tests kept the last valid generation after rejecting an invalid AI policy, archived the admitted model, and refused revoked task declarations. |
+| Headless product | The native host admitted the controller's exact committed cooked plan before publication. The fixture ran the controller through real frame scheduling and exercised invalid plan and provider paths. |
+
+```sh
+ctest --test-dir build --output-on-failure --no-tests=error -R '^(HoroGameplayAiGuardSdkQualification|HoroGuardCoverSample|HoroEditorAiAuthoringWidgetsTests::|HoroPrefabSceneCookHostTests::(Release content cooking rejects invalid AI policy|Player release archives an admitted model)|HoroEditorWorkspaceControllerTests::Fresh workspace Decision authoring cooks the exact saved schema and graph|HoroGameplayPhysicsTests::Configured headless Scene admits exact committed cooked AI plans)'
+```
+
+All 16 selected CTest entries passed on a Windows build with native Physics,
+native Navigation, and Editor GUI support. On Linux x64 Debug with native
+Physics and GameNetworkingSockets, the signed two-process ProductHost fixture
+passed. The server executed the cooked AI plan and the connected client used
+replicated presentation. Manual visual and interaction checks and equivalent
+macOS runs remain separate.
+
+```sh
+cmake --preset ci-network-gns -DHORO_BUILD_PHYSICS_NATIVE=ON
+cmake --build build/ci-network-gns --target HoroNetworkModeHostIntegrationTests
+ctest --test-dir build/ci-network-gns --output-on-failure --no-tests=error -R 'Two signed native ProductHost processes execute cooked AI'
+```
+
 ## Offline evaluation manifests
 
 Use `qualify_ai_evaluation.py` to export metadata from an existing headless
@@ -140,7 +241,10 @@ Pass `--qualification-artifacts <directory>` to also check the provider, model
 and workload files against the approved SHA-256 values. Store each file under
 its lowercase digest, without an extension. A null `model` needs no file. The
 checker rejects missing, empty, symlinked, mismatched or oversized files, and
-files replaced during verification. The limit is 512 MiB per file. The manifest
+files replaced during verification. It rechecks each file's identity, size and
+modification time before accepting or publishing results, including after a
+native replay comparison or staging a manifest. Keep the directory under
+exclusive control throughout the run. The limit is 512 MiB per file. The manifest
 still records operator-declared versions.
 
 Before admitting a stored manifest for evaluation, check it against the

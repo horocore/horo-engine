@@ -232,6 +232,62 @@ namespace Horo::AI {
             CHECK(repeated.Value()[1].itemIndex == 2);
         }
 
+        TEST_CASE("EQS ranks lower-is-better distances at the inclusive threshold", "[unit][ai][eqs][scoring]") {
+            const Fixture fixture;
+            const auto registry = fixture.Registry();
+            const auto asset = EnvironmentQueryAsset::Capture(fixture.Asset());
+            REQUIRE(registry.HasValue());
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto stage = plan.Value().Stages()[1].id;
+            const QueryScoreRule rule{.stage = stage,
+                                      .score = QueryScoreRange{.maximum = 10,
+                                                               .curve = QueryScoreCurve::Threshold,
+                                                               .direction = QueryScoreDirection::Lower,
+                                                               .threshold = 0.2}};
+            const auto scoring =
+                QueryScoringPlan::Capture(plan.Value(), registry.Value(), std::span{&rule, 1}, QueryScoreTieBreak::StableIndex);
+            REQUIRE(scoring.HasValue());
+
+            const QueryTestSample atLimit{.stage = stage, .metric = 8.0};
+            const QueryTestSample beyond{.stage = stage, .metric = std::nextafter(8.0, 10.0)};
+            std::array candidates{scoring.Value().Evaluate(0, 0, std::span{&beyond, 1}),
+                                  scoring.Value().Evaluate(1, 0, std::span{&atLimit, 1})};
+            CHECK(candidates[0].scoreKey == 0);
+            CHECK(candidates[1].scoreKey == QueryScoringPlan::ScoreKeyScale);
+            const auto described = scoring.Value().DescribeSample(atLimit);
+            REQUIRE(described);
+            CHECK(described->contribution == 1.0);
+            const auto best = scoring.Value().SelectBest(candidates, 1);
+            REQUIRE(best.HasValue());
+            REQUIRE(best.Value().size() == 1);
+            CHECK(best.Value().front().itemIndex == 1);
+        }
+
+        TEST_CASE("EQS normalizes scores and stage contributions for subnormal weights", "[unit][ai][eqs][scoring]") {
+            const Fixture fixture;
+            const auto registry = fixture.Registry();
+            const auto asset = EnvironmentQueryAsset::Capture(fixture.Asset());
+            REQUIRE(registry.HasValue());
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto stage = plan.Value().Stages()[1].id;
+            const QueryScoreRule rule{.stage = stage, .score = QueryScoreRange{.weight = std::numeric_limits<double>::denorm_min()}};
+            const auto scoring =
+                QueryScoringPlan::Capture(plan.Value(), registry.Value(), std::span{&rule, 1}, QueryScoreTieBreak::StableIndex);
+            REQUIRE(scoring.HasValue());
+
+            const QueryTestSample sample{.stage = stage, .metric = 0.25};
+            const auto evaluated = scoring.Value().Evaluate(0, 0, std::span{&sample, 1});
+            CHECK(evaluated.status == QueryScoreStatus::Eligible);
+            CHECK(evaluated.scoreKey == 250'000);
+            const auto described = scoring.Value().DescribeSample(sample);
+            REQUIRE(described);
+            CHECK(described->contribution == 0.25);
+        }
+
         TEST_CASE("EQS filter-only scoring retains typed mandatory test rejection evidence", "[unit][ai][eqs][scoring]") {
             const Fixture fixture;
             const auto registry = fixture.Registry();
@@ -262,6 +318,13 @@ namespace Horo::AI {
                         AIErrors::EnvironmentQuerySchemaInvalid);
             std::array duplicate{eligible, eligible};
             ExpectError(scoring.Value().SelectBest(duplicate, 1), AIErrors::EnvironmentQueryIdentityConflict);
+            auto unknown = failed;
+            unknown.status = static_cast<QueryScoreStatus>(255);
+            std::array malformed{unknown, eligible};
+            ExpectError(scoring.Value().SelectBest(malformed, 1), AIErrors::EnvironmentQuerySchemaInvalid);
+            CHECK(malformed.front().itemIndex == unknown.itemIndex);
+            CHECK(malformed.front().status == unknown.status);
+            CHECK(malformed.back().itemIndex == eligible.itemIndex);
         }
 
         TEST_CASE("EQS geometric distances preserve local precision across the canonical world range", "[unit][ai][eqs][scoring]") {
@@ -350,6 +413,28 @@ namespace Horo::AI {
             REQUIRE(firstPlan.Value().RequiredContexts().size() == 1);
             CHECK(firstPlan.Value().RequiredContexts()[0].id == fixture.contexts[0].id);
             CHECK(secondAsset.Value().Stages()[0].id == revised.stages[0].id);
+        }
+
+        TEST_CASE("EQS direct and cooked plans agree on authored property order", "[unit][ai][eqs][cook]") {
+            Fixture fixture;
+            const auto enabled = Identity<QueryPropertyId>(39);
+            fixture.generators.front().properties.push_back({enabled, QueryPropertyKind::Boolean, false, 1});
+            auto source = fixture.Asset();
+            source.stages.front().properties.push_back({enabled, true});
+            const auto asset = EnvironmentQueryAsset::Capture(source);
+            const auto registry = fixture.Registry();
+            REQUIRE(asset.HasValue());
+            REQUIRE(registry.HasValue());
+            CHECK(asset.Value().Stages().front().properties.back().id == enabled);
+
+            const auto direct = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            const auto bytes = EnvironmentQueryCookedCodec::Encode(asset.Value(), registry.Value());
+            REQUIRE(direct.HasValue());
+            REQUIRE(bytes.HasValue());
+            const auto decoded = EnvironmentQueryCookedCodec::Decode(bytes.Value(), registry.Value());
+            REQUIRE(decoded.HasValue());
+            CHECK(direct.Value().Stages().front().properties.front().id == enabled);
+            CHECK(std::ranges::equal(direct.Value().Stages(), decoded.Value().Stages()));
         }
 
         TEST_CASE("EQS rejects duplicate descriptor, stage, order and property identities", "[unit][ai][eqs]") {

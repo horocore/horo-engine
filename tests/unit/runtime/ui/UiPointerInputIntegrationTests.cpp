@@ -1,6 +1,8 @@
+#include "Horo/Runtime/Ui/UiFeedback.h"
 #include "Horo/Runtime/Ui/UiPointerInput.h"
 #include "UiAnimationOwnerIntegrationFixture.h"
 
+#include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
 
 namespace Horo::Runtime::Ui::AnimationTests {
@@ -205,6 +207,165 @@ namespace Horo::Runtime::Ui::AnimationTests {
             REQUIRE(fixture.runtime.host->RunFrame().HasValue());
             auto tapped = Frame(*fixture.runtime.participant);
             CHECK(std::get<UiTextInputControlState>(tapped.Controls().front().state).editing);
+        }
+
+        /** @brief Consumes the actual command budget with idempotent deliveries for the held control. */
+        void SaturatePresentedControlCommands(UiAnimationRuntimeParticipant &owner, const UiRenderViewId view, const UiActionSource &source,
+                                              std::uint64_t &sequence) {
+            for (std::uint32_t index = 0; index < UiAnimationLimits{}.commands; ++index)
+                REQUIRE(owner.HandleControl(view, Edge(source, UiControlInputKind::FocusGained, sequence++)).HasValue());
+        }
+
+        TEST_CASE("Desktop pointer retries blocked cancellation before routing the release",
+                  "[runtime_ui][pointer][integration][lifetime]") {
+            PointerHostFixture fixture;
+            auto &owner = *fixture.runtime.participant;
+            fixture.Begin(1);
+            fixture.SetContact(false, true);
+            const auto pressed = fixture.Pump(1);
+            REQUIRE(pressed.HasValue());
+            REQUIRE(pressed.Value().interaction.activePointers == 1);
+            fixture.frame = {};
+            REQUIRE(fixture.runtime.host->RunFrame().HasValue());
+            auto frame = Frame(owner);
+            REQUIRE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+            SaturatePresentedControlCommands(owner, fixture.PointerOwner(frame).view, frame.Controls().front().source, fixture.sequence);
+            const auto suspended = fixture.adapter->Suspend(owner, fixture.sequence);
+            REQUIRE(suspended.HasError());
+            CHECK(suspended.ErrorValue().code.Value() == UiErrors::AnimationBudgetExceeded.code.Value());
+
+            frame = {};
+            REQUIRE(fixture.runtime.host->RunFrame().HasValue());
+            fixture.Begin(2);
+            fixture.SetContact(false, false);
+            const auto released = fixture.Pump(2);
+            REQUIRE(released.HasValue());
+            CHECK(released.Value().status == UiPointerInputStatus::Blocked);
+            CHECK_FALSE(fixture.input.Router().HasCapture());
+            CHECK(fixture.observer.counts[static_cast<std::size_t>(UiGestureKind::Tap)] == 0);
+            REQUIRE(fixture.runtime.host->RunFrame().HasValue());
+            frame = Frame(owner);
+            CHECK_FALSE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+        }
+
+        /** @brief Uses the real frame command budget to postpone cancellation of a still-presented control. */
+        void RetrySaturatedWorldCancellation(HostFixture &runtime, UiAnimationFrameLease &frame, const UiRenderViewId view,
+                                             UiPointerInteraction &pointer, std::uint64_t &sequence) {
+            auto &owner = *runtime.participant;
+            const auto source = frame.Controls().front().source;
+            REQUIRE(owner.InputEligible(view));
+            SaturatePresentedControlCommands(owner, view, source, sequence);
+            const auto saturated = owner.CancelPointers(pointer, sequence);
+            REQUIRE(saturated.HasError());
+            CHECK(saturated.ErrorValue().code.Value() == UiErrors::AnimationBudgetExceeded.code.Value());
+            const auto retained = pointer.TargetsInFlight();
+            CHECK(std::ranges::find(retained, source.element) != retained.end());
+
+            frame = {};
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            frame = Frame(owner);
+            REQUIRE(owner.InputEligible(view));
+            REQUIRE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+            REQUIRE(owner.CancelPointers(pointer, sequence).HasValue());
+        }
+
+        TEST_CASE("World pointer cancellation neutralizes the real held control", "[runtime_ui][pointer][integration][world]") {
+            HostFixture runtime{{.renderMode = UiRenderMode::WorldSpace}};
+            auto &owner = *runtime.participant;
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            auto frame = Frame(owner);
+            auto receipt = Receipt(frame, 1);
+            const UiWorldCanvasProjection plane{{}, {2, 0, 0}, {0, 2, 0}};
+            receipt.worldProjection = plane;
+            REQUIRE(owner.ApplyPresentation(receipt).HasValue());
+
+            const auto &layout = frame.Layout().Descriptor();
+            const UiPointerCaptureContext context{{ReloadTests::Owner(), 11, 1},
+                                                  receipt.view,
+                                                  layout.instance,
+                                                  layout.canvas,
+                                                  layout.document,
+                                                  layout.sources.tree,
+                                                  layout.interaction};
+            const auto target = frame.Controls().front().source.element;
+            auto created = UiPointerInteraction::Create({context}, {});
+            REQUIRE(created.HasValue());
+            auto pointer = std::move(created).Value();
+            auto createdDispatcher = UiEventDispatcher::Create({layout.instance, layout.canvas, layout.document, 8});
+            REQUIRE(createdDispatcher.HasValue());
+            auto dispatcher = std::move(createdDispatcher).Value();
+            auto createdHits =
+                UiHitTestStore::Create({layout.instance, layout.canvas, layout.document, UiRenderMode::WorldSpace, {100, 100}, 8, 3});
+            REQUIRE(createdHits.HasValue());
+            auto hits = std::move(createdHits).Value();
+            std::vector<UiHitTestElement> projection;
+            for (const auto &record : frame.Layout().Records())
+                projection.push_back({record.element, {}, {}, {}, record.element == target ? 1 : 0, false, true, true});
+            const auto hit = hits.Publish(frame.Layout(), projection);
+            REQUIRE(hit.HasValue());
+            auto feedbackQueue = UiFeedbackQueue::Create({frame.Controls().front().source.owner, 8});
+            REQUIRE(feedbackQueue.HasValue());
+            auto feedback = std::move(feedbackQueue).Value();
+            const UiResolvedScreenCanvas unusedScreen;
+            std::array<UiControlDefaultAction, MaximumUiInteractionSamples + 1> defaults;
+            std::uint32_t written{};
+            std::uint64_t sequence{1};
+            InputObserver observer;
+            UiPointerSample sample{.pointer = UiPointerId::Create(1).Value(),
+                                   .edge = UiPointerEdge::Press,
+                                   .modality = UiPointerModality::WorldRay,
+                                   .worldRay = Math::Ray{{0.2F, 0.2F, 1}, {0, 0, -1}, 0, 2}};
+            const auto pump = [&](const std::uint64_t time) {
+                return owner.PumpPointers({receipt.view, pointer, dispatcher, hit.Value(), unusedScreen, std::span{&sample, 1}, time,
+                                           sequence, defaults, written, std::nullopt, &feedback},
+                                          observer);
+            };
+            REQUIRE(pump(1).HasValue());
+            REQUIRE(observer.counts[static_cast<std::size_t>(UiGestureKind::Press)] == 1);
+            frame = {};
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            frame = Frame(owner);
+            REQUIRE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+            REQUIRE(frame.Layout().Descriptor().interaction == receipt.interactionRevision);
+
+            feedback.DiscardPending();
+            sample.edge = UiPointerEdge::Release;
+            SECTION("the control cleans up after failed or skipped presentation") {
+                receipt.snapshotRevision = Revision<UiRenderSnapshotRevision>(2);
+                const auto outcome = GENERATE(UiPresentationOutcome::Skipped, UiPresentationOutcome::Failed);
+                receipt.outcome = outcome;
+                receipt.reason =
+                    outcome == UiPresentationOutcome::Skipped ? UiPresentationReason::Suppressed : UiPresentationReason::ExecutionFailure;
+                receipt.worldProjection.reset();
+                REQUIRE(owner.ApplyPresentation(receipt).HasValue());
+                REQUIRE_FALSE(owner.InputEligible(receipt.view));
+                CHECK(pump(2).HasError());
+                CHECK(owner.CancelPointers(pointer, sequence).HasValue());
+
+                receipt.snapshotRevision = Revision<UiRenderSnapshotRevision>(3);
+                receipt.outcome = UiPresentationOutcome::Presented;
+                receipt.reason = UiPresentationReason::None;
+                receipt.worldProjection = plane;
+                REQUIRE(owner.ApplyPresentation(receipt).HasValue());
+            }
+            SECTION("a still-presented control retains its cancellation targets through command saturation") {
+                RetrySaturatedWorldCancellation(runtime, frame, receipt.view, pointer, sequence);
+            }
+            CHECK(std::ranges::none_of(pointer.TargetsInFlight(), &UiElementHandle::IsValid));
+            REQUIRE(pump(3).HasValue());
+            CHECK(written == 0);
+            CHECK(observer.counts[static_cast<std::size_t>(UiGestureKind::Tap)] == 0);
+            const auto cue = feedback.TryDequeue();
+            REQUIRE(cue.HasValue());
+            CHECK_FALSE(cue.Value().has_value());
+            frame = {};
+            REQUIRE(runtime.host->RunFrame().HasValue());
+            frame = Frame(owner);
+            CHECK_FALSE(std::get<UiTextInputControlState>(frame.Controls().front().state).editing);
+            sample.edge = UiPointerEdge::Press;
+            const auto fresh = pump(4);
+            REQUIRE(fresh.HasValue());
+            CHECK(fresh.Value().activePointers == 1);
         }
 
         TEST_CASE("Real pointer callback revocation cannot authorize an aggregate default",

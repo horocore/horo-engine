@@ -38,6 +38,7 @@ namespace {
         const auto &items = std::get<LanguageDiagnostics>(result.Value().payload).items;
         REQUIRE(items.size() == 1);
         CHECK(items.front().span == LanguageByteSpan{invalid.find("local"), invalid.find("\r\n")});
+        CHECK(items.front().sourceLine == 2);
         CHECK(items.front().severity == LanguageSeverity::Error);
         CHECK(items.front().message.find("horo-source") == std::string::npos);
     }
@@ -55,6 +56,7 @@ namespace {
         const auto &items = invalid.Value().items;
         REQUIRE(items.size() == 1);
         CHECK(items.front().span == LanguageByteSpan{proposed.find("local"), proposed.rfind('\n')});
+        CHECK(items.front().sourceLine == 2);
     }
 
     TEST_CASE("Horo Script syntax workspace retires the replaced revision before publishing diagnostics") {

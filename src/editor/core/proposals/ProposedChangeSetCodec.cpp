@@ -538,7 +538,9 @@ namespace Horo::Editor::Proposals {
         if (!limits.IsValid() || text.size() > limits.maximumWireBytes)
             return Fail<ChangeSet>(Errors::Bounds);
         try {
-            const auto root = Parse(text);
+            // Reserve events for the envelope, each operation including its base, and each hunk object.
+            const auto events = 40U + limits.maximumFiles * (32U + 8U * limits.maximumHunksPerFile);
+            const auto root = Parse(text, events);
             Shape(root, {"format", "version", "payload", "commitment"});
             if (Number(root.at("version")) != WireVersion)
                 return Fail<ChangeSet>(Errors::UnsupportedVersion);
@@ -550,6 +552,8 @@ namespace Horo::Editor::Proposals {
                 return Result<ChangeSet>::Failure(draft.ErrorValue());
             return ChangeSet::Capture(policy, std::move(draft).Value(), limits);
         } catch (const std::bad_alloc &) {
+            return Fail<ChangeSet>(Errors::Bounds);
+        } catch (const WireBudgetExceeded &) {
             return Fail<ChangeSet>(Errors::Bounds);
         } catch (const InvalidWire &) {
             return Fail<ChangeSet>(Errors::Malformed);

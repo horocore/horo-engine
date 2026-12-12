@@ -66,6 +66,7 @@ namespace Horo::Tests::OpenXR {
                                        IdentityValue<XRLightEstimateGrant>(1)};
             const XRLightEstimateLimits limits{Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)};
             bool lightPermitted{true};
+            std::function<void()> onAuthorize;
 
             void Create(bool enabled = true) {
                 static constexpr std::array<std::string_view, 1> extensions{XR_ANDROID_LIGHT_ESTIMATION_EXTENSION_NAME};
@@ -91,7 +92,10 @@ namespace Horo::Tests::OpenXR {
 
             NativeLightAuthorization Authorization() noexcept {
                 return {this, [](void *context, const XRLightEstimateScope &) noexcept {
-                    return static_cast<const LightFixture *>(context)->lightPermitted;
+                    const auto &fixture = *static_cast<const LightFixture *>(context);
+                    if (fixture.onAuthorize)
+                        fixture.onAuthorize();
+                    return fixture.lightPermitted;
                 }};
             }
 
@@ -318,6 +322,143 @@ namespace Horo::Tests::OpenXR {
         RequireFailureIdentity(fixture.Advance(103), XRErrors::OperationUnavailable);
         CHECK(fixture.script.sampleCalls == sampled);
         REQUIRE(fixture.native.owner.Close().HasValue());
+    }
+
+    TEST_CASE("Light startup retires a grant when the authorization callback invalidates the session", "[unit][xr][native][lighting]") {
+        LightFixture fixture;
+        fixture.native.census.lightEstimationSupport = XR_TRUE;
+        fixture.Create();
+        auto &owner = fixture.native.owner;
+        const auto invalidate = [&] {
+            fixture.native.native.stale = true;
+        };
+        bool created = true;
+        SECTION("before estimator creation") {
+            created = false;
+            fixture.native.census.onLightProperties = [&] {
+                fixture.onAuthorize = invalidate;
+            };
+        }
+        SECTION("before estimator publication") {
+            fixture.script.onCreate = [&] {
+                fixture.onAuthorize = invalidate;
+            };
+            fixture.script.failRetirement = GENERATE(false, true);
+        }
+        const auto result = fixture.Start(fixture.scope);
+        REQUIRE(result.HasError());
+        CHECK(ErrorChainContains(result.ErrorValue(), XRErrors::CapabilityStale.domain, XRErrors::CapabilityStale.code));
+        CHECK(fixture.script.createCalls == (created ? 1U : 0U));
+        CHECK(fixture.script.retireCalls == (created ? 1U : 0U));
+        CHECK(fixture.script.live == fixture.script.failRetirement);
+        fixture.onAuthorize = {};
+        fixture.native.census.onLightProperties = {};
+        fixture.script.onCreate = {};
+        fixture.native.native.stale = false;
+        if (fixture.script.failRetirement) {
+            REQUIRE(owner.NeedsLightRetirement(fixture.scope));
+            RequireFailureIdentity(fixture.Advance(100), XRErrors::OperationUnavailable);
+            CHECK(fixture.script.sampleCalls == 0);
+            fixture.script.failRetirement = false;
+            REQUIRE(owner.StopLightEstimation(fixture.scope).HasValue());
+        }
+        RequireFailureIdentity(fixture.Start(fixture.scope), XRErrors::IdentityStale);
+        fixture.scope.grant = IdentityValue<XRLightEstimateGrant>(2);
+        REQUIRE(fixture.Start(fixture.scope).HasValue());
+        REQUIRE(fixture.Advance(100).Value());
+        REQUIRE(owner.Close().HasValue());
+    }
+
+    TEST_CASE("Light authorization cannot publish after it invalidates native session admission", "[unit][xr][native][lighting]") {
+        LightFixture fixture;
+        fixture.native.census.lightEstimationSupport = XR_TRUE;
+        fixture.Create();
+        REQUIRE(fixture.Start(fixture.scope).HasValue());
+        REQUIRE(fixture.Advance(100).Value());
+
+        unsigned checks{};
+        unsigned revokeAt = 1;
+        fixture.onAuthorize = [&] {
+            if (++checks == revokeAt)
+                fixture.native.native.stale = true;
+        };
+        SECTION("cached read") {
+            RequireFailureIdentity(fixture.Read(110), XRErrors::CapabilityStale);
+            CHECK(fixture.script.sampleCalls == 1);
+        }
+        SECTION("sample admission") {
+            RequireFailureIdentity(fixture.Advance(110), XRErrors::CapabilityStale);
+            CHECK(fixture.script.sampleCalls == 1);
+        }
+        SECTION("sample publication") {
+            revokeAt = 2;
+            fixture.script.sampleTime = 110;
+            RequireFailureIdentity(fixture.Advance(110), XRErrors::CapabilityStale);
+            CHECK(fixture.script.sampleCalls == 2);
+        }
+        fixture.onAuthorize = {};
+        fixture.native.native.stale = false;
+        CHECK(fixture.native.owner.NeedsLightRetirement(fixture.scope));
+        RequireFailureIdentity(fixture.Read(111), XRErrors::OperationUnavailable);
+        REQUIRE(fixture.native.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR light callbacks cannot substitute the admitted grant, cadence or permission source", "[unit][xr][native][lighting]") {
+        LightFixture fixture;
+        fixture.native.census.lightEstimationSupport = XR_TRUE;
+        fixture.Create();
+        auto &owner = fixture.native.owner;
+        auto request = fixture.scope;
+        const auto replaceGrant = [&] {
+            request.grant = IdentityValue<XRLightEstimateGrant>(2);
+        };
+        SECTION("startup retains the validated scope and sampling interval") {
+            auto limits = fixture.limits;
+            fixture.native.census.onLightProperties = [&] {
+                replaceGrant();
+                limits.minimumUpdateInterval = {};
+            };
+            REQUIRE(owner.StartLightEstimation(request, limits, fixture.Authorization()).HasValue());
+            REQUIRE(fixture.Advance(100).Value());
+            CHECK_FALSE(fixture.Advance(101).Value());
+            CHECK(fixture.script.sampleCalls == 1);
+            RequireFailureIdentity(fixture.Read(request, 101), XRErrors::IdentityStale);
+        }
+        SECTION("a native callback cannot relabel a sample with another grant") {
+            REQUIRE(fixture.Start(fixture.scope).HasValue());
+            fixture.script.onSample = replaceGrant;
+            REQUIRE(owner.AdvanceLightEstimation(request, fixture.script.expectedSpace, LightFixture::Time(100), fixture.Authorization())
+                        .Value());
+            const auto observed = fixture.Read(100);
+            REQUIRE(observed.HasValue());
+            CHECK(observed.Value().scope == fixture.scope);
+        }
+        SECTION("the original permission source can withdraw consent during sampling or reading") {
+            REQUIRE(fixture.Start(fixture.scope).HasValue());
+            auto permission = fixture.Authorization();
+            const auto replacePermission = [&] {
+                fixture.lightPermitted = false;
+                permission = {nullptr, [](void *, const XRLightEstimateScope &) noexcept {
+                    return true;
+                }};
+            };
+            const auto now = LightFixture::Time(100);
+            SECTION("native sample callback") {
+                fixture.script.onSample = replacePermission;
+                RequireFailureIdentity(owner.AdvanceLightEstimation(request, fixture.script.expectedSpace, now, permission),
+                                       XRErrors::PermissionDenied);
+                fixture.script.onSample = {};
+            }
+            SECTION("cached read session check") {
+                REQUIRE(fixture.Advance(100).Value());
+                fixture.native.fence.onValidate = replacePermission;
+                const auto read = owner.ReadLightEstimation(request, now, permission);
+                fixture.native.fence.onValidate = {};
+                RequireFailureIdentity(read, XRErrors::PermissionDenied);
+            }
+            CHECK(owner.NeedsLightRetirement(fixture.scope));
+        }
+        REQUIRE(owner.Close().HasValue());
     }
 
     TEST_CASE("An out-of-order light request still withdraws a revoked grant", "[unit][xr][native][lighting]") {
@@ -868,9 +1009,61 @@ namespace Horo::Tests::OpenXR {
         RequireFailureIdentity(capture.Start(attempt, scope, XR_NULL_HANDLE, limits, time(100)), XRErrors::CoordinateSpaceIncompatible);
         CHECK(script.contextStarts == 0);
         REQUIRE(capture.Start(attempt, scope, world, limits, time(100)).HasValue());
+        SECTION("failed context creation cannot transfer undefined future or context handles") {
+            REQUIRE(capture.Close().HasValue());
+            const auto cancels = script.cancels;
+            auto next = scope;
+            next.grant = IdentityValue<XRPlaneGrant>(2);
+            const bool failedCompletion = GENERATE(false, true);
+            if (failedCompletion) {
+                script.ready = true;
+                script.contextResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+                REQUIRE(capture.Start(attempt, next, world, limits, time(110)).HasValue());
+                RequireFailureIdentity(capture.Advance(next, world, time(111)), XRErrors::PermissionDenied);
+            } else {
+                script.startContextResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+                RequireFailureIdentity(capture.Start(attempt, next, world, limits, time(110)), XRErrors::PermissionDenied);
+            }
+            REQUIRE(capture.Close().HasValue());
+            CHECK(script.cancels == cancels);
+            CHECK_FALSE(script.hasContext);
+            CHECK(script.scans == 0);
+            script.startContextResult = XR_SUCCESS;
+            script.contextResult = XR_SUCCESS;
+            next.grant = IdentityValue<XRPlaneGrant>(3);
+            REQUIRE(capture.Start(attempt, next, world, limits, time(120)).HasValue());
+        }
+        SECTION("failed discovery submission leaves no future to poll and retries at the next cadence") {
+            script.ready = true;
+            noPublication(103);
+            const auto polls = script.polls;
+            script.startScanResult = XR_ERROR_RUNTIME_FAILURE;
+            RequireFailureIdentity(advance(110), XRErrors::OperationUnavailable);
+            script.startScanResult = XR_SUCCESS;
+            noPublication(111);
+            CHECK(script.polls == polls);
+            CHECK(script.scans == 1);
+            CHECK(geometry.calls == 0);
+            noPublication(120);
+            CHECK(script.scans == 2);
+            CHECK(publish(121).Planes().size() == 2);
+            CHECK(script.cancels == 0);
+        }
         SECTION("timed-out context cancels its one outstanding future") {
             RequireFailureIdentity(advance(131), XRErrors::TrackingSnapshotStale);
             CHECK(script.cancels == 1);
+        }
+        SECTION("malformed context completion cannot start discovery and retains the native handle for close") {
+            script.ready = true;
+            script.malformedContext = true;
+            const auto result = advance(103);
+            const auto next = advance(110);
+            CHECK(script.hasContext);
+            REQUIRE(capture.Close().HasValue());
+            RequireFailureIdentity(result, XRErrors::OperationInvalid);
+            RequireFailureIdentity(next, XRErrors::OperationUnavailable);
+            CHECK(script.scans == 0);
+            CHECK(script.cancels == 0);
         }
         SECTION("withdrawal is reported when the native context completes or a discovery is submitted") {
             enum class Step {
@@ -920,6 +1113,75 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(script.hasSnapshot);
             noPublication(121);
 
+            SECTION("a foreign read cannot revoke the active grant") {
+                auto foreign = scope;
+                ++foreign.session.slot.generation;
+                RequireFailureIdentity(capture.Read(foreign, time(122)), XRErrors::IdentityStale);
+                CHECK(first.IsAuthorized());
+                CHECK(capture.Read(scope, time(122)).HasValue());
+            }
+            SECTION("a stale native owner at read time withdraws retained geometry before the next scan") {
+                fixture.native.stale = true;
+                const auto stale = capture.Read(scope, time(122));
+                fixture.native.stale = false;
+                RequireFailureIdentity(stale, XRErrors::IdentityStale);
+                CHECK_FALSE(first.IsAuthorized());
+                CHECK(first.Planes().empty());
+                RequireFailureIdentity(capture.Read(scope, time(123)), XRErrors::OperationUnavailable);
+            }
+            SECTION("a read after Play stops withdraws retained geometry before the next scan") {
+                XRFrameLifecycle frames{sessions};
+                OpenXRSessionEvents events{fixture.owner, sessions, frames};
+                REQUIRE(events.Bind({&EventScript::GetProc}, {}).HasValue());
+                EventScript eventScript;
+                eventScript.session = fixture.native.lastSession;
+                EventScript::active = &eventScript;
+                const auto stopped = events.Poll(false);
+                EventScript::active = nullptr;
+                REQUIRE(stopped.HasValue());
+                RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::PermissionDenied);
+                CHECK_FALSE(first.IsAuthorized());
+                CHECK(first.Planes().empty());
+            }
+            SECTION("expired geometry cannot be read at an earlier cutoff") {
+                const auto expired = capture.Read(scope, time(142));
+                const auto replayed = capture.Read(scope, time(141));
+                const auto advanced = advance(141);
+                const auto reversed = capture.Read(scope, time(141));
+                const auto current = capture.Read(scope, time(142));
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(expired, XRErrors::TrackingSnapshotStale);
+                RequireFailureIdentity(replayed, XRErrors::TimeDomainIncompatible);
+                REQUIRE(advanced.HasValue());
+                CHECK(advanced.Value());
+                RequireFailureIdentity(reversed, XRErrors::TimeDomainIncompatible);
+                REQUIRE(current.HasValue());
+                CHECK(current.Value().SampledAt() == time(141));
+            }
+            SECTION("malformed pending poll withdraws preceding geometry and retains its future for cancellation") {
+                script.ready = false;
+                script.malformedPoll = true;
+                const auto result = advance(122);
+                const auto observed = capture.Read(scope, time(122));
+                CHECK(first.Planes().empty());
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(result, XRErrors::OperationInvalid);
+                RequireFailureIdentity(observed, XRErrors::OperationUnavailable);
+                CHECK(script.cancels == 1);
+            }
+            SECTION("malformed snapshot completion withdraws old geometry without querying the new handle") {
+                script.malformedSnapshot = true;
+                const auto queries = geometry.calls;
+                const auto result = advance(122);
+                const auto observed = capture.Read(scope, time(122));
+                CHECK(first.Planes().empty());
+                CHECK(script.hasSnapshot);
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(result, XRErrors::OperationInvalid);
+                RequireFailureIdentity(observed, XRErrors::OperationUnavailable);
+                CHECK(geometry.calls == queries);
+                CHECK(script.cancels == 0);
+            }
             SECTION("focus recovery cannot authorize geometry returned by an interrupted native query") {
                 for (const auto event : {XRSessionEvent::Started, XRSessionEvent::BecameVisible, XRSessionEvent::BecameFocused})
                     REQUIRE(sessions.ApplyEvent(session, event).HasValue());
@@ -945,22 +1207,26 @@ namespace Horo::Tests::OpenXR {
                 CHECK(geometry.labelCalls == labels);
                 CHECK_FALSE(script.hasSnapshot);
                 RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::PermissionDenied);
+                CHECK(first.Planes().empty());
                 REQUIRE(capture.Close().HasValue());
                 RequireFailureIdentity(capture.Start(attempt, scope, world, limits, time(123)), XRErrors::IdentityStale);
             }
             SECTION("paused world observations expire and recovered entities use new portable generations") {
                 geometry.noTracking = true;
                 CHECK(publish(122).Planes().empty());
+                CHECK(first.Planes().empty());
                 geometry.noTracking = false;
                 noPublication(132);
                 const auto recovered = publish(133);
                 REQUIRE(recovered.Planes().size() == 2);
                 CHECK(recovered.Planes()[0].id != original);
+                CHECK(first.Planes().empty());
             }
             SECTION("native permission loss immediately revokes the previously published result") {
                 script.completeResult = XR_ERROR_PERMISSION_INSUFFICIENT;
                 RequireFailureIdentity(advance(122), XRErrors::PermissionDenied);
                 RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::OperationUnavailable);
+                CHECK(first.Planes().empty());
             }
             SECTION("native query denial revokes old geometry even when snapshot cleanup fails") {
                 geometry.result = XR_ERROR_PERMISSION_INSUFFICIENT;
@@ -1020,16 +1286,19 @@ namespace Horo::Tests::OpenXR {
                 script.snapshotDestroyResult = XR_SUCCESS;
                 const auto resumed = status == XR_ERROR_RUNTIME_FAILURE ? failed : advance(123);
                 CHECK(script.polls == polls);
-                REQUIRE(capture.Close().HasValue());
-                CHECK_FALSE(script.hasSnapshot);
                 RequireFailureIdentity(failed, *expected);
                 if (status == XR_ERROR_RUNTIME_FAILURE) {
                     REQUIRE(previous.HasValue());
+                    REQUIRE(previous.Value().Planes().size() == 2);
                     CHECK(previous.Value().Planes()[0].id == original);
                 } else {
                     RequireFailureIdentity(previous, XRErrors::OperationUnavailable);
                     RequireFailureIdentity(resumed, XRErrors::OperationUnavailable);
                 }
+                REQUIRE(capture.Close().HasValue());
+                CHECK_FALSE(script.hasSnapshot);
+                if (previous.HasValue())
+                    CHECK(previous.Value().Planes().empty());
             }
             SECTION("withdrawal in a native callback stops the remaining reads and permits a new grant after retirement") {
                 enum class Revocation {
@@ -1171,6 +1440,44 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR reprojection sizing ignores output from unconfirmed native results", "[unit][xr][native][reprojection]") {
+        CensusFixture fixture;
+        bool extension = true;
+        std::string_view failedQuery = "system-properties";
+        SECTION("FB system properties") {
+            extension = false;
+        }
+        SECTION("EXT system properties") {}
+        SECTION("EXT view sizes") {
+            failedQuery = "views";
+        }
+        fixture.native.synthesisExtension = extension;
+        fixture.native.spaceWarpExtension = !extension;
+        fixture.native.extensionCount = 2;
+        const std::array routes{
+            NativeExtensionRequest{extension ? XR_EXT_FRAME_SYNTHESIS_EXTENSION_NAME : XR_FB_SPACE_WARP_EXTENSION_NAME}};
+        auto discovery = fixture.Discovery();
+        discovery.extensions = routes;
+        REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
+
+        fixture.census.fail = failedQuery;
+        fixture.census.failureResult = XR_TIMEOUT_EXPIRED;
+        const auto refused = fixture.owner.DiscoverReprojection(fixture.preflight.Attempt());
+        REQUIRE(refused.HasValue());
+        CHECK(refused.Value().availabilityWithoutProducer == XRCapabilityState::TemporarilyUnavailable);
+        CHECK_FALSE(refused.Value().extents[0].IsValid());
+        CHECK_FALSE(refused.Value().extents[1].IsValid());
+        CHECK(fixture.census.synthesisEyeQueries == (failedQuery == "views" ? 2 : 0));
+
+        fixture.census.fail = {};
+        const auto recovered = fixture.owner.DiscoverReprojection(fixture.preflight.Attempt());
+        REQUIRE(recovered.HasValue());
+        CHECK(recovered.Value().availabilityWithoutProducer == XRCapabilityState::DependencyMissing);
+        CHECK(recovered.Value().extents[0].IsValid());
+        CHECK(recovered.Value().extents[1].IsValid());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR session-dependent census runs only on the actual unpublished prepared session", "[unit][xr][native]") {
         CensusFixture fixture;
         REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
@@ -1242,6 +1549,25 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR publishes core census properties only after native success", "[unit][xr][native][setup]") {
+        CensusFixture fixture;
+        const auto stage = GENERATE("instance-properties", "system-properties");
+        fixture.census.fail = stage;
+        fixture.census.failureResult = GENERATE(XR_TIMEOUT_EXPIRED, XR_SESSION_LOSS_PENDING);
+        const auto attempt = fixture.preflight.Attempt();
+        REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
+        const auto census = fixture.owner.DiscoverSystem(attempt);
+        CHECK(census.HasError());
+        REQUIRE_FALSE(fixture.census.calls.empty());
+        CHECK(fixture.census.calls.back() == stage);
+        CHECK(fixture.native.liveSessions == 0);
+
+        fixture.census.fail = {};
+        REQUIRE(fixture.owner.DiscoverSystem(attempt).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.native.liveInstances == 0);
+    }
+
     TEST_CASE("OpenXR native census rejects oversized malformed or duplicate publications without truncation", "[unit][xr][native]") {
         CensusFixture fixture;
         SECTION("too many views") {
@@ -1279,5 +1605,29 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(fixture.native.liveSessions == 0);
         CHECK(fixture.native.liveInstances == 0);
+    }
+
+    TEST_CASE("OpenXR setup rejects loss-pending census counts and data before emitting preflight evidence", "[unit][xr][native][setup]") {
+        CensusFixture fixture;
+        const auto stage = GENERATE("spaces", "read-spaces", "formats", "read-formats");
+        fixture.census.fail = stage;
+        fixture.census.failureResult = XR_SESSION_LOSS_PENDING;
+        REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
+        REQUIRE(fixture.owner.PrepareSession(fixture.Preparation()).HasValue());
+        const auto census = fixture.owner.DiscoverSession(fixture.Preparation());
+        REQUIRE(census.HasError());
+        const bool readingSpaces = fixture.census.fail == "spaces" || fixture.census.fail == "read-spaces";
+        const std::string_view operation = readingSpaces ? "xrEnumerateReferenceSpaces" : "xrEnumerateSwapchainFormats";
+        CHECK(census.ErrorValue().message.find(operation) != std::string::npos);
+        CHECK_FALSE(fixture.owner.Session().IsValid());
+        CHECK(fixture.native.liveSessions == 1);
+        CHECK(fixture.census.calls.back() == stage);
+        REQUIRE(fixture.owner.RetireSession().HasValue());
+        CHECK(fixture.native.liveSessions == 0);
+
+        fixture.census.fail = {};
+        REQUIRE(fixture.owner.PrepareSession(fixture.Preparation()).HasValue());
+        REQUIRE(fixture.owner.DiscoverSession(fixture.Preparation()).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
     }
 }  // namespace Horo::Tests::OpenXR

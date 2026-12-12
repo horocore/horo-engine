@@ -47,6 +47,47 @@ def elf(machine=183, api=29, alignment=16384, needed=b"libc.so", rpath=False):
     return bytes(data)
 
 
+def immersive_manifest_tree(application: str) -> str:
+    """A minimal pinned aapt2 XML tree with the same indentation and typed values as the APK."""
+    namespace = "http://schemas.android.com/apk/res/android"
+    return f'''N: android={namespace} (line=2)
+  E: manifest (line=2)
+      E: queries (line=25)
+          E: provider (line=26)
+            A: {namespace}:authorities(0x01010018)="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"
+          E: intent (line=28)
+              E: action (line=29)
+                A: {namespace}:name(0x01010003)="org.khronos.openxr.OpenXRRuntimeService"
+          E: intent (line=31)
+              E: action (line=32)
+                A: {namespace}:name(0x01010003)="org.khronos.openxr.OpenXRApiLayerService"
+      E: application (line=42)
+        A: {namespace}:extractNativeLibs(0x010104ea)=false
+          E: meta-data (line=49)
+            A: {namespace}:name(0x01010003)="com.oculus.supportedDevices"
+            A: {namespace}:value(0x01010024)="quest3" (Raw: "quest3")
+          E: activity (line=53)
+            A: {namespace}:name(0x01010003)="{application}.PackageActivity"
+            A: {namespace}:exported(0x01010010)=true
+            A: {namespace}:launchMode(0x0101001d)=2
+            A: {namespace}:screenOrientation(0x0101001e)=0
+            A: {namespace}:configChanges(0x0101001f)=0x000017f0
+            A: {namespace}:resizeableActivity(0x010104f6)=false
+              E: meta-data (line=60)
+                A: {namespace}:name(0x01010003)="android.app.lib_name"
+                A: {namespace}:value(0x01010024)="horo-package-qualification"
+              E: intent-filter (line=64)
+                  E: action (line=65)
+                    A: {namespace}:name(0x01010003)="android.intent.action.MAIN"
+                  E: category (line=67)
+                    A: {namespace}:name(0x01010003)="android.intent.category.LAUNCHER"
+                  E: category (line=68)
+                    A: {namespace}:name(0x01010003)="org.khronos.openxr.intent.category.IMMERSIVE_HMD"
+                  E: category (line=69)
+                    A: {namespace}:name(0x01010003)="com.oculus.intent.category.VR"
+'''
+
+
 class AndroidPackageTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="horo android ü ")
@@ -249,6 +290,34 @@ class AndroidPackageTests(unittest.TestCase):
         for profile in (generic, self.profile):
             self.assertNotIn(feature, android_package.apk_manifest(profile))
 
+    def test_quest_projection_is_an_explicit_immersive_activity(self):
+        name = android_package.OPENXR_QUEST_PROJECTION_PROFILE
+        tools, profile = load_contract(name, ["arm64-v8a"])
+        _, panel = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
+        self.assertNotEqual(profile["applicationId"], panel["applicationId"])
+        self.assertEqual(profile["targetApi"], 34)
+        attr = "{http://schemas.android.com/apk/res/android}"
+        manifest = ElementTree.fromstring(android_package.apk_manifest(profile))
+        self.assertEqual({element.attrib[attr + "name"] for element in manifest.findall("uses-feature")
+                          if element.attrib[attr + "required"] == "true"},
+                         {android_package.QUEST_PASSTHROUGH_FEATURE, "android.hardware.screen.landscape"})
+        app = manifest.find("application")
+        activity = app.find("activity")
+        self.assertEqual(app.attrib[attr + "theme"], "@style/HoroImmersiveQualification")
+        self.assertEqual(app.find("meta-data").attrib,
+                         {attr + "name": "com.oculus.supportedDevices", attr + "value": "quest3"})
+        self.assertEqual(activity.attrib[attr + "screenOrientation"], "landscape")
+        self.assertEqual(activity.attrib[attr + "launchMode"], "singleTask")
+        self.assertEqual(activity.attrib[attr + "resizeableActivity"], "false")
+        self.assertEqual({element.attrib[attr + "name"] for element in activity.findall("intent-filter/category")}, {
+            "android.intent.category.LAUNCHER", "org.khronos.openxr.intent.category.IMMERSIVE_HMD", "com.oculus.intent.category.VR",
+        })
+        self.assertNotIn("category.VR", android_package.apk_manifest(panel))
+        with self.assertRaisesRegex(AndroidError, "target API 34"):
+            android_package.validate_profile(dict(profile, targetApi=36), tools, ["arm64-v8a"], profile_name=name)
+        with self.assertRaisesRegex(AndroidError, "invalid required hardware feature list"):
+            android_package.validate_profile(dict(profile, features=panel["features"]), tools, ["arm64-v8a"], profile_name=name)
+
     def test_badging_rejects_missing_optional_or_cross_profile_passthrough(self):
         _, quest = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
         _, generic = load_contract(android_package.OPENXR_DEVELOPMENT_PROFILE, ["arm64-v8a"])
@@ -319,7 +388,17 @@ class AndroidPackageTests(unittest.TestCase):
         with patch.object(android_package, "version_output", return_value="abc123"):
             evidence = android_package.provenance(self.tools, self.profile, {}, [])
         lock = android_package.ROOT / "android/gradle/gradle.lockfile"
-        self.assertEqual(evidence["javaDependencyLockSha256"], hashlib.sha256(lock.read_bytes()).hexdigest())
+        self.assertEqual(evidence["javaDependencyLockSha256"], hashlib.sha256(lock.read_bytes().replace(b"\r\n", b"\n")).hexdigest())
+
+    def test_dependency_lock_digest_is_portable_without_ignoring_version_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / "gradle.lockfile"
+            locked = b"# Gradle dependency lock\nandroidx.core:core:1.13.1=runtimeClasspath\n"
+            expected = hashlib.sha256(locked).hexdigest()
+            lock.write_bytes(locked.replace(b"\n", b"\r\n"))
+            self.assertEqual(android_package.java_dependency_lock_digest(lock), expected)
+            lock.write_bytes(locked.replace(b"1.13.1", b"1.13.2"))
+            self.assertNotEqual(android_package.java_dependency_lock_digest(lock), expected)
 
     def test_real_elf_admits_declared_abi_api_and_alignment(self):
         record = inspect_elf(self.library(), 183)
@@ -495,6 +574,73 @@ class AndroidPackageTests(unittest.TestCase):
                 load_contract(profile, abis)
 
 
+class ImmersiveAndroidManifestTests(unittest.TestCase):
+    def setUp(self):
+        _, self.profile = load_contract(android_package.OPENXR_QUEST_PROJECTION_PROFILE, ["arm64-v8a"])
+        self.tree = immersive_manifest_tree(self.profile["applicationId"])
+
+    def test_compiled_activity_and_queries_are_bound_to_the_exact_hierarchy(self):
+        validate = android_package.verify_immersive_manifest
+        validate(self.tree, self.profile)
+        vr_node = self.tree.index("                  E: category (line=69)\n")
+        without_vr = self.tree[:vr_node]
+        activity = "          E: activity (line=53)\n"
+        duplicate = self.tree[self.tree.index(activity):]
+        mutate = {
+            "missing VR category": without_vr,
+            "VR category present in a different Activity": without_vr + duplicate.replace(".PackageActivity", ".OtherActivity"),
+            "VR category detached from the launcher filter": without_vr + "              E: intent-filter (line=70)\n" + self.tree[vr_node:],
+            "duplicate Activity": self.tree + duplicate,
+            "foreign Activity": self.tree.replace(".PackageActivity", ".OtherActivity"),
+            "Activity alias": self.tree + "          E: activity-alias (line=71)\n",
+            "native launch library": self.tree.replace('"horo-package-qualification"', '"foreign-runtime"'),
+            "wrong Quest hardware": self.tree.replace('"quest3"', '"quest2"'),
+            "incorrect Android attribute identity": self.tree.replace("exported(0x01010010)", "exported(0x01010011)"),
+            "extracts installed images": self.tree.replace("extractNativeLibs(0x010104ea)=false", "extractNativeLibs(0x010104ea)=true"),
+            "interrupts lifecycle on expected config changes": self.tree.replace("0x000017f0", "0x00000080"),
+            "wrong broker visibility": self.tree.replace("org.khronos.openxr.system_runtime_broker", "other.broker"),
+            "missing runtime service query": self.tree.replace("org.khronos.openxr.OpenXRRuntimeService", "other.Service"),
+            "oversized tree": self.tree + ("x" * android_package.MAXIMUM_ANDROID_MANIFEST_TREE),
+        }
+        for description, invalid in mutate.items():
+            with self.subTest(description=description), self.assertRaisesRegex(AndroidError, "artifact_immersive_manifest_invalid"):
+                validate(invalid, self.profile)
+
+    def test_checks_only_the_immersive_package_through_pinned_aapt2(self):
+        package = Path("stage/signed.apk")
+        deadline = 123
+        _, cold = load_contract(android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, ["arm64-v8a"])
+        verify = android_package.verify_packaged_immersive_manifest
+        with patch.object(android_package, "deploy_process", return_value=(0, self.tree)) as run:
+            verify("pinned-aapt2", package, cold, deadline)
+            run.assert_not_called()
+            verify("pinned-aapt2", package, self.profile, deadline)
+            run.assert_called_once_with(["pinned-aapt2", "dump", "xmltree", str(package), "--file", "AndroidManifest.xml"], deadline)
+        with patch.object(android_package, "deploy_process", return_value=(1, self.tree)), self.assertRaisesRegex(
+                AndroidError, "artifact_immersive_manifest_unavailable"):
+            verify("pinned-aapt2", package, self.profile, deadline)
+
+    def test_final_assembly_rejects_bad_compiled_route_before_publishing_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root / "final"
+            work.mkdir()
+            candidate = root / "build/outputs/apk/debug/application.apk"
+            candidate.parent.mkdir(parents=True)
+            candidate.touch()
+            capabilities = {"commands": {"zipalign": "zipalign", "aapt2": "pinned-aapt2"}}
+            with patch.object(android_package, "include_generated_assets"), patch.object(android_package, "canonical_apk"), \
+                 patch.object(android_package, "android_run"), patch.object(android_package, "version_output", return_value="badging"), \
+                 patch.object(android_package, "verify_manifest"), patch.object(android_package, "inspect_package") as inspect, \
+                 patch.object(android_package, "deploy_process", return_value=(0, self.tree.replace('"quest3"', '"quest2"'))) as run:
+                with self.assertRaisesRegex(AndroidError, "artifact_immersive_manifest_invalid"):
+                    android_package.complete_package(root, work, self.profile, {}, capabilities, {}, unsigned=True)
+                self.assertEqual(run.call_args.args[0],
+                                 ["pinned-aapt2", "dump", "xmltree", str(work / "unsigned.apk"), "--file", "AndroidManifest.xml"])
+                inspect.assert_not_called()
+                self.assertFalse((work / "provenance.json").exists())
+
+
 class AndroidAssemblyTests(unittest.TestCase):
     setUp = AndroidPackageTests.setUp
     tearDown = AndroidPackageTests.tearDown
@@ -504,7 +650,8 @@ class AndroidAssemblyTests(unittest.TestCase):
                                   sdk=self.root / "sdk", ndk=self.root / "ndk",
                                   gradle=self.root / "gradle", game_activity=self.root / "activity.aar",
                                   output=self.root / "output", native_root=self.root / "prebuilt", unsigned=True,
-                                  openxr_loader=None)
+                                  openxr_loader=None, openxr_session_probe=False, openxr_renderer_session_probe=False,
+                                  openxr_action_input_probe=False, openxr_frame_probe=False)
 
     def badging(self):
         return ("package: name='org.horocore.packagequalification' versionCode='1' versionName='0.2.0'\n"
@@ -657,7 +804,10 @@ class AndroidAssemblyTests(unittest.TestCase):
         self.assertLess(cache.index('if ! verified "$pending"'), cache.index('mv -- "$pending" "$loader"'))
         self.assertNotIn("restore-keys:", cache)
         self.assertNotIn("qualification.p12", cache)
+        self.assertEqual(cache.count("if: startsWith(matrix.profile, 'qualification-openxr-')"), 3)
         build = workflow.split("- name: Build two isolated signed packages and compare evidence", 1)[1]
+        self.assertIn('if [[ "$PACKAGE_PROFILE" == qualification-openxr-* ]]', build)
+        self.assertIn('"$PACKAGE_PROFILE" != qualification-openxr-quest-development', build)
         self.assertIn('--openxr-loader "$RUNNER_TEMP/openxr-loader.aar"', build)
         self.assertNotIn("curl ", build)
 
@@ -744,6 +894,77 @@ class AndroidAssemblyTests(unittest.TestCase):
             self.assertTrue((native / "arm64-v8a/libc++_shared.so").is_file())
             self.assertIn("android-debug",commands[0])
             self.assertEqual(os.environ["HORO_ANDROID_ABI"],"arm64-v8a")
+
+    def test_openxr_session_probe_requires_an_openxr_assembly(self):
+        for flag in ("openxr_session_probe", "openxr_renderer_session_probe", "openxr_action_input_probe", "openxr_frame_probe"):
+            with self.subTest(flag=flag):
+                arguments = self.arguments()
+                setattr(arguments, flag, True)
+                with self.assertRaisesRegex(AndroidError, "requires a signed OpenXR development profile"):
+                    android_package.assemble(arguments)
+                self.assertFalse(arguments.output.exists())
+
+    def test_action_input_assembly_requires_explicit_renderer_session_probe(self):
+        arguments = self.arguments()
+        arguments.profile = android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        arguments.native_root = None
+        arguments.openxr_action_input_probe = True
+        with self.assertRaisesRegex(AndroidError, "requires --openxr-renderer-session-probe"):
+            android_package.assemble(arguments)
+        self.assertFalse(arguments.output.exists())
+
+    def test_frame_assembly_requires_explicit_action_input_probe(self):
+        arguments = self.arguments()
+        arguments.profile = android_package.OPENXR_QUEST_PROJECTION_PROFILE
+        arguments.native_root = None
+        arguments.openxr_renderer_session_probe = True
+        arguments.openxr_frame_probe = True
+        with self.assertRaisesRegex(AndroidError, "requires --openxr-action-input-probe"):
+            android_package.assemble(arguments)
+        self.assertFalse(arguments.output.exists())
+
+    def test_frame_flag_and_immersive_recipe_are_admitted_together(self):
+        arguments = self.arguments()
+        arguments.native_root = None
+        arguments.openxr_renderer_session_probe = True
+        arguments.openxr_action_input_probe = True
+        for profile, with_frame in ((android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE, True),
+                                    (android_package.OPENXR_QUEST_PROJECTION_PROFILE, False)):
+            with self.subTest(profile=profile):
+                arguments.profile = profile
+                arguments.openxr_frame_probe = with_frame
+                with self.assertRaisesRegex(AndroidError, "Use --openxr-frame-probe together"):
+                    android_package.assemble(arguments)
+                self.assertFalse(arguments.output.exists())
+
+    def test_renderer_session_action_input_and_frame_control_native_diagnostics(self):
+        arguments = self.arguments()
+        arguments.profile = android_package.OPENXR_QUEST_DEVELOPMENT_PROFILE
+        arguments.native_root = None
+        arguments.openxr_renderer_session_probe = True
+        _, profile = android_package.load_contract(arguments.profile, arguments.abi)
+
+        def build(argv, directory, log):
+            if "--build" in argv:
+                output = Path(argv[argv.index("--build") + 1])
+                output.mkdir(parents=True)
+                (output / f"lib{profile['nativeLibrary']}.so").write_bytes(elf())
+
+        runtime = self.root / "libc++_shared.so"
+        runtime.write_bytes(elf())
+        for with_input, with_frame in ((False, False), (True, False), (True, True)):
+            with self.subTest(with_input=with_input, with_frame=with_frame):
+                workspace = self.root / f"renderer-native-build-{with_input}-{with_frame}"
+                arguments.openxr_action_input_probe = with_input
+                arguments.openxr_frame_probe = with_frame
+                with patch.dict(os.environ, {}, clear=False), patch.object(android_package, "android_run", side_effect=build) as run, \
+                     patch.object(android_package, "ndk_shared_runtime", return_value=runtime):
+                    android_package.build_native(arguments, profile, self.root / "activity", workspace)
+                configure = run.call_args_list[0].args[0]
+                self.assertIn("-DHORO_ANDROID_QUALIFICATION_OPENXR_SESSION=ON", configure)
+                self.assertIn("-DHORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION=ON", configure)
+                self.assertEqual("-DHORO_ANDROID_QUALIFICATION_OPENXR_INPUT=ON" in configure, with_input)
+                self.assertEqual("-DHORO_ANDROID_QUALIFICATION_OPENXR_FRAME=ON" in configure, with_frame)
 
     def test_dependency_archive_traversal_and_api_drift(self):
         arguments = self.arguments()

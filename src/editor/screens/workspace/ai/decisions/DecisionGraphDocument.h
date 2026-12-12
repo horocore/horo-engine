@@ -4,6 +4,7 @@
 
 #include "DecisionAuthoringEvidence.h"
 #include "DecisionExternalIntent.h"
+#include "Horo/AI/DecisionIdentityValues.h"
 #include "Horo/AI/DecisionPlanKind.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Assets/AssetSourceIdentity.h"
@@ -27,6 +28,13 @@ namespace Horo::Editor {
 
     /** @brief Immutable authored source projection independently of runtime graphs. */
     struct DecisionGraphWorkspaceDocument final {
+        /** @brief One requested focus for a node in this exact opened authored revision. */
+        struct DiagnosticFocus final {
+            std::uint64_t revision{};
+            AI::DecisionNodeId node;
+            std::uint64_t request{};
+        };
+
         DocumentIdentity identity;
         Assets::AssetId asset;
         Sha256Digest source;
@@ -43,6 +51,7 @@ namespace Horo::Editor {
         bool canRedo{};
         std::optional<Error> diagnostic;
         std::shared_ptr<const AI::DecisionAssetValidationReport> validation; /**< Typed targets from the last failed validation. */
+        std::optional<DiagnosticFocus> diagnosticFocus;
         bool conflict{};
         std::shared_ptr<const DocumentRecoveryRecord> recovery;
         std::optional<DecisionExternalReview> externalReview;

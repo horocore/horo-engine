@@ -58,6 +58,23 @@ namespace Horo::Editor::Proposals {
             return {};
         }
 
+        /** @brief Compares preview bytes with the validated original-coordinate edits without allocating another buffer. */
+        bool MatchesReplacement(std::string_view original, const std::span<const TextHunk> hunks, std::string_view replacement) {
+            std::size_t consumed{};
+            for (const auto &hunk : hunks) {
+                const auto offset = static_cast<std::size_t>(hunk.offset);
+                const auto unchanged = original.substr(consumed, offset - consumed);
+                if (!replacement.starts_with(unchanged))
+                    return false;
+                replacement.remove_prefix(unchanged.size());
+                if (!replacement.starts_with(hunk.after))
+                    return false;
+                replacement.remove_prefix(hunk.after.size());
+                consumed = offset + hunk.before.size();
+            }
+            return replacement == original.substr(consumed);
+        }
+
         /** @brief Requires exact live source evidence for an existing file operation. */
         bool CurrentFile(const FileOperation &operation, const FilePreview &preview) {
             return std::visit([&](const auto &file) {
@@ -73,8 +90,12 @@ namespace Horo::Editor::Proposals {
                         if (PatchDetail::SamePortablePath(file.base.path, file.destination))
                             return false;
                     }
-                    const bool expectsText = !std::is_same_v<File, DeleteFile>;
-                    return preview.after.has_value() == expectsText && preview.ValidateSource(file.base, Hunks(file)).HasValue();
+                    const auto hunks = Hunks(file);
+                    if (preview.ValidateSource(file.base, hunks).HasError())
+                        return false;
+                    if constexpr (std::is_same_v<File, DeleteFile>)
+                        return !preview.after;
+                    return preview.after && MatchesReplacement(preview.before.Text(), hunks, *preview.after);
                 }
             }, operation);
         }

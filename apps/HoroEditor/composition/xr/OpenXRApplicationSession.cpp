@@ -2,15 +2,27 @@
 
 #include "Horo/Foundation/Assertions.h"
 #include "Horo/Runtime/Render/RenderCapabilities.h"
+#include "Horo/Security/SecurityErrors.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRInputClock.h"
 
 #include <algorithm>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace Horo::Application::Internal {
     using namespace XR;
     using namespace XR::OpenXRInternal;
+
+    /** @copydoc IsOpenXRPackagedEvidenceStale */
+    bool IsOpenXRPackagedEvidenceStale(const Error &error) noexcept {
+        const auto matches = [&error](const ErrorCodeDescriptor &reason) {
+            return error.domain.Value() == reason.domain.Value() && error.code.Value() == reason.code.Value();
+        };
+        return matches(XRErrors::IdentityStale) || matches(XRErrors::CapabilityStale) || matches(XRErrors::LoaderPreflightStale) ||
+               matches(SecurityErrors::CredentialExpired);
+    }
 
     /** @copydoc OpenXRApplicationSession::OpenXRApplicationSession */
     OpenXRApplicationSession::OpenXRApplicationSession(OpenXRApplicationAuthorities authorities, XRProjectSettings settings,
@@ -82,6 +94,7 @@ namespace Horo::Application::Internal {
                                             bool optionalReprojection, bool lightEstimation) {
             const XRLoaderApiVersion compiled{XR_VERSION_MAJOR(XR_CURRENT_API_VERSION), XR_VERSION_MINOR(XR_CURRENT_API_VERSION),
                                               XR_VERSION_PATCH(XR_CURRENT_API_VERSION)};
+            const auto requestedApi = std::min(compiled, selection.admittedLoaderVersions.maximum);
             // The editor composition owns a time provider and color projection; its renderer has no native depth provider.
             constexpr std::array<std::string_view, 1> spatialDependencies{XR_EXT_FUTURE_EXTENSION_NAME};
             constexpr std::array<std::string_view, 2> planeDependencies{XR_EXT_FUTURE_EXTENSION_NAME, XR_EXT_SPATIAL_ENTITY_EXTENSION_NAME};
@@ -89,9 +102,10 @@ namespace Horo::Application::Internal {
             constexpr std::array<std::string_view, 1> anchorDependencies{XR_MSFT_SPATIAL_ANCHOR_EXTENSION_NAME};
             const bool planePreview = settings.AllowsPlaneCapturePreview();
             const bool persistence = settings.AllowsSpatialAnchorPersistence();
-            const bool fixedFoveation = std::ranges::any_of(settings.Features(), [](const XRFeatureRequest &feature) {
-                return feature.capability == XRCapability::FixedFoveation && feature.kind == XRFeatureRequirementKind::Optional;
-            });
+            const auto features = settings.Features();
+            const auto fixedFoveation = std::ranges::find(features, XRCapability::FixedFoveation, &XRFeatureRequest::capability);
+            const bool wantsFixedFoveation = fixedFoveation != features.end() && fixedFoveation->kind != XRFeatureRequirementKind::Disabled;
+            const bool requiresFixedFoveation = wantsFixedFoveation && fixedFoveation->kind == XRFeatureRequirementKind::Required;
 
             const bool quadViews = settings.Profile() == XRFeatureProfile::FoveatedInsetProjection;
 
@@ -105,8 +119,9 @@ namespace Horo::Application::Internal {
                 Selection{{XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME}, true},
                 Selection{{XR_EXT_HAND_TRACKING_EXTENSION_NAME}, handsRequested},
                 Selection{{XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME}, true},
-                Selection{{XR_HTC_FOVEATION_EXTENSION_NAME}, fixedFoveation},
-                Selection{{XR_VARJO_QUAD_VIEWS_EXTENSION_NAME}, quadViews},
+                Selection{{.name = XR_HTC_FOVEATION_EXTENSION_NAME, .required = requiresFixedFoveation}, wantsFixedFoveation},
+                Selection{{.name = XR_VARJO_QUAD_VIEWS_EXTENSION_NAME, .required = true, .promotedToCore = XRLoaderApiVersion{1, 1, 0}},
+                          quadViews},
                 Selection{{XR_ANDROID_LIGHT_ESTIMATION_EXTENSION_NAME}, lightEstimation},
                 Selection{{XR_MSFT_SPATIAL_ANCHOR_EXTENSION_NAME}, settings.AllowsSpatialAnchorPreview() || persistence},
                 Selection{{.name = XR_MSFT_SPATIAL_ANCHOR_PERSISTENCE_EXTENSION_NAME, .dependencies = anchorDependencies}, persistence},
@@ -122,9 +137,7 @@ namespace Horo::Application::Internal {
             if (passthrough)
                 extensions[count++] = *passthrough;
             const auto requested = std::span{extensions}.first(count);
-            const NativeDiscoveryRequest request{selection, std::min(compiled, selection.admittedLoaderVersions.maximum),
-                                                 requested, {},
-                                                 false,     optionalReprojection};
+            const NativeDiscoveryRequest request{selection, requestedApi, requested, {}, false, optionalReprojection};
             return native.PrepareDiscovery(request);
         }
     }  // namespace
@@ -304,6 +317,9 @@ namespace Horo::Application::Internal {
         const auto implementation = observed.runtime.runtimeVersion;
         const OpenXRRuntimeVersion runtime{XR_VERSION_MAJOR(implementation), XR_VERSION_MINOR(implementation),
                                            XR_VERSION_PATCH(implementation)};
+        if (runtime.major == 0)
+            return Outcome::Failure(
+                MakeError(XRErrors::OperationInvalid, "Packaged XR qualification requires a nonzero runtime implementation major."));
         const auto &component = loader_->Component();
         const auto &manifest = component.Manifest();
         const auto &deployment = loader_->Deployment();
@@ -330,6 +346,18 @@ namespace Horo::Application::Internal {
                                  display.Value()});
     }
 
+    namespace {
+        /** @brief Appends the primary probe failure after the existing immutable cleanup causes. */
+        Error AppendSetupProbeFailure(const Error &cleanup, Error probe) {
+            std::vector<const Error *> prefix;
+            for (const Error *cause = &cleanup; cause; cause = cause->cause.Get())
+                prefix.push_back(cause);
+            for (auto cause = prefix.rbegin(); cause != prefix.rend(); ++cause)
+                probe = WithCause(**cause, std::move(probe));
+            return probe;
+        }
+    }  // namespace
+
     /** @copydoc OpenXRApplicationSession::RunPackagedPreflight */
     Result<OpenXRPackagedPreflight> OpenXRApplicationSession::RunPackagedPreflight(const OpenXRApplicationBindings &bindings,
                                                                                    const Render::RenderCapabilitySnapshot &renderer) {
@@ -349,8 +377,12 @@ namespace Horo::Application::Internal {
         const auto prepared = PrepareSession(NativeSessionPreparationScope::Session);
         auto observed = prepared.HasError() ? Result<OpenXRPackagedCompatibility>::Failure(prepared.ErrorValue())
                                             : CollectPackagedCompatibility(prepared.Value(), renderer);
-        if (auto retired = RetirePreparation(); retired.HasError())
-            return Outcome::Failure(WrapError(XRSessionErrors::SetupCleanupPending, std::move(retired).ErrorValue()));
+        if (auto retired = RetirePreparation(); retired.HasError()) {
+            auto cleanup = std::move(retired).ErrorValue();
+            if (observed.HasError())
+                cleanup = AppendSetupProbeFailure(cleanup, std::move(observed).ErrorValue());
+            return Outcome::Failure(WrapError(XRSessionErrors::SetupCleanupPending, std::move(cleanup)));
+        }
         if (observed.HasError())
             return Outcome::Failure(std::move(observed).ErrorValue());
         if (auto current = Current(); current.HasError())

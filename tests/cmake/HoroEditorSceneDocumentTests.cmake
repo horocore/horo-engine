@@ -1,6 +1,7 @@
 add_executable(HoroSceneDocumentCoreTests
     unit/editor/SceneDocumentEditingTests.cpp
     unit/editor/SceneDocumentDuplicateIdentityTests.cpp
+    unit/editor/SceneDocumentReviewTests.cpp
     unit/editor/NavigationInspectorTests.cpp)
 target_include_directories(HoroSceneDocumentCoreTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(HoroSceneDocumentCoreTests PRIVATE HoroEngine::EditorSceneDocument

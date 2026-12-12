@@ -172,8 +172,13 @@ namespace Horo::Agent {
         [[nodiscard]] Result<AgentConversationId> Create(std::string_view title, std::uint64_t now);
         /** @brief Change the title already reviewed by the host's history filter. */
         [[nodiscard]] Result<void> Rename(AgentConversationId conversation, std::string_view title);
-        /** @brief Update archive state. Active streaming turns cannot be archived. */
-        [[nodiscard]] Result<void> SetArchived(AgentConversationId conversation, bool archived);
+        /** @brief Update archive state. Active streaming turns cannot be archived.
+         * @param conversation Exact conversation to archive or restore.
+         * @param archived True to archive, false to restore.
+         * @param nowUnixSeconds Host wall time to count as activity on restore, or zero to keep the last activity.
+         * @return Success or a typed rejection of the requested state change.
+         */
+        [[nodiscard]] Result<void> SetArchived(AgentConversationId conversation, bool archived, std::uint64_t nowUnixSeconds = 0);
         /** @brief Remove a conversation after host confirmation. */
         [[nodiscard]] Result<void> Delete(AgentConversationId conversation);
         /** @brief Archive conversations idle before the explicit threshold, excluding active turns. */

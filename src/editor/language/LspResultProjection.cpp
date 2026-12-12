@@ -156,11 +156,17 @@ namespace Horo::Editor::Language {
         std::optional<LanguagePayload> ProjectDiagnosticItems(const Json &value, SourceCoordinates &coordinates) {
             auto items = Items<LanguageDiagnostic>(value, [&](const Json &item) -> std::optional<LanguageDiagnostic> {
                 const auto message = Text(Field(item, "message"));
-                const auto range = coordinates.Span(Field(item, "range"));
+                const auto range = Coordinates(Field(item, "range"));
                 const auto severity = Integer(Field(item, "severity")).value_or(0);
                 if (!message || !range || severity < 0 || severity > static_cast<int>(LanguageSeverity::Hint))
                     return std::nullopt;
-                return LanguageDiagnostic{*range, static_cast<LanguageSeverity>(severity), std::string{*message}};
+                const auto span = coordinates.Span(range->first, range->second);
+                if (!span)
+                    return std::nullopt;
+                return LanguageDiagnostic{.span = *span,
+                                          .severity = static_cast<LanguageSeverity>(severity),
+                                          .message = std::string{*message},
+                                          .sourceLine = static_cast<std::size_t>(range->first.line) + 1};
             });
             if (!items)
                 return std::nullopt;

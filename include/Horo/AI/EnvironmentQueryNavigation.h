@@ -19,8 +19,8 @@ namespace Horo::AI {
      * @param surface Already completed Navigation sampling, pinned to the captured input root and origin.
      * @param current Host-authorized current Navigation publication.
      * @param output Bounded destination. Its provenance revision must match the captured Navigation snapshot token.
-     * @return Batch with counted invalid coordinates, or a typed stale or limit rejection without modifying output.
-     * @details Truncated provider results are rejected as incomplete. Non-finite or overflowing positions are discarded.
+     * @return Batch with counted invalid coordinates, or a typed failure without modifying output.
+     * @details Truncated results and invalid distance or polygon ordering are rejected. Non-finite or overflowing positions are discarded.
      * The adapter does not schedule provider work or retain either publication.
      */
     [[nodiscard]] Result<QueryGenerationResult> GenerateQueryNavigationSurface(const QueryNavigationSurfaceSource &surface,
@@ -62,7 +62,8 @@ namespace Horo::AI {
         /** @brief Reads one already owner-published result at BlackboardSync.
          * @param current Host-authorized current Navigation publication.
          * @return Empty while idle or pending, one reachability/cost sample, or an exact typed error.
-         * @details Partial/budget-limited paths are incomparable. A proven unreachable path is false.
+         * @details Submission cancellation before consumption discards even a published path and reports QueryCancelled.
+         * Partial/budget-limited paths are incomparable. A proven unreachable path is false.
          * A reachable path supplies true and its finite non-negative traversal cost.
          */
         [[nodiscard]] Result<std::optional<QueryTestSample>> Poll(const Navigation::NavigationPathPublication &current);
@@ -74,6 +75,7 @@ namespace Horo::AI {
         [[nodiscard]] bool IsCurrent(const Navigation::NavigationPathPublication &current) const noexcept;
         Navigation::NavigationCoordinator::PathRequests requests_;
         CancellationToken worldCancellation_;
+        CancellationToken callerCancellation_;
         Navigation::NavigationWorldActivationDescriptor activation_;
         Navigation::NavigationOutcomeProvenance source_;
         Navigation::NavigationPathCaller caller_;

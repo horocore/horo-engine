@@ -179,7 +179,9 @@ namespace Horo::Runtime::Ui {
         mouseButton_.reset();
         contacts_.fill({});
         cleanupPending_ = false;
-        return owner.CancelPointers(interaction_, nextSequence);
+        auto cancelled = owner.CancelPointers(interaction_, nextSequence);
+        cleanupPending_ |= cancelled.HasError();
+        return cancelled;
     }
 
     /** @copydoc UiPointerInput::Shutdown */

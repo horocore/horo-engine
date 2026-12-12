@@ -122,10 +122,11 @@ namespace Horo::AI {
     /** @brief Exact owner execution identity and coalesced causes; no mutable Scene capability. */
     struct AiDecisionSliceContext final {
         AgentHandle agent;
-        std::uint64_t tick{};
+        std::uint64_t tick{}; /**< Original evaluation tick, retained while its intents wait for a command allowance. */
         DecisionWakeReasons reasons;
         CancellationToken cancellation;
         AiSimulationTier tier{AiSimulationTier::Full};
+        std::uint64_t dispatchTick{}; /**< Current intent-dispatch tick. Zero during evaluation. */
     };
 
     /**
@@ -151,7 +152,8 @@ namespace Horo::AI {
             return std::nullopt;
         }
 
-        /** @brief Publishes a bounded prefix of evaluated intents. @param context Evaluation identity, revalidated by the scheduler.
+        /** @brief Publishes a bounded prefix of evaluated intents.
+         * @param context Evaluation identity and the current owner-issued dispatch tick.
          * @param budget Command allowance. @return True when all intents are committed, false to retain the bounded remainder. */
         [[nodiscard]] virtual Result<bool> Commit(const AiDecisionSliceContext &context, AiWorkBudget &budget) noexcept = 0;
         /** @brief Discards retained intents and transient evaluation at cancellation. Must be idempotent. */
@@ -249,11 +251,11 @@ namespace Horo::AI {
     /**
      * @brief Single-owner scene admission policy; Foundation remains the only worker scheduler.
      * @details All methods and destruction run serially on the simulation owner. Composition/registration allocate
-     * bounded storage; tick sorting and callbacks allocate no scheduler storage. Best-effort priority, overdue age and
-     * persistent AgentId define order; starvation promotion is explicit and deferred wakes remain coalesced. Deterministic
-     * mode reserves every registration's complete per-tick allowances, evaluates every active registration in stable
-     * AgentId order each consecutive tick and rejects worker submission. Best-effort workers publish through the
-     * existing continuation mailbox and terminal authority. JobSystem must outlive the service and drain image pins.
+     * bounded storage; tick sorting and callbacks allocate no scheduler storage. Best-effort priority, age within the
+     * current phase and persistent AgentId define order; starvation promotion is explicit and deferred wakes remain coalesced.
+     * Deterministic mode reserves every registration's complete per-tick allowances, evaluates every active registration in stable AgentId
+     * order each consecutive tick and rejects worker submission. Best-effort workers publish through the existing continuation mailbox and
+     * terminal authority. JobSystem must outlive the service and drain image pins.
      */
     class AiTaskScheduler final {
         class ConstructionKey final {
@@ -369,6 +371,12 @@ namespace Horo::AI {
          * @return Report through the next scheduler mutation, or null before dispatch completes or after shutdown.
          */
         [[nodiscard]] const AiSchedulingReport *CompletedReportAtSafePoint() const noexcept;
+        /** @brief Observes whether the current registration was charged an evaluation slice in the completed tick.
+         * @param agent Exact live registration generation. @param tick Expected completed scheduler tick.
+         * @return True when that registration entered evaluation, including an exhausted slice.
+         * @pre Called on the scheduler owner lane.
+         */
+        [[nodiscard]] bool WasAgentEvaluatedAtCompletedTick(AgentHandle agent, std::uint64_t tick) noexcept;
         /** @brief Admits detached computation from the currently executing owner slice only.
          * @param continuation Exact current task/agent identity. @param work Immutable budgeted work/image lease.
          * @details Declared worker units are charged from the current owner slice before Foundation admission.
@@ -396,6 +404,24 @@ namespace Horo::AI {
             AgentHandle agent, const std::shared_ptr<const CookedDecisionPlan> &plan) noexcept;
         /** @brief Borrows the selected registered evaluator after the tick has completed. */
         [[nodiscard]] const IAiScheduledDecision *InspectDecision(AgentHandle agent, const std::shared_ptr<const void> &image) noexcept;
+
+        /** @brief One registration's most recent failure identity without provider payload. */
+        struct InspectionFailure final {
+            std::uint64_t tick{};
+            ErrorDomainId domain;
+            ErrorCode code;
+        };
+
+        /** @brief Borrows the selected live registration's typed failure for the latest committed tick.
+         * @param agent Exact agent handle. @return Evidence until the next owner mutation, or null if unavailable.
+         */
+        [[nodiscard]] const InspectionFailure *InspectFailureIdentity(AgentHandle agent) noexcept;
+        /** @brief Resolves the exact registered evaluator before its next scheduled tick.
+         * @param agent Exact agent handle. @param image Exact executable image.
+         * @return Borrowed evaluator or a typed failure for an unavailable owner boundary or registration.
+         */
+        [[nodiscard]] Result<IAiScheduledDecision *> ValidateDecisionAtTickStart(AgentHandle agent,
+                                                                                 const std::shared_ptr<const void> &image);
         /** @brief Borrows the evaluator only for an exact registered image at an eligible decision replacement boundary. */
         [[nodiscard]] Result<IAiScheduledDecision *> ValidateDecisionReplacement(AgentHandle agent,
                                                                                  const std::shared_ptr<const void> &previousImage);
@@ -405,6 +431,13 @@ namespace Horo::AI {
         /** @brief Reserves one exact same-agent decision replacement for the Scene owner's aggregate commit. */
         [[nodiscard]] Result<std::unique_ptr<PopulationChange>> PrepareDecisionReplacement(
             const AiScheduledDecisionRegistration &replacement, const std::shared_ptr<const void> &previousImage);
+        /** @brief Stages one deterministic replacement transaction for exact same-agent registrations.
+         * @param replacements New registrations in the same order as their expected predecessor images.
+         * @param previousImages Exact currently admitted predecessor images, one per replacement.
+         * @return Detached aggregate candidate or typed rejection with all existing registrations preserved.
+         * @pre On the simulation owner lane before evaluation or after intent dispatch. */
+        [[nodiscard]] Result<std::unique_ptr<PopulationChange>> PrepareDecisionReplacements(
+            std::span<const AiScheduledDecisionRegistration> replacements, std::span<const std::shared_ptr<const void>> previousImages);
         struct Entry;
         struct RelevanceSlot;
         /** @brief Locates an exact handle in the active registration index, including the insertion point. */
@@ -413,6 +446,10 @@ namespace Horo::AI {
         [[nodiscard]] Entry *Find(AgentHandle agent) noexcept;
         /** @brief Resolves a registration whose exact executable image and lifetime are both current. */
         [[nodiscard]] Entry *FindBoundDecision(AgentHandle agent, const std::shared_ptr<const void> &image) noexcept;
+        /** @brief Stores only the typed failure identity for detached inspector use. */
+        void RecordInspectionFailure(Entry &entry, const ErrorDomainId &domain, const ErrorCode &code) noexcept;
+        /** @brief Suppresses pending worker results and discards transient intents before this agent can recover. */
+        void DiscardFailedSlice(Entry &entry) noexcept;
         /** @brief Advances one admitted owner slice, retaining bounded intents and original failures. @param entry Admitted agent. */
         void EvaluateEntry(Entry &entry);
         /** @brief Commits one retained bounded intent prefix. @param entry Exact live agent. */
@@ -430,9 +467,10 @@ namespace Horo::AI {
         [[nodiscard]] Entry Detach(Entry &entry) noexcept;
         /** @brief Checks aggregate full-rate admission. @param policy New registration limits. @return Whether all agents fit. */
         [[nodiscard]] bool FitsDeterministic(const AiAgentSchedulePolicy &policy) const noexcept;
-        /** @brief Compares stable priority, age and persistent identity. @param a Left slot. @param b Right slot.
+        /** @brief Compares stable priority, phase-local age and persistent identity. @param a Left slot. @param b Right slot.
+         * @param decisionPhase Whether to compare pending evaluations instead of ready intents.
          * @return Whether the left slot precedes the right. */
-        [[nodiscard]] bool Before(const Entry &a, const Entry &b) const noexcept;
+        [[nodiscard]] bool Before(const Entry &a, const Entry &b, bool decisionPhase) const noexcept;
         /** @brief Validates the complete exact-generation relevance batch before any facts are stored. */
         [[nodiscard]] Result<void> ValidateRelevanceUpdates(std::span<const AiDecisionRelevanceUpdate> updates);
         /** @brief Applies promotions and stable demotions before any worker publication for the tick. */
@@ -444,7 +482,7 @@ namespace Horo::AI {
         /** @brief Resolves periodic cadence; zero means external events only or suspension. */
         [[nodiscard]] std::uint64_t PeriodicInterval(const Entry &entry) const noexcept;
         /** @brief Builds stable priority/age/identity order into reserved storage. */
-        void Order(bool admitReactiveWakes);
+        void Order(bool decisionPhase);
         /** @brief Admits eligible timer and mailbox wakes at the frozen decision boundary. */
         void AdmitReactiveWakes(Entry &entry) noexcept;
         /** @brief Runs an eligible entry without charging a held generation or losing its wake. */

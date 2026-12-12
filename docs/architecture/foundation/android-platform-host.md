@@ -48,11 +48,16 @@ renderers after a native surface has already been bound to another backend.
 
 The Android Vulkan qualification library uses the same portable render API,
 graph values, shader contracts and backend registry as the desktop targets.
-Android composes its own native window and Vulkan implementation. The OpenXR
-diagnostic profile uses the platform error and dynamic library targets without
-pulling in the renderer or the desktop platform umbrella. Packaging applies
-reproducible source and debug path mappings to the source-built libraries in
-the qualification library's link graph.
+Android composes its own native window and Vulkan implementation. The cold
+OpenXR diagnostic uses the platform error and dynamic library targets. The
+immersive Quest diagnostic privately composes the renderer selected by OpenXR
+and the portable runtime scheduler. The scheduler's input cutoff admits
+controller samples from the current focused Activity and XR session. The
+compositor receives a stereo clear from the same renderer's adopted swapchain
+images. Packaging applies reproducible source and debug path mappings to the
+source-built libraries in each qualification profile. The
+[XR release guide](../../guides/xr-release-qualification.md) defines the
+product and physical evidence required to qualify a shipping tuple.
 
 For an XR-enabled product, packaging records one verified OpenXR backend and loader
 artifact per shipped ABI. The application passes Android application/activity
@@ -404,7 +409,9 @@ OpenXR evidence also records the SHA-256 of the selected device's Android build
 fingerprint, excluding the raw fingerprint. The digest covers the ASCII output of
 `getprop ro.build.fingerprint` without its trailing newline. Supply
 `--expect-device-build-sha256` to require a previously recorded build before
-installation. The same build must still be present before accepting the result.
+installation for any Android deployment profile. A build-pinned run rechecks
+the build and boot before publishing captured diagnostics, including partial
+observations. The build fingerprint and boot timestamp stay private.
 
 The command emits one JSON record. Process evidence is restricted to the
 matching package UID, PID and kernel start ticks. The log query accepts only
@@ -504,6 +511,17 @@ qualified standalone XR tuple
 
 PC Link, wireless streaming, or another tethered mode is separate evidence and
 does not qualify the standalone Android path.
+
+The immersive Quest development diagnostic can explicitly admit a shader-free
+Vulkan 1.2 route when the selected OpenXR interval includes 1.2 and excludes
+1.3. The canonical Vulkan renderer retains ownership of the exact OpenXR
+instance, device, graphics queue and acquired stereo images. It requires the
+runtime-selected device to advertise `VK_KHR_dynamic_rendering`,
+`VK_KHR_synchronization2` and `VK_KHR_copy_commands2`, enable the corresponding
+rendering and synchronization features and the core timeline semaphore feature,
+and resolve the enabled KHR commands on that device. The route covers the
+offscreen stereo clear and compositor handoff. Shader programs and desktop
+presentation continue to use their declared Vulkan profiles.
 
 ## Validation
 

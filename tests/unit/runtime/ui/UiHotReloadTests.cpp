@@ -2,6 +2,7 @@
 #include "support/AllocationProbe.h"
 
 #include <array>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 
 namespace Horo::Runtime::Ui::ReloadTests {
@@ -89,7 +90,16 @@ namespace Horo::Runtime::Ui::ReloadTests {
             REQUIRE(captured.Value().actions->actions.size() == 1);
             CHECK(captured.Value().actions->actions.front().request == request.Value());
             CHECK(captured.Value().route == route);
+            const auto tooSmall = publisher.Inspect(lease, canvas.id, {.actions = 0}, route);
+            REQUIRE(tooSmall.HasError());
+            CHECK(tooSmall.ErrorValue().code.Value() == UiErrors::ActionQueueCapacityExceeded.code.Value());
+            CHECK(canvas.routes->Actions(route)->QueuedCount() == 1);
             CHECK_FALSE(publisher.Inspect(lease, canvas.id).Value().actions);
+            REQUIRE(canvas.routes->Pop().Value().IsCommitted());
+            const auto retired = publisher.Inspect(lease, canvas.id, {}, route);
+            REQUIRE(retired.HasError());
+            CHECK(retired.ErrorValue().code.Value() == UiErrors::RouteOperationStale.code.Value());
+            CHECK(captured.Value().actions->actions.front().request == request.Value());
         }
 
         TEST_CASE("UI reload preserves compatible draft focus route and scroll through actual owners", "[runtime_ui][reload]") {
@@ -222,7 +232,8 @@ namespace Horo::Runtime::Ui::ReloadTests {
 
         TEST_CASE("World presentation withdrawal cancels capture before a later receipt restores the plane", "[runtime_ui][reload][world]") {
             auto allocator = std::move(UiElementSlotAllocator::Create(Owner())).Value();
-            auto publisher = Publisher(allocator);
+            const LayerOptions layer{.renderMode = UiRenderMode::WorldSpace};
+            auto publisher = std::move(UiHotReload::Create(Generation(allocator, 1, 32, false, 0, 0, 3, layer), {})).Value();
             auto &canvas = Canvas(publisher);
             const UiWorldCanvasProjection plane{{}, {2, 0, 0}, {0, 2, 0}};
             auto &tracker = canvas.presentations.front();
@@ -233,7 +244,18 @@ namespace Horo::Runtime::Ui::ReloadTests {
                                           UiPresentationOutcome::Presented,
                                           UiPresentationReason::None,
                                           plane};
+            if (const bool missingPlane = GENERATE(false, true); missingPlane) {
+                auto unplaced = receipt;
+                unplaced.worldProjection.reset();
+                const auto rejected = publisher.ApplyPresentation(canvas.id, unplaced);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == UiErrors::RenderPresentationInvalid.code.Value());
+                CHECK_FALSE(publisher.InputEligible(canvas.id, receipt.view));
+                CHECK_FALSE(tracker.LastObservedSnapshot().IsValid());
+                return;
+            }
             REQUIRE(publisher.ApplyPresentation(canvas.id, receipt).Value());
+            CHECK(publisher.InputEligible(canvas.id, receipt.view));
             const UiEventRoute route{canvas.tree.Instance(), canvas.tree.Canvas(), canvas.tree.SourceDocument(), canvas.tree.Revision(),
                                      receipt.interactionRevision, canvas.controls.front().control.Element(), {}};
             const UiPointerCaptureRequest request{{Owner(), 7, 1}, UiPointerId::Create(1).Value(), UiPointerButton::Primary, receipt.view,
@@ -245,8 +267,9 @@ namespace Horo::Runtime::Ui::ReloadTests {
             receipt.snapshotRevision = Revision<UiRenderSnapshotRevision>(2);
             REQUIRE(publisher.ApplyPresentation(canvas.id, receipt).HasValue());
             CHECK(token.IsActive());
-            receipt.outcome = UiPresentationOutcome::Failed;
-            receipt.reason = UiPresentationReason::ExecutionFailure;
+            const bool skipped = GENERATE(false, true);
+            receipt.outcome = skipped ? UiPresentationOutcome::Skipped : UiPresentationOutcome::Failed;
+            receipt.reason = skipped ? UiPresentationReason::Suppressed : UiPresentationReason::ExecutionFailure;
             receipt.worldProjection.reset();
             CHECK(publisher.ApplyPresentation(canvas.id, receipt).HasError());  // Duplicate revision.
             CHECK(token.IsActive());
@@ -257,6 +280,7 @@ namespace Horo::Runtime::Ui::ReloadTests {
             REQUIRE(withdrawn.HasValue());
             CHECK_FALSE(withdrawn.Value());
             CHECK_FALSE(tracker.WorldProjection());
+            CHECK_FALSE(publisher.InputEligible(canvas.id, receipt.view));
             CHECK(token.CancellationReason() == UiPointerCaptureCancellationReason::Suspended);
 
             receipt.snapshotRevision = Revision<UiRenderSnapshotRevision>(4);
@@ -264,6 +288,7 @@ namespace Horo::Runtime::Ui::ReloadTests {
             receipt.reason = UiPresentationReason::None;
             receipt.worldProjection = plane;
             REQUIRE(publisher.ApplyPresentation(canvas.id, receipt).HasValue());
+            CHECK(publisher.InputEligible(canvas.id, receipt.view));
             CHECK_FALSE(token.IsActive());
             CHECK(canvas.captures->Capture(request, canvas.tree, tracker).HasValue());
         }

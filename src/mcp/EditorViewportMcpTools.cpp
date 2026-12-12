@@ -19,7 +19,7 @@ namespace Horo::Editor {
             static constexpr double MaximumRadiusMeters = 100;
             static constexpr double MaximumStrokeLengthMeters = 256;
             static constexpr std::size_t MaximumPoints = 16;
-            std::vector<std::array<float, 3>> pointsMeters;
+            std::vector<std::array<double, 3>> pointsMeters;
             double radiusMeters{};
 
             /** @brief Bound the full swept area as well as each segment's radius. */
@@ -28,8 +28,7 @@ namespace Horo::Editor {
                 for (std::size_t index = 1; index < pointsMeters.size(); ++index) {
                     const auto &a = pointsMeters[index - 1];
                     const auto &b = pointsMeters[index];
-                    length +=
-                        std::hypot(static_cast<double>(b[0]) - a[0], static_cast<double>(b[1]) - a[1], static_cast<double>(b[2]) - a[2]);
+                    length += std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
                 }
                 return length <= MaximumStrokeLengthMeters;
             }
@@ -46,15 +45,15 @@ namespace Horo::Editor {
 
         private:
             /** @brief Distance to a closed stroke segment, with repeated points treated as one dab. */
-            static double Distance(const std::array<float, 3> &pivot, const std::array<float, 3> &start,
-                                   const std::array<float, 3> &end) noexcept {
+            static double Distance(const std::array<float, 3> &pivot, const std::array<double, 3> &start,
+                                   const std::array<double, 3> &end) noexcept {
                 std::array<double, 3> offset;
                 std::array<double, 3> direction;
                 double projection{};
                 double lengthSquared{};
                 for (std::size_t axis = 0; axis < offset.size(); ++axis) {
-                    offset[axis] = static_cast<double>(pivot[axis]) - start[axis];
-                    direction[axis] = static_cast<double>(end[axis]) - start[axis];
+                    offset[axis] = pivot[axis] - start[axis];
+                    direction[axis] = end[axis] - start[axis];
                     projection += offset[axis] * direction[axis];
                     lengthSquared += direction[axis] * direction[axis];
                 }
@@ -110,7 +109,7 @@ namespace Horo::Editor {
                 InspectionSceneRevision{scene.at("epoch").get<std::uint64_t>(), scene.at("revision").get<std::uint64_t>()};
             request.enabled = arguments.at("enabled").get<bool>();
             if (const auto brush = arguments.find("brush"); brush != arguments.end())
-                request.brush = ViewportBrush{brush->at("pointsMeters").get<std::vector<std::array<float, 3>>>(),
+                request.brush = ViewportBrush{brush->at("pointsMeters").get<std::vector<std::array<double, 3>>>(),
                                               brush->at("radiusMeters").get<double>()};
             return request;
         }
@@ -139,7 +138,7 @@ namespace Horo::Editor {
 
             JsonResult Invoke(const Json &arguments, const Mcp::McpRequestContext &context) override {
                 const auto endpoint = endpoint_.lock();
-                if (!endpoint || endpoint->owner != std::this_thread::get_id())
+                if (!endpoint || endpoint->owner != std::this_thread::get_id() || endpoint->lifetime.IsCancellationRequested())
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (!context.authority || context.projectIdentity != endpoint->project ||
                     context.authorizationRevision != endpoint->authorizationRevision)
@@ -152,6 +151,8 @@ namespace Horo::Editor {
                 const auto observed = endpoint->readTransforms(request.inspection);
                 if (observed.HasError())
                     return JsonResult::Failure(observed.ErrorValue());
+                if (endpoint->lifetime.IsCancellationRequested())
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 const auto updates = PrepareLightUpdates(request, observed.Value());
                 if (updates.HasError())
                     return JsonResult::Failure(updates.ErrorValue());
@@ -160,7 +161,9 @@ namespace Horo::Editor {
                 auto authorized = [owner = endpoint_, principal = std::weak_ptr<const Mcp::McpAuthority>{context.authority},
                                    cancellation = context.cancellation] {
                     const auto current = principal.lock();
-                    return !cancellation.IsCancellationRequested() && !owner.expired() && current && !current->IsStopRequested();
+                    const auto workspace = owner.lock();
+                    return !cancellation.IsCancellationRequested() && workspace && !workspace->lifetime.IsCancellationRequested() && current &&
+                           !current->IsStopRequested();
                 };
                 const auto review = endpoint->proposeEdits(observed.Value().scene, {}, {}, updates.Value(), {}, {}, std::move(authorized));
                 if (review.HasError())

@@ -70,6 +70,8 @@ namespace Horo::Network::NativeQualification {
             }
             if (rejectNativeRoot)
                 request.arguments.push_back("--reject-native-root");
+            if (liveProjection == "--reconnect-ai")
+                request.arguments.emplace_back("--live-ai");
             if (!liveProjection.empty())
                 request.arguments.emplace_back(liveProjection);
             // Both real products verify their complete native image before peer admission.
@@ -150,8 +152,9 @@ namespace Horo::Network::NativeQualification {
             REQUIRE(server.ready.load());
             RequireQualified(client, expectNativeRejection, !liveProjection.empty());
             RequireQualified(server, expectNativeRejection, !liveProjection.empty());
-            CHECK(client.aiVerified.load() == (liveProjection == "--live-ai"));
-            CHECK(server.aiVerified.load() == (liveProjection == "--live-ai"));
+            const bool qualifiesAi = liveProjection == "--live-ai" || liveProjection == "--reconnect-ai";
+            CHECK(client.aiVerified.load() == qualifiesAi);
+            CHECK(server.aiVerified.load() == qualifiesAi);
         }
 
         void Provision(FixtureDirectory &fixture) {
@@ -211,6 +214,13 @@ namespace Horo::Network::NativeQualification {
         FixtureDirectory fixture;
         Provision(fixture);
         RunPair(fixture.root, {}, false, "--live-ai");
+    }
+
+    TEST_CASE("A signed native client reconnects with a fresh host while the authority keeps its cooked AI task",
+              "[integration][network][gns][native-fixture][ai][reconnect]") {
+        FixtureDirectory fixture;
+        Provision(fixture);
+        RunPair(fixture.root, {}, false, "--reconnect-ai");
     }
 
     TEST_CASE("Two signed native ProductHost processes drive a replica pose with committed Character velocity",

@@ -155,11 +155,19 @@ namespace Horo::Editor {
     /** @copydoc EditorCommandMcpSession::CapturePlanningSource */
     std::optional<EditorMcpPlanningSource> EditorCommandMcpSession::CapturePlanningSource() const {
         const auto session = sessionContext_.session;
+        const std::weak_ptr<const EditorInspectionCommandEndpoint> emptyScene;
+        const bool hasSceneOwner = scene_.owner_before(emptyScene) || emptyScene.owner_before(scene_);
         auto isCurrent = [client = std::weak_ptr<const Mcp::McpInProcessAdapter>{client_},
-                          principal = std::weak_ptr<const Mcp::McpAuthority>{sessionContext_.authority}, session] {
+                          principal = std::weak_ptr<const Mcp::McpAuthority>{sessionContext_.authority},
+                          scene = scene_, hasSceneOwner, session] {
             const auto channel = client.lock();
             const auto authority = principal.lock();
-            return channel && authority && channel->Session() == session && !authority->IsStopRequested();
+            if (!channel || !authority || channel->Session() != session || authority->IsStopRequested())
+                return false;
+            if (!hasSceneOwner)
+                return true;
+            const auto endpoint = scene.lock();
+            return endpoint && !endpoint->lifetime.IsCancellationRequested();
         };
         if (!sessionContext_.projectIdentity || !isCurrent())
             return std::nullopt;

@@ -44,6 +44,32 @@ namespace Horo::AI {
         using Detail::FindAgent;
         using Detail::ShutdownStateContents;
 
+        /** @brief Withdraws the exact generation before cancellation callbacks can complete its tasks or replace the Scene. */
+        void StopAgent(std::shared_ptr<Detail::AiSceneRuntimeState> state, AgentRuntimeState &slot, AiAgentActivationState terminal) {
+            AgentRuntimeState detached{.record = slot.record,
+                                       .blackboard = std::move(slot.blackboard),
+                                       .task = std::move(slot.task),
+                                       .sensing = std::move(slot.sensing),
+                                       .cancellation = slot.cancellation};
+            slot.record.state = terminal;
+            slot.record.hasBlackboard = false;
+            slot.record.stagedCapabilities = {};
+            slot.retired = terminal == AiAgentActivationState::Retired;
+            ++state->revision;
+            detached.cancellation.RequestCancellation();
+            // The scheduler and its provider may reenter the host. Only detached storage is safe after this call.
+            if (state->scheduler)
+                static_cast<void>(state->scheduler->Unregister(detached.record.handle));
+            CancelOwnedWork(detached);
+        }
+
+        /** @brief Copies the agent record with the task lifecycle's current execution state. */
+        [[nodiscard]] AiAgentRuntimeRecord InspectRecord(const AgentRuntimeState &slot) {
+            auto record = slot.record;
+            record.hasRunningTask = slot.task && slot.task->State() == AiTaskState::Running;
+            return record;
+        }
+
         [[nodiscard]] const AiControllerDescriptor *FindDescriptor(const std::span<const AiControllerDescriptor> descriptors,
                                                                    const ControllerTypeId controller) noexcept {
             const auto found = std::ranges::find(descriptors, controller, &AiControllerDescriptor::controller);
@@ -110,7 +136,6 @@ namespace Horo::AI {
                 (void)agent.blackboard->TeardownAtBlackboardSync();
                 agent.blackboard.reset();
             }
-            agent.record.hasRunningTask = false;
             agent.record.hasBlackboard = false;
             agent.record.stagedCapabilities = {};
         }
@@ -330,6 +355,8 @@ namespace Horo::AI {
     /** @copydoc AiSceneRuntime::MakeStructuralParticipant */
     std::unique_ptr<Runtime::SceneStructuralParticipant> AiSceneRuntime::MakeStructuralParticipant(
         const std::span<const AiControllerDescriptor> descriptors, std::optional<AiScenePerceptionGroupInput> perception) {
+        if (!IsOwnerThread() || (controllerCatalog_ && (!descriptors.empty() || perception)))
+            return {};
         return Detail::MakeStructuralParticipant(*this, descriptors, std::move(perception));
     }
 
@@ -357,12 +384,18 @@ namespace Horo::AI {
     /** @copydoc AiSceneActivationCandidate::PreparePerception */
     Result<void> AiSceneActivationCandidate::PreparePerception(const Runtime::RuntimeSceneView &scene,
                                                                const AiScenePerceptionActivationInput &input) {
+        if (runtime_->IsShutdown())
+            return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        if (!state_)
+            return Result<void>::Failure(MakeError(AIErrors::SceneActivationInvalid));
         if (!input.positions)
             return Result<void>::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
         try {
             const auto positions = input.positions(scene);
             if (positions.HasError())
                 return Result<void>::Failure(positions.ErrorValue());
+            if (runtime_->IsShutdown())
+                return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
             auto prepared = Detail::PerceptionGroupPublication::PrepareScene(input.spatial, scene, 1, positions.Value(), input.filtering,
                                                                              state_->agents);
             if (prepared.HasError())
@@ -383,12 +416,16 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneActivationCandidate::ValidatePublication */
     Result<void> AiSceneActivationCandidate::ValidatePublication() const {
+        if (!runtime_->IsOwnerThread())
+            return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (published_)
             return Result<void>::Success();
-        if (runtime_ == nullptr || state_ == nullptr)
+        if (state_ == nullptr)
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation candidate has no owned staged state.");
-        if (auto valid = runtime_->ValidateCandidate(binding_); valid.HasError())
+        if (auto valid = runtime_->ValidateCandidate(binding_, publicationToken_); valid.HasError())
             return valid;
+        if (state_->controllerCatalog != runtime_->controllerCatalog_)
+            return Result<void>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
         if (restoreCancellation_.IsCancellationRequested())
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
         if (restoredScene_ && !restoredScene_->IsCurrent())
@@ -402,7 +439,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneActivationCandidate::Publish */
     void AiSceneActivationCandidate::Publish() noexcept {
-        if (published_ || runtime_ == nullptr || state_ == nullptr)
+        if (!runtime_->IsOwnerThread() || published_ || state_ == nullptr)
             return;
         published_ = runtime_->PublishCandidate(state_, binding_, publicationToken_);
         if (published_ && perception_)
@@ -411,7 +448,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneActivationCandidate::Shutdown */
     void AiSceneActivationCandidate::Shutdown() noexcept {
-        if (runtime_ == nullptr)
+        if (!runtime_->IsOwnerThread())
             return;
         if (state_ != nullptr) {
             runtime_->ShutdownState(*state_);
@@ -419,7 +456,7 @@ namespace Horo::AI {
         }
         if (published_) {
             if (perception_)
-                perception_->RetireScene(binding_.scene);
+                perception_->RetireScene();
             runtime_->RetirePublication(publicationToken_);
             published_ = false;
         }
@@ -446,10 +483,10 @@ namespace Horo::AI {
         : settings_(settings), decisionExecution_(std::move(execution)) {}
 
     AiSceneRuntime::AiSceneRuntime(AiSceneRuntime &&other) noexcept
-        : settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)), active_(std::move(other.active_)),
-          nextPublicationToken_(other.nextPublicationToken_), activePublicationToken_(other.activePublicationToken_),
-          shutdown_(other.shutdown_) {
-        other.activePublicationToken_ = 0;
+        : owner_(other.owner_), settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)),
+          controllerCatalog_(std::move(other.controllerCatalog_)), active_(std::move(other.active_)),
+          nextPublicationToken_(other.nextPublicationToken_), lastPublishedToken_(other.lastPublishedToken_),
+          lastPublishedIncarnation_(other.lastPublishedIncarnation_), shutdown_(other.shutdown_) {
         other.shutdown_ = true;
     }
 
@@ -469,6 +506,8 @@ namespace Horo::AI {
         const Runtime::RuntimeSceneView &scene, std::span<const AiControllerDescriptor> descriptors, const AiCanonicalState &state,
         std::span<const BlackboardSchemaMigration> migrations, CancellationToken cancellation) {
         using Candidate = Result<std::unique_ptr<AiSceneActivationCandidate>>;
+        if (IsShutdown())
+            return Candidate::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto binding = MakeBinding(scene);
         if (binding.HasError())
             return Candidate::Failure(binding.ErrorValue());
@@ -500,15 +539,23 @@ namespace Horo::AI {
     /** @copydoc AiSceneRuntime::PrepareSceneInternal */
     Result<std::unique_ptr<AiSceneActivationCandidate>> AiSceneRuntime::PrepareSceneInternal(
         const AiSceneActivationBinding binding, const std::span<const AiSceneAgentDescriptor> agents,
-        const std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore) {
-        if (shutdown_)
-            return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::RuntimeUnavailable, "The AI scene runtime is shut down.");
+        std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore) {
+        if (IsShutdown())
+            return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::RuntimeUnavailable,
+                                                                        "The AI scene runtime is unavailable on this thread.");
         if (!binding.IsValid())
             return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::SceneActivationInvalid,
                                                                         "The AI scene activation binding is invalid.");
         if (agents.size() > settings_.maximumAgents)
             return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::AgentCapacityExceeded,
                                                                         "The AI scene exceeds its configured agent capacity.");
+        const auto catalog = controllerCatalog_;
+        if (catalog) {
+            if (restore || !descriptors.empty())
+                return Failure<std::unique_ptr<AiSceneActivationCandidate>>(AIErrors::DecisionAssetActivationInvalid,
+                                                                            "Use the owned controller catalog for Scene activation.");
+            descriptors = *catalog;
+        }
 
         if (const Result<void> valid = ValidateSceneInputs(agents, descriptors, binding); valid.HasError())
             return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(valid.ErrorValue());
@@ -517,7 +564,9 @@ namespace Horo::AI {
         if (state.HasError())
             return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(state.ErrorValue());
         std::unique_ptr<Detail::AiSceneRuntimeState> ownedState = std::move(state).Value();
+        ownedState->controllerCatalog = catalog;
         if (restore) {
+            ownedState->sceneOwner = restore->scene;
             if (const auto restored = Detail::RestoreDetachedScene(*ownedState, *restore, settings_); restored.HasError())
                 return Result<std::unique_ptr<AiSceneActivationCandidate>>::Failure(restored.ErrorValue());
             if (const auto plans = BindRestoredCookedPlans(ownedState->agents, descriptors); plans.HasError())
@@ -550,7 +599,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::ConfigureTaskSchedulerAtSafePoint */
     Result<void> AiSceneRuntime::ConfigureTaskSchedulerAtSafePoint(JobSystem &jobs, const AiTaskSchedulerSettings &settings) const {
-        if (shutdown_ || !active_ || active_->scheduler)
+        if (IsShutdown() || !active_ || active_->scheduler)
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         auto scheduler = AiTaskScheduler::Create(jobs, active_->binding.incarnation, settings);
         if (scheduler.HasError())
@@ -570,7 +619,7 @@ namespace Horo::AI {
         };
 
         PinnedExecutor captured{std::move(image), std::move(executor)};
-        if (shutdown_ || !active_ || !active_->scheduler)
+        if (IsShutdown() || !active_ || !active_->scheduler)
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto *slot = FindAgent(*active_, agent);
         if (!slot || slot->record.state != AiAgentActivationState::Active)
@@ -581,14 +630,14 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::TaskSchedulerAtSafePoint */
     Result<AiTaskScheduler *> AiSceneRuntime::TaskSchedulerAtSafePoint() const {
-        if (shutdown_ || !active_ || !active_->scheduler)
+        if (IsShutdown() || !active_ || !active_->scheduler)
             return Result<AiTaskScheduler *>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         return Result<AiTaskScheduler *>::Success(active_->scheduler.get());
     }
 
     /** @copydoc AiSceneRuntime::StartTaskAtSafePoint */
     Result<TaskHandle> AiSceneRuntime::StartTaskAtSafePoint(const AgentHandle agent, const TaskId taskDefinition) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<TaskHandle>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         try {
             return Detail::StartOwnedTask(*active_, agent, taskDefinition);
@@ -599,7 +648,7 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::DisableAtSafePoint */
     Result<void> AiSceneRuntime::DisableAtSafePoint(const AgentHandle agent) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         if (active_->revision == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreStale, "The AI mutation revision is exhausted."));
@@ -610,43 +659,33 @@ namespace Horo::AI {
             return Failure(AIErrors::HandleInvalid, "The AI agent handle is stale or retired.");
         if (slot->record.state == AiAgentActivationState::Disabled)
             return Result<void>::Success();
-        ++active_->revision;
-        if (active_->scheduler)
-            static_cast<void>(active_->scheduler->Unregister(agent));
-        CancelOwnedWork(*slot);
-        slot->record.state = AiAgentActivationState::Disabled;
+        StopAgent(active_, *slot, AiAgentActivationState::Disabled);
         return Result<void>::Success();
     }
 
     /** @copydoc AiSceneRuntime::RetireOwnerAtSafePoint */
     Result<std::size_t> AiSceneRuntime::RetireOwnerAtSafePoint(const Runtime::EntityRef owner) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<std::size_t>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         if (active_->revision == std::numeric_limits<std::uint64_t>::max())
             return Result<std::size_t>::Failure(MakeError(AIErrors::CanonicalRestoreStale, "The AI mutation revision is exhausted."));
         if (!owner.IsValid() || owner.runtime != active_->binding.scene)
             return Failure<std::size_t>(AIErrors::HandleInvalid, "The AI entity owner is stale or belongs to another scene.");
-        std::size_t retired = 0;
-        const auto [first, last] = active_->agentsByOwner.equal_range(owner);
-        for (auto ownerIt = first; ownerIt != last; ++ownerIt) {
-            AgentRuntimeState &slot = active_->agents[ownerIt->second];
-            if (slot.retired || slot.record.owner != owner)
-                continue;
-            if (active_->scheduler)
-                static_cast<void>(active_->scheduler->Unregister(slot.record.handle));
-            CancelOwnedWork(slot);
-            slot.record.state = AiAgentActivationState::Retired;
-            slot.retired = true;
-            ++retired;
-        }
-        if (retired != 0)
-            ++active_->revision;
-        return Result<std::size_t>::Success(retired);
+        // Scene admission permits only one agent per exact entity generation.
+        const auto found = active_->agentsByOwner.find(owner);
+        if (found == active_->agentsByOwner.end())
+            return Result<std::size_t>::Success(0);
+        auto &slot = active_->agents[found->second];
+        if (slot.retired || slot.record.owner != owner)
+            return Result<std::size_t>::Success(0);
+        active_->agentsByOwner.erase(found);
+        StopAgent(active_, slot, AiAgentActivationState::Retired);
+        return Result<std::size_t>::Success(1);
     }
 
     /** @copydoc AiSceneRuntime::Snapshot */
     Result<AiSceneSnapshot> AiSceneRuntime::Snapshot() const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<AiSceneSnapshot>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         AiSceneSnapshot snapshot;
         snapshot.binding_ = active_->binding;
@@ -658,7 +697,7 @@ namespace Horo::AI {
                 if (slot.retired)
                     continue;
                 snapshot.slotLookup_[slotIndex] = snapshot.agents_.size();
-                snapshot.agents_.push_back(slot.record);
+                snapshot.agents_.push_back(InspectRecord(slot));
             }
         } catch (const std::bad_alloc &) {
             return Failure<AiSceneSnapshot>(AIErrors::AgentCapacityExceeded, "AI scene snapshot storage exceeded its bounded capacity.");
@@ -668,50 +707,65 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::Find */
     Result<AiAgentRuntimeRecord> AiSceneRuntime::Find(const AgentHandle agent) const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<AiAgentRuntimeRecord>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         if (const Result<void> valid = ValidateAiRuntimeHandle(agent, active_->binding.incarnation); valid.HasError())
             return Result<AiAgentRuntimeRecord>::Failure(valid.ErrorValue());
         const AgentRuntimeState *slot = FindAgent(*active_, agent);
         if (slot == nullptr)
             return Failure<AiAgentRuntimeRecord>(AIErrors::HandleInvalid, "The AI agent handle is stale or retired.");
-        return Result<AiAgentRuntimeRecord>::Success(slot->record);
+        return Result<AiAgentRuntimeRecord>::Success(InspectRecord(*slot));
     }
 
     /** @copydoc AiSceneRuntime::ActiveBinding */
     Result<AiSceneActivationBinding> AiSceneRuntime::ActiveBinding() const {
-        if (shutdown_ || active_ == nullptr)
+        if (IsShutdown() || active_ == nullptr)
             return Failure<AiSceneActivationBinding>(AIErrors::RuntimeUnavailable, "The AI scene runtime is not active.");
         return Result<AiSceneActivationBinding>::Success(active_->binding);
     }
 
+    Result<AiSceneActivationBinding> AiSceneRuntime::ActiveBinding(const Runtime::RuntimeSceneView &scene) const {
+        auto binding = ActiveBinding();
+        if (binding.HasError())
+            return binding;
+        if (!scene.IsCurrent() || scene.RuntimeId() != binding.Value().scene ||
+            (active_->sceneOwner && !active_->sceneOwner->SameIncarnation(scene)))
+            return Failure<AiSceneActivationBinding>(AIErrors::SceneActivationInvalid, "The Scene is not the active AI owner.");
+        return binding;
+    }
+
     /** @copydoc AiSceneRuntime::BeginShutdown */
     void AiSceneRuntime::BeginShutdown() noexcept {
-        if (shutdown_)
+        if (IsShutdown())
             return;
         shutdown_ = true;
         if (active_ != nullptr) {
             ShutdownStateContents(*active_);
             active_.reset();
         }
-        activePublicationToken_ = 0;
     }
 
-    Result<void> AiSceneRuntime::ValidateCandidate(const AiSceneActivationBinding &binding) const {
-        if (shutdown_)
-            return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is shut down.");
+    Result<void> AiSceneRuntime::ValidateCandidate(const AiSceneActivationBinding &binding, const std::uint64_t publicationToken) const {
+        if (IsShutdown())
+            return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is unavailable on this thread.");
         if (!binding.IsValid())
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation binding is invalid.");
+        if (publicationToken <= lastPublishedToken_)
+            return Failure(AIErrors::SceneActivationInvalid, "A newer AI scene activation has already published.");
+        if (binding.incarnation <= lastPublishedIncarnation_)
+            return Failure(AIErrors::SceneActivationInvalid, "The AI runtime incarnation must advance before publication.");
         return Result<void>::Success();
     }
 
     bool AiSceneRuntime::PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                           const std::uint64_t publicationToken) noexcept {
-        if (shutdown_ || state == nullptr || state->binding != binding)
+        if (IsShutdown() || publicationToken <= lastPublishedToken_ || binding.incarnation <= lastPublishedIncarnation_ ||
+            state == nullptr || state->binding != binding || state->controllerCatalog != controllerCatalog_)
             return false;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
         active_ = std::move(state);
-        activePublicationToken_ = publicationToken;
+        lastPublishedToken_ = publicationToken;
+        lastPublishedIncarnation_ = binding.incarnation;
         if (previous != nullptr)
             ShutdownStateContents(*previous);
         return true;
@@ -722,12 +776,10 @@ namespace Horo::AI {
     }
 
     void AiSceneRuntime::RetirePublication(const std::uint64_t publicationToken) noexcept {
-        if (publicationToken == 0 || publicationToken != activePublicationToken_)
+        if (!active_ || publicationToken != lastPublishedToken_)
             return;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
-        activePublicationToken_ = 0;
-        if (previous != nullptr)
-            ShutdownStateContents(*previous);
+        ShutdownStateContents(*previous);
     }
 
     /** @copydoc AiSceneActivationParticipant::PrepareAuthoredScene */
@@ -763,6 +815,8 @@ namespace Horo::AI {
     Result<std::unique_ptr<Runtime::SceneActivationCandidate>> AiSceneActivationParticipant::Prepare(
         const Runtime::RuntimeSceneDefinition &definition, const Runtime::RuntimeSceneView &scene) {
         using Candidate = Result<std::unique_ptr<Runtime::SceneActivationCandidate>>;
+        if (runtime_->IsShutdown() || (runtime_->controllerCatalog_ && (perception_ || restore_)))
+            return Candidate::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto restored = restore_ ? restore_(scene) : Result<AiSceneRestoredPopulation>::Success({});
         if (restored.HasError())
             return Candidate::Failure(restored.ErrorValue());
@@ -771,6 +825,8 @@ namespace Horo::AI {
                                          : PrepareAuthoredScene(definition, scene);
         if (candidate.HasError())
             return Result<std::unique_ptr<Runtime::SceneActivationCandidate>>::Failure(candidate.ErrorValue());
+        if (!selection.state)
+            candidate.Value()->state_->sceneOwner = scene;
         if (perception_) {
             if (auto staged = candidate.Value()->PreparePerception(scene, *perception_); staged.HasError())
                 return Result<std::unique_ptr<Runtime::SceneActivationCandidate>>::Failure(staged.ErrorValue());
@@ -811,7 +867,6 @@ namespace Horo::AI::Detail {
         ++state.nextTaskSlot;
         ++state.revision;
         slot->task = std::move(lifecycle);
-        slot->record.hasRunningTask = true;
         return Result<TaskHandle>::Success(task);
     }
 
@@ -820,6 +875,6 @@ namespace Horo::AI::Detail {
 namespace Horo::AI {
     /** @copydoc AiSceneRuntime::CapabilityAtSafePoint */
     AiRuntimeCapability AiSceneRuntime::CapabilityAtSafePoint() const {
-        return AiRuntimeCapability{shutdown_ ? std::weak_ptr<Detail::AiSceneRuntimeState>{} : active_, std::this_thread::get_id()};
+        return AiRuntimeCapability{IsShutdown() ? std::weak_ptr<Detail::AiSceneRuntimeState>{} : active_, owner_};
     }
 }  // namespace Horo::AI

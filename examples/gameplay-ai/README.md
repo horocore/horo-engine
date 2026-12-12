@@ -22,7 +22,9 @@ configuration when configuring. The example uses `HORO_AI_NODE` and the SDK's
 generated descriptor bundle. The check compiles `Assets/HoldWaypoint.horo_bt`
 with the native descriptor and the authored `Assets/Guard.horo_bb` schema.
 It encodes and reloads the cooked plan, then runs the graph once per fixed
-tick against a frozen Blackboard snapshot.
+tick against a frozen Blackboard snapshot. The same check cooks
+`Assets/ChoosePatrolPoint.horo_bt` with its native query task, the
+`GuardPatrol.horo_bb` schema and the result binding from `PatrolPoints.horo_eqs`.
 An engine build with tests enabled can run the same checks from a fresh copy
 using `ctest --test-dir <engine-build> -R '^HoroGameplayAiGuardSdkQualification$' --output-on-failure`.
 Copy each asset with its paired `.horo` identity file when reusing it.
@@ -57,6 +59,15 @@ has no candidates in range, move the guard closer to the origin or adjust the
 distance stage. The engine's EQS test suite cooks this asset and exercises both
 the successful Blackboard write and cancellation when the Scene changes.
 
+For patrol point selection, bind the Scene controller to the supplied
+`Assets/ChoosePatrolPoint.horo_bt` and `Assets/GuardPatrol.horo_bb` (schema
+`83015`). The tree uses the guard module's **Choose Patrol Point** task (node
+type `83018`), already bound to **PatrolPoints**. Cook the tree, Blackboard,
+and query for the same target. **Patrol point** (key `2`) starts unset and
+receives the winning world coordinate when the query commits. Use
+`--play-ai-inspect-key 83015 2` to inspect it during Editor Play. The supplied
+Hold Waypoint and Recover Target trees use `Assets/Guard.horo_bb` (schema `83003`).
+
 The same module publishes **Guard proximity** through `HORO_AI_SENSE` (sense
 `83010`, stimulus `83011`). Its listener reports candidates within three metres
 and publishes sensing loss for admitted candidates outside that radius. The
@@ -85,7 +96,10 @@ to the guard under `game.example.guard` and supplies the current target
 observation. The beacon publishes
 the target's live entity generation and position after each fixed update.
 The Lua behavior submits one follow request, retains its opaque handle, and
-cancels when the signal stops or its target generation changes.
+cancels when the signal stops or its target generation changes. If two distinct
+targets publish on the same channel in one step, the guard stops following.
+Check the channel fields on the beacons. Once only one target reports, the
+guard starts its normal reaction delay again.
 In Editor Play, the guard uses the player's reaction time multiplier to delay
 acquiring a newly observed target. The authored `assist_reaction_seconds`
 field sets the added delay per unit above the neutral multiplier of 1.
@@ -95,8 +109,10 @@ Hosts that withhold player preferences use the original timing.
 The Navigation host test loads the shipped behavior on a real runtime Scene
 and exercises request admission and cancellation.
 
-The cover sample pairs each captured cover handle with Navigation
-reachability and Physics visibility from the same Scene publication.
+The cover policy pairs each captured cover handle with Navigation reachability
+and Physics visibility from the same Scene publication. The sample host builds
+the exposure ray from the point's authored stance and direction with its own
+synthetic-level offsets. Physics owns the query and its publication fence.
 `host/GuardCover.cpp` filters out exposed, unreachable and occupied points,
 chooses the lowest Navigation cost, and reserves the winner on the Scene owner.
 Equal costs favor the lower authored cover ID. Retain the returned receipt
@@ -106,13 +122,22 @@ fails, the task is cancelled, or the guard leaves cover. When no point is
 selected, inspect reachability, exposure and the current guard reservations.
 
 With the engine configured using `HORO_BUILD_EXAMPLES=ON`, run the
-deterministic cover fixture. It demonstrates the selection policy with
-captured sample facts. The native Navigation and Physics integration test
-also runs the same helper against actual provider results.
+deterministic cover fixture. With native Physics configured, it samples a
+synthetic level using the canonical Physics query adapter and uses supplied
+reachability facts. Builds without native Physics use supplied visibility facts
+as well. The native Navigation and Physics integration test runs the same
+policy with both actual providers and checks both stances at the same cover
+identity before any reservation.
 
 ```sh
 rtk proxy cmake --build <engine-build> --target HoroGuardCoverSample
 rtk proxy <engine-build>/examples/HoroGuardCoverSample
+```
+
+With `BUILD_TESTING=ON`, the engine also registers the sample with CTest.
+
+```sh
+ctest --test-dir <engine-build> -C Debug -R '^HoroGuardCoverSample$' --output-on-failure
 ```
 
 If the node is unavailable, verify that the gameplay module built successfully

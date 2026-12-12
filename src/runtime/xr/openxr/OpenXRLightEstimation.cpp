@@ -145,8 +145,8 @@ namespace Horo::XR::OpenXRInternal {
     }  // namespace
 
     /** @copydoc OpenXRNativeSession::StartLightEstimation */
-    Result<void> OpenXRNativeSession::StartLightEstimation(const XRLightEstimateScope &scope, const XRLightEstimateLimits &limits,
-                                                            const NativeLightAuthorization &authorization) {
+    Result<void> OpenXRNativeSession::StartLightEstimation(const XRLightEstimateScope scope, const XRLightEstimateLimits limits,
+                                                           const NativeLightAuthorization authorization) {
         if (controlThread_ != std::this_thread::get_id() || lightCall_ || passthroughCall_ || retirementCall_)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (light_.handle != XR_NULL_HANDLE)
@@ -161,7 +161,16 @@ namespace Horo::XR::OpenXRInternal {
             const auto &denied = XRErrors::PermissionDenied;
             const bool nativeDenial = step.HasError() && ErrorChainContains(step.ErrorValue(), denied.domain, denied.code);
             const bool allowed = AllowsLight(authorization, scope) && !light_.withdrawn;
-            if (allowed && !nativeDenial)
+            // The permission callback can invalidate the session while still returning consent.
+            if (allowed && step.HasValue()) {
+                auto current = Validate(scope.session);
+                if (current.HasError()) {
+                    lastLightGrant_ = scope.grant;
+                    RevokeLightEstimation();
+                    return current;
+                }
+            }
+            if (allowed && !light_.withdrawn && !nativeDenial)
                 return step;
             lastLightGrant_ = scope.grant;
             RevokeLightEstimation();
@@ -225,8 +234,8 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRNativeSession::AdvanceLightEstimation */
-    Result<bool> OpenXRNativeSession::AdvanceLightEstimation(const XRLightEstimateScope &scope, XrSpace world, XRRuntimeTime now,
-                                                              const NativeLightAuthorization &authorization) {
+    Result<bool> OpenXRNativeSession::AdvanceLightEstimation(const XRLightEstimateScope scope, XrSpace world, XRRuntimeTime now,
+                                                             const NativeLightAuthorization authorization) {
         using Outcome = Result<bool>;
         if (const auto access = CheckLightAccess(scope); access.HasError())
             return Outcome::Failure(access.ErrorValue());
@@ -301,8 +310,8 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRNativeSession::ReadLightEstimation */
-    Result<XRLightEstimate> OpenXRNativeSession::ReadLightEstimation(const XRLightEstimateScope &scope, XRRuntimeTime now,
-                                                                      const NativeLightAuthorization &authorization) {
+    Result<XRLightEstimate> OpenXRNativeSession::ReadLightEstimation(const XRLightEstimateScope scope, XRRuntimeTime now,
+                                                                     const NativeLightAuthorization authorization) {
         using Outcome = Result<XRLightEstimate>;
         if (const auto access = CheckLightAccess(scope); access.HasError())
             return Outcome::Failure(access.ErrorValue());
@@ -369,13 +378,20 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRNativeSession::RecheckLightObservation */
     Result<void> OpenXRNativeSession::RecheckLightObservation(const XRLightEstimateScope &scope,
                                                               const NativeLightAuthorization &authorization) {
-        if (const auto current = Borrow(scope.session); current.HasError()) {
+        if (const auto current = Validate(scope.session); current.HasError()) {
             RevokeLightEstimation();
             return Result<void>::Failure(current.ErrorValue());
         }
         if (!AllowsLight(authorization, scope)) {
             RevokeLightEstimation();
             return Result<void>::Failure(MakeError(XRErrors::PermissionDenied));
+        }
+        if (!light_.active)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        // The host permission callback may invalidate native admission even when it returns consent.
+        if (const auto current = Validate(scope.session); current.HasError()) {
+            RevokeLightEstimation();
+            return Result<void>::Failure(current.ErrorValue());
         }
         if (!light_.active)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));

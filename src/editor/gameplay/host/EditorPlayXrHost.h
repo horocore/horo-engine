@@ -3,6 +3,7 @@
  * @brief Non-installed explicit application XR bridge for the existing workspace input and Play owners.
  */
 #include "EditorPlayState.h"
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Time.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/Runtime/InputCollection.h"
@@ -23,6 +24,7 @@ namespace Horo::Runtime {
 
 namespace Horo::Render {
     struct RenderOriginLocalScene;
+    struct RenderStaticMeshInstance;
 }  // namespace Horo::Render
 
 namespace Horo::XR {
@@ -40,6 +42,17 @@ namespace Horo::XR {
 
 namespace Horo::Editor {
     class EditorXrSceneSourcePort;
+
+    /** @brief Non-pickable transforms of existing draws for one pending authored Scene review. */
+    struct EditorXrSceneReviewGhosts final {
+        static constexpr std::size_t MaximumDraws = 16; /**< Complete headset draw tail budget, including transformed descendants. */
+
+        Runtime::SceneRuntimeId scene;
+        Runtime::SceneDefinitionRevision definitionRevision;
+        std::uint64_t review{};
+        CancellationToken lifetime;
+        std::span<const Render::RenderStaticMeshInstance> draws;
+    };
 
     /** @brief Selected geometry and explicit authored Local reference placement in its exact mounted World origin.
      * @details The shared owner pins geometry and the canonical origin lease. Native reference observation remains separately owned.
@@ -104,6 +117,32 @@ namespace Horo::Editor {
         std::uint32_t viewCount{};
     };
 
+    /** @brief Movement authored by the product, independent of live device or player admission. */
+    enum class EditorXrLocomotionMode : std::uint8_t {
+        None,
+        Stick,
+        ArmSwing,
+        RoomScale,
+        Teleport
+    };
+
+    /** @brief Authored reduced-motion teleport availability and selection by the project preferences. */
+    enum class EditorXrTeleportAlternative : std::uint8_t {
+        Unavailable,
+        Available,
+        Selected
+    };
+
+    /** @brief Immutable, device-independent comfort preferences and authored route evidence. */
+    struct EditorXrComfortObservation final {
+        EditorXrLocomotionMode locomotion{EditorXrLocomotionMode::None};
+        EditorXrTeleportAlternative teleportAlternative{EditorXrTeleportAlternative::Unavailable};
+        bool reducedMotion{};
+        float maximumVignetteOpacity{};                         /**< Configured maximum [0, 1]. */
+        std::optional<float> artificialSpeedCapMetersPerSecond; /**< Configured cap, or no override of authored speed. */
+        std::optional<float> snapTurnAngleDegrees;              /**< Effective configured or authored angle, when a route exists. */
+    };
+
     /** @brief Fixed-size setup evidence from the selected application owner. */
     struct EditorXrSetupReport final {
         std::uint16_t loaderMajor{}; /**< Nonzero only after real loader/runtime/system discovery. */
@@ -115,6 +154,7 @@ namespace Horo::Editor {
         EditorXrSetupTestState test{EditorXrSetupTestState::NotRun};
         EditorXrSetupIssue issue{EditorXrSetupIssue::Unavailable};
         std::optional<EditorXrDisplayObservation> display; /**< Latest unrevoked measurement, including across a queued retry. */
+        std::optional<EditorXrComfortObservation> comfort; /**< Product preferences remain available without a live device. */
     };
 
     /** @brief Completeness of the exact selected session's inspection evidence. */
@@ -408,6 +448,9 @@ namespace Horo::Editor {
         float farPlane{1000.0F};
     };
 
+    /** @brief Explicit launch selection for native XR presentation of the authored preview. */
+    struct EditorXrPreviewSelected final {};
+
     /** @brief Borrowed selected host; it cannot create contexts/actions/players or commit Input.
      * @details All calls are serialized on the workspace/router owner lane. The application keeps this
      * adapter and its verified native parents alive until after screen destruction and native drain.
@@ -443,6 +486,24 @@ namespace Horo::Editor {
          * @return Original source/mapping/transform failure; no camera, native call or Input publication occurs.
          */
         [[nodiscard]] virtual Result<void> UpdateScene(const Runtime::RuntimeSceneView &scene) = 0;
+
+        /** @brief Reconciles the exact committed authoring preview, or withdraws it when the Scene is absent.
+         * @param scene Borrowed current authored occurrence, or null to withdraw it.
+         * @param ghosts Optional bounded review draws borrowed for this call. Copy only if the existing mesh leases can render the batch.
+         * @return Preparation outcome. Implementations without a native preview leave the host idle.
+         */
+        [[nodiscard]] virtual Result<void> ReconcileEditorPreview(const Runtime::RuntimeSceneView *,
+                                                                  const EditorXrSceneReviewGhosts * = nullptr) {
+            return Result<void>::Success();
+        }
+
+        /** @brief Withdraws authoring presentation before the workspace can start Play.
+         * @return True after native, renderer, and Input retirement, false while retirement progresses.
+         */
+        [[nodiscard]] virtual Result<bool> RetireEditorPreview() {
+            return Result<bool>::Success(true);
+        }
+
         /** @brief Observes the actual existing Play state without inventing another Play lifecycle.
          * @param state Exact canonical controller projection, including Paused/Stopping/Failed.
          * @return Original native/admission outcome; failure closes this adapter's Input producer before returning.

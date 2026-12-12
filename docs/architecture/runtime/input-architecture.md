@@ -784,7 +784,10 @@ text for missing or unsupported package presentation. Runtime UI retains the
 provider through its descriptor/presentation lifetime. The SDL adapter accepts
 host-admitted mapping records. Raw-to-canonical upgrades and mapping changes
 publish a fresh device generation through ordinary event collection, requiring
-explicit reassignment. Rumble checks native capability, validates finite
+explicit reassignment. Installing a mapping also schedules device discovery on
+the next input frame so a raw controller can upgrade when its add event was
+already drained. A joystick that remains attached after losing its canonical
+mapping can return through the raw device path. Rumble checks native capability, validates finite
 amplitudes and stops on focus/window/mapping retirement and adapter shutdown.
 
 ### INP-001.6/7 consumer migration
@@ -891,7 +894,9 @@ registered action slots total) and allocate no frame storage.
 One explicit collection transaction stages normalized scalar candidates, then commits
 through the existing raw-snapshot publication and consumption ledger. Atomic rejection,
 cancellation, late callbacks and stale map/assignment/source/frame tokens cannot publish
-partial values. Cancellation withholds routing until the next actual commit. A revoked
+partial values. A device-bound append checks the staged raw snapshot, so disconnect or
+slot reuse returns a stale-source error before commit. Cancellation withholds routing
+until the next actual commit. A revoked
 registration remains reserved until a real neutral commit; its release evidence remains
 readable during that frame. Replacement cannot become eligible before this boundary.
 Map/profile replacement invalidates registrations and requires the same neutral commit.

@@ -213,6 +213,19 @@ namespace Horo::Render {
         return Result<void>::Success();
     }
 
+    /** @copydoc DynamicResolutionController::InvalidateTiming */
+    Result<void> DynamicResolutionController::InvalidateTiming() {
+        if (const auto active = RequireActive(); active.HasError())
+            return active;
+        if (state_.active.generation == LastGeneration)
+            return Result<void>::Failure(MakeError(DynamicResolutionErrors::GenerationExhausted));
+        ++state_.active.generation;
+        state_.pending.reset();
+        state_.lastSample.reset();
+        ResetEvidence();
+        return Result<void>::Success();
+    }
+
     /** @copydoc DynamicResolutionController::PreviewOutputExtent */
     Result<FramebufferExtent> DynamicResolutionController::PreviewOutputExtent(const FramebufferExtent targetExtent) const {
         using Outcome = Result<FramebufferExtent>;

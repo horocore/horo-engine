@@ -6,6 +6,7 @@
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "Horo/AI/LatticeQueryAuthoringFactory.h"
 #include "Horo/AI/QueryContextProviderAccess.h"
+#include "Horo/Assets/AssetCookInputCapture.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
 #include "Horo/Foundation/JobHandle.h"
 #include "Horo/Foundation/Sha256.h"
@@ -48,10 +49,19 @@ namespace Horo::Editor {
     };
 
     /** @brief Detached result slot written by one worker before the JobHandle publishes its terminal state. */
-    struct EnvironmentQueryPreviewWork final {
-        DocumentInstanceId instance;
+    struct EnvironmentQueryPreviewResultWork final {
         JobHandle job;
         std::shared_ptr<std::shared_ptr<const AI::QueryDebugSnapshot>> result;
+    };
+
+    /** @brief One preview in generation, ranking, or final verification of the saved source. */
+    struct EnvironmentQueryPreviewWork final {
+        DocumentInstanceId instance;
+        std::uint64_t revision;
+        Sha256Digest source;
+        std::optional<Assets::AssetCookInputSnapshot> savedInput; /**< Moved into final I/O verification after ranking. */
+        EnvironmentQueryPreviewResultWork work;
+        std::function<Result<EnvironmentQueryPreviewResultWork>(const Runtime::RuntimeSceneView &)> resume;
     };
 
     /** @brief Owns workspace EQS drafts and preview state on the controller's owner thread. */
@@ -66,15 +76,17 @@ namespace Horo::Editor {
                                        const EnvironmentQueryPreviewPhysics *physics, const EnvironmentQueryPreviewNavigation *navigation)
             : latticeFactory(factory), contextAccess(contexts), previewPhysics(physics), previewNavigation(navigation) {}
 
-        /** @brief Captures detached path evaluation for one exact authoring Scene and query stage.
+        /** @brief Captures detached Navigation evaluation for one exact authoring Scene and query stage.
          * @param workspace Controller owning the matching document and registry pin.
          * @param scene Current committed editor preview Scene.
          * @param anchor Selected authored querier.
-         * @param stage Exact Navigation test to evaluate.
+         * @param stage Exact Navigation test or the generator stage for a surface without a path test.
          * @return Owned evaluator or the typed capture failure.
          */
-        [[nodiscard]] Result<EnvironmentQueryPreviewNavigation::Evaluate> CaptureNavigation(
-            EditorWorkspaceController &workspace, const Runtime::RuntimeSceneView &scene, SceneObjectId anchor, AI::QueryStageId stage) const;
+        [[nodiscard]] Result<EnvironmentQueryPreviewNavigation::Captured> CaptureNavigation(EditorWorkspaceController &workspace,
+                                                                                            const Runtime::RuntimeSceneView &scene,
+                                                                                            SceneObjectId anchor,
+                                                                                            AI::QueryStageId stage) const;
 
         const AI::LatticeQueryAuthoringFactory latticeFactory;
         const AI::QueryContextProviderAccess contextAccess;

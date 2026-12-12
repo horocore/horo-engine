@@ -3,6 +3,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <thread>
 
@@ -80,10 +81,10 @@ namespace Horo::XR {
         }
 
         XRFrameId Wait(XRFrameLifecycle &frames, const XRSessionId &session, const bool shouldRender = true,
-                       const std::int64_t time = 10'000) {
+                       const std::int64_t time = 10'000, const Duration period = {}) {
             const auto reserved = frames.ReserveWait(session);
             REQUIRE(reserved.status == XRFrameStatus::Ok);
-            const auto waited = frames.RecordWait(Prediction(time), shouldRender);
+            const auto waited = frames.RecordWaitWithNativePeriod(Prediction(time), shouldRender, period);
             REQUIRE(waited.status == XRFrameStatus::Ok);
             REQUIRE(waited.frame.IsValid());
             REQUIRE(waited.frame == reserved.frame);
@@ -139,14 +140,93 @@ namespace Horo::XR {
         }
 
         /** @brief Opens an actual projection transaction with the ordinary color allocation. */
-        void BeginProjection(XRFrameLifecycle &frames, const XRFrameId &frame, const XRSwapchainImageId &color) {
+        void BeginProjection(XRFrameLifecycle &frames, const XRFrameId &frame, const XRSwapchainImageId &color,
+                             const std::uint32_t viewCount = 2) {
             REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
-            REQUIRE(frames.LocateViews(frame, 2) == XRFrameStatus::Ok);
+            REQUIRE(frames.LocateViews(frame, viewCount) == XRFrameStatus::Ok);
             REQUIRE(frames.Acquire(frame, color) == XRFrameStatus::Ok);
         }
 
         constexpr std::array SynthesisRequest{
             XRFeatureRequest{XRCapability::SpaceWarp, XRFeatureRequirementKind::Optional, XRFeatureFallback::BaselineProjection}};
+
+        /** @brief Pins the exact tracked base-to-World relation for this frame's native prediction. */
+        void RecordProjectionReference(XRFrameLifecycle &frames, const XRFrameId &frame, const XRViewRenderPlan &plan) {
+            auto reference = plan.Views().front().pose;
+            reference.source = reference.target;
+            reference.target = {{frame.session, {.index = 4, .generation = 1}}, XRSpaceKind::World, reference.source.worldOriginRevision};
+            const auto sample = XRPoseSample::Create(reference, frame.session, reference.source.worldOriginRevision);
+            REQUIRE(sample.HasValue());
+            REQUIRE(frames.RecordReprojectionReference(frame, sample.Value()) == XRFrameStatus::Ok);
+        }
+
+        TEST_CASE("XR observed reprojection history requires a live projection and its ordinary acquired image",
+                  "[unit][xr][reprojection]") {
+            enum class Case {
+                PreviousImage,
+                AuxiliaryImage,
+                AbortedFrame,
+                MissingLocatedView,
+                SingleViewPolicy
+            };
+            const auto mode =
+                GENERATE(Case::PreviousImage, Case::AuxiliaryImage, Case::AbortedFrame, Case::MissingLocatedView, Case::SingleViewPolicy);
+            const bool auxiliary = mode == Case::AuxiliaryImage;
+            CAPTURE(mode);
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities(1, 0, true);
+            const auto session = Activate(sessions, capabilities, SynthesisRequest);
+            XRFrameLifecycle frames{sessions};
+            const XRReprojectionPolicy policy{.viewExtents = {{{64, 48}, {40, 64}}},
+                                              .viewCount = mode == Case::SingleViewPolicy ? 1U : 2U,
+                                              .motion = XRReprojectionMotionConvention::CurrentNdcMinusPreviousNdcXYZ,
+                                              .cadence = XRReprojectionCadenceMode::ObservedNativePeriods};
+            REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, {2, 3, 1}, policy) == XRFrameStatus::Ok);
+            const auto period = Duration::FromNanoseconds(1'000);
+            const auto first = Wait(frames, session, true, 10'000, period);
+            const auto firstColor = Image(session, 1);
+            BeginProjection(frames, first, firstColor);
+            const auto prior = Projection(frames, first, firstColor);
+            RecordProjectionReference(frames, first, prior);
+            REQUIRE(frames.Submit(first, std::span{&firstColor, 1}) == XRFrameStatus::Ok);
+            REQUIRE(frames.Release(first, firstColor) == XRFrameStatus::Ok);
+            REQUIRE(frames.EndProjection(first, prior) == XRFrameStatus::Ok);
+
+            const auto second = Wait(frames, session, true, 10'500, period);
+            const auto secondColor = Image(session, auxiliary ? 2U : 1U, 2);
+            BeginProjection(frames, second, secondColor, mode == Case::MissingLocatedView ? 1U : 2U);
+            const auto current = Projection(frames, second, secondColor);
+            RecordProjectionReference(frames, second, current);
+            const bool compatible = mode == Case::PreviousImage || mode == Case::AbortedFrame;
+            CHECK(frames.ObserveReprojectionHistory(second, current).has_value() == compatible);
+            if (mode == Case::AbortedFrame || mode == Case::MissingLocatedView) {
+                REQUIRE(frames.Abort(second) == XRFrameStatus::Ok);
+                CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                REQUIRE(frames.Release(second, secondColor) == XRFrameStatus::Ok);
+                REQUIRE(frames.Snapshot().phase == XRFramePhase::ImagesReleased);
+                CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                CHECK(frames.End(second, 0) == XRFrameStatus::Ok);
+                return;
+            }
+            const auto mismatched = auxiliary ? Image(session, 1, 2) : firstColor;
+            constexpr auto usage = Render::RenderTextureUsage::Sampled | Render::RenderTextureUsage::RenderAttachment;
+            if (auxiliary) {
+                const XRReprojectionImage motion{mismatched,
+                                                 XRReprojectionImageKind::Motion,
+                                                 {.extent = {128, 128}, .format = policy.motionFormat, .layerCount = 2, .usage = usage}};
+                REQUIRE(frames.AcquireReprojectionImage(second, motion) == XRFrameStatus::Ok);
+            }
+            const auto wrongPlan = Projection(frames, second, mismatched);
+            CHECK_FALSE(frames.ObserveReprojectionHistory(second, wrongPlan));
+            const std::array images{secondColor, mismatched};
+            const auto acquired = std::span{images}.first(auxiliary ? 2 : 1);
+            REQUIRE(frames.Submit(second, acquired) == XRFrameStatus::Ok);
+            for (const auto &image : acquired)
+                REQUIRE(frames.Release(second, image) == XRFrameStatus::Ok);
+            CHECK(frames.ValidateProjectionEnd(second, wrongPlan) != XRFrameStatus::Ok);
+            CHECK(frames.EndProjection(second, current) == XRFrameStatus::Ok);
+        }
 
         TEST_CASE("XR synthesis leaves ordinary projection admissible when its requested provider is unsupported",
                   "[unit][xr][reprojection]") {
@@ -223,7 +303,17 @@ namespace Horo::XR {
             motion.allocation.layerCount = 1;
             CHECK(frames.AcquireReprojectionImage(second, motion) == XRFrameStatus::InvalidInput);
             motion.allocation.layerCount = 2;
+            auto aliased = motion;
+            aliased.image = currentColor;
+            ++aliased.image.slot.generation;
+            CHECK(frames.AcquireReprojectionImage(second, aliased) == XRFrameStatus::Duplicate);
+            CHECK(frames.Snapshot().acquiredImages == 1);
             REQUIRE(frames.AcquireReprojectionImage(second, motion) == XRFrameStatus::Ok);
+            auto otherMotion = motion;
+            otherMotion.image = Image(session, 4);
+            CHECK(frames.AcquireReprojectionImage(second, otherMotion) == XRFrameStatus::Duplicate);
+            CHECK(frames.Acquire(second, Image(session, motion.image.target.slot.index, 2)) == XRFrameStatus::Duplicate);
+            CHECK(frames.Snapshot().acquiredImages == 2);
             const XRReprojectionImage depth{Image(session, 3),
                                             XRReprojectionImageKind::Depth,
                                             {.extent = {64, 64}, .format = policy.depthFormat, .layerCount = 2, .usage = usage}};
@@ -364,6 +454,27 @@ namespace Horo::XR {
             CHECK(frames.LocateViews(frame, 4) == XRFrameStatus::Ok);
             CHECK(frames.Snapshot().locatedViews == 4);
             CHECK(frames.End(frame, 1) == XRFrameStatus::OutOfOrder);
+            REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
+            CHECK(frames.End(frame, 0) == XRFrameStatus::Ok);
+        }
+
+        TEST_CASE("XR frame binding cannot widen the admitted stereo view limit", "[unit][xr][frame][quad]") {
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(sessions, capabilities);
+            XRFrameLifecycle frames{sessions};
+            REQUIRE(capabilities.Limits().maximumViews == 4);
+            REQUIRE(sessions.AcceptedPlan()->Limits().maximumViews == 2);
+            const auto stereo = Configuration(session);
+            REQUIRE(frames.BindConfiguration(stereo, capabilities, StereoLimits) == XRFrameStatus::Ok);
+
+            CHECK(frames.BindConfiguration(Configuration(session, 2), capabilities, {4, 4, 1}) == XRFrameStatus::CapacityExceeded);
+            const auto frame = Wait(frames, session);
+            CHECK(frame.configuration == stereo);
+            REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
+            CHECK(frames.LocateViews(frame, 4) == XRFrameStatus::CapacityExceeded);
+            CHECK(frames.LocateViews(frame, 2) == XRFrameStatus::Ok);
             REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
             CHECK(frames.End(frame, 0) == XRFrameStatus::Ok);
         }
@@ -536,6 +647,14 @@ namespace Horo::XR {
             REQUIRE(frames.Acquire(frame, Image(foreign, 1)) == XRFrameStatus::StaleSession);
             REQUIRE(frames.Acquire(frame, first) == XRFrameStatus::Ok);
             REQUIRE(frames.Acquire(frame, first) == XRFrameStatus::Duplicate);
+            auto replaced = first;
+            ++replaced.slot.generation;
+            CHECK(frames.Acquire(frame, replaced) == XRFrameStatus::Duplicate);
+            ++replaced.target.slot.generation;
+            CHECK(frames.Acquire(frame, replaced) == XRFrameStatus::Duplicate);
+            ++replaced.slot.index;
+            CHECK(frames.Acquire(frame, replaced) == XRFrameStatus::Duplicate);
+            CHECK(frames.Snapshot().acquiredImages == 1);
             REQUIRE(frames.Acquire(frame, second) == XRFrameStatus::Ok);
             REQUIRE(frames.Acquire(frame, Image(session, 3)) == XRFrameStatus::CapacityExceeded);
             const std::array partial{first};

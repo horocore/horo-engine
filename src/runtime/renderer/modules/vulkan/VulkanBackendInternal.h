@@ -2,14 +2,22 @@
 
 #include <VulkanBackendModule.h>
 #include <algorithm>
+#include <array>
 #include <string_view>
 
 namespace Horo::Render::Detail {
     inline constexpr VulkanApiVersion RequiredVulkanApiVersion{1, 3, 0};
+    inline constexpr VulkanApiVersion ShaderFreeVulkanApiVersion{1, 2, 0};
+    inline constexpr std::array ShaderFreeVulkanExtensions{VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME,
+                                                           VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME};
 
-    [[nodiscard]] inline bool VulkanSupportsVersion(const VulkanApiVersion version) noexcept {
-        return version.major > RequiredVulkanApiVersion.major ||
-               (version.major == RequiredVulkanApiVersion.major && version.minor >= RequiredVulkanApiVersion.minor);
+    [[nodiscard]] inline constexpr VulkanApiVersion VulkanVersionForRoute(VulkanExecutionRoute route) noexcept {
+        return route == VulkanExecutionRoute::ShaderFree12Khr ? ShaderFreeVulkanApiVersion : RequiredVulkanApiVersion;
+    }
+
+    [[nodiscard]] inline bool VulkanSupportsVersion(const VulkanApiVersion version,
+                                                    VulkanExecutionRoute route = VulkanExecutionRoute::Core13) noexcept {
+        return version >= VulkanVersionForRoute(route);
     }
 
     [[nodiscard]] inline bool VulkanLoaderMeetsBaseline(const VulkanLoaderCapabilities &loader) noexcept {
@@ -19,6 +27,18 @@ namespace Horo::Render::Detail {
     [[nodiscard]] inline bool VulkanContains(const std::vector<std::string> &values, const std::string_view expected) {
         return std::ranges::find(values, expected) != values.end();
     }
+
+    /** @brief Verifies the complete named KHR command group independently of the physical API number. */
+    [[nodiscard]] inline bool HasShaderFreeVulkanExtensions(const std::vector<std::string> &extensions) {
+        return std::ranges::all_of(ShaderFreeVulkanExtensions, [&extensions](std::string_view name) {
+            return VulkanContains(extensions, name);
+        });
+    }
+
+    /** @brief Chooses one legal command route from exact host and loader facts before native ownership starts. */
+    [[nodiscard]] Result<VulkanExecutionRoute> SelectVulkanExecutionRoute(const VulkanLoaderCapabilities &loader,
+                                                                          const VulkanHostGraphicsRequirements &host,
+                                                                          bool requirePresentation);
 
     [[nodiscard]] inline bool VulkanHasQueue(const VulkanAdapterCandidate &candidate, const bool presentation) {
         return std::ranges::any_of(candidate.queueFamilies, [presentation](const VulkanQueueFamily &queue) {
@@ -30,10 +50,12 @@ namespace Horo::Render::Detail {
     [[nodiscard]] Result<void> ValidateEnumeration(const VulkanAdapterEnumeration &enumeration);
     /** @brief Resolves the exact explicit adapter/revision without fallback. */
     [[nodiscard]] Result<const VulkanAdapterCandidate *> SelectExplicitCandidate(const RenderBackendConfig &config,
-                                                                                 const VulkanAdapterEnumeration &enumeration);
+                                                                                 const VulkanAdapterEnumeration &enumeration,
+                                                                                 VulkanExecutionRoute route);
     /** @brief Selects the deterministic eligible adapter when no explicit identity was requested. */
     [[nodiscard]] const VulkanAdapterCandidate *SelectAutomaticCandidate(const RenderBackendConfig &config,
-                                                                         const VulkanAdapterEnumeration &enumeration);
+                                                                         const VulkanAdapterEnumeration &enumeration,
+                                                                         VulkanExecutionRoute route);
     /** @brief Selects admitted graphics/presentation families from actual metadata. */
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> SelectQueues(const VulkanAdapterCandidate &candidate, bool requirePresentation);
     /** @brief Preserves explicit effective queue identity; a distinct transfer role requires a distinct family. */
@@ -46,7 +68,8 @@ namespace Horo::Render::Detail {
      */
     [[nodiscard]] Result<std::vector<std::string>> ResolveHostInstanceExtensions(std::vector<std::string> required,
                                                                                  const VulkanLoaderCapabilities &loader,
-                                                                                 const VulkanHostGraphicsRequirements &host);
+                                                                                 const VulkanHostGraphicsRequirements &host,
+                                                                                 VulkanExecutionRoute route = VulkanExecutionRoute::Core13);
     /** @brief Merges exact host device requirements with existing backend names before creating the selected device.
      * @param required Existing backend feature names. @param candidate Actual selected physical-device facts.
      * @param host Immutable selected-host requirements. @return Exact unique names or typed missing-extension denial.

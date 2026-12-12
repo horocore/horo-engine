@@ -69,17 +69,22 @@ namespace Horo::Editor::Language {
         /** @brief Decodes the line from Lua's fixed chunk label without treating file names as parser messages. */
         LanguageDiagnostic SyntaxDiagnostic(std::string_view message, std::string_view source, const std::size_t bom) {
             const auto prefix = message.find(':');
-            std::size_t line = 1;
+            std::optional<std::size_t> line;
             if (message.substr(0, prefix) == ChunkName && prefix != std::string_view::npos) {
                 const auto digits = message.substr(prefix + 1);
-                const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), line);
-                if (parsed.ec == std::errc{} && parsed.ptr != digits.data() + digits.size() && *parsed.ptr == ':') {
+                std::size_t number{};
+                const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+                if (parsed.ec == std::errc{} && number > 0 && parsed.ptr != digits.data() + digits.size() && *parsed.ptr == ':') {
+                    line = number;
                     message = digits.substr(static_cast<std::size_t>(parsed.ptr - digits.data()) + 1);
                     if (message.starts_with(' '))
                         message.remove_prefix(1);
                 }
             }
-            return {SyntaxLine(source, line, bom), LanguageSeverity::Error, std::string{MarkerMessage(message)}};
+            return {.span = SyntaxLine(source, line.value_or(1), bom),
+                    .severity = LanguageSeverity::Error,
+                    .message = std::string{MarkerMessage(message)},
+                    .sourceLine = line};
         }
     }  // namespace
 

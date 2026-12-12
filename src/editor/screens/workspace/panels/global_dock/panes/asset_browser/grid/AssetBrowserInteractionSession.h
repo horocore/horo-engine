@@ -6,6 +6,7 @@
 #include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -23,6 +24,8 @@ namespace Horo::Editor {
     struct BlackboardCreationDraft final {
         BlackboardCreationRequest request;
         std::string numericDefault;
+        std::array<std::string, 3> coordinateDefault;
+        std::optional<std::size_t> collectionDefaultItem;
     };
 
     enum class EnvironmentQueryPointGenerator : std::uint8_t {
@@ -67,6 +70,7 @@ namespace Horo::Editor {
         bool openCreateStateMachine{};
         TaskDecisionCreationRequest createTaskDecision;
         DecisionTaskPaletteDraft initialTaskPalette;
+        std::string initialQueryTimeout;
         float utilityMinimum{};
         float utilityMaximum{1};
         bool openCreateTaskDecision{};

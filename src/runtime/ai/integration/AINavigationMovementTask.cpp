@@ -48,10 +48,17 @@ namespace Horo::AI {
           pendingTerminal_(std::move(other.pendingTerminal_)), decisionFinished_(other.decisionFinished_) {}
 
     AiNavigationMovementTask::~AiNavigationMovementTask() {
-        if (!CancelMotion())
+        if (!movement_ || owner_ != std::this_thread::get_id() || operation_.sequence == 0)
             return;
         try {
-            (void)Finish({.state = AiTaskState::Cancelled, .cancellationReason = AiTaskCancellationReason::OwnerShutdown});
+            if (CancelMotion()) {
+                (void)Finish({.state = AiTaskState::Cancelled, .cancellationReason = AiTaskCancellationReason::OwnerShutdown});
+                return;
+            }
+            // Navigation may have retired or replaced this operation between the last advance and teardown.
+            const auto active = CanAdvance();
+            if (active.HasValue() && active.Value())
+                (void)ResolveOutcome();
         } catch (const std::bad_alloc &) {
             // Navigation is already retired. A rejected AI publication can only allocate diagnostic storage here.
         }

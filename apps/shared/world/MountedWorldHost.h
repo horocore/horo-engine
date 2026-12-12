@@ -216,6 +216,16 @@ namespace Horo::Application::Internal {
                                                                            std::uint64_t generation, Runtime::RuntimeSceneService &scene,
                                                                            const CancellationToken &cancellation = {});
 
+        /** @brief Reads typed declarations from the exact selected initial or first live cell.
+         * @param boundary Cold composition cancellation and deadline.
+         * @return Immutable declarations borrowed until the cell payload is consumed, or the original verification error.
+         * @details A mount with no startup pin returns an empty span. The decoded payload remains private to this owner and
+         * is reused by the matching initial or live operation. This does not reserve residency or publish a Scene.
+         * @pre Call on the bound owner lane before the root Scene publishes.
+         */
+        [[nodiscard]] Result<std::span<const Runtime::RuntimeEntityDefinition>> CaptureStartupCellDeclarations(
+            const MountedWorldStartup &boundary);
+
         /** @brief Activate one independent, pinned CoreEcs cell through the private live parent Scene.
          * @param selected Exact authored occurrence and cooked cell identity from host policy.
          * @param boundary Existing cold startup/travel absolute deadline and parent cancellation.

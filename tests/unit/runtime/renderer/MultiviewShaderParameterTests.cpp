@@ -82,6 +82,33 @@ namespace Horo::Render {
         REQUIRE(slot == original);
     }
 
+    TEST_CASE("Multiview projection sets and clears reflected instance tint without allocations", "[renderer][multiview][shader]") {
+        using namespace MultiviewShaderParameterIds;
+        auto layout = MultiviewTest::Layout();
+        const auto model = Math::Mat4::Identity();
+        const std::array views{MultiviewSceneView{0, model}, MultiviewSceneView{1, model}};
+        const std::array layers{0U, 0U};
+        const RenderInstancePresentation tint{{1.0F, 0.625F, 0.125F}, 0.75F};
+        MaterialParameterBinding buffer{std::vector<std::byte>(256, std::byte{0xA5})};
+        const auto untouched = buffer.bytes;
+        REQUIRE(PackMultiviewShaderParameters(layout, views, model, layers, buffer.bytes, tint).HasError());
+        CHECK(buffer.bytes == untouched);
+
+        constexpr std::size_t offset = 224;
+        layout.parameters.push_back({InstanceTint, Buffer, ShaderValueType::Float32, 1, 4, 1, offset});
+        const auto before = Horo::Tests::AllocationProbe::Count();
+        const auto packed = PackMultiviewShaderParameters(layout, views, model, layers, buffer.bytes, tint);
+        const auto after = Horo::Tests::AllocationProbe::Count();
+        REQUIRE(packed.HasValue());
+        CHECK(after == before);
+        CHECK(Read<float>(buffer, offset) == tint.tint.x);
+        CHECK(Read<float>(buffer, offset + 4) == tint.tint.y);
+        CHECK(Read<float>(buffer, offset + 8) == tint.tint.z);
+        CHECK(Read<float>(buffer, offset + 12) == tint.tintStrength);
+        REQUIRE(PackMultiviewShaderParameters(layout, views, model, layers, buffer.bytes).HasValue());
+        CHECK(Read<float>(buffer, offset + 12) == 0.0F);
+    }
+
     TEST_CASE("Multiview environment parameters explicitly clear lighting and preserve the projection ABI",
               "[renderer][multiview][environment][shader]") {
         using namespace MultiviewShaderParameterIds;

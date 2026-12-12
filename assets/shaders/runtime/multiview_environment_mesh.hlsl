@@ -1,5 +1,4 @@
 // Optional multiview projection with a renderer-owned ambient and directional contribution.
-// The baseline multiview_mesh artifact remains unchanged.
 cbuffer MultiviewEnvironmentParameters : register(b0, space0) {
     column_major float4x4 WorldToClip[32];
     column_major float4x4 LocalToWorld;
@@ -8,6 +7,7 @@ cbuffer MultiviewEnvironmentParameters : register(b0, space0) {
     float4 EnvironmentAmbient;
     float4 EnvironmentDirectional;
     float4 EnvironmentDirection;
+    float4 InstanceTint;
 };
 
 struct VertexInput { float3 position : POSITION; float3 normal : NORMAL; };
@@ -28,6 +28,7 @@ VertexOutput VSMain(VertexInput input, uint viewIndex : SV_InstanceID) {
                                   : 0.0;
         output.color = baseColor * (EnvironmentAmbient.xyz + EnvironmentDirectional.xyz * diffuse);
     }
+    output.color = lerp(output.color, InstanceTint.rgb, InstanceTint.a);
     return output;
 }
 

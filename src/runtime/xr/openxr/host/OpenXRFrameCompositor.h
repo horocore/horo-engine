@@ -51,7 +51,7 @@ namespace Horo::XR::OpenXRInternal {
         XRRenderPredictionTime predictedDisplayTime;
         std::int64_t predictedPeriodNanoseconds{};
         std::int64_t cpuSubmissionDeadlineNanoseconds{};
-        std::int64_t remainingNanoseconds{};
+        std::int64_t remainingNanoseconds{}; /**< Signed deadline distance, saturated at the minimum representable value. */
         NativeFrameDeadline deadline{NativeFrameDeadline::WithinBudget};
         std::uint32_t framesInFlight{};
     };
@@ -61,16 +61,22 @@ namespace Horo::XR::OpenXRInternal {
     public:
         static constexpr std::uint32_t FullPercent = 100;
 
-        /** @brief Selects the scale for this frame and resets evidence across owner or capability replacement. */
+        /** @brief Selects the scale for this frame and resets evidence across owner or capability replacement.
+         * @details Disabling adaptation or replacing the renderer during an admitted frame closes that frame's
+         * timing admission and selects full resolution. Only the exact admitted frame may reuse its scale. Older frames
+         * and conflicting identities at the same coordinator sequence get full resolution without changing admission.
+         */
         [[nodiscard]] std::uint32_t BeginFrame(const XRFrameId &frame, bool adaptive, std::uint64_t deviceIncarnation,
                                                std::uint64_t rendererRevision) noexcept;
         /** @brief True only for the current eligible frame with no retained completion sample. */
         [[nodiscard]] bool AwaitsCompletion(const XRFrameId &frame) const noexcept;
-        /** @brief Compares the exact completed GPU duration with the runtime's predicted frame period.
+        /** @brief Retains the exact completed GPU duration and runtime period until projection acceptance.
          * @param observation Current frame identity and runtime period.
          * @param gpuElapsed Positive scene submission duration from the selected renderer.
-         * @details Changes apply to the next admitted frame. Invalid or missing evidence cannot change scale. */
+         * @details Invalid or missing evidence cannot change scale. */
         void ObserveCompletion(const NativeFramePacingObservation &observation, std::chrono::nanoseconds gpuElapsed) noexcept;
+        /** @brief Commits a retained timing sample after the runtime accepts the exact projected frame. */
+        void AcceptProjection(const XRFrameId &frame) noexcept;
         /** @brief Converts the admitted scale to an active rectangle without changing the allocation. */
         [[nodiscard]] static XRRenderRectangle Rectangle(Render::FramebufferExtent extent, std::uint32_t percent) noexcept;
 
@@ -79,7 +85,13 @@ namespace Horo::XR::OpenXRInternal {
         static constexpr std::uint32_t StepPercent = 5;
         static constexpr std::uint32_t LateFrames = 3;
         static constexpr std::uint32_t HeadroomFrames = 10;
+        struct Completion final {
+            std::int64_t predictedPeriod;
+            std::chrono::nanoseconds elapsed;
+            NativeFrameDeadline deadline;
+        };
         XRFrameId frame_;
+        std::optional<Completion> completion_;
         std::uint64_t deviceIncarnation_{};
         std::uint64_t rendererRevision_{};
         std::uint32_t scale_{FullPercent};
@@ -193,6 +205,9 @@ namespace Horo::XR::OpenXRInternal {
          * @pre Serialized host control; the caller retains this compositor through the synchronous observation.
          */
         [[nodiscard]] const Error *RetainedFault() const noexcept;
+        /** @brief Reports known terminal ownership loss from the retained native frame call.
+         * @return Exact lost owner on the creating lane, or None without a definitive loss status. */
+        [[nodiscard]] NativeOwnerLoss RetainedOwnerLoss() const noexcept;
         /** @brief Closes new waits while retaining native frame and image release obligations.
          * @return Success or a typed wrong-thread failure without mutation. */
         [[nodiscard]] Result<void> BeginShutdown();
@@ -206,7 +221,12 @@ namespace Horo::XR::OpenXRInternal {
         struct ProjectionEncoding final {
             const XRViewRenderPlan &plan;
             std::span<const NativeProjectionTarget> targets;
-            const NativeProjectionDepth *depth;
+            std::optional<NativeProjectionDepth> depth;
+
+            /** @brief Keeps both eyes on the same validated clip convention across native space and image callbacks. */
+            ProjectionEncoding(const XRViewRenderPlan &viewPlan, std::span<const NativeProjectionTarget> owners,
+                               const NativeProjectionDepth *convention) noexcept
+                : plan(viewPlan), targets(owners), depth(convention ? std::optional{*convention} : std::nullopt) {}
         };
 
         struct ReprojectionEncoding final {
@@ -241,6 +261,12 @@ namespace Horo::XR::OpenXRInternal {
 
         /** @brief Emits only a closed native result, without session or tracking identifiers. */
         void RecordOutcome(NativeFrameMetricOutcome outcome) const noexcept;
+
+        /** @brief Closes admission and records the exact transition that reported session loss.
+         * @param outcome Finite metric for the wait, begin or end transition.
+         * @return The retained loss error to pass to the host.
+         */
+        [[nodiscard]] const Error &RecordPendingSessionLoss(NativeFrameMetricOutcome outcome);
         /** @brief Observes host projection cadence and clears continuity on an empty frame or failure. */
         void RecordProjectionInterval(bool acceptedProjection) noexcept;
 
@@ -259,8 +285,15 @@ namespace Horo::XR::OpenXRInternal {
         PFN_xrEndFrame end_{};
         bool begun_{};
         bool closing_{};
+        NativeOwnerLoss ownerLoss_{NativeOwnerLoss::None};
         std::optional<Error> fault_;
-        std::optional<std::chrono::steady_clock::time_point> previousProjectionEnd_;
+
+        struct ProjectionEnd final {
+            XRFrameId frame;
+            std::chrono::steady_clock::time_point time;
+        };
+
+        std::optional<ProjectionEnd> previousProjectionEnd_;
     };
 
     /** @brief Renderer inputs issued only when both native imports belong to one exact frame attempt. */

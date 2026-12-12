@@ -118,6 +118,7 @@ namespace Horo::XR::OpenXRInternal {
         world_ = world;
         incarnation_ = owner.Value().incarnation;
         lastCutoff_ = now;
+        lastReadAt_ = {};
         auto started = BeginContext(current.Value(), now);
         if (auto withdrawn = CheckWithdrawal(started.HasError() ? &started.ErrorValue() : nullptr))
             started = Result<void>::Failure(std::move(*withdrawn));
@@ -137,7 +138,10 @@ namespace Horo::XR::OpenXRInternal {
                                                                       census_.semanticLabels ? 2U : 1U, components.data()};
         const auto *descriptor = reinterpret_cast<const XrSpatialCapabilityConfigurationBaseHeaderEXT *>(&config);
         const XrSpatialContextCreateInfoEXT info{XR_TYPE_SPATIAL_CONTEXT_CREATE_INFO_EXT, nullptr, 1, &descriptor};
-        const auto result = dispatch_.createContext(native.session, &info, &future_);
+        XrFutureEXT candidate{XR_NULL_FUTURE_EXT};
+        const auto result = dispatch_.createContext(native.session, &info, &candidate);
+        if (XR_SUCCEEDED(result))
+            future_ = candidate;
         lastRequest_ = now;
         if (result != XR_SUCCESS)
             return Result<void>::Failure(CaptureError("xrCreateSpatialContextAsyncEXT", result));
@@ -208,33 +212,37 @@ namespace Horo::XR::OpenXRInternal {
             publication_.Revoke();
             return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
         }
-        if (response.state == XR_FUTURE_STATE_PENDING_EXT)
-            return Outcome::Success(false);
-        if (response.type != XR_TYPE_FUTURE_POLL_RESULT_EXT || response.next || response.state != XR_FUTURE_STATE_READY_EXT) {
+        if (response.type != XR_TYPE_FUTURE_POLL_RESULT_EXT || response.next ||
+            (response.state != XR_FUTURE_STATE_PENDING_EXT && response.state != XR_FUTURE_STATE_READY_EXT)) {
             publication_.Revoke();
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed spatial future state"));
         }
+        if (response.state == XR_FUTURE_STATE_PENDING_EXT)
+            return Outcome::Success(false);
         if (const auto admitted = publication_.IsDue(scope_, now); admitted.HasError())
             return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
         return context_ ? FinishScan(now) : FinishContext(native);
     }
 
-    /** @brief Consumes a ready context future and preserves any returned native handle for cleanup. */
+    /** @brief A completed future is consumed even when its operation failed and returned no owned handle. */
     Result<bool> OpenXRPlaneCapture::FinishContext(const NativeSessionBorrow &native) {
         using Outcome = Result<bool>;
         XrCreateSpatialContextCompletionEXT completed{XR_TYPE_CREATE_SPATIAL_CONTEXT_COMPLETION_EXT};
         const auto result = dispatch_.completeContext(native.session, future_, &completed);
         if (XR_SUCCEEDED(result)) {
-            context_ = completed.spatialContext;
             future_ = XR_NULL_FUTURE_EXT;
+            if (XR_SUCCEEDED(completed.futureResult))
+                context_ = completed.spatialContext;
         }
         if (result != XR_SUCCESS || completed.futureResult != XR_SUCCESS) {
             publication_.Revoke();
             return Outcome::Failure(
                 CaptureError("xrCreateSpatialContextCompleteEXT", result != XR_SUCCESS ? result : completed.futureResult));
         }
-        if (!context_)
-            return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Spatial context completion returned no context"));
+        if (completed.type != XR_TYPE_CREATE_SPATIAL_CONTEXT_COMPLETION_EXT || completed.next || !context_) {
+            publication_.Revoke();
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed spatial context completion"));
+        }
         return Outcome::Success(false);
     }
 
@@ -243,7 +251,10 @@ namespace Horo::XR::OpenXRInternal {
         constexpr auto component = XR_SPATIAL_COMPONENT_TYPE_BOUNDED_2D_EXT;
         const XrSpatialDiscoverySnapshotCreateInfoEXT request{XR_TYPE_SPATIAL_DISCOVERY_SNAPSHOT_CREATE_INFO_EXT, nullptr, 1, &component};
         lastRequest_ = now;
-        const auto result = dispatch_.startScan(context_, &request, &future_);
+        XrFutureEXT candidate{XR_NULL_FUTURE_EXT};
+        const auto result = dispatch_.startScan(context_, &request, &candidate);
+        if (XR_SUCCEEDED(result))
+            future_ = candidate;
         if (result != XR_SUCCESS) {
             const auto failure = CaptureError("xrCreateSpatialDiscoverySnapshotAsyncEXT", result);
             if (ObservationAccessLost(failure))
@@ -263,13 +274,18 @@ namespace Horo::XR::OpenXRInternal {
         XrCreateSpatialDiscoverySnapshotCompletionEXT completed{XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_EXT};
         const auto result = dispatch_.completeScan(context_, &request, &completed);
         if (XR_SUCCEEDED(result)) {
-            snapshot_ = completed.snapshot;
             future_ = XR_NULL_FUTURE_EXT;
+            if (XR_SUCCEEDED(completed.futureResult))
+                snapshot_ = completed.snapshot;
         }
         if (result != XR_SUCCESS || completed.futureResult != XR_SUCCESS) {
             publication_.Revoke();
             return Outcome::Failure(
                 CaptureError("xrCreateSpatialDiscoverySnapshotCompleteEXT", result != XR_SUCCESS ? result : completed.futureResult));
+        }
+        if (completed.type != XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_EXT || completed.next || !snapshot_) {
+            publication_.Revoke();
+            return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed spatial snapshot completion"));
         }
         return ReadCompletedScan(now);
     }
@@ -338,11 +354,20 @@ namespace Horo::XR::OpenXRInternal {
         if (std::this_thread::get_id() != lane_ || busy_)
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::OperationIncompatible));
         const ScopedOperation guard{busy_};
-        const auto native = owner_.Borrow(scope.session);
-        if (native.HasError() || native.Value().incarnation != incarnation_)
+        if (scope != scope_)
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
-        if (!ConsentCurrent())
+        const auto native = owner_.Borrow(scope.session);
+        if (native.HasError() || native.Value().incarnation != incarnation_) {
+            publication_.Revoke();
+            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
+        }
+        if (!ConsentCurrent()) {
+            publication_.Revoke();
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::PermissionDenied));
+        }
+        if (!now.IsValid() || now < lastCutoff_ || now < lastReadAt_)
+            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        lastReadAt_ = now;
         return publication_.Read(scope, now);
     }
 

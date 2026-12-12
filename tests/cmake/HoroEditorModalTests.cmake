@@ -2,6 +2,14 @@ add_executable(HoroEditorModalHostTests unit/editor/EditorModalHostTests.cpp)
 target_link_libraries(HoroEditorModalHostTests PRIVATE HoroEngine::EditorModalHost HoroEditorGuiLiveApi)
 add_dependencies(HoroEditorModalHostTests HoroEditorModalHostPublicHeaderConsumer)
 
+if(TARGET HoroEditorXrSetupModalInternal)
+    add_executable(HoroEditorXrSetupModalTests unit/editor/EditorXrSetupModalTests.cpp)
+    target_link_libraries(HoroEditorXrSetupModalTests PRIVATE
+        HoroEditorXrSetupModalInternal HoroEngine::EditorSettings HoroEngine::EditorTheme HoroEngine::XRRuntime
+        HoroThirdParty::ImGui)
+    horo_register_catch_test(HoroEditorXrSetupModalTests LABELS "unit;editor;xr;headless")
+endif()
+
 add_executable(HoroGameplayBehaviorFilenameModalStateTests unit/editor/GameplayBehaviorFilenameModalStateTests.cpp)
 target_include_directories(HoroGameplayBehaviorFilenameModalStateTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(HoroGameplayBehaviorFilenameModalStateTests PRIVATE HoroEditorGameplayBehaviorAuthoringInternal)

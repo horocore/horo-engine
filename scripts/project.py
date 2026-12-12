@@ -28,6 +28,7 @@ from threading import Thread
 import time
 import urllib.request
 import zipfile
+from xml.etree.ElementTree import Element
 
 
 # Android
@@ -36,7 +37,19 @@ ROOT = Path(__file__).resolve().parents[1]
 MAXIMUM_FILE = 256 * 1024 * 1024
 OPENXR_DEVELOPMENT_PROFILE = "qualification-openxr-development"
 OPENXR_QUEST_DEVELOPMENT_PROFILE = "qualification-openxr-quest-development"
-OPENXR_DEVELOPMENT_PROFILES = frozenset((OPENXR_DEVELOPMENT_PROFILE, OPENXR_QUEST_DEVELOPMENT_PROFILE))
+OPENXR_QUEST_PROJECTION_PROFILE = "qualification-openxr-quest-projection-development"
+OPENXR_DEVELOPMENT_PROFILES = frozenset((OPENXR_DEVELOPMENT_PROFILE, OPENXR_QUEST_DEVELOPMENT_PROFILE, OPENXR_QUEST_PROJECTION_PROFILE))
+OPENXR_IMMERSIVE_ROUTE = "immersive-projection"
+OPENXR_IMMERSIVE_CATEGORIES = ("org.khronos.openxr.intent.category.IMMERSIVE_HMD", "com.oculus.intent.category.VR")
+OPENXR_BROKERS = "org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"
+OPENXR_QUERY_ACTIONS = ("org.khronos.openxr.OpenXRRuntimeService", "org.khronos.openxr.OpenXRApiLayerService")
+ANDROID_XML_NAMESPACE = "http://schemas.android.com/apk/res/android"
+MAXIMUM_ANDROID_MANIFEST_TREE = 64 * 1024
+ANDROID_IMMERSIVE_ATTRIBUTE_IDS = {
+    "name": "0x01010003", "exported": "0x01010010", "authorities": "0x01010018", "launchMode": "0x0101001d",
+    "screenOrientation": "0x0101001e", "configChanges": "0x0101001f", "value": "0x01010024", "resource": "0x01010025",
+    "extractNativeLibs": "0x010104ea", "resizeableActivity": "0x010104f6",
+}
 QUEST_PASSTHROUGH_FEATURE = "com.oculus.feature.PASSTHROUGH"
 OPENXR_LOADER_NAME = "libopenxr_loader.so"
 OPENXR_LOADER_LICENSE = "licenses/openxr-loader.txt"
@@ -77,6 +90,12 @@ def bounded_bytes(path: Path, maximum: int = MAXIMUM_FILE) -> bytes:
 
 def digest(path: Path) -> str:
     return hashlib.sha256(bounded_bytes(path)).hexdigest()
+
+
+def java_dependency_lock_digest(path: Path) -> str:
+    """Hash the Gradle dependency lock with the same line endings on every host."""
+    data = bounded_bytes(path).replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def relative_name(value: str) -> str:
@@ -134,7 +153,7 @@ def validate_profile(profile: dict, tools: dict, abis: list[str], *, profile_nam
         raise AndroidError("Incompatible min/target/compile API levels; select the declared API 29/36 tuple.")
     validate_profile_identity(profile)
     validate_profile_features(profile_name, profile)
-    validate_openxr_profile(profile, tools, abis)
+    validate_openxr_profile(profile, tools, abis, profile_name)
     validate_asset_names(profile)
     for target, source in profile["assets"].items():
         relative_name(target)
@@ -180,13 +199,20 @@ def validate_renderer_profile(profile: dict) -> None:
 
 
 def validate_profile_features(profile_name: str, profile: dict) -> None:
-    """Reserve required passthrough hardware for the opt-in Quest application."""
-    quest = profile_name == OPENXR_QUEST_DEVELOPMENT_PROFILE
-    if profile["features"] != ([QUEST_PASSTHROUGH_FEATURE] if quest else []):
+    """Admit only the hardware requirements declared by the selected Android Activity."""
+    immersive = profile_name == OPENXR_QUEST_PROJECTION_PROFILE
+    quest = immersive or profile_name == OPENXR_QUEST_DEVELOPMENT_PROFILE
+    features = [QUEST_PASSTHROUGH_FEATURE] if quest else []
+    if immersive:
+        features.append("android.hardware.screen.landscape")
+    if profile["features"] != features:
         raise AndroidError("Qualification profile has an invalid required hardware feature list.")
-    if quest and (profile["applicationId"] != "org.horocore.packagequalification.openxr.quest"
+    application = "org.horocore.packagequalification.openxr.quest" + (".projection" if immersive else "")
+    if quest and (profile["applicationId"] != application
                   or profile["abis"] != ["arm64-v8a"]):
         raise AndroidError("Quest qualification requires its dedicated application identity and ARM64 ABI.")
+    if immersive and profile["targetApi"] != 34:
+        raise AndroidError("Immersive Quest projection requires Android target API 34.")
 
 
 def validate_profile_identity(profile: dict) -> None:
@@ -202,16 +228,17 @@ def validate_profile_identity(profile: dict) -> None:
         raise AndroidError("Invalid native library identity.")
 
 
-def validate_openxr_profile(profile: dict, tools: dict, abis: list[str]) -> None:
+def validate_openxr_profile(profile: dict, tools: dict, abis: list[str], profile_name: str) -> None:
     lock = tools.get("openxrLoader")
     if lock is None:
         if "openxrProfile" in profile or OPENXR_LOADER_NAME in profile["nativeLibraries"]:
             raise AndroidError("Only the declared OpenXR profile may include an OpenXR loader.")
         return
-    expected = {"schema": 1, "runtime": "openxr", "loaderSource": "bundled", "activityRoute": "cold-discovery"}
+    route = OPENXR_IMMERSIVE_ROUTE if profile_name == OPENXR_QUEST_PROJECTION_PROFILE else "cold-discovery"
+    expected = {"schema": 1, "runtime": "openxr", "loaderSource": "bundled", "activityRoute": route}
     if (not exact_profile_fields(profile.get("openxrProfile"), expected) or profile["preset"] != "android-openxr-development"
             or profile["configuration"] != "Debug" or profile["renderer"] != "none"):
-        raise AndroidError("The Android OpenXR profile requires its explicit cold-discovery preset.")
+        raise AndroidError(f"The Android OpenXR profile requires its explicit {route} preset.")
     if profile["nativeLibraries"].count(OPENXR_LOADER_NAME) != 1 or any(abi not in lock["abiSha256"] for abi in abis):
         raise AndroidError("OpenXR loader packaging requires one pinned image for every selected ABI.")
 
@@ -630,22 +657,31 @@ def apk_manifest(profile: dict) -> str:
     application = profile["applicationId"]  # Validated restricted identifier; cannot contain XML metacharacters.
     library = profile["nativeLibrary"]
     features = "".join(f'\n  <uses-feature android:name="{name}" android:required="true" />' for name in profile["features"])
-    openxr = "" if "openxrProfile" not in profile else """
+    openxr = "" if "openxrProfile" not in profile else f"""
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
   <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
   <queries>
-    <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
-    <intent><action android:name="org.khronos.openxr.OpenXRRuntimeService" /></intent>
-    <intent><action android:name="org.khronos.openxr.OpenXRApiLayerService" /></intent>
+    <provider android:authorities="{OPENXR_BROKERS}" />
+    <intent><action android:name="{OPENXR_QUERY_ACTIONS[0]}" /></intent>
+    <intent><action android:name="{OPENXR_QUERY_ACTIONS[1]}" /></intent>
   </queries>"""
+    immersive = profile.get("openxrProfile", {}).get("activityRoute") == OPENXR_IMMERSIVE_ROUTE
+    theme = "@style/HoroImmersiveQualification" if immersive else "@style/Theme.AppCompat.NoActionBar"
+    activity_changes = "orientation|screenSize|keyboardHidden"
+    activity_options = categories = device_metadata = ""
+    if immersive:
+        activity_changes = "density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode"
+        activity_options = ' android:screenOrientation="landscape" android:launchMode="singleTask" android:resizeableActivity="false"'
+        categories = "".join(f'<category android:name="{name}" />' for name in OPENXR_IMMERSIVE_CATEGORIES)
+        device_metadata = '\n    <meta-data android:name="com.oculus.supportedDevices" android:value="quest3" />'
     return f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-feature android:name="android.hardware.touchscreen" android:required="false" />{features}
   <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />{openxr}
-  <application android:label="Horo Package Qualification" android:theme="@style/Theme.AppCompat.NoActionBar"
-               android:extractNativeLibs="false" android:allowBackup="false">
-    <activity android:name="{application}.{PACKAGE_ACTIVITY}" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+  <application android:label="Horo Package Qualification" android:theme="{theme}"
+               android:extractNativeLibs="false" android:allowBackup="false">{device_metadata}
+    <activity android:name="{application}.{PACKAGE_ACTIVITY}" android:exported="true" android:configChanges="{activity_changes}"{activity_options}>
       <meta-data android:name="android.app.lib_name" android:value="{library}" />
-      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+      <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" />{categories}</intent-filter>
     </activity>
   </application>
 </manifest>
@@ -657,6 +693,16 @@ def apk_write_project(stage: Path, tools: dict, profile: dict, abis: list[str], 
         shutil.copyfile(source, stage / source.name)
     (stage / "contract.json").write_bytes(canonical_json({"tools": tools, "profile": profile, "abis": sorted(abis)}))
     (stage / "AndroidManifest.xml").write_text(apk_manifest(profile), encoding="utf-8")
+    if profile.get("openxrProfile", {}).get("activityRoute") == OPENXR_IMMERSIVE_ROUTE:
+        values = stage / "res/values"
+        values.mkdir(parents=True)
+        (values / "styles.xml").write_text('''<resources>
+    <style name="HoroImmersiveQualification" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
+''', encoding="utf-8")
     java_root = stage / "java" / Path(*profile["applicationId"].split("."))
     java_root.mkdir(parents=True)
     activity_base = "org.horocore.platform.HoroInputActivity"
@@ -781,7 +827,16 @@ def build_native(arguments: argparse.Namespace, profile: dict, activity_root: Pa
     for abi in arguments.abi:
         os.environ["HORO_ANDROID_ABI"] = abi
         binary = workspace / "cmake" / abi
-        android_run(["cmake", "--preset", profile["preset"], "-B", str(binary)], ROOT, workspace / f"configure-{abi}.log")
+        configure = ["cmake", "--preset", profile["preset"], "-B", str(binary)]
+        if arguments.openxr_session_probe or arguments.openxr_renderer_session_probe:
+            configure.append("-DHORO_ANDROID_QUALIFICATION_OPENXR_SESSION=ON")
+        if arguments.openxr_renderer_session_probe:
+            configure.append("-DHORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION=ON")
+        if arguments.openxr_action_input_probe:
+            configure.append("-DHORO_ANDROID_QUALIFICATION_OPENXR_INPUT=ON")
+        if arguments.openxr_frame_probe:
+            configure.append("-DHORO_ANDROID_QUALIFICATION_OPENXR_FRAME=ON")
+        android_run(configure, ROOT, workspace / f"configure-{abi}.log")
         android_run(["cmake", "--build", str(binary), "--target", "HoroAndroidPackageQualification", "--parallel", "2"],
             ROOT, workspace / f"build-{abi}.log")
         destination = native_root / abi
@@ -796,7 +851,7 @@ def provenance(tools: dict, profile: dict, abis: dict, assets: list[dict]) -> di
     revision = version_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"]).strip()
     return {"schema": 1, "sourceRevision": revision, "toolchain": tools, "profile": profile,
             "abis": abis, "assets": assets, "sourceDateEpoch": 315532800,
-            "javaDependencyLockSha256": digest(ROOT / "android/gradle/gradle.lockfile")}
+            "javaDependencyLockSha256": java_dependency_lock_digest(ROOT / "android/gradle/gradle.lockfile")}
 
 
 def archive_limits(archive: zipfile.ZipFile) -> None:
@@ -887,6 +942,15 @@ def assemble(arguments: argparse.Namespace) -> None:
     tools, profile = load_contract(arguments.profile, arguments.abi)
     if "openxrProfile" in profile and arguments.native_root:
         raise AndroidError("The Android OpenXR profile must build its declared native diagnostic host.")
+    if (arguments.openxr_session_probe or arguments.openxr_renderer_session_probe
+            or arguments.openxr_action_input_probe or arguments.openxr_frame_probe) and "openxrProfile" not in profile:
+        raise AndroidError("The OpenXR session probe requires a signed OpenXR development profile.")
+    if arguments.openxr_action_input_probe and not arguments.openxr_renderer_session_probe:
+        raise AndroidError("--openxr-action-input-probe requires --openxr-renderer-session-probe.")
+    if arguments.openxr_frame_probe and not arguments.openxr_action_input_probe:
+        raise AndroidError("--openxr-frame-probe requires --openxr-action-input-probe.")
+    if arguments.openxr_frame_probe != (arguments.profile == OPENXR_QUEST_PROJECTION_PROFILE):
+        raise AndroidError(f"Use --openxr-frame-probe together with the {OPENXR_QUEST_PROJECTION_PROFILE} profile.")
     openxr_loader = read_openxr_loader(arguments.openxr_loader, tools, arguments.abi, arguments.unsigned)
     capability = tools_preflight(tools, arguments.sdk, arguments.ndk, arguments.gradle, not arguments.unsigned)
     workspace = arguments.output.resolve()
@@ -953,6 +1017,7 @@ def complete_package(stage: Path, workspace: Path, profile: dict, tools: dict, c
     badging = version_output([capability["commands"]["aapt2"], "dump", "badging", str(package)])
     (workspace / "manifest-badging.txt").write_text(badging, encoding="utf-8")
     verify_manifest(badging, profile)
+    verify_packaged_immersive_manifest(capability["commands"]["aapt2"], package, profile, time.monotonic() + 30)
     inspection = inspect_package(package, evidence)
     inspection["signed"] = not unsigned
     (workspace / "inspection.json").write_bytes(canonical_json(inspection))
@@ -988,6 +1053,106 @@ def verify_manifest(badging: str, profile: dict) -> None:
         raise AndroidError("Quest passthrough must only appear as an explicit required feature.")
 
 
+def parse_android_manifest_tree(tree: str) -> Element:
+    """Reconstruct the bounded element hierarchy emitted by pinned aapt2 xmltree."""
+    invalid = AndroidDeployError("artifact_immersive_manifest_invalid")
+    if not tree or len(tree.encode("utf-8")) > MAXIMUM_ANDROID_MANIFEST_TREE:
+        raise invalid
+    document = Element("document")
+    parents = [(0, document)]
+    for line in tree.splitlines():
+        name = re.fullmatch(r"( +)E: ([a-zA-Z0-9_-]+) \(line=\d+\)", line)
+        if name:
+            indent = len(name[1])
+            while parents[-1][0] >= indent:
+                parents.pop()
+            parent_indent, parent = parents[-1]
+            if indent != parent_indent + (2 if parent is document else 4) or indent > 40:
+                raise invalid
+            child = Element(name[2])
+            parent.append(child)
+            parents.append((indent, child))
+        elif not len(document) and re.fullmatch(rf"N: android={re.escape(ANDROID_XML_NAMESPACE)} \(line=\d+\)", line):
+            continue
+        else:
+            attribute = re.fullmatch(r"( +)A: ([^ ()=]+)(?:\((0x[0-9a-f]{8})\))?=(.+)", line)
+            indent, owner = parents[-1]
+            if (not attribute or owner is document or len(attribute[1]) != indent + 2
+                    or attribute[2] in owner.attrib):
+                raise invalid
+            namespace, _, key = attribute[2].rpartition(":")
+            expected_id = ANDROID_IMMERSIVE_ATTRIBUTE_IDS.get(key) if namespace == ANDROID_XML_NAMESPACE else None
+            if expected_id and attribute[3] != expected_id:
+                raise invalid
+            owner.set(attribute[2], attribute[4])
+    if len(document) != 1 or document[0].tag != "manifest":
+        raise invalid
+    return document[0]
+
+
+def verify_immersive_manifest(tree: str, profile: dict) -> None:
+    """Admit only the compiled Activity and its exact Quest projection route."""
+    invalid = AndroidDeployError("artifact_immersive_manifest_invalid")
+
+    def one(parent: Element, tag: str) -> Element:
+        children = parent.findall(tag)
+        if len(children) != 1:
+            raise invalid
+        return children[0]
+
+    def android(node: Element, name: str) -> str:
+        return node.get(f"{ANDROID_XML_NAMESPACE}:{name}", "")
+
+    def literal(node: Element, name: str) -> str:
+        value = android(node, name).partition(" (Raw: ")[0]
+        return value[1:-1] if value.startswith('"') and value.endswith('"') else ""
+
+    def named(parent: Element, tag: str) -> list[str]:
+        return [literal(child, "name") for child in parent.findall(tag)]
+
+    def metadata(parent: Element, name: str, value: str) -> None:
+        items = [item for item in parent.findall("meta-data") if literal(item, "name") == name]
+        if len(items) != 1 or literal(items[0], "value") != value or android(items[0], "resource"):
+            raise invalid
+
+    root = parse_android_manifest_tree(tree)
+    application = one(root, "application")
+    activity = one(application, "activity")
+    if application.findall("activity-alias") or android(application, "extractNativeLibs") != "false":
+        raise invalid
+    metadata(application, "com.oculus.supportedDevices", "quest3")
+    metadata(activity, "android.app.lib_name", profile["nativeLibrary"])
+    expected_activity = {
+        "exported": "true", "launchMode": "2", "screenOrientation": "0", "resizeableActivity": "false",
+        "configChanges": "0x000017f0",  # Compiled flags for the declared callbacks in apk_manifest.
+    }
+    if (literal(activity, "name") != f"{profile['applicationId']}.{PACKAGE_ACTIVITY}"
+            or any(android(activity, key) != value for key, value in expected_activity.items())):
+        raise invalid
+    launch = one(activity, "intent-filter")
+    categories = ("android.intent.category.LAUNCHER", *OPENXR_IMMERSIVE_CATEGORIES)
+    if (len(launch) != 1 + len(categories) or named(launch, "action") != ["android.intent.action.MAIN"]
+            or sorted(named(launch, "category")) != sorted(categories)):
+        raise invalid
+    queries = one(root, "queries")
+    if literal(one(queries, "provider"), "authorities") != OPENXR_BROKERS:
+        raise invalid
+    intents = queries.findall("intent")
+    if (len(queries) != 1 + len(OPENXR_QUERY_ACTIONS) or any(len(intent) != 1 for intent in intents)
+            or sorted(literal(one(intent, "action"), "name") for intent in intents) != sorted(OPENXR_QUERY_ACTIONS)):
+        raise invalid
+
+
+def verify_packaged_immersive_manifest(aapt2: str, package: Path, profile: dict, deadline: float) -> None:
+    """Inspect only the projection profile's final binary manifest, at either package boundary."""
+    if profile.get("openxrProfile", {}).get("activityRoute") != OPENXR_IMMERSIVE_ROUTE:
+        return
+    status, tree = deploy_process([aapt2, "dump", "xmltree", str(package), "--file", "AndroidManifest.xml"], deadline)
+    if status:
+        raise AndroidDeployError("artifact_immersive_manifest_unavailable")
+    verify_immersive_manifest(tree, profile)
+
+
 def apk_main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True, help="Exact name from android/package-profiles.json.")
@@ -996,6 +1161,14 @@ def apk_main(argv=None) -> int:
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--native-root", type=Path, help="Explicit prebuilt ABI directories; complete closure is inspected before assembly.")
     parser.add_argument("--openxr-loader", type=Path, help="Explicit pinned Khronos loader AAR for the signed OpenXR development profile.")
+    parser.add_argument("--openxr-session-probe", action="store_true",
+                        help="Build the reversible Vulkan/OpenXR session test into the signed diagnostic host.")
+    parser.add_argument("--openxr-renderer-session-probe", action="store_true",
+                        help="Also test an OpenXR session using the canonical Vulkan renderer's own device.")
+    parser.add_argument("--openxr-action-input-probe", action="store_true",
+                        help="Also test OpenXR actions and neutral Input retirement on the renderer-owned session.")
+    parser.add_argument("--openxr-frame-probe", action="store_true",
+                        help="Also submit a stereo projection frame on the renderer-owned OpenXR session.")
     parser.add_argument("--unsigned", action="store_true", help="Produce an unsigned qualification candidate; no install/signing claim.")
     arguments = parser.parse_args(argv)
     try:
@@ -1164,8 +1337,9 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     inspection = json.loads(bounded_bytes(input_path(artifact, "inspection.json"), 8 * 1024 * 1024))
     abis = frozenset(declared["abis"])
     tools, profile = load_contract(profile_name, sorted(abis))
-    if (declared["schema"] != 1 or declared["profile"] != profile or declared.get("toolchain") != tools
-            or inspection.get("signed") is not True):
+    if (type(declared["schema"]) is not int or declared["schema"] != 1
+            or canonical_json(declared["profile"]) != canonical_json(profile)
+            or declared.get("toolchain") != tools or inspection.get("signed") is not True):
         raise AndroidDeployError("artifact_contract_mismatch")
     names = sorted(profile["nativeLibraries"])
     assets = [*profile["assets"], *profile["generatedAssets"], JAVA_DEPENDENCIES_ASSET]
@@ -1177,7 +1351,7 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     revision = declared.get("sourceRevision")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise AndroidDeployError("artifact_source_revision_unavailable")
-    if declared.get("javaDependencyLockSha256") != digest(ROOT / "android/gradle/gradle.lockfile"):
+    if declared.get("javaDependencyLockSha256") != java_dependency_lock_digest(ROOT / "android/gradle/gradle.lockfile"):
         raise AndroidDeployError("artifact_dependency_lock_stale")
     package = stage / "signed.apk"
     package.write_bytes(bounded_bytes(input_path(artifact, "signed.apk")))
@@ -1193,10 +1367,12 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     status, badging = deploy_process([deploy_tool(build_tools, "aapt2"), "dump", "badging", str(package)], deadline)
     if status:
         raise AndroidDeployError("artifact_manifest_unavailable")
+    badging = badging.replace("\r\n", "\n")
     verify_manifest(badging, profile)
     activity = profile["applicationId"] + "." + PACKAGE_ACTIVITY
     if re.findall(r"^launchable-activity: name='([^']+)'", badging, re.MULTILINE) != [activity]:
         raise AndroidDeployError("artifact_activity_mismatch")
+    verify_packaged_immersive_manifest(deploy_tool(build_tools, "aapt2"), package, profile, deadline)
     return VerifiedAndroidArtifact(package, profile, actual["apkSha256"], actual["provenanceSha256"], revision, abis,
                                    verified_openxr_images(profile, actual, abis))
 
@@ -1210,6 +1386,7 @@ class AdmittedAdbDevice:
     transport: int
     deadline: float
     connection: str
+    windows_usb_verified: bool = False
 
     def run(self, *arguments: str, missing_process: bool = False) -> str:
         status, output = deploy_process([self.executable, "-t", str(self.transport), *arguments], self.deadline)
@@ -1229,6 +1406,8 @@ class AdmittedAdbDevice:
     def require_identity(self) -> None:
         """Confirm that the admitted transport still names the selected device."""
         if self.run("get-serialno") != self.serial:
+            raise AndroidDeployError("device_transport_changed")
+        if self.windows_usb_verified and not windows_has_usb_serial(self.serial):
             raise AndroidDeployError("device_transport_changed")
 
     def process_id(self, application: str) -> int | None:
@@ -1255,6 +1434,38 @@ def adb_connection_mode(serial: str, details: list[str]) -> str:
     return modes[0] if len(modes) == 1 else "unknown"
 
 
+def windows_usb_serial_matches(serial: str, devices: list[str]) -> bool:
+    """Match one exact USB parent device instance without exposing its identity."""
+    expected = serial.casefold()
+    matches = 0
+    for instance in devices:
+        parent = re.fullmatch(r"USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\([A-Z0-9_-]+)", instance, re.IGNORECASE)
+        if parent and parent[1].casefold() == expected:
+            matches += 1
+    return matches == 1
+
+
+def windows_has_usb_serial(serial: str) -> bool:
+    """Read a bounded list of currently present USB devices from Windows PnP."""
+    if sys.platform != "win32" or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", serial):
+        return False
+    import ctypes
+
+    config = ctypes.WinDLL("CfgMgr32.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    get_size = config.CM_Get_Device_ID_List_SizeW
+    get_size.argtypes = [ctypes.POINTER(ctypes.c_ulong), ctypes.c_wchar_p, ctypes.c_ulong]
+    get_list = config.CM_Get_Device_ID_ListW
+    get_list.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_wchar), ctypes.c_ulong, ctypes.c_ulong]
+    flags = 0x101  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+    size = ctypes.c_ulong()
+    if get_size(ctypes.byref(size), "USB", flags) != 0 or not 1 <= size.value <= 256 * 1024:
+        return False
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if get_list("USB", buffer, size.value, flags) != 0:
+        return False
+    return windows_usb_serial_matches(serial, buffer[:].rstrip("\0").split("\0"))
+
+
 def admit_adb_device(executable: str, serial: str, deadline: float) -> AdmittedAdbDevice:
     """Resolve a serial to one current ADB transport. Reconnects require a new operation."""
     status, output = deploy_process([executable, "devices", "-l"], deadline, retain_adb_server=True)
@@ -1273,7 +1484,11 @@ def admit_adb_device(executable: str, serial: str, deadline: float) -> AdmittedA
     transport = deploy_number(identities[0], 2**63 - 1, "device_transport_unavailable")
     if transport == 0:
         raise AndroidDeployError("device_transport_unavailable")
-    device = AdmittedAdbDevice(executable, serial, transport, deadline, adb_connection_mode(serial, matches[0][2:]))
+    details = matches[0][2:]
+    mode = adb_connection_mode(serial, details)
+    windows_usb = (mode == "unknown" and not any(field.startswith("usb:") for field in details)
+                   and not serial.startswith("emulator-") and windows_has_usb_serial(serial))
+    device = AdmittedAdbDevice(executable, serial, transport, deadline, "usb" if windows_usb else mode, windows_usb)
     device.require_identity()
     return device
 
@@ -1309,7 +1524,7 @@ def deploy_device_identity(device: AdmittedAdbDevice, minimum_api: int, abis: fr
 
 
 def deploy_device_build_digest(device: AdmittedAdbDevice) -> str:
-    """Bind XR evidence to the Android system build without exporting the raw fingerprint."""
+    """Identify the Android system build without exporting the raw fingerprint."""
     fingerprint = device.run("shell", "getprop", "ro.build.fingerprint")
     if re.fullmatch(r"[!-~]{1,256}", fingerprint) is None:
         raise AndroidDeployError("device_build_unverifiable")
@@ -1352,6 +1567,7 @@ def deploy_verified_install(device: AdmittedAdbDevice, application: str, user: s
 STATE_FIELDS = ("lifecycleRevision", "activity", "state", "process", "window", "presentation", "factsRevision")
 STATE_FLAGS = ("nativeAvailable", "ready", "hasWindow", "hasPresentation")
 FRAME_FIELDS = ("attempts", "presentAccepted", "beginPending", "executePending", "presentPending")
+FRAME_PRESENTATION_FIELDS = ("presentation", "presentationAccepted")
 STATE_LINE = re.compile(
     r"host-state " + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in STATE_FIELDS)
     + r" extent=(?P<width>[0-9]{1,8})x(?P<height>[0-9]{1,8}) "
@@ -1359,7 +1575,8 @@ STATE_LINE = re.compile(
     + r" attempts=(?P<attempts>[0-9]{1,20}) presentAccepted=(?P<presentAccepted>[0-9]{1,20})")
 FRAME_LINE = re.compile(
     r"host-frame stage=(?P<stage>begin|execute|present) outcome=(?P<outcome>accepted|backpressure|failed) "
-    + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_FIELDS) + r" completion=unobserved")
+    + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_FIELDS) + r" completion=unobserved"
+    + "(?: " + " ".join(fr"{name}=(?P<{name}>[0-9]{{1,20}})" for name in FRAME_PRESENTATION_FIELDS) + ")?")
 PLATFORM_STATE_LINES = {
     "thermal": re.compile(
         r"host-thermal revision=(?P<revision>[1-9][0-9]{0,18}) "
@@ -1387,6 +1604,31 @@ OPENXR_LINE = re.compile(
     r"instance-creation|system-discovery|runtime-properties|instance-retirement|discovered) "
     r"result=(0|-?[1-9][0-9]{0,9}) runtimeMajor=([0-9]{1,5}) runtimeMinor=([0-9]{1,5}) runtimePatch=([0-9]{1,10})"
     r"(?: primaryView0=([1-9][0-9]{0,9})x([1-9][0-9]{0,9}) primaryView1=([1-9][0-9]{0,9})x([1-9][0-9]{0,9}))?")
+OPENXR_SESSION_LINE = re.compile(
+    r"host-openxr-session abi=(arm64-v8a|x86_64) (?:outcome=passed "
+    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})|"
+    r"outcome=failed(?: code=xr\.[a-z._]{1,60})?)"
+    r"(?: vulkan13=([a-z-]{1,32})(?: runtimeVulkanMin=([0-9.]{5,22}) runtimeVulkanMax=([0-9.]{5,22}))?)?")
+OPENXR_RENDERER_SESSION_LINE = re.compile(
+    r"host-openxr-renderer-session abi=(arm64-v8a|x86_64) (?:outcome=passed "
+    r"referenceSpaces=([1-9][0-9]{0,9}) swapchainFormats=([1-9][0-9]{0,9})(?: vulkanApiVersion=(1\.[23]\.0))?"
+    r"(?: refreshState=(available|unsupported|incompatible|denied|unavailable)"
+    r" refreshMilliHertz=(none|[1-9][0-9]{0,6}(?:,[1-9][0-9]{0,6}){0,31}))?|"
+    r"outcome=failed code=((?:xr|render)\.[a-z][a-z._]{0,59}))")
+OPENXR_PROJECTION_TARGET_FORMATS = frozenset({"rgba8-srgb", "bgra8-srgb", "rgba8-unorm", "bgra8-unorm"})
+OPENXR_PROJECTION_TARGET_LINE = re.compile(
+    r"host-openxr-projection-target abi=(arm64-v8a|x86_64) (?:outcome=prepared "
+    r"width=([1-9][0-9]{0,9}) height=([1-9][0-9]{0,9}) views=(2) images=([1-9][0-9]?) format=([a-z0-9-]{1,16})|"
+    r"outcome=failed code=((?:xr|render)\.[a-z][a-z._]{0,59}))")
+OPENXR_ACTION_INPUT_LINE = re.compile(
+    r"host-openxr-action-input abi=(arm64-v8a|x86_64) (?:"
+    r"(outcome=prepared scalarActions=3 poseActions=1 neutralCommit=1)|"
+    r"outcome=failed code=((?:xr|input)\.[a-z][a-z._]{0,59}))")
+OPENXR_FRAME_LINE = re.compile(
+    r"host-openxr-frame abi=(arm64-v8a|x86_64) (?:"
+    r"(outcome=accepted views=2 frames=1)|outcome=failed code=((?:xr|render|input)\.[a-z][a-z._]{0,59})"
+    r"(?: phase=(start|activity-pause|timeout|events|session-loss|session-exit|reference-view|reference-local|reference-stage|"
+    r"open|progress|attempt-limit|input-neutral|retirement|internal))?)")
 
 
 LOG_ENTRY_TIME = re.compile(
@@ -1465,6 +1707,177 @@ def openxr_log_evidence(message: str) -> dict:
     elif result != 0 and not (major or minor or patch) and views[0] is None:
         return evidence
     raise AndroidDeployError("openxr_diagnostic_invalid")
+
+
+def check_openxr_vulkan13_admission(value: object) -> None:
+    """Validate the same bounded admission facts in deployment and release receipts."""
+    failure = "Invalid OpenXR Vulkan 1.3 admission"
+    if not isinstance(value, dict):
+        raise ValueError(failure)
+    if value == {"outcome": "unavailable"}:
+        return
+    acceptable = ("runtime-api-unsupported", "physical-device-unsupported", "renderer-features-unsupported",
+                  "probe-failed", "device-created")
+    if value.keys() != {"outcome", "runtimeMinimum", "runtimeMaximum"} or value["outcome"] not in acceptable:
+        raise ValueError(failure)
+
+    def version(candidate):
+        if not isinstance(candidate, dict) or candidate.keys() != {"major", "minor", "patch"}:
+            raise ValueError(failure)
+        parts = tuple(candidate[key] for key in ("major", "minor", "patch"))
+        if not all(type(part) is int and low <= part < upper
+                   for part, low, upper in zip(parts, (1, 0, 0), (2**16, 2**16, 2**32))):
+            raise ValueError(failure)
+        return parts
+
+    minimum, maximum = version(value["runtimeMinimum"]), version(value["runtimeMaximum"])
+    supports = minimum <= (1, 3, 0) <= maximum
+    if minimum > maximum or supports == (value["outcome"] == "runtime-api-unsupported"):
+        raise ValueError(failure)
+
+
+def openxr_session_log_evidence(message: str, priority: str) -> dict:
+    """Project the bounded result of session creation, capability enumeration and retirement."""
+    match = OPENXR_SESSION_LINE.fullmatch(message)
+    if match is None:
+        raise AndroidDeployError("openxr_session_diagnostic_invalid")
+    abi, spaces, formats, admission, minimum, maximum = match.groups()
+    if spaces is None and priority == "E":
+        evidence = {"abi": abi, "outcome": "failed"}
+    elif spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
+        evidence = {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
+    else:
+        raise AndroidDeployError("openxr_session_diagnostic_invalid")
+    if admission is not None:
+        vulkan = {"outcome": admission}
+        try:
+            if minimum is not None:
+                vulkan.update(runtimeMinimum=expected_openxr_runtime_version(minimum),
+                              runtimeMaximum=expected_openxr_runtime_version(maximum))
+            check_openxr_vulkan13_admission(vulkan)
+        except (ValueError, argparse.ArgumentTypeError):
+            raise AndroidDeployError("openxr_session_diagnostic_invalid") from None
+        evidence["vulkan13"] = vulkan
+    return evidence
+
+
+def check_openxr_display_refresh_rates(value: object) -> None:
+    """Validate the optional display inventory from a retired renderer-owned session."""
+    failure = "Invalid OpenXR display refresh inventory"
+    if not isinstance(value, dict) or value.keys() != {"state", "milliHertz"}:
+        raise ValueError(failure)
+    state, rates = value["state"], value["milliHertz"]
+    if not isinstance(rates, list) or not isinstance(state, str):
+        raise ValueError(failure)
+    if state == "available":
+        if (not 0 < len(rates) <= 32 or any(type(rate) is not int or not 0 < rate <= 1_000_000 for rate in rates)
+                or any(previous >= current for previous, current in zip(rates, rates[1:]))):
+            raise ValueError(failure)
+    elif state not in {"unsupported", "incompatible", "denied", "unavailable"} or rates:
+        raise ValueError(failure)
+
+
+def openxr_renderer_session_log_evidence(message: str, priority: str) -> dict:
+    """Admit only the closed canonical-renderer session diagnostic."""
+    match = OPENXR_RENDERER_SESSION_LINE.fullmatch(message)
+    if match is None:
+        raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid")
+    abi, spaces, formats, api, state, rates, failure = match.groups()
+    if failure is not None and priority == "E":
+        return {"abi": abi, "outcome": "failed", "error": failure}
+    if spaces is not None and priority == "I" and 2 <= int(spaces) < 2**32 and 0 < int(formats) < 2**32:
+        record = {"abi": abi, "outcome": "passed", "referenceSpaces": int(spaces), "swapchainFormats": int(formats)}
+        if api is not None:
+            record["vulkanApiVersion"] = api
+        if state is not None:
+            refresh = {"state": state, "milliHertz": [] if rates == "none" else [int(rate) for rate in rates.split(",")]}
+            try:
+                check_openxr_display_refresh_rates(refresh)
+            except ValueError:
+                raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid") from None
+            record["displayRefreshRates"] = refresh
+        return record
+    raise AndroidDeployError("openxr_renderer_session_diagnostic_invalid")
+
+
+def check_openxr_projection_target(value: object, abi: str) -> None:
+    """Validate a retired stereo swapchain preparation, without making frame claims."""
+    failure = "Invalid OpenXR projection target"
+    required = {"abi", "outcome", "width", "height", "views", "images", "format"}
+    if not isinstance(value, dict) or value.keys() != required or value["abi"] != abi or value["outcome"] != "prepared":
+        raise ValueError(failure)
+    if any(type(value[key]) is not int or not 0 < value[key] < 2**32 for key in ("width", "height", "views", "images")):
+        raise ValueError(failure)
+    if (value["views"] != 2 or value["images"] > 64 or not isinstance(value["format"], str)
+            or value["format"] not in OPENXR_PROJECTION_TARGET_FORMATS):
+        raise ValueError(failure)
+
+
+def openxr_projection_target_log_evidence(message: str, priority: str) -> dict:
+    """Admit one redacted OpenXR stereo allocation outcome."""
+    match = OPENXR_PROJECTION_TARGET_LINE.fullmatch(message)
+    if match is None:
+        raise AndroidDeployError("openxr_projection_target_diagnostic_invalid")
+    abi, width, height, views, images, format_name, failure = match.groups()
+    if failure is not None and priority == "E":
+        return {"abi": abi, "outcome": "failed", "error": failure}
+    if width is None or priority != "I":
+        raise AndroidDeployError("openxr_projection_target_diagnostic_invalid")
+    evidence = {"abi": abi, "outcome": "prepared", "width": int(width), "height": int(height),
+                "views": int(views), "images": int(images), "format": format_name}
+    try:
+        check_openxr_projection_target(evidence, abi)
+    except ValueError:
+        raise AndroidDeployError("openxr_projection_target_diagnostic_invalid") from None
+    return evidence
+
+
+def check_openxr_projection_target_outcome(value: object, abi: str) -> None:
+    """Validate the stereo target outcome that precedes the independent Input proof."""
+    if isinstance(value, dict) and value.get("outcome") == "failed":
+        if (value.keys() != {"abi", "outcome", "error"} or value["abi"] != abi
+                or not isinstance(value["error"], str)
+                or not re.fullmatch(r"(?:xr|render)\.[a-z][a-z._]{0,59}", value["error"])):
+            raise ValueError("Invalid OpenXR projection target failure")
+        return
+    check_openxr_projection_target(value, abi)
+
+
+def check_openxr_action_input(value: object, abi: str) -> None:
+    """Validate the exact cold action census and committed neutral Input frame."""
+    required = {"abi", "outcome", "scalarActions", "poseActions", "neutralCommit"}
+    if (not isinstance(value, dict) or value.keys() != required or value["abi"] != abi
+            or value["outcome"] != "prepared" or type(value["scalarActions"]) is not int
+            or value["scalarActions"] != 3 or type(value["poseActions"]) is not int
+            or value["poseActions"] != 1 or value["neutralCommit"] is not True):
+        raise ValueError("Invalid OpenXR action Input evidence")
+
+
+def openxr_action_input_log_evidence(message: str, priority: str) -> dict:
+    """Admit one redacted OpenXR action Input outcome."""
+    match = OPENXR_ACTION_INPUT_LINE.fullmatch(message)
+    if match is not None:
+        abi, prepared, failure = match.groups()
+        if failure is not None and priority == "E":
+            return {"abi": abi, "outcome": "failed", "error": failure}
+        if prepared is not None and priority == "I":
+            return {"abi": abi, "outcome": "prepared", "scalarActions": 3, "poseActions": 1, "neutralCommit": True}
+    raise AndroidDeployError("openxr_action_input_diagnostic_invalid")
+
+
+def openxr_frame_log_evidence(message: str, priority: str) -> dict:
+    """Admit one redacted OpenXR compositor outcome."""
+    match = OPENXR_FRAME_LINE.fullmatch(message)
+    if match is not None:
+        abi, accepted, failure, phase = match.groups()
+        if failure is not None and priority == "E":
+            record = {"abi": abi, "outcome": "failed", "error": failure}
+            if phase is not None:
+                record["phase"] = phase
+            return record
+        if accepted is not None and priority == "I":
+            return {"abi": abi, "outcome": "accepted", "views": 2, "frames": 1}
+    raise AndroidDeployError("openxr_frame_diagnostic_invalid")
 
 
 def expected_openxr_runtime_version(value: str) -> dict[str, int]:
@@ -1584,7 +1997,7 @@ def record_render_evidence(evidence: dict, latest: dict, message: str, logged: i
     for category, pattern in (("lifecycle", STATE_LINE), ("renderer", FRAME_LINE)):
         if category not in categories or (match := pattern.fullmatch(message)) is None:
             continue
-        fields = {name: (int(value) if value.isdecimal() else value) for name, value in match.groupdict().items()}
+        fields = {name: (int(value) if value.isdecimal() else value) for name, value in match.groupdict().items() if value is not None}
         if any(isinstance(value, int) and value >= 2**64 for value in fields.values()):
             return
         if timeline is not None and category == "lifecycle":
@@ -1609,7 +2022,48 @@ def package_log_evidence(log: str, process: DeployedProcess, after: int, through
         if tag == "AndroidRuntime":
             evidence["crashObserved"] |= priority in ("E", "F") and message.startswith("FATAL EXCEPTION:")
             continue
-        if tag != "HoroPackageQualification" or priority != "I":
+        if tag != "HoroPackageQualification":
+            continue
+        if "openxrSession" in categories and message.startswith("host-openxr-session "):
+            if "openxrSession" in evidence:
+                raise AndroidDeployError("openxr_session_diagnostic_ambiguous")
+            if evidence.get("openxr", {}).get("stage") != "discovered" or logged < latest["openxr"]:
+                raise AndroidDeployError("openxr_session_diagnostic_out_of_order")
+            evidence["openxrSession"] = openxr_session_log_evidence(message, priority)
+            latest["openxrSession"] = logged
+            continue
+        if "openxrRendererSession" in categories and message.startswith("host-openxr-renderer-session "):
+            if "openxrRendererSession" in evidence:
+                raise AndroidDeployError("openxr_renderer_session_diagnostic_ambiguous")
+            if "openxrSession" not in evidence or logged < latest["openxrSession"]:
+                raise AndroidDeployError("openxr_renderer_session_diagnostic_out_of_order")
+            evidence["openxrRendererSession"] = openxr_renderer_session_log_evidence(message, priority)
+            latest["openxrRendererSession"] = logged
+            continue
+        if "openxrProjectionTarget" in categories and message.startswith("host-openxr-projection-target "):
+            if "openxrProjectionTarget" in evidence:
+                raise AndroidDeployError("openxr_projection_target_diagnostic_ambiguous")
+            if evidence.get("openxrRendererSession", {}).get("outcome") != "passed" or logged < latest["openxrRendererSession"]:
+                raise AndroidDeployError("openxr_projection_target_diagnostic_out_of_order")
+            evidence["openxrProjectionTarget"] = openxr_projection_target_log_evidence(message, priority)
+            latest["openxrProjectionTarget"] = logged
+            continue
+        if "openxrActionInput" in categories and message.startswith("host-openxr-action-input "):
+            if "openxrActionInput" in evidence:
+                raise AndroidDeployError("openxr_action_input_diagnostic_ambiguous")
+            if "openxrProjectionTarget" not in evidence or logged < latest["openxrProjectionTarget"]:
+                raise AndroidDeployError("openxr_action_input_diagnostic_out_of_order")
+            evidence["openxrActionInput"] = openxr_action_input_log_evidence(message, priority)
+            latest["openxrActionInput"] = logged
+            continue
+        if "openxrFrame" in categories and message.startswith("host-openxr-frame "):
+            if "openxrFrame" in evidence:
+                raise AndroidDeployError("openxr_frame_diagnostic_ambiguous")
+            if "openxrActionInput" not in evidence or logged < latest["openxrActionInput"]:
+                raise AndroidDeployError("openxr_frame_diagnostic_out_of_order")
+            evidence["openxrFrame"] = openxr_frame_log_evidence(message, priority)
+            continue
+        if priority != "I":
             continue
         if "entry" in categories and message == DEPLOY_ENTRY_MARKER:
             evidence["entry"] = {"input": "accepted"}
@@ -1618,6 +2072,7 @@ def package_log_evidence(log: str, process: DeployedProcess, after: int, through
             if "openxr" in evidence:
                 raise AndroidDeployError("openxr_diagnostic_ambiguous")
             evidence["openxr"] = openxr_log_evidence(message)
+            latest["openxr"] = logged
             continue
         record_platform_transition(evidence, message, logged, categories, timeline)
         record_render_evidence(evidence, latest, message, logged, categories, timeline)
@@ -1690,12 +2145,44 @@ def deploy_diagnostics(device: AdmittedAdbDevice, application: str, process: Dep
     return facts
 
 
+def accepted_android_presentation(lifecycle: dict, renderer: dict) -> bool:
+    """Keep legacy totals readable, and bind new evidence to the live presentation generation."""
+    total = renderer["presentAccepted"]
+    if not 0 < total <= renderer["attempts"]:
+        return False
+    fields = renderer.keys() & set(FRAME_PRESENTATION_FIELDS)
+    if not fields:
+        return True
+    return (len(fields) == len(FRAME_PRESENTATION_FIELDS) and lifecycle["hasPresentation"] == lifecycle["ready"] == 1
+            and renderer["presentation"] == lifecycle["presentation"] != 0
+            and 0 < renderer["presentationAccepted"] <= total)
+
+
 def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, process: DeployedProcess,
-                             window: AndroidDiagnosticWindow, profile: dict, observe_seconds: int = 0) -> tuple[dict, bool]:
+                             window: AndroidDiagnosticWindow, profile: dict, observe_seconds: int = 0,
+                             *, require_openxr_session: bool = False,
+                             require_openxr_renderer_session: bool = False,
+                             require_openxr_projection_target: bool = False,
+                             require_openxr_action_input: bool = False,
+                             require_openxr_frame: bool = False) -> tuple[dict, bool]:
     """Wait for actual evidence from the selected profile on the verified ADB transport and process."""
     openxr = "openxrProfile" in profile
+    action_input = require_openxr_action_input or require_openxr_frame
+    projection_outcome = require_openxr_projection_target or action_input
+    renderer_session = require_openxr_renderer_session or projection_outcome
+    any_session = require_openxr_session or renderer_session
     if openxr:
         required = ("openxr",)
+        if any_session:
+            required += ("openxrSession",)
+        if renderer_session:
+            required += ("openxrRendererSession",)
+        if projection_outcome:
+            required += ("openxrProjectionTarget",)
+        if action_input:
+            required += ("openxrActionInput",)
+        if require_openxr_frame:
+            required += ("openxrFrame",)
     elif profile["renderer"] == "none":
         required = ("entry",)
     else:
@@ -1712,6 +2199,15 @@ def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, proces
                 observed.pop(category)
         facts.update(observed)
         applicable = all(key in facts for key in required)
+        if any_session and "openxr" in facts and facts["openxr"]["stage"] != "discovered":
+            return facts, True
+        if projection_outcome and facts.get("openxrRendererSession", {}).get("outcome") == "failed":
+            return facts, True
+        if require_openxr_frame and any(facts.get(key, {}).get("outcome") == "failed"
+                                        for key in ("openxrProjectionTarget", "openxrActionInput")):
+            return facts, True
+        if applicable and profile["renderer"] == "vulkan-android":
+            applicable = accepted_android_presentation(facts["lifecycle"], facts["renderer"])
         ready = applicable if timeline is None else time.monotonic() >= end
         if facts["crashObserved"] or ready:
             break
@@ -1721,6 +2217,16 @@ def await_deploy_diagnostics(device: AdmittedAdbDevice, application: str, proces
         facts["observationWindow"] = timeline.report(observe_seconds, complete)
         return facts, applicable and complete and not timeline.truncated
     if openxr and not applicable and not facts["crashObserved"]:
+        if require_openxr_frame and "openxrActionInput" in facts:
+            raise AndroidDeployError("openxr_frame_diagnostic_timeout")
+        if action_input and "openxrProjectionTarget" in facts:
+            raise AndroidDeployError("openxr_action_input_diagnostic_timeout")
+        if projection_outcome and "openxrRendererSession" in facts:
+            raise AndroidDeployError("openxr_projection_target_diagnostic_timeout")
+        if renderer_session and "openxrSession" in facts:
+            raise AndroidDeployError("openxr_renderer_session_diagnostic_timeout")
+        if any_session and "openxr" in facts:
+            raise AndroidDeployError("openxr_session_diagnostic_timeout")
         raise AndroidDeployError("openxr_diagnostic_timeout")
     return facts, applicable
 
@@ -1866,7 +2372,7 @@ class AndroidPackageLaunch:
         return True
 
     def require_rollback_target(self, device: AdmittedAdbDevice) -> None:
-        """Fence retirement against ADB transport replacement and, for XR, reboot."""
+        """Fence retirement against ADB transport replacement and any recorded boot change."""
         device.require_identity()
         require_deploy_boot(device, self.device_boot_time)
 
@@ -1905,7 +2411,8 @@ class AndroidPackageLaunch:
         if self.process is None and self.recovery is None:
             return {"status": "unconfirmed", "reason": "launch_process_unattributed"}
         device = AdmittedAdbDevice(self.device.executable, self.device.serial, self.device.transport,
-                                   time.monotonic() + DEPLOY_CLEANUP_SECONDS, self.device.connection)
+                                   time.monotonic() + DEPLOY_CLEANUP_SECONDS, self.device.connection,
+                                   self.device.windows_usb_verified)
         try:
             self.require_rollback_target(device)
             if self.retired_crash:
@@ -2032,8 +2539,18 @@ def android_deploy_main(argv=None) -> int:
                         help="Explicit runtime intent. OpenXR requires host and connection selections.")
     parser.add_argument("--expect-runtime-version", type=expected_openxr_runtime_version,
                         help="Require this exact OpenXR runtime version from the cold process.")
+    parser.add_argument("--require-openxr-session", action="store_true",
+                        help="Require reversible Vulkan/OpenXR session qualification from a session-enabled APK.")
+    parser.add_argument("--require-openxr-renderer-session", action="store_true",
+                        help="Require an OpenXR session created using the canonical Vulkan renderer's device.")
+    parser.add_argument("--require-openxr-projection-target", action="store_true",
+                        help="Require cold stereo swapchain image views created on the renderer's OpenXR device.")
+    parser.add_argument("--require-openxr-action-input", action="store_true",
+                        help="Require successful cold OpenXR action and neutral Input preparation.")
+    parser.add_argument("--require-openxr-frame", action="store_true",
+                        help="Require one stereo projection frame accepted by the OpenXR runtime.")
     parser.add_argument("--expect-apk-sha256", help="Require the exact verified APK SHA-256 before contacting the device.")
-    parser.add_argument("--expect-device-build-sha256", help="Require the SHA-256 of the selected Android build fingerprint for OpenXR.")
+    parser.add_argument("--expect-device-build-sha256", help="Require the SHA-256 of the selected Android build fingerprint.")
     parser.add_argument("--java", default="java", help="Native Java executable for the locked signature verifier.")
     parser.add_argument("--timeout", type=int, default=120,
                         help=f"Total host command deadline in seconds (1-{DEPLOY_MAX_SECONDS}).")
@@ -2041,6 +2558,8 @@ def android_deploy_main(argv=None) -> int:
                         help=f"Collect Vulkan pressure transitions for 1-{DEPLOY_OBSERVATION_MAX_SECONDS} seconds after launch.")
     parser.add_argument("--diagnostic-bundle", type=Path, help="New absolute ZIP path for redacted deployment evidence.")
     arguments = parser.parse_args(argv)
+    projection_profile = arguments.profile == OPENXR_QUEST_PROJECTION_PROFILE
+    require_openxr_frame = arguments.require_openxr_frame or projection_profile
     if (not re.fullmatch(r"[A-Za-z0-9\[][A-Za-z0-9_.:@%+\[\]-]{0,127}", arguments.device)
             or not 1 <= arguments.timeout <= DEPLOY_MAX_SECONDS):
         parser.error(f"Supply a valid explicit ADB serial and a deadline of 1-{DEPLOY_MAX_SECONDS} seconds.")
@@ -2048,13 +2567,23 @@ def android_deploy_main(argv=None) -> int:
         parser.error("--expect-apk-sha256 requires 64 lowercase hexadecimal digits.")
     if arguments.expect_runtime_version is not None and arguments.runtime != "openxr":
         parser.error("--expect-runtime-version requires --runtime openxr.")
+    if arguments.require_openxr_session and arguments.runtime != "openxr":
+        parser.error("--require-openxr-session requires --runtime openxr.")
+    if arguments.require_openxr_renderer_session and arguments.runtime != "openxr":
+        parser.error("--require-openxr-renderer-session requires --runtime openxr.")
+    if arguments.require_openxr_projection_target and arguments.runtime != "openxr":
+        parser.error("--require-openxr-projection-target requires --runtime openxr.")
+    if arguments.require_openxr_action_input and arguments.runtime != "openxr":
+        parser.error("--require-openxr-action-input requires --runtime openxr.")
+    if require_openxr_frame and arguments.runtime != "openxr":
+        parser.error("OpenXR projection frame qualification requires --runtime openxr.")
+    if arguments.require_openxr_frame and not projection_profile:
+        parser.error(f"--require-openxr-frame requires the {OPENXR_QUEST_PROJECTION_PROFILE} profile.")
     if arguments.observe_seconds is not None and not 1 <= arguments.observe_seconds <= DEPLOY_OBSERVATION_MAX_SECONDS:
         parser.error(f"--observe-seconds must be from 1 to {DEPLOY_OBSERVATION_MAX_SECONDS}.")
-    if arguments.expect_device_build_sha256 is not None:
-        if not re.fullmatch(r"[a-f0-9]{64}", arguments.expect_device_build_sha256):
-            parser.error("--expect-device-build-sha256 requires 64 lowercase hexadecimal digits.")
-        if arguments.runtime != "openxr":
-            parser.error("--expect-device-build-sha256 requires --runtime openxr.")
+    expected_build = arguments.expect_device_build_sha256
+    if expected_build is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_build):
+        parser.error("--expect-device-build-sha256 requires 64 lowercase hexadecimal digits.")
     deadline = time.monotonic() + arguments.timeout
     host = android_deploy_host()
     runtime = {"requested": arguments.runtime, "status": "not_requested" if arguments.runtime == "none" else "not_observed"}
@@ -2114,15 +2643,15 @@ def android_deploy_main(argv=None) -> int:
             report["device"] = {"androidApi": api, "abi": abi}
             device_boot_time = None
             device_build = None
-            if openxr:
+            if openxr or expected_build is not None:
                 device_boot_time = deploy_device_boot_time(device)
                 device_build = deploy_device_build_digest(device)
                 report["device"]["buildSha256"] = device_build
-                expected_build = arguments.expect_device_build_sha256
                 if expected_build is not None:
                     report["device"]["expectedBuildSha256"] = expected_build
                     if expected_build != device_build:
                         raise AndroidDeployError("device_build_mismatch")
+            if openxr:
                 report["artifact"]["openxrImages"] = select_openxr_device_images(artifact, abi)
             report["stage"] = "install"
             if device.process_id(application) is not None:
@@ -2142,7 +2671,13 @@ def android_deploy_main(argv=None) -> int:
                 process, window = launch.start()
                 report["stage"] = "diagnostics"
                 observe_seconds = arguments.observe_seconds or 0
-                observed, applicable = await_deploy_diagnostics(device, application, process, window, profile, observe_seconds)
+                observed, applicable = await_deploy_diagnostics(
+                    device, application, process, window, profile, observe_seconds,
+                    require_openxr_session=arguments.require_openxr_session,
+                    require_openxr_renderer_session=arguments.require_openxr_renderer_session,
+                    require_openxr_projection_target=arguments.require_openxr_projection_target,
+                    require_openxr_action_input=arguments.require_openxr_action_input,
+                    require_openxr_frame=require_openxr_frame)
             except AndroidDeployError as error:
                 if openxr and report["stage"] == "diagnostics" and error.code == "application_process_unavailable":
                     launch.retired_crash = launch.confirm_retired_crash()
@@ -2156,9 +2691,50 @@ def android_deploy_main(argv=None) -> int:
                 check_deploy_capture(observed, applicable, observe_seconds)
                 if openxr:
                     check_openxr_discovery(runtime_candidate, observed["openxr"], abi)
+                if arguments.require_openxr_session:
+                    session = observed["openxrSession"]
+                    if session["abi"] != abi:
+                        raise AndroidDeployError("openxr_session_diagnostic_abi_mismatch")
+                    if session["outcome"] != "passed":
+                        runtime_candidate["status"] = "session_probe_failed"
+                        raise AndroidDeployError("openxr_session_probe_failed")
+                action_input = arguments.require_openxr_action_input or require_openxr_frame
+                projection_target = arguments.require_openxr_projection_target or require_openxr_frame
+                projection_outcome = projection_target or action_input
+                if arguments.require_openxr_renderer_session or projection_outcome:
+                    session = observed["openxrRendererSession"]
+                    if session["abi"] != abi or observed["openxrSession"]["abi"] != abi:
+                        raise AndroidDeployError("openxr_renderer_session_diagnostic_abi_mismatch")
+                    if session["outcome"] != "passed":
+                        runtime_candidate["status"] = "renderer_session_probe_failed"
+                        raise AndroidDeployError("openxr_renderer_session_probe_failed")
+                    if session.get("vulkanApiVersion") == "1.2.0" and not projection_profile:
+                        raise AndroidDeployError("openxr_renderer_session_api_not_admitted")
+                if projection_outcome:
+                    target = observed["openxrProjectionTarget"]
+                    if target["abi"] != abi:
+                        raise AndroidDeployError("openxr_projection_target_diagnostic_abi_mismatch")
+                    if projection_target and target["outcome"] != "prepared":
+                        runtime_candidate["status"] = "projection_target_probe_failed"
+                        raise AndroidDeployError("openxr_projection_target_probe_failed")
+                if action_input:
+                    action = observed["openxrActionInput"]
+                    if action["abi"] != abi:
+                        raise AndroidDeployError("openxr_action_input_diagnostic_abi_mismatch")
+                    if action["outcome"] != "prepared":
+                        runtime_candidate["status"] = "action_input_probe_failed"
+                        raise AndroidDeployError("openxr_action_input_probe_failed")
+                if require_openxr_frame:
+                    frame = observed["openxrFrame"]
+                    if frame["abi"] != abi:
+                        raise AndroidDeployError("openxr_frame_diagnostic_abi_mismatch")
+                    if frame["outcome"] != "accepted":
+                        runtime_candidate["status"] = "frame_probe_failed"
+                        raise AndroidDeployError("openxr_frame_probe_failed")
             except AndroidDeployError:
-                if openxr:
+                if device_build is not None:
                     launch.confirm_capture_target(device_build)
+                if openxr:
                     runtime.update(runtime_candidate)
                 report["observed"] = observed
                 raise
@@ -2166,7 +2742,13 @@ def android_deploy_main(argv=None) -> int:
                 report["cleanup"] = launch.rollback()
                 if report["cleanup"]["status"] not in ("stopped", "already_exited"):
                     raise AndroidDeployError("application_stop_unconfirmed")
+                # A crash can occur after the last live diagnostic poll but before the stop request.
+                if report["cleanup"]["status"] == "already_exited":
+                    launch.retired_crash = launch.confirm_retired_crash()
             launch.confirm_capture_target(device_build)
+            if launch.retired_crash:
+                report["observed"] = {"crashObserved": True}
+                raise AndroidDeployError("application_crashed")
         report["observed"] = observed
         if openxr:
             runtime["status"] = "cold_system_discovered"

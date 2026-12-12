@@ -284,6 +284,27 @@ namespace Horo::XR {
             REQUIRE_FALSE(unsupported.plan.has_value());
         }
 
+        TEST_CASE("XR rejects malformed requests before diagnosing a reserved feature", "[unit][xr][feature]") {
+            const auto evidence = Snapshot(Descriptor());
+            auto request = Request();
+            std::array extras{XRFeatureRequest{XRCapability::Passthrough, XRFeatureRequirementKind::Optional, XRFeatureFallback::Disable},
+                              XRFeatureRequest{XRCapability::DepthComposition, XRFeatureRequirementKind::Optional,
+                                               XRFeatureFallback::Disable}};
+            SECTION("the reserved feature is duplicated") {
+                extras.back() = extras.front();
+            }
+            SECTION("the reserved feature has an unknown fallback") {
+                extras.front().fallback = XRFeatureFallback::Count;
+            }
+            SECTION("the requested profile has an invalid number of views") {
+                request.requestedLimits.maximumViews = 0;
+            }
+            request.features = extras;
+            const auto rejected = NegotiateXRFeatures(evidence, evidence.System(), evidence.Revision(), request);
+            CHECK(rejected.status == XRFeatureNegotiationStatus::InvalidRequest);
+            CHECK_FALSE(rejected.plan.has_value());
+        }
+
         TEST_CASE("XR optional policy rejects implicit or nonsensical fallback and unbounded inputs", "[unit][xr][feature]") {
             const auto evidence = Snapshot(Descriptor());
             auto request = Request();

@@ -16,12 +16,18 @@ namespace Horo::Tests::OpenXR {
         XrResult waitResult{XR_SUCCESS};
         XrResult beginResult{XR_SUCCESS};
         XrResult endResult{XR_SUCCESS};
+        XrResult colorSpaceResult{XR_SUCCESS};
+        XrColorSpaceFB colorSpace{XR_COLOR_SPACE_UNMANAGED_FB};
         XrTime prediction{10'000'000};
         XrDuration period{11'111'111};
         bool render{true};
         bool missingEnd{};
+        std::string_view unconfirmedDispatch;
         NativeFramePacingPolicy *mutatePacing{};
+        std::function<void(XrFrameState &)> onWait;
+        std::function<void()> onBegin;
         std::function<void()> onEnd;
+        std::function<void()> onSetColorSpace;
         std::uint32_t waits{};
         std::uint32_t begins{};
         std::uint32_t ends{};
@@ -48,11 +54,15 @@ namespace Horo::Tests::OpenXR {
             state->predictedDisplayTime = active->prediction;
             state->predictedDisplayPeriod = active->period;
             state->shouldRender = active->render ? XR_TRUE : XR_FALSE;
+            if (active->onWait)
+                active->onWait(*state);
             return active->waitResult;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession, const XrFrameBeginInfo *) {
             ++active->begins;
+            if (active->onBegin)
+                active->onBegin();
             return active->beginResult;
         }
 
@@ -110,6 +120,14 @@ namespace Horo::Tests::OpenXR {
             }
         }
 
+        static XRAPI_ATTR XrResult XRAPI_CALL SetColorSpace(XrSession session, const XrColorSpaceFB colorSpace) {
+            REQUIRE(session != XR_NULL_HANDLE);
+            active->colorSpace = colorSpace;
+            if (active->onSetColorSpace)
+                active->onSetColorSpace();
+            return active->colorSpaceResult;
+        }
+
         static XRAPI_ATTR XrResult XRAPI_CALL GetProc(XrInstance, const char *name, PFN_xrVoidFunction *function) {
             if (active->mutatePacing)
                 *active->mutatePacing = {.gpuBudgetNanoseconds = 9'000'000,
@@ -122,6 +140,10 @@ namespace Horo::Tests::OpenXR {
                 *function = std::bit_cast<PFN_xrVoidFunction>(&Begin);
             if (std::string_view{name} == "xrEndFrame" && !active->missingEnd)
                 *function = std::bit_cast<PFN_xrVoidFunction>(&End);
+            if (std::string_view{name} == "xrSetColorSpaceFB")
+                *function = std::bit_cast<PFN_xrVoidFunction>(&SetColorSpace);
+            if (*function && active->unconfirmedDispatch == name)
+                return XR_TIMEOUT_EXPIRED;
             return *function ? XR_SUCCESS : XR_ERROR_FUNCTION_UNSUPPORTED;
         }
     };

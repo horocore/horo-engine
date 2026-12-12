@@ -427,10 +427,11 @@ than create a second held-path currentness authority.
 coordinator, agent registry and held-path policy. A host creates one controller for
 an exact registered agent generation and supplies its unique caller incarnation.
 Every accepted request explicitly supersedes the previous operation and returns
-that terminal status. Invalid replacement policy or retirement pressure leaves
-the previous operation unchanged. Operation identities combine the exact agent
-handle and a non-recycled sequence; old cancellations and motion acknowledgements
-cannot target a replacement operation.
+that terminal status. A replacement cancelled before admission, an invalid
+replacement policy, or retirement pressure leaves the previous operation
+unchanged. Operation identities combine the exact agent handle and a non-recycled
+sequence. Cancellations and motion acknowledgements from an older operation
+cannot target its replacement.
 
 The controller admits complete-path queries through `NavigationCoordinator`,
 consumes results only after host `NavIntentCommit`, and never invokes a provider
@@ -1443,6 +1444,12 @@ Native and verified package roles acquire the same generation through their
 actual module host. Retirement closes admission before image unload; an instance
 pins that image until its module-owned destroy callback has returned on the owner
 thread. No callback may survive solely through a copied function pointer.
+Deferred activation stages recipient instances outside the live AI population.
+It rejects nested activation and revalidates the Scene, spatial publication, and
+provider generation before publishing the complete set.
+During a synchronous poll, retirement revokes admission immediately and defers
+destruction of the selected provider until its active callback returns.
+A nested call cannot advance the active Scene sensing tick.
 
 Providers receive bounded frozen candidate identities and canonical positions.
 They return only binary outcomes indexed into that invocation's candidate set;
@@ -1511,7 +1518,9 @@ sense, and an insufficient aggregate allowance fails startup before exposing the
 world. A project can explicitly opt into `"scheduling": "rotateUnderBudget"`
 in `native`. That mode admits an oversubscribed population if each individual
 listener fits the Scene limit. The owner rotates service across agent slots and
-across each agent's listeners. Deferred listeners keep their prior observations
+across each agent's listeners. If the first ready listener cannot fit in the
+remaining allowance, cheaper listeners can use the remainder while the deferred
+listener keeps priority on the agent's next turn. Deferred listeners keep their prior observations
 subject to normal expiry and source retirement. Connected hosts receive no native
 Perception grant.
 
@@ -1557,6 +1566,15 @@ Decision. The projected prefix uses memory order and the smaller collection
 capacity. The Agent inspector reports omitted observations for that batch.
 The full memory snapshot keeps its raw observations. A spatial authorization
 renewal with unchanged values refreshes reads without waking the Decision.
+
+An explicitly composed Gameplay event feed can deliver hearing, damage, contact,
+and team observations to declared listeners during the same Scene sensing phase.
+Project Perception policy resolves those built-in listeners without a native
+provider registration. The host still owns committed event production and exact
+recipient disclosure. Invalid, stale, and filtered deliveries for a declared
+recipient are counted in its Agent inspection snapshot for that sensing tick.
+Superseded hearing records are coalesced without increasing the rejected count.
+A feed failure prevents that recipient's event batch from publishing to memory.
 
 Local Perception qualification uses the deterministic "Clustered Perception
 bursts" case in HoroAITests. The fixture publishes 8,192 sources across 32
@@ -1626,6 +1644,8 @@ storage once per admitted sensing window; idle, history and successful polling
 paths allocate no sight storage. Typed failure construction may allocate diagnostics.
 
 Physics processes batches on its owner lane before the next tick/publication.
+Sight validates the live Physics publication before confirming coincident
+source visibility, even when the confirmation needs no ray.
 `Poll` validates current Scene/listener/source incarnations, candidate revision,
 Physics world/capability identity, scene generation, completed tick and publication
 before committing visibility. Every completion entry validates hit counts, filter
@@ -1682,6 +1702,9 @@ loss. Gameplay event capture now requires the live broadphase owner; replacement
 revokes retained windows. Delivery checks subject and, for Team events, sender
 policy independently, in addition to the producer's explicit delivery permission,
 network authority, descriptor and generation admission.
+Each captured event batch also expires when the Scene structurally changes.
+Hosts reacquire a current Scene view and open a fresh sensing window after a
+streaming commit, even if the previous batch's specific entities survived.
 
 `PerceptionPublication` in `HoroAISceneIntegration` supplies the bounded
 BlackboardSync boundary for staged memory. It revalidates every remembered subject
@@ -1720,19 +1743,19 @@ worker checks use an atomic acquire read paired with owner release revocation.
 The atomic protects permission only, never value mutation. Reads linearize at the
 permission check; hosts still close/join old sensing windows at the safe point.
 
-Read-authorized derived values are deliberately not canonical/save input.
-`CaptureCanonical` fails before producing any raw value collection while any key
-has a process-local authorization. This prevents serializing an allowed value and
-restoring it later without its policy lease. Derived perception keys are recomputed
-from authorized memory after restore. Before saving this blackboard, the host stages
-lease-free writes of schema defaults for only the derived projection keys in one
-BlackboardSync transaction. This preserves unrelated durable values; the whole-board
-Reset operation is not selective save preparation. Canonical capture rejects remaining
-authorized keys with a typed error explaining this recovery, propagated unchanged by
-the Scene aggregate capture boundary. Schema replacement carries matching
-key leases so it cannot remove a revoked permission; reset clears derived values
-and their leases together. Ordinary unleased blackboards preserve existing save
-semantics.
+Read-authorized derived values never enter canonical data. Scene capture copies schema
+defaults for both declared Perception projection keys when they carry the exact lease
+installed by the Scene's last successful projection commit. This applies to revoked
+leases while they remain on the Blackboard. Save and replay use the same detached
+canonical model. Capture preserves other durable values and leaves the live values,
+leases, Blackboard revision, and observers untouched. A restored Scene recomputes
+the projection from newly admitted sensing facts.
+
+Standalone `CaptureCanonical` and the Scene aggregate both reject any read-authorized
+key outside this exact projection. A host that needs to capture other derived data
+must first stage lease-free default writes for those keys in `BlackboardSync`. Schema
+replacement carries matching leases, and reset clears derived values and their leases
+together. Ordinary unleased blackboards retain their existing canonical layout.
 
 Migration: Gameplay event hosts pass their Scene's filter owner to Capture and
 project all declared event listeners, subjects and provenance senders with enabled
@@ -2051,6 +2074,24 @@ snapshot and implement its own pathfinder, step physics or mutate sensory memory
 | Perception domain | Agent-specific sensed state and memory | Immutable authorized snapshot/query; not equivalent to geometric line of sight |
 | Behavior trees / decision graphs | Tactical intent consumption | Generation-checked query handles and immutable results; never blocking waits |
 
+The runtime visibility adapter records one outcome for the whole candidate batch.
+Missing Physics capabilities and unsupported operations produce unavailable samples.
+A hard capacity refusal makes the batch incomparable. Independent stages still
+run, and none of these outcomes grants visibility. Empty admission retries under
+the remaining budget. Stale or revoked access remains a terminal error.
+
+Gameplay's `TacticalCoverRegistry` binds to the exact Scene owner on its first
+successful publication. It accepts fresh views from that owner after structural
+changes and checks live anchors and occupants on each query or reservation. A
+replacement Scene needs a new registry even when it reuses runtime and entity IDs.
+Native consumers should rebuild with the updated registry layout.
+
+Anonymous `Score` treats every live reservation as contested. `ScoreFor` lets a
+live requester rank its own reserved point alongside free points. Both operations
+are read-only. When the same point wins again, the guard example receives its
+existing receipt from `TryReserve`. A caller switching points remains responsible
+for releasing the old receipt.
+
 ### EQS Asset, Context And Extension Contracts
 
 `Horo/AI/EnvironmentQuerySchema.h` implements the Foundation-only authoring schema
@@ -2340,6 +2381,15 @@ eviction cannot free a caller's data. This does not keep Actor entities alive. R
 carry as-of ticks/revisions and consumers validate entity/scene generation and their
 freshness tolerance again before later use. A retained result is a historical snapshot,
 not permission to dereference a stale handle or apply a now-invalid tactical action.
+The entry and byte limits are independent ceilings. The Scene cache reserves
+fewer entry slots when the byte budget needs room for result payloads, and
+evicts retained data before either limit is exceeded.
+Editor Play and headless reject an authored adaptive cache whose byte ceiling
+cannot hold one entry's metadata before publishing the query-owning Scene.
+Queries carrying an output authorization lease execute against the live provider and
+bypass cache lookup and storage. The terminal result records that restriction even
+after revocation, so cache admission still rejects it when supplied with fresh inputs.
+Native consumers should rebuild with the updated query result layout.
 
 ### EQS Cancellation And Resource Reclamation
 
@@ -2417,6 +2467,21 @@ Horo Engine strictly isolates runtime gameplay AI (`HoroAI` / `HoroEngine::AI`) 
 - **Gameplay AI Runtime (`HoroAI`)**: A high-performance, deterministic C++20 runtime linked into game clients and dedicated servers. It executes local decision graphs (Behavior Trees, Hierarchical State Machines, Utility AI, HTN/GOAP planners), spatial perception queries, pathfinding, and crowd simulation under strict per-frame CPU and memory budgets with zero unbudgeted heap allocations.
 - **Editor AI Agent Tooling (`AIA-001`)**: An authoring and development assistant embedded in `HoroEditor` using external or local large language models (LLMs) and the Model Context Protocol (MCP). It operates asynchronously on human authoring requests (code generation, scene inspection, asset imports) and is never compiled into runtime game packages or dedicated servers.
 - **Optional NPC LLM Dialogue Seam (`GAI-007.4`)**: Generative AI dialogue or narrative agents exist strictly as bounded, asynchronous gameplay service providers (`INpcDialogueService`). They communicate through network/async jobs with explicit fallback behaviors and never block the fixed simulation tick or hold raw pointers to ECS memory.
+
+
+Gameplay AI qualification (`GAI-007.6`) runs outside the production tick.
+The evaluation owner opens `AiEvaluationCapture` with an explicit run grant
+and records aggregate trial and pass counts for failure, bias, replay and
+offline scenarios. The grant binds the metric schema and exact digests of the
+provider, optional model, platform manifest and workload manifest. Record the
+inputs needed to reproduce a workload in its separately versioned manifest.
+
+Record and export recheck the same grant and its monotonic deadline. Withdrawal,
+expiry or a backward clock retires the capture. Export requires its own consent
+and a result for each scenario. The export owner must expire any detached copy
+at the same deadline. The report carries aggregate metrics and artifact
+identities. Raw observations, prompts, agent identities and blackboard values
+have no representation in the report.
 
 `NpcDialogueTurn` is the provider-independent admission contract in `HoroAI`.
 It copies only authored fact tokens allowed by the exact provider, destination,
@@ -2753,7 +2818,10 @@ bounded test lookup and evaluation. It rejects a retired Scene revision before
 publishing a winner. A Decision task can commit the winning point through the
 existing typed Blackboard binding at BlackboardSync.
 
-The editor can frame a retained sampled point in the authoring viewport while
+After ranking, the editor verifies the captured saved query and identity
+sidecar on the I/O worker. The workspace admits the result against the current
+document and Scene before showing it. The editor can frame a retained sampled
+point in the authoring viewport while
 its saved query source and pinned Scene revision still match. The command
 identifies the exact preview publication and resolves the point from that
 publication. It changes the viewport camera only.
@@ -2999,8 +3067,10 @@ and backtracks on copied facts. An admitted empty method adds no primitive
 steps and continues the existing pending tasks. A registered primitive with
 empty effects still contributes its task and cost when an HTN method orders
 it explicitly. GOAP skips transitions that leave the symbolic state unchanged.
-The work allowance and hard bound on pending
-tasks and decomposition depth terminate recursive methods with a typed result.
+Decomposition depth follows the method ancestry of each pending task.
+Primitive siblings are processed iteratively into fixed plan storage. Pending
+tasks and active method continuations have separate hard bounds. Together with
+the work allowance, these limits terminate recursive methods with a typed result.
 
 The local learned-policy reference provider evaluates bounded signed 16-bit
 feature and weight tensors with signed 64-bit accumulators. Its cooker checks
@@ -3191,6 +3261,19 @@ schema change revokes old snapshots, write batches and task reservations.
 Restarts reserve a fresh task interval and retire the previous nodes with
 `PlanReplaced`. The Scene owner rejects nested replacement during provider
 construction and retirement. The replacement first evaluates on the next tick.
+
+A deterministic Scene host can install an owned cooked controller catalog
+before initial preparation. Activation and structural admission then consume
+that same immutable catalog. A controller replacement validates the exact
+expected plan and stages every affected resident before publishing the new
+catalog, slot plans and scheduler registrations together. Compatible tasks
+continue under their existing identities, and restarted registrations first
+run on the next tick. A stale activation candidate cannot publish a previous
+catalog, and later structural additions use the new plan. Hosts without the
+owned catalog retain their per-agent replacement path. The owned mode requires
+the same Blackboard schema and provider generation, and excludes restore,
+Perception, reduced populations, query tasks, learned policies and external
+intents until those owners participate in the same transaction.
 
 Scene-owned graph composition acquires its exclusive physical task range through
 `AiSceneRuntime::ReserveDecisionTaskSlotsAtSafePoint`. Compiler occurrence offsets
@@ -3491,6 +3574,12 @@ resumes from its committed position with a fresh route request. This policy
 does not take renderer visibility as input. Qualified fixed-owner crowd
 execution continues to use its recorded complete-capture contract.
 
+When a best-effort capture provider fails or reports capacity exhaustion, the
+headless host fails the active unsuspended motion tasks that require that
+capture. Other fixed stages continue. The host retains no snapshot or motion
+publication for the failed capture. An invalid, foreign, or wrong-tick snapshot
+fails the fixed tick, as does a failed qualified fixed-owner capture.
+
 The best-effort worker host can opt into authored per-tick and per-cell solve
 limits. Unserved demand carries its original age with the registered agent
 across captures and cell changes. The oldest requests enter the bounded batch
@@ -3618,6 +3707,16 @@ through the Foundation `JobSystem`:
 - **Scene-Scoped Cancellation**: Every async AI job captures a `CancellationToken` bound to the active `SceneRuntime` generation. When a scene unloads or transitions, all active AI jobs are cancelled immediately.
 - **Worker Thread Invariant**: Background AI jobs never mutate scene ECS components or live blackboard instances directly. Completed results (e.g. `PathfindingResult`, visibility test results) are queued into thread-safe result buffers and applied to agent memory on the main simulation thread at designated phase safe points.
 
+### Scene AI Owner Lane
+
+The host creates `AiSceneRuntime` on its simulation owner thread. Moving the C++
+value preserves that identity. Live activation, task and agent mutation, restore,
+and snapshot capture refuse calls from other threads before reading the active
+publication. Workers can process detached snapshots or submit the typed task
+results their host admitted. They cannot acquire a live Scene capability. The
+owner closes the runtime and destroys it and its activation candidates on the
+same lane. C++ consumers must rebuild for the private runtime layout change.
+
 ### Fixed-Tick Agent Work Admission (GAI-001.8)
 
 `AiTaskScheduler` in `HoroAI` is the scene owner's cooperative admission policy
@@ -3666,15 +3765,24 @@ The exact native provider generation still comes from the host.
 The configured headless authority can explicitly select committed decision assets
 for controller identities. An authored initial Scene supplies the graph identity,
 decision family and stable schema identity when the host has no separate
-controller descriptor. All declarations of a selected controller must agree
-on those fields. Prefab-only controllers and optional Perception endpoint
-metadata still need an explicit project descriptor. Selection uses the full
+controller descriptor. Unresolved explicit bindings can use declarations from
+the exact selected initial World cell or first live demand on standalone. The
+mount verifies that cell's committed identity before admission and reuses the
+decoded payload in its ordinary publication transaction. Later cells can attach
+an admitted controller through the structural fence. All declarations of a
+selected controller must agree on graph, family and schema. Prefab-only
+controllers and optional Perception endpoint metadata still need an explicit
+project descriptor. Selection uses the full
 project AssetId and verifies the cooked plan against that declaration and the
 captured compiler environment. The shared
 initial and structural Scene owners retain the executable closure with its root
 bindings and recheck provider currentness at publication. A missing selected
 artifact rejects startup. An invalid authenticated payload preserves the codec
-error. An additional deterministic execution policy turns bounded
+error. A selected Decision closure binds only the cooked queries it references.
+When the closure needs a query, the host checks the verified generation's query
+recipes for structural validity and unique semantic identities before binding
+the selected providers. A valid unreferenced recipe requires no live provider.
+An additional deterministic execution policy turns bounded
 decision closures with an authored execution task into Scene-owned scheduled
 decisions. Initial activation and prefab creation reserve the exact agent's
 blackboard, task slots, evaluator and slice allowance within the aggregate
@@ -3696,6 +3804,12 @@ perception, task completion and explicit requests bypass cadence. Fixed-tick
 polling coalesces missed intervals without catch-up. Authored priority, overdue
 age and persistent `AgentId` determine stable admission independently of registration
 order. After the declared starvation age, overdue agents precede ordinary priority.
+When the command budget defers an intent, `AiDecisionSliceContext::tick` retains the
+original evaluation tick. At commit, `dispatchTick` identifies the fixed tick that
+grants the command allowance. Navigation validates the queued continuation against
+its evaluation identity and uses the dispatch tick to resolve current owner
+observations and admit movement. Custom scheduler consumers should rebuild with the
+updated context layout and use `dispatchTick` for current-phase admission.
 `AiSchedulingReport` exposes starved/deferred, exhausted/yielded, failure and
 cancellation counts plus the original first callback error and its exact agent
 generation, authored identity, and phase. A flat Behavior Tree also preserves
@@ -3768,7 +3882,11 @@ worker leases and outstanding intent batches are transient and never serialized.
 
 The owner can opt an admitted EQS execution into a bounded preview. The preview
 samples stable generator indices across the generated list and reports completed
-test decisions, normalized contributions, and the ranked winner prefix. It omits
+test decisions, normalized contributions, and the ranked winner prefix. Live and
+authoring previews count each evaluated candidate once by final score status,
+including candidates outside the sample. Cache hits and read-authorized outputs
+omit this breakdown. Native snapshot consumers must rebuild for the added counters.
+The preview omits
 raw provider readings, context values, actor handles, and provider error text.
 An explicit owner grant allows generated world points to be drawn. Reads mark
 retired authority as stale and suppress point geometry in that state. The copied
@@ -3965,7 +4083,9 @@ decision tick for the published authority world.
   Character and Physics tick. An idle controller contributes zero movement for
   that tick. An unavailable sample rejects the publication.
   These fields affect the client's selected graph inputs without writing
-  Physics state.
+  Physics state. Updates carrying only velocity or action tags validate the
+  same Scene safe point and cancellation tokens as pose updates. They leave
+  the Scene revision and any Character presentation pose untouched.
   Existing transform-only declarations use the same field identifiers and
   values. Rebuild native consumers of the observed Scene capture factory.
   A schema can also declare a signed AnimationActionTag field and select one
@@ -4078,14 +4198,21 @@ differing boundary and its publication revisions. Exit code `0` indicates equali
 within the declared coverage, `1` indicates divergence, and `2` indicates invalid
 or incompatible evidence. Reports written before comparison metadata was added
 must be regenerated for this command.
+Portable Decision compatibility includes the original plan digest, root graph,
+and authored Blackboard schema identity and version. Comparison and divergence
+location both use the declared v4 trace fields. Additional JSON metadata has no
+effect on Decision equality or the selected divergent record.
 
 Use `horo-engine --ai-replay-timeline <evidence.json> [max-events]` for a
 privacy-filtered JSON projection. It orders events by fixed tick, then boundary
 and source ordinal. Query outcomes and Blackboard writes retain their shared
 operation identity. The export includes bounded counts, stable identities and
-publication digests. It excludes raw Blackboard values, positions, paths and
-provider payloads. The event limit defaults to 512 and accepts 1 to 4096. The
-`droppedEvents` field counts every projected event beyond that limit.
+publication digests. Each Decision summary includes the cooked plan digest that
+identifies the scope of its node occurrences. The Gameplay summary includes the
+fixed callback count and whether the pass queued Scene commands. The export
+excludes raw Blackboard values, positions, paths and provider payloads. The event
+limit defaults to 512 and accepts 1 to 4096. The `droppedEvents` field counts every
+projected event beyond that limit.
 For a diverging boundary, the comparison also prints a JSON address with the
 tick, agent, boundary and first differing record ordinal. Its two redacted
 operation summaries identify the respective decision node, query, or movement
@@ -4114,13 +4241,17 @@ Pausing does not add duplicate samples, and a changed or stale selection clears
 the previous history. In the Game panel, AI agent inspector shows the selected
 agent's task, failures, stimulus ages, and typed Blackboard rows. Rows can be
 filtered by key identity or type. Comparing with a retained tick highlights
-changed disclosed values from the same Blackboard generation. The Play host
+changed disclosed values from the same Blackboard generation. A comparison
+selection addresses the exact agent generation and retained tick as new
+snapshots arrive. An evicted tick cannot select another snapshot. The Play host
 uses the default redacted Blackboard view. Pass
 `--play-ai-inspect-key <schema-id> <key-id>` for each explicitly approved
 key in the selected cooked Play Scene. The selection is carried across editor
 restarts only within the same project. Navigation registration shows the
 selected entity's live profile, filter, and enabled state when the host has
 admitted Navigation.
+The selected agent's failure identity comes from its own completed Decision tick.
+The aggregate scheduler report continues to expose the first failure for the Scene.
 Running tasks in the selected cooked decision include their graph and node
 identity. The inspector copies these directly from the live task lifecycles
 after a completed Decision tick, retains at most 32, and counts any additional
@@ -4133,16 +4264,37 @@ memory after the completed tick and exposes ages and identities without
 sensed coordinates or provider payloads.
 The selected Play agent also gets a read-only Decision trace sample at the
 inspector's fixed-tick cadence. The host publishes it only after the full
-Play tick commits. The Game inspector shows active nodes, state-machine
+Play tick commits. Deterministic and best-effort plans use the same path.
+An armed tick without an evaluated observation clears the current trace when
+that tick commits. Between sampling ticks, the current trace retains its
+original tick label. The Game inspector shows active nodes, state-machine
 transitions and any omitted record count using the versioned Decision trace.
 Local model-backed Utility decisions emit the same evidence for their selected
 action or authored fallback. The trace omits model feature values and the
 inspection request grants no canonical replay capture.
 Read-only inspection is available for cooked Decision Play sessions.
+The saved Environment Query document can inspect a selected agent's exact
+committed query, including deterministic lattice and authored-point plans.
+Candidate and stage rows come from bounded execution capture. When the
+configured query cache supplies an exact result, passive inspection retains
+that hit and shows the recorded counts and winner scores. Requests for a full
+trace may explicitly select evaluation instead of result reuse.
+A Play Decision diagnostic in Build Output keeps its own typed source target
+while its row remains retained and the reporting Scene remains current.
+Activating a row revalidates the saved graph before opening its node. A failure
+without graph or node evidence can reveal its exact authored Scene object.
+Evicted rows, retired Scenes and unavailable targets produce explanatory
+feedback.
 `--play-ai-debug` grants the visible Game inspector control over its exact
 selected agent generation. Pause skips that agent's next decision slice
-without consuming the scheduler budget. Step permits a single ordinary slice,
-and resume clears the hold. One breakpoint targets a node in an exact cooked
+without consuming the scheduler budget. Step permits a single ordinary slice
+and stays pending across quiet or deferred ticks. Scene commit consumes it only
+after the scheduler charges an evaluation slice to the selected generation.
+The Game inspector shows the pending request and disables duplicate Step input
+while Resume remains available.
+When a trace shows the same authored node in multiple nested calls, its rows
+show the cooked occurrence so the calls can be distinguished.
+Resume clears the hold. One breakpoint targets a node in an exact cooked
 occurrence and plan. A matching committed visit holds the agent from the next
 fixed tick. Closing the inspector or changing the selected generation releases
 the hold and discards the breakpoint. Gameplay, Perception, and other agents
@@ -4156,6 +4308,11 @@ The canonical project document can declare `settings.ai` with
 validator used to create a Scene scheduler. Projects that omit `settings.ai`
 continue to use the host's defaults. Renderer selection and editor-local
 visualization preferences stay outside the AI policy.
+The Game panel exposes the admitted Play Scene's active policy as soon as the
+Scene is ready. Agent selection and Decision sampling are independent of this
+read-only view. The policy is removed when its Scene retires.
+For best-effort scheduling the panel also names the cooked Decision timing
+contract selected by the Scene owner.
 
 The optional `scheduler` object accepts `maximumAgents`,
 `evaluationsPerTick`, `workUnitsPerTick`, `commandsPerTick`,
@@ -4165,13 +4322,16 @@ Omitted limits retain the runtime defaults. The `mode` accepts
 `simulationProfile` with increasing `fullDistanceMillimeters`,
 `reducedDistanceMillimeters`, and `suspensionDistanceMillimeters`, plus
 `reducedIntervalTicks` greater than one and a positive `demotionDelayTicks`.
-Editor Decision Play requires deterministic timing and rejects an incompatible
-project profile before admitting the Scene's Decision providers.
+Editor Decision Play admits deterministic scheduling and eligible best-effort
+profiles. It rejects incompatible profiles before admitting Decision providers.
 The headless network-product launcher captures the same project source before
 world composition and applies its budgets to the authoritative cooked Decision
 scheduler. The launcher's current cooked Decision path requires deterministic
 timing. Release Scene cooking validates the AI policy from the exact captured
 project document before publishing any cooked generation.
+For best-effort scheduling it uses the same retention validator as Scene
+startup and rejects a cache byte limit smaller than one retained entry's
+metadata. Deterministic scheduling leaves query caching inactive.
 
 The optional `perception.maximumWorkUnitsPerTick` sets the project ceiling for
 native Scene Perception. Editor Play and headless launch reject a selected Scene
@@ -4184,9 +4344,17 @@ exact agent generation and each group shares one per-agent allowance. The next
 tick starts after the first group that spent shared work. Within each group,
 the order resumes after its first query that spent work, using the stable
 binding order even when other queries retire. Waiting queries do not take the
-leading budget position. Replay comparison binds the effective budget and the
-version of this ordering rule. Replays recorded with older rules require a
-matching build.
+leading budget position. Detached built-in point queries, including those with
+Navigation, Physics or contributed tests, bound candidate storage and
+reduction work by the captured authored point count or enclosing lattice
+square. This bound intersects the caller and provider limits. Live surface
+generators use their pinned provider capacity. Replay
+comparison binds the effective budget and the version of the work accounting
+and ordering rules. Replays recorded with older rules require a matching build.
+
+Visibility excludes the querier's own enabled resident rigid body, including a
+body published by a structural attachment. The Scene owner resolves that body
+from the querier's current entity generation and typed body slot.
 
 The Scene owner may reuse successful blocking visibility batches during the
 same fixed tick. Reuse requires identical ordered local rays, effective Physics
@@ -4204,6 +4372,11 @@ The optional `development` object declares boolean `liveMutation` and
 `replayCapture` permissions. Both default to false in an authored AI policy.
 Editor Play requires both the project permission and the explicit
 `--play-ai-debug` request for live mutation when an AI policy is present.
+The Game panel's active AI policy shows read-only Decision debugging,
+an explicit request denied by the project, or granted controls. It also shows
+whether the running Scene has a live EQS query source and whether the project
+allows its inspection. Inspecting a specific query requires a matching cooked
+query and an eligible selected agent in the current Scene.
 For the standalone development CLI, authored settings must grant
 `replayCapture` before an explicit AI replay request can proceed. Legacy
 projects without an AI policy retain the explicit development command.
@@ -4243,6 +4416,9 @@ Hosts install `MakeReducedPopulationStructuralParticipant` to transfer a
 manifest identity through the existing AI and Scene publication fence. Promoted
 agents require an active canonical controller and Blackboard, and demotion
 captures the last committed world position from the host's pose authority.
+The structural participant binds the reduced manifest on its owner lane.
+A transfer rejects replacement of that manifest or a change to its revision
+during pose capture, even if the replacement has the same agent identities.
 A rejected Scene transaction leaves both representations unchanged, and
 re-promotion creates a fresh canonical runtime generation. The reduced population
 ceiling is 1,048,576 identities and the transfer limit is at most 65,536 per
@@ -4260,10 +4436,12 @@ population is admitted from that immutable Scene with an explicit cooked plan
 selection. Controllers shared with the initial Scene or selected prefabs must
 agree on the authored decision binding. The headless structural owner reserves the
 template's authored object and AI identity together. Streamed baselines cannot
-claim either identity. Ordinary group creation using either identity must match the
-independent cooked template's exact object, agent and controller binding.
+claim either identity. The simulation anchor cannot use a Scene object identity
+reserved for a reduced population template. Ordinary group creation using either
+identity must match the independent cooked template's exact object, agent and
+controller binding.
 The product proposes nearby agents at the structural
-cutoff, limits the batch to free scheduler slots and yields the command slot to
+cutoff, limits the batch to free scheduler and canonical AI slots, and yields the command slot to
 pending structural work. On a mounted World it retains global positions and
 projects them through the current origin before creating entities. An agent
 already suspended by the scheduler can return to the reduced population when

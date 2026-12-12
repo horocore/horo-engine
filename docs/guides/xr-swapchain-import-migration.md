@@ -97,6 +97,18 @@ qualification. Physical headset/compositor/device qualification remains NotRun. 
 images/swapchains and the native XR session while the selected graphics device is
 still alive, then complete frontend/backend device shutdown.
 
+The isolated `HORO_RENDER_VULKAN_ONLY` profile can also build the external-image
+contract executable with the pinned Android NDK toolchain. Configure with
+`-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/android-ndk.cmake`,
+`-DHORO_RENDER_VULKAN_ONLY=ON`, and `-DBUILD_TESTING=ON`, then build
+`HoroRenderVulkanTests`. The Android executable links the canonical Vulkan
+resource, graph and submission code. Its injected dispatch exercises borrowed
+color and depth arrays, the final image layout transition and deferred retirement
+without an Android window. Catch discovery needs an explicit cross-compiling
+emulator. Running this contract establishes injected-dispatch behavior only.
+Android OpenXR projection still requires a renderer-owned device created through
+the selected runtime and a device run of the composed session and frame path.
+
 The native ownership/layout basis is the Khronos OpenXR Vulkan extension contract:
 https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/khr/khr_vulkan_enable.adoc
 The runtime supplies attachment-compatible ownership on the session-bound queue

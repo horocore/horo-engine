@@ -59,7 +59,7 @@ namespace Horo::XR {
 
     struct XRSimulatorCutoff final {
         std::uint64_t serial{};      /**< Existing host Input cutoff serial, not a new simulation tick. */
-        XRSimulationTime simulation; /**< Existing simulation cutoff domain; never inferred from presentation prediction. */
+        XRSimulationTime simulation; /**< Nondecreasing host simulation time within one session. Paused frames may share it. */
     };
 
     struct XRSimulatorAdvance final {
@@ -83,9 +83,11 @@ namespace Horo::XR {
          * @param scenario Immutable bounded artifact. @return Typed replacement result; prior owner survives rejected preparation. */
         [[nodiscard]] Result<void> LoadScenario(const XRSimulatorScenario &scenario);
         /** @brief Stage authored simulator controls; effective values and recording change only on admitted consumption.
+         * @details A queued event-only step retains its slot until consumed or the session is replaced.
+         *          Paused live sessions admit controls. Replay and terminal playback refuse live edits.
          * @param controls Complete bounded synthetic values. @return Typed shape, binding or lifecycle result. */
         [[nodiscard]] Result<void> SetControls(const XRSimulatorStep &controls);
-        /** @brief Resume admitted interactive/replay work. @return Typed lifecycle result. */
+        /** @brief Resume admitted interactive/replay work. @return Success while work remains, or a typed unavailable result. */
         [[nodiscard]] Result<void> Run();
         /** @brief Pause consumption while retaining the admitted owner. @return Typed lifecycle result. */
         [[nodiscard]] Result<void> Pause();

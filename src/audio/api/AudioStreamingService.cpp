@@ -198,13 +198,13 @@ namespace Horo::Audio {
 
         /** @brief Project current control observations; this does not infer historical callback causality. */
         AudioStreamStarvationCause StarvationCause(const AudioStreamState &state, const bool filling, const std::uint64_t buffered,
-                                                   const bool ended, const bool ready) noexcept {
+                                                   const bool ended, const bool ready, const bool stopped) noexcept {
             using enum AudioStreamStarvationCause;
             if (state.failed)
                 return Failed;
             if (state.cancelled)
                 return Cancelled;
-            if (state.stopped.load())
+            if (stopped)
                 return Stopped;
             if (!ready)
                 return Positioning;
@@ -526,13 +526,15 @@ namespace Horo::Audio {
         const auto publication = state->transport.produced.load(std::memory_order_seq_cst);
         const auto written = publication & CursorMask;
         const auto ready = state->transport.positionReady.load();
-        const auto buffered = ready && written >= read ? std::min<std::uint64_t>(written - read, state->request.ringFrames) : 0;
+        const bool stopped = state->stopped.load(std::memory_order_seq_cst);
+        const bool playable = ready && !(stopped && state->IsLivePcm());
+        const auto buffered = playable && written >= read ? std::min<std::uint64_t>(written - read, state->request.ringFrames) : 0;
         return Result<AudioStreamSnapshot>::Success(
             {static_cast<std::uint32_t>(buffered), state->underrunFrames.load(std::memory_order_seq_cst),
              state->underrunCallbacks.load(std::memory_order_seq_cst), ready && (publication & EndMarker) != 0, state->failed,
-             state->cancelled, state->stopped.load(std::memory_order_seq_cst), state->failure, state->chargedBytes,
-             state->request.ringFrames, state->decodeNanoseconds.load(), state->fillSubmissionRejections,
-             StarvationCause(*state, slots_[handle.slot - 1].fill.has_value(), buffered, (publication & EndMarker) != 0, ready)});
+             state->cancelled, stopped, state->failure, state->chargedBytes, state->request.ringFrames, state->decodeNanoseconds.load(),
+             state->fillSubmissionRejections,
+             StarvationCause(*state, slots_[handle.slot - 1].fill.has_value(), buffered, (publication & EndMarker) != 0, ready, stopped)});
     }
 
     /** @copydoc AudioStreamingService::Snapshot() const */

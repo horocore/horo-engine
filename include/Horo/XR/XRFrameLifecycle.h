@@ -133,7 +133,8 @@ namespace Horo::XR {
          * @brief Admit an exact configuration and finite per-frame bounds while no frame is open.
          * @param configuration Currently active configuration owned by the published session.
          * @param capabilities Exact accepted system capability publication; no reference is retained.
-         * @param limits Finite runtime/product limits, no greater than the publication or XRFrameHardLimits.
+         * @param limits Finite runtime/product limits. Views must fit the accepted plan and capability publication.
+         * Images and layers must fit XRFrameHardLimits.
          * @param reprojection Exact provider/Renderer format agreement, required only for negotiated SpaceWarp.
          * @return Ok or typed invalid, stale, capacity, order, or shutdown status without partial mutation.
          */
@@ -186,7 +187,7 @@ namespace Horo::XR {
         /**
          * @brief Record one acquired and ready runtime image generation.
          * @param frame Exact located rendering frame.
-         * @param image Exact session-owned image; duplicate or over-capacity input leaves state unchanged.
+         * @param image Exact session-owned image. A frame cannot mix generations of one target or reacquire the same image slot.
          * @return Typed order, identity, duplicate, or capacity result.
          */
         [[nodiscard]] XRFrameStatus Acquire(const XRFrameId &frame, const XRSwapchainImageId &image) noexcept;
@@ -268,7 +269,7 @@ namespace Horo::XR {
         [[nodiscard]] XRFrameStatus RecordReprojectionReference(const XRFrameId &frame, const XRPoseSample &reference) noexcept;
         /** @brief Borrows proved cadence and unchanged reference for the current projection before optional registration.
          * @param frame Exact acquired/submitted frame. @param plan Its current projection plan.
-         * @return Adjacent committed history, or absence. Image completion and coverage still require native End validation.
+         * @return Adjacent committed history, or absence. Aborted frames cannot borrow history after image release.
          */
         [[nodiscard]] std::optional<XRObservedReprojectionHistory> ObserveReprojectionHistory(const XRFrameId &frame,
                                                                                               const XRViewRenderPlan &plan) const noexcept;

@@ -108,16 +108,21 @@ namespace Horo::AI {
                 if (state.Value().agents.size() != SceneAgentCount(*scene))
                     return RecordBytes::Failure(
                         MakeError(AIErrors::CanonicalStateInvalid, "AI capture requires the complete Scene population."));
-                return Encode(state.Value(), *scene, budget);
+                return Encode(state.Value(), *scene, *owner, budget);
             }
 
             /** @brief Acquires the authoritative mapping once for the whole save operation. */
-            [[nodiscard]] RecordBytes Encode(const AiCanonicalState &state, const RuntimeSceneView &scene, std::size_t budget) const {
+            [[nodiscard]] RecordBytes Encode(const AiCanonicalState &state, const RuntimeSceneView &scene, const AiSceneRuntime &owner,
+                                             std::size_t budget) const {
                 if (!identities_)
                     return EncodeAiCanonicalStateRecord(state, budget);
+                const auto authority = owner.CapabilityAtSafePoint();
                 auto identities = identities_(scene);
                 if (identities.HasError())
                     return RecordBytes::Failure(identities.ErrorValue());
+                // The host lookup can retire either owner before the detached references are projected.
+                if (!scene.IsCurrent() || authority.ValidateAtSafePoint().HasError())
+                    return RecordBytes::Failure(MakeError(SaveErrors::CaptureContextInvalid));
                 return EncodeAiCanonicalStateRecord(state, budget, [&](const BlackboardStoredEntityReference &value) {
                     return ProjectEntity(identities.Value(), value);
                 });

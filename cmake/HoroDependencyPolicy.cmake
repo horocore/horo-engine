@@ -256,6 +256,7 @@ horo_allow_target_dependencies(TARGET HoroGameplayPhysicsIntegration DEPENDENCIE
 horo_allow_target_dependencies(TARGET HoroGameplayCharacterIntegration DEPENDENCIES HoroGameplayPhysicsIntegration)
 horo_allow_target_dependencies(TARGET HoroAISceneModel DEPENDENCIES HoroFoundation)
 horo_allow_target_dependencies(TARGET HoroAIBuiltinQuerySourcePropertiesInternal)
+horo_allow_target_dependencies(TARGET HoroAIQueryCacheStorageInternal)
 horo_allow_target_dependencies(TARGET HoroAI DEPENDENCIES HoroFoundation HoroAISceneModel)
 horo_allow_target_dependencies(TARGET HoroDecisionCookErrors DEPENDENCIES HoroFoundation)
 horo_allow_target_dependencies(TARGET HoroDecisionGraphSourceReader DEPENDENCIES HoroAI HoroDecisionCookErrors HoroAssetCore)
@@ -365,6 +366,9 @@ if(HORO_BUILD_XR_OPENXR)
             DEPENDENCIES HoroXROpenXRHostInterface HoroXRApi HoroRenderVulkanExternalImagesInterface HoroRenderVulkanHostInterface)
         horo_allow_target_dependencies(TARGET HoroXROpenXRVulkan
             DEPENDENCIES HoroXROpenXRVulkanHostInterface HoroXROpenXR HoroRenderFrontend HoroRenderVulkan)
+        horo_allow_target_dependencies(TARGET HoroXROpenXRVulkanEnable2 DEPENDENCIES HoroXROpenXRHostInterface)
+        horo_allow_target_dependencies(TARGET HoroXROpenXRRendererVulkanBinding
+            DEPENDENCIES HoroXROpenXRVulkanEnable2 HoroRenderVulkanHostInterface HoroRenderVulkan)
     endif ()
 endif()
 
@@ -373,7 +377,7 @@ if(HORO_VERIFY_XR_DISABLED)
     if(HORO_BUILD_XR_OPENXR)
         message(FATAL_ERROR "XR-disabled verification requires HORO_BUILD_XR_OPENXR=OFF")
     endif()
-    foreach(target HoroXROpenXR HoroXRMetaQuestInternal HoroXROpenXRHostInterface HoroOpenXRHeaders HoroXROpenXRVulkan HoroXROpenXRVulkanHostInterface HoroOpenXRProductHost HoroOpenXRApplicationBindings HoroOpenXRApplicationClock HoroOpenXRApplicationHost)
+    foreach(target HoroXROpenXR HoroXRMetaQuestInternal HoroXROpenXRHostInterface HoroOpenXRHeaders HoroXROpenXRVulkan HoroXROpenXRVulkanHostInterface HoroXROpenXRVulkanEnable2 HoroXROpenXRRendererVulkanBinding HoroOpenXRProductHost HoroOpenXRApplicationBindings HoroOpenXRApplicationClock HoroOpenXRApplicationHost)
         if(TARGET ${target})
             message(FATAL_ERROR "Native XR target is present in the disabled graph: ${target}")
         endif()
@@ -682,7 +686,7 @@ horo_allow_target_dependencies(TARGET HoroEditorInspectorComponentViewInternal
         HoroEditorInspectorFieldsInternal HoroEditorGuiContext HoroEditorDesignSystem HoroEditorLocalization HoroEditorGuiLiveApi
         HoroAssetIdentity)
 horo_allow_target_dependencies(TARGET HoroEditorGameInspectionInternal
-    DEPENDENCIES HoroAIInspectionTypes HoroEditorLocalization HoroEditorDesignSystem HoroAssetIdentity)
+    DEPENDENCIES HoroAIInspectionTypes HoroEditorLocalization HoroEditorDesignSystem HoroAssetIdentity HoroEditorLabelWrapInternal)
 horo_allow_target_dependencies(TARGET HoroEditorInspectorFieldsInternal
     DEPENDENCIES HoroEditorInspectorPhysicsFieldsInternal HoroSceneComponentValues)
 horo_allow_target_dependencies(TARGET HoroEditorInspectorPhysicsFieldsInternal
@@ -693,7 +697,8 @@ horo_allow_target_dependencies(TARGET HoroEditorViewportSurfaceInternal
     DEPENDENCIES HoroFoundationCore HoroRenderSurface HoroRenderLightTypes)
 horo_allow_target_dependencies(TARGET HoroEditorViewportPresentationInternal
     DEPENDENCIES HoroEditorTransformGizmoMathInternal HoroEditorViewportCameraInternal HoroFoundationCore
-        HoroEditorViewportSurfaceInternal HoroEditorDesignSystem HoroEditorTheme HoroEditorLocalization HoroEditorAssetDropPolicyInternal)
+        HoroEditorViewportSurfaceInternal HoroEditorDesignSystem HoroEditorTheme HoroEditorLocalization HoroEditorAssetDropPolicyInternal
+        HoroEditorLabelWrapInternal)
 horo_allow_target_dependencies(TARGET HoroEditorNavigationOverlayInternal
     DEPENDENCIES HoroEditorNavigationViewport HoroEditorViewportCameraInternal HoroEditorViewportProjectionInternal
         HoroEditorViewportPresentationInternal HoroEditorGuiLiveApi HoroEditorDesignSystem HoroEditorLocalization
@@ -779,12 +784,12 @@ horo_allow_target_dependencies(TARGET HoroEditorRenderExtraction
 horo_allow_target_dependencies(TARGET HoroEditorSceneRuntimeConversion DEPENDENCIES HoroEditorSceneDocumentSnapshotInternal HoroSceneRuntimeConversion)
 horo_allow_target_dependencies(TARGET HoroEditorXrSceneInternal
     DEPENDENCIES HoroFoundationCore HoroRenderSceneData HoroSceneIdentity HoroRuntimeSceneCore HoroRuntimeSceneDefinition HoroEditorRenderExtraction
-        HoroEditorSceneDocument HoroEditorSceneRuntimeConversion HoroPrimitiveMesh HoroSceneSource HoroXRApi)
+        HoroEditorSceneDocument HoroEditorSceneRuntimeConversion HoroPrimitiveMesh HoroScenePrimitiveCatalog HoroSceneSource HoroXRApi)
 horo_allow_target_dependencies(TARGET HoroEditorPlaySceneCompositionInternal DEPENDENCIES HoroFoundationCore HoroSceneIdentity)
 horo_allow_target_dependencies(TARGET HoroEditorPlaySaveBindingInternal DEPENDENCIES HoroSaveManagerProjection)
 horo_allow_target_dependencies(TARGET HoroEditorPlaySceneHostInternal
     DEPENDENCIES HoroEditorPlaySceneCompositionInternal HoroEditorPlaySaveBindingInternal
-        HoroRuntimeSceneService HoroSaveSceneContracts HoroGameplaySceneContracts HoroAISceneModel)
+        HoroRuntimeSceneService HoroSaveSceneContracts HoroGameplaySceneContracts HoroAISceneModel HoroAssetIdentity)
 horo_allow_target_dependencies(TARGET HoroEditorProjectGameplayRegistryInternal
     DEPENDENCIES HoroGameplayAuthoringModel HoroGameplayRuntime HoroGameplayModuleHost HoroGameplayLua HoroNetworkApi
         HoroAI HoroAssetSourcePublication HoroProjectNetworkSettings HoroSaveApi)

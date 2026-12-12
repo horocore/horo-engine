@@ -4,6 +4,8 @@
 #include "EditorPlayXrHost.h"
 #include "EditorProjectSceneHost.h"
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/BuiltinQuerySchema.h"
+#include "Horo/AI/EnvironmentQueryAuthoring.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -18,13 +20,13 @@
 #include "Horo/Runtime/Ui/UiVisualAccessibility.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "Horo/Scene/SceneRuntimeConversion.h"
+#include "OwnedTestDirectory.h"
 #include "PrefabSceneCookHostFixture.h"
 #include "assets/AssetCookOutputFixture.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/renderer/xr/EditorXrSceneGeometry.h"
-#include "OwnedTestDirectory.h"
 #if HORO_TEST_NAVIGATION_NATIVE
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "navigation/ProjectSceneNavigationFixture.h"
@@ -688,6 +690,7 @@ TEST_CASE("Play keeps bounded immutable agent inspection history for one live ge
     auto registry = Registry();
     Controller play;
     REQUIRE(play.Start(AuthoringScene(), registry, ObservePlayOwner(observations)).HasValue());
+    CHECK_FALSE(play.ReadActiveAiPolicy());
     const auto owner = play.SceneView()->Find({2});
     REQUIRE(owner);
     play.RefreshAgentInspection(owner);
@@ -987,6 +990,7 @@ namespace {
     class EditorDecisionFixtureExecutor final : public AI::IBehaviorTreeExecutor {
     public:
         enum class FailedCallback {
+            None,
             Condition,
             Start,
             Resume
@@ -995,9 +999,15 @@ namespace {
         struct State final {
             std::atomic_bool admitted{true};
             AI::AiTaskContinuation continuation;
+            AI::AiTaskContinuation firstContinuation;
+            AI::AgentHandle firstStartedAgent;
+            AI::AgentHandle resumedAgent;
             std::uint64_t startTick{}, resumeTick{}, checkTick{};
             unsigned factories{};
             FailedCallback failure{FailedCallback::Condition};
+            bool distinguishStartFailures{};
+            AI::AgentHandle firstFailedAgent;
+            AI::AgentHandle secondFailedAgent;
         };
 
         explicit EditorDecisionFixtureExecutor(State &state) : state_(state) {}
@@ -1006,14 +1016,29 @@ namespace {
                                       const AI::AiTaskOperationContext &) noexcept override {
             state_.startTick = context.tick;
             state_.continuation = context.continuation;
-            if (state_.failure == FailedCallback::Start)
+            if (!state_.firstStartedAgent.IsValid()) {
+                state_.firstStartedAgent = context.blackboard.Binding().agent;
+                state_.firstContinuation = context.continuation;
+            }
+            if (state_.failure == FailedCallback::Start) {
+                if (state_.distinguishStartFailures) {
+                    const auto agent = context.blackboard.Binding().agent;
+                    if (!state_.firstFailedAgent.IsValid())
+                        state_.firstFailedAgent = agent;
+                    else if (state_.firstFailedAgent != agent) {
+                        state_.secondFailedAgent = agent;
+                        return Result<AI::AiTaskState>::Failure(MakeError(AI::AIErrors::CapabilityUnavailable));
+                    }
+                }
                 return Result<AI::AiTaskState>::Failure(MakeError(AI::AIErrors::TaskFailureInvalid));
+            }
             return Result<AI::AiTaskState>::Success(AI::AiTaskState::Running);
         }
 
         Result<AI::AiTaskState> Resume(const AI::BehaviorTreeEvaluationContext &context,
                                        const AI::AiTaskOperationContext &) noexcept override {
             state_.resumeTick = context.tick;
+            state_.resumedAgent = context.blackboard.Binding().agent;
             if (state_.failure == FailedCallback::Resume)
                 return Result<AI::AiTaskState>::Failure(MakeError(AI::AIErrors::TaskFailureInvalid));
             return Result<AI::AiTaskState>::Success(AI::AiTaskState::Running);
@@ -1170,23 +1195,48 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
                                   Decisions::TreeNode(3, AI::DecisionControlKind::Task)},
                                  {Decisions::Edge(1, 1, 2), Decisions::Edge(2, 2, 3)});
     graph.executionTask = Decisions::MakeIdentity<AI::TaskId>(401);
-    const auto decision = inputs.Compile(std::span{&graph, 1}, 84);
+    bool reloadController = false;
+    SECTION("A published cooked controller reloads at the Play Scene cutoff") {
+        reloadController = true;
+        providerState->failure = EditorDecisionFixtureExecutor::FailedCallback::None;
+    }
+    auto compileEnvironment = inputs.Environment();
+    std::optional<std::vector<std::uint8_t>> extraSchema;
+    if (reloadController) {
+        auto captured = AI::BlackboardSchema::Capture(
+            {Decisions::MakeIdentity<AI::BlackboardSchemaId>(9001), 1, AI::BlackboardUnknownValuePolicy::Reject, inputs.schema->Keys()});
+        REQUIRE(captured.HasValue());
+        auto encoded = AI::BlackboardSchemaCodec::Encode(captured.Value());
+        REQUIRE(encoded.HasValue());
+        extraSchema.emplace(std::move(encoded).Value());
+        compileEnvironment.schemas.push_back(std::make_shared<const AI::BlackboardSchema>(std::move(captured).Value()));
+    }
+    const auto compile = [&](const AI::DecisionGraphSource &authored) {
+        auto compiled = AI::DecisionGraphCompiler::Compile(authored.asset, std::span{&authored, 1}, compileEnvironment);
+        REQUIRE(compiled.HasValue());
+        REQUIRE(compiled.Value().plan);
+        return compiled.Value().plan;
+    };
+    const auto decision = compile(graph);
     const auto controller = Decisions::MakeIdentity<AI::ControllerTypeId>(402);
     const auto agent = Decisions::MakeIdentity<AI::AgentId>(403);
     const auto peer = Decisions::MakeIdentity<AI::AgentId>(404);
     constexpr Runtime::SceneObjectId peerObject{8};
     const auto decisionId = Assets::AssetId::FromBytes({0x42});
     const auto schemaId = Assets::AssetId::FromBytes({0x43});
+    const auto extraSchemaId = Assets::AssetId::FromBytes({0x44});
     constexpr auto sceneType = "core.scene";
     constexpr auto treeType = "core.behavior_tree";
     constexpr auto scenePath = "assets/level.horo";
     constexpr auto perceptionPath = "play-perception.json";
     bool livePerception = false;
     bool hearingOnly = false;
+    bool multipleProviderFailures = false;
     constexpr auto listenerId = 91U;
     std::optional<bool> admitCustomAffiliation;
     std::optional<AI::AiSchedulingMode> watchedScheduler;
     bool inferWatchedScheduler = false;
+    bool deferStepUntilWake = false;
     SECTION("Prepared native sensing reaches the selected agent's committed inspection memory") {
         livePerception = true;
         SECTION("Fixed scheduling retains the existing inspection contract") {}
@@ -1198,6 +1248,10 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         }
         SECTION("Authored best-effort scheduling wakes only when a watched decision has work") {
             watchedScheduler = AI::AiSchedulingMode::BestEffort;
+        }
+        SECTION("Agent Step waits for a real scheduled wake and advances that agent once") {
+            watchedScheduler = AI::AiSchedulingMode::BestEffort;
+            deferStepUntilWake = true;
         }
         SECTION("Authored scheduler limits can omit the mode when Perception watches select it") {
             watchedScheduler = AI::AiSchedulingMode::BestEffort;
@@ -1211,6 +1265,11 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         livePerception = true;
         hearingOnly = true;
     }
+    SECTION("The second failing agent exposes its own provider error in the live inspector") {
+        multipleProviderFailures = true;
+        providerState->failure = EditorDecisionFixtureExecutor::FailedCallback::Start;
+        providerState->distinguishStartFailures = true;
+    }
     SceneSource::SceneSourceDocument source;
     source.objects.push_back({.id = {7},
                               .name = "Owned AI and camera",
@@ -1219,14 +1278,14 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
                                              .aiController = AI::AiControllerComponent{.controller = controller,
                                                                                        .decisionAsset = graph.asset,
                                                                                        .blackboardSchema = inputs.schema->Identity()}}});
-    if (livePerception) {
+    if (livePerception || multipleProviderFailures) {
         auto *configured = &*source.objects.front().components.aiController;
-        configured->requiredCapabilities = AI::AiCapabilitySet::Of(AI::AiCapability::Perception);
+        if (livePerception)
+            configured->requiredCapabilities = AI::AiCapabilitySet::Of(AI::AiCapability::Perception);
         source.objects.push_back({.id = {peerObject.value},
-                                  .name = "Sensed peer",
+                                  .name = "Peer AI",
                                   .localTransform = {.translation = {1.0F, 0.0F, 0.0F}},
-                                  .components = {.aiAgent = AI::AiAgentComponent{.agent = peer},
-                                                 .aiController = *configured}});
+                                  .components = {.aiAgent = AI::AiAgentComponent{.agent = peer}, .aiController = *configured}});
     }
     const SceneSource::SceneSourceView view{source.objects, source.prefabInstances};
     const auto runtime = SceneSource::ConvertSceneSourceToRuntime(view, SceneCook::SceneDefinitionIdForAsset(project.sceneId), {1});
@@ -1247,6 +1306,11 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     const auto schemaPath = std::string{"assets/keys"} + std::string{AI::BlackboardSchemaSourceExtension};
     project.WriteText(schemaPath, {reinterpret_cast<const char *>(schema.Value().data()), schema.Value().size()});
     project.WriteText(schemaPath + ".horo", Cook::SidecarJson(schemaId.ToString(), AI::BlackboardSchemaAssetType));
+    if (extraSchema) {
+        const auto extraPath = std::string{"assets/unused-keys"} + std::string{AI::BlackboardSchemaSourceExtension};
+        project.WriteText(extraPath, {reinterpret_cast<const char *>(extraSchema->data()), extraSchema->size()});
+        project.WriteText(extraPath + ".horo", Cook::SidecarJson(extraSchemaId.ToString(), AI::BlackboardSchemaAssetType));
+    }
     const auto target = project.request.assets.target;
     std::vector<Assets::AssetCookManifestEntry> entries;
     std::vector<std::vector<std::uint8_t>> artifacts;
@@ -1261,6 +1325,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     add(project.sceneId, sceneType, scene.Value());
     add(decisionId, treeType, plan.Value());
     add(schemaId, AI::BlackboardSchemaAssetType, schema.Value());
+    if (extraSchema)
+        add(extraSchemaId, AI::BlackboardSchemaAssetType, *extraSchema);
     REQUIRE(Output::PublishFixture(project.cooked.path, target, entries, artifacts).HasValue());
 
     bool changed = false;
@@ -1291,7 +1357,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         metadata.insert(insertion + backend.size(), std::string{R"(,"ai":{"schemaVersion":1,"scheduler":{)"} + writtenMode +
                                                         R"("evaluationsPerTick":)" + std::to_string(evaluations) +
                                                         R"(},"query":{"maximumWorkUnitsPerTick":2048},)"
-                                                        R"("development":{"liveMutation":false}})");
+                                                        R"("development":{"liveMutation":)" +
+                                                        (deferStepUntilWake ? "true}}" : "false}}"));
         project.WriteText(".horo/project.json", metadata);
     }
     SECTION("An explicit schema-scoped inspector key reveals only its admitted value") {
@@ -1382,16 +1449,21 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
             return hearingProbe->Capture(scene, ai, registry, spatial, tick, identity);
         };
     }
+    std::unique_ptr<JobSystem> reloadJobs;
+    if (reloadController)
+        reloadJobs = std::make_unique<JobSystem>(JobSystemConfig{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1});
     const auto projectFactory =
-        MakeEditorProjectSceneFactory(project.jobs, {.cooked = SceneCookSelection{project.cooked.path, target},
-                                                     .decisions = EditorPlayDecisionSelection{project.project.dir.path,
-                                                                                              project.sceneId,
-                                                                                              {{controller, decisionId, {}}},
-                                                                                              std::move(disclosure),
-                                                                                              livePerception ? perceptionPath : "",
-                                                                                              Duration::FromMilliseconds(10),
-                                                                                              decisionDebug || projectDisallowsDebug},
-                                                     .perceptionEvents = std::move(hearingProducer)});
+        MakeEditorProjectSceneFactory(reloadJobs ? *reloadJobs : project.jobs,
+                                      {.cooked = SceneCookSelection{project.cooked.path, target},
+                                       .decisions = EditorPlayDecisionSelection{project.project.dir.path,
+                                                                                project.sceneId,
+                                                                                {{controller, decisionId, {}}},
+                                                                                std::move(disclosure),
+                                                                                livePerception ? perceptionPath : "",
+                                                                                Duration::FromMilliseconds(10),
+                                                                                decisionDebug || projectDisallowsDebug ||
+                                                                                    deferStepUntilWake || reloadController},
+                                       .perceptionEvents = std::move(hearingProducer)});
     const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
         return projectFactory(project.project.dir.path, id, definition);
     };
@@ -1437,9 +1509,22 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         UNSCOPED_INFO(play.LastError()->message);
     REQUIRE(play.State() == Editor::EditorPlaySessionState::Playing);
     REQUIRE(play.SceneView());
+    CHECK(play.AgentInspectionHistory().empty());
+    const auto scenePolicy = play.ReadActiveAiPolicy();
+    REQUIRE(scenePolicy);
+    using DebugAccess = Editor::EditorPlayDecisionDebugAccess;
+    auto expectedDebug = DebugAccess::ReadOnly;
+    if (decisionDebug || deferStepUntilWake || reloadController)
+        expectedDebug = DebugAccess::ControlsGranted;
+    if (projectDisallowsDebug)
+        expectedDebug = DebugAccess::DeniedByProject;
+    CHECK(scenePolicy->debugAccess == expectedDebug);
+    CHECK(scenePolicy->queryInspectionAccess == Editor::EditorPlayQueryInspectionAccess::NoLiveSource);
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
-    play.RefreshAgentInspection(entity);
+    const auto selectedEntity = multipleProviderFailures ? play.SceneView()->Find(peerObject) : entity;
+    REQUIRE(selectedEntity);
+    play.RefreshAgentInspection(selectedEntity);
     CHECK(play.AgentInspectionHistory().empty());
     CHECK(play.QuiesceForReload().HasError());
     Runtime::RuntimeLifecycle lifecycle;
@@ -1477,14 +1562,154 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
     };
     REQUIRE(tick().HasValue());
     CHECK(providerState->startTick == 1);
-    play.RefreshAgentInspection(entity);
+    play.RefreshAgentInspection(selectedEntity);
     REQUIRE(play.AgentInspectionHistory().size() == 1);
     const auto &inspection = play.AgentInspectionHistory().front();
-    CHECK(inspection.owner == entity);
+    CHECK(inspection.owner == selectedEntity);
     CHECK(inspection.tick == 1);
-    REQUIRE(inspection.policy);
-    const auto &activePolicy = *inspection.policy;
+    if (reloadController) {
+        using ReloadState = Editor::EditorPlayDecisionReloadState;
+        using enum Editor::EditorPlayDecisionDebugAction;
+        const auto initial = play.ReadDecisionReloadRequest();
+        REQUIRE(initial);
+        CHECK(initial->controller == controller);
+        CHECK(initial->artifact == decisionId);
+        CHECK(initial->currentPlan == decision->Digest());
+        const auto debugAgent = inspection.agent;
+        play.SetDecisionDebugView(debugAgent);
+        const auto initialDebug = play.ReadDecisionDebugState();
+        REQUIRE(initialDebug);
+        REQUIRE(initialDebug->trace);
+        const Editor::EditorPlayDecisionBreakpoint breakpoint{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0,
+                                                              initialDebug->trace->Header().planDigest};
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, SetBreakpoint, breakpoint}));
+        const auto jobsBefore = reloadJobs->SnapshotIfChanged(0);
+        REQUIRE(play.QueueDecisionReload(*initial).HasValue());
+        REQUIRE(play.QueueDecisionReload(*initial).HasValue());
+        const auto workerFinished = [&] {
+            const auto snapshot = reloadJobs->SnapshotIfChanged(jobsBefore ? jobsBefore->revision : 0);
+            return snapshot && std::ranges::any_of(snapshot->jobs, [&](const auto &job) {
+                return job.state == JobState::Succeeded &&
+                       (!jobsBefore || std::ranges::find(jobsBefore->jobs, job.id, &JobSnapshot::id) == jobsBefore->jobs.end());
+            });
+        };
+        const auto jobDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (!workerFinished() && std::chrono::steady_clock::now() < jobDeadline)
+            std::this_thread::yield();
+        REQUIRE(workerFinished());
+        REQUIRE(tick().HasValue());
+        const auto pending = play.ReadDecisionReloadOutcome(*initial);
+        REQUIRE(pending);
+        CHECK(pending->state == ReloadState::Queued);
+        REQUIRE(play.Pause().HasValue());
+        play.PresentationUpdate({0});
+        const auto unchanged = play.ReadDecisionReloadOutcome(*initial);
+        REQUIRE(unchanged);
+        CHECK(unchanged->state == ReloadState::AlreadyCurrent);
+        REQUIRE(play.ReadDecisionDebugState());
+        CHECK(play.ReadDecisionDebugState()->breakpoint == breakpoint);
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Pause}));
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Step}));
+        const auto reload = [&](const Editor::EditorPlayDecisionReloadRequest &scope) {
+            REQUIRE(play.QueueDecisionReload(scope).HasValue());
+            REQUIRE(play.QueueDecisionReload(scope).HasValue());
+            auto outcome = play.ReadDecisionReloadOutcome(scope);
+            REQUIRE(outcome);
+            CHECK(outcome->state == ReloadState::Queued);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            do {
+                play.PresentationUpdate({0});
+                outcome = play.ReadDecisionReloadOutcome(scope);
+                if (outcome && outcome->state != ReloadState::Queued)
+                    return *outcome;
+                std::this_thread::yield();
+            } while (std::chrono::steady_clock::now() < deadline);
+            FAIL("Cooked controller preparation did not reach a Scene cutoff");
+            return Editor::EditorPlayDecisionReloadOutcome{scope};
+        };
+        const auto &retainedTask = providerState->firstContinuation;
+        REQUIRE(retainedTask.IsCurrent());
+
+        auto revised = Decisions::Tree(84,
+                                       {Decisions::TreeNode(1, AI::DecisionControlKind::Root), condition,
+                                        Decisions::TreeNode(4, AI::DecisionControlKind::Task)},
+                                       {Decisions::Edge(1, 1, 2), Decisions::Edge(2, 2, 4)});
+        revised.executionTask = graph.executionTask;
+        const auto replacement = compile(revised);
+        const auto updated = AI::DecisionPlanCodec::EncodeCooked(*replacement);
+        REQUIRE(updated.HasValue());
+        const auto publish = [&](const std::vector<std::uint8_t> &sceneBytes) {
+            entries.clear();
+            artifacts.clear();
+            add(project.sceneId, sceneType, sceneBytes);
+            add(decisionId, treeType, updated.Value());
+            add(schemaId, AI::BlackboardSchemaAssetType, schema.Value());
+            REQUIRE(extraSchema);
+            add(extraSchemaId, AI::BlackboardSchemaAssetType, *extraSchema);
+            REQUIRE(Output::PublishFixture(project.cooked.path, target, entries, artifacts).HasValue());
+        };
+        auto changedScene = scene.Value();
+        changedScene.back() ^= 1U;
+        publish(changedScene);
+        const auto rejected = reload(*initial);
+        CHECK(rejected.state == ReloadState::Rejected);
+        REQUIRE(rejected.error);
+        CHECK(rejected.error->Value() == AI::AIErrors::DecisionAssetActivationInvalid.code.Value());
+        CHECK(play.ReadDecisionReloadRequest() == initial);
+        CHECK(retainedTask.IsCurrent());
+        REQUIRE(play.ReadDecisionDebugState());
+        CHECK(play.ReadDecisionDebugState()->breakpoint == breakpoint);
+
+        publish(scene.Value());
+        CHECK(reload(*initial).state == ReloadState::Applied);
+        const auto active = play.ReadDecisionReloadRequest();
+        REQUIRE(active);
+        CHECK(active->SameTarget(*initial));
+        CHECK(active->currentPlan == replacement->Digest());
+        CHECK_FALSE(retainedTask.IsCurrent());
+        CHECK(play.QueueDecisionReload(*initial).HasError());
+        const auto reloadedDebug = play.ReadDecisionDebugState();
+        REQUIRE(reloadedDebug);
+        CHECK_FALSE(reloadedDebug->breakpoint);
+        CHECK(reloadedDebug->paused);
+        CHECK(reloadedDebug->stepPending);
+        REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Resume}));
+        REQUIRE(play.Resume().HasValue());
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->startTick == 3);
+        CHECK(providerState->continuation.IsCurrent());
+        CHECK(play.SceneView()->Find({7}) == selectedEntity);
+        play.Stop();
+        lifecycle.Shutdown();
+        return;
+    }
+    if (multipleProviderFailures) {
+        REQUIRE(providerState->secondFailedAgent.IsValid());
+        REQUIRE(inspection.agent == providerState->secondFailedAgent);
+        REQUIRE(inspection.snapshot);
+        verifyProblem(1);
+        REQUIRE(inspection.snapshot->decisionFailure);
+        CHECK(inspection.snapshot->decisionFailure->code.Value() == AI::AIErrors::CapabilityUnavailable.code.Value());
+        providerState->failure = FailedCallback::None;
+        for (std::uint64_t step = 0; step < Editor::EditorPlayAgentInspectionTickSpacing; ++step)
+            REQUIRE(tick().HasValue());
+        play.RefreshAgentInspection(selectedEntity);
+        REQUIRE(play.AgentInspectionHistory().size() == 2);
+        const auto &current = play.AgentInspectionHistory().back();
+        CHECK(current.tick == 1 + Editor::EditorPlayAgentInspectionTickSpacing);
+        CHECK(current.agent == providerState->secondFailedAgent);
+        REQUIRE(current.snapshot);
+        CHECK_FALSE(current.snapshot->decisionFailure);
+        play.Stop();
+        CHECK(play.AgentInspectionHistory().empty());
+        lifecycle.Shutdown();
+        return;
+    }
+    const auto &activePolicy = *scenePolicy;
     CHECK(activePolicy.scheduler.mode == watchedScheduler.value_or(AI::AiSchedulingMode::Deterministic));
+    CHECK(activePolicy.decisionTiming == (watchedScheduler == AI::AiSchedulingMode::BestEffort
+                                              ? Editor::EditorPlayDecisionTiming::ReactivePerception
+                                              : Editor::EditorPlayDecisionTiming::Deterministic));
     if (projectDisallowsDebug || watchedScheduler) {
         CHECK(activePolicy.scheduler.evaluationsPerTick == (watchedScheduler ? 2 : 1));
         CHECK(activePolicy.queryLimit == 2048);
@@ -1494,18 +1719,56 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         CHECK(*activePolicy.scenePerceptionWork <= activePolicy.perceptionLimit);
     CHECK_FALSE(activePolicy.queryCache);
     REQUIRE(inspection.snapshot);
-    if (!watchedScheduler) {
-        REQUIRE(inspection.decisionTrace);
-        CHECK(inspection.decisionTrace->Header().tick == 1);
-        CHECK(inspection.decisionTrace->Header().root == graph.asset);
-        CHECK(inspection.decisionTrace->Header().blackboard.agent == inspection.agent);
-    }
+    REQUIRE(inspection.decisionTrace);
+    CHECK(inspection.decisionTrace->Header().root == graph.asset);
+    CHECK(inspection.decisionTrace->Header().MatchesObservation(decision->Digest(), 1, inspection.snapshot->blackboard,
+                                                                inspection.snapshot->blackboardRevision));
+    CHECK(std::ranges::any_of(inspection.decisionTrace->Records(), [&](const AI::DecisionStepRecord &record) {
+        return record.occurrence.graph == graph.asset && record.node == Decisions::MakeIdentity<AI::DecisionNodeId>(3);
+    }));
     CHECK(inspection.snapshot->agent == inspection.agent);
     CHECK(inspection.snapshot->decisionTick == 1);
     using enum Editor::EditorPlayDecisionDebugAction;
     const auto selectedAgent = inspection.agent;
     CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, Pause}));
     play.SetDecisionDebugView(selectedAgent);
+    if (deferStepUntilWake) {
+        REQUIRE(providerState->firstStartedAgent == selectedAgent);
+        REQUIRE(play.ReadDecisionDebugState());
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, Pause}));
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, Step}));
+
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->checkTick == 1);
+        CHECK(providerState->resumeTick == 0);
+        const auto deferred = play.ReadDecisionDebugState();
+        REQUIRE(deferred);
+        REQUIRE(deferred->paused);
+        REQUIRE(deferred->stepPending);
+
+        REQUIRE(providerState->firstContinuation.NotifyEvent() == AI::AiTaskPublicationDisposition::Accepted);
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->resumeTick == 3);
+        CHECK(providerState->resumedAgent == selectedAgent);
+        const auto completed = play.ReadDecisionDebugState();
+        REQUIRE(completed);
+        CHECK(completed->paused);
+        CHECK_FALSE(completed->stepPending);
+
+        REQUIRE(providerState->firstContinuation.NotifyEvent() == AI::AiTaskPublicationDisposition::Accepted);
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->resumeTick == 3);
+        play.SetDecisionDebugView(std::nullopt);
+        CHECK_FALSE(play.ReadDecisionDebugState());
+        REQUIRE(tick().HasValue());
+        CHECK(providerState->resumeTick == 5);
+        CHECK(providerState->resumedAgent == selectedAgent);
+        play.Stop();
+        CHECK_FALSE(play.ReadDecisionDebugState());
+        CHECK_FALSE(providerState->firstContinuation.IsCurrent());
+        lifecycle.Shutdown();
+        return;
+    }
     if (decisionDebug) {
         REQUIRE(play.ReadDecisionDebugState());
         auto stale = selectedAgent;
@@ -1524,11 +1787,20 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         CHECK(play.ReadDecisionDebugState()->trace->Header().tick == 3);
         REQUIRE(tick().HasValue());
         CHECK(providerState->checkTick == 3);
-        const Editor::EditorPlayDecisionBreakpoint target{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0};
-        auto foreignOccurrence = target;
+        const auto displayedPlan = play.ReadDecisionDebugState()->trace->Header().planDigest;
+        const Editor::EditorPlayDecisionBreakpoint breakpoint{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0,
+                                                              displayedPlan};
+        auto foreignOccurrence = breakpoint;
         ++foreignOccurrence.occurrence;
         CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, foreignOccurrence}));
-        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, target}));
+        auto unproven = breakpoint;
+        unproven.planDigest = {};
+        CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, unproven}));
+        auto retiredPlan = breakpoint;
+        retiredPlan.planDigest.bytes.front() ^= 1U;
+        CHECK_FALSE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, retiredPlan}));
+        CHECK_FALSE(play.ReadDecisionDebugState()->breakpoint);
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, breakpoint}));
         REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, Resume}));
         REQUIRE(tick().HasValue());
         CHECK(providerState->checkTick == 5);
@@ -1610,6 +1882,15 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
             REQUIRE(tick().HasValue());
             CHECK(providerState->checkTick == 3);
             CHECK(providerState->resumeTick == 3);
+            REQUIRE(tick().HasValue());
+            REQUIRE(tick().HasValue());
+            CHECK(providerState->checkTick == 3);
+            play.RefreshAgentInspection(entity);
+            REQUIRE(play.AgentInspectionHistory().size() == 2);
+            const auto &quiet = play.AgentInspectionHistory().back();
+            CHECK(quiet.tick == 5);
+            CHECK(quiet.agent == selectedAgent);
+            CHECK_FALSE(quiet.decisionTrace);
         }
         play.Stop();
         lifecycle.Shutdown();
@@ -1828,6 +2109,12 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     REQUIRE(lifecycle.Startup(stop.Token()).HasValue());
     REQUIRE(scheduler.Value()->RunFrame(lifecycle, stop.Token(), false).HasValue());
     REQUIRE(play.SceneView());
+    const auto activePolicy = play.ReadActiveAiPolicy();
+    REQUIRE(activePolicy);
+    CHECK(activePolicy->scheduler.simulationProfile.has_value() == profile);
+    CHECK(activePolicy->scheduler.mode == (profile ? AiSchedulingMode::BestEffort : AiSchedulingMode::Deterministic));
+    CHECK(activePolicy->decisionTiming ==
+          (profile ? Editor::EditorPlayDecisionTiming::SimulationRelevance : Editor::EditorPlayDecisionTiming::Deterministic));
     const auto entity = play.SceneView()->Find({7});
     REQUIRE(entity);
     play.RefreshAgentInspection(entity);
@@ -1846,24 +2133,23 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     play.RefreshAgentInspection(entity);
     REQUIRE_FALSE(play.AgentInspectionHistory().empty());
     const auto &latest = play.AgentInspectionHistory().back();
-    REQUIRE(latest.policy);
-    CHECK(latest.policy->scheduler.simulationProfile.has_value() == profile);
-    CHECK(latest.policy->scheduler.mode == (profile ? AiSchedulingMode::BestEffort : AiSchedulingMode::Deterministic));
-    if (profile) {
-        CHECK_FALSE(latest.decisionTrace);
-    } else {
-        REQUIRE(latest.decisionTrace);
-        CHECK(latest.decisionTrace->Header().tick == 1);
-        CHECK(latest.decisionTrace->Header().root == graph.asset);
-        CHECK(std::ranges::any_of(latest.decisionTrace->Records(), [expected](const DecisionStepRecord &record) {
-            return record.kind == DecisionStepRecordKind::BehaviorNode && record.task == expected;
-        }));
-    }
+    CHECK(latest.owner == *entity);
+    CHECK(latest.tick == 2);
+    REQUIRE(latest.decisionTrace);
+    const auto &trace = *latest.decisionTrace;
+    CHECK(trace.Header().tick == 1);
+    CHECK(trace.Header().root == graph.asset);
+    CHECK(trace.Header().planDigest == plan->Digest());
+    CHECK(trace.Header().blackboard.agent == latest.agent);
+    CHECK(std::ranges::any_of(trace.Records(), [expected](const DecisionStepRecord &record) {
+        return record.kind == DecisionStepRecordKind::BehaviorNode && record.task == expected;
+    }));
     REQUIRE(latest.snapshot);
     const auto observed = std::ranges::find(latest.snapshot->keys, feature, &AiInspectionBlackboardRow::key);
     REQUIRE(observed != latest.snapshot->keys.end());
     CHECK(observed->value == BlackboardValue{BlackboardScalarValue{featureValue}});
     play.Stop();
+    CHECK_FALSE(play.ReadActiveAiPolicy());
     lifecycle.Shutdown();
 }
 
@@ -1911,7 +2197,7 @@ TEST_CASE("Editor authoring EQS evaluates a committed NavMesh without starting P
     REQUIRE(captured.HasValue());
     const std::array points{Math::WorldCoordinate64::FromMillimeters(1500, 0, 1000),
                             Math::WorldCoordinate64::FromMillimeters(15000, 0, 1000)};
-    const auto results = captured.Value()(points, cancellation);
+    const auto results = captured.Value().paths(points, cancellation);
     if (results.HasError())
         UNSCOPED_INFO(results.ErrorValue().message);
     REQUIRE(results.HasValue());
@@ -1921,6 +2207,28 @@ TEST_CASE("Editor authoring EQS evaluates a committed NavMesh without starting P
     REQUIRE(results.Value()[0].metric);
     CHECK(*results.Value()[0].metric > 0.0);
     CHECK(results.Value()[1].filter == false);
+    const auto surfaceAsset =
+        AI::CreateBuiltinNavigationSurfaceQuery(AI::QueryId::Create(1).Value(), stage, AI::QueryResultSchemaId::Create(1).Value(),
+                                                "Preview surface", {2500, 16}, 4);
+    REQUIRE(surfaceAsset.HasValue());
+    const auto schema = AI::CaptureBuiltinQuerySchema();
+    REQUIRE(schema.HasValue());
+    const auto *generator = schema.Value().Find(surfaceAsset.Value().Stages().front().generator);
+    REQUIRE(generator);
+    const AI::QueryGeneratorProvenance provenance{stage, generator->id, generator->origin.provider, 1};
+    const auto surface = captured.Value().surface({2500, 16}, provenance, true, cancellation);
+    if (surface.HasError())
+        UNSCOPED_INFO(surface.ErrorValue().code.Value() + " - " + surface.ErrorValue().message);
+    REQUIRE(surface.HasValue());
+    REQUIRE_FALSE(surface.Value().points.empty());
+    CHECK(surface.Value().points.size() <= 16);
+    CHECK(surface.Value().invalidCoordinates == 0);
+    CHECK(surface.Value().points.front().Millimeters()[1] == 0);
+    REQUIRE(surface.Value().paths);
+    const auto evaluatedSurface = surface.Value().paths(points, cancellation);
+    REQUIRE(evaluatedSurface.HasValue());
+    CHECK(evaluatedSurface.Value()[0].filter == results.Value()[0].filter);
+    CHECK(evaluatedSurface.Value()[1].filter == results.Value()[1].filter);
     CHECK(scene->IsCurrent());
     CHECK(scene->StructuralRevision() == structure);
     const auto after = scene->Get(*querier);
@@ -1930,9 +2238,13 @@ TEST_CASE("Editor authoring EQS evaluates a committed NavMesh without starting P
 
     CancellationSource cancelled;
     cancelled.RequestCancellation();
-    const auto stopped = captured.Value()(points, cancelled.Token());
+    const auto stopped = captured.Value().paths(points, cancelled.Token());
     REQUIRE(stopped.HasError());
     CHECK(ErrorChainContains(stopped.ErrorValue(), Navigation::NavigationErrors::QueryCancelled.domain,
+                             Navigation::NavigationErrors::QueryCancelled.code));
+    const auto stoppedSurface = captured.Value().surface({2500, 16}, provenance, false, cancelled.Token());
+    REQUIRE(stoppedSurface.HasError());
+    CHECK(ErrorChainContains(stoppedSurface.ErrorValue(), Navigation::NavigationErrors::QueryCancelled.domain,
                              Navigation::NavigationErrors::QueryCancelled.code));
 
     auto edit = fixture.source.objects;
@@ -2022,6 +2334,10 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     bool allowInspection = true;
     bool enablePerception = false;
     bool nativeQuery = false;
+    bool deterministicPoints = false;
+    SECTION("Deterministic authored points publish their exact Play score breakdown") {
+        deterministicPoints = true;
+    }
     SECTION("The selected game module filters cooked tactical points") {
         nativeQuery = true;
     }
@@ -2056,13 +2372,15 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     const std::array points{Math::WorldCoordinate64::FromMillimeters(1500, 0, 500), Math::WorldCoordinate64::FromMillimeters(1500, 0, 1000),
                             Math::WorldCoordinate64::FromMillimeters(1500, 0, 1500),
                             Math::WorldCoordinate64::FromMillimeters(5000, 0, 1000)};
-    auto generator = nativeQuery ? CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1),
-                                                                   MakeIdentity<QueryResultSchemaId>(30), "Editor Play tactics", points, 1)
-                                 : CreateBuiltinLatticeQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1),
-                                                             MakeIdentity<QueryResultSchemaId>(30), "Editor Play path",
-                                                             {.stepMillimeters = 4'000, .outerSteps = 1, .innerSteps = 1}, 1);
+    auto generator =
+        nativeQuery || deterministicPoints
+            ? CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1),
+                                              MakeIdentity<QueryResultSchemaId>(30), "Editor Play tactics", points, 1)
+            : CreateBuiltinLatticeQuery(MakeIdentity<QueryId>(29), MakeIdentity<QueryStageId>(1), MakeIdentity<QueryResultSchemaId>(30),
+                                        "Editor Play path", {.stepMillimeters = 4'000, .outerSteps = 1, .innerSteps = 1}, 1);
     REQUIRE(generator.HasValue());
-    auto query = AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2));
+    auto query = deterministicPoints ? AddBuiltinPointDistanceTest(generator.Value(), MakeIdentity<QueryStageId>(2), {600, true})
+                                     : AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2));
     REQUIRE(query.HasValue());
 #if HORO_TEST_PHYSICS_NATIVE
     if (collision)
@@ -2095,6 +2413,36 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     auto queryTests = image.Value().owner->AcquireGameplayQueryTests();
     REQUIRE(queryTests.HasValue());
     REQUIRE(queryTests.Value().schema);
+    auto querySchema = queryTests.Value().schema;
+    std::optional<EnvironmentQueryAsset> unsupportedQuery;
+    if (deterministicPoints) {
+        const auto stages = query.Value().Stages();
+        const auto *generatorDescriptor = querySchema->Find(stages.front().generator);
+        const auto *distanceDescriptor = querySchema->Find(stages.back().test);
+        const auto *itemDescriptor = querySchema->Find(query.Value().ResultSchema().itemType);
+        REQUIRE(generatorDescriptor);
+        REQUIRE(distanceDescriptor);
+        REQUIRE(itemDescriptor);
+        auto customGenerator = *generatorDescriptor;
+        customGenerator.id = MakeIdentity<QueryGeneratorId>(950);
+        customGenerator.origin.provider = MakeIdentity<QueryProviderId>(951);
+        const std::array descriptors{*generatorDescriptor, customGenerator};
+        const auto contexts = BuiltinQueryContextDescriptors();
+        auto registry =
+            QuerySchemaRegistry::Capture({std::span{itemDescriptor, 1}, contexts, descriptors, std::span{distanceDescriptor, 1}});
+        REQUIRE(registry.HasValue());
+        querySchema = std::make_shared<const QuerySchemaRegistry>(std::move(registry).Value());
+        auto customStage = stages.front();
+        customStage.generator = customGenerator.id;
+        auto customSchema = query.Value().ResultSchema();
+        customSchema.id = MakeIdentity<QueryResultSchemaId>(952);
+        auto custom = EnvironmentQueryAsset::Capture({.id = MakeIdentity<QueryId>(953),
+                                                      .displayName = "Registered but unavailable generator",
+                                                      .result = customSchema,
+                                                      .stages = {std::move(customStage)}});
+        REQUIRE(custom.HasValue());
+        unsupportedQuery.emplace(std::move(custom).Value());
+    }
     auto task = Decisions::TreeNode(2, DecisionControlKind::Task);
     task.type = MakeIdentity<BehaviorTreeNodeTypeId>(102);
     task.requirements = {{.key = key,
@@ -2117,8 +2465,13 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     std::vector assets{add(121, DecisionAssetType(DecisionPlanKind::BehaviorTree), "assets/path.horo_bt", graphBytes.Value()),
                        add(122, BlackboardSchemaAssetType, "assets/path.horo_bb", schemaBytes.Value()),
                        add(123, EnvironmentQuerySourceAssetType, "assets/path.horo_eqs", queryBytes.Value())};
-    CookEditorPlayDecisionAssets(fixture, assets, providers.Value(), queryTests.Value().schema);
-    const auto committedQuery = Assets::DecodeCookedArtifact(assets.back().cookedEnvelope);
+    if (unsupportedQuery) {
+        const auto encoded = EnvironmentQuerySourceCodec::Encode(*unsupportedQuery);
+        REQUIRE(encoded.HasValue());
+        assets.push_back(add(124, EnvironmentQuerySourceAssetType, "assets/unavailable.horo_eqs", encoded.Value()));
+    }
+    CookEditorPlayDecisionAssets(fixture, assets, providers.Value(), querySchema);
+    const auto committedQuery = Assets::DecodeCookedArtifact(assets[2].cookedEnvelope);
     REQUIRE(committedQuery.HasValue());
     const auto cookedDigest = committedQuery.Value().payloadDigest;
     const auto root = fixture.project.project.dir.path;
@@ -2195,9 +2548,9 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     const auto insertion = metadata.find(render);
     REQUIRE(insertion != std::string::npos);
     const auto capture = allowInspection ? "true" : "false";
-    metadata.insert(insertion + render.size(),
-                    std::string{R"(,"ai":{"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"development":{"replayCapture":)"} + capture +
-                        "}}");
+    const auto schedule = deterministicPoints ? "deterministic" : "bestEffort";
+    metadata.insert(insertion + render.size(), std::string{R"(,"ai":{"schemaVersion":1,"scheduler":{"mode":")"} + schedule +
+                                                   R"("},"development":{"replayCapture":)" + capture + "}}");
     fixture.project.WriteText(".horo/project.json", metadata);
 
     constexpr auto fixedStep = Duration::FromNanoseconds(16'666'667);
@@ -2231,6 +2584,8 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     }, .perception = [&] {
         return Result<std::shared_ptr<const PerceptionSenseGeneration>>::Success(senses);
     }, .queryTests = [&] {
+        if (deterministicPoints)
+            return Result<Gameplay::GameplayQueryTests>::Success({querySchema, {}});
         if (!nativeQuery)
             return Result<Gameplay::GameplayQueryTests>::Success({});
         return image.Value().owner->AcquireGameplayQueryTests();
@@ -2248,8 +2603,21 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     REQUIRE(play.SceneView());
     const auto owner = play.SceneView()->Find({3});
     REQUIRE(owner);
+    const auto scenePolicy = play.ReadActiveAiPolicy();
+    REQUIRE(scenePolicy);
+    using QueryAccess = Editor::EditorPlayQueryInspectionAccess;
+    CHECK(scenePolicy->queryInspectionAccess == (allowInspection ? QueryAccess::AllowedByProject : QueryAccess::DeniedByProject));
+    CHECK(scenePolicy->decisionTiming ==
+          (deterministicPoints ? Editor::EditorPlayDecisionTiming::Deterministic : Editor::EditorPlayDecisionTiming::AdaptiveQueries));
     const auto resolved = play.ResolveQueryInspectionSource(query.Value());
     CHECK(resolved == (allowInspection ? std::optional{cookedDigest} : std::nullopt));
+    if (unsupportedQuery) {
+        const auto unavailable = Assets::DecodeCookedArtifact(assets[3].cookedEnvelope);
+        REQUIRE(unavailable.HasValue());
+        CHECK_FALSE(play.ResolveQueryInspectionSource(*unsupportedQuery));
+        const Editor::EditorPlayQueryInspectionSelection denied{*owner, unsupportedQuery->Id(), unavailable.Value().payloadDigest};
+        CHECK_FALSE(play.InspectQuery(denied).admitted);
+    }
     if (nativeQuery) {
         QueryAssetSource edited{.id = query.Value().Id(),
                                 .displayName = query.Value().DisplayName(),
@@ -2297,7 +2665,7 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
         REQUIRE(snapshot);
         REQUIRE(snapshot->keys.size() == 1);
         winner = snapshot->keys.front().value;
-        if (frame < 2)
+        if (frame < 2 && !deterministicPoints)
             CHECK_FALSE(winner);
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
@@ -2317,6 +2685,8 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
         mixed ? Math::WorldCoordinate64::FromMillimeters(1000, 0, 5000) : Math::WorldCoordinate64::FromMillimeters(5000, 0, 1000);
     if (nativeQuery)
         expectedPoint = points.front();
+    if (deterministicPoints)
+        expectedPoint = points[1];
     CHECK(std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*winner)) == expectedPoint);
     if (allowInspection) {
         REQUIRE(terminal);
@@ -2361,6 +2731,213 @@ TEST_CASE("Editor Play publishes cooked tactical path output through its admitte
     play.Stop();
     CHECK_FALSE(play.ResolveQueryInspectionSource(query.Value()));
     CHECK_FALSE(play.InspectQuery(inspection).snapshot);
+    lifecycle.Shutdown();
+}
+
+TEST_CASE("Shipped guard project sources cook and observe native Perception and Navigation in Editor Play",
+          "[editor][play][ai][product][eqs]") {
+    using namespace Horo::AI;
+    using namespace Horo::Application::Internal;
+    using Fixture = Horo::Application::CharacterSceneProductTest::NavigationProductFixture;
+    using Horo::AI::DecisionGraphTestSupport::MakeIdentity;
+
+    Fixture fixture;
+    const auto root = fixture.project.project.dir.path;
+    const auto sample = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "examples/gameplay-ai/Assets";
+    const auto stageAsset = [&](const std::string_view filename) {
+        const auto relative = std::string{"assets/"} + std::string{filename};
+        std::ifstream source{sample / filename, std::ios::binary};
+        REQUIRE(source.is_open());
+        const std::string bytes{std::istreambuf_iterator<char>{source}, {}};
+        REQUIRE_FALSE(bytes.empty());
+        std::ifstream metadata{sample / (std::string{filename} + ".horo"), std::ios::binary};
+        REQUIRE(metadata.is_open());
+        const std::string sidecar{std::istreambuf_iterator<char>{metadata}, {}};
+        const auto record = Assets::DecodeAssetIdentitySidecar(relative, sidecar);
+        REQUIRE(record.HasValue());
+        fixture.project.WriteText(relative, bytes);
+        fixture.project.WriteText(relative + ".horo", sidecar);
+        return Fixture::AddedAsset{record.Value(), {bytes.begin(), bytes.end()}};
+    };
+    std::array assets{stageAsset("ChoosePatrolPoint.horo_bt"), stageAsset("GuardPatrol.horo_bb"), stageAsset("PatrolPoints.horo_eqs")};
+    DecisionGraphAssetId graph;
+    REQUIRE(DecisionPlanCodec::DecodeSource(assets[0].payload, graph).HasValue());
+    const auto board = BlackboardSchemaSourceCodec::Decode(assets[1].payload);
+    REQUIRE(board.HasValue());
+    const auto schema = board.Value().schema.Identity();
+    const auto outputKey = MakeIdentity<BlackboardKeyId>(2);
+    const auto querySource = EnvironmentQuerySourceCodec::Decode(assets[2].payload);
+    REQUIRE(querySource.HasValue());
+    auto querySchema = CaptureBuiltinQuerySchema();
+    REQUIRE(querySchema.HasValue());
+    auto settings = ReadBuiltinPointQuerySettings(querySource.Value(), querySchema.Value());
+    REQUIRE(settings.HasValue());
+    auto values = std::move(settings).Value();
+    REQUIRE(values.distanceTests.size() == 1);
+    values.distanceTests.front().test.radiusMillimeters = 2500;
+    const auto edited = EditBuiltinPointQuerySettings(querySource.Value(), querySchema.Value(), values);
+    REQUIRE(edited.HasValue());
+    const auto navigationStage = MakeIdentity<QueryStageId>(83020);
+    const auto query = AddBuiltinPointNavigationTest(edited.Value(), navigationStage, std::nullopt);
+    REQUIRE(query.HasValue());
+    REQUIRE(query.Value().Id() == querySource.Value().Id());
+    REQUIRE(query.Value().ResultSchema() == querySource.Value().ResultSchema());
+    const auto queryBytes = EnvironmentQuerySourceCodec::Encode(query.Value());
+    REQUIRE(queryBytes.HasValue());
+    assets[2].payload = queryBytes.Value();
+    fixture.project.WriteText(assets[2].record.sourcePath.String(),
+                              {reinterpret_cast<const char *>(assets[2].payload.data()), assets[2].payload.size()});
+
+    const Gameplay::GameModuleLoadExpectation expected{"game.example.guard", Gameplay::CurrentGameplayBuildFingerprint(),
+                                                       Horo::Tests::ReadDescriptorRevision(HORO_TEST_GUARD_MODULE_REVISION_PATH)};
+    auto image = Gameplay::GameModuleHost{}.Load(HORO_TEST_GUARD_MODULE_PATH, expected);
+    REQUIRE(image.HasValue());
+    REQUIRE_FALSE(image.Value().diagnostic);
+    const auto providers = image.Value().owner->AcquireDecisionNodes();
+    REQUIRE(providers.HasValue());
+    const auto senses = image.Value().owner->AcquirePerceptionSenses();
+    REQUIRE(senses.HasValue());
+    REQUIRE(senses.Value()->Contracts().size() == 1);
+    const auto &sense = senses.Value()->Contracts().front();
+    CookEditorPlayDecisionAssets(fixture, assets, providers.Value(),
+                                 std::make_shared<const QuerySchemaRegistry>(std::move(querySchema).Value()));
+    const auto cooked = Assets::DecodeCookedArtifact(assets[2].cookedEnvelope);
+    REQUIRE(cooked.HasValue());
+    const auto builder = Navigation::CreateRecastDetourNavigationMeshBuilder();
+    REQUIRE(builder.HasValue());
+    const auto controller = MakeIdentity<ControllerTypeId>(83100);
+    fixture.Publish(Fixture::Input::Valid, Fixture::Client::None, assets, [&](auto &scene) {
+        auto &guard = scene.objects.back();
+        guard.localTransform.translation = {2, 0, 2};
+        guard.components.aiAgent = AiAgentComponent{.agent = MakeIdentity<AgentId>(83101)};
+        guard.components.aiController = AiControllerComponent{.controller = controller,
+                                                              .decisionAsset = graph,
+                                                              .blackboardSchema = schema,
+                                                              .requiredCapabilities = AiCapabilitySet::Of(AiCapability::Perception)};
+        auto peer = guard;
+        peer.id = {6};
+        peer.name = "Nearby guard";
+        peer.localTransform.translation.z = 3;
+        peer.components.aiAgent->agent = MakeIdentity<AgentId>(83102);
+        scene.objects.push_back(std::move(peer));
+    }, std::nullopt, builder.Value().get());
+    fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"development":{"replayCapture":true}})");
+    constexpr auto perceptionPath = "guard-perception.json";
+    const auto work = (sense.workUnits + PerceptionSenseGeneration::ValidationWorkUnits + 1) * 3;
+    const auto senseId = std::to_string(sense.sense.identity.Value());
+    fixture.project.WriteText(perceptionPath, std::string{R"({"schema":2,"sceneAsset":")"} + fixture.project.sceneId.ToString() +
+                                                  R"(","sceneRevision":1,"worldOriginMillimeters":[0,0,0],"controllers":[{"controller":)" +
+                                                  std::to_string(controller.Value()) + R"(,"listeners":[83012],"sources":[)" + senseId +
+                                                  R"(],"layers":1,"mask":1}],"native":{"listeners":[{"id":83012,"sense":)" + senseId +
+                                                  R"(}],"radiusMillimeters":4000,"visibleLayers":1,"workUnitsPerTick":)" +
+                                                  std::to_string(work) + "}}");
+
+    constexpr auto fixedStep = Duration::FromNanoseconds(16'666'667);
+    const auto projectFactory =
+        MakeEditorProjectSceneFactory(fixture.project.jobs,
+                                      {.physicsMode = Physics::PhysicsRuntimeMode::Null,
+                                       .cooked = SceneCookSelection{fixture.project.cooked.path, fixture.project.request.assets.target},
+                                       .playNavigationScene = fixture.project.sceneId,
+                                       .decisions = EditorPlayDecisionSelection{root,
+                                                                                fixture.project.sceneId,
+                                                                                {{controller, assets[0].record.id}},
+                                                                                {{schema, outputKey}},
+                                                                                perceptionPath,
+                                                                                fixedStep}});
+    const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
+        return projectFactory(root, id, definition);
+    };
+    Gameplay::BehaviorRegistry behaviors;
+    Gameplay::ComponentRegistry components;
+    REQUIRE(behaviors.Freeze().HasValue());
+    REQUIRE(components.Freeze().HasValue());
+    Editor::EditorPlaySessionController play;
+    DeterministicClock clock;
+    auto scheduler = Runtime::FrameScheduler::Create(clock, {.fixedStep = fixedStep});
+    REQUIRE(scheduler.HasValue());
+    REQUIRE(play.BindRuntimeDispatch(scheduler.Value()->DispatchSource()).HasValue());
+    const Editor::SceneDocumentSnapshot document{{1}, {1}, fixture.source.objects};
+    const auto started = play.Start(document, behaviors, components, factory, {}, Editor::EditorPlayViewSource::AuthoredCamera, nullptr, {},
+                                    nullptr, {.decision = [&] {
+        return Result<std::shared_ptr<const DecisionNodeGeneration>>::Success(providers.Value());
+    }, .perception = [&] {
+        return Result<std::shared_ptr<const PerceptionSenseGeneration>>::Success(senses.Value());
+    }});
+    if (started.HasError())
+        UNSCOPED_INFO(started.ErrorValue().message);
+    REQUIRE(started.HasValue());
+    const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (play.State() == Editor::EditorPlaySessionState::Starting && std::chrono::steady_clock::now() < readyDeadline) {
+        play.PresentationUpdate({0});
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    if (play.LastError())
+        UNSCOPED_INFO(play.LastError()->message);
+    const auto scene = play.SceneView();
+    REQUIRE(scene);
+    const auto owner = scene->Find({3});
+    const auto peer = scene->Find({6});
+    REQUIRE(owner);
+    REQUIRE(peer);
+    const PerceptionSourceRef peerSource{peer->runtime.value, peer->entity.index, peer->entity.generation};
+    const auto digest = play.ResolveQueryInspectionSource(query.Value());
+    REQUIRE(digest == cooked.Value().payloadDigest);
+    const Editor::EditorPlayQueryInspectionSelection selection{*owner, query.Value().Id(), *digest};
+    REQUIRE(play.InspectQuery(selection).admitted);
+
+    Runtime::RuntimeLifecycle lifecycle;
+    auto fixed = std::make_unique<PlayFixedParticipant>(play);
+    const auto *state = fixed.get();
+    REQUIRE(lifecycle.AddParticipant(std::move(fixed)).HasValue());
+    const CancellationSource cancellation;
+    REQUIRE(lifecycle.Startup(cancellation.Token()).HasValue());
+    REQUIRE(scheduler.Value()->RunFrame(lifecycle, cancellation.Token(), false).HasValue());
+    std::optional<Math::WorldCoordinate64> committedPoint;
+    std::shared_ptr<const QueryDebugSnapshot> terminal;
+    bool sensedPeer = false;
+    for (std::size_t frame = 0; frame < 64 && !(committedPoint && terminal && sensedPeer); ++frame) {
+        clock.Advance(fixedStep);
+        REQUIRE(scheduler.Value()->RunFrame(lifecycle, cancellation.Token(), false).HasValue());
+        REQUIRE_FALSE(state->localFailure);
+        if (const auto problem = play.ReadDecisionProblem())
+            UNSCOPED_INFO(problem->error.message);
+        REQUIRE_FALSE(play.ReadDecisionProblem());
+        const auto live = play.InspectQuery(selection);
+        REQUIRE(live.admitted);
+        if (!terminal && live.snapshot && live.snapshot->terminalStatus == QueryExecutionStatus::Completed)
+            terminal = live.snapshot;
+        play.RefreshAgentInspection(*owner);
+        REQUIRE_FALSE(play.AgentInspectionHistory().empty());
+        const auto &inspection = play.AgentInspectionHistory().back();
+        REQUIRE(inspection.owner == *owner);
+        REQUIRE(inspection.snapshot);
+        const auto &snapshot = *inspection.snapshot;
+        REQUIRE_FALSE(snapshot.perceptionFailure);
+        sensedPeer = sensedPeer || std::ranges::any_of(snapshot.stimuli, [&](const auto &stimulus) {
+            return stimulus.sensed && stimulus.key.sense == sense.sense.identity && stimulus.key.stimulus == sense.stimulus.identity &&
+                   stimulus.key.source == peerSource;
+        });
+        const auto key = std::ranges::find(snapshot.keys, outputKey, &AiInspectionBlackboardRow::key);
+        REQUIRE(key != snapshot.keys.end());
+        if (key->value)
+            committedPoint = std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*key->value));
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    REQUIRE(sensedPeer);
+    REQUIRE(committedPoint);
+    REQUIRE(terminal);
+    CHECK_FALSE(terminal->stale);
+    REQUIRE(terminal->query == query.Value().Id());
+    REQUIRE(terminal->winners.size() == 1);
+    const auto winner = terminal->winners.front().itemIndex;
+    const auto candidate = std::ranges::find(terminal->candidates, winner, &QueryDebugCandidate::index);
+    REQUIRE(candidate != terminal->candidates.end());
+    CHECK(candidate->point == committedPoint);
+    CHECK(std::ranges::any_of(terminal->stages, [=](const auto &stage) {
+        return stage.candidateIndex == winner && stage.score.stage == navigationStage && stage.score.status == QueryScoreStatus::Eligible;
+    }));
+    play.Stop();
+    CHECK_FALSE(play.SceneView());
     lifecycle.Shutdown();
 }
 #endif

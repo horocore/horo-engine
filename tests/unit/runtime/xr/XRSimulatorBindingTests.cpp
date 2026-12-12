@@ -124,6 +124,147 @@ namespace {
         REQUIRE(host.router.ReadAction(host.context, host.action.id).x == 0.5F);
     }
 
+    TEST_CASE("Simulator separates controller loss from projection loss in live and replayed Input", "[xr][simulator][bindings][loss]") {
+        enum class Fault {
+            Projection,
+            Tracking,
+            Disconnect
+        };
+        const auto fault = GENERATE(Fault::Projection, Fault::Tracking, Fault::Disconnect);
+        BoundHost host;
+        const auto tracked = host.Controls();
+        auto lost = tracked;
+        if (fault == Fault::Projection)
+            lost.views[0].orientationValid = false;
+        else {
+            lost.sources[1].pose.positionValid = false;
+            lost.sources[1].pose.orientationValid = false;
+            lost.sources[1].state = fault == Fault::Disconnect ? XRTrackedDeviceState::Disconnected : XRTrackedDeviceState::TrackingLost;
+        }
+        if (fault == Fault::Disconnect)
+            lost.actions[0] = {0, XRTrackedDeviceRole::LeftController, XRTrackedActionKind::Vector2, false, 0, 0};
+        const std::array steps{tracked, lost, tracked};
+        const auto replay = GENERATE(false, true);
+        if (replay) {
+            const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
+            REQUIRE(scenario.HasValue());
+            const auto encoded = EncodeXRSimulatorScenario(scenario.Value());
+            REQUIRE(encoded.HasValue());
+            const auto imported = ParseXRSimulatorScenario(encoded.Value());
+            REQUIRE(imported.HasValue());
+            REQUIRE(host.runtime->LoadScenario(imported.Value()).HasValue());
+            REQUIRE(host.runtime->Replay().HasValue());
+        }
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        const auto port = host.router.ActionCollection(host.context);
+        REQUIRE(port.HasValue());
+        const auto session = host.candidate->Session();
+        const auto revision = host.candidate->Revision();
+        const auto projection = XRInputProjection::Create(port.Value(), session, *host.candidate->Current(), revision);
+        REQUIRE(projection.HasValue());
+
+        XRDeviceId controller;
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            CAPTURE(index);
+            if (!replay)
+                REQUIRE(host.runtime->SetControls(steps[index]).HasValue());
+            const auto cutoff = Cutoff(index + 1);
+            const auto advanced = replay ? host.runtime->Tick(cutoff) : host.runtime->Step(cutoff);
+            REQUIRE(advanced.HasValue());
+            REQUIRE(advanced.Value().consumed);
+            const bool projectionLost = index == 1 && fault == Fault::Projection;
+            const bool active = index != 1 || projectionLost;
+            REQUIRE(advanced.Value().frame.actionCount == 1);
+            CHECK(advanced.Value().frame.actions[0].active == active);
+            CHECK(advanced.Value().frame.frame.acquiredImages == (projectionLost ? 0 : 1));
+            const auto *snapshot = host.runtime->Tracking();
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->Actions().size() == 1);
+            if (index == 0)
+                controller = snapshot->Actions()[0].device;
+            const auto currentController = snapshot->Actions()[0].device;
+            if (index == 2 && fault == Fault::Disconnect) {
+                CHECK(currentController.slot.index == controller.slot.index);
+                CHECK(currentController.slot.generation > controller.slot.generation);
+                CHECK(QueryXRTrackedPose(*snapshot, controller, XRTrackedPoseKind::Grip, session, snapshot->Revision(),
+                                         snapshot->WorldOriginRevision())
+                          .HasError());
+            } else
+                CHECK(currentController == controller);
+            CHECK(snapshot->Actions()[0].active == active);
+
+            host.collector.BeginFrame(index + 1);
+            auto opened = port.Value().Begin(host.collector.Commit());
+            REQUIRE(opened.HasValue());
+            auto frame = std::move(opened).Value();
+            REQUIRE(projection.Value().Append(*snapshot, session, snapshot->Revision(), snapshot->WorldOriginRevision(), revision, frame)
+                        .HasValue());
+            REQUIRE(frame.Commit().HasValue());
+            const auto &action = host.router.ReadAction(host.context, host.action.id);
+            CHECK(action.x == (active ? 0.5F : 0.0F));
+            CHECK(action.y == (active ? -0.25F : 0.0F));
+        }
+        REQUIRE(host.runtime->StopCapture().HasValue());
+        const auto recorded = host.runtime->RecordedScenario();
+        REQUIRE(recorded.HasValue());
+        REQUIRE(recorded.Value().Steps().size() == steps.size());
+        const auto &recordedLoss = recorded.Value().Steps()[1];
+        CHECK(recordedLoss.views[0].orientationValid == lost.views[0].orientationValid);
+        CHECK(recordedLoss.sources[1].state == lost.sources[1].state);
+        CHECK(recordedLoss.actions[0].active == lost.actions[0].active);
+        CHECK(recordedLoss.actions[0].x == lost.actions[0].x);
+    }
+
+    TEST_CASE("Simulator replay preserves independent grip and aim loss on the same controller", "[xr][simulator][bindings][loss]") {
+        BoundHost host;
+        auto tracked = host.Controls();
+        tracked.sources[3] = tracked.sources[2];
+        tracked.sources[2] = tracked.sources[1];
+        tracked.sources[2].kind = XRTrackedPoseKind::Aim;
+        ++tracked.sourceCount;
+        auto partial = tracked;
+        const auto lost = GENERATE(XRTrackedPoseKind::Grip, XRTrackedPoseKind::Aim);
+        auto &lostSource = partial.sources[lost == XRTrackedPoseKind::Grip ? 1 : 2];
+        lostSource.state = XRTrackedDeviceState::TrackingLost;
+        lostSource.pose.positionValid = false;
+        lostSource.pose.orientationValid = false;
+        auto contradictory = partial;
+        contradictory.sources[lost == XRTrackedPoseKind::Grip ? 1 : 2].state = XRTrackedDeviceState::Disconnected;
+        const std::array invalidSteps{contradictory};
+        REQUIRE(XRSimulatorScenario::Create({.steps = invalidSteps, .bindings = host.Fingerprint()}).HasError());
+        const std::array steps{tracked, partial, tracked};
+        const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
+        REQUIRE(scenario.HasValue());
+        const auto encoded = EncodeXRSimulatorScenario(scenario.Value());
+        REQUIRE(encoded.HasValue());
+        const auto imported = ParseXRSimulatorScenario(encoded.Value());
+        REQUIRE(imported.HasValue());
+        REQUIRE(host.runtime->LoadScenario(imported.Value()).HasValue());
+        REQUIRE(host.runtime->Replay().HasValue());
+
+        XRDeviceId controller;
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            CAPTURE(index);
+            const auto advanced = host.runtime->Tick(Cutoff(index + 1));
+            REQUIRE(advanced.HasValue());
+            REQUIRE(advanced.Value().consumed);
+            const auto *snapshot = host.runtime->Tracking();
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->Actions().size() == 1);
+            const auto &action = snapshot->Actions().front();
+            CHECK(action.active);
+            CHECK(action.x == 0.5F);
+            if (index == 0)
+                controller = action.device;
+            CHECK(action.device == controller);
+            for (const auto kind : {XRTrackedPoseKind::Grip, XRTrackedPoseKind::Aim}) {
+                const auto pose = QueryXRTrackedPose(*snapshot, controller, kind, snapshot->Session(), snapshot->Revision(),
+                                                      snapshot->WorldOriginRevision());
+                CHECK(pose.HasValue() == (index != 1 || kind != lost));
+            }
+        }
+    }
+
     TEST_CASE("Simulator persisted binding ordinals reject changed semantic schema and accept fresh genuine sessions",
               "[xr][simulator][bindings]") {
         BoundHost first;
@@ -148,6 +289,77 @@ namespace {
             REQUIRE(other.Fingerprint() != fingerprint);
             REQUIRE(other.runtime->LoadScenario(artifact).HasError());
         }
+    }
+
+    TEST_CASE("Simulator scenario replacement retires held interactive actions before explicit replay",
+              "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        const auto artifact = host.Artifact();
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        REQUIRE(host.runtime->Tracking()->Actions().front().active);
+        const auto previous = host.runtime->Snapshot().session.session;
+
+        REQUIRE(host.runtime->LoadScenario(artifact).HasValue());
+        REQUIRE(host.runtime->Snapshot().session.session != previous);
+        REQUIRE(host.runtime->Tracking() == nullptr);
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        CHECK(host.runtime->Tracking()->Actions().empty());
+
+        REQUIRE(host.runtime->Replay().HasValue());
+        REQUIRE(host.runtime->Tick(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        CHECK(host.runtime->Tracking()->Actions().front().active);
+        CHECK(host.runtime->Tracking()->Actions().front().x == 0.5F);
+    }
+
+    TEST_CASE("Simulator resets interactive controls independently of stale replay bindings", "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        constexpr std::array startup{XRSessionEvent::Started, XRSessionEvent::BecameVisible, XRSessionEvent::BecameFocused};
+        const std::array steps{Event(startup[0]), Event(startup[1]), Event(startup[2]), host.Controls()};
+        const auto artifact =
+            XRSimulatorScenario::Create({.initialState = XRSimulatorInitialState::Ready, .steps = steps, .bindings = host.Fingerprint()});
+        REQUIRE(artifact.HasValue());
+        REQUIRE(host.runtime->LoadScenario(artifact.Value()).HasValue());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        const auto previous = host.runtime->Snapshot().session.session;
+        host.action.id = Input::ActionId{"gameplay.look"};
+        REQUIRE(host.router.SetActionMap({host.action}).HasValue());
+
+        const auto reset = host.runtime->Reset();
+        REQUIRE(reset.HasValue());
+        const auto replacement = host.runtime->Snapshot();
+        CHECK(replacement.session.session != previous);
+        CHECK(replacement.session.state == XRSessionState::Ready);
+        CHECK(replacement.playback == XRSimulatorPlayback::Paused);
+        CHECK(host.Fingerprint() != artifact.Value().BindingFingerprint());
+        CHECK(host.runtime->Controls().actionCount == 0);
+        CHECK(host.runtime->Tracking() == nullptr);
+
+        std::uint64_t serial = 1;
+        for (const auto event : startup) {
+            REQUIRE(host.runtime->SetControls(Event(event)).HasValue());
+            REQUIRE(host.runtime->Step(Cutoff(serial++)).Value().consumed);
+        }
+        REQUIRE(host.runtime->Step(Cutoff(serial++)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        CHECK(host.runtime->Tracking()->Actions().empty());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(serial)).Value().consumed);
+        const auto *interactive = host.runtime->Tracking();
+        REQUIRE(interactive);
+        REQUIRE(interactive->Actions().size() == 1);
+        CHECK(interactive->Actions().front().active);
+
+        const auto replay = host.runtime->Replay();
+        REQUIRE(replay.HasError());
+        CHECK(ErrorChainContains(replay.ErrorValue(), XRErrors::OperationIncompatible.domain, XRErrors::OperationIncompatible.code));
+        CHECK(host.runtime->Snapshot().session.session == replacement.session.session);
+        CHECK(host.runtime->Tracking() == interactive);
     }
 
     TEST_CASE("Simulator rejects forged binding ordinals before replacing a published session", "[xr][simulator][bindings]") {

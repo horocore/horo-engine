@@ -1,3 +1,4 @@
+#include "OpenXRFrameMetricsTestSupport.h"
 #include "OpenXRSwapchain.h"
 #include "support/OpenXRSwapchainTestSupport.h"
 
@@ -19,6 +20,7 @@ namespace Horo::Tests::OpenXR {
             bool selectAbsentFormat{};
             std::uint32_t imports{};
             std::uint32_t retirements{};
+            std::function<void()> onImport;
 
             Result<void> Validate(const NativeSwapchainRequest &) const override {
                 return stale ? Result<void>::Failure(MakeError(XRErrors::CapabilityStale)) : Result<void>::Success();
@@ -43,6 +45,8 @@ namespace Horo::Tests::OpenXR {
                 if (rejectImport)
                     return Result<Render::RenderTextureHandle>::Failure(MakeError(XRErrors::OperationUnavailable));
                 ++imports;
+                if (onImport)
+                    onImport();
                 return Result<Render::RenderTextureHandle>::Success({{1}, 1, imports});
             }
 
@@ -59,6 +63,22 @@ namespace Horo::Tests::OpenXR {
                 return Result<void>::Success();
             }
         };
+
+        NativeSessionPreparation PrepareFoveationSession(Fixture &fixture, std::span<const NativeExtensionRequest> requested) {
+            const auto &preflight = fixture.preflight;
+            const NativeDiscoveryRequest discovery{.selection = {.contractVersion = preflight.ContractVersion(),
+                                                                 .attempt = preflight.Attempt(),
+                                                                 .backend = preflight.Backend(),
+                                                                 .installRecord = preflight.InstallRecord(),
+                                                                 .productProfile = preflight.ProductProfile(),
+                                                                 .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
+                                                   .requestedApi = preflight.LoaderApiVersion(),
+                                                   .extensions = requested};
+            const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+            REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
+            REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
+            return preparation;
+        }
 
         struct SwapchainFixture final {
             Fixture session;
@@ -104,12 +124,13 @@ namespace Horo::Tests::OpenXR {
         enum class Runtime {
             Unavailable,
             MissingDispatch,
+            UnconfirmedDispatch,
             Refuses,
             LosesSession,
             Supports
         };
-        const auto runtime =
-            GENERATE(Runtime::Unavailable, Runtime::MissingDispatch, Runtime::Refuses, Runtime::LosesSession, Runtime::Supports);
+        const auto runtime = GENERATE(Runtime::Unavailable, Runtime::MissingDispatch, Runtime::UnconfirmedDispatch, Runtime::Refuses,
+                                      Runtime::LosesSession, Runtime::Supports);
         Fixture fixture;
         SwapchainScript script;
         ImagePort images;
@@ -121,23 +142,14 @@ namespace Horo::Tests::OpenXR {
         }
         if (runtime == Runtime::MissingDispatch)
             fixture.script.absent = "xrApplyFoveationHTC";
+        if (runtime == Runtime::UnconfirmedDispatch)
+            script.foveationDispatchResult = XR_TIMEOUT_EXPIRED;
         if (runtime == Runtime::Refuses || runtime == Runtime::LosesSession)
             script.fail = "foveation";
         if (runtime == Runtime::LosesSession)
             script.failure = XR_ERROR_SESSION_LOST;
-        const auto &preflight = fixture.preflight;
         const std::array requested{NativeExtensionRequest{extensions.front()}};
-        const NativeDiscoveryRequest discovery{.selection = {.contractVersion = preflight.ContractVersion(),
-                                                             .attempt = preflight.Attempt(),
-                                                             .backend = preflight.Backend(),
-                                                             .installRecord = preflight.InstallRecord(),
-                                                             .productProfile = preflight.ProductProfile(),
-                                                             .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
-                                               .requestedApi = preflight.LoaderApiVersion(),
-                                               .extensions = requested};
-        const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
-        REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
-        REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
+        const auto preparation = PrepareFoveationSession(fixture, requested);
         const auto native = fixture.owner.BorrowPreparedSession(preparation);
         REQUIRE(native.HasValue());
         const Render::RenderTextureDescriptor color{.extent = {800, 600},
@@ -157,6 +169,10 @@ namespace Horo::Tests::OpenXR {
         }
         REQUIRE(staged.HasValue());
         CHECK(staged.Value() == (runtime == Runtime::Supports));
+        if (runtime == Runtime::UnconfirmedDispatch) {
+            CHECK(script.creates == 0);
+            CHECK(script.foveationModes.empty());
+        }
         CHECK(swapchain.Acquire().HasError());
         auto request = fixture.Request();
         request.extensions = requested;
@@ -190,11 +206,84 @@ namespace Horo::Tests::OpenXR {
             CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
             REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
             CHECK(script.foveationModes.size() == 3);
-            script.rejectGazeProfile = true;
-            CHECK(swapchain.SetProjectionFoveation(centers).HasError());
-            REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
-            CHECK(script.foveationModes.size() == 5);
-            CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+            SECTION("ordinary custom refusal retains fixed fallback") {
+                script.rejectGazeProfile = GENERATE(false, true);
+                if (!script.rejectGazeProfile)
+                    script.fail = "foveation";
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                script.fail = {};
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+                CHECK(script.foveationModes.size() == 5);
+                CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+            }
+            SECTION("Unknown native profile blocks rendering until a confirmed fixed restore") {
+                const bool restoring = GENERATE(false, true);
+                if (restoring)
+                    REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+                script.fail = "foveation";
+                if (restoring)
+                    REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+                else
+                    REQUIRE(swapchain.SetProjectionFoveation(centers).HasError());
+                script.fail = {};
+                const auto calls = script.calls.size();
+                const auto acquire = swapchain.Acquire();
+                REQUIRE(acquire.HasError());
+                CHECK(acquire.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                CHECK(script.calls.size() == calls);
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+                CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+                REQUIRE(swapchain.Acquire().HasValue());
+                REQUIRE(swapchain.Wait(0).Value());
+                REQUIRE(swapchain.PollRelease().Value());
+            }
+            SECTION("The native profile callback cannot acquire an image or initiate a nested restore") {
+                bool observed{};
+                script.afterCall = [&](std::string_view operation) {
+                    if (operation != "foveation" || observed)
+                        return;
+                    observed = true;
+                    CHECK(swapchain.Acquire().HasError());
+                    CHECK(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+                };
+                REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+                script.afterCall = {};
+                CHECK(observed);
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+            }
+            SECTION("Close withdraws admission but defers destruction until the profile callback returns") {
+                script.afterCall = [&](std::string_view operation) {
+                    if (operation != "foveation")
+                        return;
+                    const auto closed = swapchain.Close();
+                    REQUIRE(closed.HasValue());
+                    CHECK_FALSE(closed.Value());
+                    CHECK(script.destroys == 0);
+                };
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                script.afterCall = {};
+                CHECK(swapchain.Acquire().HasError());
+                CHECK(script.destroys == 0);
+            }
+            SECTION("native loss during either profile update fences new calls") {
+                const auto loss = GENERATE(XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+                const auto restoring = GENERATE(false, true);
+                if (restoring)
+                    REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+                script.fail = "foveation";
+                script.failure = loss;
+                const auto failed = restoring ? swapchain.SetProjectionFoveation(std::nullopt) : swapchain.SetProjectionFoveation(centers);
+                REQUIRE(failed.HasError());
+                CHECK(failed.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(loss))));
+                script.fail = {};
+                const auto calls = script.calls.size();
+                CHECK(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                CHECK(swapchain.Acquire().HasError());
+                CHECK(script.calls.size() == calls);
+                CHECK(script.destroys == 0);
+            }
         } else {
             CHECK(script.creates == script.destroys);
             CHECK(swapchain.AdoptFixedProjection(target).HasError());
@@ -202,6 +291,97 @@ namespace Horo::Tests::OpenXR {
         }
         REQUIRE(swapchain.Close().Value());
         CHECK(script.creates == script.destroys);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
+#if HORO_ENABLE_TELEMETRY
+    TEST_CASE("OpenXR swapchain metrics distinguish native foveation responses without tracking data",
+              "[unit][xr][native][telemetry][foveation]") {
+        using enum NativeSwapchainMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        Fixture fixture;
+        SwapchainScript script;
+        ImagePort images;
+        OpenXRSwapchain swapchain{fixture.owner, images, metrics.handles.swapchain};
+        constexpr std::array extensions{std::string_view{XR_HTC_FOVEATION_EXTENSION_NAME}};
+        constexpr std::array requested{NativeExtensionRequest{extensions.front()}};
+        fixture.script.extraExtensions = extensions;
+        ++fixture.script.extensionCount;
+        const auto preparation = PrepareFoveationSession(fixture, requested);
+        constexpr Render::RenderTextureDescriptor color{.extent = {800, 600},
+                                                        .format = Render::RenderTextureFormat::Rgba8Unorm,
+                                                        .layerCount = 2,
+                                                        .usage = Render::RenderTextureUsage::RenderAttachment};
+        constexpr std::array eyes{Render::FramebufferExtent{800, 540}, Render::FramebufferExtent{760, 600}};
+        REQUIRE(swapchain.StageFixedProjection(preparation, color, 37, eyes, &SwapchainScript::GetProc).Value());
+        auto request = fixture.Request();
+        request.extensions = requested;
+        REQUIRE(fixture.owner.Activate(request).HasValue());
+        REQUIRE(swapchain.AdoptFixedProjection({request.candidate, {0, 1}}).HasValue());
+
+        // A no-op restore and a malformed local request must not count as native attempts.
+        REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+        CHECK(swapchain.SetProjectionFoveation(std::array{Math::Vec2{2, 0}, Math::Vec2{}}).HasError());
+        const std::array centers{Math::Vec2{-0.5F, 0.3F}, Math::Vec2{0.5F, -0.3F}};
+        script.rejectGazeProfile = true;
+        REQUIRE(swapchain.SetProjectionFoveation(centers).HasError());
+        script.rejectGazeProfile = false;
+        REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+        REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+        script.fail = "foveation";
+        script.failure = XR_SESSION_LOSS_PENDING;
+        REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+        REQUIRE(swapchain.Close().Value());
+        REQUIRE(fixture.owner.Close().HasValue());
+        metrics.Finish();
+        CHECK(metrics.sink->Total(FoveationApplied) == 3);
+        CHECK(metrics.sink->Total(FoveationFailed) == 1);
+        CHECK(metrics.sink->Total(FoveationOwnerLost) == 1);
+        REQUIRE(metrics.sink->records.size() == script.foveationModes.size());
+        for (const auto &descriptor : metrics.sink->descriptors) {
+            CHECK(descriptor.name == "horo.xr.native_swapchain");
+            REQUIRE(descriptor.dimensions.size() == 1);
+            CHECK(descriptor.dimensions.front().key == "outcome");
+            CHECK(descriptor.maxSeries == static_cast<std::size_t>(NativeSwapchainMetricOutcome::Count));
+        }
+    }
+#endif
+
+    TEST_CASE("OpenXR fixed foveation stops native work when its prepared owner goes stale", "[unit][xr][native][swapchain][foveation]") {
+        Fixture fixture;
+        SwapchainScript script;
+        ImagePort images;
+        OpenXRSwapchain swapchain{fixture.owner, images};
+        constexpr std::string_view extension = XR_HTC_FOVEATION_EXTENSION_NAME;
+        constexpr std::array extensions{extension};
+        constexpr std::array requested{NativeExtensionRequest{extension}};
+        fixture.script.extraExtensions = extensions;
+        ++fixture.script.extensionCount;
+        const auto preparation = PrepareFoveationSession(fixture, requested);
+        const std::string_view revokeAfter = GENERATE("read-formats", "enumerate", "foveation", "destroy");
+        const bool refused = revokeAfter == "foveation" || revokeAfter == "destroy";
+        if (refused)
+            script.fail = "foveation";
+        script.afterCall = [&](const std::string_view operation) {
+            if (operation == revokeAfter)
+                fixture.script.stale = true;
+        };
+        constexpr Render::RenderTextureDescriptor color{.extent = {800, 600},
+                                                        .format = Render::RenderTextureFormat::Rgba8Unorm,
+                                                        .layerCount = 2,
+                                                        .usage = Render::RenderTextureUsage::RenderAttachment};
+        constexpr std::array eyes{Render::FramebufferExtent{800, 540}, Render::FramebufferExtent{760, 600}};
+        const auto staged = swapchain.StageFixedProjection(preparation, color, 37, eyes, &SwapchainScript::GetProc);
+        CAPTURE(revokeAfter);
+        REQUIRE(staged.HasError());
+        CHECK(staged.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(script.foveationModes.size() == (refused ? 1U : 0U));
+        CHECK(script.destroys == (refused ? 1U : 0U));
+        const unsigned expectedAllocations = revokeAfter == "read-formats" ? 0U : 1U;
+        CHECK(script.creates == expectedAllocations);
+        REQUIRE(swapchain.Close().Value());
+        CHECK(script.destroys == expectedAllocations);
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
@@ -338,6 +518,80 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.destroys == 1);
     }
 
+    TEST_CASE("OpenXR drains an image whose ready wait loses render admission", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        REQUIRE(fixture.owner.Acquire().HasValue());
+        const auto revokeSession = GENERATE(false, true);
+        fixture.script.afterCall = [&](const std::string_view operation) {
+            if (operation == "wait") {
+                fixture.session.script.stale = revokeSession;
+                fixture.images.stale = !revokeSession;
+            }
+        };
+
+        const auto waited = fixture.owner.Wait(0);
+        REQUIRE(waited.HasError());
+        CHECK(waited.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Ready);
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        CHECK(fixture.owner.Import().HasError());
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.images.imports == 0);
+        CHECK(std::ranges::count(fixture.script.calls, "wait") == 1);
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
+    }
+
+    TEST_CASE("Definitive OpenXR swapchain loss fences image work until explicit destruction", "[unit][xr][native][swapchain]") {
+        const std::string_view operation = GENERATE("acquire", "wait", "release");
+        const auto loss = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+        CAPTURE(operation, loss);
+        SwapchainFixture fixture;
+        fixture.Create();
+        fixture.images.complete = true;
+        const auto previous = fixture.Import();
+        REQUIRE(fixture.owner.PollRelease().Value());
+        REQUIRE(fixture.owner.BorrowReleased(previous.image).HasValue());
+
+        const auto checkLoss = [&](const auto &result) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(loss))));
+        };
+        fixture.script.failure = loss;
+        if (operation == "acquire") {
+            fixture.script.fail = operation;
+            checkLoss(fixture.owner.Acquire());
+        } else if (operation == "wait") {
+            REQUIRE(fixture.owner.Acquire().HasValue());
+            fixture.script.fail = operation;
+            checkLoss(fixture.owner.Wait(0));
+        } else {
+            const auto imported = fixture.Import();
+            fixture.images.complete = false;
+            REQUIRE_FALSE(fixture.owner.PollRelease().Value());
+            CHECK(fixture.owner.Current().HasError());
+            fixture.script.fail = operation;
+            fixture.images.complete = true;
+            checkLoss(fixture.owner.PollRelease());
+            CHECK(fixture.owner.BorrowReleased(imported.image).HasError());
+        }
+
+        CHECK(fixture.owner.BorrowReleased(previous.image).HasError());
+        const auto nativeCalls = fixture.script.calls.size();
+        fixture.script.fail = {};
+        CHECK(fixture.owner.Acquire().HasError());
+        CHECK(fixture.owner.Wait(0).HasError());
+        CHECK(fixture.owner.Import().HasError());
+        CHECK(fixture.script.calls.size() == nativeCalls);
+        CHECK(fixture.owner.Close().Value());
+        CHECK(fixture.script.calls.size() == nativeCalls + 1);
+        CHECK(fixture.script.calls.back() == "destroy");
+        CHECK(fixture.script.destroys == 1);
+        CHECK(fixture.images.retirements == (operation == "release" ? 2 : 1));
+    }
+
     TEST_CASE("OpenXR reacquired native index never reuses the old acquisition identity", "[unit][xr][native][swapchain]") {
         SwapchainFixture fixture;
         fixture.Create();
@@ -393,6 +647,22 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.creates == 0);
     }
 
+    TEST_CASE("OpenXR swapchain preparation aborts on loss-pending results before admitting images", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        const auto stage = GENERATE("formats", "read-formats", "create", "enumerate");
+        fixture.script.fail = stage;
+        fixture.script.failure = XR_SESSION_LOSS_PENDING;
+        const auto created = fixture.owner.Create(fixture.request, &SwapchainScript::GetProc);
+        REQUIRE(created.HasError());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Empty);
+        CHECK(fixture.owner.Acquire().HasError());
+        const auto &calls = fixture.script.calls;
+        const bool reachedAllocation = fixture.script.fail == "create" || fixture.script.fail == "enumerate";
+        CHECK(fixture.script.creates == (reachedAllocation ? 1 : 0));
+        CHECK(fixture.script.destroys == fixture.script.creates);
+        CHECK(std::ranges::count(calls, "enumerate") == (fixture.script.fail == "enumerate" ? 1 : 0));
+    }
+
     TEST_CASE("OpenXR import failure and invalid native index keep release obligations", "[unit][xr][native][swapchain]") {
         SwapchainFixture fixture;
         fixture.Create();
@@ -409,6 +679,32 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.images.imports == 0);
         REQUIRE(fixture.owner.PollRelease().Value());
         CHECK(fixture.script.releases == 1);
+    }
+
+    TEST_CASE("OpenXR drains renderer registrations revoked during import", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        REQUIRE(fixture.owner.Acquire().HasValue());
+        REQUIRE(fixture.owner.Wait(0).Value());
+        const auto revokeSession = GENERATE(false, true);
+        fixture.images.onImport = [&] {
+            fixture.session.script.stale = revokeSession;
+            fixture.images.stale = !revokeSession;
+        };
+
+        const auto imported = fixture.owner.Import();
+        REQUIRE(imported.HasError());
+        CHECK(imported.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Imported);
+        CHECK(fixture.script.releases == 0);
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        CHECK(fixture.owner.Current().HasError());
+        fixture.images.complete = true;
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.images.retirements == 1);
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
     }
 
     TEST_CASE("OpenXR render retirement failure revokes publication and remains retryable", "[unit][xr][native][swapchain]") {
@@ -474,10 +770,77 @@ namespace Horo::Tests::OpenXR {
         fixture.script.failure = XR_ERROR_SESSION_LOST;
         CHECK(fixture.owner.Wait(0).HasError());
         CHECK(fixture.owner.Import().HasError());
+        SECTION("swapchain destruction succeeds") {}
+        SECTION("unconfirmed destruction keeps ownership until a successful retry") {
+            fixture.script.fail = "destroy";
+            fixture.script.failure = XR_TIMEOUT_EXPIRED;
+            CHECK(fixture.owner.Close().HasError());
+            CHECK(fixture.script.releases == 0);
+            CHECK(fixture.script.destroys == 0);
+            CHECK(std::ranges::count(fixture.script.calls, "destroy") == 1);
+        }
         fixture.script.fail = {};
         REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.script.calls.back() == "destroy");
         CHECK(fixture.script.releases == 0);
         CHECK(fixture.script.destroys == 1);
+    }
+
+    TEST_CASE("OpenXR confirms release without publishing a compositor receipt after revocation", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        const auto previous = fixture.Import();
+        fixture.images.complete = true;
+        const auto revokeSession = GENERATE(false, true);
+        fixture.script.onRelease = [&] {
+            fixture.session.script.stale = revokeSession;
+            fixture.images.stale = !revokeSession;
+        };
+
+        REQUIRE(fixture.owner.PollRelease().Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Available);
+        CHECK(fixture.script.releases == 1);
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        fixture.script.onRelease = {};
+        CHECK(fixture.owner.BorrowReleased(previous.image).HasError());
+
+        const auto next = fixture.Import();
+        REQUIRE(fixture.owner.PollRelease().Value());
+        CHECK(fixture.owner.BorrowReleased(next.image).HasValue());
+        CHECK(fixture.script.releases == 2);
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.script.releases == 2);
+    }
+
+    TEST_CASE("OpenXR drains a native acquisition revoked before image publication", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        const auto revokeSession = GENERATE(false, true);
+        fixture.script.afterCall = [&](const std::string_view operation) {
+            if (operation == "acquire") {
+                fixture.session.script.stale = revokeSession;
+                fixture.images.stale = !revokeSession;
+            }
+        };
+
+        const auto acquisition = fixture.owner.Acquire();
+        REQUIRE(acquisition.HasError());
+        CHECK(acquisition.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Acquired);
+        CHECK(fixture.script.releases == 0);
+
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        REQUIRE(fixture.owner.Wait(0).Value());
+        CHECK(fixture.owner.Import().HasError());
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.images.imports == 0);
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
+        REQUIRE(fixture.script.imageCalls.size() == 3);
+        CHECK(fixture.script.imageCalls[1].first == "wait");
+        CHECK(fixture.script.imageCalls.back().first == "release");
     }
 
     TEST_CASE("OpenXR stale session device and wrong thread cannot publish imported images", "[unit][xr][native][swapchain]") {

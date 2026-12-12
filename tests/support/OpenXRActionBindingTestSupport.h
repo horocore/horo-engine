@@ -21,10 +21,14 @@ namespace Horo::Tests::OpenXRAction {
         std::vector<std::string> actionNames;
         std::array<XrPath, 2> currentProfiles{};
         XrResult profileResult{XR_SUCCESS};
+        XrResult poseActionResult{XR_SUCCESS};
+        XrResult posePathResult{XR_SUCCESS};
         XrStructureType profileStateType{XR_TYPE_INTERACTION_PROFILE_STATE};
+        std::function<void()> onProfile;
         unsigned liveSets{};
         unsigned liveActions{};
         unsigned suggestions{};
+        std::optional<std::string_view> secondScalarLabel;
         unsigned attaches{};
         unsigned syncs{};
 
@@ -41,15 +45,19 @@ namespace Horo::Tests::OpenXRAction {
         } sample;
 
         struct HapticState final {
-            XrAction action{XR_NULL_HANDLE};
-            XrPath hand{XR_NULL_PATH};
-            XrPath source{XR_NULL_PATH};
+            struct Route final {
+                XrAction action{XR_NULL_HANDLE};
+                XrPath hand{XR_NULL_PATH};
+                XrPath source{XR_NULL_PATH};
+            };
+            std::array<Route, 2> routes;
             XrPath suggestedProfile{XR_NULL_PATH};
             XrHapticVibration vibration{};
             XrResult applyResult{XR_SUCCESS};
             OpenXRActionBindings *revokeOnApply{};
             std::function<void()> onApply;
             XrResult stopResult{XR_SUCCESS};
+            std::function<XrResult(XrPath)> onStop;
             XrResult boundResult{XR_SUCCESS};
             std::uint32_t boundCount{};
             unsigned applies{};
@@ -71,6 +79,8 @@ namespace Horo::Tests::OpenXRAction {
             XrVector3f locatedPosition{1.0F, 2.0F, 3.0F};
             std::optional<XrVector3f> headPosition;
             XrSpace viewSpace{XR_NULL_HANDLE};
+            XrSpace stageSpace{XR_NULL_HANDLE};
+            XrResult stageLocationResult{XR_SUCCESS};
             std::optional<std::array<XrVector3f, 2>> pairedGripPositions;
             std::array<XrSpace, 2> gripSpaces{};
             XrSpaceLocationFlags flags{XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
@@ -104,6 +114,8 @@ namespace Horo::Tests::OpenXRAction {
             active = nullptr;
         }
 
+        std::string_view unconfirmedPath;
+
         static XRAPI_ATTR XrResult XRAPI_CALL StringToPath(XrInstance, const char *path, XrPath *result) {
             const auto status = Script::Record("path");
             if (XR_FAILED(status))
@@ -116,7 +128,9 @@ namespace Horo::Tests::OpenXRAction {
                 found = std::prev(active->paths.end());
             }
             *result = found->second;
-            return XR_SUCCESS;
+            if (active->unconfirmedPath == path)
+                return XR_TIMEOUT_EXPIRED;
+            return std::string_view{path}.ends_with("/grip/pose") ? active->posePathResult : XR_SUCCESS;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL CreateSet(XrInstance, const XrActionSetCreateInfo *info, XrActionSet *set) {
@@ -131,7 +145,7 @@ namespace Horo::Tests::OpenXRAction {
 
         static XRAPI_ATTR XrResult XRAPI_CALL DestroySet(XrActionSet) {
             const auto result = Script::Record("destroy-set");
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->liveSets;
             return result;
         }
@@ -153,17 +167,23 @@ namespace Horo::Tests::OpenXRAction {
                 REQUIRE((label == "Grip" || label == "Aim"));
             } else if (info->actionType == XR_ACTION_TYPE_VIBRATION_OUTPUT) {
                 REQUIRE(std::string_view{info->localizedActionName} == "Vibration");
-                active->haptic.hand = info->subactionPaths[0];
             } else if (!gaze) {
                 REQUIRE(info->actionType == active->sample.expectedType);
-                REQUIRE(std::string_view{info->localizedActionName} == "Select");
+                const bool second = std::string_view{info->actionName} == "horo_action_1";
+                const auto expected = second ? active->secondScalarLabel.value_or("Select") : "Select";
+                REQUIRE(std::string_view{info->localizedActionName} == expected);
             }
             active->actionNames.emplace_back(info->actionName);
-            const auto result = Script::Record("create-action");
+            auto result = Script::Record("create-action");
+            if (result == XR_SUCCESS && info->actionType == XR_ACTION_TYPE_POSE_INPUT && !gaze)
+                result = active->poseActionResult;
             if (XR_SUCCEEDED(result)) {
                 *action = NativeHandle<XrAction>(200 + ++active->liveActions);
-                if (info->actionType == XR_ACTION_TYPE_VIBRATION_OUTPUT)
-                    active->haptic.action = *action;
+                if (info->actionType == XR_ACTION_TYPE_VIBRATION_OUTPUT) {
+                    const auto hand = info->subactionPaths[0];
+                    const auto index = hand == active->Find("/user/hand/left") ? 0U : 1U;
+                    active->haptic.routes[index] = {*action, hand};
+                }
                 if (gaze)
                     active->gaze.action = *action;
             }
@@ -181,9 +201,9 @@ namespace Horo::Tests::OpenXRAction {
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL DestroyAction(XrAction) {
-            REQUIRE(active->tracking.spaces == 0);
+            CHECK(active->tracking.spaces == 0);
             const auto result = Script::Record("destroy-action");
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->liveActions;
             return result;
         }
@@ -197,13 +217,18 @@ namespace Horo::Tests::OpenXRAction {
                 REQUIRE(suggestions.front().binding == active->Find("/user/eyes_ext/input/gaze_ext/pose"));
                 return Script::Record("suggest-gaze");
             }
-            const auto vibration = std::ranges::find(suggestions, active->haptic.action, &XrActionSuggestedBinding::action);
-            if (vibration != suggestions.end()) {
-                active->haptic.source = vibration->binding;
-                active->haptic.suggestedProfile = info->interactionProfile;
+            unsigned hapticBindings{};
+            for (auto &route : active->haptic.routes) {
+                if (const auto vibration = std::ranges::find(suggestions, route.action, &XrActionSuggestedBinding::action);
+                    route.action != XR_NULL_HANDLE && vibration != suggestions.end()) {
+                    route.source = vibration->binding;
+                    active->haptic.suggestedProfile = info->interactionProfile;
+                    ++hapticBindings;
+                }
             }
             const auto expectedPoses = active->tracking.enabled ? active->tracking.suggestedPoseBindings : 0U;
-            REQUIRE(info->countSuggestedBindings == 1U + expectedPoses + (vibration != suggestions.end() ? 1U : 0U));
+            const auto scalarBindings = active->secondScalarLabel ? 2U : 1U;
+            REQUIRE(info->countSuggestedBindings == scalarBindings + expectedPoses + hapticBindings);
             REQUIRE(info->suggestedBindings[0].action != XR_NULL_HANDLE);
             ++active->suggestions;
             return Script::Record("suggest");
@@ -224,24 +249,28 @@ namespace Horo::Tests::OpenXRAction {
             state->interactionProfile = active->currentProfiles[left->second == hand ? 0 : 1];
             state->type = active->profileStateType;
             const auto result = Script::Record("profile");
+            if (active->onProfile)
+                active->onProfile();
             return XR_FAILED(result) ? result : active->profileResult;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL BoundHaptics(XrSession, const XrBoundSourcesForActionEnumerateInfo *info, uint32_t capacity,
                                                            uint32_t *count, XrPath *sources) {
             REQUIRE(info->type == XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO);
-            REQUIRE(info->action == active->haptic.action);
-            REQUIRE(capacity == 1);
+            const auto &routes = active->haptic.routes;
+            REQUIRE(std::ranges::find(routes, info->action, &HapticState::Route::action) != routes.end());
+            REQUIRE(capacity == 0);
+            REQUIRE(sources == nullptr);
             *count = active->haptic.boundCount;
-            if (*count == 1)
-                sources[0] = active->haptic.source;
             return active->haptic.boundResult;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL ApplyHaptic(XrSession, const XrHapticActionInfo *info, const XrHapticBaseHeader *effect) {
             REQUIRE(info->type == XR_TYPE_HAPTIC_ACTION_INFO);
-            REQUIRE(info->action == active->haptic.action);
-            REQUIRE(info->subactionPath == active->haptic.hand);
+            const auto &routes = active->haptic.routes;
+            const auto route = std::ranges::find(routes, info->action, &HapticState::Route::action);
+            REQUIRE(route != routes.end());
+            REQUIRE(info->subactionPath == route->hand);
             REQUIRE(effect->type == XR_TYPE_HAPTIC_VIBRATION);
             ++active->haptic.applies;
             active->haptic.vibration = *reinterpret_cast<const XrHapticVibration *>(effect);
@@ -255,11 +284,13 @@ namespace Horo::Tests::OpenXRAction {
 
         static XRAPI_ATTR XrResult XRAPI_CALL StopHaptic(XrSession, const XrHapticActionInfo *info) {
             REQUIRE(info->type == XR_TYPE_HAPTIC_ACTION_INFO);
-            REQUIRE(info->action == active->haptic.action);
-            REQUIRE(info->subactionPath == active->haptic.hand);
+            const auto &routes = active->haptic.routes;
+            const auto route = std::ranges::find(routes, info->action, &HapticState::Route::action);
+            REQUIRE(route != routes.end());
+            REQUIRE(info->subactionPath == route->hand);
             ++active->haptic.stops;
             (void)Script::Record("stop-vibration");
-            return active->haptic.stopResult;
+            return active->haptic.onStop ? active->haptic.onStop(route->hand) : active->haptic.stopResult;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Sync(XrSession, const XrActionsSyncInfo *info) {
@@ -337,6 +368,8 @@ namespace Horo::Tests::OpenXRAction {
                 *space = NativeHandle<XrSpace>(300 + ++active->tracking.spaces);
                 if (info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_VIEW)
                     active->tracking.viewSpace = *space;
+                if (info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE && active->tracking.stageSpace == XR_NULL_HANDLE)
+                    active->tracking.stageSpace = *space;
             }
             return result;
         }
@@ -369,7 +402,7 @@ namespace Horo::Tests::OpenXRAction {
 
         static XRAPI_ATTR XrResult XRAPI_CALL DestroySpace(XrSpace) {
             const auto result = Script::Record("destroy-space");
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->tracking.spaces;
             return result;
         }
@@ -410,7 +443,8 @@ namespace Horo::Tests::OpenXRAction {
             velocity->angularVelocity = {0.0F, 5.0F, 0.0F};
             if (active->sample.reentrantOwner)
                 active->sample.closeRejected = active->sample.reentrantOwner->Close().HasError();
-            return Script::Record("locate-space");
+            const auto result = Script::Record("locate-space");
+            return base == active->tracking.stageSpace && result == XR_SUCCESS ? active->tracking.stageLocationResult : result;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL GetProc(XrInstance instance, const char *name, PFN_xrVoidFunction *function) {
@@ -449,7 +483,7 @@ namespace Horo::Tests::OpenXRAction {
             if (found == entries.end())
                 return Script::GetProc(instance, name, function);
             *function = found->function;
-            return XR_SUCCESS;
+            return Script::active->malformedDispatch == name ? XR_TIMEOUT_EXPIRED : XR_SUCCESS;
         }
 
         XrPath Find(std::string_view name) const {

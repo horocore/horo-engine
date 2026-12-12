@@ -1,6 +1,7 @@
 #include "Horo/Agent/ReferenceModelProviders.h"
 
 #include "Horo/Security/CredentialStore.h"
+#include "ReferenceModelEndpoint.h"
 #include "ReferenceModelStream.h"
 
 #include <algorithm>
@@ -27,6 +28,8 @@ namespace Horo::Agent {
         using Detail::Protocol;
         using Detail::StreamParser;
         constexpr std::size_t kMaximumDiscoveryBytes = 1U << 20U;
+        constexpr std::size_t kMaximumDiscoveredModels = 64;
+        constexpr std::size_t kMaximumModelIdBytes = 256;
 
         using CredentialBytesResolver = std::function<Security::SecureBytes(std::string_view)>;
 
@@ -101,9 +104,13 @@ namespace Horo::Agent {
 
         /** @brief Keeps endpoint admission independent from credentials, query text and local transport policy. */
         bool ValidEndpoint(std::string_view endpoint, Protocol protocol, const bool local) {
-            const bool secure = endpoint.starts_with("https://");
-            return endpoint.size() >= 9 && (secure || local) && (protocol != Protocol::Ollama || local) &&
-                   endpoint.find_first_of("@?#\\") == std::string_view::npos;
+            constexpr std::string_view https = "https://";
+            const bool secure = endpoint.starts_with(https) && endpoint.size() > https.size() && endpoint[https.size()] != '/';
+            const auto invalidByte = [](const unsigned char byte) {
+                return byte <= 0x20 || byte == 0x7f;
+            };
+            return (secure || local) && (protocol != Protocol::Ollama || local) &&
+                   endpoint.find_first_of("@?#\\") == std::string_view::npos && std::ranges::none_of(endpoint, invalidByte);
         }
 
         /** @brief Validates the endpoint and timeout before accessing credential material. */
@@ -399,6 +406,26 @@ namespace Horo::Agent {
             return payload;
         }
 
+        /** @brief Keeps the first usable entry for each model and bounds the owned inventory. */
+        void ReadDiscoveredModels(const Json &records, const char *nameKey, ProviderDiscovery &discovery) {
+            for (const auto &record : records) {
+                if (!record.is_object())
+                    continue;
+                const auto name = record.find(nameKey);
+                if (name == record.end() || !name->is_string())
+                    continue;
+                const auto &id = name->get_ref<const std::string &>();
+                if (id.empty() || id.size() > kMaximumModelIdBytes || id.find_first_of("\r\n\t") != std::string::npos ||
+                    id.find('\0') != std::string::npos)
+                    continue;
+                if (std::ranges::find(discovery.models, id, &ModelDescriptor::id) != discovery.models.end())
+                    continue;
+                discovery.models.emplace_back(id, discovery.features, std::nullopt);
+                if (discovery.models.size() == kMaximumDiscoveredModels)
+                    return;
+            }
+        }
+
         /** @brief One concrete HTTP adapter instance; protocol wire types stay target-private. */
         class ReferenceProvider final : public IModelProvider {
         public:
@@ -426,6 +453,10 @@ namespace Horo::Agent {
                 }
                 std::string body;
                 const auto credential = ResolveCredential();
+                if (cancellation.stop_requested()) {
+                    discovery.outcome = {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+                    return discovery;
+                }
                 if (m_protocol == Protocol::OpenAI && !ValidBearer(credential)) {
                     discovery.outcome = {ModelError{ModelErrorCode::CredentialUnavailable, "Model credential unavailable", std::nullopt}};
                     return discovery;
@@ -443,14 +474,7 @@ namespace Horo::Agent {
                     discovery.outcome = {ModelError{ModelErrorCode::Protocol, "Invalid model discovery response", std::nullopt}};
                     return discovery;
                 }
-                for (const auto &item : response[key]) {
-                    if (!item.is_object())
-                        continue;
-                    const auto nameKey = m_protocol == Protocol::Ollama ? "name" : "id";
-                    if (!item.contains(nameKey) || !item[nameKey].is_string())
-                        continue;
-                    discovery.models.emplace_back(item[nameKey].get<std::string>(), m_config.enabledFeatures, std::nullopt);
-                }
+                ReadDiscoveredModels(response[key], m_protocol == Protocol::Ollama ? "name" : "id", discovery);
                 return discovery;
             }
 
@@ -468,6 +492,8 @@ namespace Horo::Agent {
                 if (payload.is_null())
                     return {ModelError{ModelErrorCode::InvalidRequest, "Invalid tool schema or conversation history", std::nullopt}};
                 const auto credential = ResolveCredential();
+                if (cancellation.stop_requested())
+                    return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
                 if (m_protocol == Protocol::OpenAI && !ValidBearer(credential))
                     return {ModelError{ModelErrorCode::CredentialUnavailable, "Model credential unavailable", std::nullopt}};
                 const std::string body = payload.dump();
@@ -508,6 +534,11 @@ namespace Horo::Agent {
             std::atomic<std::uint64_t> m_nextInvocation{1};
         };
     }  // namespace
+
+    /** @copydoc IsReviewableOllamaEndpoint */
+    bool IsReviewableOllamaEndpoint(const std::string_view endpoint) {
+        return ValidEndpoint(endpoint, Protocol::Ollama, IsLoopbackEndpoint(endpoint));
+    }
 
     /** @copydoc CreateOllamaModelProvider */
     std::unique_ptr<IModelProvider> CreateOllamaModelProvider(ModelProviderConfig config) {

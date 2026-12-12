@@ -1,6 +1,7 @@
 #include "EditorVulkanXrViewportAccess.h"
 #include "EditorXrTrackingRoot.h"
 #include "Horo/Foundation/Assertions.h"
+#include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
 #include "Horo/Runtime/Render/RenderOriginScene.h"
 #include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRPlayFrameState.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <new>
 
 namespace Horo::Application::Internal {
     using namespace XR;
@@ -92,11 +94,7 @@ namespace Horo::Application::Internal {
                     state_->Retire(*host_);
                 return;
             }
-            host_->lastReferenceChange_.reset();
-            state_->published = true;
-            host_->input_.admitted = true;
-            const auto decision = state_->projection->plan.Decision(XRCapability::FixedFoveation);
-            host_->composition_.metrics.RecordFixedFoveationPlan(decision.state);
+            state_->Publish(*host_);
         }
 
         void Shutdown() noexcept override {
@@ -143,36 +141,11 @@ namespace Horo::Application::Internal {
         }
 
     private:
-        /** @brief Retires an unpublished Play attempt until its candidate takes responsibility. */
-        class PreparationScope final {
-        public:
-            PreparationScope(OpenXRPlayHost &owner, const std::shared_ptr<SceneState> &state) noexcept : owner_(owner), state_(state) {}
-
-            PreparationScope(const PreparationScope &) = delete;
-            PreparationScope &operator=(const PreparationScope &) = delete;
-
-            ~PreparationScope() noexcept {
-                if (state_)
-                    state_->Retire(owner_);
-            }
-
-            void Accept() noexcept {
-                state_.reset();
-            }
-
-        private:
-            OpenXRPlayHost &owner_;
-            std::shared_ptr<SceneState> state_;
-        };
-
         /** @brief Prepares the exact Scene/native candidate under the existing host rollback scope. */
         [[nodiscard]] Result<std::shared_ptr<SceneState>> PrepareCurrent(const Runtime::RuntimeSceneDefinition &definition,
                                                                          const Runtime::RuntimeSceneView &candidate);
         /** @brief Prepares geometry and calibration from the same mounted World occurrence. */
         [[nodiscard]] Result<std::shared_ptr<SceneState>> PrepareMounted(const Runtime::RuntimeSceneView &candidate) const;
-        /** @brief Runs the common unpublished native preparation under the existing rollback owner. */
-        [[nodiscard]] Result<std::shared_ptr<SceneState>> PrepareState(std::shared_ptr<SceneState> state,
-                                                                       const NativeTrackingSpaceRequest &tracking) const;
         OpenXRPlayHost *host_;
         Editor::EditorMountedXrGeometryCapture mounted_;
     };
@@ -255,11 +228,145 @@ namespace Horo::Application::Internal {
         return std::make_unique<SceneParticipant>(*this, std::move(mounted));
     }
 
+    /** @copydoc OpenXRPlayHost::OwnsEditorPreview */
+    bool OpenXRPlayHost::OwnsEditorPreview() const noexcept {
+        return scene_ && scene_->purpose == ScenePurpose::EditorPreview;
+    }
+
+    /** @copydoc OpenXRPlayHost::EditorPreviewGeometryCurrent */
+    bool OpenXRPlayHost::EditorPreviewGeometryCurrent() const noexcept {
+        if (!scene_->geometry->sourceScene.IsCurrent())
+            return false;
+        try {
+            return scene_->geometry->ValidateSource().HasValue();
+        } catch (...) {
+            return false;
+        }
+    }
+
+    /** @copydoc OpenXRPlayHost::HasCurrentEditorPreview */
+    bool OpenXRPlayHost::HasCurrentEditorPreview(const XRSessionSnapshot &session) const noexcept {
+        if (closing_ || eventsPending_ || !input_.admitted || input_.play != Editor::EditorPlayState::Idle || !OwnsEditorPreview() ||
+            !scene_->published || scene_->retiring || !session.admitsFrames || !session.admitsActions ||
+            !session.capabilityRevision.IsValid() || session.session != scene_->session)
+            return false;
+        const auto &world = scene_->worldReference;
+        return world.id.IsValid() && world.id.session == session.session && world.kind == XRSpaceKind::World &&
+               world.worldOriginRevision == input_.origin && EditorPreviewGeometryCurrent();
+    }
+
+    /** @copydoc OpenXRPlayHost::WithdrawEditorPreviewEvidence */
+    void OpenXRPlayHost::WithdrawEditorPreviewEvidence() noexcept {
+        if (!OwnsEditorPreview() || !scene_->editorPreview)
+            return;
+        scene_->editorPreview->cancellation.RequestCancellation();
+        scene_->editorPreview.reset();
+    }
+
+    /** @copydoc OpenXRPlayHost::ReconcileEditorPreviewEvidence */
+    void OpenXRPlayHost::ReconcileEditorPreviewEvidence(const bool trackedPrediction) {
+        if (!OwnsEditorPreview())
+            return;
+        const auto session = sessions_->Snapshot();
+        const bool current = HasCurrentEditorPreview(session);
+        auto &publication = scene_->editorPreview;
+        if (publication && (!current || publication->capabilities != session.capabilityRevision ||
+                            publication->world != scene_->worldReference || publication->cancellation.Token().IsCancellationRequested()))
+            WithdrawEditorPreviewEvidence();
+        if (trackedPrediction && current && !publication)
+            publication.emplace(SceneState::EditorPreviewPublication{session.capabilityRevision, scene_->worldReference,
+                                                                     CancellationSource{scene_->preparationCancellation.Token()}});
+    }
+
+    /** @copydoc OpenXRPlayHost::ReconcileEditorPreview */
+    Result<void> OpenXRPlayHost::ReconcileEditorPreview(const Runtime::RuntimeSceneView *preview,
+                                                        const Editor::EditorXrSceneReviewGhosts *ghosts) {
+        if (auto lane = Lane(); lane.HasError())
+            return lane;
+        if (!preview) {
+            const auto retired = RetireEditorPreview();
+            return retired.HasError() ? Result<void>::Failure(retired.ErrorValue()) : Result<void>::Success();
+        }
+        if (input_.play != Editor::EditorPlayState::Idle || (scene_ && !OwnsEditorPreview()))
+            return Result<void>::Success();
+        if (!preview->IsCurrent())
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        const EditorPreviewRevision revision{preview->RuntimeId(), preview->DefinitionRevision(), preview->StructuralRevision()};
+        const Operation operation{*this};
+        if (scene_) {
+            const auto &source = scene_->geometry->sourceScene;
+            if (!scene_->retiring && source.SameIncarnation(*preview) && source.StructuralRevision() == revision.structural &&
+                EditorPreviewGeometryCurrent()) {
+                scene_->ReconcileEditorReviewGhosts(ghosts);
+                return Result<void>::Success();
+            }
+            scene_->Retire(*this);
+            const auto retired = SceneState::ProgressRetirement(*this);
+            if (retired.HasError())
+                return Result<void>::Failure(retired.ErrorValue());
+            return Result<void>::Success();
+        }
+        if (failedEditorPreview_ == revision || !input_.port || !input_.geometry || input_.editorPreviewNeutralPending ||
+            setupCleanupPending_ || queuedSetupTest_.value)
+            return Result<void>::Success();
+        if (instanceLost_) {
+            failedEditorPreview_ = revision;
+            return Result<void>::Failure(MakeError(XRErrors::RuntimeUnavailable));
+        }
+        if (auto admitted = AdmitReferenceReplacement(); admitted.HasError())
+            return admitted;
+        failedEditorPreview_ = revision;
+        const auto prepared = PrepareAuthoredScene(*preview, ScenePurpose::EditorPreview);
+        if (prepared.HasError())
+            return Result<void>::Failure(prepared.ErrorValue());
+        prepared.Value()->Publish(*this);
+        scene_->ReconcileEditorReviewGhosts(ghosts);
+        failedEditorPreview_.reset();
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRPlayHost::RetireEditorPreview */
+    Result<bool> OpenXRPlayHost::RetireEditorPreview() {
+        if (auto lane = Lane(); lane.HasError())
+            return Result<bool>::Failure(lane.ErrorValue());
+        failedEditorPreview_.reset();
+        if (!OwnsEditorPreview())
+            return Result<bool>::Success(!input_.editorPreviewNeutralPending);
+        const Operation operation{*this};
+        scene_->Retire(*this);
+        const auto retired = SceneState::ProgressRetirement(*this);
+        if (retired.HasError())
+            return retired;
+        return Result<bool>::Success(retired.Value() && !input_.editorPreviewNeutralPending);
+    }
+
+    /** @copydoc OpenXRPlayHost::ReadEditorPreview */
+    std::optional<OpenXREditorPreviewEvidence> OpenXRPlayHost::ReadEditorPreview() const noexcept {
+        if (std::this_thread::get_id() != lane_ || busy_ || !OwnsEditorPreview() || !scene_->editorPreview)
+            return std::nullopt;
+        const auto session = sessions_->Snapshot();
+        const auto &publication = *scene_->editorPreview;
+        if (!HasCurrentEditorPreview(session) || publication.capabilities != session.capabilityRevision ||
+            publication.world != scene_->worldReference) {
+            publication.cancellation.RequestCancellation();
+            return std::nullopt;
+        }
+        const auto token = publication.cancellation.Token();
+        if (token.IsCancellationRequested())
+            return std::nullopt;
+        return OpenXREditorPreviewEvidence{session.session,
+                                           publication.world,
+                                           publication.capabilities,
+                                           scene_->scene,
+                                           scene_->geometry->sourceScene.DefinitionRevision(),
+                                           token};
+    }
+
     /** @copydoc OpenXRPlayHost::UpdateScene */
     Result<void> OpenXRPlayHost::UpdateScene(const Runtime::RuntimeSceneView &scene) {
         if (auto lane = Lane(); lane.HasError())
             return lane;
-        if (!scene_ || !scene_->published || scene_->retiring || scene_->scene != scene.RuntimeId())
+        if (!scene_ || OwnsEditorPreview() || !scene_->published || scene_->retiring || scene_->scene != scene.RuntimeId())
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (auto updated = scene_->geometry->Update(scene); updated.HasError()) {
             scene_->Retire(*this);
@@ -308,6 +415,43 @@ namespace Horo::Application::Internal {
         return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
     }
 
+    /** @copydoc OpenXRPlayHost::SceneState::RenderDrawCapacity */
+    std::size_t OpenXRPlayHost::SceneState::RenderDrawCapacity() const noexcept {
+        const auto base = geometry->Instances().size();
+        return purpose == ScenePurpose::EditorPreview
+                   ? std::min(Render::MaximumMaterialRasterDraws, base + Editor::EditorXrSceneReviewGhosts::MaximumDraws)
+                   : base;
+    }
+
+    /** @copydoc OpenXRPlayHost::SceneState::ReconcileEditorReviewGhosts */
+    void OpenXRPlayHost::SceneState::ReconcileEditorReviewGhosts(const Editor::EditorXrSceneReviewGhosts *ghosts) {
+        if (!ghosts || !ghosts->review || ghosts->lifetime == CancellationToken{} || ghosts->lifetime.IsCancellationRequested() ||
+            ghosts->scene != scene || ghosts->definitionRevision != geometry->sourceScene.DefinitionRevision()) {
+            editorReviewGhosts.reset();
+            return;
+        }
+        if (editorReviewGhosts && editorReviewGhosts->review == ghosts->review && editorReviewGhosts->lifetime == ghosts->lifetime)
+            return;
+        auto &batch = editorReviewGhosts.emplace(ghosts->review, ghosts->lifetime, std::vector<Render::RenderStaticMeshInstance>{});
+        const auto base = geometry->Instances();
+        const auto capacity = RenderDrawCapacity();
+        if (ghosts->draws.empty() || base.size() > capacity || ghosts->draws.size() > capacity - base.size())
+            return;
+        const auto resources = geometry->Resources();
+        if (!std::ranges::all_of(ghosts->draws, [resources](const auto &draw) {
+            return draw.IsValid() && draw.presentation.tintStrength > 0.0F && draw.material == Render::CoreDefaultMaterial &&
+                   std::ranges::find(resources, draw.mesh, &Render::RenderMeshResourceView::handle) != resources.end();
+        }))
+            return;
+        try {
+            batch.draws.reserve(base.size() + ghosts->draws.size());
+            batch.draws.insert(batch.draws.end(), base.begin(), base.end());
+            batch.draws.insert(batch.draws.end(), ghosts->draws.begin(), ghosts->draws.end());
+        } catch (const std::bad_alloc &) {
+            batch.draws.clear();
+        }
+    }
+
     /** @copydoc OpenXRPlayHost::SceneState::PrewarmRenderer */
     Result<void> OpenXRPlayHost::SceneState::PrewarmRenderer(OpenXRPlayHost &host, OpenXRProjectionDraft &draft) {
         using Viewport = Editor::EditorVulkanXrViewportAccess;
@@ -322,7 +466,7 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(device.ErrorValue());
         const auto acquired = ProjectionAcquired(device.Value().graphicsIdentity);
         auto ready = Viewport::PreparePairedTargets(viewport, geometry->Resources(), draft.color, acquired, NativeRelease(acquired),
-                                                    PairedTargets(*writer, acquired), geometry->Instances().size());
+                                                    PairedTargets(*writer, acquired), RenderDrawCapacity());
         if (ready.HasValue()) {
             prewarmedRenderer.emplace(std::move(ready).Value());
             return Result<void>::Success();
@@ -345,7 +489,7 @@ namespace Horo::Application::Internal {
         const auto acquired = ProjectionAcquired(device.Value().graphicsIdentity);
         const auto prepare = [&](const Viewport::AuxiliaryPlan *auxiliary) {
             return Viewport::Prepare(viewport, geometry->Resources(), projection->color, acquired, NativeRelease(acquired),
-                                     host.WantsMotionHistory(plan), auxiliary, geometry->Instances().size());
+                                     host.WantsMotionHistory(plan), auxiliary, RenderDrawCapacity());
         };
         if (const auto &writer = projection->writer) {
             const auto auxiliary = PairedTargets(*writer, acquired);
@@ -401,6 +545,8 @@ namespace Horo::Application::Internal {
             return Output::Failure(MakeError(XRErrors::RuntimeUnavailable, "Reopen the editor to select a fresh XR instance and device."));
         if (owner.setupCleanupPending_)
             return Output::Failure(MakeError(XRSessionErrors::SetupCleanupPending));
+        if (owner.input_.editorPreviewNeutralPending)
+            return Output::Failure(MakeError(XRErrors::OperationUnavailable));
         if (owner.scene_ || !owner.input_.port || !owner.input_.router || candidate.DefinitionRevision() != definition.Revision())
             return Output::Failure(MakeError(XRErrors::OperationIncompatible));
         const Operation operation{owner};
@@ -408,12 +554,21 @@ namespace Horo::Application::Internal {
             return Output::Failure(ready.ErrorValue());
         if (mounted_)
             return PrepareMounted(candidate);
-        if (!owner.input_.geometry)
+        return owner.PrepareAuthoredScene(candidate, ScenePurpose::Play);
+    }
+
+    /** @copydoc OpenXRPlayHost::PrepareAuthoredScene */
+    Result<std::shared_ptr<OpenXRPlayHost::SceneState>> OpenXRPlayHost::PrepareAuthoredScene(const Runtime::RuntimeSceneView &candidate,
+                                                                                             const ScenePurpose purpose) {
+        using Output = Result<std::shared_ptr<SceneState>>;
+        if (!input_.geometry)
             return Output::Failure(MakeError(XRErrors::OperationIncompatible));
-        auto geometry = owner.input_.geometry->Capture(definition.Revision(), candidate);
+        using enum Editor::EditorXrGeometryCapture;
+        const auto capture = purpose == ScenePurpose::EditorPreview ? AuthoredAndReviewPrimitives : AuthoredOnly;
+        auto geometry = input_.geometry->Capture(candidate.DefinitionRevision(), candidate, capture);
         if (geometry.HasError())
             return Output::Failure(geometry.ErrorValue());
-        auto root = Editor::ResolveXrTrackingRoot(candidate, owner.composition_.trackingRoot);
+        auto root = Editor::ResolveXrTrackingRoot(candidate, composition_.trackingRoot);
         if (root.HasError())
             return Output::Failure(root.ErrorValue());
         // This revision derives from the actual canonical Scene occurrence; no parallel Scene/origin counter is issued.
@@ -423,9 +578,10 @@ namespace Horo::Application::Internal {
             return Output::Failure(origin.ErrorValue());
 
         auto state = std::make_shared<SceneState>();
+        state->purpose = purpose;
         state->scene = sceneIdentity;
         state->geometry.emplace(SceneGeometry{.authored = std::move(geometry).Value(), .sourceScene = candidate});
-        return PrepareState(std::move(state), {origin.Value(), XRSpaceKind::Local, root.Value()});
+        return StageScene(std::move(state), {origin.Value(), XRSpaceKind::Local, root.Value()});
     }
 
     /** @copydoc OpenXRPlayHost::SceneParticipant::PrepareMounted */
@@ -461,20 +617,24 @@ namespace Horo::Application::Internal {
         auto &source = state->geometry.emplace(SceneGeometry{.mounted = geometry, .sourceScene = candidate});
         if (!ResolveMountedDrawOwners(candidate, drawEntities, std::span{source.mountedObjects}.first(geometry->scene.instances.size())))
             return Output::Failure(MakeError(XRErrors::IdentityStale, "Mounted XR draw owners do not match the candidate Scene."));
-        return PrepareState(std::move(state), {revision.Value(), XRSpaceKind::Local, originFromLocal});
+        return host_->StageScene(std::move(state), {revision.Value(), XRSpaceKind::Local, originFromLocal});
     }
 
-    /** @copydoc OpenXRPlayHost::SceneParticipant::PrepareState */
-    Result<std::shared_ptr<OpenXRPlayHost::SceneState>> OpenXRPlayHost::SceneParticipant::PrepareState(
-        std::shared_ptr<SceneState> state, const NativeTrackingSpaceRequest &tracking) const {
+    /** @copydoc OpenXRPlayHost::StageScene */
+    Result<std::shared_ptr<OpenXRPlayHost::SceneState>> OpenXRPlayHost::StageScene(std::shared_ptr<SceneState> state,
+                                                                                   const NativeTrackingSpaceRequest &tracking) {
         using Output = Result<std::shared_ptr<SceneState>>;
-        auto &owner = *host_;
-        owner.input_.origin = tracking.origin;
-        owner.scene_ = state;
-        PreparationScope rollback{owner, state};
-        if (auto prepared = state->PrepareResources(owner, tracking); prepared.HasError())
-            return Output::Failure(prepared.ErrorValue());
-        rollback.Accept();
+        input_.origin = tracking.origin;
+        scene_ = state;
+        try {
+            if (auto prepared = state->PrepareResources(*this, tracking); prepared.HasError()) {
+                state->Retire(*this);
+                return Output::Failure(prepared.ErrorValue());
+            }
+        } catch (...) {
+            state->Retire(*this);
+            throw;
+        }
         return Output::Success(std::move(state));
     }
 
@@ -483,12 +643,14 @@ namespace Horo::Application::Internal {
         const auto cancellation = preparationCancellation.Token();
         if (cancellation.IsCancellationRequested())
             return Result<void>::Failure(MakeError(XRSessionErrors::ActivationCancelled));
-        const bool planeConsent = std::exchange(host.planesArmed_, false);
-        const bool anchorConsent = std::exchange(host.spatialAnchorArmed_, false);
-        const bool anchorStorageConsent = std::exchange(host.anchorStorageArmed_, false);
-        const bool gazeConsent = std::exchange(host.gazeArmed_, false);
-        gazeRenderingConsent = std::exchange(host.gazeRenderingArmed_, false) && gazeConsent;
-        passthroughGrant = std::exchange(host.passthroughArmed_, std::nullopt);
+        const bool play = purpose == ScenePurpose::Play;
+        const bool planeConsent = play && std::exchange(host.planesArmed_, false);
+        const bool anchorConsent = play && std::exchange(host.spatialAnchorArmed_, false);
+        const bool anchorStorageConsent = play && std::exchange(host.anchorStorageArmed_, false);
+        const bool gazeConsent = play && std::exchange(host.gazeArmed_, false);
+        gazeRenderingConsent = play && std::exchange(host.gazeRenderingArmed_, false) && gazeConsent;
+        if (play)
+            passthroughGrant = std::exchange(host.passthroughArmed_, std::nullopt);
         if (auto prepared = host.composition_.session.PrepareInput(*host.input_.port, *host.input_.router, *host.composition_.bindings,
                                                                    tracking, gazeConsent);
             prepared.HasError())
@@ -540,8 +702,10 @@ namespace Horo::Application::Internal {
         if (geometry->mounted) {
             if (!tracking.worldFromBase)
                 return Result<void>::Failure(MakeError(XRErrors::PoseInvalid));
-            if (auto calibrated = CalibrateMounted(host, *tracking.worldFromBase); calibrated.HasError())
+            if (auto calibrated = CalibrateMounted(host, *tracking.worldFromBase); calibrated.HasError()) {
+                host.RevokeNativeOwnerAdmission(PoseLocationOwnerLoss(calibrated.ErrorValue()));
                 return calibrated;
+            }
         }
         if (auto valid = Validate(host); valid.HasError())
             return Result<void>::Failure(valid.ErrorValue());
@@ -587,6 +751,8 @@ namespace Horo::Application::Internal {
             retiring || !geometry || !projection || !session.IsValid() || !host.input_.port ||
             host.sessions_->Snapshot().session != session || !host.input_.coordinator || !host.input_.coordinator->Current())
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        if (purpose == ScenePurpose::EditorPreview && !geometry->sourceScene.IsCurrent())
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (auto source = geometry->ValidateSource(); source.HasError())
             return source;
         if (geometry->mounted) {
@@ -599,14 +765,24 @@ namespace Horo::Application::Internal {
         return host.native_.Validate(session);
     }
 
+    /** @copydoc OpenXRPlayHost::SceneState::Publish */
+    void OpenXRPlayHost::SceneState::Publish(OpenXRPlayHost &host) noexcept {
+        host.lastReferenceChange_.reset();
+        published = true;
+        host.input_.admitted = true;
+        const auto decision = projection->plan.Decision(XRCapability::FixedFoveation);
+        host.composition_.metrics.RecordFixedFoveationPlan(decision.state);
+    }
+
     /** @copydoc OpenXRPlayHost::SceneState::Retire */
     void OpenXRPlayHost::SceneState::Retire(OpenXRPlayHost &host) noexcept {
         HORO_INVARIANT_MSG(std::this_thread::get_id() == host.lane_, "XR Scene retirement requires the owner lane");
-        if (host.scene_.get() != this)
+        if (host.scene_.get() != this || retiring)
             return;  // Delayed outgoing Shutdown cannot revoke a replacement Scene.
         Editor::EditorVulkanXrViewportAccess::RevokeMirror(host.composition_.viewport);
         this->retiring = true;
         this->published = false;
+        preparationCancellation.RequestCancellation();
         this->geometry->Revoke();
         host.RevokeSource();
     }
@@ -647,7 +823,8 @@ namespace Horo::Application::Internal {
         host.tracking_.Close(candidate);
         host.input_.coordinator.reset();
         host.input_.origin = {};
-        host.retiredScene_ = host.scene_->scene;
+        if (host.scene_->purpose == ScenePurpose::Play)
+            host.retiredScene_ = host.scene_->scene;
         host.scene_.reset();
         return Result<bool>::Success(true);
     }

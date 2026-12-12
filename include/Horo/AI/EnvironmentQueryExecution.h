@@ -11,6 +11,7 @@
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Sha256.h"
 
+#include <array>
 #include <memory>
 
 namespace Horo::AI {
@@ -21,6 +22,7 @@ namespace Horo::AI {
     struct BuiltinPointQueryReuse final {
         std::shared_ptr<QueryResultCache> cache;
         Sha256Digest artifact;
+        bool allowCachedInspection{}; /**< Passive inspection can read a retained result summary and preserves the cache policy. */
     };
 
     /** @brief Exact owner and immutable query context passed to the host adapter. */
@@ -150,6 +152,7 @@ namespace Horo::AI {
 
     /** @brief Admits one point query using all declared provider tests.
      * @param tests Owned stage preparations. The first source generates the common point batch; later sources only test it.
+     * @details The caller's candidate ceiling and timing mode are validated before the providers' narrower limits are applied.
      */
     [[nodiscard]] Result<std::unique_ptr<QueryExecution>> AdmitPreparedPointQuery(
         const EnvironmentQueryPlan &plan, const QuerySchemaRegistry &registry, QueryExecutionInputs inputs, QueryExecutionSettings settings,
@@ -209,7 +212,7 @@ namespace Horo::AI {
         AgentHandle agent;
         Runtime::SceneRuntimeId scene;
         std::uint64_t contextRevision{};
-        std::weak_ptr<const QueryContextSnapshot> sourceContext; /**< Publication identity for cache admission; owns no context lifetime. */
+        std::weak_ptr<const QueryContextSnapshot> sourceContext; /**< Exact source identity for cache admission and BlackboardSync. */
         QueryGeneratorProvenance generator;
         std::size_t generated{};
         std::size_t evaluated{};
@@ -217,6 +220,7 @@ namespace Horo::AI {
         std::vector<QueryExecutionWinner> winners;
         std::optional<Error> error;
         std::optional<QueryFailureDiagnostic> failure; /**< One representative fault or rejection when no winner was published. */
+        bool requiresOutputAuthorization{}; /**< The original execution carried an output lease. This result is ineligible for reuse. */
     };
 
     /** @brief One sampled candidate, without a live actor reference or custom provider state. */
@@ -249,12 +253,27 @@ namespace Horo::AI {
         std::vector<QueryDebugStage> stages;           /**< Completed test rows in execution order for sampled candidates. */
         std::vector<QueryCandidateScore> winners;      /**< Ranking prefix up to the configured sample bound. */
         std::optional<QueryFailureDiagnostic> failure; /**< Representative terminal diagnostic, without provider data. */
+        bool reusedCachedResult{}; /**< Counts and winners came from an exact cache hit. Stage rows come from evaluated runs. */
+        /** @brief Final score status totals over all evaluated candidates, including unsampled rows.
+         * @details Remains zero for cache hits and outputs requiring read authorization.
+         */
+        std::array<std::size_t, static_cast<std::size_t>(QueryScoreStatus::InvalidScore) + 1> outcomeCounts{};
+
+        /** @brief Adds one fully evaluated candidate to the preview totals.
+         * @param status Final scoring outcome, independent of how many tests ran.
+         */
+        void RecordOutcome(const QueryScoreStatus status) noexcept {
+            const auto index = static_cast<std::size_t>(status);
+            if (index < outcomeCounts.size())
+                ++outcomeCounts[index];
+        }
     };
 
     /** @brief Scene-owner execution of one admitted tactical query with at most one retained provider result.
      * @details Admit during AiDecisionEvaluate, then call Sync and Advance on later ticks in that order.
      * The caller owns scheduling across queries and issues fresh allowances once per tick. Destruction,
-     * cancellation and publication all run on the same owner lane.
+     * cancellation and publication all run on the same owner lane. Reentrant Sync and Advance calls during
+     * those phases are ignored. Provider callbacks can still request cancellation.
      */
     class QueryExecution final {
     public:
@@ -297,6 +316,7 @@ namespace Horo::AI {
          * @param tick Current simulation tick. @param finishEarly Explicit early finish request.
          * @return Whether this call published the terminal result.
          * @details Poll exceptions cancel the accepted request and publish a query-local typed failure.
+         * Adaptive point queries can reuse a matching result while waiting for their first generation budget.
          */
         [[nodiscard]] bool Sync(std::uint64_t tick, bool finishEarly = false);
         /** @brief Requests cancellation. Accepted work is revoked immediately on the owner lane. */
@@ -307,13 +327,14 @@ namespace Horo::AI {
          * @param scene Current scene view used to validate captured actor generations.
          * @return Owned snapshot, or empty when capture was disabled.
          * @details No actor handle, raw metric, context value or provider error text is projected. Stale previews
-         * expose no point geometry. The snapshot carries historical evidence only and grants no navigation authority.
+         * expose no point geometry. For read-authorized outputs, the snapshot contains aggregate counts and terminal diagnostics.
+         * The snapshot carries historical evidence only and grants no navigation authority.
          */
         [[nodiscard]] std::optional<QueryDebugSnapshot> ReadDebugSnapshot(const Runtime::RuntimeSceneView &scene) const;
         /** @brief Checks the exact query/task owner and timing supplied at admission. */
         [[nodiscard]] bool MatchesAdmission(QueryId query, AgentHandle agent, std::uint64_t submittedTick,
                                             std::uint64_t deadlineTick) const noexcept;
-        /** @brief Checks whether retained input authority can still be honored. */
+        /** @brief Checks the captured Scene lifetime and structural revision as well as adapter input authority. */
         [[nodiscard]] bool InputsAreCurrent() const noexcept;
 
         /** @brief Returns the live read authority to attach to the derived Blackboard output. */
@@ -332,7 +353,8 @@ namespace Horo::AI {
                                                                                 QueryScoringPlan scoring, QueryExecutionSettings settings,
                                                                                 std::unique_ptr<IOwnerQueryExecutionSource> source,
                                                                                 QueryExecutionMode mode);
-        void BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse);
+        /** @brief Binds reuse to the caller's requested capacity, independently of captured storage bounds. */
+        void BindPointCache(const Runtime::RuntimeSceneView &scene, const BuiltinPointQueryReuse &reuse, std::size_t requestedCandidates);
         [[nodiscard]] bool TryPublishCached();
 
         QueryExecution(QueryExecutionInputs inputs, QueryGeneratorProvenance provenance, QueryScoringPlan scoring,
@@ -350,6 +372,8 @@ namespace Horo::AI {
         /** @brief Enforces the consecutive owner-tick contract before any deterministic completion can be consumed. */
         void ValidateTickSequence(std::uint64_t tick);
         void Generate();
+        /** @brief Validates the complete built-in candidate batch before dispatch or debug publication. */
+        [[nodiscard]] Result<void> ValidateGeneratedItems(std::span<const QueryGeneratedItem> items) const;
         void RecordGenerationFailure(Error error);
         void RecordTestFailure(std::size_t slot, QueryFailurePhase phase, Error error);
         void StartCandidateTest();
@@ -378,6 +402,7 @@ namespace Horo::AI {
         std::uint64_t lastAdvance_{};
         std::size_t nextTest_{};
         std::size_t testWorkUnits_{1};
+        bool inPhase_{};
         bool generated_{};
         bool pending_{};
         bool cancelled_{};

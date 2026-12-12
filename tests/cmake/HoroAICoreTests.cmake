@@ -5,6 +5,7 @@ horo_register_catch_test(HoroAISceneModelTests LABELS "unit;ai;scene;headless;ci
 add_executable(HoroAICoreTests
         support/AllocationProbe.cpp
         unit/runtime/ai/AICanonicalStateTests.cpp
+        unit/runtime/ai/AIEvaluationEvidenceTests.cpp
         unit/runtime/ai/AIIdentityTests.cpp
         unit/runtime/ai/AISceneComponentsTests.cpp
         unit/runtime/ai/AITaskLifecycleTests.cpp

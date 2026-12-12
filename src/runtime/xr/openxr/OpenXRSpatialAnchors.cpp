@@ -74,13 +74,23 @@ namespace Horo::XR::OpenXRInternal {
             }
         }
 
+        constexpr auto ValidLocation = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        constexpr auto TrackedLocation = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+
+        /** @brief Rejects a malformed result header and contradictory position or orientation evidence. */
+        bool ValidLocationEvidence(const XrSpaceLocation &location) noexcept {
+            const auto flags = location.locationFlags;
+            return location.type == XR_TYPE_SPACE_LOCATION && location.next == nullptr &&
+                   (flags & ~(ValidLocation | TrackedLocation)) == 0 &&
+                   (!(flags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) || (flags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) &&
+                   (!(flags & XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT) || (flags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT));
+        }
+
         XRAnchorObservation Observation(const XrSpaceLocation &located, XRRuntimeTime now) {
             using enum XRAnchorLocalization;
-            constexpr auto valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-            constexpr auto tracked = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-            if ((located.locationFlags & valid) != valid)
+            if ((located.locationFlags & ValidLocation) != ValidLocation)
                 return {now, Lost, {}};
-            if ((located.locationFlags & tracked) != tracked)
+            if ((located.locationFlags & TrackedLocation) != TrackedLocation)
                 return {now, Limited, {}};
             const auto &pose = located.pose;
             return {now, Localized,
@@ -111,16 +121,15 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     Result<void> OpenXRNativeSession::SpatialAnchors::Release(Slot &slot) {
-        slot.id = {};
         if (slot.space != XR_NULL_HANDLE) {
             const auto status = destroySpace(slot.space);
-            if (XR_FAILED(status))
+            if (status != XR_SUCCESS)
                 return Result<void>::Failure(AnchorFailure("xrDestroySpace", status));
             slot.space = XR_NULL_HANDLE;
         }
         if (slot.anchor != XR_NULL_HANDLE) {
             const auto status = destroy(slot.anchor);
-            if (XR_FAILED(status))
+            if (status != XR_SUCCESS)
                 return Result<void>::Failure(AnchorFailure("xrDestroySpatialAnchorMSFT", status));
         }
         slot = {};
@@ -215,27 +224,39 @@ namespace Horo::XR::OpenXRInternal {
                                                  world,
                                                  {{x, y, z, w}, {px, py, pz}},
                                                  now.Nanoseconds()};
+        const auto rollback = [&](Error failure, std::optional<XRAnchorWithdrawal> reason) {
+            if (reason)
+                anchors_.Withdraw(*reason);
+            else
+                (void)publication.Value()->Retire(scope, id.Value());
+            if (auto released = anchors_.Release(*free); released.HasError())
+                failure = WithCause(std::move(released).ErrorValue(), std::move(failure));
+            return Outcome::Failure(std::move(failure));
+        };
+
         XrSpatialAnchorMSFT created{XR_NULL_HANDLE};
-        auto status = anchors_.create(session_, &info, &created);
+        const auto status = anchors_.create(session_, &info, &created);
         if (XR_SUCCEEDED(status))
             free->anchor = created;
-        const auto prepared = publication.Value()->CheckScope(scope);
-        if (status == XR_SUCCESS && free->anchor != XR_NULL_HANDLE && prepared.HasValue())
-            status = anchors_.AttachSpace(*free, session_);
-        const auto current = publication.Value()->Read(scope, id.Value(), now);
-        if (status == XR_SUCCESS && free->space != XR_NULL_HANDLE && current.HasValue()) {
-            free->id = id.Value();
-            free->lastSample = now;
-            return id;
-        }
-        if (const auto reason = WithdrawalFor(status))
-            anchors_.Withdraw(*reason);
-        else
-            (void)publication.Value()->Retire(scope, id.Value());
-        auto failure = current.HasError() ? current.ErrorValue() : AnchorFailure("OpenXR anchor creation", status);
-        if (auto released = anchors_.Release(*free); released.HasError())
-            failure = WithCause(std::move(released).ErrorValue(), std::move(failure));
-        return Outcome::Failure(std::move(failure));
+        if (status != XR_SUCCESS || free->anchor == XR_NULL_HANDLE)
+            return rollback(AnchorFailure("xrCreateSpatialAnchorMSFT", status), WithdrawalFor(status));
+
+        // Either native call can outlive the session's composition grant while the logical scope remains focused.
+        if (const auto owner = Validate(scope.space.id.session); owner.HasError())
+            return rollback(owner.ErrorValue(), XRAnchorWithdrawal::ProviderStopped);
+        if (const auto prepared = publication.Value()->CheckScope(scope); prepared.HasError())
+            return rollback(prepared.ErrorValue(), std::nullopt);
+        const auto attached = anchors_.AttachSpace(*free, session_);
+        if (attached != XR_SUCCESS || free->space == XR_NULL_HANDLE)
+            return rollback(AnchorFailure("xrCreateSpatialAnchorSpaceMSFT", attached), WithdrawalFor(attached));
+
+        if (const auto owner = Validate(scope.space.id.session); owner.HasError())
+            return rollback(owner.ErrorValue(), XRAnchorWithdrawal::ProviderStopped);
+        if (const auto current = publication.Value()->Read(scope, id.Value(), now); current.HasError())
+            return rollback(current.ErrorValue(), std::nullopt);
+        free->id = id.Value();
+        free->lastSample = now;
+        return id;
     }
 
     Result<void> OpenXRNativeSession::SampleSpatialAnchor(const XRAnchorScope &scope, XrSpace world, const XRSpatialAnchorId &id,
@@ -265,7 +286,11 @@ namespace Horo::XR::OpenXRInternal {
             }
             return Result<void>::Failure(AnchorFailure("xrLocateSpace(anchor)", status));
         }
-        const bool wellFormed = located.type == XR_TYPE_SPACE_LOCATION && located.next == nullptr;
+        if (const auto currentOwner = Validate(scope.space.id.session); currentOwner.HasError()) {
+            anchors_.Withdraw(XRAnchorWithdrawal::ProviderStopped);
+            return currentOwner;
+        }
+        const bool wellFormed = ValidLocationEvidence(located);
         const auto observation = wellFormed ? Observation(located, now) : XRAnchorObservation{now, XRAnchorLocalization::Lost, {}};
         const bool validPose = !observation.pose || ValidPose(*observation.pose);
         const auto safe = validPose ? observation : XRAnchorObservation{now, XRAnchorLocalization::Lost, {}};
@@ -289,9 +314,12 @@ namespace Horo::XR::OpenXRInternal {
         const auto slot = std::ranges::find(anchors_.slots, id, &SpatialAnchors::Slot::id);
         if (slot == anchors_.slots.end())
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-        const auto retired = publication.Value()->Retire(scope, id);
-        if (retired.HasError())
-            return retired;
+        if (!slot->retiring) {
+            const auto retired = publication.Value()->Retire(scope, id);
+            if (retired.HasError())
+                return retired;
+            slot->retiring = true;
+        }
         return anchors_.Release(*slot);
     }
 

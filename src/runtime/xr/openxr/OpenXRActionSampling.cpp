@@ -54,11 +54,16 @@ namespace Horo::XR::OpenXRInternal {
             devices.size() > XRTrackingSnapshotHardLimits::MaximumDevices)
             return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
         for (std::size_t index = 0; index < devices.size(); ++index) {
-            if (auto identity = ValidateXRSessionObject(devices[index].id, owner_); identity.HasError())
+            const auto &device = devices[index];
+            if (auto identity = ValidateXRSessionObject(device.id, owner_); identity.HasError())
                 return Result<ScalarPlan>::Failure(identity.ErrorValue());
-            if (devices[index].role >= XRTrackedDeviceRole::Count || devices[index].state >= XRTrackedDeviceState::Count ||
-                (devices[index].role != XRTrackedDeviceRole::GenericTracker &&
-                 std::ranges::find(devices.first(index), devices[index].role, &XRTrackedDeviceRecord::role) != devices.first(index).end()))
+            // A hot-plug packet cannot bind two roles or generations to the same physical slot.
+            const auto conflicts = [&](const XRTrackedDeviceRecord &prior) {
+                return prior.id.slot.index == device.id.slot.index ||
+                       (device.role != XRTrackedDeviceRole::GenericTracker && prior.role == device.role);
+            };
+            if (device.role >= XRTrackedDeviceRole::Count || device.state >= XRTrackedDeviceState::Count ||
+                std::ranges::any_of(devices.first(index), conflicts))
                 return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
         }
         ScalarPlan result;
@@ -150,12 +155,19 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRActionBindings::ValidateProfileContinuity */
     Result<void> OpenXRActionBindings::ValidateProfileContinuity(const std::array<XRActiveInteractionProfile, 2> &previous,
                                                                  const std::array<XRActiveInteractionProfile, 2> &current) const {
-        for (std::size_t index = 0; index < previous.size(); ++index) {
-            if (previous[index].role != current[index].role)
+        constexpr std::array roles{XRTrackedDeviceRole::LeftController, XRTrackedDeviceRole::RightController};
+        for (std::size_t index = 0; index < roles.size(); ++index) {
+            if (previous[index].role != roles[index] || current[index].role != roles[index])
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+        }
+        for (std::size_t index = 0; index < roles.size(); ++index) {
             const auto before = previous[index].profile;
             const auto after = current[index].profile;
-            if (before != after && (before.value != 0 || after != fallbackProfile_))
+            if (before == after || (before.value == 0 && after == fallbackProfile_))
+                continue;
+            const auto role = roles[index];
+            if (haptics_[index].native != XR_NULL_HANDLE || std::ranges::find(actions_, role, &Action::role) != actions_.end() ||
+                std::ranges::find(tracking_.actions, role, &PoseAction::role) != tracking_.actions.end())
                 return Result<void>::Failure(MakeError(XRErrors::ActionProfileChanged));
         }
         return Result<void>::Success();
@@ -178,11 +190,14 @@ namespace Horo::XR::OpenXRInternal {
         if (prepared.HasError())
             return Result<NativeScalarActionSamples>::Failure(prepared.ErrorValue());
         SamplingGuard guard{sampling_};
-        if (const auto current = Current(session); current.HasError())
-            return Result<NativeScalarActionSamples>::Failure(current.ErrorValue());
-        const auto profiles = Profiles(session);
+        const auto native = Current(session);
+        if (native.HasError())
+            return Result<NativeScalarActionSamples>::Failure(native.ErrorValue());
+        const auto profiles = dispatch_.ReadProfiles(native.Value().session, hands_, profiles_);
         if (profiles.HasError())
             return Result<NativeScalarActionSamples>::Failure(profiles.ErrorValue());
+        if (auto valid = session_->Validate(session); valid.HasError())
+            return Result<NativeScalarActionSamples>::Failure(valid.ErrorValue());
         NativeScalarActionSamples result;
         result.profiles_ = profiles.Value();
         if (previous)

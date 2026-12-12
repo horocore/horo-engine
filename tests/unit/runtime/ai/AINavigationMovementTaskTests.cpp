@@ -1,3 +1,4 @@
+#include "AITaskSchedulerTestSupport.h"
 #include "AiSceneTestSupport.h"
 #include "BehaviorTreeAsyncTestSupport.h"
 #include "DecisionGraphCompilerTestSupport.h"
@@ -6,6 +7,7 @@
 #include "navigation/NavigationCoordinatorTestFixtures.h"
 
 #include <catch2/generators/catch_generators.hpp>
+#include <stdexcept>
 
 namespace Horo::AI {
     namespace {
@@ -170,6 +172,32 @@ namespace Horo::AI {
         CHECK(snapshot.terminal->cancellationReason == AiTaskCancellationReason::OwnerShutdown);
     }
 
+    TEST_CASE("Binding teardown delivers prior Navigation cancellation or replacement to AI", "[ai][navigation][movement]") {
+        const bool replace = GENERATE(false, true);
+        Fixture fixture;
+        NavigationMovementId expected;
+        {
+            const auto bound = AiNavigationMovementTask::Start(fixture.capability, fixture.agent, fixture.task, *fixture.movement,
+                                                               fixture.Move(), fixture.At(0));
+            REQUIRE(bound.HasValue());
+            expected = fixture.movement->Status().id;
+            if (replace) {
+                const auto replacement = fixture.movement->Start(fixture.Move(), fixture.At(0));
+                REQUIRE(replacement.HasValue());
+                expected = replacement.Value().accepted;
+            } else {
+                REQUIRE(fixture.movement->Cancel(expected));
+            }
+        }
+        const auto snapshot = fixture.capability.InspectTask(fixture.agent, fixture.task).Value();
+        REQUIRE(snapshot.terminal.has_value());
+        CHECK(snapshot.state == AiTaskState::Cancelled);
+        CHECK(snapshot.terminal->cancellationReason ==
+              (replace ? AiTaskCancellationReason::Superseded : AiTaskCancellationReason::ContextCancelled));
+        CHECK(fixture.movement->Status().id == expected);
+        CHECK(fixture.movement->Status().state == (replace ? NavigationMovementState::Querying : NavigationMovementState::Cancelled));
+    }
+
     TEST_CASE("AI movement cancels a queued path before dispatch when either scope retires", "[ai][navigation][movement]") {
         Fixture fixture;
         CancellationSource caller;
@@ -224,9 +252,57 @@ namespace Horo::AI {
         CHECK(fixture.capability.InspectTask(fixture.agent, fixture.task).Value().state == AiTaskState::Running);
     }
 
+    TEST_CASE("Navigation dispatch retains a replacement staged during host admission", "[ai][navigation][scheduler]") {
+        const bool rejected = GENERATE(false, true);
+        BehaviorTreeAsyncTestSupport::StartedTask running;
+        const auto task = running.async->continuations[1];
+        const auto agent = task.Operation().agent;
+        const AiDecisionSliceContext first{.agent = agent, .tick = 1, .dispatchTick = 1};
+        const AiDecisionSliceContext second{.agent = agent, .tick = 2, .dispatchTick = 2};
+        std::shared_ptr<AiNavigationIntentDispatch> dispatch;
+        unsigned admissions{};
+        dispatch = AiNavigationIntentDispatch::Create(agent.slot.index + 1, [&](const AiTaskContinuation &admitted,
+                                                                                NavigationMovementRequest request, std::uint64_t tick) {
+            ++admissions;
+            if (tick == 1 && admissions == 1) {
+                CHECK(request.destination.x == 1);
+                AiWorkBudget nestedBudget{1};
+                const auto nested = dispatch->Commit(first, nestedBudget);
+                CHECK(nested.HasValue());
+                if (nested.HasValue())
+                    CHECK_FALSE(nested.Value());
+                CHECK(nestedBudget.Remaining() == 1);
+                dispatch->Discard(agent);
+                CHECK(admitted.Operation().task == task.Operation().task);
+                REQUIRE(dispatch->Stage(task, 2, {.destination = {2, 0, 0}}).HasValue());
+                if (rejected)
+                    return Result<void>::Failure(MakeError(NavigationErrors::AdmissionRejected));
+            } else if (tick == 2) {
+                CHECK(request.destination.x == 2);
+                CHECK(admitted.Operation().task == task.Operation().task);
+            }
+            return Result<void>::Success();
+        }).Value();
+        REQUIRE(dispatch->Stage(task, 1, {.destination = {1, 0, 0}}).HasValue());
+        AiWorkBudget budget{2};
+        REQUIRE(dispatch->Commit(first, budget).Value());
+        REQUIRE(dispatch->Commit(second, budget).Value());
+        CHECK(admissions == 2);
+        CHECK(budget.Remaining() == 0);
+        CHECK(running.fixture.Evaluate(*running.instance, 2) == AiTaskState::Running);
+    }
+
     TEST_CASE("Cooked decisions stage navigation during evaluation and admit it within intent dispatch", "[ai][navigation][scheduler]") {
         namespace Cook = DecisionGraphTestSupport;
-        const bool reject = GENERATE(false, true);
+        enum class Admission {
+            Accept,
+            Reject,
+            Throw,
+            CancelThenThrow
+        };
+        const auto outcome = GENERATE(Admission::Accept, Admission::Reject, Admission::Throw, Admission::CancelThenThrow);
+        const bool defer = GENERATE(false, true);
+        const bool throws = outcome == Admission::Throw || outcome == Admission::CancelThenThrow;
         Fixture navigation;
         Cook::Fixture decision;
         decision.probe.succeedTick = 100;
@@ -236,8 +312,24 @@ namespace Horo::AI {
 
         AiRuntimeCapability capability;
         std::optional<AiNavigationMovementTask> active;
+        std::uint64_t currentTick{1};
+        std::uint64_t admittedTick{};
+        std::size_t admissions{};
+        std::optional<AiTaskPublicationDisposition> cancellation;
         auto dispatch = AiNavigationIntentDispatch::Create(8, [&](const AiTaskContinuation &task, NavigationMovementRequest request,
                                                                   std::uint64_t tick) {
+            ++admissions;
+            admittedTick = tick;
+            if (tick != currentTick)
+                return Result<void>::Failure(MakeError(NavigationErrors::StaleSnapshot));
+            if (outcome == Admission::CancelThenThrow) {
+                AiTaskTerminalResult cancelled{.state = AiTaskState::Cancelled, .cancellationReason = AiTaskCancellationReason::Requested};
+                const auto offered = task.PublishTerminal(cancelled);
+                if (offered.HasValue())
+                    cancellation = offered.Value();
+            }
+            if (throws)
+                throw std::runtime_error("Navigation admission failure");
             auto admitted =
                 AiNavigationMovementTask::Start(capability, task, *navigation.movement, std::move(request), navigation.At(tick));
             if (admitted.HasError())
@@ -248,13 +340,20 @@ namespace Horo::AI {
         bool staged{};
         decision.probe.onStart = [&] {
             auto request = navigation.Move();
-            if (reject)
+            if (outcome == Admission::Reject)
                 request.speedMetersPerSecond = -1;
             staged = dispatch->Stage(decision.probe.continuation, 1, std::move(request)).HasValue();
         };
 
         JobSystem jobs{{.workerCount = 0}};
-        auto ai = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}, {}, dispatch}).Value();
+        AiSceneCookedDecisionExecution execution{jobs, {}, {}, {}, dispatch};
+        if (defer) {
+            execution.scheduler.mode = AiSchedulingMode::BestEffort;
+            execution.scheduler.commandsPerTick = 1;
+            execution.agent.commandsPerTick = 1;
+            execution.timing = AiCookedDecisionTiming::BestEffortExternalFeedback;
+        }
+        auto ai = AiSceneRuntime::Create({}, execution).Value();
         auto source = TestSupport::MakeFixture(1, 10, navigation.binding.scene.Value(), 1);
         source.schema = decision.schema;
         source.plan = plan->Graphs().front().bindings;
@@ -268,19 +367,53 @@ namespace Horo::AI {
         capability = ai.CapabilityAtSafePoint();
         auto &scheduler = *ai.TaskSchedulerAtSafePoint().Value();
 
-        REQUIRE(scheduler.EvaluateAtDecision(1).HasValue());
+        const auto competing = std::make_shared<SchedulerTestSupport::Probe>();
+        const AgentHandle competingAgent{source.binding.incarnation, {4, 1}};
+        if (defer || throws) {
+            const AiAgentSchedulePolicy policy{.priority = AiTaskPriority::Urgent, .intervalTicks = defer ? 0U : 1U, .commandsPerTick = 1};
+            REQUIRE(scheduler.Register(competingAgent, TestSupport::MakeIdentity<AgentId>(90), policy, competing, competing).HasValue());
+        }
+
+        REQUIRE(scheduler.EvaluateAtDecision(currentTick).HasValue());
         REQUIRE(staged);
         CHECK(navigation.movement->Status().state == NavigationMovementState::Idle);
-        const auto committed = scheduler.CommitAtIntentDispatch(1);
-        REQUIRE(committed.HasValue());
-        CHECK(committed.Value().failed == 0);
-        if (reject) {
+        REQUIRE(scheduler.CommitAtIntentDispatch(currentTick).Value().failed == 0);
+        if (defer) {
+            CHECK(competing->committed == 1);
+            CHECK(admittedTick == 0);
+            CHECK(navigation.movement->Status().state == NavigationMovementState::Idle);
+            ++currentTick;
+            REQUIRE(scheduler.EvaluateAtDecision(currentTick).HasValue());
+            REQUIRE(scheduler.CommitAtIntentDispatch(currentTick).Value().failed == 0);
+        }
+        CHECK(admittedTick == currentTick);
+        if (outcome != Admission::Accept) {
             CHECK_FALSE(active.has_value());
             CHECK(navigation.movement->Status().state == NavigationMovementState::Idle);
             CHECK(decision.probe.cleanups == 0);
-            REQUIRE(scheduler.EvaluateAtDecision(2).HasValue());
+            if (throws) {
+                CHECK(competing->committed == 1);
+                competing->remaining = 1;
+                REQUIRE(scheduler.Wake(competingAgent, {.explicitRequest = true}).HasValue());
+            }
+            REQUIRE(scheduler.EvaluateAtDecision(currentTick + 1).HasValue());
             CHECK(decision.probe.cleanups == 1);
             CHECK(decision.probe.resumes == 0);
+            if (outcome == Admission::CancelThenThrow) {
+                CHECK(cancellation == AiTaskPublicationDisposition::Accepted);
+                CHECK(decision.probe.lastTerminal == AiTaskState::Cancelled);
+                CHECK_FALSE(decision.probe.lastFailure);
+            }
+            if (outcome == Admission::Throw) {
+                CHECK(decision.probe.lastTerminal == AiTaskState::Failed);
+                REQUIRE(decision.probe.lastFailure);
+                CHECK(decision.probe.lastFailure->code.Value() == NavigationErrors::ProviderFailed.code.Value());
+            }
+            if (throws) {
+                REQUIRE(scheduler.CommitAtIntentDispatch(currentTick + 1).Value().failed == 0);
+                CHECK(competing->committed == 2);
+                CHECK(admissions == 1);
+            }
             return;
         }
         REQUIRE(active.has_value());

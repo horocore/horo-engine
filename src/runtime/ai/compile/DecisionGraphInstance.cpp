@@ -23,16 +23,19 @@ namespace Horo::AI {
                 treeTasks(*state.tree);
             if (state.utility && state.utility->selected)
                 treeTasks(*state.utility->actions[*state.utility->selected]);
-            if (!state.actions)
+            if (!state.machine)
                 continue;
-            for (const auto &action : state.actions->actions) {
-                if (action->lifecycle.State() != AiTaskState::Running || !action->lifecycle.Context())
-                    continue;
-                const auto &context = *action->lifecycle.Context();
+            const auto copyRunning = [&](DecisionNodeId node, const AiTaskLifecycle &lifecycle) {
+                if (!node.IsValid() || lifecycle.State() != AiTaskState::Running || !lifecycle.Context())
+                    return;
+                const auto &context = *lifecycle.Context();
                 if (count < output.size())
-                    output[count] = {occurrence, action->node, context.taskDefinition, context.task};
+                    output[count] = {occurrence, node, context.taskDefinition, context.task};
                 ++count;
-            }
+            };
+            copyRunning(state.machine->ActiveState(), state.machine->lifecycle_);
+            for (const auto &action : state.actions->actions)
+                copyRunning(action->node, action->lifecycle);
         }
         return count;
     }
@@ -177,7 +180,7 @@ namespace Horo::AI {
                 return Result<void>::Failure(instance.ErrorValue());
             state.tree = std::move(instance).Value();
         } else if (std::holds_alternative<std::shared_ptr<const CookedUtilityPlan>>(graph.execution)) {
-            if (auto built = BuildUtility(index); built.HasError())
+            if (auto built = BuildUtility(index, queryTasks); built.HasError())
                 return built;
         } else {
             auto callbacks = providers_->CreateExecutor(providers_, *graph.bindings, plan_->Capabilities(), graph.providerProperties,
@@ -265,6 +268,14 @@ namespace Horo::AI {
 
     /** @copydoc DecisionGraphInstance::TryRetainCompatibleClosure */
     Result<bool> DecisionGraphInstance::TryRetainCompatibleClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) {
+        auto retained = ValidateRetainedClosure(candidate);
+        if (retained.HasValue() && retained.Value())
+            PublishRetainedClosure(candidate);
+        return retained;
+    }
+
+    /** @copydoc DecisionGraphInstance::ValidateRetainedClosure */
+    Result<bool> DecisionGraphInstance::ValidateRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) const {
         using Retained = Result<bool>;
         if (!candidate || std::this_thread::get_id() != owner_ || evaluating_)
             return Invalid<bool>(AIErrors::DecisionAssetActivationInvalid);
@@ -279,11 +290,14 @@ namespace Horo::AI {
             if (valid.HasError() || !valid.Value())
                 return valid;
         }
-        // Every occurrence is validated. Publishing the new plans needs no callbacks or storage.
+        return Retained::Success(true);
+    }
+
+    /** @copydoc DecisionGraphInstance::PublishRetainedClosure */
+    void DecisionGraphInstance::PublishRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) noexcept {
         for (std::size_t index = 0; index < occurrences_.size(); ++index)
             PublishRetainedOccurrence(index, *candidate);
         plan_ = candidate;
-        return Retained::Success(true);
     }
 
     /** @copydoc DecisionGraphInstance::ValidateRetainedOccurrence */
@@ -305,7 +319,7 @@ namespace Horo::AI {
             return left.node == right.node && left.properties == right.properties;
         }))
             return Retained::Success(false);
-        const auto admitTree = [](const BehaviorTreeInstance &live, const std::shared_ptr<const BehaviorTreeExecutionPlan> &tree) {
+        const auto admitTree = [](BehaviorTreeInstance &live, const std::shared_ptr<const BehaviorTreeExecutionPlan> &tree) {
             if (!live.plan_->IsCompatible(*tree))
                 return Retained::Success(false);
             if (auto admitted = live.AdmitReplacement(tree, nullptr); admitted.HasError())
@@ -364,7 +378,7 @@ namespace Horo::AI {
         const auto slot = binding_.firstTaskSlot + static_cast<std::uint32_t>(occurrence.firstTaskSlot);
         trace_->Append({.kind = DecisionStepRecordKind::StateMachineStep,
                         .occurrence = TraceOccurrence(index),
-                        .node = step.activeState,
+                        .node = step.terminalState.IsValid() ? step.terminalState : step.activeState,
                         .task = task,
                         .handle = {binding_.operation.agent.incarnation, {slot, state.generation}},
                         .state = state.outcome,

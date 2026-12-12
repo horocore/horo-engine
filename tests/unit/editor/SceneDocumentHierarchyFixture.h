@@ -3,7 +3,9 @@
  */
 #pragma once
 
-#include "SceneDocumentTestSupport.h"
+#include "editor/core/document/SceneDocument.h"
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace Horo::Editor::SceneDocumentTestSupport {
     struct HierarchySceneObjects {

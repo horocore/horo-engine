@@ -64,6 +64,12 @@ namespace Horo::Audio::StreamingTests {
         CHECK((output.right == std::array{-3.0F, -4.0F, -5.0F, 0.0F}));
         REQUIRE(service->SubmitLivePcm(handle, initial).HasValue());
         REQUIRE(service->RevokeLivePcm(handle));
+        const auto revokedSnapshot = service->Snapshot(handle);
+        REQUIRE(revokedSnapshot.HasValue());
+        CHECK(revokedSnapshot.Value().stopped);
+        CHECK(revokedSnapshot.Value().bufferedFrames == 0);
+        CHECK(revokedSnapshot.Value().starvationCause == AudioStreamStarvationCause::Stopped);
+        CHECK(revokedSnapshot.Value().reservedBytes == 32);
         const auto revoked = output.Render(port, 4);
         CHECK(revoked.stopped);
         CHECK(revoked.availableFrames == 0);

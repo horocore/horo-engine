@@ -3,12 +3,72 @@
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <thread>
+
 namespace Horo::AI {
     namespace {
         using TestSupport::ExpectError;
         using TestSupport::MakeFixture;
         using TestSupport::MakeIdentity;
         using TestSupport::Publish;
+
+        TEST_CASE("AI Scene owner keeps live task and restore authority off worker threads", "[unit][ai][scene][activation]") {
+            TestSupport::RestoreHarness harness;
+            auto &runtime = harness.runtime;
+            const auto view = harness.scene->View();
+            const auto binding = runtime.ActiveBinding().Value();
+            const auto canonical = harness.Capture();
+            const auto &fixture = harness.fixtures.front();
+            const auto task = MakeIdentity<TaskId>(41);
+            auto restore = runtime.PrepareRestoreAtSafePoint(view, binding, canonical);
+            REQUIRE(restore.HasValue());
+            const auto replacement = MakeFixture(1, 11, 8, 0, 2);
+            auto activation = runtime.PrepareScene(replacement.binding, std::array{replacement.agent}, std::array{replacement.descriptor});
+            REQUIRE(activation.HasValue());
+            const auto capability = runtime.CapabilityAtSafePoint();
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2}};
+
+            const auto unavailable = [](const auto &result) {
+                return result.HasError() && result.ErrorValue().code.Value() == AIErrors::RuntimeUnavailable.code.Value();
+            };
+            std::array<bool, 15> refused{};
+            std::jthread worker{[&] {
+                refused = {unavailable(runtime.CapabilityAtSafePoint().ValidateAtSafePoint()),
+                           unavailable(capability.ValidateAtSafePoint()),
+                           unavailable(runtime.StartTaskAtSafePoint(harness.handle, task)),
+                           unavailable(runtime.DisableAtSafePoint(harness.handle)),
+                           unavailable(runtime.RetireOwnerAtSafePoint(fixture.owner)),
+                           unavailable(runtime.ConfigureTaskSchedulerAtSafePoint(jobs, {})),
+                           unavailable(runtime.Snapshot()),
+                           unavailable(runtime.Find(harness.handle)),
+                           unavailable(runtime.ActiveBinding()),
+                           unavailable(runtime.CaptureCanonicalState(view)),
+                           unavailable(runtime.PrepareRestoreAtSafePoint(view, binding, canonical)),
+                           unavailable(runtime.CommitRestoreAtSafePoint(std::move(restore).Value())),
+                           unavailable(activation.Value()->ValidatePublication()),
+                           unavailable(runtime.PrepareScene(fixture.binding, std::array{fixture.agent}, std::array{fixture.descriptor})),
+                           runtime.MakeStructuralParticipant(std::array{fixture.descriptor}) == nullptr};
+                activation.Value()->Publish();
+                activation.Value()->Shutdown();
+                runtime.BeginShutdown();
+            }};
+            worker.join();
+
+            for (std::size_t index = 0; index < refused.size(); ++index) {
+                CAPTURE(index);
+                CHECK(refused[index]);
+            }
+            REQUIRE(runtime.Find(harness.handle).HasValue());
+            CHECK(harness.Capture() == canonical);
+            CHECK_FALSE(runtime.IsShutdown());
+            REQUIRE(activation.Value()->ValidatePublication().HasValue());
+            REQUIRE(capability.ValidateAtSafePoint().HasValue());
+            REQUIRE(runtime.ConfigureTaskSchedulerAtSafePoint(jobs, {}).HasValue());
+            const auto started = runtime.StartTaskAtSafePoint(harness.handle, task);
+            REQUIRE(started.HasValue());
+            CHECK(started.Value().slot.index == 0);
+            runtime.BeginShutdown();
+        }
 
         TEST_CASE("AI activation rejects a failed controller admission without publishing an agent or task",
                   "[unit][ai][scene][activation]") {
@@ -53,6 +113,62 @@ namespace Horo::AI {
             CHECK(retained.Value().state == AiAgentActivationState::Active);
             CHECK(retained.Value().hasBlackboard);
             CHECK(retained.Value().hasRunningTask);
+        }
+
+        TEST_CASE("AI older staged activations cannot replace a published generation", "[unit][ai][scene][activation]") {
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            const auto older = MakeFixture(51, 61, 27, 0);
+            const auto newer = MakeFixture(52, 62, 28, 0);
+            auto staged = runtime.PrepareScene(older.binding, std::array{older.agent}, std::array{older.descriptor});
+            REQUIRE(staged.HasValue());
+            REQUIRE(staged.Value()->ValidatePublication().HasValue());
+            auto current = Publish(runtime, newer);
+            REQUIRE(current);
+
+            bool retired = false;
+            SECTION("the newer publication still owns the runtime") {}
+            SECTION("the newer publication has already retired") {
+                current->Shutdown();
+                retired = true;
+            }
+            CHECK(staged.Value()->ValidatePublication().HasError());
+            staged.Value()->Publish();
+            if (retired) {
+                ExpectError(runtime.Snapshot(), AIErrors::RuntimeUnavailable);
+            } else {
+                const auto snapshot = runtime.Snapshot();
+                REQUIRE(snapshot.HasValue());
+                CHECK(snapshot.Value().Binding() == newer.binding);
+            }
+        }
+
+        TEST_CASE("AI publication cannot recycle a retired agent and task incarnation", "[unit][ai][scene][activation][identity]") {
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            const auto first = MakeFixture(51, 61, 27, 0);
+            auto original = Publish(runtime, first);
+            const auto staleAgent = runtime.Snapshot().Value().Agents().front().handle;
+            const auto staleTask = runtime.StartTaskAtSafePoint(staleAgent, MakeIdentity<TaskId>(41));
+            REQUIRE(staleTask.HasValue());
+            original->Shutdown();
+
+            const auto next = MakeFixture(51, 61, 28, 0);
+            auto fresh = Publish(runtime, next);
+            auto attempted = next;
+            SECTION("previous incarnation") {
+                attempted = first;
+            }
+            SECTION("same incarnation with a later publication token") {}
+            auto reused = runtime.PrepareScene(attempted.binding, std::array{attempted.agent}, std::array{attempted.descriptor});
+            REQUIRE(reused.HasValue());
+            ExpectError(reused.Value()->ValidatePublication(), AIErrors::SceneActivationInvalid);
+            reused.Value()->Publish();
+
+            CHECK(runtime.ActiveBinding().Value() == next.binding);
+            ExpectError(runtime.Find(staleAgent), AIErrors::HandleInvalid);
+            const auto currentAgent = runtime.Snapshot().Value().Agents().front().handle;
+            const auto currentTask = runtime.StartTaskAtSafePoint(currentAgent, MakeIdentity<TaskId>(41));
+            REQUIRE(currentTask.HasValue());
+            CHECK(currentTask.Value() != staleTask.Value());
         }
 
         TEST_CASE("AI preview preserves only missing controller descriptors and still rejects incompatible bindings",
@@ -160,6 +276,48 @@ namespace Horo::AI {
             CHECK(replacementSnapshot.Value().Binding() == replacement.binding);
             CHECK(replacementSnapshot.Value().Agents().front().handle.incarnation != stale.incarnation);
             ExpectError(runtime.Find(stale), AIErrors::HandleInvalid);
+        }
+
+        TEST_CASE("Agent teardown withdraws task authority before cancellation can replace the Scene",
+                  "[unit][ai][scene][activation][lifetime]") {
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            const auto first = MakeFixture(81, 91, 37, 0);
+            auto firstPublished = Publish(runtime, first);
+            REQUIRE(firstPublished);
+            const auto old = runtime.CapabilityAtSafePoint();
+            const auto agent = old.ResolveAgent(first.agent.agent.agent).Value();
+            const auto lifetime = old.CaptureAgentLifetime(agent).Value();
+            const auto task = runtime.StartTaskAtSafePoint(agent, MakeIdentity<TaskId>(101)).Value();
+            REQUIRE(runtime.ConfigureTaskSchedulerAtSafePoint(jobs).HasValue());
+            const auto executor = std::make_shared<SchedulerTestSupport::Probe>();
+            REQUIRE(runtime.RegisterDecisionAtSafePoint(agent, {}, std::make_shared<int>(1), executor).HasValue());
+
+            const auto replacement = MakeFixture(81, 91, 38, 0);
+            auto next = runtime.PrepareScene(replacement.binding, std::array{replacement.agent}, std::array{replacement.descriptor});
+            REQUIRE(next.HasValue());
+            REQUIRE(next.Value()->ValidatePublication().HasValue());
+            bool cancelled{}, refused{};
+            executor->onCancel = [&] {
+                cancelled = lifetime.IsCancellationRequested();
+                refused = old.CompleteTask(agent, task).HasError();
+                next.Value()->Publish();
+            };
+            SECTION("the owner unloads") {
+                REQUIRE(runtime.RetireOwnerAtSafePoint(first.owner).Value() == 1);
+            }
+            SECTION("the owner is disabled") {
+                REQUIRE(runtime.DisableAtSafePoint(agent).HasValue());
+            }
+            CHECK(cancelled);
+            CHECK(refused);
+            CHECK(executor->cancelled == 1);
+            const auto current = runtime.CapabilityAtSafePoint();
+            const auto live = current.ResolveAgent(first.agent.agent.agent);
+            REQUIRE(live.HasValue());
+            CHECK(live.Value().incarnation == replacement.binding.incarnation);
+            CHECK_FALSE(current.CaptureAgentLifetime(live.Value()).Value().IsCancellationRequested());
+            CHECK(current.CompleteTask(live.Value(), task).HasError());
         }
 
         TEST_CASE("Root Scene replacement cancels AI work and reconstructs the same authored agent",
@@ -275,6 +433,14 @@ namespace Horo::AI {
                 const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), Runtime::SceneRuntimeId{48});
                 REQUIRE(foreign.HasValue());
                 ExpectError(runtime.CaptureAgentInspectionAtSafePoint(foreign.Value()->View(), record.handle, {}), AIErrors::HandleInvalid);
+                const auto view = scene.Value()->View();
+                const auto colliding = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());
+                REQUIRE(colliding.HasValue());
+                const auto collidingView = colliding.Value()->View();
+                REQUIRE(collidingView.Get(record.owner).HasValue());
+                REQUIRE_FALSE(collidingView.SameIncarnation(view));
+                ExpectError(runtime.CaptureAgentInspectionAtSafePoint(collidingView, record.handle, std::array{key}),
+                            AIErrors::HandleInvalid);
                 REQUIRE(runtime.RetireOwnerAtSafePoint(record.owner).Value() == 1);
                 ExpectError(runtime.CaptureAgentInspectionAtSafePoint(scene.Value()->View(), record.handle, {}), AIErrors::HandleInvalid);
                 CHECK(visible.Value().keys.front().value == fixture.schema->Keys().front().defaultValue);
@@ -324,9 +490,12 @@ namespace Horo::AI {
             auto runtime = std::move(AiSceneRuntime::Create()).Value();
             PerceptionSpatialBroadphase spatial;
             bool capturePositions = true;
+            bool retireDuringCapture = false;
             const AiScenePerceptionPositionSource positions = [&](const Runtime::RuntimeSceneView &) {
                 if (!capturePositions)
                     return Result<std::vector<AiScenePerceptionPosition>>::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
+                if (retireDuringCapture)
+                    runtime.BeginShutdown();
                 return Result<std::vector<AiScenePerceptionPosition>>::Success({});
             };
             AiSceneActivationParticipant participant{runtime, {}, AiScenePerceptionActivationInput{spatial, {}, positions}};
@@ -354,6 +523,12 @@ namespace Horo::AI {
                 ExpectError(participant.Prepare(definition.Value(), second.Value()->View()), AIErrors::PerceptionDependencyMissing);
                 CHECK(spatial.Current() == previous);
                 CHECK(previous->ReadAuthorization()->IsCurrent());
+            }
+            SECTION("retirement during position capture refuses detached Perception staging") {
+                retireDuringCapture = true;
+                ExpectError(participant.Prepare(definition.Value(), second.Value()->View()), AIErrors::RuntimeUnavailable);
+                CHECK(runtime.IsShutdown());
+                CHECK(spatial.Current() == previous);
             }
             SECTION("abandoning a staged replacement has no publication effect") {
                 auto abandoned = participant.Prepare(definition.Value(), second.Value()->View());
@@ -397,6 +572,39 @@ namespace Horo::AI {
                 CHECK(current->ReadAuthorization()->IsCurrent());
                 replacement.Value()->Shutdown();
                 CHECK_FALSE(current->ReadAuthorization()->IsCurrent());
+            }
+            SECTION("retirement preserves a foreign spatial publication with the same Scene ID") {
+                const auto firstView = first.Value()->View();
+                const auto foreign = Runtime::RuntimeScene::Create(definition.Value(), firstView.RuntimeId());
+                REQUIRE(foreign.HasValue());
+                const auto foreignView = foreign.Value()->View();
+                REQUIRE_FALSE(firstView.SameIncarnation(foreignView));
+                const auto current = spatial.Publish(foreignView, 2, {}, {});
+                REQUIRE(current.HasValue());
+                const auto authorization = current.Value()->ReadAuthorization();
+                REQUIRE(authorization->IsCurrent());
+                initial.Value()->Shutdown();
+                CHECK(spatial.CurrentFor(foreignView) == current.Value());
+                CHECK(authorization->IsCurrent());
+                CHECK(current.Value()->ReadPolicyAuthorization()->IsCurrent());
+                CHECK_FALSE(previous->ReadAuthorization()->IsCurrent());
+                return;
+            }
+            SECTION("retirement revokes a later publication of the same Scene incarnation") {
+                const auto originalView = first.Value()->View();
+                Runtime::SceneCommandBuffer commands;
+                REQUIRE(commands.Create({}).IsValid());
+                REQUIRE(first.Value()->Commit(commands).HasValue());
+                const auto currentView = first.Value()->View();
+                REQUIRE_FALSE(originalView.IsCurrent());
+                REQUIRE(originalView.SameIncarnation(currentView));
+                const auto current = spatial.Publish(currentView, 2, {}, {});
+                REQUIRE(current.HasValue());
+                CHECK(current.Value()->ReadAuthorization()->IsCurrent());
+                initial.Value()->Shutdown();
+                CHECK_FALSE(spatial.Current());
+                CHECK_FALSE(current.Value()->ReadAuthorization()->IsCurrent());
+                CHECK_FALSE(current.Value()->ReadPolicyAuthorization()->IsCurrent());
             }
 
             initial.Value()->Shutdown();

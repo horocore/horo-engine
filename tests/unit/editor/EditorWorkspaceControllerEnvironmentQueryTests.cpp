@@ -1,34 +1,36 @@
+#include "EditorPlayState.h"
 #include "Horo/AI/AIErrors.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
-
-#include "Horo/Foundation/JobSystem.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/SceneSource.h"
 #include "OwnedTestDirectory.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "EditorPlayState.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryAuthoringView.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "helpers/editor_ui/DecisionRenderFixture.h"
+#include "helpers/editor_ui/HeadlessImGuiFixture.h"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +39,7 @@
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <imgui_internal.h>
 #include <thread>
 
 namespace {
@@ -63,7 +66,7 @@ namespace {
         static constexpr std::string_view Path = "assets/cover.horo_eqs";
         static constexpr std::string_view Copy = "assets/cover (1).horo_eqs";
         const Assets::AssetId asset = Assets::AssetId::FromBytes({7});
-        Tests::OwnedTestDirectory directory{"editor-eqs"};
+        Horo::Tests::OwnedTestDirectory directory{"editor-eqs"};
         std::filesystem::path root = std::filesystem::canonical(directory.Path());
         Runtime::RuntimeSceneService runtime;
         NativeDurableFileSystem files;
@@ -119,6 +122,16 @@ namespace {
                 {.command = EditorWorkspaceViewCommand::DuplicateContentBrowserAsset, .stringPayload = WorkspacePathText(root / Path)});
         }
     };
+
+    /** @brief Drives the owner cutoffs without closing submissions between detached preview phases. */
+    void AwaitPreview(EditorWorkspaceController &controller, const EnvironmentQueryWorkspaceDocument &document) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (document.preview.status == EnvironmentQueryPreviewStatus::Running && std::chrono::steady_clock::now() < deadline) {
+            controller.UpdateEnvironmentQueryPreview();
+            if (document.preview.status == EnvironmentQueryPreviewStatus::Running)
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    }
 }  // namespace
 
 TEST_CASE("Environment Query sources open saved typed tabs and duplicate through the authored asset publisher",
@@ -249,7 +262,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
 
     CancellationSource cancellation;
     REQUIRE(project.runtime.Startup(cancellation.Token()).HasValue());
-    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8}};
+    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1}};
     const auto owner = std::this_thread::get_id();
     std::size_t physicsCaptures{};
     const EnvironmentQueryPreviewPhysics physics{[&](const Runtime::RuntimeSceneView &scene, const QueryPhysicsVisibilityRequest &request) {
@@ -324,7 +337,9 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     bool usesTarget = false;
     bool usesProvider = false;
     bool framePoint = false;
+    bool frameWinner = false;
     bool editBeforeFrame = false;
+    bool movedFilterEarlier = false;
     SECTION("registered provider choices are named and used only with the host grants") {
         auto selection = location;
         SECTION("the owner grants the selected provider capability") {
@@ -431,9 +446,38 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
             authored.stages.back().executionOrder = 2;
             scored = EnvironmentQueryAsset::Capture(authored);
             REQUIRE(scored.HasValue());
+            SECTION("the authored order matches the stable order") {}
+            SECTION("moving the filter earlier preserves scores and changes the stage presentation order") {
+                movedFilterEarlier = true;
+            }
         }
         project.WriteAsset(scored.Value());
         Project::Open(controller, Project::Path);
+        if (movedFilterEarlier) {
+            const auto beforeSource = document.source;
+            const auto apply = [&](const EnvironmentQueryEditRequest &request) {
+                controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
+                                           .ai = WorkspaceAiAuthoringRequests{.environmentQueryEdit = request}});
+            };
+            const EnvironmentQueryEditRequest move{.fence = {document.identity.instance, document.revision},
+                                                   .stageChange = EnvironmentQueryStageMove{*filterStage, *distanceStage}};
+            apply(move);
+            REQUIRE_FALSE(document.diagnostic);
+            REQUIRE(document.dirty);
+            CHECK(document.source == beforeSource);
+            CHECK(document.query->Stages()[1].id == *filterStage);
+            CHECK(document.query->Stages()[2].id == *distanceStage);
+            const auto movedRevision = document.revision;
+            REQUIRE(movedRevision != move.fence.revision);
+            apply(move);
+            REQUIRE(document.diagnostic);
+            CHECK(document.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+            CHECK(document.revision == movedRevision);
+            apply({.fence = {document.identity.instance, movedRevision}, .action = EnvironmentQueryEditAction::Save});
+            REQUIRE_FALSE(document.diagnostic);
+            REQUIRE_FALSE(document.dirty);
+            REQUIRE(document.source != beforeSource);
+        }
         auto edited = pinned;
         edited.source = document.source;
         submit(edited);
@@ -471,6 +515,20 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
             editBeforeFrame = true;
         }
     }
+    SECTION("a winning point outside the even sample retains its score and can be framed") {
+        frameWinner = true;
+        const auto center = BuiltinQueryContextId(BuiltinQueryContext::QuerierLocation);
+        const auto stage = QueryStageId::Create(12).Value();
+        const auto scored =
+            AddBuiltinPointDistanceTest(query.Value(), stage, {.radiusMillimeters = 1000, .preferNearer = true, .center = center});
+        REQUIRE(scored.HasValue());
+        project.WriteAsset(scored.Value());
+        Project::Open(controller, Project::Path);
+        auto edited = pinned;
+        edited.source = document.source;
+        submit(edited);
+        REQUIRE(document.preview.status == Running);
+    }
     SECTION("a legitimate Scene edit revokes an outstanding preview") {
         submit(pinned);
         REQUIRE(document.preview.status == Running);
@@ -493,8 +551,46 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
         submit(pinned);
         expected = Stale;
     }
-    jobs.Shutdown(ShutdownPolicy::Drain);
-    controller.UpdateEnvironmentQueryPreview();
+    SECTION("only verified saved inputs publish after the ranking worker finishes") {
+        submit(pinned);
+        REQUIRE(document.preview.status == Running);
+        const auto ranked =
+            jobs.SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Cpu}, [](const CancellationToken &) {
+            return Result<void>::Success();
+        });
+        REQUIRE(ranked.HasValue());
+        REQUIRE(ranked.Value()
+                    .Wait({.waitPolicy = WaitPolicy::OwnerThreadBlockAllowed, .timeout = Duration::FromMilliseconds(2000)})
+                    .HasValue());
+        REQUIRE_FALSE(document.preview.snapshot);
+        SECTION("the captured source and sidecar remain current") {}
+        SECTION("the saved query changes before the owner can verify the completed ranking") {
+            const auto replacement =
+                CreateBuiltinLatticeQuery(query.Value().Id(), query.Value().Stages().front().id, query.Value().ResultSchema().id,
+                                          "Other points", {.stepMillimeters = 500, .outerSteps = MaximumQueryLatticeOuterSteps}, 100);
+            REQUIRE(replacement.HasValue());
+            project.WriteAsset(replacement.Value());
+            expected = Stale;
+        }
+        SECTION("the identity sidecar changes before the owner can verify the completed ranking") {
+            std::ofstream sidecar(project.root / (std::string{Project::Path} + ".horo"), std::ios::binary | std::ios::app);
+            sidecar << '\n';
+            REQUIRE(static_cast<bool>(sidecar));
+            expected = Stale;
+        }
+        controller.UpdateEnvironmentQueryPreview();
+        CHECK(document.preview.status == Running);
+        CHECK_FALSE(document.preview.snapshot);
+        AwaitPreview(controller, document);
+        CHECK(document.source == pinned.source);
+        CHECK(model.documentRevision == pinned.scene);
+        CHECK(active->IsCurrent());
+        if (expected == Stale) {
+            REQUIRE(document.preview.diagnostic);
+            CHECK(document.preview.diagnostic->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+        }
+    }
+    AwaitPreview(controller, document);
     REQUIRE(document.preview.status == expected);
     CHECK_FALSE(controller.HasDirtySourceDocuments());
     if (expected != Ready) {
@@ -503,6 +599,46 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     }
     REQUIRE(document.preview.snapshot);
     const auto &preview = *document.preview.snapshot;
+    if (frameWinner) {
+        constexpr std::size_t width = MaximumQueryLatticeOuterSteps * 2 + 1;
+        constexpr std::size_t centerIndex = width * width / 2;
+        CHECK(preview.generated == width * width);
+        CHECK(preview.evaluated == preview.generated);
+        REQUIRE(preview.candidates.size() == QueryDebugCaptureSettings::MaximumSamples);
+        CHECK(preview.candidates.front().index == 0);
+        CHECK(preview.candidates.back().index == preview.generated - 1);
+        CHECK(std::ranges::is_sorted(preview.candidates, {}, &QueryDebugCandidate::index));
+        CHECK(std::ranges::is_sorted(preview.stages, {}, &QueryDebugStage::candidateIndex));
+        REQUIRE_FALSE(preview.winners.empty());
+        REQUIRE(preview.winners.front().itemIndex == centerIndex);
+        CHECK(preview.winners.front().status == QueryScoreStatus::Eligible);
+        CHECK(preview.winners.front().scoreKey == QueryScoringPlan::ScoreKeyScale);
+        const auto candidate = std::ranges::find(preview.candidates, centerIndex, &QueryDebugCandidate::index);
+        REQUIRE(candidate != preview.candidates.end());
+        REQUIRE(candidate->point);
+        CHECK(*candidate->point == Math::WorldCoordinate64::FromMillimeters(2000, 3000, -4000));
+        REQUIRE(candidate->score);
+        CHECK(candidate->score->itemIndex == preview.winners.front().itemIndex);
+        CHECK(candidate->score->scoreKey == preview.winners.front().scoreKey);
+        CHECK(candidate->score->status == preview.winners.front().status);
+        const auto stages = std::ranges::equal_range(preview.stages, candidate->index, {}, &QueryDebugStage::candidateIndex);
+        REQUIRE(stages.size() == 1);
+        CHECK(stages.front().score.stage == QueryStageId::Create(12).Value());
+        CHECK(stages.front().score.status == QueryScoreStatus::Eligible);
+        CHECK(stages.front().score.contribution == 1.0);
+        auto navigation = pinned;
+        navigation.source = document.source;
+        navigation.action = EnvironmentQueryPreviewAction::FocusCandidate;
+        navigation.previewEvidence = document.preview.snapshot;
+        navigation.candidate = candidate->index;
+        const Math::Vec3 expectedTarget{2, 3, -4};
+        CHECK(model.viewportCamera.target != expectedTarget);
+        submit(navigation);
+        CHECK(model.viewportCamera.target == expectedTarget);
+        CHECK(model.documentRevision == pinned.scene);
+        CHECK_FALSE(controller.HasDirtySourceDocuments());
+        return;
+    }
     if (framePoint) {
         REQUIRE_FALSE(preview.candidates.empty());
         const auto &sample = preview.candidates.front();
@@ -580,19 +716,22 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
         REQUIRE(preview.candidates.size() == 25);
         REQUIRE(preview.stages.size() == 50);
         CHECK(preview.winnerCount == 5);
-        const auto &diagonalScore = preview.stages[12];
+        const auto distanceSlot = movedFilterEarlier ? 1U : 0U;
+        const auto filterSlot = movedFilterEarlier ? 0U : 1U;
+        const auto &diagonalScore = preview.stages[12 + distanceSlot];
         CHECK(diagonalScore.candidateIndex == 6);
         CHECK(diagonalScore.score.stage == *distanceStage);
         CHECK(diagonalScore.score.status == QueryScoreStatus::Eligible);
-        const auto &diagonalFilter = preview.stages[13];
+        const auto &diagonalFilter = preview.stages[12 + filterSlot];
         CHECK(diagonalFilter.candidateIndex == 6);
         CHECK(diagonalFilter.score.stage == *filterStage);
         CHECK(diagonalFilter.score.status == QueryScoreStatus::Filtered);
-        CHECK(preview.stages[24].score.contribution == 0.25);
-        CHECK(preview.stages[25].score.contribution == 0.75);
+        CHECK(preview.stages[24 + distanceSlot].score.contribution == 0.25);
+        CHECK(preview.stages[24 + filterSlot].score.contribution == 0.75);
         REQUIRE_FALSE(preview.winners.empty());
         CHECK(preview.winners.front().itemIndex == 12);
         CHECK(preview.winners.front().scoreKey == QueryScoringPlan::ScoreKeyScale);
+        CHECK(preview.candidates[12].point == Math::WorldCoordinate64::FromMillimeters(2000, 3000, -4000));
         CHECK(model.documentRevision == pinned.scene);
         CHECK(active->IsCurrent());
         return;
@@ -622,6 +761,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     CHECK(preview.evaluated == preview.generated);
     CHECK(preview.invalidCoordinates == 0);
     CHECK(preview.winnerCount == 100);
+    CHECK(preview.outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Eligible)] == preview.generated);
     CHECK(preview.winners.size() == QueryDebugCaptureSettings::MaximumSamples);
     CHECK(preview.stages.empty());
     REQUIRE(preview.candidates.size() == QueryDebugCaptureSettings::MaximumSamples);
@@ -648,6 +788,13 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
 
 TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence for the same saved Scene",
           "[unit][editor][eqs][workspace]") {
+    enum class Generator {
+        Lattice,
+        Surface,
+        UnavailableSurface
+    };
+    const auto generator = GENERATE(Generator::Lattice, Generator::Surface, Generator::UnavailableSurface);
+    CAPTURE(static_cast<int>(generator));
     Project project;
     const auto sceneAsset = Assets::AssetId::FromBytes({8});
     const std::array objects{SceneSource::SceneObjectSnapshot{.id = {1}, .name = "Query anchor"}};
@@ -668,10 +815,14 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     const auto distance = QueryStageId::Create(23).Value();
     const auto visibility = QueryStageId::Create(24).Value();
     const auto path = QueryStageId::Create(25).Value();
-    const auto lattice = CreateBuiltinLatticeQuery(queryId, QueryStageId::Create(22).Value(), QueryResultSchemaId::Create(26).Value(),
-                                                   "Mixed preview", {.stepMillimeters = 500, .outerSteps = outerSteps}, 9);
-    REQUIRE(lattice.HasValue());
-    const auto ranged = AddBuiltinPointDistanceTest(lattice.Value(), distance, {4000, true, 2});
+    const auto stage = QueryStageId::Create(22).Value();
+    const auto result = QueryResultSchemaId::Create(26).Value();
+    const auto source =
+        generator == Generator::Lattice
+            ? CreateBuiltinLatticeQuery(queryId, stage, result, "Mixed preview", {.stepMillimeters = 500, .outerSteps = outerSteps}, 9)
+            : CreateBuiltinNavigationSurfaceQuery(queryId, stage, result, "Mixed preview", {4000, expectedGenerated}, 9);
+    REQUIRE(source.HasValue());
+    const auto ranged = AddBuiltinPointDistanceTest(source.Value(), distance, {4000, true, 2});
     REQUIRE(ranged.HasValue());
     const auto occlusion = AddBuiltinPointVisibilityTest(ranged.Value(), visibility, {1});
     REQUIRE(occlusion.HasValue());
@@ -682,13 +833,20 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     REQUIRE(registry.HasValue());
 
     const auto owner = std::this_thread::get_id();
+    std::thread::id surfaceWorker;
     std::thread::id pathWorker;
+    QueryNavigationSurfaceSettings sampledSettings;
+    QueryGeneratorProvenance sampledGenerator;
+    bool retainedPaths{};
+    std::size_t visibilityCaptures{};
     std::vector<Math::WorldCoordinate64> rayPoints;
     std::vector<Math::WorldCoordinate64> pathPoints;
     const EnvironmentQueryPreviewPhysics physics{[&](const Runtime::RuntimeSceneView &scene, const QueryPhysicsVisibilityRequest &request) {
+        CHECK(std::this_thread::get_id() == owner);
         CHECK(scene.IsCurrent());
         CHECK(request.stage == visibility);
         REQUIRE_FALSE(request.points.empty());
+        ++visibilityCaptures;
         rayPoints.assign(request.points.begin(), request.points.end());
         EnvironmentQueryPreviewPhysics::Visibility clear;
         clear.fill(true);
@@ -701,8 +859,7 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
         CHECK(request.scene.Get(request.querier).HasValue());
         CHECK(request.definition.Revision() == request.scene.DefinitionRevision());
         CHECK(request.stage == path);
-        return Result<EnvironmentQueryPreviewNavigation::Evaluate>::Success(
-            [&](std::span<const Math::WorldCoordinate64> points, const CancellationToken &) {
+        const auto evaluate = [&](std::span<const Math::WorldCoordinate64> points, const CancellationToken &) {
             pathWorker = std::this_thread::get_id();
             pathPoints.assign(points.begin(), points.end());
             std::vector<QueryTestSample> samples;
@@ -710,11 +867,29 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
             for (std::size_t index = 0; index < points.size(); ++index)
                 samples.push_back({.stage = path, .filter = index != 0, .metric = index == 1 ? 1.0 : 9.0});
             return Result<std::vector<QueryTestSample>>::Success(std::move(samples));
-        });
+        };
+        EnvironmentQueryPreviewNavigation::Captured capture{.paths = evaluate};
+        if (generator == Generator::Surface) {
+            capture.surface = [&, evaluate](QueryNavigationSurfaceSettings settings, QueryGeneratorProvenance generatorEvidence,
+                                            bool includePaths, const CancellationToken &) {
+                surfaceWorker = std::this_thread::get_id();
+                sampledSettings = settings;
+                sampledGenerator = generatorEvidence;
+                retainedPaths = includePaths;
+                EnvironmentQueryPreviewNavigation::SurfaceSamples samples{.paths = evaluate};
+                for (std::uint32_t index = 0; index < expectedGenerated; ++index) {
+                    const auto column = static_cast<std::int64_t>(index % side) - outerSteps;
+                    const auto row = static_cast<std::int64_t>(index / side) - outerSteps;
+                    samples.points.emplace_back(Math::WorldCoordinate64::FromMillimeters(column * 500, 0, row * 500));
+                }
+                return Result<EnvironmentQueryPreviewNavigation::SurfaceSamples>::Success(std::move(samples));
+            };
+        }
+        return Result<EnvironmentQueryPreviewNavigation::Captured>::Success(std::move(capture));
     }};
     const CancellationToken token;
     REQUIRE(project.runtime.Startup(token).HasValue());
-    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8}};
+    JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 8, .ioWorkerCount = 1}};
     EditorWorkspaceController controller(project.root, project.runtime, project.registry.Snapshot(),
                                          {.assets = {.mutableAssetRegistry = &project.registry},
                                           .mutations = &project.mutations,
@@ -748,10 +923,25 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = request});
     using enum EnvironmentQueryPreviewStatus;
     INFO((document.preview.diagnostic ? document.preview.diagnostic->code.Value() : std::string{}));
+    if (generator == Generator::UnavailableSurface) {
+        REQUIRE(document.preview.status == Failed);
+        REQUIRE(document.preview.diagnostic);
+        CHECK(document.preview.diagnostic->code.Value() == AIErrors::EnvironmentQueryContextCapabilityUnavailable.code.Value());
+        CHECK_FALSE(document.preview.snapshot);
+        CHECK(model.playState == EditorPlayState::Idle);
+        return;
+    }
     REQUIRE(document.preview.status == Running);
-    jobs.Shutdown(ShutdownPolicy::Drain);
-    controller.UpdateEnvironmentQueryPreview();
+    AwaitPreview(controller, document);
     REQUIRE(document.preview.status == Ready);
+    if (generator == Generator::Surface) {
+        CHECK(surfaceWorker != owner);
+        CHECK(sampledSettings.radiusMillimeters == 4000);
+        CHECK(sampledSettings.maximumCandidates == expectedGenerated);
+        CHECK(sampledGenerator.stage == stage);
+        CHECK(sampledGenerator.generator == source.Value().Stages().front().generator);
+        CHECK(retainedPaths);
+    }
     CHECK(pathWorker != owner);
     CHECK(pathPoints == rayPoints);
     REQUIRE(document.preview.snapshot);
@@ -760,6 +950,8 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     CHECK(project.runtime.ActiveScene()->StructuralRevision() == structureRevision);
     CHECK(snapshot.generated == expectedGenerated);
     CHECK(snapshot.evaluated == expectedEvaluated);
+    CHECK(snapshot.outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Filtered)] == 2);
+    CHECK(snapshot.outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Eligible)] == expectedEvaluated - 2);
     REQUIRE(snapshot.candidates.size() == expectedEvaluated);
     REQUIRE(pathPoints.size() == expectedEvaluated);
     CHECK(snapshot.candidates.back().index == expectedGenerated - 1);
@@ -770,17 +962,26 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     REQUIRE_FALSE(snapshot.winners.empty());
     CHECK(snapshot.winners.front().itemIndex == snapshot.candidates[1].index);
 
+    const auto runRequest = request;
     request.action = EnvironmentQueryPreviewAction::FocusCandidate;
     request.previewEvidence = document.preview.snapshot;
     request.candidate = snapshot.winners.front().itemIndex;
     const auto camera = model.viewportCamera.target;
     auto transform = model.objects.front().localTransform;
     transform.translation.x += 1;
+    const auto captures = visibilityCaptures;
+    if (generator == Generator::Surface) {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = runRequest});
+        REQUIRE(document.preview.status == Running);
+    }
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CommitObjectTransform, .objectPayload = anchor, .transformPayload = transform});
+    controller.UpdateEnvironmentQueryPreview();
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::PreviewEnvironmentQuery, .environmentQueryPreview = request});
     CHECK(model.viewportCamera.target == camera);
     CHECK(document.preview.status == Stale);
+    CHECK_FALSE(document.preview.snapshot);
+    CHECK(visibilityCaptures == captures);
 }
 
 TEST_CASE("Environment Query checkpoints recover only over the same registered source and metadata", "[unit][editor][eqs][workspace]") {
@@ -894,12 +1095,12 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     const auto registry = CaptureBuiltinQuerySchema();
     REQUIRE(registry.HasValue());
     const auto initial =
-        CreateBuiltinLatticeQuery(QueryId::Create(14).Value(), QueryStageId::Create(41).Value(), QueryResultSchemaId::Create(8).Value(),
+        CreateBuiltinLatticeQuery(QueryId::Create(14).Value(), QueryStageId::Create(71).Value(), QueryResultSchemaId::Create(8).Value(),
                                   "Editable points", {.stepMillimeters = 500, .outerSteps = 3}, 9);
     REQUIRE(initial.HasValue());
     const auto first = AddBuiltinPointDistanceTest(initial.Value(), QueryStageId::Create(52).Value(), {1500, true});
     REQUIRE(first.HasValue());
-    const auto native = AddBuiltinPointDistanceTest(first.Value(), QueryStageId::Create(53).Value(), {1200, false});
+    const auto native = AddBuiltinPointDistanceTest(first.Value(), QueryStageId::Create(35).Value(), {1200, false});
     REQUIRE(native.HasValue());
     project.WriteAsset(native.Value());
     EditorWorkspaceController controller(project.root, project.runtime, project.registry.Snapshot(),
@@ -964,6 +1165,95 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     controller.ProcessCommand(oldRequest);
     REQUIRE(document.diagnostic);
     CHECK(document.query == draft);
+
+    SECTION("moving a test earlier through the native form preserves the registered stages") {
+        Horo::Editor::Tests::HeadlessEditorGuiFixture gui{{1000, 980}};
+        Horo::Editor::Tests::DecisionRenderLabels labels;
+        auto &io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+        Theme::ApplyCurrentTheme();
+        EnvironmentQueryAuthoringView form{labels, gui.Fonts()};
+        const auto draw = [&] {
+            gui.BeginFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({540, 920});
+            ImGui::Begin("Registered query stage order", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            const auto response = form.Draw({.fence = {instance, document.revision},
+                                             .query = *document.query,
+                                             .point = &*document.settings,
+                                             .schema = &registry.Value(),
+                                             .recovery = document.recovery});
+            ImGui::End();
+            gui.EndFrame();
+            return response.edit;
+        };
+        REQUIRE(draft->Stages().size() == 3);
+        const auto generator = draft->Stages()[0].id;
+        const auto firstTest = draft->Stages()[1].id;
+        const auto lastTest = draft->Stages()[2].id;
+        const auto activateEarlier = [&](QueryStageId stage, std::uint64_t revision) {
+            auto *window = ImGui::FindWindowByName("Registered query stage order");
+            REQUIRE(window);
+            const auto scope = std::format("##EqsStageOrder/{}/{}", instance.Value(), revision);
+            const auto row = std::to_string(stage.Value());
+            const auto &label = labels.Get("editor", "workspace.environment_query.stage_run_earlier");
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, ImHashStr(row.c_str(), 0, window->GetID(scope.c_str()))));
+        };
+        CHECK_FALSE(draw());
+        activateEarlier(generator, document.revision);
+        CHECK_FALSE(draw());
+        activateEarlier(firstTest, document.revision);
+        CHECK_FALSE(draw());
+        activateEarlier(lastTest, document.revision);
+        const auto request = draw();
+        REQUIRE(request);
+        CHECK(request->fence.instance == instance);
+        CHECK(request->fence.revision == document.revision);
+        const auto *move = std::get_if<EnvironmentQueryStageMove>(&request->stageChange);
+        REQUIRE(move);
+        CHECK(move->stage == lastTest);
+        CHECK(move->adjacent == firstTest);
+        const auto apply = [&](const EnvironmentQueryEditRequest &edit) {
+            controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
+                                       .ai = WorkspaceAiAuthoringRequests{.environmentQueryEdit = edit}});
+        };
+        auto invalidMove = *request;
+        invalidMove.stageChange = EnvironmentQueryStageMove{generator, firstTest};
+        apply(invalidMove);
+        CHECK(document.diagnostic);
+        CHECK(document.revision == request->fence.revision);
+        CHECK(document.query == draft);
+        apply(*request);
+        REQUIRE_FALSE(document.diagnostic);
+        REQUIRE(document.query != draft);
+        const std::array expected{generator, lastTest, firstTest};
+        const auto checkMoved = [&](const EnvironmentQueryAsset &query) {
+            REQUIRE(std::ranges::equal(query.Stages(), expected, {}, &QueryAssetStage::id));
+            CHECK(query.Stages()[1].properties == draft->Stages()[2].properties);
+            CHECK(query.Stages()[2].properties == draft->Stages()[1].properties);
+            CHECK(query.ResultSchema() == draft->ResultSchema());
+        };
+        checkMoved(*document.query);
+        CHECK(disk().Value().identity == before.Value().identity);
+        const auto moved = document.query;
+        apply(*request);
+        CHECK(document.diagnostic);
+        CHECK(document.query == moved);
+        issue(Undo);
+        CHECK(document.query == draft);
+        issue(Redo);
+        CHECK(document.query == moved);
+        issue(Save);
+        REQUIRE_FALSE(document.diagnostic);
+        REQUIRE_FALSE(document.dirty);
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
+        REQUIRE(documents.empty());
+        Project::Open(controller, Project::Path);
+        REQUIRE(documents.size() == 1);
+        checkMoved(*documents.front().query);
+    }
 
     SECTION("undo, redo, Save All and reopen retain exact identities and edited values") {
         issue(Undo);
@@ -1099,6 +1389,10 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
     }
     SECTION("three-way merge keeps local stages and the external display name until explicit save") {
         const auto &base = native.Value();
+        const std::array expectedStages{QueryStageId::Create(71).Value(), QueryStageId::Create(52).Value(),
+                                        QueryStageId::Create(35).Value()};
+        REQUIRE(std::ranges::equal(base.Stages(), expectedStages, {}, &QueryAssetStage::id));
+        REQUIRE(std::ranges::equal(document.query->Stages(), expectedStages, {}, &QueryAssetStage::id));
         const auto external =
             EnvironmentQueryAsset::Capture({.id = base.Id(),
                                             .displayName = "External label",
@@ -1119,10 +1413,16 @@ TEST_CASE("Registered Query settings use shared history and tracked source publi
         CHECK(document.settings->lattice.stepMillimeters == 800);
         CHECK(document.settings->distanceTests.front().test.radiusMillimeters == 2400);
         CHECK(disk().Value().identity == observed.Value().identity);
+        REQUIRE(std::ranges::equal(document.query->Stages(), expectedStages, {}, &QueryAssetStage::id));
         issue(Save);
         REQUIRE_FALSE(document.diagnostic);
         CHECK_FALSE(document.dirty);
         CHECK(disk().Value().identity != observed.Value().identity);
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
+        REQUIRE(documents.empty());
+        Project::Open(controller, Project::Path);
+        REQUIRE(documents.size() == 1);
+        CHECK(std::ranges::equal(documents.front().query->Stages(), expectedStages, {}, &QueryAssetStage::id));
     }
     SECTION("keep local fences the next save after a competing stage edit") {
         const auto settings = AI::ReadBuiltinPointQuerySettings(native.Value(), registry.Value());

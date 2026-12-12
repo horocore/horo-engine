@@ -7,6 +7,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -164,6 +165,36 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("Quad view plans admit only one live generation of each view slot", "[unit][xr][views][generation]") {
+            PlanFixture fixture{4};
+            const XRViewAdmissionPolicy policy{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            auto &inset = fixture.views.back();
+            ++inset.id.slot.generation;
+            fixture.targets[3].view = inset.id;
+            const auto plan = fixture.Create(policy);
+            REQUIRE(plan.Views().size() == 4);
+            CHECK(plan.Views()[3].id == inset.id);
+            CHECK(plan.Targets()[0].image == plan.Targets()[3].image);
+            CHECK(plan.Targets()[0].arrayLayer != plan.Targets()[3].arrayLayer);
+
+            inset.id.slot.index = fixture.views[0].id.slot.index;
+            fixture.targets[3].view = inset.id;
+            REQUIRE(inset.id != fixture.views[0].id);
+            RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::ViewPlanInvalid);
+        }
+
+        TEST_CASE("Quad view plans reject competing target generations across image slots", "[unit][xr][targets][generation]") {
+            PlanFixture fixture{4};
+            const XRViewAdmissionPolicy policy{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            auto &target = fixture.targets[3];
+            ++target.target.slot.generation;
+            target.image.target = target.target;
+            ++target.image.slot.index;
+            fixture.acquired[1] = target.image;
+            fixture.acquiredCount = 2;
+            RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::ExternalTargetInvalid);
+        }
+
         TEST_CASE("XR implementation admission rejects unsupported complete configurations without truncation", "[unit][xr][views]") {
             PlanFixture quad{4};
             const auto descriptor = quad.Descriptor();
@@ -303,6 +334,24 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR array views agree on the physical image layout", "[unit][xr][targets]") {
+            PlanFixture fixture;
+            auto &second = fixture.targets[1];
+            SECTION("format") {
+                second.format = Render::RenderTextureFormat::Rgba8Unorm;
+            }
+            SECTION("allocation extent") {
+                second.allocationExtent.width -= 1;
+            }
+            SECTION("physical layer count") {
+                ++second.arrayLayerCount;
+            }
+            SECTION("sample count") {
+                second.sampleCount = 2;
+            }
+            RequireFailureIdentity(fixture.TryCreate(), XRErrors::ExternalTargetInvalid);
+        }
+
         TEST_CASE("XR external targets reject contradictory acquisition truth", "[unit][xr][targets]") {
             PlanFixture fixture;
 
@@ -362,6 +411,51 @@ namespace Horo::XR {
                 fixture.targets[1].image = {fixture.targets[1].target, {71, 1}};
                 RequireFailureIdentity(fixture.TryCreate(), XRErrors::OperationUnavailable);
             }
+        }
+
+        TEST_CASE("XR view plans reject contradictory acquisition generations", "[unit][xr][targets][generation]") {
+            const bool replacementFirst = GENERATE(false, true);
+            PlanFixture fixture;
+            const auto retained = fixture.Create();
+            const auto old = fixture.acquired[0];
+            auto replacement = old;
+            ++replacement.slot.generation;
+            fixture.acquired[0] = replacementFirst ? replacement : old;
+            fixture.acquired[1] = replacementFirst ? old : replacement;
+            fixture.acquiredCount = 2;
+
+            SECTION("a new plan cannot list both acquisitions as current") {
+                RequireFailureIdentity(fixture.TryCreate(), XRErrors::ExternalTargetInvalid);
+            }
+            SECTION("a retained plan cannot use contradictory acquired-image evidence") {
+                RequireFailureIdentity(ValidateXRViewRenderPlan(retained, fixture.session, fixture.configurationId, fixture.revision,
+                                                                fixture.origin, fixture.Descriptor().acquiredImages),
+                                       XRErrors::ExternalTargetInvalid);
+            }
+        }
+
+        TEST_CASE("XR view plans rebind an image only after release and reacquisition", "[unit][xr][targets][generation]") {
+            PlanFixture fixture;
+            const auto retired = fixture.Create();
+            const auto revalidate = [&fixture](const XRViewRenderPlan &plan) {
+                return ValidateXRViewRenderPlan(plan, fixture.session, fixture.configurationId, fixture.revision, fixture.origin,
+                                                fixture.Descriptor().acquiredImages);
+            };
+            fixture.acquiredCount = 0;
+            RequireFailureIdentity(fixture.TryCreate(), XRErrors::OperationUnavailable);
+            RequireFailureIdentity(revalidate(retired), XRErrors::OperationUnavailable);
+
+            fixture.acquiredCount = 1;
+            ++fixture.acquired[0].slot.generation;
+            RequireFailureIdentity(fixture.TryCreate(), XRErrors::IdentityStale);
+            RequireFailureIdentity(revalidate(retired), XRErrors::IdentityStale);
+
+            fixture.targets[0].image = fixture.acquired[0];
+            fixture.targets[1].image = fixture.acquired[0];
+            const auto replacement = fixture.Create();
+            REQUIRE(revalidate(replacement).HasValue());
+            CHECK(replacement.Targets()[0].arrayLayer == 0);
+            CHECK(replacement.Targets()[1].arrayLayer == 1);
         }
 
         TEST_CASE("XR plan revalidation fences session configuration image origin replacement and shutdown", "[unit][xr][lifecycle]") {
@@ -428,8 +522,7 @@ namespace Horo::XR {
             fixture.views[3].projection = {-0.4F, 0.3F, -0.2F, 0.2F};
             auto active = MultiviewOwner(fixture);
             active.capabilities.instancedTargetRouting = true;
-            const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1), OriginSample(fixture, 2),
-                                     OriginSample(fixture, 3)};
+            std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1), OriginSample(fixture, 2), OriginSample(fixture, 3)};
             const auto extract = [&](const Render::MultiviewExecutionPolicy policy) {
                 const auto plan = fixture.Create(admission);
                 return XRMultiviewScene::Create({.plan = plan,
@@ -440,6 +533,32 @@ namespace Horo::XR {
                                                 active);
             };
 
+            SECTION("Reordered insets match their own peripheral eye and may touch its boundary") {
+                fixture.views[0].projection = {-0.3F, 0.4F, -0.5F, 0.5F};
+                fixture.views[1].pose.components.positionMeters.value = Math::Vec3{0.064F, 1.7F, 0};
+                fixture.views[3].pose = fixture.views[1].pose;
+                std::swap(fixture.views[0].role, fixture.views[2].role);
+                std::swap(fixture.views[0].projection, fixture.views[2].projection);
+                const auto scene = extract(RequireInstanced);
+                REQUIRE(scene.HasValue());
+                CHECK(scene.Value().Plan().Views().front().role == XRViewRole::FoveatedInsetLeft);
+            }
+            SECTION("An inset may not extend past any edge of its own eye") {
+                const auto index = GENERATE(2U, 3U);
+                fixture.views[index].projection =
+                    GENERATE(XRViewProjection{-1.1F, 0.3F, -0.3F, 0.3F}, XRViewProjection{-0.3F, 1.1F, -0.3F, 0.3F},
+                             XRViewProjection{-0.3F, 0.3F, -1.1F, 0.3F}, XRViewProjection{-0.3F, 0.3F, -0.3F, 1.1F});
+                RequireFailureIdentity(extract(PreferInstanced), XRErrors::ViewPlanInvalid);
+            }
+            SECTION("A displaced inset cannot share its eye's projection layer") {
+                fixture.views[2].pose.components.positionMeters.value = Math::Vec3{0.064F, 1.7F, 0};
+                RequireFailureIdentity(extract(RequireInstanced), XRErrors::ViewPlanInvalid);
+            }
+            SECTION("An independent origin offset cannot move an inset away from its eye in multipass") {
+                origins[3] = OriginSample(fixture, 3, 3.5F);
+                active.capabilities.instancedTargetRouting = false;
+                RequireFailureIdentity(extract(PreferInstanced), XRErrors::ViewPlanInvalid);
+            }
             SECTION("Canonical layers admit indexed instancing") {
                 const auto scene = extract(RequireInstanced);
                 REQUIRE(scene.HasValue());
@@ -587,6 +706,79 @@ namespace Horo::XR {
             RequireFailureIdentity(scene.Value().ProjectWorldCanvas(canvas, active), XRErrors::OriginRevisionStale);
         }
 
+        TEST_CASE("Bounded stereo canvas plans require both primary eyes and preserve runtime routing",
+                  "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture;
+            constexpr XRViewAdmissionPolicy bounded{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            SECTION("Two views of one eye cannot satisfy stereo readability") {
+                const auto eye = GENERATE(XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight);
+                fixture.views[0].role = fixture.views[1].role = eye;
+                RequireFailureIdentity(fixture.TryCreate(bounded), XRErrors::OperationIncompatible);
+            }
+            SECTION("An auxiliary or inset view cannot replace the right eye") {
+                fixture.views[1].role = GENERATE(XRViewRole::Auxiliary, XRViewRole::FoveatedInsetRight);
+                RequireFailureIdentity(fixture.TryCreate(bounded), XRErrors::OperationIncompatible);
+            }
+            SECTION("A right-first runtime keeps each eye's own color layer and readability threshold") {
+                std::swap(fixture.views[0].role, fixture.views[1].role);
+                std::swap(fixture.targets[0].arrayLayer, fixture.targets[1].arrayLayer);
+                fixture.targets[0].renderRectangle = {0, 0, 512, 512};
+                RequireFailureIdentity(fixture.TryCreate(), XRErrors::OperationIncompatible);
+                const auto plan = fixture.Create(bounded);
+                const auto active = MultiviewOwner(fixture);
+                const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+                const auto scene =
+                    XRMultiviewScene::Create({.plan = plan, .referenceToWorld = origins, .publication = active.renderer}, active);
+                REQUIRE(scene.HasValue());
+                XRWorldCanvasDescriptor canvas{Math::Mat4::Identity(), 129};
+                canvas.worldFromCanvas.values[12] = 3;
+                canvas.worldFromCanvas.values[13] = 1.7F;
+                canvas.worldFromCanvas.values[14] = -2;
+                const auto projected = scene.Value().ProjectWorldCanvas(canvas, active);
+                REQUIRE(projected.HasValue());
+                CHECK_FALSE(projected.Value().drawable);
+                const auto &eyes = projected.Value().views;
+                CHECK(eyes[0].view == fixture.views[0].id);
+                CHECK(eyes[0].arrayLayer == 1);
+                CHECK(Math::NearlyEqual(eyes[0].projectedSpanPixels, 128.0F));
+                CHECK(eyes[1].view == fixture.views[1].id);
+                CHECK(eyes[1].arrayLayer == 0);
+                CHECK(Math::NearlyEqual(eyes[1].projectedSpanPixels, 256.0F));
+            }
+        }
+
+        TEST_CASE("XR World canvas eyes must share one exact calibrated World space", "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture;
+            auto &rightEye = fixture.views[1].pose;
+            ++rightEye.target.id.slot.index;
+            const auto plan = fixture.Create();
+            const auto active = MultiviewOwner(fixture);
+            std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1, 3.064F)};
+            REQUIRE(origins.front().Source() != origins.back().Source());
+            REQUIRE(origins.front().Target() == origins.back().Target());
+            const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+            const auto sharedWorld = XRMultiviewScene::Create(input, active);
+            REQUIRE(sharedWorld.HasValue());
+            XRWorldCanvasDescriptor canvas{Math::Mat4::Identity(), 120};
+            canvas.worldFromCanvas.values[12] = 3;
+            canvas.worldFromCanvas.values[13] = 1.7F;
+            canvas.worldFromCanvas.values[14] = -2;
+            const auto projected = sharedWorld.Value().ProjectWorldCanvas(canvas, active);
+            REQUIRE(projected.HasValue());
+            CHECK(projected.Value().drawable);
+            CHECK(projected.Value().views.front().canvasToClip.At(0, 3) != projected.Value().views.back().canvasToClip.At(0, 3));
+
+            auto foreign = rightEye;
+            foreign.source = origins.back().Source();
+            foreign.target = origins.back().Target();
+            ++foreign.target.id.slot.generation;
+            foreign.components = origins.back().Components();
+            const auto replacement = XRPoseSample::Create(foreign, fixture.session, fixture.origin);
+            REQUIRE(replacement.HasValue());
+            origins.back() = replacement.Value();
+            RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::CoordinateSpaceIncompatible);
+        }
+
         TEST_CASE("XR multiview converts actual asymmetric projections and declared reference poses", "[unit][xr][multiview]") {
             PlanFixture fixture;
             fixture.views[0].projection = {-0.5F, 1.5F, -1.0F, 1.0F};
@@ -643,6 +835,31 @@ namespace Horo::XR {
             }
             SECTION("Invalid finite projection interval") {
                 input.farPlane = input.nearPlane;
+                RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::ViewPlanInvalid);
+            }
+        }
+
+        TEST_CASE("XR multiview rejects finite inputs with out of range float projection coefficients", "[unit][xr][multiview]") {
+            PlanFixture fixture;
+            SECTION("Narrow field of view overflows the projection scale") {
+                constexpr float tangent = std::numeric_limits<float>::min() / 4.0F;
+                fixture.views[1].projection = {-tangent, tangent, -1.0F, 1.0F};
+                const auto plan = fixture.Create();
+                const auto active = MultiviewOwner(fixture);
+                const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+                const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+                RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::ViewPlanInvalid);
+            }
+            SECTION("Large clipping planes overflow the depth translation") {
+                const auto plan = fixture.Create();
+                const auto active = MultiviewOwner(fixture);
+                const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+                constexpr float farPlane = std::numeric_limits<float>::max();
+                const XRMultiviewSceneInput input{.plan = plan,
+                                                  .referenceToWorld = origins,
+                                                  .publication = active.renderer,
+                                                  .nearPlane = farPlane * 0.75F,
+                                                  .farPlane = farPlane};
                 RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::ViewPlanInvalid);
             }
         }

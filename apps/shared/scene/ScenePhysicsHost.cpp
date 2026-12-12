@@ -611,6 +611,26 @@ namespace Horo::Application::Internal {
         return Physics::Detail::PhysicsSceneHostAccess::Borrow(*published_);
     }
 
+    /** @copydoc ScenePhysicsHost::ResolveRigidBody */
+    Result<std::optional<Physics::BodyHandle>> ScenePhysicsHost::ResolveRigidBody(const Runtime::RuntimeSceneView &scene,
+                                                                                  const Runtime::EntityRef entity) const {
+        using Body = Result<std::optional<Physics::BodyHandle>>;
+        if (std::this_thread::get_id() != owner_)
+            return Body::Failure(MakeError(Physics::PhysicsErrors::ThreadAffinityViolation));
+        if (!published_ || !scene.IsCurrent() || !scene.SameIncarnation(publishedScene_))
+            return Body::Failure(MakeError(Physics::PhysicsErrors::QuerySnapshotStale));
+        const auto current = scene.Get(entity);
+        if (current.HasError())
+            return Body::Failure(MakeError(Physics::PhysicsErrors::QuerySnapshotStale));
+        const auto &view = current.Value();
+        const auto &rigidBody = view.components->rigidBody;
+        if (!rigidBody || !rigidBody->enabled)
+            return Body::Success(std::nullopt);
+        if (const auto resident = published_->FindRuntimeBody(entity, rigidBody->body))
+            return Body::Success(resident);
+        return Body::Success(view.authoredObject ? published_->FindBody(*view.authoredObject, rigidBody->body) : std::nullopt);
+    }
+
     /** @copydoc ScenePhysicsHost::ResolveCharacterController */
     Result<Character::CharacterControllerHandle> ScenePhysicsHost::ResolveCharacterController(const Runtime::RuntimeSceneView &scene,
                                                                                               const Runtime::EntityRef actor) {

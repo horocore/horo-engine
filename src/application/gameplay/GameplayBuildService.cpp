@@ -332,6 +332,11 @@ namespace Horo::Application {
                                             const std::shared_ptr<GameplayBuildService::State::Session> &session,
                                             const GameplayBuildState buildState, const char *phase, std::vector<std::string> arguments,
                                             const std::chrono::milliseconds timeout, OutputBudget &budget) {
+            const auto cancellation = session->cancellation.Token();
+            if (const auto &validate = session->request.validateSources; validate) {
+                if (auto valid = validate(cancellation); valid.HasError())
+                    return valid;
+            }
             Update(session, buildState, phase);
             {
                 std::lock_guard lock(session->Mutex());
@@ -353,7 +358,7 @@ namespace Horo::Application {
             request.onOutput = [&state, session, &budget, phase](ProcessOutputLine line) {
                 PublishOutput(state, session, budget, phase, std::move(line));
             };
-            Result<ExternalProcessResult> executed = state.processes->Run(request, session->cancellation.Token());
+            Result<ExternalProcessResult> executed = state.processes->Run(request, cancellation);
             if (executed.HasError())
                 return ResolvePhaseFailure(*session, executed.ErrorValue());
             if (executed.Value().reason == ProcessTerminationReason::TimedOut)

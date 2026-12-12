@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace Horo::Editor::Tests::ImmersiveSpeech {
     using Status = SpeechTranscriptionStatus;
@@ -18,7 +19,12 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
     /** @brief Records only operation counts and supplies controlled provider updates to the test session. */
     struct SpeechFixtureProvider final : ISpeechProvider {
         struct Stream final : ISpeechProviderStream {
-            explicit Stream(SpeechFixtureProvider &state) : fixture(state) {}
+            Stream(SpeechFixtureProvider &state, std::stop_token stop) : fixture(state), stop_(std::move(stop)) {}
+
+            ~Stream() override {
+                if (fixture.onClose)
+                    fixture.onClose(stop_);
+            }
 
             bool Append(const Capture::AudioCapturedBlock &, std::span<const Audio::AudioSample>, std::stop_token stop) noexcept override {
                 ++fixture.blocks;
@@ -42,20 +48,23 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
 
             void Cancel() noexcept override {
                 ++fixture.cancelled;
+                fixture.stopRequestedAtCancel = stop_.stop_requested();
             }
 
             SpeechFixtureProvider &fixture;
+            std::stop_token stop_;
         };
 
         std::unique_ptr<ISpeechProviderStream> Open(std::string_view locale, const Audio::AudioProcessingFormat &format,
                                                     std::stop_token stop) noexcept override {
             ++opens;
+            admittedStop = stop;
             WaitForStop(SpeechOperation::Open, stop);
             CHECK(locale == "tr-TR");
             CHECK(format.sampleRate == 48'000);
             if (!available)
                 return {};
-            return std::make_unique<Stream>(*this);
+            return std::make_unique<Stream>(*this, stop);
         }
 
         /** @brief Waits for the selected call to receive the session's cooperative stop signal. */
@@ -72,7 +81,9 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         }
 
         std::stop_source *stopDuringPoll{};
+        std::stop_token admittedStop;
         std::function<void()> beforeWait;
+        std::function<void(std::stop_token)> onClose;
         std::optional<SpeechOperation> waitDuring;
         SpeechProviderPoll next;
         unsigned opens{};
@@ -82,6 +93,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         unsigned cancelled{};
         bool available{true};
         bool observedStop{};
+        bool stopRequestedAtCancel{};
     };
 
     /** @brief Owns one true authoring generation and one checked microphone source. */
@@ -180,6 +192,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
         Agent::ModelToolIntent intent;
         std::size_t calls{};
         bool unavailable{};
+        std::function<void()> beforeEvents;
 
         Agent::ProviderDiscovery Discover(std::stop_token) override {
             return {};
@@ -187,6 +200,8 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
 
         Agent::ModelOutcome Stream(const Agent::ModelRequest &, const Agent::ModelEventSink &sink, std::stop_token) override {
             ++calls;
+            if (beforeEvents)
+                beforeEvents();
             if (unavailable)
                 return {Agent::ModelError{Agent::ModelErrorCode::Unavailable, "Replay provider unavailable", std::nullopt}};
             if (!sink({.kind = Agent::ModelEventKind::ToolIntent, .tool = intent}) ||

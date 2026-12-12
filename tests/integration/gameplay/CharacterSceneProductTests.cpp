@@ -16,15 +16,19 @@
 #include "Horo/Gameplay/GameplayNavigationContext.h"
 #include "Horo/Navigation/Backends/DeterministicCrowdProvider.h"
 #include "Horo/Navigation/Backends/RecastDetourCrowdProvider.h"
+#include "Horo/Navigation/NavigationErrors.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Platform/DynamicLibrary.h"
 #include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Scene/CookedSceneDefinition.h"
 #include "NetworkProductHost.h"
 #include "navigation/ProjectSceneNavigationFixture.h"
 
 #if HORO_TEST_NAVIGATION_NATIVE && HORO_TEST_PHYSICS_NATIVE
+#include "../../unit/world_cook/WorldCookPublicationTestSupport.h"
 #include "../network/NetworkModeHostTestSupport.h"
 #include "AnimationStateGraphTestFixtures.h"
+#include "ProjectSceneNavigationComposition.h"
 #include "animation/AnimationCookFixture.h"
 #endif
 
@@ -35,10 +39,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <limits>
+#include <new>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -421,6 +428,82 @@ namespace Horo::Application::CharacterSceneProductTest {
         CHECK(RunCli(std::move(arguments)).exitCode == (HORO_TEST_NAVIGATION_NATIVE ? 0 : 3));
     }
 
+    TEST_CASE("Dedicated scene capture keeps its selected reduced AI population", "[ai][product][scene][qualification]") {
+        NavigationProductFixture fixture;
+        const auto population = Assets::AssetId::FromBytes({103});
+        const auto unrelated = Assets::AssetId::FromBytes({104});
+        const auto texture = Assets::AssetId::FromBytes({105});
+        const auto malformed = Assets::AssetId::FromBytes({106});
+        const auto makeManifest = [&](Assets::AssetId id, const std::string &path, Runtime::SceneObjectId object) {
+            using AI::DecisionGraphTestSupport::MakeIdentity;
+            Runtime::SceneDefinitionBuilder builder{SceneCook::SceneDefinitionIdForAsset(id), {1}};
+            builder.Add(
+                {.object = object,
+                 .components = {.aiAgent = AI::AiAgentComponent{.agent = MakeIdentity<AI::AgentId>(object.value)},
+                                .aiController = AI::AiControllerComponent{.controller = MakeIdentity<AI::ControllerTypeId>(70),
+                                                                          .decisionAsset = MakeIdentity<AI::DecisionGraphAssetId>(71),
+                                                                          .blackboardSchema = MakeIdentity<AI::BlackboardSchemaId>(72)}}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            auto cooked = SceneCook::EncodeCookedSceneDefinition(definition.Value());
+            REQUIRE(cooked.HasValue());
+            fixture.project.WriteText(path, "Cooked reduced population source");
+            fixture.project.WriteText(path + ".horo", SidecarJson(id.ToString(), "core.scene"));
+            return NavigationProductFixture::AddedAsset{Fixture::Record(id, "core.scene", path), std::move(cooked).Value()};
+        };
+        constexpr auto preview = "assets/preview.horoasset";
+        fixture.project.WriteText(preview, "Preview source");
+        fixture.project.WriteText(std::string{preview} + ".horo", SidecarJson(texture.ToString(), "core.texture"));
+        constexpr auto brokenScene = "assets/malformed.horo";
+        fixture.project.WriteText(brokenScene, "Malformed Scene source");
+        fixture.project.WriteText(std::string{brokenScene} + ".horo", SidecarJson(malformed.ToString(), "core.scene"));
+        const std::array added{makeManifest(population, "assets/reduced.horo", {51}),
+                               makeManifest(unrelated, "assets/unselected.horo", {52}),
+                               NavigationProductFixture::AddedAsset{Fixture::Record(texture, "core.texture", preview), {0, 0, 0, 255}},
+                               NavigationProductFixture::AddedAsset{Fixture::Record(malformed, "core.scene", brokenScene), {0}}};
+        fixture.Publish(NavigationProductFixture::Input::MissingSurface, NavigationProductFixture::Client::None, added, {},
+                        Runtime::SceneAssetDependency{fixture.definitionId, Type("core.navmesh")});
+
+        Internal::HeadlessProjectSceneOptions options{.projectRoot = fixture.project.project.dir.path,
+                                                      .scene = "cooked:" + fixture.project.sceneId.ToString(),
+                                                      .cookedRoot = fixture.project.cooked.path,
+                                                      .cookTarget = fixture.project.request.assets.target.Value()};
+        const auto standalone = Internal::PrepareHeadlessProjectSceneResources(options);
+        REQUIRE(standalone.HasValue());
+        const auto &unfiltered = *standalone.Value()->committed;
+        REQUIRE(unfiltered.DecodeScene(population).HasValue());
+        REQUIRE(unfiltered.DecodeScene(unrelated).HasValue());
+        REQUIRE(unfiltered.Find(texture));
+
+        options.simulationAssets = Internal::HeadlessSimulationAssets{.reducedPopulation = population};
+        const auto dedicated = Internal::PrepareHeadlessProjectSceneResources(options);
+        REQUIRE(dedicated.HasValue());
+        const auto &filtered = *dedicated.Value()->committed;
+        const auto decoded = filtered.DecodeScene(population);
+        CHECK(decoded.HasValue());
+        if (decoded.HasValue()) {
+            REQUIRE(decoded.Value().Entities().size() == 1);
+            CHECK(decoded.Value().Entities().front().object == Runtime::SceneObjectId{51});
+        }
+        CHECK(filtered.Find(fixture.project.sceneId));
+        CHECK(filtered.Find(fixture.definitionId));
+        CHECK_FALSE(filtered.Find(unrelated));
+        CHECK_FALSE(filtered.Find(texture));
+
+        for (const auto invalid : {Assets::AssetId::FromBytes({107}), texture, malformed}) {
+            options.simulationAssets->reducedPopulation = invalid;
+            const auto expected = unfiltered.DecodeScene(invalid);
+            REQUIRE(expected.HasError());
+            const auto prepared = Internal::PrepareHeadlessProjectSceneResources(options);
+            REQUIRE(prepared.HasValue());
+            const auto &selected = *prepared.Value()->committed;
+            CHECK((selected.Find(invalid) != nullptr) == (invalid == malformed));
+            const auto rejected = selected.DecodeScene(invalid);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == expected.ErrorValue().code.Value());
+        }
+    }
+
 #if HORO_TEST_NAVIGATION_NATIVE
 #if HORO_TEST_PHYSICS_NATIVE
     namespace {
@@ -540,18 +623,20 @@ namespace Horo::Application::CharacterSceneProductTest {
         Result<void> StartDecisionQualificationWorld(NativeNavigationProductWorld &world, const NavigationProductFixture &fixture,
                                                      const DecisionFixture::Fixture &decision, const AI::AiControllerDescriptor &controller,
                                                      Assets::AssetId asset, const AI::AiTaskSchedulerSettings &scheduler,
-                                                     Network::NetworkProjectRole role) {
+                                                     Network::NetworkProjectRole role,
+                                                     Internal::HeadlessDecisionRelevanceSource relevance = {}) {
             const auto simulationAssets = role == Network::NetworkProjectRole::DedicatedServer
                                               ? std::optional{Internal::HeadlessSimulationAssets{.decisions = {asset}}}
                                               : std::nullopt;
             return world.Start(fixture, NavigationGameplay(), {}, Physics::PhysicsRuntimeMode::Canonical,
-                               [&controller, &decision, &scheduler, asset](auto &input, auto &assets) {
+                               [&controller, &decision, &scheduler, &relevance, asset](auto &input, auto &assets) {
                 input.aiControllers = std::span{&controller, 1};
                 input.cookedDecisions = std::make_shared<Internal::HeadlessCookedDecisionInput>(
                     Internal::HeadlessCookedDecisionInput{.committed = *assets.committed,
                                                           .environment = decision.Environment(),
                                                           .bindings = {{controller.controller, asset}},
-                                                          .execution = AI::AiSceneCookedDecisionExecution{assets.jobs, scheduler, {}}});
+                                                          .execution = AI::AiSceneCookedDecisionExecution{assets.jobs, scheduler, {}},
+                                                          .relevance = std::move(relevance)});
             }, role, simulationAssets);
         }
 
@@ -572,6 +657,200 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(provider.HasValue());
             policy.qualified.emplace(std::move(provider).Value(), admitted);
         }
+
+        /** @brief Exercises the runtime boundary around a host-selected Crowd solver. */
+        class ThrowingCrowdProvider final : public Navigation::INavigationCrowdBackend {
+        public:
+            enum class Fault {
+                Provider,
+                Capacity
+            };
+
+            ThrowingCrowdProvider(std::size_t &calls, const Fault fault) : calls_(calls), fault_(fault) {}
+
+            Result<Navigation::NavigationAvoidanceOutcome> Solve(const Navigation::NavigationCrowdSnapshot &,
+                                                                 const Navigation::NavigationAvoidanceRequest &) override {
+                ++calls_;
+                if (fault_ == Fault::Capacity)
+                    throw std::bad_alloc{};
+                throw std::runtime_error("Crowd provider failed");
+            }
+
+        private:
+            std::size_t &calls_;
+            const Fault fault_;
+        };
+
+        /** @brief Holds the sole Navigation worker while a real path request is queued. */
+        class HeldNavigationWorker final {
+        public:
+            HeldNavigationWorker() {
+                auto entered = std::make_shared<std::promise<void>>();
+                auto started = entered->get_future();
+                auto gate = jobs.SubmitResult({}, [entered, release = release_.get_future().share()](const CancellationToken &) {
+                    entered->set_value();
+                    return release.wait_for(std::chrono::seconds{15}) == std::future_status::ready ? Result<void>::Success()
+                                                                                                   : JobCancelled();
+                });
+                REQUIRE(gate.HasValue());
+                REQUIRE(started.wait_for(std::chrono::seconds{5}) == std::future_status::ready);
+            }
+
+            void Release() {
+                release_.set_value();
+            }
+
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 1}};
+
+        private:
+            std::promise<void> release_;
+        };
+
+        /** @brief Qualifies queued Navigation work across two incarnations of the same cooked cell agent. */
+        void CheckStreamedQueryRetirement(NativeNavigationProductWorld &product, HeldNavigationWorker &paths,
+                                          const Internal::CommittedWorldInitialCell &demand, const Runtime::SceneObjectId querierObject,
+                                          const AI::AgentId agent, const AI::BlackboardKeyId output,
+                                          const Math::WorldCoordinate64 destination) {
+            using namespace AI;
+            const auto until = [&](const std::string_view reason, const auto &condition) {
+                INFO(reason);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+                for (std::size_t frame = 0; frame < 80 && std::chrono::steady_clock::now() < deadline; ++frame) {
+                    if (condition())
+                        return;
+                    product.RunFrame();
+                    std::this_thread::yield();
+                }
+                REQUIRE(condition());
+            };
+            const auto queued = [&](const JobId excluded = 0) -> JobId {
+                const auto snapshot = paths.jobs.SnapshotIfChanged(0);
+                if (!snapshot)
+                    return 0;
+                const auto found = std::ranges::find_if(snapshot->jobs, [&](const JobSnapshot &job) {
+                    return job.state == JobState::Queued && job.id != excluded;
+                });
+                return found == snapshot->jobs.end() ? 0 : found->id;
+            };
+            const auto activeScene = [&] {
+                auto scene = Internal::InspectHeadlessScene(product.SceneService());
+                REQUIRE(scene);
+                return *scene;
+            };
+            const auto rootScene = activeScene();
+            const auto root = rootScene.Find({1});
+            REQUIRE(root);
+            const auto read = [&] {
+                return Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, output);
+            };
+            until("first cell queues one real Navigation request", [&] {
+                return queued() != 0;
+            });
+            const auto oldRequest = queued();
+            const auto querier = activeScene().Find(querierObject);
+            REQUIRE(querier);
+            const auto firstOutput = read();
+            REQUIRE(firstOutput.HasValue());
+            CHECK_FALSE(firstOutput.Value());
+
+            REQUIRE(Internal::WithdrawHeadlessWorldCell(product.SceneService(), demand.occurrence).HasValue());
+            until("the old querier loses its publication at the structural cutoff", [&] {
+                return !activeScene().Find(querierObject);
+            });
+            const auto detachedOutput = read();
+            REQUIRE(detachedOutput.HasError());
+            CHECK(detachedOutput.ErrorValue().code.Value() == AIErrors::HandleInvalid.code.Value());
+            CHECK(activeScene().SameIncarnation(rootScene));
+            CHECK(activeScene().Find({1}) == root);
+
+            product.RunFrame();
+            const auto terminal = paths.jobs.Find(oldRequest);
+            REQUIRE(terminal);
+            REQUIRE(terminal->state == JobState::Cancelled);
+            REQUIRE(Internal::RequestHeadlessWorldCell(product.SceneService(), demand).HasValue());
+            until("the remounted querier queues its own Navigation request", [&] {
+                return queued(oldRequest) != 0;
+            });
+            const auto newRequest = queued(oldRequest);
+            REQUIRE(newRequest != 0);
+            const auto replacement = activeScene().Find(querierObject);
+            REQUIRE(replacement);
+            CHECK(replacement != querier);
+            const auto replacementOutput = read();
+            REQUIRE(replacementOutput.HasValue());
+            CHECK_FALSE(replacementOutput.Value());
+            paths.Release();
+            until("the replacement Navigation job reaches its terminal fence", [&] {
+                const auto completed = paths.jobs.Find(newRequest);
+                return completed && completed->terminalResult;
+            });
+            const auto completed = paths.jobs.Find(newRequest);
+            REQUIRE(completed);
+            REQUIRE(completed->state == JobState::Succeeded);
+
+            std::optional<BlackboardValue> winner;
+            until("only the replacement publishes its reachable point", [&] {
+                const auto failure = Internal::InspectHeadlessDecisionFailure(product.PhysicsService());
+                REQUIRE(failure.HasValue());
+                if (failure.Value())
+                    UNSCOPED_INFO(failure.Value()->error.code.Value() << " - " << failure.Value()->error.message);
+                REQUIRE_FALSE(failure.Value());
+                auto value = read();
+                REQUIRE(value.HasValue());
+                winner = std::move(value).Value();
+                return winner.has_value();
+            });
+            CHECK(*winner == BlackboardValue{BlackboardScalarValue{destination}});
+            const auto retired = paths.jobs.Find(oldRequest);
+            REQUIRE(retired);
+            CHECK(retired->state == JobState::Cancelled);
+            CHECK(activeScene().Find({1}) == root);
+        }
+
+        /** @brief Keeps exact qualification evidence while exercising a fault during the fixed owner solve. */
+        class ThrowingQualifiedCrowdProvider final : public Navigation::INavigationQualifiedCrowdBackend {
+        public:
+            ThrowingQualifiedCrowdProvider(Navigation::NavigationCrowdQualification qualification, std::size_t &calls)
+                : qualification_(qualification), calls_(calls) {}
+
+            const Navigation::NavigationCrowdQualification &Qualification() const noexcept override {
+                return qualification_;
+            }
+
+            Result<Navigation::NavigationAvoidanceOutcome> Solve(const Navigation::NavigationCrowdSnapshot &,
+                                                                 const Navigation::NavigationAvoidanceRequest &) override {
+                ++calls_;
+                throw std::runtime_error("Qualified Crowd provider failed");
+            }
+
+        private:
+            const Navigation::NavigationCrowdQualification qualification_;
+            std::size_t &calls_;
+        };
+
+        /** @brief Withdraws a Follow target between a real qualified solve and Character publication. */
+        class RetireFollowTargetDuringSolve final : public Navigation::INavigationQualifiedCrowdBackend {
+        public:
+            RetireFollowTargetDuringSolve(std::shared_ptr<Navigation::INavigationQualifiedCrowdBackend> provider,
+                                          std::optional<std::uint64_t> &retiredTick)
+                : provider_(std::move(provider)), retiredTick_(retiredTick) {}
+
+            const Navigation::NavigationCrowdQualification &Qualification() const noexcept override {
+                return provider_->Qualification();
+            }
+
+            Result<Navigation::NavigationAvoidanceOutcome> Solve(const Navigation::NavigationCrowdSnapshot &snapshot,
+                                                                 const Navigation::NavigationAvoidanceRequest &request) override {
+                auto result = provider_->Solve(snapshot, request);
+                if (!retiredTick_ && result.HasValue() && result.Value().desiredVelocity != Math::Vec3{})
+                    retiredTick_.emplace(snapshot.CaptureTick());
+                return result;
+            }
+
+        private:
+            std::shared_ptr<Navigation::INavigationQualifiedCrowdBackend> provider_;
+            std::optional<std::uint64_t> &retiredTick_;
+        };
 
         /** @brief Captures a real Headless path, decision and Character replay under one scheduler configuration. */
         std::vector<Internal::HeadlessDecisionReplayData> CaptureQualifiedCrowdReplay(const NavigationProductFixture &fixture,
@@ -676,24 +955,53 @@ namespace Horo::Application::CharacterSceneProductTest {
             AuthoredMixed,
             GameplayMixed,
             GameplayDeterministic,
-            GameplayUnqualified
+            GameplayUnqualified,
+            AuthoredPointDefaultBudget,
+            AuthoredPointProjectBudget,
+            AuthoredNavigationDefaultBudget,
+            AuthoredNavigationProjectBudget,
+            AuthoredPointAdaptiveNoCache,
+            AuthoredPointAdaptiveSmallCache,
+            AuthoredPointAdaptiveImpossibleCache,
+            PendingOnShutdown,
+            PendingOnCellWithdrawal,
+            MountedVisibilityWithoutBody,
+            MountedVisibilityWithBody
         };
         const auto scenario =
             GENERATE(Scenario::Reachability, Scenario::Cost, Scenario::VisibilityFirst, Scenario::NavigationFirst,
                      Scenario::DistancePriority, Scenario::CostPriority, Scenario::NavigationSurface, Scenario::SurfaceVisibility,
                      Scenario::SurfaceNavigation, Scenario::SurfaceMixed, Scenario::AuthoredMixed, Scenario::GameplayMixed,
-                     Scenario::GameplayDeterministic, Scenario::GameplayUnqualified);
+                     Scenario::GameplayDeterministic, Scenario::GameplayUnqualified, Scenario::AuthoredPointDefaultBudget,
+                     Scenario::AuthoredPointProjectBudget, Scenario::AuthoredNavigationDefaultBudget,
+                     Scenario::AuthoredNavigationProjectBudget, Scenario::AuthoredPointAdaptiveNoCache,
+                     Scenario::AuthoredPointAdaptiveSmallCache, Scenario::AuthoredPointAdaptiveImpossibleCache, Scenario::PendingOnShutdown,
+                     Scenario::PendingOnCellWithdrawal, Scenario::MountedVisibilityWithoutBody, Scenario::MountedVisibilityWithBody);
+        const bool pendingOnShutdown = scenario == Scenario::PendingOnShutdown;
+        const bool withdrawQuerier = scenario == Scenario::PendingOnCellWithdrawal;
+        const bool selfCollider = scenario == Scenario::MountedVisibilityWithBody;
+        const bool mountedVisibility = selfCollider || scenario == Scenario::MountedVisibilityWithoutBody;
+        const bool mountedQuerier = withdrawQuerier || mountedVisibility;
         const bool surfaceVisibility = scenario == Scenario::SurfaceVisibility || scenario == Scenario::SurfaceMixed;
         const bool surfaceNavigation = scenario == Scenario::SurfaceNavigation || scenario == Scenario::SurfaceMixed;
         const bool surface = surfaceVisibility || surfaceNavigation || scenario == Scenario::NavigationSurface;
-        const bool deterministic = scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
-        const bool gameplayTest = deterministic || scenario == Scenario::GameplayMixed;
-        const bool authored = gameplayTest || scenario == Scenario::AuthoredMixed;
+        const bool authoredProjectBudget = scenario == Scenario::AuthoredPointProjectBudget;
+        const bool navigationProjectBudget = scenario == Scenario::AuthoredNavigationProjectBudget;
+        const bool authoredNavigation = navigationProjectBudget || scenario == Scenario::AuthoredNavigationDefaultBudget;
+        const bool smallAdaptiveCache = scenario == Scenario::AuthoredPointAdaptiveSmallCache;
+        const bool impossibleCache = scenario == Scenario::AuthoredPointAdaptiveImpossibleCache;
+        const bool adaptivePoint = smallAdaptiveCache || impossibleCache || scenario == Scenario::AuthoredPointAdaptiveNoCache;
+        const bool detachedPoint = adaptivePoint || authoredProjectBudget || scenario == Scenario::AuthoredPointDefaultBudget;
+        const bool gameplayTest =
+            scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified || scenario == Scenario::GameplayMixed;
+        const bool deterministic =
+            (detachedPoint && !adaptivePoint) || scenario == Scenario::GameplayDeterministic || scenario == Scenario::GameplayUnqualified;
+        const bool authored = gameplayTest || scenario == Scenario::AuthoredMixed || mountedVisibility;
         const bool scoreCost = scenario != Scenario::Reachability;
-        const bool usesDistance =
-            authored || scenario == Scenario::DistancePriority || scenario == Scenario::CostPriority || scenario == Scenario::SurfaceMixed;
-        const bool visibility = surfaceVisibility || (!surface && usesDistance && !deterministic) ||
-                                scenario == Scenario::VisibilityFirst || scenario == Scenario::NavigationFirst;
+        const bool usesDistance = (authored && !mountedVisibility) || scenario == Scenario::DistancePriority ||
+                                  scenario == Scenario::CostPriority || scenario == Scenario::SurfaceMixed;
+        const bool visibility = mountedVisibility || surfaceVisibility || (!surface && usesDistance && !deterministic) ||
+                                scenario == Scenario::VisibilityFirst || scenario == Scenario::NavigationFirst || pendingOnShutdown;
         std::optional<Fixture> character;
         if (visibility)
             character.emplace();
@@ -725,6 +1033,12 @@ namespace Horo::Application::CharacterSceneProductTest {
             generator = CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
                                                         MakeIdentity<QueryResultSchemaId>(1), "Authored tactical positions", points, 1);
         }
+        const auto destination = Math::WorldCoordinate64::FromMillimeters(1500, 0, 1500);
+        if (withdrawQuerier || detachedPoint || authoredNavigation) {
+            const std::array points{destination};
+            generator = CreateBuiltinAuthoredPointQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
+                                                        MakeIdentity<QueryResultSchemaId>(1), "Authored tactical destination", points, 1);
+        }
         REQUIRE(generator.HasValue());
         if (scenario == Scenario::VisibilityFirst) {
             generator = AddBuiltinPointVisibilityTest(generator.Value(), MakeIdentity<QueryStageId>(7), character->channel.Bytes());
@@ -735,7 +1049,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(generator.HasValue());
         }
         const auto weight = scenario == Scenario::CostPriority ? 100u : 1u;
-        auto query = deterministic ? std::move(generator)
+        auto query = deterministic || adaptivePoint || mountedVisibility ? std::move(generator)
                      : surface && !surfaceNavigation
                          ? AddBuiltinPointDistanceTest(generator.Value(), MakeIdentity<QueryStageId>(2), {2'000, true})
                          : AddBuiltinPointNavigationTest(generator.Value(), MakeIdentity<QueryStageId>(2),
@@ -812,6 +1126,21 @@ namespace Horo::Application::CharacterSceneProductTest {
         REQUIRE(schemaBytes.HasValue());
 
         NavigationProductFixture fixture;
+        constexpr std::size_t smallQueryBudget = 2048;
+        if (authoredProjectBudget)
+            fixture.project.WriteProjectMetadata(R"({"schemaVersion":1,"query":{"maximumWorkUnitsPerTick":2048}})");
+        if (navigationProjectBudget)
+            fixture.project.WriteProjectMetadata(
+                R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048}})");
+        if (impossibleCache) {
+            fixture.project.WriteProjectMetadata(
+                R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":16}}})");
+        } else if (adaptivePoint) {
+            fixture.project.WriteProjectMetadata(
+                smallAdaptiveCache
+                    ? R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":256,"maximumBytes":4096,"lifetimeTicks":16}}})"
+                    : R"({"schemaVersion":1,"scheduler":{"mode":"bestEffort"},"query":{"maximumWorkUnitsPerTick":2048}})");
+        }
         const auto add = [&](const std::uint8_t serial, const std::string_view type, const std::string &path,
                              std::vector<std::uint8_t> bytes) {
             const auto id = Assets::AssetId::FromBytes({serial});
@@ -830,13 +1159,17 @@ namespace Horo::Application::CharacterSceneProductTest {
             assets.push_back(AddCharacterCollisionContent(fixture, *character));
             materialDependency.emplace(character->materialId, Type("core.physics_material"));
         }
+        const AiAgentComponent authoredAgent{.agent = agent};
+        const AiControllerComponent authoredController{.controller = controller,
+                                                       .decisionAsset = graph.asset,
+                                                       .blackboardSchema = blackboardSchema->Identity()};
         fixture.Publish(NavigationProductFixture::Input::Valid, NavigationProductFixture::Client::None, assets, [&](auto &source) {
             auto &actor = source.objects.front();
             actor.localTransform.translation = {1, 0, 1};
-            actor.components.aiAgent = AiAgentComponent{.agent = agent};
-            actor.components.aiController = AiControllerComponent{.controller = controller,
-                                                                  .decisionAsset = graph.asset,
-                                                                  .blackboardSchema = blackboardSchema->Identity()};
+            if (!mountedQuerier) {
+                actor.components.aiAgent = authoredAgent;
+                actor.components.aiController = authoredController;
+            }
             if (character) {
                 auto blocker = character->source.objects[1];
                 blocker.id = {4};
@@ -849,20 +1182,116 @@ namespace Horo::Application::CharacterSceneProductTest {
             }
         }, materialDependency);
 
+        std::optional<Assets::AssetDependency> cellMaterial;
+        std::optional<WorldCook::PublicationTestSupport::Fixture> cellCook;
+        std::shared_ptr<const Internal::CommittedWorldSelection> mountedWorld;
+        Internal::CommittedWorldInitialCell demand;
+        Runtime::SceneObjectId querierObject;
+        std::optional<HeldNavigationWorker> heldPaths;
+        if (mountedQuerier) {
+            cellCook.emplace(false, false);
+            auto &entity = cellCook->entities.back();
+            entity.components.aiAgent = authoredAgent;
+            entity.components.aiController = authoredController;
+            entity.localTransform.translation = {1, 0, 1};
+            querierObject = entity.object;
+            Internal::MountedWorldLiveLimits limits{.maximumFrameNanoseconds = 20'000'000,
+                                                    .maximumUnitNanoseconds = 1'000'000,
+                                                    .maximumCellEntities = 1};
+            if (selfCollider) {
+                using WorldCook::PublicationTestSupport::Asset;
+                entity.components.rigidBody = character->source.objects[1].components.rigidBody;
+                auto collider = character->source.objects[1].components.colliders.front();
+                collider.body.object = {entity.object.value};
+                collider.source = Runtime::PhysicsAnalyticCollider{Runtime::PhysicsSphereCollider{0.25F}};
+                entity.components.colliders = {std::move(collider)};
+
+                cellMaterial.emplace(character->materialId, Type("core.physics_material"));
+                cellCook->inputs.back().source.dependencies = {&*cellMaterial, 1};
+                const auto &payload = assets.back().payload;
+                const auto digest = ComputeSha256(std::as_bytes(std::span{payload}));
+                auto envelope = Assets::EncodeCookedArtifact(
+                    {cellMaterial->id, cellMaterial->expectedType, cellCook->Release().target, digest, digest, digest, payload});
+                REQUIRE(envelope.HasValue());
+                cellCook->dependencyArtifacts.push_back(
+                    {.id = cellMaterial->id, .content = ComputeSha256(std::as_bytes(std::span{envelope.Value()})), .revision = 1});
+                limits.maximumCellAssets = 1;
+                limits.maximumCellAssetBytes = envelope.Value().size();
+                cellCook->baseArtifacts.push_back(std::move(envelope).Value());
+                const std::array chunks{Assets::AssetChunkDefinition{Assets::AssetChunkId::Parse("base").Value(),
+                                                                     Assets::AssetChunkKind::Base,
+                                                                     {Asset(4), Asset(5), Asset(6), Asset(7), cellMaterial->id}}};
+                auto packages = Assets::AssetChunkPlan::Create(chunks);
+                REQUIRE(packages.HasValue());
+                cellCook->packages = std::move(packages).Value();
+            }
+            const auto published = cellCook->Publish();
+            REQUIRE(published.HasValue());
+            REQUIRE(published.Value().publication);
+            const auto release = cellCook->Release();
+            const auto &identity = cellCook->inputs.back().expected;
+            demand = {identity.cell, {900}, identity.scene, identity.revision};
+            mountedWorld = std::make_shared<const Internal::CommittedWorldSelection>(
+                Internal::CommittedWorldSelection{.targetRoot = release.targetRoot,
+                                                  .target = release.target,
+                                                  .manifest = published.Value().publication->manifestDigest,
+                                                  .index = release.indexArtifact,
+                                                  .dependencies = release.dependencyArtifact,
+                                                  .origin = Math::WorldCoordinate64::FromMillimeters(0, 0, 0),
+                                                  .liveCell = Internal::CommittedWorldLiveSelection{limits, demand}});
+            if (withdrawQuerier)
+                heldPaths.emplace();
+        }
+        std::optional<JobSystem> pendingPaths;
+        if (pendingOnShutdown)
+            pendingPaths.emplace(JobSystemConfig{.workerCount = 0, .maxQueuedJobs = 1});
         NativeNavigationProductWorld product;
         const auto mode = visibility ? Physics::PhysicsRuntimeMode::Canonical : Physics::PhysicsRuntimeMode::Null;
         const auto started = product.Start(fixture, gameplay, {}, mode, [&](auto &input, auto &project) {
+            auto *pathJobs = pendingPaths ? &*pendingPaths : heldPaths ? &heldPaths->jobs : nullptr;
+            if (pathJobs) {
+                const auto &selected = *input.navigation;
+                input.navigation = std::make_shared<const Internal::ProjectSceneNavigationSelection>(
+                    Internal::ProjectSceneNavigationSelection{.surface = selected.surface,
+                                                              .definition = selected.definition,
+                                                              .profile = selected.profile,
+                                                              .target = selected.target,
+                                                              .policy = selected.policy,
+                                                              .catalog = selected.catalog,
+                                                              .jobs = *pathJobs,
+                                                              .surfaceGeneration = selected.surfaceGeneration});
+            }
+            if (mountedWorld) {
+                input.mountedWorld = mountedWorld;
+                input.worldJobs = &project.jobs;
+            }
+            if (authoredProjectBudget || adaptivePoint || navigationProjectBudget)
+                CHECK(project.queryWorkUnitsLimit == smallQueryBudget);
+            AiTaskSchedulerSettings scheduler{.mode = deterministic ? AiSchedulingMode::Deterministic : AiSchedulingMode::BestEffort};
+            if (adaptivePoint || navigationProjectBudget) {
+                CHECK(project.decisionScheduler.mode == AiSchedulingMode::BestEffort);
+                scheduler = project.decisionScheduler;
+                REQUIRE(project.queryCacheLimits.has_value() == (smallAdaptiveCache || impossibleCache));
+                if (project.queryCacheLimits) {
+                    CHECK(project.queryCacheLimits->maximumEntries == (impossibleCache ? 1 : 256));
+                    CHECK(project.queryCacheLimits->maximumBytes == (impossibleCache ? 1 : 4096));
+                    CHECK(project.queryCacheLimits->lifetimeTicks == 16);
+                }
+            }
             input.cookedDecisions = std::make_shared<const Internal::HeadlessCookedDecisionInput>(
                 Internal::HeadlessCookedDecisionInput{.committed = *project.committed,
                                                       .bindings = {{controller, assets.front().record.id}},
-                                                      .execution =
-                                                          AiSceneCookedDecisionExecution{project.jobs,
-                                                                                         {.mode = deterministic
-                                                                                                      ? AiSchedulingMode::Deterministic
-                                                                                                      : AiSchedulingMode::BestEffort},
-                                                                                         {}},
-                                                      .provider = Internal::HeadlessDecisionProvider::SelectedNativeGameplay});
+                                                      .execution = AiSceneCookedDecisionExecution{project.jobs, scheduler, {}},
+                                                      .provider = Internal::HeadlessDecisionProvider::SelectedNativeGameplay,
+                                                      .queryWorkUnitsLimit = project.queryWorkUnitsLimit,
+                                                      .queryCacheLimits = project.queryCacheLimits});
         });
+        if (impossibleCache) {
+            REQUIRE(started.HasError());
+            CHECK(started.ErrorValue().code.Value() == AIErrors::EnvironmentQueryLimitExceeded.code.Value());
+            CHECK(product.tick == 0);
+            return;
+        }
         if (scenario == Scenario::GameplayUnqualified) {
             REQUIRE(started.HasError());
             CHECK(started.ErrorValue().code.Value() == AIErrors::EnvironmentQueryStageUnsupported.code.Value());
@@ -871,16 +1300,78 @@ namespace Horo::Application::CharacterSceneProductTest {
         if (started.HasError())
             UNSCOPED_INFO(started.ErrorValue().code.Value() << ": " << started.ErrorValue().message);
         REQUIRE(started.HasValue());
+        if (pendingPaths) {
+            constexpr auto normal = static_cast<std::size_t>(JobPriority::Normal);
+            for (std::size_t frame = 0; frame < 4 && pendingPaths->AdmissionSnapshot().queued[normal] == 0; ++frame)
+                product.RunFrame();
+            const auto admitted = pendingPaths->SnapshotIfChanged(0);
+            REQUIRE(admitted);
+            REQUIRE(admitted->jobs.size() == 1);
+            const auto &request = admitted->jobs.front();
+            REQUIRE(request.state == JobState::Queued);
+
+            const auto scene = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(scene);
+            REQUIRE(scene->IsCurrent());
+            const auto before = Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, key);
+            REQUIRE(before.HasValue());
+            CHECK_FALSE(before.Value());
+            product.Stop();
+
+            const auto terminal = pendingPaths->Find(request.id);
+            REQUIRE(terminal);
+            CHECK(terminal->state == JobState::Cancelled);
+            CHECK_FALSE(scene->IsCurrent());
+            REQUIRE(product.composition);
+            const auto drained = product.composition->pollRetirement(1);
+            REQUIRE(drained.HasValue());
+            CHECK(drained.Value());
+            return;
+        }
+        if (heldPaths) {
+            CheckStreamedQueryRetirement(product, *heldPaths, demand, querierObject, agent, key, destination);
+            return;
+        }
+        if (mountedVisibility) {
+            std::optional<Runtime::EntityRef> mountedActor;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+            for (std::size_t frame = 0; frame < 80 && std::chrono::steady_clock::now() < deadline; ++frame) {
+                const auto current = Internal::InspectHeadlessScene(product.SceneService());
+                REQUIRE(current);
+                mountedActor = current->Find(querierObject);
+                if (mountedActor)
+                    break;
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(mountedActor);
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            const auto entity = current->Get(*mountedActor);
+            REQUIRE(entity.HasValue());
+            CHECK(entity.Value().components->rigidBody.has_value() == selfCollider);
+            if (selfCollider) {
+                const auto references = entity.Value().physicsReferences;
+                REQUIRE(references.size() == 1);
+                CHECK(references.front().kind == Runtime::GroupPhysicsReferenceKind::ColliderBody);
+                CHECK(references.front().target == *mountedActor);
+                CHECK(references.front().body == entity.Value().components->rigidBody->body);
+            }
+            const auto beforeQuery = Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, key);
+            REQUIRE(beforeQuery.HasValue());
+            CHECK_FALSE(beforeQuery.Value());
+        }
         product.RunFrame();
         product.RunFrame();
         auto read = [&] {
             return Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, key);
         };
-        if (!surface && !deterministic)
+        if (detachedPoint || (!surface && !deterministic))
             CHECK_FALSE(read().Value());
+        const std::size_t publicationAttempts = detachedPoint ? 6 : 80;
         std::optional<BlackboardValue> winner;
-        for (std::size_t attempt = 0; attempt < 80 && !winner; ++attempt) {
-            if (!deterministic)
+        for (std::size_t attempt = 0; attempt < publicationAttempts && !winner; ++attempt) {
+            if (!deterministic && !detachedPoint)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             product.RunFrame();
             const auto failure = Internal::InspectHeadlessDecisionFailure(product.PhysicsService());
@@ -892,6 +1383,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(value.HasValue());
             winner = std::move(value).Value();
         }
+        CAPTURE(static_cast<int>(scenario), product.tick, authoredProjectBudget, navigationProjectBudget);
         REQUIRE(winner);
         const auto actual = std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*winner));
         // This Detour provider scores through the cooked triangle's center, so the upper corner of the small lattice costs least.
@@ -903,6 +1395,8 @@ namespace Horo::Application::CharacterSceneProductTest {
             expected = Math::WorldCoordinate64::FromMillimeters(1000, 0, 1000);
         if (gameplayTest)
             expected = Math::WorldCoordinate64::FromMillimeters(1500, 0, 500);
+        if (detachedPoint)
+            CHECK(product.tick <= 8);
         CAPTURE(static_cast<int>(scenario), actual.Millimeters(), expected.Millimeters());
         CHECK(actual == expected);
     }
@@ -1135,6 +1629,87 @@ namespace Horo::Application::CharacterSceneProductTest {
         REQUIRE(continuation.PublishTerminal(late).Value() == AI::AiTaskPublicationDisposition::Stale);
     }
 
+    TEST_CASE("Dedicated AI relevance failure revokes the live authority and drains its pending decision",
+              "[ai][qualification][character][product][relevance]") {
+        enum class Fault { Returned, Provider, Capacity };
+        const auto fault = GENERATE(Fault::Returned, Fault::Provider, Fault::Capacity);
+        const auto &expected = fault == Fault::Returned   ? AI::AIErrors::CapabilityUnavailable
+                              : fault == Fault::Provider ? AI::AIErrors::SchedulerPolicyInvalid
+                                                         : AI::AIErrors::TaskCapacityExceeded;
+        NavigationProductFixture fixture;
+        DecisionFixture::Fixture decision;
+        decision.probe.succeedTick = std::numeric_limits<std::uint64_t>::max();
+        auto source = DecisionFixture::TaskTree(11);
+        source.executionTask = DecisionFixture::MakeIdentity<AI::TaskId>(9000);
+        const AI::AiControllerDescriptor controller{.controller = DecisionFixture::MakeIdentity<AI::ControllerTypeId>(49),
+                                                    .decisionAsset = source.asset,
+                                                    .decisionKind = AI::DecisionPlanKind::BehaviorTree,
+                                                    .blackboardSchema = decision.schema};
+        const auto asset = PublishDecisionMotionProject(fixture, decision, source, controller, std::nullopt);
+        const AI::AiTaskSchedulerSettings scheduler{.mode = AI::AiSchedulingMode::BestEffort,
+                                                    .simulationProfile = AI::AiDecisionSimulationProfile{10'000, 20'000, 30'000, 2, 1}};
+        constexpr auto role = Network::NetworkProjectRole::DedicatedServer;
+        constexpr Network::NetworkModeWorld authority{Network::NetworkModeWorldKind::AuthorityServer, {31}};
+        constexpr auto detail = "Authority relevance source reported an unavailable capability.";
+        std::size_t samples{};
+        const auto relevance = [&](const Runtime::RuntimeSceneView &scene, const std::uint64_t tick) {
+            using Observation = Result<std::span<const Internal::HeadlessDecisionRelevance>>;
+            CHECK(scene.IsCurrent());
+            CHECK(scene.RuntimeId() == authority.scene);
+            CHECK(tick == ++samples);
+            if (tick == 1)
+                return Observation::Success({});
+            if (fault == Fault::Provider)
+                throw std::runtime_error("Authority relevance provider threw.");
+            if (fault == Fault::Capacity)
+                throw std::bad_alloc{};
+            return Observation::Failure(MakeError(AI::AIErrors::CapabilityUnavailable, detail));
+        };
+
+        NativeNavigationProductWorld product;
+        REQUIRE(StartDecisionQualificationWorld(product, fixture, decision, controller, asset, scheduler, role, relevance).HasValue());
+        REQUIRE(product.scheduled);
+        product.RunFrame();
+        const auto health = product.scheduled->AiHealth(authority);
+        REQUIRE(health);
+        CHECK(health->decisionTick == 1);
+        const auto scene = Internal::InspectHeadlessScene(product.SceneService());
+        REQUIRE(scene);
+        const auto continuation = decision.probe.continuation;
+        REQUIRE(continuation.IsCurrent());
+        REQUIRE(decision.probe.starts == 1);
+
+        product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+        const auto frame = product.scheduled->RunFrame();
+        REQUIRE(frame.HasError());
+        CHECK(frame.ErrorValue().code.Value() == expected.code.Value());
+        CHECK(frame.ErrorValue().domain.Value() == expected.domain.Value());
+        if (fault == Fault::Returned)
+            CHECK(frame.ErrorValue().message == detail);
+        CHECK(samples == 2);
+        CHECK(decision.probe.starts == 1);
+        CHECK(decision.probe.resumes == 0);
+        CHECK(decision.probe.aborts == 1);
+        CHECK(decision.probe.cleanups == 1);
+        CHECK(decision.probe.lastTerminal == AI::AiTaskState::Cancelled);
+        CHECK_FALSE(scene->IsCurrent());
+        CHECK_FALSE(continuation.IsCurrent());
+        CHECK(product.scheduled->Role(authority.kind, authority.scene).HasError());
+        CHECK_FALSE(product.scheduled->AiHealth(authority));
+        const auto retired = product.scheduled->PollShutdown(64);
+        REQUIRE(retired.HasValue());
+        REQUIRE(retired.Value());
+        product.Stop();
+        CHECK(decision.probe.cleanups == 1);
+
+        NativeNavigationProductWorld replacement;
+        REQUIRE(StartDecisionQualificationWorld(replacement, fixture, decision, controller, asset, scheduler, role).HasValue());
+        replacement.RunFrame();
+        CHECK(decision.probe.starts == 2);
+        CHECK(decision.probe.continuation.IsCurrent());
+        CHECK_FALSE(continuation.IsCurrent());
+    }
+
     TEST_CASE("Cooked AI fills the same deterministic tick allowance on every product authority",
               "[ai][qualification][character][product][scale]") {
         using Role = Network::NetworkProjectRole;
@@ -1257,23 +1832,59 @@ namespace Horo::Application::CharacterSceneProductTest {
         enum class Scenario {
             MoveTo,
             Follow,
+            FollowProviderFailure,
+            LateFollowProviderFailure,
+            FollowTargetRetiredDuringSolve,
+            CrowdProviderFailure,
+            CrowdProviderCapacity,
+            CrowdCaptureProviderFailure,
+            CrowdCaptureCapacity,
+            CrowdCapturePreviousTick,
+            CrowdCaptureInvalid,
+            CrowdCaptureForeignScene,
+            QualifiedCrowdCaptureCapacity,
             MissingAnimation,
             Animated,
             Dedicated,
             MissedWorker,
             SaturatedWorker,
             QualifiedCrowd,
-            RelevanceCadence
+            QualifiedCrowdProviderFailure,
+            RelevanceCadence,
+            RelevanceProviderFailure,
+            RelevanceProviderCapacity
         };
         const auto scenario =
-            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated,
-                     Scenario::MissedWorker, Scenario::SaturatedWorker, Scenario::QualifiedCrowd, Scenario::RelevanceCadence);
-        const bool follows = scenario == Scenario::Follow;
-        const bool dedicated = scenario == Scenario::Dedicated;
+            GENERATE(Scenario::MoveTo, Scenario::Follow, Scenario::FollowProviderFailure, Scenario::LateFollowProviderFailure,
+                     Scenario::FollowTargetRetiredDuringSolve, Scenario::CrowdProviderFailure, Scenario::CrowdProviderCapacity,
+                     Scenario::CrowdCaptureProviderFailure, Scenario::CrowdCaptureCapacity, Scenario::CrowdCapturePreviousTick,
+                     Scenario::CrowdCaptureInvalid, Scenario::CrowdCaptureForeignScene, Scenario::QualifiedCrowdCaptureCapacity,
+                     Scenario::MissingAnimation, Scenario::Animated, Scenario::Dedicated, Scenario::MissedWorker, Scenario::SaturatedWorker,
+                     Scenario::QualifiedCrowd, Scenario::QualifiedCrowdProviderFailure, Scenario::RelevanceCadence,
+                     Scenario::RelevanceProviderFailure, Scenario::RelevanceProviderCapacity);
+        const bool failingFollow = scenario == Scenario::FollowProviderFailure;
+        const bool lateFollowFailure = scenario == Scenario::LateFollowProviderFailure;
+        const bool retiringFollowTarget = scenario == Scenario::FollowTargetRetiredDuringSolve;
+        const bool follows = scenario == Scenario::Follow || failingFollow || lateFollowFailure || retiringFollowTarget;
+        const bool crowdCapacity = scenario == Scenario::CrowdProviderCapacity;
+        const bool failingCrowd = scenario == Scenario::CrowdProviderFailure || crowdCapacity;
+        const bool captureCapacity = scenario == Scenario::CrowdCaptureCapacity;
+        const bool captureThrows = scenario == Scenario::CrowdCaptureProviderFailure;
+        const bool previousCaptureTick = scenario == Scenario::CrowdCapturePreviousTick;
+        const bool invalidCapture = scenario == Scenario::CrowdCaptureInvalid;
+        const bool foreignCapture = scenario == Scenario::CrowdCaptureForeignScene;
+        const bool qualifiedCaptureCapacity = scenario == Scenario::QualifiedCrowdCaptureCapacity;
+        const bool failingCapture =
+            captureThrows || captureCapacity || previousCaptureTick || invalidCapture || foreignCapture || qualifiedCaptureCapacity;
+        const bool failingQualifiedCrowd = scenario == Scenario::QualifiedCrowdProviderFailure;
+        const bool relevanceCapacity = scenario == Scenario::RelevanceProviderCapacity;
+        const bool failingRelevance = scenario == Scenario::RelevanceProviderFailure || relevanceCapacity;
+        const bool dedicated = scenario == Scenario::Dedicated || failingQualifiedCrowd || failingCapture;
         const bool workerPressure = scenario == Scenario::SaturatedWorker;
         const bool animated = scenario == Scenario::Animated || dedicated || workerPressure;
         const bool workerDeadline = workerPressure || scenario == Scenario::MissedWorker;
-        const bool qualifiedCrowd = scenario == Scenario::QualifiedCrowd;
+        const bool qualifiedCrowd =
+            scenario == Scenario::QualifiedCrowd || failingQualifiedCrowd || retiringFollowTarget || qualifiedCaptureCapacity;
         JobSystem queuedJobs({.workerCount = 0, .maxQueuedJobs = 1});
         std::optional<JobHandle> blocker;
         if (workerPressure) {
@@ -1299,26 +1910,41 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                                 animated ? std::optional{motionTrigger} : std::nullopt);
         Math::Vec3 goal{3, 0, 2};
         std::optional<NavigationAgentOwner> target;
+        std::optional<std::uint64_t> retiredDuringSolve;
         bool targetVisible = true;
+        bool throwFollowFailure = failingFollow;
         bool staged{};
+        std::size_t followFailures{};
+        std::size_t crowdSolverCalls{};
         auto dynamic = NavigationDynamicRegistry::Create().Value();
         Math::Vec3 position;
         Math::Vec3 velocity;
         std::size_t captures{};
+        bool failCapture{};
+        std::optional<NavigationCrowdSnapshot> previousCapture;
+        constexpr auto captureCapacityDetail = "Crowd input capacity exceeded at the capture boundary";
         auto policy = std::make_shared<Internal::HeadlessNavigationMotionPolicy>();
-        policy->crowdDiagnostics = workerPressure;
+        policy->crowdDiagnostics = workerPressure || failingCapture;
         NavigationCrowdRelevance relevance;
         std::optional<CrowdAgentHandle> observedAgent;
-        if (scenario == Scenario::RelevanceCadence) {
+        bool failRelevance = false;
+        std::size_t relevanceFailures{};
+        if (scenario == Scenario::RelevanceCadence || failingRelevance) {
             policy->relevance.emplace(NavigationCrowdRelevanceProfile{.fullDistanceMillimeters = 1000,
                                                                       .reducedDistanceMillimeters = 2000,
                                                                       .suspensionDistanceMillimeters = 4000,
                                                                       .reducedIntervalTicks = 3,
                                                                       .demotionDelayTicks = 1},
-                                      [&observedAgent, &relevance](const CrowdAgentHandle agent, const std::uint64_t) {
+                                      [&](const CrowdAgentHandle agent, const std::uint64_t) {
                 if (observedAgent)
                     CHECK(agent == *observedAgent);
                 observedAgent = agent;
+                if (std::exchange(failRelevance, false)) {
+                    ++relevanceFailures;
+                    if (relevanceCapacity)
+                        throw std::bad_alloc{};
+                    throw std::runtime_error("Crowd relevance provider failed");
+                }
                 return relevance;
             });
         }
@@ -1338,20 +1964,57 @@ namespace Horo::Application::CharacterSceneProductTest {
                                                         product.tick)
                     .HasValue();
         };
-        if (qualifiedCrowd)
+        if (qualifiedCrowd) {
             SelectQualifiedCrowd(*policy);
-        else if (workerDeadline)
+            if (failingQualifiedCrowd)
+                policy->qualified->provider =
+                    std::make_shared<ThrowingQualifiedCrowdProvider>(policy->qualified->admitted, crowdSolverCalls);
+            if (retiringFollowTarget)
+                policy->qualified->provider =
+                    std::make_shared<RetireFollowTargetDuringSolve>(policy->qualified->provider, retiredDuringSolve);
+        } else if (workerDeadline)
             policy->workerSolvers.emplace_back(CreateRecastDetourCrowdBackend().Value());
-        else
+        else if (failingCrowd) {
+            const auto fault = crowdCapacity ? ThrowingCrowdProvider::Fault::Capacity : ThrowingCrowdProvider::Fault::Provider;
+            policy->solver = std::make_shared<ThrowingCrowdProvider>(crowdSolverCalls, fault);
+        } else
             policy->solver = CreateRecastDetourCrowdBackend().Value();
         if (workerDeadline)
             policy->workerBudget.emplace(4, 2);
         policy->capture = [&](const auto &, const auto &active, const auto &agents, const auto samples, const std::uint64_t tick) {
+            using Capture = Result<NavigationCrowdSnapshot>;
             REQUIRE(samples.size() == 1);
             if (captures++ == 0)
                 REQUIRE(dynamic.CommitAtSafePoint(active, tick).HasValue());
             position = samples.front().position;
             velocity = samples.front().velocity;
+            if (std::exchange(failCapture, false)) {
+                if (captureThrows)
+                    throw std::runtime_error("Crowd capture provider failed");
+                if (previousCaptureTick) {
+                    REQUIRE(previousCapture);
+                    CHECK(previousCapture->CaptureTick() + 1 == tick);
+                    return Capture::Success(*previousCapture);
+                }
+                if (invalidCapture)
+                    return Capture::Success({});
+                if (foreignCapture) {
+                    auto other = active;
+                    other.scene = NavigationSceneRuntimeId::Create(active.scene.Value() == 1 ? 2 : 1).Value();
+                    auto otherRegistry = NavigationAgentRegistry::Create().Value();
+                    auto otherPopulation = otherRegistry.PrepareScene({other.world, other.scene, other.sceneGeneration}, {}).Value();
+                    otherPopulation->Publish();
+                    auto otherDynamic = NavigationDynamicRegistry::Create().Value();
+                    REQUIRE(otherDynamic.CommitAtSafePoint(other, tick).HasValue());
+                    auto snapshot =
+                        BuildNavigationCrowdSnapshot(otherRegistry.Snapshot().Value(), otherDynamic.Snapshot().Value(), {}, {}, {}, tick);
+                    REQUIRE(snapshot.HasValue());
+                    CHECK(snapshot.Value().Binding().scene != active.scene);
+                    CHECK(snapshot.Value().CaptureTick() == tick);
+                    return snapshot;
+                }
+                return Capture::Failure(MakeError(NavigationErrors::CapacityExceeded, captureCapacityDetail));
+            }
             const std::array profiles{NavigationCrowdProfileFacts{.profile = agents.Agents().front().profile}};
             NavigationCrowdSnapshotLimits captureLimits;
             if (policy->qualified) {
@@ -1359,11 +2022,18 @@ namespace Horo::Application::CharacterSceneProductTest {
                 captureLimits.mode = AvoidanceExecutionMode::DeterministicQualified;
                 captureLimits.deterministicStamp = {active.topology, admitted.topologyContent, admitted.profile};
             }
-            return BuildNavigationCrowdSnapshot(agents, dynamic.Snapshot().Value(), samples, profiles, captureLimits, tick);
+            auto captured = BuildNavigationCrowdSnapshot(agents, dynamic.Snapshot().Value(), samples, profiles, captureLimits, tick);
+            if (previousCaptureTick && captured.HasValue())
+                previousCapture = captured.Value();
+            return captured;
         };
         policy->follow = [&](const Runtime::RuntimeSceneView &scene, const NavigationAgentOwner owner, const std::uint64_t) {
             using Target = Result<std::optional<NavigationMovementTarget>>;
-            if (!targetVisible || owner.scene.Value() != scene.RuntimeId().value)
+            if (throwFollowFailure) {
+                ++followFailures;
+                throw std::runtime_error("Follow target provider failed");
+            }
+            if (!targetVisible || retiredDuringSolve || owner.scene.Value() != scene.RuntimeId().value)
                 return Target::Success(std::nullopt);
             const auto member = scene.Get({scene.RuntimeId(), {.index = owner.entityIndex, .generation = owner.entityGeneration}});
             if (member.HasError())
@@ -1420,6 +2090,137 @@ namespace Horo::Application::CharacterSceneProductTest {
         const auto actor = scene->Find({3});
         REQUIRE(actor);
         goal.y = scene->Get(*actor).Value().localTransform->translation.y;
+        if (failingCapture) {
+            CAPTURE(static_cast<int>(scenario));
+            REQUIRE(product.scheduled);
+            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(staged);
+            REQUIRE(std::hypot(velocity.x, velocity.z) > 0);
+            REQUIRE(decision.probe.cleanups == 0);
+            const auto priorTick = product.tick;
+            const auto capturesBeforeFault = captures;
+            const auto priorDebug = Internal::InspectHeadlessCrowdDebug(product.PhysicsService(), priorTick);
+            REQUIRE(priorDebug.HasValue());
+            REQUIRE(priorDebug.Value().stamp.tick == priorTick);
+            const auto before = scene->Get(*actor).Value().localTransform->translation;
+            failCapture = true;
+            ++product.tick;
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            const auto failedCaptureFrame = product.scheduled->RunFrame();
+            CHECK(captures == capturesBeforeFault + 1);
+            if (previousCaptureTick || invalidCapture || foreignCapture || qualifiedCaptureCapacity) {
+                REQUIRE(failedCaptureFrame.HasError());
+                const auto &expected = qualifiedCaptureCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::StaleSnapshot;
+                CHECK(failedCaptureFrame.ErrorValue().code.Value() == expected.code.Value());
+                CHECK(failedCaptureFrame.ErrorValue().domain.Value() == expected.domain.Value());
+                if (qualifiedCaptureCapacity)
+                    CHECK(failedCaptureFrame.ErrorValue().message == captureCapacityDetail);
+                CHECK_FALSE(scene->IsCurrent());
+                return;
+            }
+            if (failedCaptureFrame.HasError())
+                UNSCOPED_INFO(failedCaptureFrame.ErrorValue().code.Value());
+            REQUIRE(failedCaptureFrame.HasValue());
+            CHECK(Internal::InspectHeadlessCrowdDebug(product.PhysicsService(), priorTick).HasError());
+            CHECK(Internal::InspectHeadlessCrowdDebug(product.PhysicsService(), product.tick).HasError());
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            const auto location = current->Get(*actor);
+            REQUIRE(location.HasValue());
+            CHECK(location.Value().localTransform->translation.x == before.x);
+            CHECK(location.Value().localTransform->translation.z == before.z);
+            product.RunFrame();
+            product.RunFrame();
+            CHECK(product.tick == priorTick + 3);
+            CHECK(captures == capturesBeforeFault + 1);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            const auto &expected = captureCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::ProviderFailed;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            CHECK(decision.probe.lastFailure->domain.Value() == expected.domain.Value());
+            if (captureCapacity)
+                CHECK(decision.probe.lastFailure->message == captureCapacityDetail);
+            return;
+        }
+        if (failingQualifiedCrowd) {
+            REQUIRE(product.scheduled);
+            const auto initial = scene->Get(*actor).Value().localTransform->translation;
+            std::optional<Error> failure;
+            for (std::size_t frame = 0; frame < 64 && !failure; ++frame) {
+                ++product.tick;
+                product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+                if (auto advanced = product.scheduled->RunFrame(); advanced.HasError())
+                    failure.emplace(std::move(advanced).ErrorValue());
+            }
+            REQUIRE(staged);
+            REQUIRE(crowdSolverCalls == 1);
+            REQUIRE(failure);
+            CHECK(failure->code.Value() == NavigationErrors::ProviderFailed.code.Value());
+            CHECK(position.x == initial.x);
+            CHECK(position.z == initial.z);
+            CHECK_FALSE(scene->IsCurrent());
+            return;
+        }
+        if (failingCrowd) {
+            const auto initial = scene->Get(*actor).Value().localTransform->translation;
+            for (std::size_t frame = 0; frame < 64 && decision.probe.cleanups == 0; ++frame) {
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(staged);
+            REQUIRE(crowdSolverCalls == 1);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            const auto &expected = crowdCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::ProviderFailed;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            const auto failedTick = product.tick;
+            product.RunFrame();
+            product.RunFrame();
+            CHECK(product.tick == failedTick + 2);
+            CHECK(crowdSolverCalls == 1);
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            const auto entity = current->Get(*actor);
+            REQUIRE(entity.HasValue());
+            CHECK(entity.Value().localTransform->translation.x == initial.x);
+            CHECK(entity.Value().localTransform->translation.z == initial.z);
+            return;
+        }
+        if (failingRelevance) {
+            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
+                product.RunFrame();
+                std::this_thread::yield();
+            }
+            REQUIRE(staged);
+            REQUIRE(observedAgent);
+            REQUIRE(std::hypot(velocity.x, velocity.z) > 0);
+            REQUIRE(decision.probe.cleanups == 0);
+            const auto beforeFault = product.tick;
+            const auto capturesBeforeFault = captures;
+            failRelevance = true;
+            for (int frame = 0; frame < 3; ++frame)
+                product.RunFrame();
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            CHECK(current->Get(*actor).HasValue());
+            CHECK(product.tick == beforeFault + 3);
+            CHECK(relevanceFailures == 1);
+            CHECK(captures == capturesBeforeFault);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            const auto &expected = relevanceCapacity ? NavigationErrors::CapacityExceeded : NavigationErrors::ProviderFailed;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            return;
+        }
         if (scenario == Scenario::RelevanceCadence) {
             for (int frame = 0; frame < 12; ++frame)
                 product.RunFrame();
@@ -1511,15 +2312,34 @@ namespace Horo::Application::CharacterSceneProductTest {
             target = NavigationAgentOwner{NavigationSceneRuntimeId::Create(scene->RuntimeId().value).Value(), following->entity.index,
                                           following->entity.generation};
         }
-        if (scenario == Scenario::MissingAnimation) {
+        if (retiringFollowTarget) {
+            const auto initial = scene->Get(*actor).Value().localTransform->translation;
+            for (std::size_t frame = 0; frame < 64 && decision.probe.cleanups == 0; ++frame)
+                product.RunFrame();
+            REQUIRE(staged);
+            REQUIRE(retiredDuringSolve);
+            REQUIRE(decision.probe.cleanups == 1);
+            CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
+            REQUIRE(decision.probe.lastFailure);
+            CHECK(decision.probe.lastFailure->code.Value() == NavigationErrors::InvalidHandle.code.Value());
+            CHECK(position.x == initial.x);
+            CHECK(position.z == initial.z);
+            const auto completedTick = product.tick;
+            product.RunFrame();
+            CHECK(product.tick == completedTick + 1);
+            return;
+        }
+        if (failingFollow || scenario == Scenario::MissingAnimation) {
             product.RunFrame();
             product.RunFrame();
             CHECK(staged);
             CHECK(captures == 0);
+            CHECK(followFailures == (failingFollow ? 1 : 0));
             REQUIRE(decision.probe.cleanups == 1);
             CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
             REQUIRE(decision.probe.lastFailure);
-            CHECK(decision.probe.lastFailure->code.Value() == Animation::AnimationErrors::GraphAdmissionRejected.code.Value());
+            const auto &expected = failingFollow ? NavigationErrors::ProviderFailed : Animation::AnimationErrors::GraphAdmissionRejected;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
             return;
         }
         const auto positionReached = [&] {
@@ -1562,13 +2382,23 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(decision.probe.cleanups == 0);
             product.RunFrame();
             CHECK(decision.probe.cleanups == 0);
-            targetVisible = false;
+            targetVisible = lateFollowFailure;
+            throwFollowFailure = lateFollowFailure;
+            const auto lastHealthyTick = product.tick;
             product.RunFrame();
             product.RunFrame();
             REQUIRE(decision.probe.cleanups == 1);
             CHECK(decision.probe.lastTerminal == AI::AiTaskState::Failed);
             REQUIRE(decision.probe.lastFailure);
-            CHECK(decision.probe.lastFailure->code.Value() == NavigationErrors::InvalidHandle.code.Value());
+            const auto &expected = lateFollowFailure ? NavigationErrors::ProviderFailed : NavigationErrors::InvalidHandle;
+            CHECK(decision.probe.lastFailure->code.Value() == expected.code.Value());
+            CHECK(followFailures == (lateFollowFailure ? 1 : 0));
+            const auto current = Internal::InspectHeadlessScene(product.SceneService());
+            REQUIRE(current);
+            CHECK(current->SameIncarnation(*scene));
+            CHECK(current->Get(*actor).HasValue());
+            CHECK(current->Find({1}) == scene->Find({1}));
+            CHECK(product.tick == lastHealthyTick + 2);
             return;
         }
         REQUIRE(decision.probe.cleanups == 1);

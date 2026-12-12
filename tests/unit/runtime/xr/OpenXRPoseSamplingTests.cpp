@@ -1,7 +1,9 @@
+#include "OpenXRHandTracking.h"
 #include "OpenXRSessionEvents.h"
 #include "support/OpenXRApplicationNativeScriptTestSupport.h"
 #include "support/OpenXREventScriptTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <limits>
 
@@ -92,6 +94,43 @@ namespace Horo::Tests::OpenXRAction {
 
     }  // namespace
 
+    TEST_CASE("OpenXR pose preparation rolls back unconfirmed native action or path output", "[xr][native][poses]") {
+        TrackingFixture fixture;
+        auto &script = fixture.actions.script;
+        SECTION("pose action creation returns a handle without confirming success") {
+            script.poseActionResult = XR_TIMEOUT_EXPIRED;
+        }
+        SECTION("pose path lookup returns a path without confirming success") {
+            script.posePathResult = XR_TIMEOUT_EXPIRED;
+        }
+
+        REQUIRE(fixture.Prepare().HasError());
+        CHECK(script.liveActions == 0);
+        CHECK(script.liveSets == 0);
+        CHECK(script.tracking.spaces == 0);
+        CHECK(script.attaches == 0);
+        REQUIRE(fixture.actions.owner.Close().HasValue());
+    }
+
+    TEST_CASE("OpenXR retains pose and gaze actions when destruction is unconfirmed", "[xr][native][poses]") {
+        const bool gaze = GENERATE(false, true);
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare(std::nullopt, false, gaze ? std::optional{XRActionSetId{1}} : std::nullopt).HasValue());
+        fixture.Activate(gaze ? 4 : 3);
+        const auto count = fixture.actions.script.liveActions;
+        REQUIRE(count == (gaze ? 3 : 2));
+        fixture.actions.session.script.fail = "destroy-action";
+        fixture.actions.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.actions.owner.Close().HasError());
+        CHECK(fixture.actions.script.tracking.spaces == 0);
+        CHECK(fixture.actions.script.liveActions == count);
+        CHECK(fixture.actions.script.liveSets == 1);
+        fixture.actions.session.script.fail = {};
+        REQUIRE(fixture.actions.owner.Close().HasValue());
+        CHECK(fixture.actions.script.liveActions == 0);
+        CHECK(fixture.actions.script.liveSets == 0);
+    }
+
     TEST_CASE("OpenXR gaze requires a separate route and a fresh supported sample", "[xr][native][poses][gaze]") {
         TrackingFixture fixture;
         bool consent = true;
@@ -99,20 +138,27 @@ namespace Horo::Tests::OpenXRAction {
             return fixture.actions.owner.SampleConsentedGaze(fixture.actions.session.Request().candidate, fixture.Time(),
                                                              Duration::FromNanoseconds(10), consent);
         };
-        SECTION("withdrawn consent skips the native activity and location calls") {
+        SECTION("consent revoked during a native read discards its result") {
             REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
             fixture.Activate(4);
             fixture.Sync();
-            bool queried = false;
-            fixture.actions.script.gaze.onActivity = [&queried] {
-                queried = true;
+            auto &gaze = fixture.actions.script.gaze;
+            gaze.sampleTime = 95;
+            std::size_t expectedLocationReads{};
+            const auto revoke = [&consent] {
+                consent = false;
             };
-            consent = false;
-            const auto denied = sample();
-            REQUIRE(denied.HasError());
-            CHECK(denied.ErrorValue().code.Value() == XRErrors::PermissionDenied.code.Value());
-            CHECK_FALSE(queried);
-            CHECK(fixture.actions.script.gaze.locationReads == 0);
+            SECTION("during the activity query") {
+                gaze.onActivity = revoke;
+            }
+            SECTION("during the location query") {
+                gaze.onLocation = revoke;
+                expectedLocationReads = 1;
+            }
+            RequireFailureIdentity(sample(), XRErrors::PermissionDenied);
+            CHECK_FALSE(consent);
+            CHECK(gaze.locationReads == expectedLocationReads);
+            CHECK_FALSE(fixture.actions.owner.HasCurrentGazeConsent());
         }
         SECTION("ordinary pose tracking never prepares an eye action") {
             REQUIRE(fixture.Prepare().HasValue());
@@ -169,6 +215,13 @@ namespace Horo::Tests::OpenXRAction {
             REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
             fixture.Activate(4);
             fixture.Sync();
+            auto &gaze = fixture.actions.script.gaze;
+            SECTION("before the synchronized sample is used") {}
+            SECTION("after the synchronized sample has already been used") {
+                gaze.sampleTime = 95;
+                REQUIRE(sample().Value());
+            }
+            const auto priorReads = gaze.locationReads;
             bool queried = false;
             fixture.actions.script.gaze.onActivity = [&queried] {
                 queried = true;
@@ -178,8 +231,69 @@ namespace Horo::Tests::OpenXRAction {
             REQUIRE(denied.HasError());
             CHECK(denied.ErrorValue().code.Value() == XRErrors::PermissionDenied.code.Value());
             CHECK_FALSE(queried);
-            CHECK(fixture.actions.script.gaze.locationReads == 0);
+            CHECK(gaze.locationReads == priorReads);
+            CHECK_FALSE(fixture.actions.owner.HasCurrentGazeConsent());
+            consent = true;
+            fixture.Sync();
+            RequireFailureIdentity(sample(), XRErrors::PermissionDenied);
+            CHECK_FALSE(queried);
+            CHECK(gaze.locationReads == priorReads);
         }
+    }
+
+    TEST_CASE("OpenXR gaze cannot replay observations across time reversal or source interruption", "[xr][native][poses][gaze]") {
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
+        fixture.Activate(4);
+        auto &gaze = fixture.actions.script.gaze;
+        auto &tracking = fixture.actions.script.tracking;
+        const auto flags = tracking.flags;
+        const auto sample = [&](const XrTime now, const XrTime observed) {
+            auto cutoff = fixture.Time();
+            cutoff.runtimeSample = IdentityValue<XRRuntimeTime>(now);
+            gaze.sampleTime = observed;
+            fixture.Sync();
+            return fixture.actions.owner.SampleConsentedGaze(fixture.actions.session.Request().candidate, cutoff,
+                                                             Duration::FromNanoseconds(10), true);
+        };
+        REQUIRE(sample(100, 95).Value());
+        REQUIRE(sample(101, 95).Value());
+
+        XrTime replay = 94;
+        SECTION("a fresh-looking sample can still move backwards") {}
+        SECTION("rewinding the cutoff cannot revive expired gaze") {
+            RequireFailureIdentity(sample(106, 95), XRErrors::TrackingSnapshotStale);
+            const auto reads = gaze.locationReads;
+            RequireFailureIdentity(sample(105, 95), XRErrors::TrackingSnapshotStale);
+            CHECK(gaze.locationReads == reads);
+            REQUIRE(sample(106, 106).Value());
+            return;
+        }
+        SECTION("an inactive gaze action withdraws earlier samples") {
+            gaze.active = XR_FALSE;
+            REQUIRE_FALSE(sample(102, 95).Value());
+            gaze.active = XR_TRUE;
+            replay = 102;
+        }
+        SECTION("an untracked location withdraws earlier samples") {
+            tracking.flags = 0;
+            REQUIRE_FALSE(sample(102, 95).Value());
+            tracking.flags = flags;
+            replay = 102;
+        }
+        SECTION("native permission denial withdraws earlier samples") {
+            auto &script = fixture.actions.session.script;
+            script.fail = GENERATE("sample-gaze", "locate-gaze");
+            script.failureResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+            RequireFailureIdentity(sample(102, 95), XRErrors::PermissionDenied);
+            script.fail = {};
+            replay = 102;
+        }
+        RequireFailureIdentity(sample(103, replay), XRErrors::TrackingSnapshotStale);
+        const auto recovered = sample(104, 103);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->Time().runtimeSample.Nanoseconds() == 103);
     }
 
     TEST_CASE("OpenXR gaze discards an in-flight observation after a native focus interruption", "[xr][native][poses][gaze][revocation]") {
@@ -315,6 +429,79 @@ namespace Horo::Tests::OpenXRAction {
             CHECK(view.maxImageRectWidth == 2048);
             CHECK(view.maxImageRectHeight == 2048);
         }
+    }
+
+    TEST_CASE("OpenXR hand trackers require distinct identities and current session authority", "[xr][native][hands]") {
+        OpenXRApplication::ApplicationNativeScript script;
+        script.native.legacyVulkan = false;
+        script.native.clockExtension = false;
+        script.native.handExtension = true;
+        script.native.resolveExtra = &OpenXRApplication::ApplicationHandScript::Resolve;
+        Graphics graphics;
+        Fence fence;
+        OpenXRNativeSession native{std::make_shared<Library>(), graphics, fence};
+        OpenXRHandTracking hands{native};
+        const auto preflight = Preflight();
+        const std::array extensions{NativeExtensionRequest{XR_EXT_HAND_TRACKING_EXTENSION_NAME}};
+        const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        REQUIRE(native
+                    .PrepareDiscovery({.selection = {.contractVersion = preflight.ContractVersion(),
+                                                     .attempt = preflight.Attempt(),
+                                                     .backend = preflight.Backend(),
+                                                     .installRecord = preflight.InstallRecord(),
+                                                     .productProfile = preflight.ProductProfile(),
+                                                     .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
+                                       .requestedApi = preflight.LoaderApiVersion(),
+                                       .extensions = extensions})
+                    .HasValue());
+        REQUIRE(native.PrepareSession(preparation).HasValue());
+        const bool duplicateTracker = GENERATE(false, true);
+        if (duplicateTracker) {
+            script.hands.aliasRightTracker = true;
+            const auto rejected = hands.Prepare(preparation);
+            REQUIRE(hands.Close().HasValue());
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::IdentityInvalid.code.Value());
+            CHECK_FALSE(script.hands.live[0]);
+            CHECK_FALSE(script.hands.live[1]);
+            script.hands.aliasRightTracker = false;
+            REQUIRE(hands.Prepare(preparation).HasValue());
+            REQUIRE(hands.Close().HasValue());
+            REQUIRE(native.Close().HasValue());
+            return;
+        }
+        REQUIRE(hands.Prepare(preparation).HasValue());
+        const auto capabilities = Capabilities();
+        const auto plan = Plan(capabilities);
+        const XRSessionId session{capabilities.System(), {.index = 1, .generation = 1}};
+        REQUIRE(native
+                    .Activate({.candidate = session,
+                               .preflight = preflight,
+                               .capabilities = capabilities,
+                               .plan = plan,
+                               .activeAttempt = preflight.Attempt(),
+                               .productMode = preflight.ProductMode()})
+                    .HasValue());
+        REQUIRE(hands.Bind(session).HasValue());
+
+        const auto result =
+            GENERATE(XR_SUCCESS, XR_ERROR_PERMISSION_INSUFFICIENT, XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+        script.hands.rightLocateResult = result;
+        script.hands.onLocateRight = [&] {
+            script.native.stale = true;
+        };
+        const XRCoordinateSpace space{{session, {1, 1}}, XRSpaceKind::World, IdentityValue<XRWorldOriginRevision>(1)};
+        const XRTimeEvidence time{IdentityValue<XRRuntimeTime>(100), IdentityValue<XRSimulationTime>(80), {}};
+        const auto sample = hands.Sample(NativeHandle<XrSpace>(2), space, time);
+        script.native.stale = false;
+        REQUIRE(hands.Close().HasValue());
+        REQUIRE(native.Close().HasValue());
+        CHECK(script.hands.locates == 2);
+        REQUIRE(sample.HasError());
+        const bool loss = result != XR_SUCCESS && result != XR_ERROR_PERMISSION_INSUFFICIENT;
+        CHECK(sample.ErrorValue().code.Value() == (loss ? XRErrors::RuntimeUnavailable : XRErrors::CapabilityStale).code.Value());
+        if (loss)
+            CHECK(sample.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(result)) + ")"));
     }
 
     TEST_CASE("OpenXR native pose observation discovers actual sources before runtime device identity admission", "[xr][native][poses]") {
@@ -493,6 +680,38 @@ namespace Horo::Tests::OpenXRAction {
         CHECK(fixture.actions.owner.BorrowPresentationReference(reference).HasError());
     }
 
+    TEST_CASE("OpenXR projection locates the active Local reference without inventing a World mapping", "[xr][native][views]") {
+        TrackingFixture fixture;
+        PresentationScript native;
+        REQUIRE(fixture.Prepare().HasValue());
+        auto &owner = fixture.actions.owner;
+        const auto session = fixture.actions.session.Request().candidate;
+        const auto prediction = IdentityValue<XRRenderPredictionTime>(250);
+        CHECK(owner.LocateProjectionViews(session, prediction, 2).HasError());
+        fixture.Activate(6);
+        CHECK(owner.LocateProjectionViews(session, prediction, 2).HasError());
+        REQUIRE(owner.PreparePresentation({&PresentationScript::GetProc}).HasValue());
+        CHECK(owner.LocateProjectionViews(session, {}, 2).HasError());
+        CHECK(owner.LocateProjectionViews(session, prediction, 1).HasError());
+        CHECK(native.time == 0);
+
+        const auto views = owner.LocateProjectionViews(session, prediction, 2);
+        REQUIRE(views.HasValue());
+        CHECK(native.time == prediction.Nanoseconds());
+        CHECK(views.Value().count == 2);
+        CHECK(views.Value().reference.kind == XRSpaceKind::Local);
+        CHECK(views.Value().eyes[0].id.session == session);
+        CHECK(views.Value().eyes[0] != views.Value().eyes[1]);
+        const auto exactReference = owner.BorrowPresentationReference(views.Value().reference);
+        REQUIRE(exactReference.HasValue());
+        CHECK(exactReference.Value() == native.reference);
+        CHECK(std::ranges::count(fixture.actions.session.script.calls, "locate-space") == 0);
+        CHECK(owner.WorldSpace(session).HasError());
+        CHECK(owner.LocatePresentation(session, {IdentityValue<XRRuntimeTime>(200), {}, prediction}, 2).HasError());
+        REQUIRE(owner.Close().HasValue());
+        CHECK(owner.LocateProjectionViews(session, prediction, 2).HasError());
+    }
+
     TEST_CASE("OpenXR cold reference calibration observes only the exact bound runtime spaces", "[xr][native][poses][reference]") {
         TrackingFixture fixture;
         REQUIRE(fixture.Prepare(Math::Transform{.translation = {1.0F, 2.0F, 3.0F}}).HasValue());
@@ -617,6 +836,32 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.actions.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR rejects a World calibration whose inverse translation overflows", "[xr][native][spaces]") {
+        TrackingFixture fixture;
+        constexpr float largest = std::numeric_limits<float>::max();
+        const Math::Transform calibration{.translation = {largest, largest, 0},
+                                          .rotation = Math::Quaternion::FromAxisAngle({0, 0, 1}, 0.78539816339F)};
+        const auto prepared = fixture.Prepare(calibration);
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        CHECK(fixture.actions.script.tracking.references.empty());
+        CHECK(fixture.actions.script.tracking.spaces == 0);
+    }
+
+    TEST_CASE("OpenXR admits boundary advisory only with finite policy and a Stage reference", "[xr][native][spaces][comfort]") {
+        TrackingFixture fixture;
+        bool stage = true;
+        float warning = 0.3F;
+        SECTION("missing Stage") { stage = false; }
+        SECTION("negative clearance") { warning = -1.0F; }
+        SECTION("nonfinite clearance") { warning = std::numeric_limits<float>::infinity(); }
+        const auto prepared = fixture.Prepare(std::nullopt, stage, std::nullopt, warning);
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        CHECK(fixture.actions.script.tracking.references.empty());
+        CHECK(fixture.actions.script.tracking.boundsReads == 0);
+    }
+
     TEST_CASE("OpenXR calibrated World is a distinct native rigid inverse with exact retirement fences", "[xr][native][poses]") {
         TrackingFixture fixture;
         const Math::Transform worldFromBase{{2.0F, 3.0F, 4.0F},
@@ -663,6 +908,38 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.actions.owner.Close().HasValue());
         CHECK(fixture.actions.script.tracking.spaces == 0);
         CHECK(fixture.actions.owner.BorrowWorldSpace(world.Value()).HasError());
+    }
+
+    TEST_CASE("OpenXR reference reads prevent reentrant space retirement", "[xr][native][spaces]") {
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare(Math::Transform{}).HasValue());
+        fixture.Activate(4);
+        auto &owner = fixture.actions.owner;
+        const auto session = fixture.actions.session.owner.Session();
+        const auto world = owner.WorldSpace(session);
+        const auto references = owner.References(session);
+        REQUIRE(world.HasValue());
+        REQUIRE(references.HasValue());
+        auto &fence = fixture.actions.session.fence;
+        unsigned validationCalls{};
+        fence.onValidate = [&] {
+            ++validationCalls;
+            RequireFailureIdentity(owner.Close(), XRErrors::OperationUnavailable);
+        };
+        SECTION("read the committed World identity") {
+            CHECK(owner.WorldSpace(session).HasValue());
+        }
+        SECTION("borrow the calibrated native World space") {
+            CHECK(owner.BorrowWorldSpace(world.Value()).HasValue());
+        }
+        SECTION("borrow the native presentation reference") {
+            CHECK(owner.BorrowPresentationReference(references.Value().local).HasValue());
+        }
+        fence.onValidate = {};
+        CHECK(validationCalls == 1);
+        REQUIRE(owner.Close().HasValue());
+        CHECK(owner.BorrowWorldSpace(world.Value()).HasError());
+        CHECK(owner.BorrowPresentationReference(references.Value().local).HasError());
     }
 
     TEST_CASE("OpenXR Stage bounds are cold, finite, and owned by the issued reference", "[xr][native][spaces]") {
@@ -742,6 +1019,38 @@ namespace Horo::Tests::OpenXRAction {
         const auto boundary = packet.Value().StageBoundary();
         CHECK(boundary.has_value() == (available && tracked));
         CHECK(std::ranges::count(fixture.actions.session.script.calls, "locate-space") == (available ? 3 : 2));
+    }
+
+    TEST_CASE("OpenXR Stage advisory cannot hide native loss during a World pose packet", "[xr][native][spaces][comfort]") {
+        TrackingFixture fixture;
+        auto &tracking = fixture.actions.script.tracking;
+        REQUIRE(fixture.Prepare(Math::Transform{}, true, std::nullopt, 0.30F).HasValue());
+        fixture.Activate(5);
+        fixture.Sync();
+        REQUIRE(tracking.stageSpace != XR_NULL_HANDLE);
+        auto &calls = fixture.actions.session.script.calls;
+        const auto session = fixture.actions.session.Request().candidate;
+        SECTION("ordinary advisory refusal does not discard World poses") {
+            tracking.stageLocationResult = XR_ERROR_RUNTIME_FAILURE;
+            const auto packet = fixture.actions.owner.ObserveWorldPoses(session, fixture.Time(), fixture.origin);
+            REQUIRE(packet.HasValue());
+            CHECK_FALSE(packet.Value().StageBoundary());
+            REQUIRE(packet.Value().Poses().size() == 2);
+            CHECK(packet.Value().Poses().front().pose.target.kind == XRSpaceKind::World);
+            CHECK(std::ranges::count(calls, "locate-space") == 3);
+        }
+        SECTION("loss from the Stage call withholds the entire pose packet") {
+            const auto loss = GENERATE(XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+            tracking.stageLocationResult = loss;
+            const auto packet = fixture.actions.owner.ObserveWorldPoses(session, fixture.Time(), fixture.origin);
+            CHECK(std::ranges::count(calls, "locate-space") == 2);
+            CHECK(packet.HasError());
+            if (packet.HasError()) {
+                const auto &error = packet.ErrorValue();
+                CHECK(ErrorChainContains(error, XRErrors::RuntimeUnavailable.domain, XRErrors::RuntimeUnavailable.code));
+                CHECK(error.message.ends_with(std::to_string(static_cast<std::int32_t>(loss))));
+            }
+        }
     }
 
     TEST_CASE("OpenXR calibrated World rejects scale before creating native children", "[xr][native][poses]") {
@@ -854,6 +1163,7 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.Sample().HasValue());
         CHECK(fixture.actions.script.sample.closeRejected);
         fixture.actions.session.script.fail = "destroy-space";
+        fixture.actions.session.script.failureResult = GENERATE(XR_ERROR_RUNTIME_FAILURE, XR_TIMEOUT_EXPIRED);
         CHECK(fixture.actions.owner.Close().HasError());
         CHECK(fixture.actions.script.tracking.spaces == 3);
         CHECK(fixture.actions.script.liveActions == 2);
@@ -862,6 +1172,26 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.actions.owner.Close().HasValue());
         CHECK(fixture.actions.script.tracking.spaces == 0);
         CHECK(fixture.actions.script.liveActions == 0);
+    }
+
+    TEST_CASE("OpenXR action attachment on a retiring session does not create tracking spaces", "[xr][native][actions][spaces]") {
+        TrackingFixture fixture;
+        auto &script = fixture.actions.session.script;
+        script.fail = "attach";
+        script.failureResult = XR_SESSION_LOSS_PENDING;
+        const auto prepared = fixture.Prepare();
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().message.find("attach action sets") != std::string::npos);
+        CHECK(fixture.actions.script.attaches == 1);
+        CHECK(fixture.actions.script.tracking.references.empty());
+        CHECK(fixture.actions.script.liveActions == 0);
+        CHECK(fixture.actions.script.liveSets == 0);
+        CHECK_FALSE(fixture.actions.session.owner.Session().IsValid());
+
+        script.fail = {};
+        CHECK(fixture.Prepare().HasError());
+        CHECK(fixture.actions.script.attaches == 1);
+        REQUIRE(fixture.actions.owner.Close().HasValue());
     }
 
     TEST_CASE("OpenXR space creation keeps loss-pending handles for rollback without publishing tracking", "[xr][native][spaces]") {
@@ -905,6 +1235,7 @@ namespace Horo::Tests::OpenXRAction {
         auto &tracking = fixture.actions.script.tracking;
         tracking.loseOnReferenceCall = 2;
         script.fail = "destroy-space";
+        script.failureResult = GENERATE(XR_ERROR_RUNTIME_FAILURE, XR_TIMEOUT_EXPIRED);
         REQUIRE(fixture.Prepare().HasError());
         CHECK(tracking.spaces == 2);
         CHECK(fixture.actions.owner.References(fixture.actions.session.Request().candidate).HasError());

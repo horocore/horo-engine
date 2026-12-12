@@ -153,6 +153,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
     struct WorkspaceXrPlayConnection final {
         IEditorPlayXrHost *host{};
         const EditorXrInputPlayerSelection *playerSelection{};
+        bool previewSelected{};
         std::optional<EditorPlayState> observed;
         bool attached{};
     };

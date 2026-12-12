@@ -4,6 +4,7 @@
 #include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <array>
 #include <atomic>
@@ -520,6 +521,47 @@ TEST_CASE("Source batch publishes or undoes every edited buffer together", "[uni
     CHECK(owner.History(first.Identity().instance).Value().redoEntries == 1);
     CHECK(owner.History(second.Identity().instance).Value().redoEntries == 1);
     ErrorIs(owner.UndoBatch(batch), SourceDocumentErrors::Stale);
+}
+
+TEST_CASE("Source batch undo survives only the immediate durable in-place save", "[unit][editor][source][batch]") {
+    SourceProject project;
+    project.Put("first");
+    project.Put("second", "other.cpp");
+    SourceDocumentService owner(project.directory);
+    NativeDurableFileSystem files;
+    const auto first = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
+    const auto second = owner.Open(project.Identity("other.cpp", 2), project.directory / "other.cpp").Value();
+    const std::array edits{SourceBatchEdit{first, {1, 0, 1, "F"}}, SourceBatchEdit{second, {1, 0, 1, "S"}}};
+    const auto applied = owner.EditBatch(edits);
+    REQUIRE(applied.HasValue());
+    const auto &batch = applied.Value();
+    REQUIRE(owner.Save({first.Identity().instance, batch.Items()[0].snapshot.Revision(), {}}, files).HasValue());
+    CHECK(batch.Items()[0].snapshot.IsCurrentInPlaceSave());
+
+    SECTION("Undo reverses saved and unsaved buffers without rewriting either file") {
+        const auto undone = owner.UndoBatch(batch);
+        REQUIRE(undone.HasValue());
+        REQUIRE(undone.Value().size() == 2);
+        CHECK(undone.Value()[0].Text() == first.Text());
+        CHECK(undone.Value()[0].Dirty());
+        CHECK(undone.Value()[1].Text() == second.Text());
+        CHECK_FALSE(undone.Value()[1].Dirty());
+        SourceDocumentService disk(project.directory);
+        CHECK(disk.Open(project.Identity(), project.directory / "code.cpp").Value().Text() == "First");
+        CHECK(disk.Open(project.Identity("other.cpp", 2), project.directory / "other.cpp").Value().Text() == "second");
+    }
+
+    SECTION("A newer edit blocks undo even when the authored bytes are restored") {
+        const auto current = owner.Snapshot(first.Identity().instance).Value();
+        const auto edited = owner.Edit(first.Identity().instance, {current.Revision(), 0, 1, "f"});
+        REQUIRE(edited.HasValue());
+        const auto restored = owner.Edit(first.Identity().instance, {edited.Value().Revision(), 0, 1, "F"});
+        REQUIRE(restored.HasValue());
+        CHECK_FALSE(batch.Items()[0].snapshot.IsCurrentInPlaceSave());
+        ErrorIs(owner.UndoBatch(batch), SourceDocumentErrors::Stale);
+        CHECK(restored.Value().IsCurrent());
+        CHECK(batch.Items()[1].snapshot.IsCurrent());
+    }
 }
 
 TEST_CASE("Rejected source batches preserve all live buffers and history", "[unit][editor][source][batch]") {

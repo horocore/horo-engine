@@ -82,6 +82,7 @@ namespace {
         "workspace.viewport.agent_review.apply",
         "workspace.viewport.agent_review.discard",
         "workspace.viewport.agent_review.invalid",
+        "workspace.viewport.agent_review.revision_conflict",
         "workspace.global_dock.tab.performance",
         "workspace.global_dock.tab.physics",
         "workspace.global_dock.tab.audio",
@@ -220,9 +221,12 @@ namespace {
             "workspace.local_agent.xr_listening_admitted_audio_ms",
             "workspace.local_agent.xr_listening_closing_input_ms",
             "workspace.local_agent.xr_listening_final_recognition_ms",
+            "workspace.local_agent.xr_listening_closing_provider_ms",
             "workspace.local_agent.xr_listening_review_preparation_ms",
             "workspace.local_agent.xr_listening_active",
+            "workspace.local_agent.xr_listening_sealing_input",
             "workspace.local_agent.xr_listening_finishing",
+            "workspace.local_agent.xr_listening_closing_provider",
             "workspace.local_agent.xr_listening_draft",
             "workspace.local_agent.xr_listening_speech_only",
             "workspace.local_agent.xr_listening_spatial_rejected",
@@ -244,32 +248,103 @@ namespace {
             "workspace.local_agent.xr_listening_discard",
         };
         RequireCatalogKeys(service, keys);
+        RequireCatalogKeys(service, std::array{"workspace.local_agent.xr_listening_capture_permission_lost",
+                                               "workspace.local_agent.xr_listening_capture_device_lost"});
     }
 
     /** @brief Covers the localized read-only XR evidence reviews. */
     void RequireXrEvidenceCatalogKeys(const Horo::Editor::LocalizationService &service) {
         constexpr std::array keys{
-            "workspace.local_agent.xr_reference_review",     "workspace.local_agent.xr_pointing_review",
-            "workspace.local_agent.xr_location_review",      "workspace.local_agent.xr_location_coordinates",
-            "workspace.local_agent.xr_surface_review",       "workspace.local_agent.xr_surface_empty",
-            "workspace.local_agent.xr_surface_unavailable",  "workspace.local_agent.xr_surface_floor",
-            "workspace.local_agent.xr_surface_ceiling",      "workspace.local_agent.xr_surface_wall",
-            "workspace.local_agent.xr_surface_platform",     "workspace.local_agent.xr_surface_unknown",
-            "workspace.local_agent.xr_contacts_review",      "workspace.local_agent.xr_contacts_unavailable",
-            "workspace.local_agent.xr_contacts_tick",        "workspace.local_agent.xr_contacts_empty",
-            "workspace.local_agent.xr_contacts_trigger",     "workspace.local_agent.xr_contacts_contact",
-            "workspace.local_agent.xr_contacts_contact_end", "workspace.local_agent.xr_contacts_trigger_exit",
-            "workspace.local_agent.xr_pointing_unavailable", "workspace.local_agent.xr_pointing_empty",
-            "workspace.local_agent.xr_reference_stale",      "workspace.local_agent.xr_reference_revision",
-            "workspace.local_agent.xr_reference_mounted",    "workspace.local_agent.xr_reference_empty",
-            "workspace.local_agent.xr_reference_ambiguous",  "workspace.local_agent.xr_reference_available",
+            "workspace.local_agent.xr_reference_review",
+            "workspace.local_agent.xr_pointing_review",
+            "workspace.local_agent.xr_location_review",
+            "workspace.local_agent.xr_location_coordinates",
+            "workspace.local_agent.xr_surface_review",
+            "workspace.local_agent.xr_surface_empty",
+            "workspace.local_agent.xr_surface_unavailable",
+            "workspace.local_agent.xr_surface_floor",
+            "workspace.local_agent.xr_surface_ceiling",
+            "workspace.local_agent.xr_surface_wall",
+            "workspace.local_agent.xr_surface_platform",
+            "workspace.local_agent.xr_surface_unknown",
+            "workspace.local_agent.xr_contacts_review",
+            "workspace.local_agent.xr_contacts_unavailable",
+            "workspace.local_agent.xr_contacts_tick",
+            "workspace.local_agent.xr_contacts_empty",
+            "workspace.local_agent.xr_contacts_trigger",
+            "workspace.local_agent.xr_contacts_contact",
+            "workspace.local_agent.xr_contacts_contact_end",
+            "workspace.local_agent.xr_contacts_trigger_exit",
+            "workspace.local_agent.xr_pointing_unavailable",
+            "workspace.local_agent.xr_pointing_empty",
+            "workspace.local_agent.xr_reference_stale",
+            "workspace.local_agent.xr_reference_revision",
+            "workspace.local_agent.xr_reference_mounted",
+            "workspace.local_agent.xr_reference_empty",
+            "workspace.local_agent.xr_reference_ambiguous",
+            "workspace.local_agent.xr_reference_available",
             "workspace.local_agent.xr_reference_mixed_miss",
-            "workspace.local_agent.xr_reference_hidden",     "workspace.local_agent.xr_reference_locked",
-            "workspace.local_agent.xr_reference_deleted",    "workspace.local_agent.xr_reference_out_of_scope",
+            "workspace.local_agent.xr_reference_hidden",
+            "workspace.local_agent.xr_reference_locked",
+            "workspace.local_agent.xr_reference_deleted",
+            "workspace.local_agent.xr_reference_out_of_scope",
             "workspace.local_agent.xr_play_selection_review",
             "workspace.local_agent.xr_play_selection_empty",
+            "workspace.local_agent.xr_play_selection_limit",
+            "workspace.local_agent.xr_play_pointing_review",
+            "workspace.local_agent.xr_play_pointing_cancel",
+            "workspace.local_agent.xr_play_pointing_waiting",
+            "workspace.local_agent.xr_play_pointing_empty",
+            "workspace.local_agent.xr_play_pointing_unavailable",
+            "workspace.local_agent.xr_edit_plan_offer",
+            "workspace.local_agent.xr_edit_plan_session_required",
+            "workspace.local_agent.xr_edit_plan_consent",
+            "workspace.local_agent.xr_edit_plan_destination",
+            "workspace.local_agent.xr_edit_plan_allowed_tool",
+            "workspace.local_agent.xr_edit_plan_scene_revision",
+            "workspace.local_agent.xr_edit_plan_revision_conflict",
+            "workspace.local_agent.xr_edit_plan_selection",
+            "workspace.local_agent.xr_edit_plan_no_selection",
+            "workspace.local_agent.xr_edit_plan_context_bytes",
+            "workspace.local_agent.xr_edit_plan_attachment_bytes",
+            "workspace.local_agent.xr_edit_plan_limits",
+            "workspace.local_agent.xr_edit_plan_send",
+            "workspace.local_agent.xr_edit_plan_deny",
+            "workspace.local_agent.xr_edit_plan_dismiss",
+            "workspace.local_agent.xr_edit_plan_pending",
+            "workspace.local_agent.xr_edit_plan_elapsed_seconds",
+            "workspace.local_agent.xr_edit_plan_inference_ms",
+            "workspace.local_agent.xr_edit_plan_tool_inspection_ms",
+            "workspace.local_agent.xr_edit_plan_preview_preparation_ms",
+            "workspace.local_agent.xr_edit_plan_timeout",
+            "workspace.local_agent.xr_edit_plan_impact",
+            "workspace.local_agent.xr_edit_plan_transform",
+            "workspace.local_agent.xr_edit_plan_rename",
+            "workspace.local_agent.xr_edit_plan_enable_light",
+            "workspace.local_agent.xr_edit_plan_disable_light",
+            "workspace.local_agent.xr_edit_plan_remove",
+            "workspace.local_agent.xr_edit_plan_create",
+            "workspace.local_agent.xr_edit_plan_local_position",
+            "workspace.local_agent.xr_edit_plan_local_rotation",
+            "workspace.local_agent.xr_edit_plan_local_scale",
+            "workspace.local_agent.xr_edit_plan_create_mesh",
+            "workspace.local_agent.xr_edit_plan_create_empty",
+            "workspace.local_agent.xr_edit_plan_spatial_warning",
+            "workspace.local_agent.xr_edit_plan_camera_warning",
+            "workspace.local_agent.xr_edit_plan_model_summary",
+            "workspace.local_agent.xr_edit_plan_stage",
+            "workspace.local_agent.xr_edit_plan_staged",
+            "workspace.local_agent.xr_edit_plan_unavailable",
         };
         RequireCatalogKeys(service, keys);
+        RequireCatalogKeys(service,
+                           std::array{"workspace.local_agent.xr_play_pointing_clarify", "workspace.local_agent.xr_edit_plan_inspecting",
+                                      "workspace.local_agent.xr_play_simulator_left_aim_review",
+                                      "workspace.local_agent.xr_play_simulator_right_aim_review",
+                                      "workspace.local_agent.xr_play_simulator_left_aim_setup",
+                                      "workspace.local_agent.xr_play_simulator_right_aim_setup", "workspace.xr_simulator.enable_left_aim",
+                                      "workspace.xr_simulator.enable_right_aim", "workspace.xr_simulator.left_controller_aim",
+                                      "workspace.xr_simulator.right_controller_aim"});
     }
 
     /** @brief Requires the localized controls and close decisions belonging to persistent document tabs. */
@@ -294,6 +369,9 @@ namespace {
             "workspace.source_review.previous",
             "workspace.source_review.next",
             "workspace.source_review.conflict",
+            "workspace.source_review.no_text_changes",
+            "workspace.source_review.rename_destination",
+            "workspace.source_review.delete_file",
             "workspace.source_review.dismiss",
             "workspace.source_review.source_diagnostics",
             "workspace.source_review.applied_diagnostics",
@@ -349,6 +427,8 @@ namespace {
             "workspace.local_agent.patch_file_dirty_delete",
             "workspace.local_agent.patch_file_case_only_rename",
             "workspace.local_agent.source_patch_destination",
+            "workspace.local_agent.source_patch_destination_add",
+            "workspace.local_agent.source_patch_destination_remove",
             "workspace.local_agent.source_patch_destination_review",
             "workspace.local_agent.source_patch_create_preview",
             "workspace.local_agent.source_patch_check_syntax",
@@ -360,7 +440,16 @@ namespace {
             "workspace.local_agent.source_patch_cpp_findings",
             "workspace.local_agent.source_patch_cpp_unavailable",
             "workspace.local_agent.source_patch_diagnostics_truncated",
-            "workspace.local_agent.source_patch_create_excerpt",
+            "workspace.local_agent.source_patch_diagnostic_line",
+            "workspace.local_agent.source_patch_before_text",
+            "workspace.local_agent.source_patch_after_text",
+            "workspace.local_agent.source_patch_empty_text",
+            "workspace.local_agent.source_patch_previous_text_page",
+            "workspace.local_agent.source_patch_next_text_page",
+            "workspace.local_agent.source_patch_text_page",
+            "workspace.local_agent.source_patch_previous_file_page",
+            "workspace.local_agent.source_patch_next_file_page",
+            "workspace.local_agent.source_patch_file_page",
             "workspace.local_agent.source_patch_structural_preview",
             "workspace.local_agent.source_patch_confirm_delete",
             "workspace.local_agent.source_patch_confirm_moves",
@@ -384,6 +473,7 @@ namespace {
             "workspace.local_agent.source_patch_accept_file",
             "workspace.local_agent.source_patch_reject_file",
             "workspace.local_agent.source_patch_accept_all",
+            "workspace.local_agent.source_patch_bulk_accept_conflict",
             "workspace.local_agent.source_patch_undo",
             "workspace.local_agent.source_patch_apply",
             "workspace.local_agent.source_patch_applied",
@@ -395,6 +485,8 @@ namespace {
             "workspace.local_agent.source_patch_transaction_cancelled",
             "workspace.local_agent.source_patch_transaction_preparing",
             "workspace.local_agent.source_patch_audit_proposal",
+            "workspace.local_agent.source_patch_audit_sequence",
+            "workspace.local_agent.source_patch_audit_files",
             "workspace.local_agent.source_patch_audit_historical",
             "workspace.local_agent.source_patch_audit_applied",
             "workspace.local_agent.source_patch_audit_saved",
@@ -471,6 +563,7 @@ namespace {
                                                "workspace.accessibility_contrast.controls_history_no_focus",
                                                "workspace.accessibility_contrast.controls_history_named"};
         RequireCatalogKeys(service, focusHistoryKeys);
+        REQUIRE_FALSE(service.Get("editor", "settings.configuration.agent_history_archive_days").starts_with("[missing:"));
         REQUIRE_FALSE(service.Get("editor", "settings.nav.packages").starts_with("[missing:"));
         REQUIRE_FALSE(service.Get("editor", "settings.nav.updates").starts_with("[missing:"));
         constexpr std::array updateKeys{"settings.updates.check",
@@ -567,8 +660,10 @@ namespace {
             "workspace.xr_setup.display_refresh_rates",
             "workspace.xr_setup.display_refresh_unavailable",
             "workspace.xr_setup.display_view_extents",
+            "workspace.xr_setup.display_views_unavailable",
             "workspace.xr_setup.profile_projection",
             "workspace.xr_setup.profile_tracked",
+            "workspace.xr_setup.profile_foveated_inset",
             "workspace.xr_setup.profile_unavailable",
             "workspace.xr_setup.test_not_run",
             "workspace.xr_setup.test_queued",
@@ -583,6 +678,7 @@ namespace {
             "workspace.xr_setup.permission_denied",
             "workspace.xr_setup.stale",
             "workspace.xr_setup.capacity",
+            "workspace.xr_setup.request_capacity",
             "workspace.xr_setup.invalid",
             "workspace.xr_setup.cleanup",
             "workspace.xr_setup.run_test",
@@ -844,17 +940,20 @@ namespace {
 
     TEST_CASE("Play Decision provider context is translated in both supported locales", "[unit][editor][ai][localization]") {
         const auto root = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
-        constexpr std::array providerKeys{"workspace.game.ai_problem_provider",
+        constexpr std::array providerKeys{"workspace.global_dock.build_output.source.play_decision",
+                                          "workspace.game.ai_problem_provider",
                                           "workspace.game.ai_problem_graph",
                                           "workspace.game.ai_problem_node",
                                           "workspace.game.ai_inspection_title",
                                           "workspace.game.ai_inspection_compare",
+                                          "workspace.game.ai_inspection_no_comparison",
                                           "workspace.game.ai_inspection_filter",
                                           "workspace.game.ai_inspection_redacted",
                                           "workspace.game.ai_inspection_age",
                                           "workspace.game.ai_inspection_provider",
                                           "workspace.game.ai_inspection_provider_available",
                                           "workspace.game.ai_inspection_provider_unavailable",
+                                          "workspace.game.ai_inspection_perception_event_drops",
                                           "workspace.game.ai_inspection_capability_spatial",
                                           "workspace.game.ai_inspection_capability_sight",
                                           "workspace.game.ai_inspection_capability_acoustic",
@@ -869,11 +968,26 @@ namespace {
                                           "workspace.game.ai_inspection_utility_consideration",
                                           "workspace.game.ai_inspection_utility_total",
                                           "workspace.game.ai_inspection_trace_overflow",
+                                          "workspace.game.ai_inspection_occurrence",
                                           "workspace.game.ai_debug_pause",
                                           "workspace.game.ai_debug_step",
+                                          "workspace.game.ai_debug_step_pending",
                                           "workspace.game.ai_debug_resume",
+                                          "workspace.game.ai_reload_plan",
+                                          "workspace.game.ai_reload_queued",
+                                          "workspace.game.ai_reload_applied",
+                                          "workspace.game.ai_reload_current",
+                                          "workspace.game.ai_reload_rejected",
                                           "workspace.game.ai_debug_set_breakpoint",
                                           "workspace.game.ai_debug_clear_breakpoint"};
+        constexpr std::array policyKeys{"workspace.game.ai_policy_agent_capacity",     "workspace.game.ai_policy_commands",
+                                        "workspace.game.ai_policy_worker_submissions", "workspace.game.ai_policy_pending_workers",
+                                        "workspace.game.ai_policy_starvation_ticks",   "workspace.game.ai_policy_debug_read_only",
+                                        "workspace.game.ai_policy_debug_denied",       "workspace.game.ai_policy_debug_granted",
+                                        "workspace.game.ai_policy_eqs_unavailable",    "workspace.game.ai_policy_eqs_denied",
+                                        "workspace.game.ai_policy_eqs_allowed",        "workspace.game.ai_policy_decision_timing",
+                                        "workspace.game.ai_policy_timing_feedback",    "workspace.game.ai_policy_timing_reactive",
+                                        "workspace.game.ai_policy_timing_queries",     "workspace.game.ai_policy_timing_relevance"};
         for (const auto locale : {"en-US", "tr-TR"}) {
             Horo::Editor::LocalizationService service{Horo::Editor::LocaleTag{locale}};
             Horo::Editor::LocalizationError error;
@@ -881,6 +995,7 @@ namespace {
             REQUIRE(service.Prepare(Horo::Editor::LocaleTag{locale}, &error));
             REQUIRE(service.ActivatePrepared(&error));
             RequireCatalogKeys(service, providerKeys);
+            RequireCatalogKeys(service, policyKeys);
         }
     }
 
@@ -1171,9 +1286,10 @@ TEST_CASE("Decision query authoring and preview copy resolve in both shipped loc
             CHECK_FALSE(service.Get("editor", full).empty());
             CHECK(service.Get("editor", full) != full);
         }
-        constexpr auto framePoint = "workspace.environment_query.preview_frame_candidate";
-        CHECK_FALSE(service.Get("editor", framePoint).empty());
-        CHECK(service.Get("editor", framePoint) != framePoint);
+        for (const auto key : {"workspace.environment_query.preview_frame_candidate", "workspace.environment_query.live_reused_summary"}) {
+            CHECK_FALSE(service.Get("editor", key).empty());
+            CHECK(service.Get("editor", key) != key);
+        }
     }
 }
 
@@ -1258,6 +1374,7 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "history_reference_build",
                                "history_reference_revision",
                                "history_recovery_keep_incomplete",
+                               "history_recovery_retry_settlement",
                                "history_incomplete",
                                "history_streaming",
                                "context_offer",
@@ -1269,6 +1386,7 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "context_viewport_add_transforms",
                                "context_viewport_remove_transforms",
                                "context_file_empty",
+                               "context_file_selection_retired",
                                "context_saved_file_offer",
                                "context_saved_file_path",
                                "context_saved_file_reading",
@@ -1278,6 +1396,7 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "context_file_add",
                                "context_file_remove",
                                "context_files_preview",
+                               "context_files_back",
                                "context_file_previous",
                                "context_file_next",
                                "context_range_offer",
@@ -1302,7 +1421,14 @@ TEST_CASE("Local model panel copy resolves in both shipped locales", "[unit][edi
                                "context_cancel",
                                "context_unavailable",
                                "context_stale",
-                               "history_recent_messages",
+                               "history_messages_older",
+                               "history_messages_newer",
+                               "history_messages_range",
+                               "history_search_query",
+                               "history_search",
+                               "history_search_next",
+                               "history_search_current_match",
+                               "history_search_not_found",
                                "history_title",
                                "history_unavailable"}) {
             INFO(locale);

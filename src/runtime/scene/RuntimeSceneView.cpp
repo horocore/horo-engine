@@ -22,6 +22,18 @@ namespace Horo::Runtime {
         return scene_ && other.scene_ && !lifetime_.owner_before(other.lifetime_) && !other.lifetime_.owner_before(lifetime_);
     }
 
+    /** @copydoc RuntimeSceneView::SameIncarnation(const IncarnationIdentity &) const */
+    bool RuntimeSceneView::SameIncarnation(const IncarnationIdentity &identity) const noexcept {
+        return scene_ && !lifetime_.owner_before(identity.lifetime_) && !identity.lifetime_.owner_before(lifetime_);
+    }
+
+    /** @copydoc RuntimeSceneView::Identity */
+    RuntimeSceneView::IncarnationIdentity RuntimeSceneView::Identity() const noexcept {
+        IncarnationIdentity identity;
+        identity.lifetime_ = lifetime_;
+        return identity;
+    }
+
     /** @copydoc RuntimeSceneView::StructuralRevision */
     std::uint64_t RuntimeSceneView::StructuralRevision() const noexcept {
         return IsCurrent() ? structuralRevision_ : 0;

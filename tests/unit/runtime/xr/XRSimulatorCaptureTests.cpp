@@ -1,6 +1,8 @@
+#include "support/AllocationProbe.h"
 #include "support/xr/XRSimulatorTestSupport.h"
 
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo::XR;
@@ -34,6 +36,130 @@ namespace {
         REQUIRE(replay->Tick(Cutoff(2)).Value().consumed);
         REQUIRE(replay->Snapshot().relativeNanoseconds == runtime->Snapshot().relativeNanoseconds);
         REQUIRE(replay->Snapshot().session.session != runtime->Snapshot().session.session);
+    }
+
+    TEST_CASE("Simulator records a pending event before the independently staged frame fault", "[xr][simulator][capture][faults]") {
+        auto runtime = Runtime();
+        auto frame = runtime->Controls();
+        frame.shouldRender = false;
+        frame.event = XRSessionEvent::BecameFocused;
+        frame.failure = XRFakeFailure::Wait;
+        REQUIRE(runtime->SetControls(frame).HasValue());
+        REQUIRE(runtime->SetControls(Event(XRSessionEvent::FocusLost)).HasValue());
+        const auto competing = runtime->SetControls(Event(XRSessionEvent::SessionLost));
+        CHECK(competing.HasError());
+        if (competing.HasError())
+            CHECK(competing.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step({}).HasError());
+        CHECK(runtime->Snapshot().capture.steps == 0);
+
+        const auto checkSequence = [](XRSimulatorRuntime &owner, const bool replaying) {
+            const auto advance = [&](const std::uint64_t serial) {
+                auto result = replaying ? owner.Tick(Cutoff(serial)) : owner.Step(Cutoff(serial));
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().consumed);
+                return result.Value().frame;
+            };
+            const auto event = advance(1);
+            CHECK(event.session.state == XRSessionState::Visible);
+            CHECK(event.failure == XRFakeFailure::None);
+            const auto fault = advance(2);
+            CHECK(fault.session.state == XRSessionState::Focused);
+            CHECK(fault.failure == XRFakeFailure::Wait);
+            CHECK(fault.status == XRFrameStatus::Unavailable);
+            const auto resumed = advance(3);
+            CHECK(resumed.session.state == XRSessionState::Focused);
+            CHECK(resumed.failure == XRFakeFailure::None);
+            CHECK(resumed.status == XRFrameStatus::Ok);
+        };
+        checkSequence(*runtime, false);
+        REQUIRE(runtime->StopCapture().HasValue());
+        const auto captured = runtime->RecordedScenario();
+        REQUIRE(captured.HasValue());
+        const auto steps = captured.Value().Steps();
+        REQUIRE(steps.size() == 3);
+        CHECK(steps[0].event == XRSessionEvent::FocusLost);
+        CHECK_FALSE(steps[0].executeFrame);
+        CHECK(steps[1].event == XRSessionEvent::BecameFocused);
+        CHECK(steps[1].failure == XRFakeFailure::Wait);
+        CHECK(steps[2].failure == XRFakeFailure::None);
+        CHECK_FALSE(steps[2].event);
+
+        auto replay = Runtime();
+        REQUIRE(replay->LoadScenario(captured.Value()).HasValue());
+        REQUIRE(replay->Replay().HasValue());
+        checkSequence(*replay, true);
+    }
+
+    TEST_CASE("Simulator capture allocation failure preserves the previous export", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture({.maximumSteps = 1}).HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).HasValue());
+        REQUIRE(runtime->StopCapture().HasValue());
+
+        const auto rearm = [&] {
+            Horo::Tests::AllocationProbe::ScopedFailure failure;
+            return runtime->ArmCapture({.maximumSteps = 2});
+        }();
+        REQUIRE(rearm.HasError());
+        CHECK(rearm.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Complete);
+        const auto retained = runtime->RecordedScenario();
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value().Complete());
+        CHECK(retained.Value().Steps().size() == 1);
+        REQUIRE(runtime->ArmCapture({.maximumSteps = 2}).HasValue());
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Armed);
+    }
+
+    TEST_CASE("Simulator export reports exhausted storage and keeps the recording available", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(runtime->StopCapture().HasValue());
+        const auto original = runtime->RecordedScenario();
+        REQUIRE(original.HasValue());
+        const auto rejected = [&] {
+            Horo::Tests::AllocationProbe::ScopedFailure failure;
+            return runtime->RecordedScenario();
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Complete);
+        const auto retried = runtime->RecordedScenario();
+        REQUIRE(retried.HasValue());
+        CHECK(EncodeXRSimulatorScenario(retried.Value()).Value() == EncodeXRSimulatorScenario(original.Value()).Value());
+    }
+
+    TEST_CASE("Simulator import reports exhausted storage without replacing live tracking or capture", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        const auto previous = runtime->Snapshot();
+        const auto *tracking = runtime->Tracking();
+        REQUIRE(tracking != nullptr);
+
+        const std::array steps{runtime->Controls()};
+        const auto candidate = XRSimulatorScenario::Create({.steps = steps});
+        REQUIRE(candidate.HasValue());
+        const auto rejected = [&] {
+            Horo::Tests::AllocationProbe::ScopedFailure failure;
+            return runtime->LoadScenario(candidate.Value());
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(runtime->Snapshot().session.session == previous.session.session);
+        CHECK(runtime->Tracking() == tracking);
+        CHECK(runtime->Snapshot().capture.state == XRSimulatorCaptureState::Capturing);
+        REQUIRE(runtime->Step(Cutoff(2)).Value().consumed);
+        REQUIRE(runtime->StopCapture().HasValue());
+        REQUIRE(runtime->LoadScenario(candidate.Value()).HasValue());
+        CHECK(runtime->Snapshot().session.session != previous.session.session);
+        const auto capture = runtime->RecordedScenario();
+        REQUIRE(capture.HasValue());
+        CHECK(capture.Value().Complete());
+        CHECK(capture.Value().Steps().size() == 2);
     }
 
     TEST_CASE("Simulator finite capture exhaustion remains partial after artifact roundtrip", "[xr][simulator][capture]") {
@@ -228,5 +354,58 @@ namespace {
         REQUIRE(captured.Value().InitialState() == XRSimulatorInitialState::Visible);
         REQUIRE(captured.Value().Steps().size() == 1);
         REQUIRE_FALSE(captured.Value().Complete());
+    }
+
+    TEST_CASE("Simulator recording finalizes at the last replayed step without losing source completeness",
+              "[xr][simulator][capture]") {
+        const bool complete = GENERATE(false, true);
+        const bool endsWithLoss = GENERATE(false, true);
+        auto runtime = Runtime();
+        const std::array steps{endsWithLoss ? Event(XRSessionEvent::SessionLost) : runtime->Controls()};
+        const auto source = XRSimulatorScenario::Create({.steps = steps, .complete = complete, .droppedSteps = complete ? 0U : 1U});
+        REQUIRE(source.HasValue());
+        REQUIRE(runtime->LoadScenario(source.Value()).HasValue());
+        REQUIRE(runtime->Replay().HasValue());
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Tick(Cutoff(1)).Value().consumed);
+        CHECK((runtime->Tracking() != nullptr) == !endsWithLoss);
+        if (endsWithLoss) {
+            CHECK(runtime->Snapshot().playback == XRSimulatorPlayback::Failed);
+            CHECK(runtime->Snapshot().session.state == XRSessionState::Lost);
+        }
+        const auto capture = runtime->RecordedScenario();
+        REQUIRE(capture.HasValue());
+        CHECK(capture.Value().Complete() == complete);
+        CHECK(capture.Value().DroppedSteps() == 0);
+        CHECK(capture.Value().Steps().size() == 1);
+        CHECK(runtime->ArmCapture().HasError());
+        REQUIRE_FALSE(runtime->Tick(Cutoff(2)).Value().consumed);
+        CHECK(runtime->Tracking() == nullptr);
+        CHECK(runtime->RecordedScenario().HasValue());
+    }
+
+    TEST_CASE("Simulator cannot overwrite an export while its playback is failed", "[xr][simulator][capture]") {
+        auto runtime = Runtime();
+        REQUIRE(runtime->ArmCapture().HasValue());
+        REQUIRE(runtime->Step(Cutoff(1)).HasValue());
+        REQUIRE(runtime->StopCapture().HasValue());
+        const auto recording = runtime->RecordedScenario();
+        REQUIRE(recording.HasValue());
+        const auto exported = EncodeXRSimulatorScenario(recording.Value());
+        REQUIRE(exported.HasValue());
+        REQUIRE(runtime->SetControls(Event(XRSessionEvent::SessionLost)).HasValue());
+        REQUIRE(runtime->Step(Cutoff(2)).Value().consumed);
+        REQUIRE(runtime->Snapshot().playback == XRSimulatorPlayback::Failed);
+        REQUIRE(runtime->Snapshot().session.state == XRSessionState::Lost);
+
+        const auto rejected = runtime->ArmCapture();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRSimulatorErrors::CaptureUnavailable.code.Value());
+        const auto retained = runtime->RecordedScenario();
+        REQUIRE(retained.HasValue());
+        CHECK(retained.Value().Complete());
+        const auto preserved = EncodeXRSimulatorScenario(retained.Value());
+        REQUIRE(preserved.HasValue());
+        CHECK(preserved.Value() == exported.Value());
     }
 }  // namespace

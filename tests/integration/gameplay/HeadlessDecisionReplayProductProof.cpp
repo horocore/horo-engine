@@ -306,7 +306,7 @@ namespace Horo::Application::PrefabAtomicTest {
         }
 
         /** @brief Checks exact capture ordering, export redaction, and visible overflow. */
-        void ExpectTimelineExport(const std::filesystem::path &file) {
+        void ExpectTimelineExport(const std::filesystem::path &file, const nlohmann::json &portableFrames) {
             const auto timeline = ExportReplayTimeline(file, "512");
             CHECK(timeline.at("droppedEvents") == 0);
             const auto &events = timeline.at("events");
@@ -333,6 +333,16 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto bounded = ExportReplayTimeline(file, "1");
             CHECK(bounded.at("droppedEvents") == events.size() - 1);
             CHECK(bounded.at("events") == nlohmann::json::array({events.front()}));
+
+            for (const auto &frame : portableFrames) {
+                const auto summary = std::ranges::find_if(events, [&](const auto &event) {
+                    return event.at("tick") == frame.at("tick") && event.at("agentId") == frame.at("agentId") &&
+                           event.at("boundary") == "decision" && event.at("ordinal").is_null();
+                });
+                REQUIRE(summary != events.end());
+                INFO(frame.at("tick"));
+                CHECK(summary->at("operation").value("planDigest", nlohmann::json(nullptr)) == frame.at("decision").at("planDigest"));
+            }
         }
 
         /** @brief Reads the terminal comparison's privacy-filtered navigation address after the human-readable line. */
@@ -347,6 +357,50 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto newline = text.find('\n');
             REQUIRE(newline != std::string::npos);
             return nlohmann::json::parse(text.substr(newline + 1));
+        }
+
+        /** @brief Checks exact passive Gameplay summary facts and their first-divergence timeline address. */
+        void ExpectGameplayTimeline(const Internal::HeadlessReplayOutput &output, const Internal::HeadlessDecisionReplayData &data) {
+            REQUIRE(data.gameplay);
+            const auto file = output.Directory() / "evidence.json";
+            const auto changedPath = (output.Directory().parent_path() / "changed gameplay summary").u8string();
+            const auto destination =
+                Internal::HeadlessReplayOutput::Parse({reinterpret_cast<const char *>(changedPath.data()), changedPath.size()});
+            REQUIRE(destination.HasValue());
+            auto changed = data;
+            ++changed.gameplay->callbacks;
+            changed.gameplay->sceneCommandsQueued = !data.gameplay->sceneCommandsQueued;
+            const auto digest = ComputeSha256(std::as_bytes(std::span{data.canonicalRecord}));
+            REQUIRE(Internal::PublishHeadlessReplayArtifact(destination.Value(), changed, digest).HasValue());
+            const auto changedFile = destination.Value().Directory() / "evidence.json";
+
+            const auto divergence = ReadDivergenceLocation(file, changedFile);
+            CHECK(divergence.at("tick") == std::to_string(data.evidence.tick));
+            CHECK(divergence.at("agentId") == std::to_string(data.evidence.subject.Value()));
+            CHECK(divergence.at("boundary") == "gameplay");
+            CHECK(divergence.at("ordinal").is_null());
+            const auto summary = [&](const std::filesystem::path &path) {
+                const auto timeline = ExportReplayTimeline(path, "512");
+                const auto &events = timeline.at("events");
+                const auto event = std::ranges::find_if(events, [&](const auto &row) {
+                    return row.at("tick") == divergence.at("tick") && row.at("agentId") == divergence.at("agentId") &&
+                           row.at("boundary") == divergence.at("boundary") && row.at("ordinal") == divergence.at("ordinal");
+                });
+                REQUIRE(event != events.end());
+                return event->at("operation");
+            };
+            const auto recorded = summary(file);
+            const auto replayed = summary(changedFile);
+            CHECK(recorded == divergence.at("recorded"));
+            CHECK(replayed == divergence.at("replayed"));
+            REQUIRE(recorded.contains("callbacks"));
+            REQUIRE(recorded.contains("sceneCommandsQueued"));
+            REQUIRE(replayed.contains("callbacks"));
+            REQUIRE(replayed.contains("sceneCommandsQueued"));
+            CHECK(recorded.at("callbacks") == data.gameplay->callbacks);
+            CHECK(recorded.at("sceneCommandsQueued") == data.gameplay->sceneCommandsQueued);
+            CHECK(replayed.at("callbacks") == changed.gameplay->callbacks);
+            CHECK(replayed.at("sceneCommandsQueued") == changed.gameplay->sceneCommandsQueued);
         }
 
         /** @brief Checks that stimulus differences supplement only a deterministic spatial divergence. */
@@ -422,6 +476,33 @@ namespace Horo::Application::PrefabAtomicTest {
             REQUIRE(same.HasValue());
             CHECK_FALSE(same.Value());
             const auto candidate = output.Directory() / "candidate.json";
+            const auto expectQueryFrameRejected = [&](const nlohmann::json &frame) {
+                std::ofstream changed{candidate, std::ios::binary | std::ios::trunc};
+                changed << frame;
+                changed.close();
+                REQUIRE(changed.good());
+                auto path = candidate.u8string();
+                std::array<char *, 2> comparison{reinterpret_cast<char *>(path.data()), reinterpret_cast<char *>(path.data())};
+                std::ostringstream out, err;
+                CHECK(Internal::RunHeadlessReplayComparison(comparison, out, err) == 2);
+                CHECK(out.str().empty());
+                CHECK(err.str().find(AI::AIErrors::CanonicalStateInvalid.code.Value()) != std::string::npos);
+            };
+            for (const auto index : {0, 1}) {
+                const auto key = index == 0 ? "queryPublication" : "blackboardSync";
+                auto imported = encoded.at(index);
+                auto &boundary = imported.at(key);
+                const auto revision = boundary.at("revision");
+                boundary.at("revision") = "99";
+                CAPTURE(key);
+                expectQueryFrameRejected(imported);
+                boundary.at("revision") = revision;
+
+                boundary.at("records").at(0).at("publicationTick") = index == 0 ? "2" : "4";
+                const auto records = boundary.at("records").dump();
+                boundary.at("digest") = FormatSha256(ComputeSha256(std::as_bytes(std::span{records})));
+                expectQueryFrameRejected(imported);
+            }
             const auto writeCandidate = [&] {
                 std::ofstream changed{candidate, std::ios::binary | std::ios::trunc};
                 changed << window;
@@ -478,14 +559,27 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(Internal::CompareHeadlessReplayArtifacts(file, candidate).HasError());
             sceneIdentity = originalScene;
 
-            auto &decisions = encoded.at(0).at("decision").at("records");
+            auto &decision = encoded.at(0).at("decision");
+            auto &decisions = decision.at("records");
             REQUIRE_FALSE(decisions.empty());
+            decision["privatePayload"] = "fixture-private-input";
+            decision.at("blackboard")["privatePayload"] = "fixture-private-input";
+            decisions.front()["privatePayload"] = "fixture-private-input";
+            writeCandidate();
+            auto sourcePath = file.u8string();
+            auto candidatePath = candidate.u8string();
+            std::array<char *, 2> comparisonArguments{reinterpret_cast<char *>(sourcePath.data()),
+                                                      reinterpret_cast<char *>(candidatePath.data())};
+            std::ostringstream matchOut, matchErr;
+            CHECK(Internal::RunHeadlessReplayComparison(comparisonArguments, matchOut, matchErr) == 0);
+            CHECK(matchErr.str().empty());
+            CHECK(matchOut.str().find("fixture-private-input") == std::string::npos);
+
             auto &record = decisions.back();
             const auto originalNode = record.at("nodeId");
             record["nodeId"] = "999";
-            record["privatePayload"] = "fixture-private-input";
             writeCandidate();
-            ExpectTimelineExport(candidate);
+            ExpectTimelineExport(candidate, encoded);
             const auto node = ReadDivergenceLocation(file, candidate);
             CHECK(node.at("boundary") == "decision");
             CHECK(node.at("tick") == "3");
@@ -494,8 +588,20 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(node.at("recorded").at("nodeId") == originalNode);
             CHECK(node.at("replayed").at("nodeId") == "999");
             CHECK_FALSE(node.at("replayed").contains("privatePayload"));
+            record["nodeId"] = "0999";
+            writeCandidate();
+            expectRejected();
             record["nodeId"] = originalNode;
-            record.erase("privatePayload");
+            const auto schemaVersion = decision.at("blackboard").at("schemaVersion");
+            decision.at("blackboard")["schemaVersion"] = schemaVersion.get<std::uint32_t>() + 1U;
+            writeCandidate();
+            const auto incompatibleSchema = Internal::CompareHeadlessReplayArtifacts(file, candidate);
+            REQUIRE(incompatibleSchema.HasError());
+            CHECK(incompatibleSchema.ErrorValue().code.Value() == AI::AIErrors::CanonicalSchemaUnsupported.code.Value());
+            std::ostringstream incompatibleOut, incompatibleErr;
+            CHECK(Internal::RunHeadlessReplayComparison(comparisonArguments, incompatibleOut, incompatibleErr) == 2);
+            CHECK(incompatibleOut.str().empty());
+            decision.at("blackboard")["schemaVersion"] = schemaVersion;
             encoded.at(1).at("canonicalAi").at("digest") = FormatSha256(frames.back().sceneInput);
             writeCandidate();
             const auto different = Internal::CompareHeadlessReplayArtifacts(file, candidate);
@@ -755,6 +861,8 @@ namespace Horo::Application::PrefabAtomicTest {
         CHECK(references == (referenceGeneration ? 1 : 0));
         ExpectReplayComparison(data);
         ExpectReplayArtifact(output.Value(), data);
+        if (data.gameplay)
+            ExpectGameplayTimeline(output.Value(), data);
         if (hasNativeSensing) {
             REQUIRE(data.stimuli);
             CHECK(data.stimuli->available);

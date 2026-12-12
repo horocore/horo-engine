@@ -79,7 +79,7 @@ namespace Horo::Audio::Backend {
                                            const AudioMonotonicTimestamp now, AudioCapturedBlock &block,
                                            const std::span<AudioSample> output) noexcept {
         const auto *descriptor = buffer.Descriptor();
-        if (!descriptor || !AdmittedMonitorInput(route, *descriptor))
+        if (!descriptor || now.clockDomain != route.clockDomain || !AdmittedMonitorInput(route, *descriptor))
             return AudioMonitorRead::Cancelled;
         AudioCapturedBlock candidate;
         switch (buffer.TryRead(candidate, output)) {

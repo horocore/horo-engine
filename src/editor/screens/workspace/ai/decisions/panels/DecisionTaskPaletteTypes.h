@@ -71,5 +71,7 @@ namespace Horo::Editor {
         std::optional<AI::DecisionDescriptorSourceKind> origin;
         std::optional<AI::DecisionNodeRole> role;
         bool verifiedCompatibleOnly{}; /**< Filters to choices verified for the exact family, provider and saved schema. */
+        std::vector<AI::DecisionNodeTypeId> visibleTasks; /**< Ordered projection retained up to the provider catalog limit. */
+        std::uint64_t visibleRevision{};                  /**< Changes when popup row ordinals change their meaning. */
     };
 }  // namespace Horo::Editor

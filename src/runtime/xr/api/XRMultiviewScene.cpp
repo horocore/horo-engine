@@ -63,16 +63,22 @@ namespace Horo::XR {
             const double height = static_cast<double>(projection.upTangent) - projection.downTangent;
             const double depth = static_cast<double>(nearPlane) - farPlane;
             const bool zeroToOne = depthRange == Math::ClipDepthRange::ZeroToOne;
-            Math::Mat4 result;
-            result.values[0] = static_cast<float>(2.0 / width);
-            result.values[5] = static_cast<float>(2.0 / height);
-            result.values[8] = static_cast<float>((static_cast<double>(projection.rightTangent) + projection.leftTangent) / width);
-            result.values[9] = static_cast<float>((static_cast<double>(projection.upTangent) + projection.downTangent) / height);
-            result.values[10] = static_cast<float>((zeroToOne ? farPlane : static_cast<double>(farPlane) + nearPlane) / depth);
-            result.values[11] = -1.0F;
-            result.values[14] = static_cast<float>((zeroToOne ? 1.0 : 2.0) * nearPlane * farPlane / depth);
-            if (!Math::IsFinite(result))
+            const std::array coefficients{2.0 / width,
+                                          2.0 / height,
+                                          (static_cast<double>(projection.rightTangent) + projection.leftTangent) / width,
+                                          (static_cast<double>(projection.upTangent) + projection.downTangent) / height,
+                                          (zeroToOne ? farPlane : static_cast<double>(farPlane) + nearPlane) / depth,
+                                          (zeroToOne ? 1.0 : 2.0) * nearPlane * farPlane / depth};
+            // Validate in double precision before narrowing to the renderer's float matrix.
+            if (std::ranges::any_of(coefficients, [](const double value) {
+                return !std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max();
+            }))
                 return Result<Math::Mat4>::Failure(MakeError(XRErrors::ViewPlanInvalid));
+            Math::Mat4 result;
+            constexpr std::array<std::size_t, coefficients.size()> slots{0, 5, 8, 9, 10, 14};
+            for (std::size_t index = 0; index < slots.size(); ++index)
+                result.values[slots[index]] = static_cast<float>(coefficients[index]);
+            result.values[11] = -1.0F;
             return Result<Math::Mat4>::Success(result);
         }
 
@@ -96,6 +102,19 @@ namespace Horo::XR {
             if (transform.HasError())
                 return transform;
             return Math::TryInverseAffine(transform.Value());
+        }
+
+        /** @brief Match by semantic eye, including when an inset precedes its peripheral view in runtime order. */
+        [[nodiscard]] bool ContainsInset(const std::span<const XRViewDescriptor> views, const std::span<const Math::Mat4> worldToView,
+                                         const XRViewRole peripheralRole, const XRViewRole insetRole) noexcept {
+            const auto eye = std::ranges::find(views, peripheralRole, &XRViewDescriptor::role);
+            const auto inset = std::ranges::find(views, insetRole, &XRViewDescriptor::role);
+            if (eye == views.end() || inset == views.end() || worldToView[eye->order] != worldToView[inset->order])
+                return false;
+            const auto &outer = eye->projection;
+            const auto &inner = inset->projection;
+            return inner.leftTangent >= outer.leftTangent && inner.rightTangent <= outer.rightTangent &&
+                   inner.downTangent >= outer.downTangent && inner.upTangent <= outer.upTangent;
         }
 
         /** @brief Requires the renderer's origin/configuration fences to name the exact admitted XR publication. */
@@ -245,18 +264,28 @@ namespace Horo::XR {
         const auto source = input.plan.Views();
         if (input.referenceToWorld.size() != source.size())
             return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+        const bool quad = input.plan.Configuration().type == XRViewConfigurationType::QuadView;
+        std::array<Math::Mat4, 4> quadTransforms;
         std::array<Render::MultiviewSceneView, XRHardLimits::MaximumViews> views;
         for (std::size_t index = 0; index < source.size(); ++index) {
             const auto projection = Projection(source[index].projection, input.nearPlane, input.farPlane, input.depthRange);
             if (projection.HasError())
                 return Result<XRMultiviewScene>::Failure(projection.ErrorValue());
-            const auto worldToView = WorldToView(source[index], input.referenceToWorld[index], active);
+            const auto &reference = input.referenceToWorld[index];
+            const auto worldToView = WorldToView(source[index], reference, active);
             if (worldToView.HasError())
                 return Result<XRMultiviewScene>::Failure(worldToView.ErrorValue());
+            if (reference.Target() != input.referenceToWorld.front().Target())
+                return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            if (quad)
+                quadTransforms[index] = worldToView.Value();
             views[index] = {.index = static_cast<std::uint32_t>(index),
                             .worldToClip = Math::Multiply(projection.Value(), worldToView.Value()),
                             .depthRange = input.depthRange};
         }
+        if (quad && (!ContainsInset(source, quadTransforms, XRViewRole::PrimaryLeft, XRViewRole::FoveatedInsetLeft) ||
+                     !ContainsInset(source, quadTransforms, XRViewRole::PrimaryRight, XRViewRole::FoveatedInsetRight)))
+            return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::ViewPlanInvalid));
         auto scene =
             Render::MultiviewSceneSnapshot::Extract(input.publication, active.renderer, std::span{views}.first(source.size()),
                                                     input.instances, EffectiveCapabilities(input.plan, active), input.policy, input.limits);

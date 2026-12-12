@@ -27,6 +27,8 @@ namespace Horo::Editor {
         const AI::DecisionBlackboardProviderMetadata *providers{};
         std::uint64_t taskCatalogRevision{};
         bool packageTrustRequired{};
+        std::span<const DecisionSchemaChoice> queries;
+        const InitialTreeQueryReview *initialTreeQueryReview{};
     };
 
     /**

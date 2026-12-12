@@ -56,12 +56,26 @@ namespace Horo::XR::OpenXRInternal {
          * session retirement and cannot be followed by a begin on the same binding.
          */
         [[nodiscard]] Result<NativeSessionEventObservation> Poll(bool wantsPlay);
+        /** @brief Withdraws focus on same-session native Sync refusal before the event arrives.
+         * @param session Exact session whose native action Sync reported a focus refusal.
+         * @return Success or stale native/lifecycle ownership; no native event receipt is fabricated.
+         */
+        [[nodiscard]] Result<void> ObserveInputFocusRefusal(const XRSessionId &session);
         /** @brief Borrows no state and performs no native work. @return Whether successful native begin still requires end/retirement. */
         [[nodiscard]] bool Running() const noexcept;
 
     private:
         [[nodiscard]] Result<NativeSessionBorrow> Current() const;
+        /** @brief Accepts a same-session state observation only after its canonical transition succeeds.
+         * @param event Selected runtime state event. @param session Expected native session.
+         * @return Success for an accepted or unrelated event, or a typed rejection without advancing the observation.
+         */
         [[nodiscard]] Result<void> StateChanged(const XrEventDataSessionStateChanged &event, const XrSession_T *session);
+        /** @brief Maps an admitted native state to its canonical lifecycle event.
+         * @param next Runtime state being reported. @param previous Canonical state before the event.
+         * @return Success or the lifecycle rejection.
+         */
+        [[nodiscard]] Result<void> ApplyState(XrSessionState next, XRSessionState previous);
         [[nodiscard]] Result<void> Progress(bool wantsPlay);
         /** @brief Revalidates the exact owner and translates completed native calls or known runtime loss. */
         [[nodiscard]] Result<void> CheckCall(const char *operation, XrResult result);
