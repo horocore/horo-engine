@@ -100,6 +100,7 @@ add_library(HoroAudioMixer STATIC
         audio/mixer/MixerBusMeter.cpp
         audio/mixer/MixerSnapshot.cpp
         audio/mixer/AudioAccessibilityMix.cpp
+        audio/mixer/AudioDSPPluginRegistry.cpp
         audio/mixer/EnvironmentReverb.cpp
         audio/mixer/MixerGraphCompiler.cpp
         audio/mixer/MixerCycleEvidence.cpp

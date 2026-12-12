@@ -147,6 +147,7 @@ add_executable(HoroAudioMixerTests
         unit/runtime/audio/MixerSnapshotRenderTests.cpp
         unit/runtime/audio/MixerSnapshotTests.cpp
         unit/runtime/audio/AudioAccessibilityMixTests.cpp
+        unit/runtime/audio/AudioDSPPluginRegistryTests.cpp
         unit/runtime/audio/EnvironmentReverbTests.cpp
         unit/runtime/audio/MixerGraphCompilerTests.cpp
         unit/runtime/audio/MixerLatencyTests.cpp
@@ -159,7 +160,7 @@ add_executable(HoroAudioMixerTests
         support/AllocationProbe.cpp)
 target_include_directories(HoroAudioMixerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioMixerTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::AudioMixer HoroEngine::AudioDsp Threads::Threads)
+target_link_libraries(HoroAudioMixerTests PRIVATE HoroEngine::AudioMixer HoroEngine::AudioDsp HoroAudioSafetyHooks Threads::Threads)
 if(TARGET HoroEngine::Platform)
     add_executable(HoroMixerAllocationFailureWorker
             unit/runtime/audio/MixerAllocationFailureWorker.cpp
