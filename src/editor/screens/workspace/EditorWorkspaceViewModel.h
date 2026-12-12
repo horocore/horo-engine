@@ -35,6 +35,10 @@ namespace Horo::Gameplay {
     struct BehaviorDescriptor;
 }
 
+namespace Horo::Physics {
+    class SurfaceCatalogSnapshot;
+}
+
 namespace Horo::Editor {
     struct AgentSceneReviewView;
     struct AssetSceneDropFence;
@@ -200,6 +204,7 @@ namespace Horo::Editor {
         std::vector<PhysicsProfileChoice> physicsProfiles;
         std::vector<PhysicsQueryChannelChoice> physicsQueryChannels;
         std::vector<PhysicsMaterialChoice> physicsMaterials;
+        std::shared_ptr<const Physics::SurfaceCatalogSnapshot> characterSurfaces;
         std::vector<NavigationDefinitionSnapshot> navigationDefinitions;
         std::string navigationEditError;
         std::uint64_t physicsSelectionRevision{};

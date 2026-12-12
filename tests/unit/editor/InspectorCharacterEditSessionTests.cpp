@@ -99,6 +99,54 @@ namespace Horo::Editor {
         }
     }
 
+    TEST_CASE("Character surface choices use exact project identities and preserve missing references until explicit repair",
+              "[editor][inspector][character][surface]") {
+        const auto first = Physics::SurfaceMaterialId::Parse("12345678-1234-4234-8234-123456789abc").Value();
+        const auto second = Physics::SurfaceMaterialId::Parse("22345678-1234-4234-8234-123456789abc").Value();
+        const auto catalog = Physics::SurfaceCatalogSnapshot::Create({"project", 1, {{first, "Stone"}, {second, "Stone"}}}).Value();
+        const auto reduced = Physics::SurfaceCatalogSnapshot::Create({"project", 2, {{second, "Stone"}}}).Value();
+        InspectorEditSession session;
+        auto object = CharacterObject();
+        object.components.characterController->collision.defaultSurface = first;
+        static_cast<void>(session.BeginObject(object, DocumentRevision{1}));
+        auto &surface = session.Draft().characterController->collision.defaultSurface;
+        const InspectorCharacterEdit commit{.changed = true, .committed = true};
+
+        SECTION("A deleted binding can be repaired even when display names coincide") {
+            CHECK(std::holds_alternative<std::monostate>(session.ApplyCharacterEdit({}, object, true, &reduced)));
+            CHECK(surface == first);
+            surface = second;
+            const auto action = session.ApplyCharacterEdit(commit, object, true, &reduced);
+            const auto *edited = std::get_if<InspectorActions::UpdateCharacter>(&action);
+            REQUIRE(edited != nullptr);
+            CHECK(edited->value->collision.defaultSurface == second);
+            CHECK(edited->value->id == object.components.characterController->id);
+            surface.reset();
+            CHECK(edited->value->collision.defaultSurface == second);
+        }
+        SECTION("Missing catalog permits explicit inheritance without inventing a replacement") {
+            surface.reset();
+            const auto action = session.ApplyCharacterEdit(commit, object, true, nullptr);
+            const auto *edited = std::get_if<InspectorActions::UpdateCharacter>(&action);
+            REQUIRE(edited != nullptr);
+            CHECK_FALSE(edited->value->collision.defaultSurface.has_value());
+        }
+        SECTION("Catalog loss between selection and commit blocks stale edits and cancellation restores the source") {
+            surface = second;
+            CHECK(std::holds_alternative<std::monostate>(session.ApplyCharacterEdit({.changed = true}, object, true, &catalog)));
+            REQUIRE(session.IsCharacterValid());
+            CHECK(std::holds_alternative<std::monostate>(session.ApplyCharacterEdit(commit, object, true, nullptr)));
+            CHECK_FALSE(session.IsCharacterValid());
+            const auto deleted = Physics::SurfaceCatalogSnapshot::Create({"project", 3, {{first, "Stone"}}}).Value();
+            CHECK(std::holds_alternative<std::monostate>(session.ApplyCharacterEdit(commit, object, true, &deleted)));
+            CHECK_FALSE(session.IsCharacterValid());
+            CHECK(std::holds_alternative<std::monostate>(session.ApplyCharacterEdit({.cancelRequested = true}, object, false, &deleted)));
+            CHECK(session.Draft().characterController->collision.defaultSurface == first);
+            CHECK(session.IsCharacterValid());
+        }
+        CHECK(object.components.characterController->collision.defaultSurface == first);
+    }
+
     TEST_CASE("Inspector Character bindings require complete pairs and single editable selection", "[editor][inspector][character]") {
         InspectorEditSession session;
         const auto first = CharacterObject();

@@ -3715,6 +3715,10 @@
     "workspace.inspector.audio_source_kind": {"text": "Source type"},
     "workspace.inspector.audio_source_kind_native_clip": {"text": "Native Clip"},
     "workspace.inspector.audio_source_kind_middleware_event": {"text": "Middleware Event"},
+    "workspace.inspector.character.surface": {"text": "Ground surface"},
+    "workspace.inspector.character.surface_inherit": {"text": "Use project default"},
+    "workspace.inspector.character.surface_missing": {"text": "This surface is missing. Choose another or use the project default."},
+    "workspace.inspector.character.surface_unavailable": {"text": "The surface catalog is unavailable. Existing references are preserved."},
     "workspace.inspector.character.title": {
       "text": "Character controller"
     },

@@ -132,9 +132,11 @@ namespace Horo::Editor {
         [[nodiscard]] InspectorEditAction ApplyAudioListenerEdit(const InspectorAudioListenerEdit &edit, const SceneObject &object,
                                                                  bool allowCommands);
 
-        /** @brief Reduces a Character edit into a validated typed action; invalid text remains draft-only. */
+        /** @brief Reduces a Character edit into a validated action. New surface overrides must exist in the current catalog.
+         * @param edit Widget gestures. @param object Current authored source. @param allowCommands Host admission.
+         * @param surfaces Current project snapshot, absent when unavailable. @return Owned typed action or no change. */
         [[nodiscard]] InspectorEditAction ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
-                                                             bool allowCommands);
+                                                             bool allowCommands, const Physics::SurfaceCatalogSnapshot *surfaces = nullptr);
         /** @brief Reports finite geometry/policy, binding-text validity and enabled completeness. */
         [[nodiscard]] bool IsCharacterValid() const;
 

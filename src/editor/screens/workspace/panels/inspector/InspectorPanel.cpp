@@ -384,10 +384,11 @@ namespace Horo::Editor {
                                            context.theme.fonts, 8.0F);
         }
         if (object.components.characterController) {
-            if (const auto edit = Widgets::DrawCharacter(draft.characterController, draft.characterBindings, context);
+            if (const auto edit =
+                    Widgets::DrawCharacter(draft.characterController, draft.characterBindings, context, viewModel.characterSurfaces.get());
                 !TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::CharacterController))
-                AdoptEditAction(command,
-                                m_editSession.ApplyCharacterEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+                AdoptEditAction(command, m_editSession.ApplyCharacterEdit(edit, object, command.command == EditorWorkspaceViewCommand::None,
+                                                                          viewModel.characterSurfaces.get()));
             DrawValidationMessageIfInvalid(m_editSession.IsCharacterValid(),
                                            InspectorPanel::kTextScope.Text(context.localization, "inspector.character.invalid"),
                                            context.theme.fonts, 8.0F);

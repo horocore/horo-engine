@@ -3715,6 +3715,10 @@
     "workspace.inspector.audio_source_kind": {"text": "Kaynak türü"},
     "workspace.inspector.audio_source_kind_native_clip": {"text": "Yerel Klip"},
     "workspace.inspector.audio_source_kind_middleware_event": {"text": "Ara Katman Olayı"},
+    "workspace.inspector.character.surface": {"text": "Zemin yüzeyi"},
+    "workspace.inspector.character.surface_inherit": {"text": "Proje varsayılanını kullan"},
+    "workspace.inspector.character.surface_missing": {"text": "Bu yüzey eksik. Başka bir yüzey seçin veya proje varsayılanını kullanın."},
+    "workspace.inspector.character.surface_unavailable": {"text": "Yüzey kataloğu kullanılamıyor. Mevcut bağlantılar korunuyor."},
     "workspace.inspector.character.title": {
       "text": "Karakter denetleyicisi"
     },

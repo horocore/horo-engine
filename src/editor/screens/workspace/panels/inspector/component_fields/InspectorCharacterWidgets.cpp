@@ -3,7 +3,9 @@
 #include "definitions/character/CharacterGeometryFields.h"
 #include "definitions/character/CharacterMovementFields.h"
 
+#include <algorithm>
 #include <array>
+#include <span>
 
 namespace Horo::Editor::InspectorComponentWidgets {
     using namespace InspectorPanelDetail;
@@ -58,6 +60,59 @@ namespace Horo::Editor::InspectorComponentWidgets {
             return result;
         }
 
+        /** @brief Keeps unresolved IDs visible while offering only project-owned surfaces and explicit inheritance. */
+        [[nodiscard]] bool Surface(std::optional<Physics::SurfaceMaterialId> &value, const Physics::SurfaceCatalogSnapshot *catalog,
+                                   const EditorGuiContext &context) {
+            const bool available = catalog && catalog->IsValid();
+            const auto entries = available ? catalog->Entries() : std::span<const Physics::SurfaceCatalogEntry>{};
+            const auto found = value ? std::ranges::find(entries, *value, &Physics::SurfaceCatalogEntry::id) : entries.end();
+            const bool missing = value && found == entries.end();
+            const int count = static_cast<int>(entries.size());
+            const int unresolved = count + 1;
+            int selected{};
+            if (value)
+                selected = missing ? unresolved : static_cast<int>(found - entries.begin()) + 1;
+            const auto &inherit = context.localization.Get("editor", "workspace.inspector.character.surface_inherit");
+            const auto retained = missing ? value->ToString() : std::string{};
+            std::string disambiguated;
+            const Ui::ComboItemSource source{.label = [&](int row) {
+                if (row == 0)
+                    return inherit.c_str();
+                if (row == unresolved)
+                    return retained.c_str();
+                const auto &entry = entries[static_cast<std::size_t>(row - 1)];
+                if (std::ranges::none_of(entries, [&](const auto &other) {
+                    return entry.id != other.id && entry.displayName == other.displayName;
+                }))
+                    return entry.displayName.c_str();
+                disambiguated = entry.displayName + " (" + entry.id.ToString() + ")";
+                return disambiguated.c_str();
+            }, .enabled = [unresolved](int row) {
+                return row != unresolved;
+            }};
+            const auto identity = [&](int row) {
+                if (row == 0)
+                    return std::string{"inherit"};
+                return row == unresolved ? retained : entries[static_cast<std::size_t>(row - 1)].id.ToString();
+            };
+            constexpr auto key = "workspace.inspector.character.surface";
+            const bool changed = Ui::DrawComboPropRow(context.localization.Get("editor", key).c_str(), key, selected,
+                                                      count + 1 + (missing ? 1 : 0), source, context.theme.fonts, identity);
+            if (changed && selected >= 0 && selected <= count) {
+                if (selected == 0)
+                    value.reset();
+                else
+                    value = entries[static_cast<std::size_t>(selected - 1)].id;
+                return true;
+            }
+            if (!available || missing) {
+                const auto message =
+                    available ? "workspace.inspector.character.surface_missing" : "workspace.inspector.character.surface_unavailable";
+                Ui::Hint(context.localization.Get("editor", message).c_str(), context.theme.fonts);
+            }
+            return false;
+        }
+
         /** @brief Keeps bounded invalid UUID/decimal text visible while only the reducer admits complete typed bindings. */
         [[nodiscard]] Ui::PropertyEditResult Bindings(InspectorCharacterBindings &bindings, const EditorGuiContext &context) {
             constexpr std::array keys{"workspace.inspector.character.profile",         "workspace.inspector.character.query",
@@ -78,7 +133,8 @@ namespace Horo::Editor::InspectorComponentWidgets {
 
     /** @copydoc DrawCharacter */
     InspectorCharacterEdit DrawCharacter(std::optional<Runtime::CharacterControllerComponent> &character,
-                                         InspectorCharacterBindings &bindings, const EditorGuiContext &context) {
+                                         InspectorCharacterBindings &bindings, const EditorGuiContext &context,
+                                         const Physics::SurfaceCatalogSnapshot *surfaces) {
         if (!character)
             return {};
         Ui::Card card(Ui::CardProps{.id = "##CharacterControllerCard"});
@@ -96,6 +152,10 @@ namespace Horo::Editor::InspectorComponentWidgets {
                                     header.resetRequested || header.toggleEnabledRequested};
         const bool cancelled = IsInspectorCardEscapeRequested();
         if (card.BeginBody()) {
+            if (Surface(character->collision.defaultSurface, surfaces, context)) {
+                edit.changed = true;
+                edit.committed = true;
+            }
             Merge(edit, Geometry(character->geometry, context));
             Merge(edit, InspectorFields::Draw(character->movement, context));
             Merge(edit, Bindings(bindings, context));

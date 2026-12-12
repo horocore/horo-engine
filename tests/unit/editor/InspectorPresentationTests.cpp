@@ -100,7 +100,7 @@ TEST_CASE("Built-in Inspector component cards preserve borrowed drafts on passiv
             CHECK_FALSE(Widgets::DrawTriggerVolume(volume, context).committed);
             CHECK_FALSE(Widgets::DrawAudioSource(source, soundIdentity, context).committed);
             CHECK_FALSE(Widgets::DrawAudioListener(listener, context).committed);
-            CHECK_FALSE(Widgets::DrawCharacter(character, bindings, context).changed);
+            CHECK_FALSE(Widgets::DrawCharacter(character, bindings, context, nullptr).changed);
         });
     }
     CHECK(camera == cameraBefore);
@@ -111,6 +111,57 @@ TEST_CASE("Built-in Inspector component cards preserve borrowed drafts on passiv
     CHECK(character == characterBefore);
     CHECK(soundIdentity == "uncommitted");
     CHECK(bindings.text.front() == "uncommitted");
+}
+
+TEST_CASE("Narrow Character card repairs a missing surface by stable identity", "[editor][inspector][character][surface][presentation]") {
+    Frame frame;
+    const auto retired = Physics::SurfaceMaterialId::Parse("12345678-1234-4234-8234-123456789abc").Value();
+    const auto replacement = Physics::SurfaceMaterialId::Parse("22345678-1234-4234-8234-123456789abc").Value();
+    const auto sibling = Physics::SurfaceMaterialId::Parse("32345678-1234-4234-8234-123456789abc").Value();
+    const auto catalog = Physics::SurfaceCatalogSnapshot::Create(
+                             {"project", 2, {{replacement, "Long stone walkway surface"}, {sibling, "Long stone walkway surface"}}})
+                             .Value();
+    auto character = std::optional{Runtime::CharacterControllerComponent{.id = {7}}};
+    character->collision.defaultSurface = retired;
+    InspectorCharacterBindings bindings;
+    InspectorCharacterEdit edit;
+    const auto draw = [&](const EditorGuiContext &context) {
+        edit = Widgets::DrawCharacter(character, bindings, context, &catalog);
+    };
+    frame.Draw(draw);
+    frame.Draw(draw);
+    REQUIRE_FALSE(edit.changed);
+    REQUIRE(character->collision.defaultSurface == retired);
+
+    ImGuiWindow *card{};
+    for (auto *window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::string_view{window->Name}.find("##CharacterControllerCard") != std::string_view::npos)
+            card = window;
+    REQUIRE(card);
+    ImGui::FocusWindow(card);
+    const auto scope = card->GetID("workspace.inspector.character.surface");
+    ImGui::ActivateItemByID(ImHashStr("Combo###workspace.inspector.character.surface", 0, scope));
+    frame.Draw(draw);
+    frame.Draw(draw);
+    const auto &popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    REQUIRE(popups.Size == 1);
+    auto *popup = popups.back().Window;
+    REQUIRE(popup);
+    ImGui::FocusWindow(popup);
+    SECTION("The unavailable row cannot submit a command") {
+        ImGui::ActivateItemByID(ImHashStr("##combo_option", 0, popup->GetID(retired.ToString().c_str())));
+        frame.Draw(draw);
+        CHECK_FALSE(edit.changed);
+        CHECK_FALSE(edit.committed);
+        CHECK(character->collision.defaultSurface == retired);
+    }
+    SECTION("Equal display names select by stable surface ID") {
+        ImGui::ActivateItemByID(ImHashStr("##combo_option", 0, popup->GetID(replacement.ToString().c_str())));
+        frame.Draw(draw);
+        CHECK(edit.changed);
+        CHECK(edit.committed);
+        CHECK(character->collision.defaultSurface == replacement);
+    }
 }
 
 TEST_CASE("Detached Audio preview controls emit only admitted Start and Stop gestures", "[editor][audio][inspector][presentation]") {
