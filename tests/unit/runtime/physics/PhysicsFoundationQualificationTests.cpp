@@ -341,6 +341,18 @@ namespace Horo::Physics {
             CHECK_FALSE(usage.incomplete);
             CHECK(usage.liveBytes == 0);
             CHECK(usage.liveUsableBytes == 0);
+            if (failAt != 0)
+                CHECK(usage.peakBytes > 0);
+            REQUIRE(Detail::InspectCanonicalResources(runtime.handle) == Detail::CanonicalResourceCounts{});
+
+            // Reuse the exact runtime after each partial construction, before attempting the next failure.
+            const auto retry = Detail::CreateCanonicalWorld(runtime.handle, settings);
+            REQUIRE(retry.HasValue());
+            const auto resources = Detail::InspectCanonicalResources(runtime.handle);
+            const auto step = Detail::StepCanonicalWorld(retry.Value(), 1.0F / 60.0F, 1);
+            Detail::DestroyCanonicalWorld(retry.Value());
+            CHECK(resources == Detail::CanonicalResourceCounts{1, 1, 1, 1});
+            CHECK(step.HasValue());
             REQUIRE(Detail::InspectCanonicalResources(runtime.handle) == Detail::CanonicalResourceCounts{});
         }
     }
