@@ -353,6 +353,7 @@ namespace Horo::Runtime {
             REQUIRE(created.HasValue());
             auto frontend = std::move(created).Value();
             const auto transport = BoundTransport(frontend, session);
+            Cloud::RequireError(transport.QueryQuota(1), Cloud::FrontendErrors::NullProvider);
             Cloud::RequireError(transport.List(1, 1), Cloud::FrontendErrors::NullProvider);
             Cloud::RequireError(transport.Read(1, Id<SaveGameSlotId>(1), 1), Cloud::FrontendErrors::NullProvider);
         }
@@ -384,6 +385,7 @@ namespace Horo::Runtime {
             deletion.upload.reset();
             deletion.revision = Cloud::TestSupport::CloudCommit(Cloud::TestSupport::CloudWrite()).committedObject->revision;
             Cloud::RequireError(journal.Store(deletion), Cloud::CloudObjectErrors::UnsupportedCapability);
+            Cloud::RequireError(transport.QueryQuota(1), Cloud::CloudObjectErrors::UnsupportedCapability);
             const auto absent = journal.Load(mutation);
             REQUIRE(absent.HasValue());
             CHECK_FALSE(absent.Value());
@@ -391,6 +393,82 @@ namespace Horo::Runtime {
             CHECK_FALSE(backend->lastCloudDelete);
             CHECK(transport.Read(1, target.address.slot, 1024).HasValue());
             CHECK(fixture.Index().entries == before.entries);
+        }
+
+        TEST_CASE("Quota observations estimate complete creates and replacements without changing local commitments",
+                  "[unit][save][cloud-transport][quota]") {
+            using Estimate = Application::CloudSaveQuotaEstimate;
+            SaveSlotLifecycleTest::Fixture fixture;
+            fixture.Import(10);
+            const auto payload = fixture.ExportBytes(10);
+            const auto initial = fixture.Index();
+            auto scope = Scope();
+            scope.localNamespace = fixture.Access().expected;
+            auto backend = std::make_shared<Cloud::RoutingBackend>();
+            const auto session = Cloud::Session();
+            auto facts = Cloud::MutationFacts();
+            facts.maxNamespaceBytes = payload.size() * 2;
+            auto frontend = CloudFrontend(backend, session, payload.size(), facts);
+            auto transport = BoundTransport(frontend, session, scope, fixture.Access().expectedRevision);
+            const Tests::OwnedTestDirectory directory{"save-cloud-quota"};
+            const auto journal = NativeJournal(directory, transport);
+            const auto stage = [&](const std::uint8_t id, const std::optional<Cloud::ProviderObjectRevision> &revision) {
+                return Application::StageCloudSaveUpload(*fixture.owner, journal, fixture.Target(10), Id<SaveCloudMutationId>(id),
+                                                         revision, payload.size());
+            };
+            const auto create = stage(40, {});
+            REQUIRE(create.HasValue());
+            const auto revision = Cloud::ProviderObjectRevision::Copy(std::array{std::byte{99}});
+            REQUIRE(revision.HasValue());
+            const auto replace = stage(41, revision.Value());
+            REQUIRE(replace.HasValue());
+            const auto request = transport.QueryQuota(12);
+            REQUIRE(request.HasValue());
+            const auto &handle = request.Value().Handle();
+            REQUIRE(backend->requests.MarkRunning(handle).HasValue());
+            const auto observe = [&](const std::optional<std::uint64_t> bytes, const std::optional<std::uint32_t> count) {
+                const Cloud::CloudQuotaObservation usage{*session.Subject(), session.Subject()->SessionGeneration(), bytes, count};
+                REQUIRE(backend->requests.CompleteSuccess(handle.Id(), handle.Generation(), usage).HasValue());
+                auto queried = backend->requests.Query(handle);
+                REQUIRE(queried.HasValue());
+                return std::move(queried).Value();
+            };
+            const auto check = [&](const auto &snapshot, const Estimate creation, const Estimate replacement) {
+                const auto first = transport.PreflightUpload(request.Value(), snapshot, facts, create.Value().mutation);
+                const auto second = transport.PreflightUpload(request.Value(), snapshot, facts, replace.Value().mutation);
+                REQUIRE(first.HasValue());
+                REQUIRE(second.HasValue());
+                CHECK(first.Value() == creation);
+                CHECK(second.Value() == replacement);
+            };
+            SECTION("An object count ceiling blocks an additional object only") {
+                check(observe(payload.size(), facts.maxObjectCount), Estimate::Insufficient, Estimate::Fits);
+            }
+            SECTION("Byte shortage cannot predict replacement delta without the old size") {
+                check(observe(payload.size() + 1, 1), Estimate::Insufficient, Estimate::Unknown);
+            }
+            SECTION("Missing usage does not imply free capacity") {
+                check(observe({}, {}), Estimate::Unknown, Estimate::Unknown);
+            }
+            SECTION("Invalid or substituted observations are rejected") {
+                const auto snapshot = observe(facts.maxNamespaceBytes + 1, 1);
+                Cloud::RequireError(transport.PreflightUpload(request.Value(), snapshot, facts, create.Value().mutation),
+                                    Cloud::CloudObjectErrors::InvalidLimits);
+                const auto other = transport.QueryQuota(13);
+                REQUIRE(other.HasValue());
+                Cloud::RequireError(transport.PreflightUpload(other.Value(), snapshot, facts, create.Value().mutation),
+                                    Cloud::RequestErrors::Stale);
+            }
+            SECTION("An exact-fit estimate never overrides a later provider rejection") {
+                check(observe(payload.size(), facts.maxObjectCount - 1), Estimate::Fits, Estimate::Fits);
+                backend->cloudWriteFailure = MakeError(Cloud::CloudObjectErrors::QuotaExceeded);
+                Cloud::RequireError(transport.DispatchMutation(14, create.Value().mutation, create.Value().bytes),
+                                    Cloud::CloudObjectErrors::QuotaExceeded);
+            }
+            CHECK_FALSE(backend->lastCloudDelete);
+            fixture.Reopen();
+            CHECK(fixture.Index().entries == initial.entries);
+            CHECK(fixture.ExportBytes(10) == payload);
         }
 
         /** @brief Injects faults only into isolated Save queue publication, keeping the real native lease and files. */
@@ -542,11 +620,71 @@ namespace Horo::Runtime {
                 } else {
                     const auto attempt = queue.Begin(*fixture.owner, access, deletion.mutation, 210);
                     REQUIRE(attempt.HasValue());
-                    REQUIRE(transport.DispatchMutation(102, attempt.Value().mutation).HasValue());
-                    REQUIRE(backend->lastCloudDelete);
-                    CHECK(backend->lastCloudDelete->expectedRevision == revision.Value());
-                    CHECK(queue.Begin(*fixture.owner, access, deletion.mutation, 211).HasError());
-                    CHECK(backend->TotalCalls() == 1);
+                    Cloud::RequireError(queue.Resolve(access, attempt.Value(), 210, Outcome::Confirmed),
+                                        SaveErrors::OperationTransitionInvalid);
+                    const auto dispatch = [&](const std::uint64_t now) {
+                        return queue.DispatchDeletion(*fixture.owner, access, attempt.Value(), now, 102);
+                    };
+                    SECTION("Restoring after Begin revokes consent before the remote CAS") {
+                        const auto restore = fixture.Target(11, true);
+                        REQUIRE(fixture.owner->Execute({.kind = SaveSlotLifecycleKind::RestoreDeleted, .source = restore}).HasValue());
+                        Cloud::RequireError(dispatch(211), SaveErrors::SlotCommitGenerationStale);
+                        CHECK(backend->TotalCalls() == 0);
+                    }
+                    SECTION("Expired intent cannot submit a late provider request") {
+                        Cloud::RequireError(dispatch(5000), SaveErrors::OperationDeadlineExceeded);
+                        CHECK(backend->TotalCalls() == 0);
+                    }
+                    SECTION("Terminal evidence is mandatory and tied to the exact mutation") {
+                        const auto issued = dispatch(211);
+                        REQUIRE(issued.HasValue());
+                        REQUIRE(backend->lastCloudDelete);
+                        const auto &sent = *backend->lastCloudDelete;
+                        CHECK(sent.expectedRevision == revision.Value());
+                        CHECK(queue.Begin(*fixture.owner, access, deletion.mutation, 211).HasError());
+                        CHECK(backend->TotalCalls() == 1);
+                        const auto &handle = issued.Value().Request().Handle();
+                        Cloud::CloudMutationResult receipt{sent.subject, sent.subject.SessionGeneration(), sent.key, sent.mutation, {}};
+                        SECTION("Provider absence and delete-edit contention cannot confirm a tombstone") {
+                            const auto &reason = GENERATE(false, true) ? Cloud::CloudObjectErrors::NotFound
+                                                                       : Cloud::CloudObjectErrors::PreconditionFailed;
+                            REQUIRE(backend->requests.MarkRunning(handle).HasValue());
+                            REQUIRE(backend->requests.CompleteFailure(handle, MakeError(reason)).HasValue());
+                            const auto observation = backend->requests.Query(handle);
+                            REQUIRE(observation.HasValue());
+                            Cloud::RequireError(queue.ConfirmDeletion(access, issued.Value(), observation.Value(), 212), reason);
+                            CHECK(queue.Records().back().state == State::Reconciling);
+                        }
+                        SECTION("A different mutation ID cannot acknowledge this delete") {
+                            receipt.mutation.bytes.back() ^= std::byte{1};
+                            const auto observation = ObserveWrite(*backend, handle, receipt);
+                            Cloud::RequireError(queue.ConfirmDeletion(access, issued.Value(), observation, 212),
+                                                Cloud::CloudObjectErrors::StaleSession);
+                            CHECK(queue.Records().back().state == State::Reconciling);
+                        }
+                        SECTION("Idempotent confirmation survives reopen without erasing a restored save") {
+                            const auto restore = fixture.Target(11, true);
+                            REQUIRE(fixture.owner->Execute({.kind = SaveSlotLifecycleKind::RestoreDeleted, .source = restore}).HasValue());
+                            const auto restored = fixture.ExportBytes(11);
+                            const auto observation = ObserveWrite(*backend, handle, receipt);
+                            const auto confirmed = queue.ConfirmDeletion(access, issued.Value(), observation, 212);
+                            REQUIRE(confirmed.HasValue());
+                            CHECK(confirmed.Value().state == State::Confirmed);
+                            const auto duplicate = queue.ConfirmDeletion(access, issued.Value(), observation, 213);
+                            REQUIRE(duplicate.HasValue());
+                            CHECK(duplicate.Value() == confirmed.Value());
+                            CHECK(dispatch(214).HasError());
+                            CHECK(backend->TotalCalls() == 1);
+                            {
+                                auto closed = std::move(queue);
+                            }
+                            auto reopened = open(journal);
+                            REQUIRE(reopened.Records().back() == confirmed.Value());
+                            Cloud::RequireError(reopened.Retire(confirmed.Value(), 4999), SaveErrors::OperationTransitionInvalid);
+                            REQUIRE(reopened.Retire(confirmed.Value(), 5000).HasValue());
+                            CHECK(fixture.ExportBytes(11) == restored);
+                        }
+                    }
                 }
             }
             SECTION("A partial write, cancellation or failed replace retires only this attempt's staging") {

@@ -19,6 +19,9 @@
 #include <variant>
 
 namespace Horo::Application {
+    /** @brief Advisory estimate. Missing facts cannot be interpreted as available space. */
+    enum class CloudSaveQuotaEstimate : std::uint8_t { Unknown, Insufficient, Fits };
+
     /** @brief Move-only admission keeping the frontend handle and its issuing Save context inseparable. */
     template <typename T> class CloudSaveRequest final {
     public:
@@ -221,6 +224,22 @@ namespace Horo::Application {
                                                                const Runtime::SaveCloudMetadataScope &scope,
                                                                PlatformServices::PlatformSubjectHandle subject,
                                                                const Runtime::SaveNamespaceAccessRequest &access);
+
+        /** @brief Requests advisory usage for this exact writable account.
+         * @param operation Owning operation. @return Quota handle or typed capability rejection.
+         */
+        [[nodiscard]] Result<CloudSaveRequest<PlatformServices::CloudQuotaObservation>> QueryQuota(OperationId operation) const;
+
+        /** @brief Estimates whether the observed namespace can admit one complete conditional upload.
+         * @param request Quota request. @param completion Observation delivered by its owner.
+         * @param capability Mutation facts from the same provider activation.
+         * @param upload Exact durable create or replacement.
+         * @return Advisory estimate or typed validation failure. Only provider commit evidence confirms a write.
+         */
+        [[nodiscard]] Result<CloudSaveQuotaEstimate> PreflightUpload(
+            const CloudSaveRequest<PlatformServices::CloudQuotaObservation> &request,
+            const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudQuotaObservation> &completion,
+            const PlatformServices::CloudMutationCapability &capability, const CloudSaveDurableMutation &upload) const;
 
         /** @brief Lists only the authenticated Save partition.
          * @param operation Owning Save operation ID. @param pageSize Bounded number of results. @param cursor Optional continuation.
@@ -456,6 +475,10 @@ namespace Horo::Application {
         [[nodiscard]] bool OwnsAccess(const Runtime::SaveNamespaceAccessRequest &access) const noexcept;
         /** @brief Requires an intent proof loaded or stored under the current local binding. */
         [[nodiscard]] bool OwnsMutation(const CloudSaveDurableMutation &mutation) const noexcept;
+        /** @brief Requires exact successful conditional deletion evidence. Absence alone is never confirmation. */
+        [[nodiscard]] Result<void> CheckDeletion(
+            const CloudSaveDurableMutation &mutation, const CloudSaveRequest<PlatformServices::CloudMutationResult> &request,
+            const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion) const;
         /** @brief Publishes commit evidence after its originating request has been authenticated. */
         [[nodiscard]] Result<void> PublishUploadEvidence(
             Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,

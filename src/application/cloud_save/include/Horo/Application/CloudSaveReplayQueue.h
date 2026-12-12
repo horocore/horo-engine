@@ -4,7 +4,7 @@
  * @brief Bounded durable replay policy for Save-owned cloud mutation intents.
  */
 
-#include "Horo/Application/CloudSaveMutationJournal.h"
+#include "Horo/Application/CloudSaveTransport.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Save/SaveSlotLifecycle.h"
 
@@ -38,6 +38,20 @@ namespace Horo::Application {
         std::uint8_t number{};
     };
 
+    /** @brief Exact request and durable deletion attempt. The caller cannot substitute another mutation or retry. */
+    class CloudSaveDeletionDispatch final {
+    public:
+        /** @brief Returns the issued request for cancellation and owned observation. */
+        [[nodiscard]] const CloudSaveRequest<PlatformServices::CloudMutationResult> &Request() const noexcept { return request_; }
+
+    private:
+        friend class CloudSaveReplayQueue;
+        CloudSaveDeletionDispatch(CloudSaveReplayAttempt attempt, CloudSaveRequest<PlatformServices::CloudMutationResult> request)
+            : attempt_(std::move(attempt)), request_(std::move(request)) {}
+        CloudSaveReplayAttempt attempt_;
+        CloudSaveRequest<PlatformServices::CloudMutationResult> request_;
+    };
+
     /** @brief Single-owner Save queue, serialized on the coordinator storage lane.
      * @details Holds a per-partition exclusive lease. The host protects the root against replacement and keeps
      * the journal, transport and filesystem alive. Shutdown joins accepted work before releasing the queue.
@@ -69,14 +83,33 @@ namespace Horo::Application {
         /** @brief Durably enters reconciliation before returning a live, revalidated mutation.
          * @param lifecycle Local generation authority. @param access Current profile binding. @param mutation Selected queue ID.
          * @param now Trusted time. @param cancellation Stop before publication.
-         * @return Attempt or typed rejection. Use ProbeUpload/ReconcileUpload before upload and explicit revision CAS for deletes.
+         * @return Attempt or typed rejection. Use ProbeUpload/ReconcileUpload before upload and DispatchDeletion for deletes.
          * Interrupted attempts remain Reconciling. Reload their journal proof and resolve the exact outcome before another Begin.
          */
         [[nodiscard]] Result<CloudSaveReplayAttempt> Begin(
             Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
             Runtime::SaveCloudMutationId mutation, std::uint64_t now, const CancellationToken &cancellation = {});
 
+        /** @brief Rechecks a pending tombstone against retained local data immediately before conditional dispatch.
+         * @param lifecycle Current local authority. @param access Active profile lease.
+         * @param attempt Exact persisted attempt. @param now Current trusted time. @param operation Owning operation.
+         * @return Bound provider request or typed failure. Recovery only retries the same immutable revision and mutation ID.
+         */
+        [[nodiscard]] Result<CloudSaveDeletionDispatch> DispatchDeletion(
+            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
+            const CloudSaveReplayAttempt &attempt, std::uint64_t now, OperationId operation) const;
+
+        /** @brief Durably acknowledges only a verified successful provider deletion, even on duplicate delivery.
+         * @param access Active binding. @param dispatch Exact issued deletion.
+         * @param completion Terminal provider observation. @param now Current trusted time.
+         * @return Durable tombstone or typed failure. Never deletes or edits a restored local slot.
+         */
+        [[nodiscard]] Result<CloudSaveReplayRecord> ConfirmDeletion(
+            const Runtime::SaveNamespaceAccessRequest &access, const CloudSaveDeletionDispatch &dispatch,
+            const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion, std::uint64_t now);
+
         /** @brief Records an exact attempt result. Only a proven non-commit permits a delayed retry.
+         * @details Deletion success requires ConfirmDeletion with exact provider evidence.
          * @param access Live profile binding. @param attempt Exact journal proof and persisted attempt number.
          * @param now Trusted observation time. @param outcome Verified disposition, Unknown for any unresolved remote effect.
          * @return Updated schedule or stale/storage failure. An unknown effect survives ordinary expiry.
@@ -86,15 +119,20 @@ namespace Horo::Application {
                                                             CloudSaveReplayOutcome outcome);
 
         /** @brief Reclaims a terminal schedule after the coordinator durably checkpoints its disposition.
+         * @param now Trusted time. Confirmed deletions are retained until their original expiry.
          * @param record Exact terminal schedule. @return Success or stale/storage failure. Never retires pending or uncertain work.
          */
-        [[nodiscard]] Result<void> Retire(CloudSaveReplayRecord record);
+        [[nodiscard]] Result<void> Retire(CloudSaveReplayRecord record, std::uint64_t now = 0);
 
     private:
         CloudSaveReplayQueue(DurableFileSystem &files, std::filesystem::path path, const CloudSaveMutationJournal &journal,
                              std::size_t capacity, ExclusiveFileLock lease);
         /** @brief Replaces the entire schedule atomically, retaining no dispatch authority on uncertain publication. */
         [[nodiscard]] Result<void> Publish(std::vector<CloudSaveReplayRecord> next, const CancellationToken &cancellation = {});
+        /** @brief Matches the live queue, session and journal before dispatch or result publication. */
+        [[nodiscard]] Result<std::size_t> CheckAttempt(const Runtime::SaveNamespaceAccessRequest &access,
+                                                       const CloudSaveReplayAttempt &attempt, std::uint64_t now,
+                                                       bool allowConfirmed) const;
         /** @brief Revalidates exact selected generations, including explicitly retained soft deletes. */
         [[nodiscard]] Result<void> CheckSelection(Runtime::SaveSlotLifecycle &lifecycle,
                                                    const Runtime::SaveNamespaceAccessRequest &access,

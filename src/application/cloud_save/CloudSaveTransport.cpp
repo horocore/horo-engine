@@ -270,6 +270,74 @@ namespace Horo::Application {
         return Response::Success({operation, std::move(request).Value(), journalPartition_, bindingRevision_, subject_});
     }
 
+    /** @copydoc CloudSaveTransport::QueryQuota */
+    Result<CloudSaveRequest<CloudQuotaObservation>> CloudSaveTransport::QueryQuota(const OperationId operation) const {
+        return Admit<CloudQuotaObservation>(operation, [&] {
+            const auto allowed = frontend_->CloudWriteByteLimit(subject_);
+            if (allowed.HasError())
+                return Result<PlatformRequestHandle<CloudQuotaObservation>>::Failure(allowed.ErrorValue());
+            return frontend_->QueryCloudQuota(subject_);
+        });
+    }
+
+    /** @copydoc CloudSaveTransport::PreflightUpload */
+    Result<CloudSaveQuotaEstimate> CloudSaveTransport::PreflightUpload(
+        const CloudSaveRequest<CloudQuotaObservation> &request, const PlatformRequestSnapshot<CloudQuotaObservation> &completion,
+        const CloudMutationCapability &capability, const CloudSaveDurableMutation &upload) const {
+        using Response = Result<CloudSaveQuotaEstimate>;
+        using enum CloudSaveQuotaEstimate;
+        const auto &intent = upload.Intent();
+        if (!OwnsMutation(upload) || !intent.upload)
+            return Response::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
+        if (const auto *error = RequestBindingError(request))
+            return Response::Failure(MakeError(*error));
+        if (const auto observed = CheckTerminalObservation(*frontend_, request.Handle(), completion); observed.HasError())
+            return Response::Failure(observed.ErrorValue());
+        if (const auto *error = completion.terminal->ErrorValue())
+            return Response::Failure(*error);
+        const auto *usage = completion.terminal->Value();
+        if (!usage || completion.state != PlatformRequestState::Succeeded)
+            return Response::Failure(MakeError(CloudObjectErrors::InvalidProviderResponse));
+        if (auto valid = ValidateCloudQuotaObservation(*usage, capability, subject_); valid.HasError())
+            return Response::Failure(valid.ErrorValue());
+        if (capability.atomicity != CloudMutationAtomicity::ConditionalAtomicObject)
+            return Response::Failure(MakeError(CloudObjectErrors::UnsupportedCapability));
+        const auto limit = frontend_->CloudWriteByteLimit(subject_);
+        if (limit.HasError())
+            return Response::Failure(limit.ErrorValue());
+        const auto size = intent.upload->size;
+        if (size > limit.Value() || size > capability.maxNamespaceBytes)
+            return Response::Failure(MakeError(CloudObjectErrors::PayloadTooLarge));
+        if (!intent.revision && usage->objectCount == capability.maxObjectCount)
+            return Response::Success(Insufficient);
+        if (!usage->usedBytes)
+            return Response::Success(Unknown);
+        // Replacement does not consume another object. Without the old size its net byte growth is unknown.
+        if (size > capability.maxNamespaceBytes - *usage->usedBytes)
+            return Response::Success(intent.revision ? Unknown : Insufficient);
+        return Response::Success(intent.revision || usage->objectCount ? Fits : Unknown);
+    }
+
+    /** @copydoc CloudSaveTransport::CheckDeletion */
+    Result<void> CloudSaveTransport::CheckDeletion(const CloudSaveDurableMutation &mutation,
+                                                   const CloudSaveRequest<CloudMutationResult> &request,
+                                                   const PlatformRequestSnapshot<CloudMutationResult> &completion) const {
+        const auto &intent = mutation.Intent();
+        if (!OwnsMutation(mutation) || intent.upload || !intent.revision)
+            return Result<void>::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
+        if (const auto *error = RequestBindingError(request))
+            return Result<void>::Failure(MakeError(*error));
+        if (const auto observed = CheckTerminalObservation(*frontend_, request.Handle(), completion); observed.HasError())
+            return observed;
+        if (const auto *error = completion.terminal->ErrorValue())
+            return Result<void>::Failure(*error);
+        const auto *committed = completion.terminal->Value();
+        if (!committed || completion.state != PlatformRequestState::Succeeded)
+            return Result<void>::Failure(MakeError(CloudObjectErrors::InvalidProviderResponse));
+        return ValidateCloudDeleteCompletion(*committed, {subject_, mutation.key_, *intent.revision, MutationId(intent.mutation)},
+                                             subject_);
+    }
+
     /** @copydoc CloudSaveTransport::List */
     Result<CloudSaveRequest<CloudObjectPage>> CloudSaveTransport::List(const OperationId operation, const std::uint32_t pageSize,
                                                                       std::optional<CloudListCursor> cursor) const {

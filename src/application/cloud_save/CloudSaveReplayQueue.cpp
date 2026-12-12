@@ -348,26 +348,93 @@ namespace Horo::Application {
         }
     }
 
+    /** @copydoc CloudSaveReplayQueue::CheckAttempt */
+    Result<std::size_t> CloudSaveReplayQueue::CheckAttempt(const SaveNamespaceAccessRequest &access,
+                                                           const CloudSaveReplayAttempt &attempt, const std::uint64_t now,
+                                                           const bool allowConfirmed) const {
+        using Response = Result<std::size_t>;
+        if (!lease_ || uncertain_)
+            return Response::Failure(StorageFailure(uncertain_));
+        if (!journal_->MatchesAccess(access) || !journal_->transport_->OwnsMutation(attempt.mutation))
+            return Response::Failure(MakeError(SaveErrors::NamespaceStale));
+        const auto &intent = attempt.mutation.Intent();
+        const auto row = std::ranges::find(records_, intent.mutation, &Record::mutation);
+        if (row == records_.end() || row->slot != intent.slot || row->attempts != attempt.number || now < row->due ||
+            (row->state != State::Reconciling && !(allowConfirmed && row->state == State::Confirmed)))
+            return Response::Failure(MakeError(SaveErrors::OperationTransitionInvalid));
+        const auto proof = journal_->Load(row->mutation);
+        if (proof.HasError())
+            return Response::Failure(proof.ErrorValue());
+        if (!proof.Value() || proof.Value()->Intent() != intent)
+            return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
+        return Response::Success(static_cast<std::size_t>(row - records_.begin()));
+    }
+
+    /** @copydoc CloudSaveReplayQueue::DispatchDeletion */
+    Result<CloudSaveDeletionDispatch> CloudSaveReplayQueue::DispatchDeletion(
+        SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access, const CloudSaveReplayAttempt &attempt,
+        const std::uint64_t now, const OperationId operation) const {
+        using Response = Result<CloudSaveDeletionDispatch>;
+        try {
+            const auto checked = CheckAttempt(access, attempt, now, false);
+            if (checked.HasError())
+                return Response::Failure(checked.ErrorValue());
+            const auto &intent = attempt.mutation.Intent();
+            if (intent.upload || !intent.revision)
+                return Response::Failure(MakeError(SaveErrors::OperationInvalid));
+            if (now >= records_[checked.Value()].expires)
+                return Response::Failure(MakeError(SaveErrors::OperationDeadlineExceeded));
+            if (auto selected = CheckSelection(lifecycle, access, intent, {}); selected.HasError())
+                return Response::Failure(selected.ErrorValue());
+            auto owned = attempt;
+            auto request = journal_->transport_->DispatchMutation(operation, owned.mutation);
+            if (request.HasError())
+                return Response::Failure(request.ErrorValue());
+            return Response::Success({std::move(owned), std::move(request).Value()});
+        } catch (const std::bad_alloc &) {
+            return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
+        }
+    }
+
+    /** @copydoc CloudSaveReplayQueue::ConfirmDeletion */
+    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::ConfirmDeletion(
+        const SaveNamespaceAccessRequest &access, const CloudSaveDeletionDispatch &dispatch,
+        const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion, const std::uint64_t now) {
+        using Response = Result<Record>;
+        try {
+            const auto &attempt = dispatch.attempt_;
+            const auto checked = CheckAttempt(access, attempt, now, true);
+            if (checked.HasError())
+                return Response::Failure(checked.ErrorValue());
+            const auto evidence = journal_->transport_->CheckDeletion(attempt.mutation, dispatch.Request(), completion);
+            if (evidence.HasError())
+                return Response::Failure(evidence.ErrorValue());
+            if (records_[checked.Value()].state == State::Confirmed)
+                return Response::Success(records_[checked.Value()]);
+            auto next = records_;
+            next[checked.Value()].state = State::Confirmed;
+            if (auto stored = Publish(std::move(next)); stored.HasError())
+                return Response::Failure(stored.ErrorValue());
+            return Response::Success(records_[checked.Value()]);
+        } catch (const std::bad_alloc &) {
+            return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
+        }
+    }
+
     /** @copydoc CloudSaveReplayQueue::Resolve */
     Result<CloudSaveReplayRecord> CloudSaveReplayQueue::Resolve(const SaveNamespaceAccessRequest &access,
                                                                const CloudSaveReplayAttempt &attempt, const std::uint64_t now,
                                                                const CloudSaveReplayOutcome outcome) {
         try {
             using Response = Result<Record>;
-            if (!lease_ || uncertain_)
-                return Response::Failure(StorageFailure(uncertain_));
-            if (!journal_->MatchesAccess(access) || !journal_->transport_->OwnsMutation(attempt.mutation))
-                return Response::Failure(MakeError(SaveErrors::NamespaceStale));
-            auto next = records_;
-            const auto row = std::ranges::find(next, attempt.mutation.Intent().mutation, &Record::mutation);
-            if (row == next.end() || row->slot != attempt.mutation.Intent().slot || row->state != State::Reconciling ||
-                row->attempts != attempt.number || now < row->due || outcome > CloudSaveReplayOutcome::Unknown)
+            const auto checked = CheckAttempt(access, attempt, now, false);
+            if (checked.HasError())
+                return Response::Failure(checked.ErrorValue());
+            if (outcome > CloudSaveReplayOutcome::Unknown ||
+                (outcome == CloudSaveReplayOutcome::Confirmed && !attempt.mutation.Intent().upload))
                 return Response::Failure(MakeError(SaveErrors::OperationTransitionInvalid));
-            const auto proof = journal_->Load(row->mutation);
-            if (proof.HasError())
-                return Response::Failure(proof.ErrorValue());
-            if (!proof.Value() || proof.Value()->Intent() != attempt.mutation.Intent())
-                return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
+            auto next = records_;
+            auto *row = &next[checked.Value()];
             switch (outcome) {
                 case CloudSaveReplayOutcome::Confirmed:
                     row->state = State::Confirmed;
@@ -398,12 +465,19 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveReplayQueue::Retire */
-    Result<void> CloudSaveReplayQueue::Retire(const Record record) {
+    Result<void> CloudSaveReplayQueue::Retire(const Record record, const std::uint64_t now) {
         try {
             auto next = records_;
             const auto row = std::ranges::find(next, record);
             if (row == next.end() || Active(*row))
                 return Result<void>::Failure(MakeError(SaveErrors::OperationTransitionInvalid));
+            if (row->state == State::Confirmed && now < row->expires) {
+                const auto proof = journal_->Load(row->mutation);
+                if (proof.HasError())
+                    return Result<void>::Failure(proof.ErrorValue());
+                if (!proof.Value() || !proof.Value()->Intent().upload)
+                    return Result<void>::Failure(MakeError(SaveErrors::OperationTransitionInvalid));
+            }
             next.erase(row);
             return Publish(std::move(next));
         } catch (const std::bad_alloc &) {
