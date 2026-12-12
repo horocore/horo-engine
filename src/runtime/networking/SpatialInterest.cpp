@@ -122,7 +122,9 @@ namespace Horo::Network {
             return false;
         const auto viewer = viewer_[point.axis_];
         const auto split = point.position_[point.axis_];
-        const bool overlap = Distance(viewer, split) <= radii_.exit;
+        // Only retained members can qualify beyond the entry sphere.
+        const auto radius = previous_.empty() ? radii_.enter : radii_.exit;
+        const bool overlap = Distance(viewer, split) <= radius;
         if ((viewer < split || overlap) && !Visit(points.first(middle), writer))
             return false;
         if (viewer > split || overlap)
@@ -134,7 +136,7 @@ namespace Horo::Network {
     bool SpatialInterest::Consider(const SpatialInterestPoint &point, InterestWriter &writer) const noexcept {
         if (Inside(point.position_, viewer_, radii_.enter))
             return writer.Emit(point.object_);
-        if (!Inside(point.position_, viewer_, radii_.exit))
+        if (previous_.empty() || !Inside(point.position_, viewer_, radii_.exit))
             return true;
         auto members = previous_;
         while (!members.empty()) {

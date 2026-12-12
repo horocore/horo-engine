@@ -79,6 +79,23 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE_METHOD(SpatialFixture, "A wide exit radius cannot exhaust the visit budget without prior spatial membership",
+                     "[network][spatial]") {
+        std::vector<SpatialInterestPoint> points;
+        for (std::int64_t i = 0; i <= 2048; ++i)
+            points.emplace_back(Object(static_cast<std::uint64_t>(i + 1)), Position::FromMillimeters(i * 100, 0, 0));
+        const auto index = Build(points);
+        for (const auto x : {-1, 204'801}) {
+            const auto viewer = Position::FromMillimeters(x, 0, 0);
+            const auto projection = SpatialInterest::Create(index, query.recipient, viewer, {1, 1'000'000}).Value();
+            InterestProviders providers;
+            const auto result = Run(providers, projection, 16);
+            REQUIRE(result.status == InterestStatus::Complete);
+            CHECK(std::ranges::equal(result.objects, std::array{Object(x < 0 ? 1 : 2049)}));
+            CHECK(result.costs.front().visits <= 16u);
+        }
+    }
+
     TEST_CASE_METHOD(SpatialFixture, "Dense spatial saturation never publishes a partial neighbourhood or steals a peer budget",
                      "[network][spatial]") {
         std::vector<SpatialInterestPoint> points;
