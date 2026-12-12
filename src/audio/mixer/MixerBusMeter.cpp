@@ -51,7 +51,7 @@ namespace Horo::Audio::MixerDetail {
         /** @brief Sum only complete windows, avoiding drift from a long-lived subtractive accumulator. */
         std::optional<double> Loudness(const BusMeter &meter, const std::size_t windows) noexcept {
             const auto complete = meter.frames / WindowFrames;
-            if (complete < windows)
+            if (complete < windows || complete - meter.lastSignalWindow >= windows)
                 return std::nullopt;
             double energy{};
             for (std::size_t i = 0; i < windows; ++i)
@@ -80,6 +80,9 @@ namespace Horo::Audio::MixerDetail {
             }
             if (++meter.frames % WindowFrames != 0)
                 continue;
+            // K-weighting can ring into a silent window. Keep filter history for mixed windows.
+            if (meter.peak != 0.0)
+                meter.lastSignalWindow = meter.frames / WindowFrames;
             meter.energies[(meter.frames / WindowFrames - 1) % meter.energies.size()] = meter.weighted;
             meter.completed = MixerMeterReading{tap, meter.frames, meter.peak,
                                                  std::sqrt(meter.sumSquares / static_cast<double>(WindowFrames * channels)),

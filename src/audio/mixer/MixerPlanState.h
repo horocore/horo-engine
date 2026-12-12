@@ -61,6 +61,7 @@ namespace Horo::Audio {
             std::array<Channel, 2> channels{};
             std::array<double, 30> energies{};
             std::uint64_t frames{};
+            std::uint64_t lastSignalWindow{}; /**< One-based index of the last window with a nonzero tap sample. */
             double sumSquares{}, weighted{}, peak{}, truePeak{};
             std::optional<MixerMeterReading> completed;
         };

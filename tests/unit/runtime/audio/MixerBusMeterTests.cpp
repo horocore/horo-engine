@@ -92,3 +92,44 @@ TEST_CASE("Bus metering requires a resolvable tap and admitted work and storage"
     }
     CHECK(CompileMixerGraph(Asset(), Identity(), profile).HasError());
 }
+
+TEST_CASE("An impulse on the window edge leaves no LUFS value after a full interval of digital silence", "[audio][mixer][meter]") {
+    auto profile = Profile();
+    profile.meter = MixerMeterTap{IdOf<AudioBusId>(2)};
+    auto plan = Plan(Asset(), 1, nullptr, profile);
+    auto runtime = Runtime(profile);
+    Block input, output;
+    const std::array voices{Voice(*plan, input)};
+    auto staging = Staging();
+    const auto swap = Publish(*runtime, staging, plan);
+    constexpr std::uint32_t Window = 4800;
+    constexpr std::uint32_t Impulse = Window - 1;
+    constexpr std::uint32_t Total = 31 * Window;
+    std::array<MixerMeterReading, 31> readings{};
+    std::uint32_t offset{};
+    while (offset < Total) {
+        const auto frames = std::min(Total - offset, offset % 2 == 0 ? 13U : 15U);
+        input.Fill(0);
+        if (offset <= Impulse && Impulse < offset + frames)
+            input.left[Impulse - offset] = 2;
+        const auto result = runtime->Render(Scope, offset ? nullptr : &swap, voices, output.View(frames));
+        REQUIRE(result.status == MixerRenderStatus::Rendered);
+        const auto completed = (offset + frames) / Window;
+        REQUIRE(result.meter.has_value() == (completed != offset / Window));
+        if (result.meter) {
+            REQUIRE(result.meter->endFrame == completed * Window);
+            readings[completed - 1] = *result.meter;
+        }
+        offset += frames;
+    }
+    REQUIRE(readings[0].samplePeak == 2);
+    CHECK(std::abs(readings[0].rms - std::sqrt(4.0 / (2 * Window))) < 1e-12);
+    CHECK(readings[3].momentaryLufs);
+    CHECK(readings[29].shortTermLufs);
+    CHECK(readings[4].rms == 0);
+    CHECK(readings[30].samplePeak == 0);
+    CAPTURE(readings[4].momentaryLufs.value_or(0), readings[30].shortTermLufs.value_or(0));
+    CHECK_FALSE(readings[4].momentaryLufs);
+    CHECK_FALSE(readings[30].shortTermLufs);
+    ShutDown(*runtime, output);
+}
