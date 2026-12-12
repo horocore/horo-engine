@@ -56,3 +56,12 @@ add_executable(HoroPhysicsSimulationControlTests unit/editor/PhysicsSimulationCo
 target_compile_definitions(HoroPhysicsSimulationControlTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
 target_link_libraries(HoroPhysicsSimulationControlTests PRIVATE HoroEditorPhysicsSimulationInternal)
 horo_register_catch_test(HoroPhysicsSimulationControlTests LABELS "unit;editor;physics;headless")
+
+add_executable(HoroPhysicsDefaultsJourneyTests unit/editor/PhysicsDefaultsJourneyTests.cpp)
+target_compile_definitions(HoroPhysicsDefaultsJourneyTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
+target_include_directories(HoroPhysicsDefaultsJourneyTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroPhysicsDefaultsJourneyTests PRIVATE
+    HoroEngine::EditorCollisionSettings HoroEngine::EditorNativeAssetRegistrySource HoroEngine::SceneSource
+    HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage HoroEngine::PlatformProjectReadFiles
+    HoroEngine::Physics HoroEngine::PhysicsSceneIntegration HoroEngine::Runtime HoroEngine::Platform nlohmann_json::nlohmann_json)
+horo_register_catch_test(HoroPhysicsDefaultsJourneyTests LABELS "unit;editor;physics;headless")
