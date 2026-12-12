@@ -16,6 +16,18 @@ namespace Horo::Audio {
         std::span<const AudioSample> samples;
     };
 
+    /** @brief One host-dispatched operation at an absolute voice-local frame since start or restart.
+     * Resolve instruction index on control. A gate accepts only zero or one and no ramp.
+     */
+    struct GeneratorEvent final {
+        AudioVoiceHandle voice;
+        std::uint64_t frame{};
+        std::uint32_t instruction{};
+        std::variant<AudioParameterId, AudioEventId> target;
+        float value{};
+        std::uint32_t rampFrames{};
+    };
+
     /** @brief One pool maps a contiguous window of slots from an existing voice registry. */
     struct GeneratorPoolLimits final {
         AudioRuntimeId owner;
@@ -58,6 +70,13 @@ namespace Horo::Audio {
          * @param voice Exact handle. @return Ready or stale.
          */
         [[nodiscard]] GeneratorVoiceStatus Retire(AudioVoiceHandle voice) noexcept;
+        /** @brief Render with typed events in strictly increasing (frame, instruction) order.
+         * @param output Borrowed mixer destination. @param gain Linear trim. @param virtualized Advance silently.
+         * @param events Pre-resolved operations for this complete block. The entire batch is rejected on any mismatch.
+         * @return Render disposition. Invalid events leave history and caller storage unchanged.
+         */
+        [[nodiscard]] GeneratorVoiceStatus RenderScheduled(const MixerVoiceInput &output, float gain, bool virtualized,
+                                                           std::span<const GeneratorEvent> events) noexcept;
         /** @brief Advance a complete borrowed output block. Virtual voices advance identically and write silence.
          * @param output Voice and pre-resolved mixer route, with requested validFrames.
          * @param gain Finite linear trim in [0,16]. @param virtualized Suppress signal but keep state current.

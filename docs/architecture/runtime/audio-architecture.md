@@ -1110,6 +1110,17 @@ seed. Numeric overflow silences the entire block and retires only that
 voice. Only rendered blocks enter the mixer. The host detaches callbacks
 before destroying the pool on control.
 
+`RenderScheduled` accepts a bounded, pre-resolved span for one voice
+generation and one half-open block of local frames. Start and Restart reset
+this local frame count. Operations have strictly increasing (frame, compiled
+instruction index) keys. The full span must pass identity, range, ordering,
+capacity and type checks before any state advances. Binary gates take effect
+before the addressed sample. Parameter ramps begin there, reach the target
+on the final ramp sample and continue across silent virtual blocks. A later
+target starts at the last emitted value. Each frame advances each node once
+and each event is consumed once. Compiler revision 2 charges gate state and
+event validation. Recompile revision 1 plans for scheduled rendering.
+
 Audio control prepares each generator instance outside the callback, pins its
 asset/provider generation, admits declared state/scratch/work/latency/tail/event
 and voice costs, then publishes it through the ordinary voice boundary. The

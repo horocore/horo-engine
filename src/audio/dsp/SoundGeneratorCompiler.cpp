@@ -141,8 +141,11 @@ namespace Horo::Audio {
                 return GeneratorOscillator::Cost();
             if (std::holds_alternative<GeneratorWhiteNoise>(p))
                 return GeneratorNoise::Cost();
-            if (std::holds_alternative<GeneratorShape>(p))
-                return GeneratorEnvelope::Cost();
+            if (std::holds_alternative<GeneratorShape>(p)) {
+                auto cost = GeneratorEnvelope::Cost();
+                cost.stateBytes += sizeof(bool);
+                return cost;
+            }
             if (std::holds_alternative<GeneratorSample>(p))
                 return GeneratorSampler::Cost();
             return {sizeof(float), 0, 4};
@@ -150,7 +153,7 @@ namespace Horo::Audio {
 
         /** @brief Resolve state offsets and charge the fixed sample cells and bounded event scan. */
         bool Charge(std::vector<GeneratorInstruction> &instructions, GeneratorCosts &costs, const GeneratorProfile &profile) {
-            costs.operationsPerBlock = 8ULL * profile.maximumEvents;
+            costs.operationsPerBlock = 48ULL * profile.maximumEvents;
             for (auto &step : instructions) {
                 const auto cost = Cost(step.node.payload);
                 step.stateOffset = costs.stateBytes;
@@ -212,7 +215,7 @@ namespace Horo::Audio {
                 const auto &cost = plan.Costs();
                 Word(0x474E5348); // HSNG
                 Word(source.schema);
-                Word(1); // Compiler, built-in kernel and deterministic stream policy revision.
+                Word(2); // Compiler, built-in kernel and deterministic stream policy revision.
                 for (auto byte : source.asset.Asset().Bytes())
                     Word(byte, 1);
                 Word(source.revision, 8);

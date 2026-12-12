@@ -118,3 +118,79 @@ TEST_CASE("Generator gain overflow silences the entire block and retires only th
     REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
     REQUIRE(block.left[0] == 1);
 }
+
+namespace {
+    const auto GateId = IdOf<AudioEventId>(12);
+    const auto GainId = IdOf<AudioParameterId>(7);
+
+    CompiledSoundGenerator ScheduledProgram() {
+        const auto shape = IdOf<GeneratorNodeId>(1);
+        const auto gain = IdOf<GeneratorNodeId>(2);
+        const auto scale = IdOf<GeneratorNodeId>(3);
+        const std::array nodes{GeneratorNode{shape, GeneratorShape{GateId, {0, 0, 1, 2}}},
+                               GeneratorNode{gain, GeneratorParameter{GainId, 0, 1, 0}},
+                               GeneratorNode{scale, GeneratorScale{}}};
+        const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), shape, scale, 0},
+                               GeneratorLink{IdOf<GeneratorLinkId>(2), gain, scale, 1}};
+        const std::array outputs{scale, scale};
+        GeneratorProfile profile{1, AudioSpeakerPreset::Stereo, 48'000, 16};
+        profile.maximumEvents = 3;
+        return CompiledSoundGenerator::Compile({GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, links, outputs}, profile).Value();
+    }
+}  // namespace
+
+TEST_CASE("Generator events apply before their exact sample and preserve ramps across split virtual blocks", "[generator][schedule]") {
+    auto pool = GeneratorVoicePool::Prepare(ScheduledProgram(), {}, Limits()).Value();
+    auto plan = Plan(Asset());
+    Block first, second;
+    auto a = Voice(*plan, first, 2, 1);
+    auto b = Voice(*plan, second, 2, 2);
+    REQUIRE(pool.Start(a.voice, 1) == Status::Ready);
+    REQUIRE(pool.Start(b.voice, 1) == Status::Ready);
+    std::array events{GeneratorEvent{a.voice, 1, 0, GateId, 1}, GeneratorEvent{a.voice, 1, 1, GainId, 1, 4},
+                      GeneratorEvent{a.voice, 6, 0, GateId, 0}};
+    a.samples.validFrames = 8;
+    const auto allocations = Horo::Tests::AllocationProbe::Count();
+    const auto status = pool.RenderScheduled(a, 1, false, events);
+    const auto used = Horo::Tests::AllocationProbe::Count() - allocations;
+    REQUIRE(status == Status::Rendered);
+    REQUIRE(used == 0);
+    const std::array expected{0.0F, 0.25F, 0.5F, 0.75F, 1.0F, 1.0F, 0.5F, 0.0F};
+    REQUIRE(std::ranges::equal(expected, std::span(first.left).first(8)));
+    for (auto &event : events)
+        event.voice = b.voice;
+    b.samples.validFrames = 3;
+    REQUIRE(pool.RenderScheduled(b, 1, true, std::span(events).first(2)) == Status::Virtual);
+    REQUIRE(second.left[2] == 0);
+    b.samples.validFrames = 5;
+    REQUIRE(pool.RenderScheduled(b, 1, false, std::span(events).last(1)) == Status::Rendered);
+    REQUIRE(std::ranges::equal(std::span(expected).subspan(3), std::span(second.left).first(5)));
+    REQUIRE(pool.RenderScheduled(b, 1, false, events) == Status::InvalidBlock);
+}
+
+TEST_CASE("Generator rejects a whole invalid event block before mutating state or output", "[generator][schedule]") {
+    auto pool = GeneratorVoicePool::Prepare(ScheduledProgram(), {}, Limits()).Value();
+    Block block;
+    auto voice = Voice(*Plan(Asset()), block);
+    REQUIRE(pool.Start(voice.voice, 4) == Status::Ready);
+    block.Fill(7);
+    std::vector events{GeneratorEvent{voice.voice, 0, 0, GateId, 1}, GeneratorEvent{voice.voice, 0, 1, GainId, 1}};
+    SECTION("foreign generation") { ++events[1].voice.generation; }
+    SECTION("unknown pin") { events[1].instruction = 4; }
+    SECTION("not a control") { events[1].instruction = 2; }
+    SECTION("duplicate pin") { events[1] = events[0]; }
+    SECTION("reverse order") { std::ranges::reverse(events); }
+    SECTION("wrong identity") { events[1].target = IdOf<AudioParameterId>(8); }
+    SECTION("out of range") { events[1].value = 1.1F; }
+    SECTION("gate ramp") { events[0].rampFrames = 1; }
+    SECTION("next block") { events[1].frame = 16; }
+    SECTION("budget") {
+        events.push_back({voice.voice, 1, 0, GateId, 0});
+        events.push_back({voice.voice, 2, 0, GateId, 1});
+    }
+    REQUIRE(pool.RenderScheduled(voice, 1, false, events) == Status::InvalidBlock);
+    REQUIRE(block.left[0] == 7);
+    const std::array parameter{GeneratorEvent{voice.voice, 0, 1, GainId, 1}};
+    REQUIRE(pool.RenderScheduled(voice, 1, false, parameter) == Status::Rendered);
+    REQUIRE(block.left[0] == 0);
+}

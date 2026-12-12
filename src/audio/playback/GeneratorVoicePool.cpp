@@ -9,7 +9,7 @@ namespace Horo::Audio {
         using Status = GeneratorVoiceStatus;
         struct Slot final {
             std::uint32_t generation{};
-            std::uint64_t seed{};
+            std::uint64_t seed{}, frame{};
             bool active{};
             std::unique_ptr<std::byte[]> state;
             std::vector<float> cells;
@@ -21,8 +21,72 @@ namespace Horo::Audio {
             }
         };
 
+        /** @brief Resolve strictly ordered targets before advancing any state. Ties use ascending compiled instruction index. */
+        bool ValidEvents(const CompiledSoundGenerator &plan, const std::span<const GeneratorEvent> events, AudioVoiceHandle voice,
+                         std::uint64_t first, std::uint32_t frames) noexcept {
+            if (events.size() > plan.Profile().maximumEvents || first > std::numeric_limits<std::uint64_t>::max() - frames)
+                return false;
+            const GeneratorEvent *previous{};
+            for (const auto &event : events) {
+                if (event.voice != voice || event.frame < first || event.frame >= first + frames ||
+                    event.instruction >= plan.Instructions().size() || !std::isfinite(event.value))
+                    return false;
+                if (previous && (previous->frame > event.frame ||
+                                 (previous->frame == event.frame && previous->instruction >= event.instruction)))
+                    return false;
+                previous = &event;
+                const auto &payload = plan.Instructions()[event.instruction].node.payload;
+                if (const auto *parameter = std::get_if<GeneratorParameter>(&payload)) {
+                    const auto *id = std::get_if<AudioParameterId>(&event.target);
+                    if (!id || *id != parameter->id || event.value < parameter->minimum || event.value > parameter->maximum)
+                        return false;
+                } else {
+                    const auto *gate = std::get_if<GeneratorShape>(&payload);
+                    const auto *id = std::get_if<AudioEventId>(&event.target);
+                    if (!gate || !id || *id != gate->gate || event.rampFrames || (event.value != 0 && event.value != 1))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        /** @brief One sample of a finite ramp. A new target always starts at the last emitted value. */
+        struct Scalar final {
+            float value{}, target{};
+            std::uint32_t remaining{};
+
+            float Next() noexcept {
+                if (remaining) {
+                    const auto count = remaining--;
+                    value = static_cast<float>(std::lerp(static_cast<double>(value), static_cast<double>(target), 1.0 / count));
+                }
+                return value;
+            }
+        };
+        static_assert(sizeof(Scalar) <= 16);
+
+        struct Gate final {
+            GeneratorEnvelope envelope;
+            bool high{};
+        };
+        static_assert(sizeof(Gate) <= ((sizeof(GeneratorEnvelope) + 16) & ~std::size_t{15}));
+
+        /** @brief Apply one already checked target without lookup or allocation. */
+        void Apply(Slot &slot, const GeneratorInstruction &step, const GeneratorEvent &event) noexcept {
+            if (std::holds_alternative<GeneratorParameter>(step.node.payload)) {
+                auto &scalar = *slot.At<Scalar>(step);
+                scalar.target = event.value;
+                scalar.remaining = event.rampFrames;
+                if (!scalar.remaining)
+                    scalar.value = event.value;
+            } else {
+                slot.At<Gate>(step)->high = event.value != 0;
+            }
+        }
+
         /** @brief Initialize only declared kernel objects. Parameter cells start from their pinned defaults. */
         void Reset(Slot &slot, const CompiledSoundGenerator &plan) noexcept {
+            slot.frame = 0;
             for (const auto &step : plan.Instructions()) {
                 const auto &p = step.node.payload;
                 if (std::holds_alternative<GeneratorTone>(p))
@@ -30,11 +94,11 @@ namespace Horo::Audio {
                 else if (std::holds_alternative<GeneratorWhiteNoise>(p))
                     std::construct_at(slot.At<GeneratorNoise>(step))->Reset(slot.seed, step.node.id.Value());
                 else if (std::holds_alternative<GeneratorShape>(p))
-                    std::construct_at(slot.At<GeneratorEnvelope>(step));
+                    std::construct_at(slot.At<Gate>(step));
                 else if (std::holds_alternative<GeneratorSample>(p))
                     std::construct_at(slot.At<GeneratorSampler>(step));
                 else if (const auto *parameter = std::get_if<GeneratorParameter>(&p))
-                    std::construct_at(slot.At<float>(step), parameter->initial);
+                    std::construct_at(slot.At<Scalar>(step), Scalar{parameter->initial});
             }
         }
 
@@ -76,13 +140,15 @@ namespace Horo::Audio {
             if (const auto *constant = std::get_if<GeneratorConstant>(&p))
                 return constant->value;
             if (std::holds_alternative<GeneratorParameter>(p))
-                return *slot.At<float>(step);
+                return slot.At<Scalar>(step)->Next();
             if (const auto *tone = std::get_if<GeneratorTone>(&p))
                 return slot.At<GeneratorOscillator>(step)->Next(tone->waveform, slot.cells[step.inputs[0]] / rate);
             if (std::holds_alternative<GeneratorWhiteNoise>(p))
                 return slot.At<GeneratorNoise>(step)->Next();
-            if (const auto *shape = std::get_if<GeneratorShape>(&p))
-                return slot.At<GeneratorEnvelope>(step)->Next(shape->envelope, false);
+            if (const auto *shape = std::get_if<GeneratorShape>(&p)) {
+                auto &gate = *slot.At<Gate>(step);
+                return gate.envelope.Next(shape->envelope, gate.high);
+            }
             if (const auto *sample = std::get_if<GeneratorSample>(&p))
                 return slot.At<GeneratorSampler>(step)->Next(pcm, sample->loop);
             const double a = slot.cells[step.inputs[0]];
@@ -207,6 +273,12 @@ namespace Horo::Audio {
 
     /** @copydoc GeneratorVoicePool::Render */
     GeneratorVoiceStatus GeneratorVoicePool::Render(const MixerVoiceInput &output, float gain, bool virtualized) noexcept {
+        return RenderScheduled(output, gain, virtualized, {});
+    }
+
+    /** @copydoc GeneratorVoicePool::RenderScheduled */
+    GeneratorVoiceStatus GeneratorVoicePool::RenderScheduled(const MixerVoiceInput &output, float gain, bool virtualized,
+                                                             const std::span<const GeneratorEvent> events) noexcept {
         auto *slot = state_ ? state_->Find(output.voice) : nullptr;
         if (!slot)
             return Status::Stale;
@@ -214,7 +286,15 @@ namespace Horo::Audio {
         if (!output.graphGeneration || !std::isfinite(gain) || gain < 0 || gain > 16 || !block.validFrames ||
             block.validFrames > state_->plan.Profile().maximumFrames || !ValidateAudioPlanarBlock(block, state_->format))
             return Status::InvalidBlock;
+        if (!ValidEvents(state_->plan, events, output.voice, slot->frame, block.validFrames))
+            return Status::InvalidBlock;
+        std::size_t next{};
         for (std::uint32_t f = 0; f < block.validFrames; ++f) {
+            while (next < events.size() && events[next].frame == slot->frame) {
+                const auto &event = events[next++];
+                Apply(*slot, state_->plan.Instructions()[event.instruction], event);
+            }
+            ++slot->frame;
             if (!state_->Frame(*slot, block, f, gain, virtualized)) {
                 for (auto *plane : block.planes)
                     std::fill_n(plane, block.validFrames, 0.0F);
