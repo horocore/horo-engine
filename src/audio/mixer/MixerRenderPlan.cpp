@@ -184,6 +184,8 @@ namespace Horo::Audio::MixerDetail {
                 return MixerRenderStatus::DSPFault;
             }
         }
+        if (s.meter)
+            MeasureBus(s, output.validFrames);
         const BusState &master = s.processing.back();
         for (std::size_t c = 0; c < output.planes.size(); ++c) {
             std::copy_n(master.post[c], output.validFrames, output.planes[c]);
@@ -207,6 +209,8 @@ namespace Horo::Audio::MixerDetail {
                     return DSPFault;
                 }
             }
+            if (state.meter)
+                MeasureBus(state, 1);
             const auto &master = state.processing.back();
             for (std::size_t channel = 0; channel < output.planes.size(); ++channel)
                 output.planes[channel][frame] = master.post[channel][0];

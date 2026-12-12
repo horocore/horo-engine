@@ -39,6 +39,22 @@ namespace Horo::Audio {
             bool muted{};
         };
 
+        /** @brief Fixed 48 kHz analysis state owned by one prepared graph generation. */
+        struct BusMeter final {
+            struct Channel final {
+                std::array<double, 2> shelf{}, highPass{};
+                std::array<double, 12> history{};
+            };
+            std::array<Channel, 2> channels{};
+            std::array<double, 30> energies{};
+            std::uint64_t frames{};
+            double sumSquares{}, weighted{}, peak{}, truePeak{};
+            std::optional<MixerMeterReading> completed;
+        };
+
+        /** @brief Process only validated canonical bus samples on the callback. */
+        void MeasureBus(MixerRenderPlan::State &state, std::uint32_t frames) noexcept;
+
         /** @brief Mutable route value and immutable authored route role retained by the prepared plan. */
         struct RouteState final {
             float gain{1.0F};
@@ -88,6 +104,8 @@ namespace Horo::Audio {
         std::size_t scratchBytes{};
         MixerDetail::Storage storage;
         std::vector<MixerDetail::BusState> processing;
+        std::unique_ptr<MixerDetail::BusMeter> meter;
+        std::size_t meteredBus{};
         std::vector<MixerDetail::RouteState> routeState;
         std::vector<MixerDetail::ParameterProjection> projections;
         std::size_t metadataBytes{};

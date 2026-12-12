@@ -85,6 +85,7 @@ target_link_libraries(HoroAudioCommands PUBLIC HoroEngine::AudioMemory PRIVATE H
 
 add_library(HoroAudioMixer STATIC
         audio/mixer/MixerAutomationProjection.cpp
+        audio/mixer/MixerBusMeter.cpp
         audio/mixer/MixerSnapshot.cpp
         audio/mixer/MixerGraphCompiler.cpp
         audio/mixer/MixerCycleEvidence.cpp

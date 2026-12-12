@@ -24,6 +24,24 @@ namespace Horo::Audio {
         auto operator<=>(const MixerPlanIdentity &) const noexcept = default;
     };
 
+    /** @brief Optional analysis of one 48 kHz mono or stereo bus, resolved before activation. */
+    struct MixerMeterTap final {
+        AudioBusId bus;
+        MixerSendTap position{MixerSendTap::PostFader};
+        bool operator==(const MixerMeterTap &) const = default;
+    };
+
+    /** @brief Decimated numeric observations for handoff by the host. No sample storage escapes the callback. */
+    struct MixerMeterReading final {
+        MixerMeterTap tap;
+        std::uint64_t endFrame{}; /**< Exclusive frame in this uninterrupted generation, reset on render fault. */
+        double samplePeak{};      /**< Maximum magnitude across channels over the preceding 100 ms. */
+        double rms{};             /**< Unweighted RMS across all channel samples over the same interval. */
+        double truePeak{};        /**< Four-phase interpolated peak including sample peaks, with causal FIR delay. */
+        std::optional<double> momentaryLufs; /**< Last 400 ms, absent during warmup or digital silence. */
+        std::optional<double> shortTermLufs; /**< Last three seconds, absent during warmup or digital silence. */
+    };
+
     /** @brief Control-selected resource bounds, lowered beneath the compiled schema ceilings. */
     struct MixerCompileProfile final {
         MixerAssetSchemaLimits schema;
@@ -36,6 +54,7 @@ namespace Horo::Audio {
         std::size_t maximumStorageBytes{MaximumAudioMemoryBytes};
         std::size_t maximumScratchBytes{MaximumAudioDSPScratchBytes};
         std::uint64_t maximumSampleOperations{64U * 1024U * 1024U};
+        std::optional<MixerMeterTap> meter{}; /**< Disabled by default. Storage and processing count toward plan limits. */
         bool operator==(const MixerCompileProfile &) const = default;
     };
 
@@ -174,6 +193,7 @@ namespace Horo::Audio {
         std::uint64_t acknowledgedSequence{};
         bool commandRejected{}; /**< Independent command failure does not hide a simultaneous render fault. */
         MixerSnapshotStatus snapshotStatus{MixerSnapshotStatus::Ok}; /**< Optional snapshot admission, independent of rendered signal. */
+        std::optional<MixerMeterReading> meter{}; /**< Latest 100 ms window completed in this block, if any. */
     };
 
     /** @brief Exact epoch and retained command producer composed by the Audio control owner. */

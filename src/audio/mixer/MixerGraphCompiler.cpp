@@ -330,6 +330,26 @@ namespace Horo::Audio {
             return Result<void>::Success();
         }
 
+        /** @brief Admit one fixed-rate tap and charge its filtering, peak interpolation and reporting work. */
+        Result<void> PrepareMeter(MixerRenderPlan::State &s, std::uint64_t &work) {
+            const auto &tap = *s.profile.meter;
+            const auto bus = std::ranges::find(s.buses, tap.bus, &MixerCompiledBus::id);
+            if (bus == s.buses.end() || s.profile.sampleRate != 48'000 ||
+                (tap.position != MixerSendTap::PostFader && tap.position != MixerSendTap::PostInsertPreFader))
+                return Invalid("Invalid mixer analysis bus, tap or rate.");
+            if (bus->layout != MakeAudioSpeakerLayout(AudioSpeakerPreset::Mono) &&
+                bus->layout != MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo))
+                return Invalid("Mixer metering requires mono or stereo speakers.");
+            if (const auto charged = ChargeWork(work, 768ULL * s.profile.maximumFrames, s.profile); charged.HasError())
+                return charged;
+            s.metadataBytes += sizeof(MixerDetail::BusMeter);
+            if (s.metadataBytes > s.profile.maximumStorageBytes - s.storageBytes)
+                return Invalid("Mixer analysis storage budget exceeded.");
+            s.meteredBus = static_cast<std::size_t>(bus - s.buses.begin());
+            s.meter = std::make_unique<MixerDetail::BusMeter>();
+            return Result<void>::Success();
+        }
+
         /** @brief Complete every fallible build step while the candidate remains detached. */
         Result<void> Build(MixerRenderPlan::State &s, const MixerAssetSchema &asset, IMixerDSPFactory *factory) {
             if (!ValidIdentity(s.identity))
@@ -355,8 +375,12 @@ namespace Horo::Audio {
             }
             if (const Result<void> routes = BuildRoutes(s, asset, work); routes.HasError())
                 return routes;
-            s.sampleOperations = work;
             s.metadataBytes = s.routeState.capacity() * sizeof(MixerDetail::RouteState);
+            if (s.profile.meter) {
+                if (auto meter = PrepareMeter(s, work); meter.HasError())
+                    return meter;
+            }
+            s.sampleOperations = work;
             if (const auto prepared = PrepareStorage(s); prepared.HasError())
                 return prepared;
             if (s.metadataBytes > s.profile.maximumStorageBytes - s.storageBytes)

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <limits>
+#include <utility>
 
 namespace Horo::Audio {
     struct MixerGraphRuntime::ConstructionKey final {};
@@ -185,6 +186,12 @@ namespace Horo::Audio {
                 }
             } else {
                 result.status = MixerDetail::RenderPlan(*s.active->state_, voices, output);
+            }
+            if (auto &meter = s.active->state_->meter; meter) {
+                if (result.status == Rendered)
+                    result.meter = std::exchange(meter->completed, std::nullopt);
+                else
+                    *meter = {};
             }
             result.generation = s.active->Identity().generation;
         } else {
