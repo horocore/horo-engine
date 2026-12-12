@@ -440,6 +440,8 @@
     "workspace.local_agent.source_patch_destination_remove": {"text": "Hedefi kaldır"},
     "workspace.local_agent.source_patch_destination_review": {"text": "Hedefleri incele"},
     "workspace.local_agent.source_patch_create_preview": {"text": "Yeni dosyayı önizle"},
+    "workspace.local_agent.source_patch_checking": {"text": "Önerilen dosya denetleniyor…"},
+    "workspace.local_agent.source_patch_check_failed": {"text": "Önerilen dosya denetlenemedi."},
     "workspace.local_agent.source_patch_check_syntax": {"text": "Önerilen betiğin sözdizimini denetle"},
     "workspace.local_agent.source_patch_syntax_clean": {"text": "Önerilen betiğin sözdizimi geçerli."},
     "workspace.local_agent.source_patch_syntax_invalid": {"text": "Önerilen betikte sözdizimi hatası var."},

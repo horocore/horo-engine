@@ -1316,6 +1316,7 @@ namespace Horo::Editor {
                 sourceApplyQueued_ = false;
                 patchSource_ = {};
                 patchReview_.reset();
+                checkingFile_.reset();
                 patchDiagnostics_.clear();
                 patchDestination_.clear();
                 patchDestinations_.clear();
@@ -2673,6 +2674,8 @@ namespace Horo::Editor {
 
             /** @brief Presents a new review with a fresh apply identity, including when reopening the same proposal. */
             void PresentPatchReview(EditorLocalAgentPatchReview review) {
+                checkingFile_.reset();
+                patchDiagnostics_.clear();
                 patchReview_.emplace(std::move(review));
                 ++patchApplyRevision_;
             }
@@ -2888,8 +2891,14 @@ namespace Horo::Editor {
                                             Language::CheckClangdPreview(*processes, Language::CaptureClangdHostSettings(),
                                                                          {root, path, preview.before, *preview.after}, stop)};
                 }});
-                if (!started)
+                if (!started) {
                     status_ = script ? "source_patch_syntax_unavailable" : "source_patch_cpp_unavailable";
+                    return;
+                }
+                checkingFile_ = file;
+                std::erase_if(patchDiagnostics_, [file](const PatchDiagnostics &previous) {
+                    return previous.file == file;
+                });
             }
 
             /** @brief Presents bounded findings without forwarding provider output to the model or history. */
@@ -2936,19 +2945,23 @@ namespace Horo::Editor {
                 const bool script = language == SourceLanguage::HoroScript;
                 if (!script && (language != SourceLanguage::Cpp || !processes_ || buildRoot_.empty()))
                     return;
+                const auto action = script ? SourceReviewAction::CheckSyntax : SourceReviewAction::CheckCpp;
+                if (canCheck && SourceReviewButton(locale, action, !patchCheckpoint_.Busy()))
+                    StartPatchDiagnostics(review.plan, index, destination, script);
                 const auto observed = std::ranges::find_if(patchDiagnostics_, [&review, index](const PatchDiagnostics &candidate) {
                     return candidate.file == index && candidate.plan.lock() == review.plan;
                 });
                 if (!canCheck) {
-                    if (observed != patchDiagnostics_.end() && preview->before.Revision() && !preview->before.IsCurrent())
+                    if ((checkingFile_ == index || observed != patchDiagnostics_.end()) && preview->before.Revision() &&
+                        !preview->before.IsCurrent())
                         Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_validation_stale"),
                                         Theme::ConsoleWarning(), fonts);
                     return;
                 }
-                const auto action = script ? SourceReviewAction::CheckSyntax : SourceReviewAction::CheckCpp;
-                if (SourceReviewButton(locale, action, !patchCheckpoint_.Busy()))
-                    StartPatchDiagnostics(review.plan, index, destination, script);
-                if (observed != patchDiagnostics_.end())
+                if (checkingFile_ == index)
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, "source_patch_checking"), Theme::Muted(),
+                                    fonts);
+                else if (observed != patchDiagnostics_.end())
                     DrawPatchFindings(observed->diagnostics, script, locale, fonts);
             }
 
@@ -3150,10 +3163,13 @@ namespace Horo::Editor {
             void PollPatchCheckpoint() {
                 using State = PatchWorker::CompletionState;
                 auto result = patchCheckpoint_.Poll();
-                if (!result || result->state == State::Abandoned)
+                if (!result)
+                    return;
+                const auto checking = std::exchange(checkingFile_, std::nullopt);
+                if (result->state == State::Abandoned)
                     return;
                 if (result->state != State::Ready) {
-                    status_ = "source_patch_checkpoint_error";
+                    status_ = checking ? "source_patch_check_failed" : "source_patch_checkpoint_error";
                     return;
                 }
                 std::visit([this](auto &reply) {
@@ -3198,9 +3214,6 @@ namespace Horo::Editor {
             void AdoptPatchCheckpoint(PatchDiagnostics &result) {
                 if (!patchReview_ || result.plan.lock() != patchReview_->plan)
                     return;
-                std::erase_if(patchDiagnostics_, [this, &result](const PatchDiagnostics &previous) {
-                    return previous.file == result.file || previous.plan.lock() != patchReview_->plan;
-                });
                 patchDiagnostics_.emplace_back(std::move(result));
             }
 
@@ -3663,6 +3676,7 @@ namespace Horo::Editor {
             EditorLocalAgentPatchSource patchSource_;
             std::optional<EditorLocalAgentPatchReview> patchReview_;
             std::uint64_t patchApplyRevision_{}; /**< Changes with each presented review or accepted decision change. */
+            std::optional<std::size_t> checkingFile_;
             std::vector<PatchDiagnostics> patchDiagnostics_;
             std::string patchDiagnosticLine_;
             std::string patchDestination_;

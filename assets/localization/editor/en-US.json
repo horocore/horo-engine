@@ -440,6 +440,8 @@
     "workspace.local_agent.source_patch_destination_remove": {"text": "Remove destination"},
     "workspace.local_agent.source_patch_destination_review": {"text": "Review destinations"},
     "workspace.local_agent.source_patch_create_preview": {"text": "Preview new file"},
+    "workspace.local_agent.source_patch_checking": {"text": "Checking proposed file…"},
+    "workspace.local_agent.source_patch_check_failed": {"text": "Could not check the proposed file."},
     "workspace.local_agent.source_patch_check_syntax": {"text": "Check proposed script syntax"},
     "workspace.local_agent.source_patch_syntax_clean": {"text": "Proposed script syntax passed."},
     "workspace.local_agent.source_patch_syntax_invalid": {"text": "The proposed script has a syntax error."},

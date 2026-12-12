@@ -4442,10 +4442,21 @@ namespace {
         }));
         bool checked = false;
         SECTION("after a requested check") {
-            fixture.Activate("###source_patch_check_syntax");
-            REQUIRE(Await([&fixture, expected] {
-                return fixture.DrawnText().find(expected) != std::string::npos;
-            }));
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                CAPTURE(attempt);
+                auto *chat = fixture.ChatWindow();
+                REQUIRE(chat);
+                ImGui::FocusWindow(chat);
+                ImGui::ActivateItemByID(chat->GetID("###source_patch_check_syntax"));
+                const auto checking = fixture.DrawnText();
+                CHECK(checking.find("Checking proposed file…") != std::string::npos);
+                CHECK(checking.find(expected) == std::string::npos);
+                CHECK(checking.find("Proposed line 3") == std::string::npos);
+                REQUIRE(Await([&fixture, expected] {
+                    const auto settled = fixture.DrawnText();
+                    return settled.find(expected) != std::string::npos && settled.find("Checking proposed file…") == std::string::npos;
+                }));
+            }
             checked = true;
         }
         SECTION("with no requested check") {}
