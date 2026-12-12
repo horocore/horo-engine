@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -264,8 +265,12 @@ namespace Horo::Assets {
             auto &item = snapshot.items[index];
             if (result.HasError()) {
                 const auto &error = result.ErrorValue();
-                item.diagnostics.push_back(
-                    {.severity = ImportDiagnostic::Severity::Error, .code = error.code.Value(), .message = error.message});
+                const auto line = error.diagnostics.empty() ? 0U : error.diagnostics.front().location.line;
+                item.diagnostics.push_back({.severity = ImportDiagnostic::Severity::Error,
+                                            .code = error.code.Value(),
+                                            .message = error.message,
+                                            .line = line && line <= std::numeric_limits<int>::max()
+                                                        ? std::optional{static_cast<int>(line)} : std::nullopt});
                 LOG_ERROR("editor.asset_import", "Import failed for %s: %s", pending.displayName.c_str(), error.message.c_str());
                 MarkFailed(snapshot, revision);
                 return Result<AssetImportSnapshot>::Success(snapshot);

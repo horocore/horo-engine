@@ -2062,6 +2062,12 @@ target_compile_features(HoroProjectSurfaceSettingsTests PRIVATE cxx_std_20)
 target_link_libraries(HoroProjectSurfaceSettingsTests PRIVATE HoroEngine::ProjectSurfaceSettings)
 horo_register_catch_test(HoroProjectSurfaceSettingsTests LABELS "unit;project;physics;headless" PROPERTIES TIMEOUT 90)
 
+add_executable(HoroVfxEffectImportTests unit/application/VfxEffectImportTests.cpp)
+target_compile_features(HoroVfxEffectImportTests PRIVATE cxx_std_20)
+target_include_directories(HoroVfxEffectImportTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(HoroVfxEffectImportTests PRIVATE HoroEngine::ProjectAssetImportApplication HoroEngine::Platform)
+horo_register_catch_test(HoroVfxEffectImportTests LABELS "unit;assets;headless")
+
 add_executable(HoroProjectAssetAuthoredPublicationTests unit/editor/ProjectAssetAuthoredPublicationTests.cpp)
 target_compile_features(HoroProjectAssetAuthoredPublicationTests PRIVATE cxx_std_20)
 target_include_directories(HoroProjectAssetAuthoredPublicationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)

@@ -914,6 +914,18 @@ resolver/tick/seed/lifecycle/budget outcomes and extracted semantics against a r
 harness; GPU image/performance comparisons remain qualified, not cross-device bitwise
 claims.
 
+### Effect import dependencies
+
+A host registering `Application::VfxEffectImporter` in its asset importer catalog
+supplies a bounded format decoder and an immutable project registry snapshot.
+The decoder returns the editor payload and every authored material, texture and
+child effect site with a field path and one-based source line. The strategy
+checks each site before sorting and deduplicating dependency IDs. Missing or
+mistyped references fail preparation with a navigable source diagnostic.
+The host replaces the contribution when the project registry changes. Active
+jobs retain their original snapshot. The application supplies no global effect
+registration or default document decoder.
+
 ## VFX Graph Asset & Compilation
 
 A VFX graph is an authored node graph that defines a complex effect composed of

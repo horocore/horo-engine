@@ -593,7 +593,10 @@ horo_configure_target_header_boundary(HoroDecisionCookHost PUBLIC_HEADERS
     Horo/Application/DecisionAssetCookHost.h)
 horo_configure_target_header_boundary_from_manifest(HoroTerrainAuthoringApplication
     "${CMAKE_CURRENT_LIST_DIR}/public-headers/HoroTerrainAuthoringApplication.txt")
-horo_configure_target_header_boundary(HoroProjectAssetImportApplication PUBLIC_HEADERS Horo/Application/ProjectAssetImportCommitter.h)
+horo_configure_target_header_boundary(HoroProjectAssetImportApplication PUBLIC_HEADERS
+    Horo/Application/ProjectAssetImportCommitter.h
+    Horo/Application/VfxEffectImporter.h
+)
 horo_configure_target_header_boundary(HoroProjectMutationGuard PUBLIC_HEADERS
     Horo/Editor/ProjectMutation.h
 )
