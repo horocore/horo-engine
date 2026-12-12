@@ -83,7 +83,7 @@ namespace Horo::Network {
     struct RpcDispatchLimits final {
         std::size_t maximumPeers{64};
         std::size_t maximumBindings{512};
-        std::size_t maximumObjects{4096};
+        std::size_t maximumObjects{4096}; /**< Bounds both active routes and live occurrences with committed handoffs. */
         std::size_t maximumPending{256};
         std::size_t maximumReplayScopes{4096};
         std::size_t maximumPerDrain{64};
@@ -191,7 +191,8 @@ namespace Horo::Network {
         /** @brief Binds the live role state for one exact network object occurrence.
          * @param object Exact authority/object generation.
          * @param role Owner-published role state retained through revocation.
-         * @return Typed validation, conflict or capacity result. */
+         * @return Typed validation, conflict or capacity result. Rebinding a live occurrence cannot roll back
+         * a committed handoff or change the owner at the same revision. */
         [[nodiscard]] Result<void> RegisterObject(NetworkObjectId object, const std::shared_ptr<ReplicationRoleState> &role);
         /** @brief Revokes one object occurrence and discards its pending work.
          * @param object Exact revoked occurrence; replay evidence remains retained. */
@@ -221,6 +222,8 @@ namespace Horo::Network {
          * @param nowTick Current monotonic admission clock for validating both sessions.
          * @return The committed binding or a terminal rejection with the previous publication unchanged.
          * @details Cancellation is checked before staging. No callbacks or asynchronous work separate stage and commit.
+         * Committed authority evidence survives route revocation. A new occurrence fails with RpcCapacityExceeded
+         * if maximumObjects handoffs are still mapped. Retired occurrences release their slots on demand.
          */
         [[nodiscard]] Result<ReplicationRoleBinding> TransferOwnershipAtSafePoint(const ReplicationWorldWorkRequest &request,
                                                                                   const ReplicationOwnershipTransfer &transfer,
@@ -311,6 +314,10 @@ namespace Horo::Network {
         /** @brief Applies typed constraints and host caller permission to a pinned binding and live role. */
         [[nodiscard]] Result<void> AuthorizePolicy(const Binding &binding, const Peer &peer, const Object &object,
                                                    std::span<const ReplicationRuntimeValue> values) const;
+        /** @brief Rejects a rollback or conflicting rebind of an occurrence with a committed handoff. */
+        [[nodiscard]] bool PreservesHandoff(const ReplicationRoleBinding &binding) const noexcept;
+        /** @brief Makes room for a first handoff only by reclaiming retired world occurrences. */
+        [[nodiscard]] bool HasHandoffCapacity(const ReplicationWorldReadLease &world, NetworkObjectId object) noexcept;
         [[nodiscard]] Result<void> ValidateTarget(const Peer &peer, const RpcDescriptor &descriptor, const ReplicationRoleBinding &role,
                                                   NetworkPeerId wireRecipient) const;
         [[nodiscard]] Result<ReplicationWorldReadLease> ValidateLive(const Peer &peer, const Object &object,
@@ -324,6 +331,7 @@ namespace Horo::Network {
         std::thread::id owner_;
         std::vector<Peer> peers_;
         std::vector<Object> objects_;
+        std::vector<ReplicationRoleBinding> handoffs_; /**< Ordered by exact occurrence, independent of route lifetime. */
         std::vector<Binding> bindings_;
         std::vector<Pending> pending_;
         std::vector<ReplayScope> replay_;

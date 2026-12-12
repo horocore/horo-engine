@@ -114,6 +114,28 @@ namespace Horo::Network {
         return Result<void>::Failure(MakeError(NetworkErrors::ReplicationAuthorityDenied));
     }
 
+    /** @copydoc RpcGameplayDispatch::PreservesHandoff */
+    bool RpcGameplayDispatch::PreservesHandoff(const ReplicationRoleBinding &binding) const noexcept {
+        const auto last = std::ranges::lower_bound(handoffs_, binding.object, {}, &ReplicationRoleBinding::object);
+        if (last == handoffs_.end() || last->object != binding.object)
+            return true;
+        return *last == binding ||
+               (last->revision < binding.revision && last->session == binding.session && last->schema == binding.schema &&
+                last->schemaVersion == binding.schemaVersion && last->role == binding.role);
+    }
+
+    /** @copydoc RpcGameplayDispatch::HasHandoffCapacity */
+    bool RpcGameplayDispatch::HasHandoffCapacity(const ReplicationWorldReadLease &world, NetworkObjectId object) noexcept {
+        if (handoffs_.size() < limits_.maximumObjects || std::ranges::binary_search(handoffs_, object, {}, &ReplicationRoleBinding::object))
+            return true;
+        const auto entries = world.Mapping().Entries();
+        std::erase_if(handoffs_, [&](const ReplicationRoleBinding &last) {
+            return last.session != world.Descriptor().session ||
+                   !std::ranges::binary_search(entries, last.object, {}, &NetworkObjectMappingEntry::object);
+        });
+        return handoffs_.size() < limits_.maximumObjects;
+    }
+
     /** @copydoc RpcGameplayDispatch::ValidateLive */
     Result<ReplicationWorldReadLease> RpcGameplayDispatch::ValidateLive(const Peer &peer, const Object &object,
                                                                         const RpcDescriptor &descriptor, const NetworkPeerId wireRecipient,
@@ -131,6 +153,8 @@ namespace Horo::Network {
         const auto role = object.role->Snapshot();
         if (role.HasError())
             return Result<ReplicationWorldReadLease>::Failure(role.ErrorValue());
+        if (!PreservesHandoff(role.Value()))
+            return Result<ReplicationWorldReadLease>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         const auto mapped = ResolveRole(lease.Value(), role.Value(), target);
         if (mapped.HasError())
             return Result<ReplicationWorldReadLease>::Failure(mapped.ErrorValue());
@@ -165,6 +189,8 @@ namespace Horo::Network {
         const auto object = std::ranges::find(objects_, expected.object, &Object::identity);
         if (object == objects_.end())
             return Outcome::Failure(MakeError(NetworkErrors::NetworkObjectMappingUnknown));
+        if (!PreservesHandoff(expected))
+            return Outcome::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         auto candidate = PrepareOwnershipTransfer(transfer, *object->role);
         if (candidate.HasError())
             return candidate;
@@ -178,6 +204,8 @@ namespace Horo::Network {
         if (auto mapped = ResolveRole(live.Value(), expected, object->identity); mapped.HasError())
             return Outcome::Failure(std::move(mapped).ErrorValue());
 
+        if (!HasHandoffCapacity(live.Value(), expected.object))
+            return Outcome::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
         const auto &next = candidate.Value();
         // This is the last cancellation point. No user code or owner-thread work can interleave the two calls.
         if (request.cancellation.IsCancellationRequested())
@@ -186,6 +214,14 @@ namespace Horo::Network {
             return Outcome::Failure(std::move(staged).ErrorValue());
         if (auto committed = object->role->CommitAtSafePoint(next.revision); committed.HasError())
             return Outcome::Failure(std::move(committed).ErrorValue());
+        // Creation reserves the full bound. All mutations below are allocation-free and cannot call user code.
+        static_assert(std::is_nothrow_copy_constructible_v<ReplicationRoleBinding> &&
+                      std::is_nothrow_move_assignable_v<ReplicationRoleBinding>);
+        const auto slot = std::ranges::lower_bound(handoffs_, next.object, {}, &ReplicationRoleBinding::object);
+        if (slot != handoffs_.end() && slot->object == next.object)
+            *slot = next;
+        else
+            handoffs_.insert(slot, next);
         return candidate;
     }
 

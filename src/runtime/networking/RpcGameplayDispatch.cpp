@@ -18,6 +18,7 @@ namespace Horo::Network {
           diagnosticSource_(debugger ? debugger->Source() : NetworkDiagnosticSource{}) {
         peers_.reserve(limits.maximumPeers);
         objects_.reserve(limits.maximumObjects);
+        handoffs_.reserve(limits.maximumObjects);
         bindings_.reserve(limits.maximumBindings);
         pending_.reserve(limits.maximumPending);
         replay_.reserve(limits.maximumReplayScopes);
@@ -146,12 +147,15 @@ namespace Horo::Network {
             return owner;
         if (!object.IsValid() || !role)
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
-        if (const auto snapshot = role->Snapshot(); snapshot.HasError() || snapshot.Value().object != object)
+        const auto snapshot = role->Snapshot();
+        if (snapshot.HasError() || snapshot.Value().object != object)
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         if (std::ranges::any_of(objects_, [object](const Object &entry) {
             return entry.identity == object;
         }))
             return Result<void>::Failure(MakeError(NetworkErrors::RpcDescriptorConflict));
+        if (!PreservesHandoff(snapshot.Value()))
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         if (objects_.size() == limits_.maximumObjects)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
         objects_.emplace_back(object, role);
@@ -276,6 +280,7 @@ namespace Horo::Network {
         work_.clear();
         bindings_.clear();
         objects_.clear();
+        handoffs_.clear();
         peers_.clear();
     }
 

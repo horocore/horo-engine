@@ -19,7 +19,9 @@ namespace Horo::Network {
             ReplicationOwnershipTransfer transfer{host.role->Snapshot().Value(), previous, successor};
             ReplicationWorldWorkRequest work = host.Work();
 
-            TransferFixture() {
+            explicit TransferFixture(const RpcDispatchLimits &limits = {})
+                : host(false, RpcTarget::Authority, true, false, [](RpcDescriptor &) {
+                  }, limits) {
                 REQUIRE(
                     host.dispatch
                         ->RegisterPeer(second, successor.connection, successor.generation, successor.identity, RpcRemoteRole::Client, 22)
@@ -171,6 +173,85 @@ namespace Horo::Network {
             TestSupport::RequireError(successor.ReceiveBatch(grant, packet), NetworkErrors::ReplicationWorldStale);
             REQUIRE(successor.Consume(grant, 23).Value().missing);
         }
+    }
+
+    TEST_CASE("Revoking an RPC route cannot roll back a live authority handoff", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto delayed = host.Message(1);
+        const auto published = fixture.Commit().Value();
+        host.dispatch->RevokeObject(host.object);
+        auto stale = fixture.transfer.expected;
+        SECTION("reconstructed previous publication") {
+            REQUIRE(stale.revision < published.revision);
+        }
+        SECTION("same revision with a conflicting owner") {
+            stale.revision = published.revision;
+        }
+        const auto replacement = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(stale).Value());
+        const auto rebound = host.dispatch->RegisterObject(host.object, replacement);
+        CHECK(host.dispatch->HandleAdmitted(host.Context(), delayed).HasError());
+        TestSupport::RequireError(rebound, NetworkErrors::ReplicationRoleTransitionStale);
+        REQUIRE(host.dispatch->RegisterObject(host.object, host.role).HasValue());
+        const InboundMessageContext next{fixture.successor.connection, fixture.successor.generation, fixture.second, 23};
+        REQUIRE(host.dispatch->HandleAdmitted(next, host.Message(1)).HasValue());
+        REQUIRE(host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value().invoked == 1);
+    }
+
+    TEST_CASE("Replacing a registered role in place cannot reactivate a superseded grant", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto delayed = host.Message(1);
+        REQUIRE(fixture.Commit().HasValue());
+        *host.role = ReplicationRoleState::Create(fixture.transfer.expected).Value();
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(host.Context(), delayed), NetworkErrors::ReplicationRoleTransitionStale);
+        TestSupport::RequireError(fixture.Commit(), NetworkErrors::ReplicationRoleTransitionStale);
+        CHECK(host.dispatch->TerminalTotals().Value().accepted == 0);
+    }
+
+    TEST_CASE("Ownership evidence only reclaims retired mappings at bounded capacity", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture({.maximumObjects = 1});
+        auto &host = fixture.host;
+        REQUIRE(fixture.Commit().HasValue());
+        host.dispatch->RevokeObject(host.object);
+        auto &expected = fixture.transfer.expected;
+        expected.object = NetworkObjectId::Create(host.epoch, 8, 1).Value();
+        const Runtime::EntityRef entity{host.entity.runtime, Runtime::EntityId{8, 1}};
+        REQUIRE(
+            host.world
+                .RegisterObject(entity.runtime, host.worldSession, {expected.object, entity, {expected.schema, expected.schemaVersion, {}}})
+                .HasValue());
+        const auto second = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(expected).Value());
+        REQUIRE(host.dispatch->RegisterObject(expected.object, second).HasValue());
+        TestSupport::RequireError(fixture.Commit(), NetworkErrors::RpcCapacityExceeded);
+        REQUIRE(second->IsCurrent(expected));
+        REQUIRE(host.world.RetireObject(host.entity.runtime, host.worldSession, host.object).HasValue());
+        REQUIRE(fixture.Commit().HasValue());
+        REQUIRE(second->Snapshot().Value().autonomousOwner == fixture.successor.identity);
+    }
+
+    TEST_CASE("Queued privileged RPCs do not survive an ownership round trip or double-count shutdown", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture({.maximumObjects = 1});
+        auto &host = fixture.host;
+        REQUIRE(host.dispatch->HandleAdmitted(host.Context(), host.Message(1)).HasValue());
+        const auto next = fixture.Commit().Value();
+        fixture.transfer = {next, fixture.successor, fixture.previous};
+        REQUIRE(fixture.Commit().HasValue());
+        SECTION("round trip to the original owner") {
+            const auto report = host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value();
+            REQUIRE(report.rejected == 1);
+            REQUIRE(report.lastError);
+            CHECK(report.lastError->code.Value() == NetworkErrors::RpcPermissionDenied.code.Value());
+        }
+        SECTION("disconnect followed by shutdown") {
+            host.dispatch->RevokePeer(host.connection);
+            host.dispatch->Shutdown();
+            host.dispatch->Shutdown();
+        }
+        const auto totals = host.dispatch->TerminalTotals().Value();
+        CHECK(totals.accepted == 1);
+        CHECK(totals.cancelled + totals.failed == 1);
+        CHECK(host.handler->calls == 0);
     }
 
     TEST_CASE("A transfer rejection preserves all ownership facts", "[unit][network][rpc][ownership]") {
