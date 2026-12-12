@@ -1772,6 +1772,20 @@ retains receipts for its entire lifetime and rejects further writes at capacity.
 It cannot recover receipts after process loss. Durable providers require
 separate recovery, retention and failover qualification under ADR-183.
 
+Streaming owns cell membership, activation and dirtiness. The Save adapter
+submits only changed cells at one repository head. A cell record binds the
+dataset, complete cell address, cooked revision and schema to its canonical
+delta. Keep the captured changes until the matching commit receipt arrives.
+Later changes remain dirty. A stale page or incompatible baseline requires
+a new read or a product migration before the data can be applied.
+
+Resolve references against the current entity incarnation. A known owner
+whose cell is unloaded leaves a deferred reference. Recheck the head and
+activation after streaming completes. A deleted or replaced incarnation
+cannot satisfy an outstanding reference. The reference repository stages
+only changed nodes and reserves the receipt before publishing the batch.
+Unchanged records retain their original payload storage.
+
 The host owns one `CloudSaveConflictPresenter` per review surface. Publish a new
 status whenever a binding, policy, provider observation or catalog changes. Only
 the immutable `CloudSavePanelView` goes to the panel. Local and remote generation,

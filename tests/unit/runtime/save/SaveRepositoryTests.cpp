@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Runtime/Save/SaveRepository.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -137,6 +138,63 @@ namespace Horo::Runtime {
             REQUIRE(page.records.size() == 2);
             CHECK(page.records.front().bytes == Row(1).bytes);
             CHECK(page.records.back().key.kind == Kind::Checkpoint);
+        }
+
+        TEST_CASE("A dirty cell commit does not copy a dormant cell payload", "[save][repository][cell]") {
+            auto store = CreateMemorySaveRepository(Scope()).Value();
+            constexpr std::size_t dormantBytes = 1024 * 1024;
+            auto batch = Write(1);
+            batch.records.front().bytes.resize(dormantBytes);
+            const auto prior = Run(*store, store->Health().head, batch);
+            REQUIRE(prior.status == Status::Published);
+            const auto ticket = store->Submit(prior.head, Write(2)).Value();
+            Tests::AllocationProbe::Measurement allocations;
+            bool advanced{};
+            {
+                Tests::AllocationProbe::ScopedMeasurement probe;
+                advanced = store->AdvanceOne();
+                allocations = probe.Snapshot();
+            }
+            REQUIRE(advanced);
+            REQUIRE(store->Take(ticket).Value().status == Status::Published);
+            CHECK(allocations.largestRequest < dormantBytes);
+            CHECK(store->Health().payloadBytes == dormantBytes + 1);
+            const auto page = Run(*store, store->Health().head, SaveRepositoryQuery{});
+            REQUIRE(page.records.size() == 2);
+            CHECK(page.records.front().bytes == batch.records.front().bytes);
+        }
+
+        TEST_CASE("Failed cell staging preserves all rows and mutation receipts", "[save][repository][cell]") {
+            bool reachedCommit{};
+            for (std::size_t failure = 0; failure < 64 && !reachedCommit; ++failure) {
+                auto store = CreateMemorySaveRepository(Scope()).Value();
+                const auto prior = Run(*store, store->Health().head, Write(1));
+                auto update = Write(2);
+                update.records.insert(update.records.begin(), Row(1));
+                update.records.front().bytes.front() = std::byte{99};
+                const auto ticket = store->Submit(prior.head, update).Value();
+                bool advanced{};
+                {
+                    Tests::AllocationProbe::ScopedFailure inject(failure);
+                    advanced = store->AdvanceOne();
+                }
+                REQUIRE(advanced);
+                const auto reply = store->Take(ticket).Value();
+                reachedCommit = reply.status == Status::Published;
+                if (reachedCommit) {
+                    CHECK(failure > 0);
+                    CHECK(store->Health().retainedReceipts == 2);
+                    break;
+                }
+                REQUIRE(reply.status == Status::AllocationFailed);
+                CHECK(store->Health().head == prior.head);
+                CHECK(store->Health().retainedReceipts == 1);
+                const auto page = Run(*store, prior.head, SaveRepositoryQuery{});
+                REQUIRE(page.records.size() == 1);
+                CHECK(page.records.front().bytes == Row(1).bytes);
+                CHECK(Run(*store, prior.head, update).status == Status::Published);
+            }
+            CHECK(reachedCommit);
         }
 
         TEST_CASE("Close drains admitted repository tickets without relabelling a committed write", "[save][repository]") {

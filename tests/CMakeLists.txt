@@ -5619,10 +5619,13 @@ add_executable(HoroRuntimeSaveProjectPolicyTests
 target_compile_features(HoroRuntimeSaveProjectPolicyTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeSaveProjectPolicyTests PRIVATE HoroEngine::Runtime)
 add_executable(HoroRuntimeSaveRepositoryTests
+        support/AllocationProbe.cpp
         unit/runtime/save/SaveRepositoryTests.cpp
         unit/runtime/save/SaveRepositoryTimelineTests.cpp
+        unit/runtime/save/SaveRepositoryCellTests.cpp
         unit/runtime/save/SavePersistentEntityTests.cpp)
 target_compile_features(HoroRuntimeSaveRepositoryTests PRIVATE cxx_std_20)
+target_include_directories(HoroRuntimeSaveRepositoryTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroRuntimeSaveRepositoryTests PRIVATE HoroEngine::SaveRepository)
 
 add_executable(HoroRuntimeSaveTestCompositionsTests

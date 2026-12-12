@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <new>
+#include <type_traits>
 #include <utility>
 
 namespace Horo::Runtime {
@@ -203,33 +204,39 @@ namespace Horo::Runtime {
                 return reply;
             }
 
-            /** @brief Build the complete candidate and reserve the receipt before the no-fail publication step. */
+            /** @brief Stage changed rows and the receipt before the no-fail publication step. */
             Reply Publish(const SaveRepositoryTransaction &write, const CancellationToken &stop) {
                 if (receipts_.size() == limits_.receipts || head_.revision == std::numeric_limits<std::uint64_t>::max())
                     return Rejected(Status::Capacity);
                 auto bytes = payloadBytes_;
+                auto count = records_.size();
                 for (const auto &row : write.records) {
                     const auto old = records_.find(row.key);
                     if (old != records_.end()) {
                         if (row.key.kind == SaveRepositoryKind::Checkpoint)
                             return Rejected(Status::MarkerExists);
                         bytes -= old->second.bytes.size();
+                    } else if (++count > limits_.records) {
+                        return Rejected(Status::Capacity);
                     }
                 }
-                auto candidate = records_;
+                decltype(records_) staged;
                 for (const auto &row : write.records) {
                     if (row.bytes.size() > limits_.payloadBytes - bytes)
                         return Rejected(Status::Capacity);
                     bytes += row.bytes.size();
-                    candidate.insert_or_assign(row.key, row);
-                    if (candidate.size() > limits_.records)
-                        return Rejected(Status::Capacity);
+                    staged.emplace(row.key, row);
                 }
                 const Receipt receipt{head_, BatchDigest(write)};
                 if (stop.IsCancellationRequested())
                     return Rejected(Status::Cancelled);
                 receipts_.emplace(write.mutation, receipt);
-                records_.swap(candidate);
+                // Identical allocators transfer new nodes without copying dormant payloads. Keys already
+                // present remain in staged. Their replacements own all bytes and need only a no-throw swap.
+                static_assert(std::is_nothrow_swappable_v<SaveRepositoryRecord>);
+                records_.merge(staged);
+                for (auto &[key, replacement] : staged)
+                    std::swap(records_.find(key)->second, replacement);
                 payloadBytes_ = bytes;
                 ++head_.revision;
                 return receipt.Published();
