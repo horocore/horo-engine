@@ -406,6 +406,18 @@ namespace Horo::Runtime {
         return Result<void>::Success();
     }
 
+    /** @copydoc SaveOperationArbiter::RequestDeadlineCancellation */
+    bool SaveOperationArbiter::RequestDeadlineCancellation(const OperationId operation, const std::chrono::steady_clock::time_point now) {
+        const auto found = FindActiveRecord(*state_, operation);
+        if (found == state_->records.end() || !found->controller.RequestDeadlineCancellation(now))
+            return false;
+        if (found->state != SaveArbiterState::Cancelling) {
+            found->state = SaveArbiterState::Cancelling;
+            ++found->revision;
+        }
+        return true;
+    }
+
     /** @copydoc SaveOperationArbiter::Cancel */
     SaveCancellationRequestResult SaveOperationArbiter::Cancel(const OperationId operation) {
         using enum SaveCancellationRequestResult;

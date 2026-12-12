@@ -207,6 +207,11 @@ namespace Horo::Runtime {
          * @return Success; active publication beyond its commit gate remains host-owned.
          */
         [[nodiscard]] Result<void> BeginShutdown();
+        /** @brief Requests deadline cancellation while retaining active producer ownership until cleanup.
+         * @param operation Active identity. @param now Current monotonic time.
+         * @return True for a pending precommit cancellation at expiry, false for other identities or stages.
+         */
+        [[nodiscard]] bool RequestDeadlineCancellation(OperationId operation, std::chrono::steady_clock::time_point now);
         /** @brief Explicitly cancels queued or active pre-commit work. @param operation Identity. @return Atomic request disposition. */
         [[nodiscard]] SaveCancellationRequestResult Cancel(OperationId operation);
         /** @brief Lets the active producer acknowledge a pending cooperative cancellation. @param operation Active identity.

@@ -499,6 +499,19 @@ namespace Horo::Runtime {
         return result;
     }
 
+    /** @copydoc SaveOperationController::RequestDeadlineCancellation */
+    bool SaveOperationController::RequestDeadlineCancellation(const std::chrono::steady_clock::time_point now) const noexcept {
+        if (!state_)
+            return false;
+        std::lock_guard lock(state_->mutex);
+        const auto &snapshot = state_->snapshot;
+        if (snapshot.IsTerminal() || state_->commitStarted || !snapshot.deadline || now < *snapshot.deadline)
+            return false;
+        if (!snapshot.cancellationRequested)
+            MarkCancellationRequested(*state_, PendingCancellation(*state_, now));
+        return true;
+    }
+
     /** @copydoc SaveOperationController::RequestShutdownCancellation */
     SaveCancellationRequestResult SaveOperationController::RequestShutdownCancellation() const noexcept {
         return Horo::Runtime::RequestCancellation(state_, SaveCancellationReason::Shutdown);

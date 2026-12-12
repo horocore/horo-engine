@@ -5487,6 +5487,7 @@ set_tests_properties(HoroSaveCommandsPublicHeaderConsumer PROPERTIES LABELS "uni
 
 add_executable(HoroRuntimeSaveOperationArbiterTests
         unit/runtime/save/SaveOperationArbiterTests.cpp
+        unit/runtime/save/SaveShutdownTests.cpp
         unit/runtime/save/SaveOperationRetryTests.cpp
 )
 target_compile_features(HoroRuntimeSaveOperationArbiterTests PRIVATE cxx_std_20)

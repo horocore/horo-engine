@@ -1833,6 +1833,19 @@ user. Required-signature policy also applies to downloads and migration; cloud
 availability cannot authorize unsigned downgrade. Remote absence is not automatic
 delete authority until a synchronized tombstone contract exists.
 
+## Suspend, background and quit requests
+
+For a final save, the host freezes competing admission, drains any prior operation
+and validates the suspend target before calling `SaveShutdown::Begin` on the owner
+thread. Adopt this coordinator in place of assuming that exit implies a durable save.
+The host polls with a monotonic clock and exact operation-scoped counts of workers,
+temporary generations and retained bytes. Capture must fit the remaining budget.
+A deadline requests cancellation only before the commit gate. Pending cleanup
+remains visible as `ShutdownIncomplete`, and an uncertain publication requires
+reconciliation. Only a committed save or a settled best-effort miss allows quit
+to close the arbiter. A required failure keeps the host responsible for recovery.
+Forced termination carries no callback or durability guarantee.
+
 ## Failure, Cancellation And Shutdown Summary
 
 Slot lifecycle qualification observers (`ISaveSlotLifecycleIoObserver::Before`)

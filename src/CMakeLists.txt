@@ -561,6 +561,7 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveOperation.cpp
         runtime/save/SaveCommandErrors.cpp
         runtime/save/SaveOperationArbiter.cpp
+        runtime/save/SaveShutdown.cpp
         runtime/save/SaveOperationRetry.cpp
         runtime/save/SaveProjectPolicy.cpp
         runtime/save/SaveSafePointCoordinator.cpp

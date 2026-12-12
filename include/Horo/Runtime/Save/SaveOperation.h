@@ -135,6 +135,11 @@ namespace Horo::Runtime {
          * @pre The kind-specific ready stage has published complete progress.
          */
         [[nodiscard]] SaveCommitGateResult BeginCommit(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+        /** @brief Requests cancellation at the admitted deadline without terminalizing worker-owned work.
+         * @param now Current monotonic time. @return True for a pending precommit cancellation at expiry.
+         * @post Earlier cancellation reasons remain authoritative. No completion observer runs.
+         */
+        [[nodiscard]] bool RequestDeadlineCancellation(std::chrono::steady_clock::time_point now) const noexcept;
         /** @brief Requests cancellation on behalf of owning-session shutdown without waiting. @return Atomic disposition. */
         [[nodiscard]] SaveCancellationRequestResult RequestShutdownCancellation() const noexcept;
         /** @brief Publishes immutable successful completion exactly once.
