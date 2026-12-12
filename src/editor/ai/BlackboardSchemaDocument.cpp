@@ -294,6 +294,8 @@ namespace Horo::Editor {
     struct BlackboardSchemaDocument::PreparedReferenceChange final {
         BlackboardDocumentFence fence;
         std::shared_ptr<const BlackboardSchemaSource> expected;
+        // A save can replace the durable key set without advancing the authored revision.
+        Schema durable;
         std::shared_ptr<const BlackboardSchemaSource> candidate;
         Schema schema;
         std::unique_ptr<SemanticDocumentHistory<RowDelta>> history;
@@ -517,8 +519,8 @@ namespace Horo::Editor {
             return Prepared::Failure(MakeError(Cancelled));
         auto candidate = std::move(preview).Value();
         return Prepared::Success(std::make_shared<PreparedReferenceChange>(
-            PreparedReferenceChange{candidate.fence, state_->source, std::move(candidate.source), std::move(candidate.schema),
-                                    std::move(history), state_->historyRetirements}));
+            PreparedReferenceChange{candidate.fence, state_->source, state_->durable, std::move(candidate.source),
+                                    std::move(candidate.schema), std::move(history), state_->historyRetirements}));
     }
 
     /** @copydoc BlackboardSchemaDocument::PrepareReferenceReplay */
@@ -543,6 +545,7 @@ namespace Horo::Editor {
         return Prepared::Success(
             std::make_shared<PreparedReferenceChange>(PreparedReferenceChange{{state_->document.instance, expectedRevision},
                                                                               state_->source,
+                                                                              state_->durable,
                                                                               std::move(candidate),
                                                                               std::move(schema).Value(),
                                                                               std::move(history),
@@ -561,7 +564,8 @@ namespace Horo::Editor {
     bool BlackboardSchemaDocument::CanPublishReferenceChange(const PreparedReferenceChange &prepared) const noexcept {
         return state_->lane == std::this_thread::get_id() && !state_->fileOperation && !state_->conflict && prepared.history &&
                prepared.fence.instance == state_->document.instance && prepared.fence.revision == state_->revision &&
-               prepared.expected == state_->source && prepared.historyRetirements == state_->historyRetirements;
+               prepared.expected == state_->source && prepared.durable == state_->durable &&
+               prepared.historyRetirements == state_->historyRetirements;
     }
 
     /** @copydoc BlackboardSchemaDocument::PublishReferenceChange */
