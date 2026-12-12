@@ -2,6 +2,8 @@
 #include "../../state/construction/plans/PhysicsStateConstructionPlans.h"
 #include "../settings/PhysicsWorldBindingValidation.h"
 
+#include <algorithm>
+#include <array>
 #include <new>
 
 namespace Horo::Physics {
@@ -247,6 +249,51 @@ namespace Horo::Physics {
         if (const Result<void> valid = ValidatePhysicsHandleOwner(constraint, impl_->identity); valid.HasError())
             return valid;
         return Detail::DestroyCanonicalSceneConstraint(impl_->native, constraint);
+    }
+
+    namespace {
+        /** @brief Admit only the complete post-step publication, including after a same-tick rollback. */
+        [[nodiscard]] Result<void> CheckDynamicReadback(const auto &owner, const PhysicsPublishedTick &expected) {
+            if (owner.runtime->ownerThread != std::this_thread::get_id())
+                return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+            if (owner.state == PhysicsWorldState::ActiveNull)
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+            if (!owner.HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(owner.native))
+                return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+            const auto current = owner.publication.Snapshot();
+            if (current.completedTick == 0 || current.completedTick != expected.completedTick ||
+                current.publicationRevision != expected.publicationRevision || current.transformTick != current.completedTick ||
+                current.eventTick != current.completedTick)
+                return Result<void>::Failure(MakeError(PhysicsErrors::QuerySnapshotStale));
+            return Result<void>::Success();
+        }
+    }  // namespace
+
+    /** @copydoc PhysicsWorld::ReadDynamicBodyStates */
+    Result<void> PhysicsWorld::ReadDynamicBodyStates(const PhysicsPublishedTick &expected, const std::span<const BodyHandle> bodies,
+                                                     const std::span<PhysicsBodyState> output) const {
+        if (const auto ready = CheckDynamicReadback(*impl_, expected); ready.HasError())
+            return ready;
+        if (bodies.empty())
+            return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A body read requires at least one handle."));
+        if (bodies.size() > MaximumDynamicBodyReadback || bodies.size() > output.size())
+            return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        std::array<PhysicsBodyState, MaximumDynamicBodyReadback> staged{};
+        for (std::size_t index = 0; index < bodies.size(); ++index) {
+            const auto previous = bodies.first(index);
+            if (std::ranges::find(previous, bodies[index]) != previous.end())
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Duplicate body in a dynamic pose read."));
+            const auto observed = Detail::ReadCanonicalSceneBodyReconciliation(impl_->native, impl_->identity, bodies[index]);
+            if (observed.HasError())
+                return Result<void>::Failure(observed.ErrorValue());
+            if (observed.Value().observedMotion != PhysicsMotionType::Dynamic)
+                return Result<void>::Failure(MakeError(PhysicsErrors::TransformAuthorityViolation));
+            if (const auto valid = ValidatePhysicsBodyState(observed.Value().state, impl_->identity); valid.HasError())
+                return valid;
+            staged[index] = observed.Value().state;
+        }
+        std::ranges::copy(std::span{staged}.first(bodies.size()), output.begin());
+        return Result<void>::Success();
     }
 
     /** @copydoc PhysicsWorld::ReadSceneActivation */

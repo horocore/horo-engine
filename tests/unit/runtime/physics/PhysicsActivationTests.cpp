@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "PhysicsTestUtils.h"
 
@@ -38,6 +39,7 @@ namespace Horo::Physics {
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
         Test::RequireError(world->ReadSceneActivation(), PhysicsErrors::InvalidState);
         REQUIRE(world->Activate(PhysicsWorldId::Create(8620).Value()).HasValue());
+        Test::RequireError(world->ReadDynamicBodyStates({}, {}, {}), PhysicsErrors::CapabilityUnavailable);
         Test::RequireError(world->ReadSceneActivation(), PhysicsErrors::CapabilityUnavailable);
         bool rejected = false;
         std::thread foreign([&] {
@@ -51,6 +53,131 @@ namespace Horo::Physics {
     }
 
 #if HORO_TEST_PHYSICS_NATIVE
+    TEST_CASE("Dynamic body handoff follows the completed motion change and preserves caller order",
+              "[physics][native][handoff]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8941).Value()).HasValue());
+        PhysicsBodyDescriptor descriptor;
+        descriptor.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        descriptor.motion = PhysicsMotionType::Kinematic;
+        const auto driven = world->CreateSceneBody({descriptor}).Value();
+        descriptor.pose.translation.x = 4;
+        descriptor.motion = PhysicsMotionType::Dynamic;
+        descriptor.mass = PhysicsMass{1};
+        const auto sleeping = world->CreateSceneBody({descriptor, false, PhysicsInitialBodyActivity::Sleeping}).Value();
+        const std::array handles{sleeping, driven};
+        std::array<PhysicsBodyState, 3> output{};
+        Test::RequireError(world->ReadDynamicBodyStates(world->PublishedTick(), handles, output), PhysicsErrors::QuerySnapshotStale);
+        Tick(*world, 1);
+        const auto first = world->PublishedTick();
+        auto change = WakeCommand(driven, 2);
+        change.bodyMutation->motion = PhysicsMotionType::Dynamic;
+        change.bodyMutation->mass = PhysicsMass{1};
+        REQUIRE(world->QueueStructuralCommand(change).HasValue());
+        Test::RequireError(world->ReadDynamicBodyStates(first, handles, output), PhysicsErrors::TransformAuthorityViolation);
+        REQUIRE(output[0].body == BodyHandle{});
+        Tick(*world, 2);
+        Test::RequireError(world->ReadDynamicBodyStates(first, handles, output), PhysicsErrors::QuerySnapshotStale);
+        const auto second = world->PublishedTick();
+        REQUIRE(world->ReadDynamicBodyStates(second, handles, output).HasValue());
+        CHECK(output[0].body == sleeping);
+        CHECK(output[0].activity == PhysicsBodyActivity::Sleeping);
+        CHECK(output[1].body == driven);
+        CHECK(output[1].pose == world->ReadSceneBodyReconciliation(driven).Value().state.pose);
+        CHECK(output[1].linearVelocity.y < 0);
+        CHECK(output[2].body == BodyHandle{});
+        auto stale = second;
+        --stale.publicationRevision;
+        Test::RequireError(world->ReadDynamicBodyStates(stale, handles, output), PhysicsErrors::QuerySnapshotStale);
+        descriptor.pose.translation.x = 8;
+        REQUIRE(world->CreateSceneBody({descriptor}).HasValue());
+        Test::RequireError(world->ReadDynamicBodyStates(second, handles, output), PhysicsErrors::QuerySnapshotStale);
+        Test::RequireError(world->ReadDynamicBodyStates(world->PublishedTick(), handles, output), PhysicsErrors::QuerySnapshotStale);
+        world->Shutdown();
+        Test::RequireError(world->ReadDynamicBodyStates(second, handles, output), PhysicsErrors::InvalidState);
+        CHECK(output[1].linearVelocity.y < 0);
+    }
+
+    TEST_CASE("Dynamic body handoff rejects stale bindings and foreign readers without partial publication",
+              "[physics][native][handoff]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8942).Value()).HasValue());
+        PhysicsBodyDescriptor descriptor;
+        descriptor.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        const auto fixed = world->CreateSceneBody({descriptor}).Value();
+        descriptor.motion = PhysicsMotionType::Dynamic;
+        descriptor.mass = PhysicsMass{1};
+        const auto body = world->CreateSceneBody({descriptor}).Value();
+        Tick(*world, 1);
+        const auto current = world->PublishedTick();
+        std::array<PhysicsBodyState, 2> output{};
+        const std::array single{body};
+        Test::RequireError(world->ReadDynamicBodyStates(current, {}, output), PhysicsErrors::DescriptorInvalid);
+        Test::RequireError(world->ReadDynamicBodyStates(current, single, {}), PhysicsErrors::CapacityExceeded);
+        const auto reject = [&](BodyHandle last, const ErrorCodeDescriptor &error) {
+            Test::RequireError(world->ReadDynamicBodyStates(current, std::array{body, last}, output), error);
+            REQUIRE(output[0].body == BodyHandle{});
+            REQUIRE(output[1].body == BodyHandle{});
+        };
+        reject(body, PhysicsErrors::DescriptorInvalid);
+        reject(fixed, PhysicsErrors::TransformAuthorityViolation);
+        reject({}, PhysicsErrors::HandleMalformed);
+        reject({PhysicsWorldId::Create(8943).Value(), body.slot}, PhysicsErrors::HandleWorldMismatch);
+        auto stale = body;
+        ++stale.slot.generation;
+        reject(stale, PhysicsErrors::HandleStale);
+        bool denied{};
+        std::thread foreign([&] {
+            auto result = world->ReadDynamicBodyStates(current, single, output);
+            denied = result.HasError() && result.ErrorValue().code.Value() == PhysicsErrors::ThreadAffinityViolation.code.Value();
+        });
+        foreign.join();
+        REQUIRE(denied);
+        {
+            auto pending = world->PrepareSceneGroup({}, {}).Value();
+            Test::RequireError(world->ReadDynamicBodyStates(current, single, output), PhysicsErrors::InvalidState);
+        }
+        REQUIRE(output[0].body == BodyHandle{});
+        REQUIRE(world->ReadDynamicBodyStates(current, single, output).HasValue());
+        runtime->Shutdown();
+        Test::RequireError(world->ReadDynamicBodyStates(current, single, output), PhysicsErrors::InvalidState);
+    }
+
+    TEST_CASE("Dynamic body handoff has a finite allocation-free staging limit", "[physics][native][handoff]") {
+        constexpr auto limit = PhysicsWorld::MaximumDynamicBodyReadback;
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.world.capacity.maximumBodies = limit + 1;
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8944).Value()).HasValue());
+        PhysicsBodyDescriptor descriptor;
+        descriptor.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        descriptor.motion = PhysicsMotionType::Dynamic;
+        descriptor.mass = PhysicsMass{1};
+        std::array<BodyHandle, limit + 1> handles{};
+        for (auto &handle : handles) {
+            descriptor.pose.translation.x += 2;
+            handle = world->CreateSceneBody({descriptor}).Value();
+        }
+        Tick(*world, 1);
+        const auto current = world->PublishedTick();
+        std::array<PhysicsBodyState, limit + 1> output{};
+        Test::RequireError(world->ReadDynamicBodyStates(current, handles, output), PhysicsErrors::CapacityExceeded);
+        bool admitted{};
+        Tests::AllocationProbe::Measurement measured;
+        {
+            Tests::AllocationProbe::ScopedMeasurement scope;
+            admitted = world->ReadDynamicBodyStates(current, std::span{handles}.first(limit), output).HasValue();
+            measured = scope.Snapshot();
+        }
+        REQUIRE(admitted);
+        CHECK(measured.requests == 0);
+        CHECK(output[limit - 1].body == handles[limit - 1]);
+        CHECK(output.back().body == BodyHandle{});
+    }
+
     TEST_CASE("New dynamic bodies start awake and respond to world gravity", "[physics][native][activation]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();

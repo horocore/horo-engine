@@ -22,6 +22,7 @@
 #include "Horo/Physics/PhysicsWorldSimulationBinding.h"
 #include "Horo/Physics/SurfaceMaterial.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -549,6 +550,24 @@ namespace Horo::Physics {
          * not a cross-thread snapshot.
          */
         [[nodiscard]] Result<PhysicsBodyReconciliation> ReadSceneBodyReconciliation(BodyHandle body) const;
+
+        /** @brief Maximum number of poses staged on the owner stack for one atomic read. */
+        static constexpr std::size_t MaximumDynamicBodyReadback = 128;
+
+        /**
+         * @brief Copies one complete set of solver-authoritative body states after a fixed tick.
+         * @param expected Completed tick and publication revision from PublishedTick() on this world.
+         * @param bodies One to MaximumDynamicBodyReadback distinct resident dynamic handles in caller order.
+         * @param output Caller storage for at least bodies.size() states. The unused tail is untouched.
+         * @return Success, or a typed lifecycle, affinity, capacity, stale publication, handle or authority error.
+         * @pre Owner thread after a joined tick, before any body topology edit or pending scene preparation.
+         * @post Failure leaves output unchanged. Successful copies outlive the world and retain no native storage.
+         * @details Static and kinematic poses remain host-authoritative. The caller owns scene and skeleton
+         * binding, joint mapping and blend policy. This read neither transfers authority nor writes Animation storage.
+         */
+        [[nodiscard]] Result<void> ReadDynamicBodyStates(const PhysicsPublishedTick &expected, std::span<const BodyHandle> bodies,
+                                                         std::span<PhysicsBodyState> output) const;
+
         /**
          * @brief Copies current scene-body activation counts without exposing solver
          * islands or retaining resources.
