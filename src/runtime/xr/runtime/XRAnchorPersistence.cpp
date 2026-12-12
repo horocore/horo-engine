@@ -245,6 +245,8 @@ namespace Horo::XR {
 
     /** @copydoc XRAnchorPersistence::RecordLocalized */
     Result<void> XRAnchorPersistence::RecordLocalized(const XRSpatialAnchorId &id, const XRRuntimeTime now) {
+        // The caller may pass a provider-owned slot that is replaced by a clock or lookup callback.
+        const auto requested = id;
         const auto admitted = CheckCurrent();
         if (admitted.HasError())
             return Result<void>::Failure(admitted.ErrorValue());
@@ -256,7 +258,7 @@ namespace Horo::XR {
             const auto anchors = anchors_.lock();
             if (!anchors)
                 return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-            const auto snapshot = anchors->Read(liveScope_, id, now);
+            const auto snapshot = anchors->Read(liveScope_, requested, now);
             if (snapshot.HasError())
                 return Result<void>::Failure(snapshot.ErrorValue());
             if (snapshot.Value().Observation().state != XRAnchorLocalization::Localized)
@@ -265,7 +267,7 @@ namespace Horo::XR {
         };
         if (const auto localized = checkLocalized(); localized.HasError())
             return localized;
-        const auto stored = store_->FindLive(storeScope_, id);
+        const auto stored = store_->FindLive(storeScope_, requested);
         if (stored.HasError())
             return Result<void>::Failure(stored.ErrorValue());
         const auto current = CheckCurrent();

@@ -244,6 +244,29 @@ namespace Horo::XR {
         }
     }
 
+    TEST_CASE("XR anchor persistence cannot follow a provider slot replaced during lookup", "[xr][anchors][save]") {
+        Fixture fixture;
+        fixture.RecordLocalized();
+        auto &store = *fixture.store;
+        const auto original = store.entry.reference;
+        const auto requested = store.live;
+        const auto now = Take(XRRuntimeTime::Create(70));
+        store.onFindLive = [&] {
+            REQUIRE(fixture.anchors->Retire(fixture.live, requested).HasValue());
+            store.live = Take(fixture.anchors->Create(fixture.live, Take(XRRuntimeTime::Create(61))));
+            REQUIRE(fixture.anchors->Publish(fixture.live, store.live, {now, XRAnchorLocalization::Localized, XRAnchorPose{}}).HasValue());
+            store.entry.reference = Take(XRProtectedAnchorReference::FromBytes({9U}));
+        };
+
+        RequireFailureIdentity(fixture.owner->RecordLocalized(store.live, now), XRErrors::IdentityStale);
+        REQUIRE(store.live != requested);
+        CHECK(Take(fixture.owner->Read()).reference == original);
+
+        store.onFindLive = {};
+        REQUIRE(fixture.owner->RecordLocalized(store.live, now).HasValue());
+        CHECK(Take(fixture.owner->Read()).reference == store.entry.reference);
+    }
+
     TEST_CASE("XR anchor restore fails closed for absent providers, revocation and shutdown", "[xr][anchors][save]") {
         Fixture fixture;
         RequireFailureIdentity(XRAnchorPersistence::Bind(fixture.participant, fixture.record, fixture.anchors, fixture.live, fixture.scope,
