@@ -320,12 +320,13 @@ namespace Horo::Prefab {
     Result<EffectivePrefabCandidate> PrefabSourceResolverSnapshot::Resolve(const Assets::AssetId rootAsset, const PrefabInstanceId instance,
                                                                            const PrefabLimitProfile &limits,
                                                                            const CancellationToken &cancellation) const {
-        if (!graph_.RevisionSkews().empty())
-            return Result<EffectivePrefabCandidate>::Failure(MakeError(PrefabErrors::DependencyRevisionMismatch));
         auto resolved = ResolveOverrides(rootAsset, instance, limits, cancellation);
         if (resolved.HasError())
             return Result<EffectivePrefabCandidate>::Failure(resolved.ErrorValue());
         auto value = std::move(resolved).Value();
+        // Only reachable edges invalidate this root. A stale parent need not carry an override layer.
+        if (!value.revision.revisionSkews.empty())
+            return Result<EffectivePrefabCandidate>::Failure(MakeError(PrefabErrors::DependencyRevisionMismatch));
         if (value.effective)
             return Result<EffectivePrefabCandidate>::Success(std::move(*value.effective));
         const auto &first = value.layers.back().rebased;

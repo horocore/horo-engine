@@ -202,6 +202,65 @@ TEST_CASE("Authoring stale source capture preserves conflict evidence but strict
     CHECK(accepted.Revision() == oldRevision);
 }
 
+TEST_CASE("Unrelated prefab revision skew cannot change direct or cached resolution of a valid variant",
+          "[prefab][override][revision][cache]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    graph.AddVariant(92, 91, Revision(1), graph.Assign(Asset(), Property(), 3.0));
+    graph.AddParent(93, 91, Revision(1));
+    graph.AddNested(94, 93, Revision(93));
+    graph.AddParent(95, 94, Revision(94));
+    constexpr auto policy = PrefabSourceRevisionPolicy::PreserveLayerRebase;
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto before = graph.Snapshot(policy);
+    PrefabExpansionCache warm;
+    const auto retained = Take(warm.Resolve(before, Id(92), instance, Limits()));
+    const auto previous = Take(warm.Resolve(before, Id(95), instance, Limits()));
+
+    std::vector affected{Id(94), Id(95)};
+    SECTION("a sibling variant targets an old base") {
+        graph.sources.erase(graph.sources.begin() + 2);
+        graph.AddParent(93, 91, Revision(2));
+        affected.push_back(Id(93));
+    }
+    SECTION("a nested placement targets an old variant") {
+        graph.sources.erase(graph.sources.begin() + 3);
+        graph.AddNested(94, 93, Revision(3));
+    }
+
+    // Keep the registry and schema fixed so only reachable authored edges can invalidate cache entries.
+    const auto registry = graph.registry.Snapshot();
+    REQUIRE(BuildPrefabSourceResolverSnapshot(registry, graph.sources, Limits(), {}, graph.schemas).HasError());
+    const auto after = Take(BuildPrefabSourceResolverSnapshot(registry, graph.sources, Limits(), {}, graph.schemas, policy));
+    CHECK(Take(warm.Resolve(after, Id(92), instance, Limits())) == retained);
+    CHECK(after.ValidateRevisionPublication(Id(92), retained->Revision(), {}, Limits()).HasValue());
+    CHECK(after.ValidateRevisionPublication(Id(95), previous->Revision(), {}, Limits()).HasError());
+    PrefabExpansionCache cold;
+    for (const auto root : affected) {
+        const auto evidence = Take(after.ResolveOverrides(root, instance, Limits()));
+        REQUIRE_FALSE(evidence.effective);
+        REQUIRE(evidence.revision.revisionSkews.size() == 1);
+        CHECK(evidence.layers.empty());
+        const auto direct = after.Resolve(root, instance, Limits());
+        REQUIRE(direct.HasError());
+        CHECK(direct.ErrorValue().code.Value() == PrefabErrors::DependencyRevisionMismatch.code.Value());
+        for (auto *cache : {&warm, &cold}) {
+            const auto rejected = cache->Resolve(after, root, instance, Limits());
+            REQUIRE(rejected.HasError());
+            CheckSameError(direct.ErrorValue(), rejected.ErrorValue());
+            CHECK_FALSE(cache->Find(Take(cache->CaptureKey(after, root, instance, Limits()))));
+        }
+    }
+    CHECK(Take(warm.Resolve(before, Id(95), instance, Limits())) == previous);
+    const auto direct = after.Resolve(Id(92), instance, Limits());
+    REQUIRE(direct.HasValue());
+    CHECK(direct.Value().Revision() == retained->Revision());
+    const auto fresh = Take(cold.Resolve(after, Id(92), instance, Limits()));
+    CHECK(fresh->Revision() == retained->Revision());
+    CHECK(Speed(*fresh, Object()) == 3.0);
+}
+
 TEST_CASE("Variant base replacement bounds the combined conflict and orphan evidence before publication",
           "[prefab][override][revision][budget]") {
     using namespace Horo::Prefab;
