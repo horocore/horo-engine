@@ -222,11 +222,11 @@ namespace Horo::XR {
 
         Result<void> ValidateManifest(const XRSimulatorScenarioDescriptor &descriptor, const std::uint64_t elapsed, const std::size_t bytes,
                                       const std::size_t nodes) {
+            if (descriptor.complete && descriptor.droppedSteps != 0)
+                return Invalid();
             if (descriptor.provenance == XRSimulatorProvenance::SyntheticScenario)
                 return descriptor.capture ? Invalid() : Result<void>::Success();
             if (!descriptor.capture)
-                return Invalid();
-            if (descriptor.complete && descriptor.droppedSteps != 0)
                 return Invalid();
             const auto &capture = *descriptor.capture;
             if (!ValidCaptureBounds(capture))
