@@ -1946,6 +1946,49 @@ namespace Horo::AI {
             CHECK(captured->winners.empty());
         }
 
+        TEST_CASE("EQS debug retains only aggregate evidence for read-authorized outputs", "[unit][ai][eqs][debug]") {
+            const bool filtered = GENERATE(false, true);
+            auto scene = MakeScene();
+            ExecutionProbe probe;
+            if (filtered)
+                probe.filter = false;
+            const auto authorization = std::make_shared<BlackboardValueAuthorization>();
+            auto query = MakeExecution(probe, *scene, false, false, nullptr, {2, true}, {}, {}, authorization);
+            AiWorkBudget first{9}, second{2};
+            CHECK_FALSE(query->Sync(5));
+            query->Advance(5, {first, first, first});
+            const auto active = query->ReadDebugSnapshot(scene->View());
+            REQUIRE(active);
+            CHECK(active->generated == 2);
+            CHECK(active->candidates.empty());
+
+            CHECK_FALSE(query->Sync(6));
+            query->Advance(6, {second, second, second});
+            REQUIRE(query->Sync(7));
+            const auto captured = query->ReadDebugSnapshot(scene->View());
+            REQUIRE(captured);
+            CHECK(captured->terminalStatus == QueryExecutionStatus::Completed);
+            CHECK(captured->evaluated == 2);
+            CHECK(captured->winnerCount == (filtered ? 0 : 2));
+            if (filtered) {
+                REQUIRE(captured->failure);
+                CHECK(captured->failure->reason == QueryScoreStatus::Filtered);
+                CHECK_FALSE(captured->failure->candidateIndex);
+            }
+            CHECK(captured->candidates.empty());
+            CHECK(captured->stages.empty());
+            CHECK(captured->winners.empty());
+            CHECK_FALSE(captured->stale);
+
+            authorization->Revoke();
+            const auto withdrawn = query->ReadDebugSnapshot(scene->View());
+            REQUIRE(withdrawn);
+            CHECK(withdrawn->stale);
+            CHECK(withdrawn->candidates.empty());
+            CHECK(withdrawn->stages.empty());
+            CHECK(withdrawn->winners.empty());
+        }
+
         TEST_CASE("EQS debug detects a replaced actor from the actual scene generation", "[unit][ai][eqs][debug]") {
             auto scene = MakeScene();
             const auto actor = scene->View().Find({2});

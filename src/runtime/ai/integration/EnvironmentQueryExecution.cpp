@@ -198,12 +198,17 @@ namespace Horo::AI {
             return actor && scene.Get(*actor).HasError();
         }
 
-        /** @brief Projects only the bounded winning prefix and checks its captured actor generations. */
-        void CopyDebugWinners(QueryDebugSnapshot &snapshot, const QueryExecutionResult &result, const std::size_t limit,
+        /** @brief Projects the terminal outcome and the permitted bounded winning prefix. */
+        void CopyDebugOutcome(QueryDebugSnapshot &snapshot, const QueryExecutionResult &result, const std::size_t limit,
                               const Runtime::RuntimeSceneView &scene) {
             snapshot.terminalStatus = result.status;
             snapshot.failure = result.failure;
             snapshot.winnerCount = result.winners.size();
+            if (result.requiresOutputAuthorization) {
+                if (snapshot.failure)
+                    snapshot.failure->candidateIndex.reset();
+                return;
+            }
             const auto count = std::min(snapshot.winnerCount, limit);
             snapshot.winners.reserve(count);
             for (const auto &winner : std::span{result.winners}.first(count)) {
@@ -247,7 +252,8 @@ namespace Horo::AI {
         scores_.reserve(settings.maximumCandidates);
         result_.winners.reserve(std::min(settings.maximumCandidates, settings.bestCount));
         if (settings.debugCapture.maximumSamples != 0) {
-            const auto count = std::min(settings.debugCapture.maximumSamples, settings.maximumCandidates);
+            const auto count =
+                result_.requiresOutputAuthorization ? 0 : std::min(settings.debugCapture.maximumSamples, settings.maximumCandidates);
             debug_ = std::make_unique<QueryDebugSnapshot>();
             debug_->query = inputs_.contexts->Query();
             debug_->generator = provenance.stage;
@@ -415,7 +421,7 @@ namespace Horo::AI {
         result_.generated = generation.Value().itemCount;
         result_.invalidCoordinates = generation.Value().invalidCoordinateCount;
         generated_ = true;
-        if (debug_)
+        if (debug_ && !result_.requiresOutputAuthorization)
             CaptureDebugCandidates();
     }
 
@@ -699,12 +705,13 @@ namespace Horo::AI {
         snapshot.evaluated = published_ ? result_.evaluated : scores_.size();
         snapshot.invalidCoordinates = result_.invalidCoordinates;
         snapshot.stale = stale_ || !inputs_.contexts->MatchesScene(scene) || !InputsAreCurrent() ||
+                         (inputs_.outputAuthorization && !inputs_.outputAuthorization->IsCurrent()) ||
                          (published_ && result_.status == QueryExecutionStatus::StaleInputs);
         snapshot.stale = snapshot.stale || std::ranges::any_of(snapshot.candidates, [&](const QueryDebugCandidate &candidate) {
             return RetiredActor(items_[candidate.index], scene);
         });
         if (published_)
-            CopyDebugWinners(snapshot, result_, settings_.debugCapture.maximumSamples, scene);
+            CopyDebugOutcome(snapshot, result_, settings_.debugCapture.maximumSamples, scene);
         if (snapshot.stale)
             for (auto &candidate : snapshot.candidates)
                 candidate.point.reset();

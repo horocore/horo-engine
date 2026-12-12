@@ -312,7 +312,8 @@ namespace Horo::AI {
          * @param scene Current scene view used to validate captured actor generations.
          * @return Owned snapshot, or empty when capture was disabled.
          * @details No actor handle, raw metric, context value or provider error text is projected. Stale previews
-         * expose no point geometry. The snapshot carries historical evidence only and grants no navigation authority.
+         * expose no point geometry. For read-authorized outputs, the snapshot contains aggregate counts and terminal diagnostics.
+         * The snapshot carries historical evidence only and grants no navigation authority.
          */
         [[nodiscard]] std::optional<QueryDebugSnapshot> ReadDebugSnapshot(const Runtime::RuntimeSceneView &scene) const;
         /** @brief Checks the exact query/task owner and timing supplied at admission. */
