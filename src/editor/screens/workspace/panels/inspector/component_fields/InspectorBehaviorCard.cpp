@@ -2,13 +2,16 @@
 
 #include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Gameplay/BehaviorDescriptor.h"
+#include "InspectorAction.h"
 #include "InspectorComponentCard.h"
 #include "editor/gameplay/ReplicationInspectorProjection.h"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <variant>
 
 namespace Horo::Editor::InspectorPanelDetail {
@@ -96,18 +99,27 @@ namespace Horo::Editor::InspectorPanelDetail {
                             text(condition < conditions.size() ? conditions[condition] : "unavailable"));
             if (field.condition == Network::ReplicationCondition::Custom && field.customCondition)
                 summary += std::format(" {}", field.customCondition->Value());
+            std::format_to(std::back_inserter(summary), "\n{} {} · {} {} · {} {}.{}\n{} {} · {} {}", text("value_type"),
+                           field.valueType.Value(), text("codec"), field.codec.Value(), text("introduced"), field.introducedVersion.major,
+                           field.introducedVersion.minor, text("max_bytes"), field.limits.maximumEncodedBytes, text("max_elements"),
+                           field.limits.maximumElementCount);
             Ui::Hint(summary.c_str(), context.theme.fonts);
         }
 
         /** @brief Gameplay versions select the attachment. Wire compatibility is independent and comes only from the publication. */
-        void DrawBehaviorReplication(const ReplicationInspectorProjection &projection, const Gameplay::BehaviorComponent &attached,
-                                     const Gameplay::BehaviorDescriptor &descriptor, const EditorGuiContext &context) {
+        std::optional<ProjectPath> DrawBehaviorReplication(const ReplicationInspectorProjection &projection,
+                                                           const Gameplay::BehaviorComponent &attached,
+                                                           const Gameplay::BehaviorDescriptor &descriptor,
+                                                           const EditorGuiContext &context) {
             if (projection.stale || projection.duplicate || !attached.typeId.IsValid() || descriptor.typeId != attached.typeId ||
                 descriptor.schemaVersion != attached.schemaVersion)
-                return;
+                return std::nullopt;
+            const ProjectPath *source = nullptr;
+            std::size_t matchingSchemas{};
             for (const auto &schema : projection.schemas) {
                 if (schema.kind != ReplicationInspectorOwner::Behavior || schema.typeId != attached.typeId.Value())
                     continue;
+                ++matchingSchemas;
                 const auto &fonts = context.theme.fonts;
                 const auto heading = std::format("{} {} · {}.{}", ReplicationText.Text(context.localization, "schema"), schema.id.Value(),
                                                  schema.version.major, schema.version.minor);
@@ -122,7 +134,19 @@ namespace Horo::Editor::InspectorPanelDetail {
                 Ui::Hint(details.c_str(), fonts);
                 for (const auto &field : schema.fields)
                     DrawReplicationField(field, context);
+                if (schema.scripted && schema.scriptSource)
+                    source = &*schema.scriptSource;
             }
+            if (matchingSchemas != 1 || !source)
+                return std::nullopt;
+
+            ImGui::PushID(source->String().c_str());
+            const bool open =
+                InspectorFields::DrawAction(ReplicationText.Text(context.localization, "open_script").c_str(), context.theme.fonts, true);
+            ImGui::PopID();
+            if (open)
+                return *source;
+            return std::nullopt;
         }
 
         /** @brief Unresolved declarations belong to the project inventory and cannot identify the selected attachment. */
@@ -213,7 +237,7 @@ namespace Horo::Editor::InspectorPanelDetail {
         }
         ImGui::EndDisabled();
         if (replication && descriptor)
-            DrawBehaviorReplication(*replication, attached, *descriptor, context);
+            result.openScript = DrawBehaviorReplication(*replication, attached, *descriptor, context);
         return result;
     }
 }  // namespace Horo::Editor::InspectorPanelDetail

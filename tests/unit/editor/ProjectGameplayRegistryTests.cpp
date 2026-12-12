@@ -506,11 +506,14 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
         CHECK(row.module == schema.Value()->owner.value);
         if (row.id.Value() == 1001) {
             CHECK_FALSE(row.scripted);
+            CHECK_FALSE(row.scriptSource);
             CHECK(row.kind == Editor::ReplicationInspectorOwner::Component);
             CHECK(row.typeId == "game.tests.movement_settings");
         } else {
             CHECK(row.id.Value() == 42);
             CHECK(row.scripted);
+            REQUIRE(row.scriptSource);
+            CHECK(row.scriptSource->String() == "assets/scripts/Replicated.horo_script");
             CHECK(row.kind == Editor::ReplicationInspectorOwner::Behavior);
             CHECK(row.typeId == "game.script.replicated");
         }
@@ -529,6 +532,27 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
     }
     CHECK(metadata->Registered()->Schemas().size() == 2);
     CHECK(metadata->Inventory()->declarations.front().schema == ScriptSchema());
+}
+
+TEST_CASE("A restored Lua generation cannot redirect the inspector outside its project", "[editor][replication]") {
+    TemporaryProject project;
+    const auto source = WriteReplicatedScript(project);
+    auto registry = Editor::ProjectGameplayRegistry::Discover(project.root);
+    RequireValidRegistry(*registry);
+    auto generation = registry->CaptureLuaGeneration();
+    REQUIRE(generation.HasValue());
+    auto snapshot = std::move(generation).Value();
+    REQUIRE(snapshot.programs.size() == 1);
+    for (const auto &candidate :
+         {source.filename(), project.root.parent_path() / source.filename(), source.parent_path() / "other" / ".." / source.filename()}) {
+        snapshot.programs.front().source = candidate;
+        auto restored = Editor::ProjectGameplayRegistry::DiscoverNativeGeneration(project.root, snapshot);
+        const auto projection = restored->ReplicationProjection();
+        REQUIRE(projection);
+        REQUIRE(projection->schemas.size() == 1);
+        CHECK(projection->schemas.front().scripted);
+        CHECK_FALSE(projection->schemas.front().scriptSource);
+    }
 }
 
 TEST_CASE("editor inspection retains opaque missing code without inventing loaded module identities", "[editor][replication]") {

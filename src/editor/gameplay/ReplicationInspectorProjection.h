@@ -2,6 +2,7 @@
 /** @file ReplicationInspectorProjection.h
  * @brief Detached editor evidence for replication registrations. No source leases or runtime adapters.
  */
+#include "Horo/Foundation/Paths.h"
 #include "Horo/Network/ReplicationDeclarationPolicy.h"
 
 #include <cstdint>
@@ -39,6 +40,7 @@ namespace Horo::Editor {
         Network::ReplicationCompatibilityRange compatibility;
         std::string module;
         std::vector<ReplicationInspectorField> fields;
+        std::optional<ProjectPath> scriptSource{}; /**< Exact project-relative Lua source when known. */
     };
 
     /** @brief Immutable after publication. Diagnostics can refer to declarations with no loaded owner. */

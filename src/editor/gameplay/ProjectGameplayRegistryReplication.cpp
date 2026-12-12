@@ -1,4 +1,5 @@
 #include "Horo/Application/ProjectNetworkSettings.h"
+#include "Horo/Foundation/Utf8.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Gameplay/ReplicationRegistration.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
@@ -23,6 +24,24 @@ namespace Horo::Editor {
                     Matches(entry.error, ReplicationOwnerMissing) || Matches(entry.error, ReplicationRegistryFrozen))
                     projection.failed = true;
             }
+        }
+
+        /** @brief Preserve the discovered file spelling without exposing a host path or redirecting a normalized name. */
+        std::optional<ProjectPath> ScriptSource(const std::filesystem::path &root, const std::filesystem::path &source) {
+            if (root.empty() || source.extension() != ".horo_script")
+                return std::nullopt;
+            try {
+                const auto relative = source.lexically_relative(root).generic_u8string();
+                const std::string portable{relative.begin(), relative.end()};
+                if (portable.empty() || !IsValidUtf8ScalarSequence(portable) || portable.find('\0') != std::string::npos)
+                    return std::nullopt;
+                auto parsed = ProjectPath::Parse(portable);
+                if (parsed.HasValue() && parsed.Value().String() == portable)
+                    return std::move(parsed).Value();
+            } catch (const std::system_error &) {
+                // A source path that cannot be represented portably does not invalidate the descriptor.
+            }
+            return std::nullopt;
         }
 
         /** @brief Resolve only the typed authoring owner. Service registrations have no component or behavior selection. */
@@ -119,8 +138,16 @@ namespace Horo::Editor {
             auto acquired = program.AcquireReplication();
             if (acquired.HasError())
                 return Result<Network::ReplicationMetadataCapturePtr>::Failure(acquired.ErrorValue());
+            const auto priorRows = projection.schemas.size();
             if (auto copied = AppendSchemas(schemas, acquired.Value(), projection, true); copied.HasError())
                 return Result<Network::ReplicationMetadataCapturePtr>::Failure(copied.ErrorValue());
+            // Each Lua program owns a single declaration. Never infer a source from a module or type name.
+            if (projection.schemas.size() == priorRows + 1) {
+                auto &row = projection.schemas.back();
+                if (row.kind == ReplicationInspectorOwner::Behavior && row.typeId == program.Descriptor().typeId.Value() &&
+                    row.id == declaration->schema.id)
+                    row.scriptSource = ScriptSource(projectRoot_, luaSources_[index]);
+            }
             modules.push_back(declaration->schema.owner);
         }
         return Network::ReplicationMetadataCapture::Build(inventory, schemas, modules);

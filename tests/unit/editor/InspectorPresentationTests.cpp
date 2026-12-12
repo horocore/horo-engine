@@ -227,6 +227,7 @@ namespace {
                                                    .enabled = false};
         Gameplay::BehaviorDescriptor descriptor{.typeId = attached.typeId, .displayName = "Fixture"};
         ReplicationInspectorProjection projection;
+        std::optional<ProjectPath> openScript;
 
         ReplicationFrame() {
             for (const auto *locale : {"en-US", "tr-TR"})
@@ -272,6 +273,7 @@ namespace {
                 CHECK(card.edited == attached);
                 CHECK_FALSE(card.committed);
                 CHECK_FALSE(card.removeRequested);
+                openScript = card.openScript;
                 text = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
             });
@@ -299,6 +301,11 @@ TEST_CASE("Inspector displays only exact native or scripted behavior registratio
             CHECK(text.find(view.Label(scripted ? "scripted" : "native")) != std::string::npos);
             CHECK(text.find(view.Label("owner_only")) != std::string::npos);
             CHECK(text.find(view.Label("server")) != std::string::npos);
+            CHECK(text.find(view.Label("value_type") + " 200") != std::string::npos);
+            CHECK(text.find(view.Label("codec") + " 307") != std::string::npos);
+            CHECK(text.find(view.Label("introduced") + " 2.2") != std::string::npos);
+            CHECK(text.find(view.Label("max_bytes") + " 32") != std::string::npos);
+            CHECK(text.find(view.Label("max_elements") + " 1") != std::string::npos);
         }
         schema.kind = ReplicationInspectorOwner::Component;
         CHECK(view.Render(&view.projection).find("7182") == std::string::npos);
@@ -309,6 +316,58 @@ TEST_CASE("Inspector displays only exact native or scripted behavior registratio
         ++view.descriptor.schemaVersion;
         CHECK(view.Render(&view.projection).find("7182") == std::string::npos);
         --view.descriptor.schemaVersion;
+    }
+}
+
+TEST_CASE("Only the current matching Lua behavior can request replication source navigation",
+          "[editor][inspector][network][presentation]") {
+    ReplicationFrame view;
+    auto &schema = view.projection.schemas.front();
+    const auto source = ProjectPath::Parse("assets/scripts/Replicated.horo_script").Value();
+    for (const auto *locale : {"en-US", "tr-TR"}) {
+        view.ActivateLocale(locale);
+        schema.scripted = true;
+        schema.scriptSource = source;
+        view.Render(&view.projection);
+        CHECK_FALSE(view.openScript);
+        ImGuiID action{};
+        for (auto *window : ImGui::GetCurrentContext()->Windows)
+            if (window->Active && std::string_view{window->Name}.find("##BehaviorCard") != std::string_view::npos)
+                action = ImHashStr(view.Label("open_script").c_str(), 0, window->GetID(source.String().c_str()));
+        REQUIRE(action);
+        ImGui::ActivateItemByID(action);
+        view.Render(&view.projection);
+        REQUIRE(view.openScript);
+        CHECK(view.openScript->String() == source.String());
+
+        const auto rejected = [&] {
+            ImGui::ActivateItemByID(action);
+            view.Render(&view.projection);
+            CHECK_FALSE(view.openScript);
+        };
+        auto ambiguous = view.projection;
+        ambiguous.schemas.push_back(schema);
+        ambiguous.schemas.front().scriptSource = ProjectPath::Parse("assets/scripts/Other.horo_script").Value();
+        ImGui::ActivateItemByID(action);
+        view.Render(&ambiguous);
+        CHECK_FALSE(view.openScript);
+
+        view.projection.stale = true;
+        rejected();
+        view.projection.stale = false;
+        view.projection.duplicate = true;
+        rejected();
+        view.projection.duplicate = false;
+        schema.scripted = false;
+        rejected();
+        schema.scripted = true;
+        schema.typeId = "game.fixture.other";
+        rejected();
+        schema.typeId = view.attached.typeId.Value();
+        schema.scriptSource = ProjectPath::Parse("assets/scripts/Replacement.horo_script").Value();
+        rejected();
+        schema.scriptSource.reset();
+        rejected();
     }
 }
 

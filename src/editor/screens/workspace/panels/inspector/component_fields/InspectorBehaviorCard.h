@@ -2,8 +2,10 @@
 
 /** @file InspectorBehaviorCard.h @brief Shared editing view for one authored Behavior attachment. */
 
+#include "Horo/Foundation/Paths.h"
 #include "Horo/Gameplay/BehaviorComponent.h"
 
+#include <optional>
 #include <span>
 #include <string>
 
@@ -22,6 +24,7 @@ namespace Horo::Editor::InspectorPanelDetail {
         Gameplay::BehaviorComponent edited;
         bool committed{false};
         bool removeRequested{false};
+        std::optional<ProjectPath> openScript{}; /**< Read-only source navigation, independent of behavior edits. */
     };
 
     /** @brief Present project-wide declaration failures independently of the selected behavior.
@@ -36,7 +39,7 @@ namespace Horo::Editor::InspectorPanelDetail {
      * @param context Borrowed GUI services for the current draw.
      * @param customFields Fields already presented by a validated contribution.
      * @param replication Optional immutable type registrations for read-only inspection.
-     * @return Proposed draft, commit flag and remove gesture for host routing.
+     * @return Proposed draft, commit flag and remove or source navigation gesture for host routing.
      */
     [[nodiscard]] BehaviorCardResult DrawBehaviorCard(const Gameplay::BehaviorComponent &attached,
                                                       const Gameplay::BehaviorDescriptor *descriptor,

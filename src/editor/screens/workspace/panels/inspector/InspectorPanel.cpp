@@ -1,24 +1,26 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "Horo/Editor/SceneTransactionContext.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
+#include "EditorPlayState.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Foundation/PathUtils.h"
 #include "Horo/Gameplay/BehaviorDescriptor.h"
-#include "editor/core/document/SceneDocumentValidation.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
-#include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
 #include "component_fields/InspectorBehaviorCard.h"
 #include "component_fields/InspectorComponentWidgets.h"
+#include "contributions/InspectorContributionView.h"
+#include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
+#include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"
 #include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "navigation/NavigationInspectorView.h"
@@ -525,6 +527,14 @@ namespace Horo::Editor {
                 command.behaviorPayload = std::make_shared<const Gameplay::BehaviorComponent>(std::move(result.edited));
                 command.command = UpdateBehaviorOnObject;
                 command.objectPayload = object.id;
+            }
+            if (result.openScript && command.command == None && !viewModel.projectRoot.empty()) {
+                command.sourceOpenRequest = SourceOpenRequest{
+                    .path = Foundation::Paths::Resolve(WorkspaceNativePath(viewModel.projectRoot), *result.openScript),
+                    .origin = SourceOpenOrigin::Command,
+                    .mode = SourceOpenMode::EmbeddedOnly,
+                };
+                command.command = OpenSourceFile;
             }
             if (m_contributions)
                 m_contributions->Draw(attached.instanceId, command, context);
