@@ -9,6 +9,12 @@
 
 namespace Horo::Physics {
     namespace {
+        /** @brief Keep automatic issuance strictly above every bound or issued generation, without allocating a retirement list. */
+        void ConsumeWorldGeneration(std::uint64_t &next, std::uint64_t value) noexcept {
+            if (next != 0 && value >= next)
+                next = value == std::numeric_limits<std::uint64_t>::max() ? 0 : value + 1;
+        }
+
         /** @brief Forwards one copied native observation into the owner-thread bounded projection. */
         bool CaptureCanonicalContact(Detail::PhysicsEventProjection *context, const PhysicsContactObservation &observation) noexcept {
             return context != nullptr && context->TryCapture(observation);
@@ -298,7 +304,7 @@ namespace Horo::Physics {
         if (impl_->nextWorldIdentity == 0)
             return Result<PhysicsWorldId>::Failure(MakeError(PhysicsErrors::GenerationExhausted));
         const std::uint64_t issued = impl_->nextWorldIdentity;
-        impl_->nextWorldIdentity = issued == std::numeric_limits<std::uint64_t>::max() ? 0 : issued + 1;
+        ConsumeWorldGeneration(impl_->nextWorldIdentity, issued);
         return PhysicsWorldId::Create(issued);
     }
 
@@ -392,6 +398,7 @@ namespace Horo::Physics {
         }))
             return Result<void>::Failure(
                 MakeError(PhysicsErrors::WorldInvalid, "The world generation is already active in this Physics runtime."));
+        ConsumeWorldGeneration(impl_->runtime->nextWorldIdentity, identity.Value());
         impl_->identity = identity;
         impl_->state = static_cast<PhysicsWorldState>(state + 2U);
         return Result<void>::Success();

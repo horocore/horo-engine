@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <new>
 #include <span>
 #include <string_view>
@@ -44,6 +45,66 @@ namespace Horo::Physics {
             return Result<void>::Success();
         }
     }  // namespace
+
+    TEST_CASE("Runtime generation issuance cannot alias an active or retired host identity",
+              "[physics][qualification][headless][lifecycle][world-issuance]") {
+        const auto verify = [](PhysicsRuntimeMode mode) {
+            auto runtime = PhysicsRuntime::Create(mode).Value();
+            auto host = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+            auto candidate = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+            const auto one = PhysicsWorldId::Create(1).Value();
+            REQUIRE(host->Activate(one).HasValue());
+            const auto automatic = runtime->IssueWorldIdentity().Value();
+            CHECK(automatic != one);
+            REQUIRE(candidate->Activate(automatic).HasValue());
+            REQUIRE(host->Reset().HasValue());
+            const auto future = PhysicsWorldId::Create(800).Value();
+            REQUIRE(host->Activate(future).HasValue());
+            REQUIRE(host->UnloadScene().HasValue());
+            const auto next = runtime->IssueWorldIdentity().Value();
+            CHECK(next.Value() == 801);
+            REQUIRE(candidate->Reset().HasValue());
+            REQUIRE(candidate->Activate(next).HasValue());
+            if (mode == PhysicsRuntimeMode::Canonical)
+                Test::RequireError(candidate->QueueStructuralCommand(Command(1, 800, 7, 1)), PhysicsErrors::CommandOrderInvalid);
+        };
+        SECTION("Null host") {
+            verify(PhysicsRuntimeMode::Null);
+        }
+#if HORO_TEST_PHYSICS_NATIVE
+        SECTION("Canonical host") {
+            verify(PhysicsRuntimeMode::Canonical);
+        }
+#endif
+    }
+
+    TEST_CASE("The issuer must skip a host generation even after the last world is gone",
+              "[physics][qualification][headless][lifecycle][world-issuance]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Null).Value();
+        {
+            auto retired = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+            REQUIRE(retired->Activate(PhysicsWorldId::Create(1).Value()).HasValue());
+            REQUIRE(retired->UnloadScene().HasValue());
+        }
+        CHECK(runtime->IssueWorldIdentity().Value().Value() == 2);
+    }
+
+    TEST_CASE("Generation exhaustion is sticky and only a successful activation consumes the host generation",
+              "[physics][qualification][headless][lifecycle][world-issuance]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Null).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        const auto last = PhysicsWorldId::Create(std::numeric_limits<std::uint64_t>::max()).Value();
+        REQUIRE(world->Activate(runtime->IssueWorldIdentity().Value()).HasValue());
+        Test::RequireError(world->Activate(last), PhysicsErrors::InvalidState);
+        const auto reserved = runtime->IssueWorldIdentity().Value();
+        CHECK(reserved.Value() == 2);
+        REQUIRE(world->Reset().HasValue());
+        REQUIRE(world->Activate(last).HasValue());
+        Test::RequireError(runtime->IssueWorldIdentity(), PhysicsErrors::GenerationExhausted);
+        REQUIRE(world->Reset().HasValue());
+        REQUIRE(world->Activate(reserved).HasValue());
+        Test::RequireError(runtime->IssueWorldIdentity(), PhysicsErrors::GenerationExhausted);
+    }
 
     TEST_CASE("Physics null qualification preserves world isolation through reset and unload",
               "[physics][qualification][headless][lifecycle]") {

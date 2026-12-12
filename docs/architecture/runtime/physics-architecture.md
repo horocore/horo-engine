@@ -253,7 +253,12 @@ in dependency order. `Activate` binds a valid host-issued world generation witho
 native startup or successful-path allocation, rejects duplicate active identities,
 and transitions a prepared world exactly once. The host remains responsible for
 never reusing historical world generations and for publishing the complete scene
-bundle atomically; preparing a candidate does not publish identity or events.
+bundle atomically. Preparing a candidate publishes no identity or events.
+Within one runtime, `IssueWorldIdentity` advances beyond every successful
+explicit activation as well as previously issued identities. Lower reserved
+IDs may activate later without rewinding the issuer. Binding the maximum
+generation exhausts automatic issuance for the remaining runtime lifetime.
+Reset and unload never reopen an issued range.
 
 Runtime creation, preparation, activation and teardown are serialized on the Physics
 owner thread. Shutdown closes new admission immediately. Internal world leases keep
