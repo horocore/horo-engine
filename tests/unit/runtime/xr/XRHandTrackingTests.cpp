@@ -3,6 +3,7 @@
 #include "support/AllocationProbe.h"
 #include "support/xr/XRHandTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -400,6 +401,32 @@ namespace Horo::XR {
         stale = cutoff;
         stale.sampledAt = Value<XRRuntimeTime>(101);
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), stale, probes), XRErrors::TrackingSnapshotStale));
+    }
+
+    TEST_CASE("Interaction bounds must stay finite after placement in World space", "[xr][interaction]") {
+        HandFixture fixture;
+        auto pose = Pose(fixture.session);
+        pose.target.kind = XRSpaceKind::World;
+        constexpr float limit = std::numeric_limits<float>::max();
+        const float sign = GENERATE(-1.0F, 1.0F);
+        pose.components.positionMeters.value = Math::Vec3{sign * (limit / 2), 0, 0};
+        fixture.joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        const auto snapshot = XRTrackingSnapshot::Create(fixture.Descriptor(), fixture.session, Origin());
+        REQUIRE(snapshot.HasValue());
+        const auto cutoff = DescribeXRInteractionCutoff(snapshot.Value());
+        const XRInteractionProbe direct{fixture.device.id, XRHandJoint::Palm, XRInteractionDirectProbe{}, XRTrackingConfidence::High};
+        std::array probes{direct, direct};
+        SECTION("a ray can span the full range only when directed inward") {
+            probes.back().shape = XRInteractionRayProbe{{-sign, 0, 0}, limit};
+            REQUIRE(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes).HasValue());
+            probes.back().shape = XRInteractionRayProbe{{sign, 0, 0}, limit};
+        }
+        SECTION("a sphere must fit on both sides of the center") {
+            probes.back().shape = XRInteractionProximityProbe{limit / 2};
+            REQUIRE(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes).HasValue());
+            probes.back().shape = XRInteractionProximityProbe{limit};
+        }
+        CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::OperationInvalid));
     }
 
     TEST_CASE("A single hand joint cannot publish a retired generation of its World slot as its source", "[xr][interaction]") {

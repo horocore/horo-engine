@@ -101,12 +101,16 @@ namespace Horo::XR {
                     return Reject<XRInteractionShape>(XRErrors::OperationUnavailable);
                 // Unit magnitude on the dominant axis keeps normalization stable for every finite direction scale.
                 const auto direction = components.orientation.value->Rotate(Math::Normalize(local / scale));
+                if (!Math::IsFinite(point + direction * ray->maximumDistanceMeters))
+                    return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
                 return Result<XRInteractionShape>::Success(Math::Ray{point, direction, 0.0F, ray->maximumDistanceMeters});
             }
             if (const auto *proximity = std::get_if<XRInteractionProximityProbe>(&probe.shape)) {
-                if (!std::isfinite(proximity->radiusMeters) || proximity->radiusMeters <= 0)
+                const float radius = proximity->radiusMeters;
+                const Math::Vec3 extent{radius, radius, radius};
+                if (!std::isfinite(radius) || radius <= 0 || !Math::IsFinite(point - extent) || !Math::IsFinite(point + extent))
                     return Reject<XRInteractionShape>(XRErrors::OperationInvalid);
-                return Result<XRInteractionShape>::Success(Math::BoundingSphere{point, proximity->radiusMeters});
+                return Result<XRInteractionShape>::Success(Math::BoundingSphere{point, radius});
             }
             return Result<XRInteractionShape>::Success(point);
         }
