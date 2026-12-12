@@ -5,6 +5,7 @@
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Runtime/Save/SaveRestoreTransaction.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 #include <new>
@@ -103,7 +104,7 @@ namespace Horo::Runtime {
 
         class PreparedState final : public ICanonicalRestorePreparedState {};
 
-        class StagedParticipant final : public IStagedRestoreParticipant {
+        class StagedParticipant : public IStagedRestoreParticipant {
         public:
             StagedParticipant(std::string_view participant, ParticipantLog &log, const InjectedFailure failure = InjectedFailure::None,
                               const std::uint32_t schema = 1)
@@ -384,6 +385,91 @@ namespace Horo::Runtime {
 
         TEST_CASE("Final owner claim cannot recursively publish the transaction", "[unit][save][restore][final-gate]") {
             CheckFinalClaim(FinalClaimMode::Reenter, nullptr);
+        }
+
+        TEST_CASE("Resolved participant targets belong to the staged registry before owner fixups",
+                  "[unit][save][restore][participant-target]") {
+            using enum SaveRestoreReferenceDisposition;
+
+            class Resolver final : public IStagedRestoreReferenceResolver {
+            public:
+                explicit Resolver(SaveRestoreReferenceResult claim) : claim_(std::move(claim)) {}
+
+                Result<SaveRestoreReferenceContext> Resolve(const StagedRestoreContext &context,
+                                                            std::span<const StagedRestorePreparedParticipant>) override {
+                    return SaveRestoreReferenceContext::Create({context.sessionGeneration, context.registryGeneration, 27},
+                                                               std::span{&claim_, 1});
+                }
+
+            private:
+                SaveRestoreReferenceResult claim_;
+            };
+
+            class Consumer final : public StagedParticipant {
+            public:
+                using StagedParticipant::FixupReferences;
+                using StagedParticipant::StagedParticipant;
+
+                Result<void> FixupReferences(const ICanonicalRestoreDependencyLookup &dependencies,
+                                             const SaveRestoreReferenceView &references) override {
+                    REQUIRE(references.Find({1}) != nullptr);
+                    return StagedParticipant::FixupReferences(dependencies);
+                }
+            };
+
+            const auto check = [](SaveRestoreParticipantTarget target, SaveRestoreReferenceDisposition disposition, bool valid) {
+                const auto registry = Registry(
+                    {Descriptor("horo.test.consumer", 2), Descriptor("horo.test.provider", 1), Descriptor("horo.test.omitted", 3, false)});
+                ParticipantLog log;
+                std::vector<std::unique_ptr<IStagedRestoreParticipant>> staged;
+                staged.push_back(std::make_unique<Consumer>("horo.test.consumer", log));
+                staged.push_back(Candidate("horo.test.provider", log));
+                auto operation = Operation();
+                const auto handle = operation.Handle();
+                auto transaction =
+                    StagedRestoreTransaction::Create(Context(registry), std::move(operation), registry, std::move(staged)).Value();
+                SaveRestoreReferenceResult claim{Participant("horo.test.consumer"),
+                                                 {1},
+                                                 disposition,
+                                                 disposition != OptionalAbsent,
+                                                 target};
+                REQUIRE(transaction.SetReferenceResolver(std::make_unique<Resolver>(std::move(claim))).HasValue());
+                const auto prepared = transaction.Prepare();
+                if (valid) {
+                    REQUIRE(prepared.HasValue());
+                    REQUIRE(transaction.Activate(Activation(registry)).HasValue());
+                    CHECK(log.published.size() == 2);
+                    CHECK(log.rolledBack.empty());
+                } else {
+                    RequireError(prepared, SaveErrors::RestoreParticipantInvalid);
+                    CHECK(std::ranges::none_of(log.phases, [](const auto &phase) {
+                        return phase.ends_with(":fixup");
+                    }));
+                    CHECK(log.published.empty());
+                    CHECK(log.rollbackCalls == 2);
+                    CHECK(Snapshot(handle).IsTerminal());
+                }
+            };
+            const auto provider = Participant("horo.test.provider");
+            const auto omitted = Participant("horo.test.omitted");
+            SECTION("wrong schema") {
+                check({provider, Schema(2), Record(1)}, Resolved, false);
+            }
+            SECTION("another owner's record") {
+                check({provider, Schema(), Record(2)}, Remapped, false);
+            }
+            SECTION("registered but not prepared") {
+                check({omitted, Schema(), Record(3)}, Resolved, false);
+            }
+            SECTION("absent optional content") {
+                check({omitted, Schema(), Record(3)}, OptionalAbsent, true);
+            }
+            SECTION("exact declared record") {
+                check({provider, Schema(), Record(1)}, Remapped, true);
+            }
+            SECTION("participant without record selector") {
+                check({provider, Schema(), std::nullopt}, Resolved, true);
+            }
         }
 
         TEST_CASE("Foreign resolver faults roll back every applied owner with their original typed fault category",
