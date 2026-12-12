@@ -2454,6 +2454,21 @@ Horo Engine strictly isolates runtime gameplay AI (`HoroAI` / `HoroEngine::AI`) 
 - **Editor AI Agent Tooling (`AIA-001`)**: An authoring and development assistant embedded in `HoroEditor` using external or local large language models (LLMs) and the Model Context Protocol (MCP). It operates asynchronously on human authoring requests (code generation, scene inspection, asset imports) and is never compiled into runtime game packages or dedicated servers.
 - **Optional NPC LLM Dialogue Seam (`GAI-007.4`)**: Generative AI dialogue or narrative agents exist strictly as bounded, asynchronous gameplay service providers (`INpcDialogueService`). They communicate through network/async jobs with explicit fallback behaviors and never block the fixed simulation tick or hold raw pointers to ECS memory.
 
+
+Gameplay AI qualification (`GAI-007.6`) runs outside the production tick.
+The evaluation owner opens `AiEvaluationCapture` with an explicit run grant
+and records aggregate trial and pass counts for failure, bias, replay and
+offline scenarios. The grant binds the metric schema and exact digests of the
+provider, optional model, platform manifest and workload manifest. Record the
+inputs needed to reproduce a workload in its separately versioned manifest.
+
+Record and export recheck the same grant and its monotonic deadline. Withdrawal,
+expiry or a backward clock retires the capture. Export requires its own consent
+and a result for each scenario. The export owner must expire any detached copy
+at the same deadline. The report carries aggregate metrics and artifact
+identities. Raw observations, prompts, agent identities and blackboard values
+have no representation in the report.
+
 `NpcDialogueTurn` is the provider-independent admission contract in `HoroAI`.
 It copies only authored fact tokens allowed by the exact provider, destination,
 schema version and activation grant. The host keeps agent and turn identities

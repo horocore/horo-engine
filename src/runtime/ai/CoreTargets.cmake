@@ -44,6 +44,7 @@ add_library(HoroAI STATIC
     "${CMAKE_CURRENT_LIST_DIR}/api/DecisionNodeExecutor.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/AICapabilityDescriptors.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/AICanonicalState.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/api/AIEvaluationEvidence.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/AIReplayEvidence.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/BlackboardCanonicalState.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/api/AISceneComponents.cpp"
