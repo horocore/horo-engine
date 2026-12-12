@@ -60,7 +60,8 @@ namespace Horo::Input::Detail {
                 continue;
             const auto physical = PeekAccessibilityPhysical(cell.source, raw, previous, cell.device);
             const bool chordHeld = std::ranges::all_of(std::span(cell.source.chord).first(cell.source.chordSize), [&](const Key key) {
-                return raw.State(key).down;
+                const auto &state = raw.State(key);
+                return state.down && !state.released;  // Release and repress in one sample still break continuity.
             });
             const auto modifiers = OwnsKeyboardMouse(cell.player, keyboardMousePlayer) ? raw.modifiers : ModifierState{};
             const bool modifiersHeld = cell.policy.stickyModifiers || modifiers == cell.source.requiredModifiers;

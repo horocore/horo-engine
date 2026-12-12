@@ -187,6 +187,48 @@ namespace Horo::Input {
         REQUIRE(fixture.Sample(InputSampleTime{23}, true).value.pressed);
     }
 
+    TEST_CASE("An unread chord key release and repress interrupts a timed sticky hold",
+              "[input][accessibility][router][sticky][time]") {
+        const bool toggle = GENERATE(false, true);
+        const bool interrupted = GENERATE(false, true);
+        CAPTURE(toggle, interrupted);
+        MappingFixture fixture{{.stickyModifiers = true}};
+        InputBinding binding{.kind = BindingControlKind::Key, .key = Key::K, .chord = {Key::J}, .chordSize = 1,
+                             .requiredModifiers = {.control = true}};
+        binding.accessibility = {.digital = {.toggle = toggle, .holdMicroseconds = 10}, .stickyModifiers = true};
+        REQUIRE(fixture.input.Router().SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
+        REQUIRE_FALSE(fixture.Sample(InputSampleTime{0}, false).value.down);
+        const auto start = [&](const std::uint64_t time) {
+            fixture.Begin(InputSampleTime{time});
+            fixture.input.Collector().SetModifiers({.control = true});
+            static_cast<void>(fixture.input.CommitFrame());
+            fixture.Begin(InputSampleTime{time + 1});
+            fixture.input.Collector().SetModifiers({});
+            fixture.input.Collector().SetKey(Key::J, true);
+            fixture.input.Collector().SetKey(Key::K, true);
+            static_cast<void>(fixture.input.CommitFrame());
+            REQUIRE_FALSE(fixture.Read().value.down);
+        };
+        start(1);
+        fixture.Begin(InputSampleTime{5});
+        if (interrupted)
+            fixture.input.Collector().SetKey(Key::J, false);
+        fixture.input.Collector().SetKey(Key::J, true);
+        const auto &raw = fixture.input.CommitFrame();
+        REQUIRE(raw.State(Key::J).down);
+        REQUIRE(raw.State(Key::J).released == interrupted);
+        // Skip the action read for this sample while the primary key remains down.
+        const auto threshold = fixture.Sample(InputSampleTime{12}, true).value;
+        CHECK(threshold.pressed == !interrupted);
+        CHECK(threshold.down == !interrupted);
+        if (interrupted) {
+            REQUIRE_FALSE(fixture.Sample(InputSampleTime{13}, false).value.down);
+            start(14);
+            CHECK_FALSE(fixture.Sample(InputSampleTime{24}, true).value.pressed);
+            CHECK(fixture.Sample(InputSampleTime{25}, true).value.pressed);
+        }
+    }
+
     TEST_CASE("Timed toggles require a continuous hold even across unread samples", "[input][accessibility][router][time]") {
         MappingFixture fixture{
             {.digital = {.toggle = true, .holdMicroseconds = 10, .repeat = true, .repeatDelayMicroseconds = 20}}};
