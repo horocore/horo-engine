@@ -215,6 +215,7 @@ namespace Horo::AI {
                 BlackboardWrite,
                 ForeignRefresh,
                 ForeignActivation,
+                Despawn,
                 ForeignPoll
             };
             auto admission = Admission::Immediate;
@@ -242,6 +243,9 @@ namespace Horo::AI {
             }
             SECTION("a same-ID Scene cannot start the linked native provider") {
                 admission = Admission::ForeignActivation;
+            }
+            SECTION("despawn requires the original spatial owner to retire both endpoints") {
+                admission = Admission::Despawn;
             }
             SECTION("a same-ID Scene cannot consume the linked native provider's sensing tick") {
                 admission = Admission::ForeignPoll;
@@ -288,6 +292,37 @@ namespace Horo::AI {
             const auto activate = [&] {
                 return runtime.ActivatePerceptionAtSafePoint(view, spatial, execution);
             };
+            if (admission == Admission::Despawn) {
+                const auto previous = spatial.Current();
+                REQUIRE(previous->Inputs().listeners.size() == 1);
+                REQUIRE(previous->Inputs().sources.size() == 1);
+                const auto removed = std::array{*entity};
+                PerceptionSpatialBroadphase other;
+                auto implicit = runtime.MakeStructuralParticipant(descriptors);
+                auto foreign = runtime.MakeStructuralParticipant(descriptors, AiScenePerceptionGroupInput{other});
+                // Spatial endpoints already exist before the host starts polling native senses.
+                const AiAgentComponent added{.agent = MakeIdentity<AgentId>(2)};
+                const Runtime::RuntimeComponentSet components{.aiAgent = added, .aiController = controller.agent.controller};
+                const Runtime::RuntimeEntityView addition{.entity = {view.RuntimeId(), {1, 1}}, .components = &components};
+                ExpectError(implicit->Prepare(view, std::array{addition}, {}), AIErrors::PerceptionDependencyMissing);
+                REQUIRE(activate().HasValue());
+                ExpectError(foreign->Prepare(view, {}, removed), AIErrors::PerceptionDependencyMissing);
+                CHECK(spatial.Current() == previous);
+                CHECK(previous->ReadAuthorization()->IsCurrent());
+                REQUIRE(runtime.Find(agent.Value()).HasValue());
+
+                auto candidate = implicit->Prepare(view, {}, removed);
+                REQUIRE(candidate.HasValue());
+                REQUIRE(candidate.Value()->ValidatePublication().HasValue());
+                candidate.Value()->Publish();
+                REQUIRE(candidate.Value()->AfterPublication().HasValue());
+                CHECK_FALSE(previous->ReadAuthorization()->IsCurrent());
+                CHECK(spatial.Current()->Inputs().listeners.empty());
+                CHECK(spatial.Current()->Inputs().sources.empty());
+                CHECK(fixture.state->destroyed == 1);
+                ExpectError(runtime.Find(agent.Value()), AIErrors::HandleInvalid);
+                return;
+            }
             if (admission == Admission::ForeignRefresh || admission == Admission::ForeignActivation ||
                 admission == Admission::ForeignPoll) {
                 const auto replacement = Runtime::RuntimeScene::Create(definition.Value(), view.RuntimeId());

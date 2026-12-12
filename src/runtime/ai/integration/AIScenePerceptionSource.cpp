@@ -359,11 +359,12 @@ namespace Horo::AI {
 
     /** @copydoc Detail::PerceptionGroupPublication::Prepare */
     Result<std::optional<Detail::PerceptionGroupPublication>> Detail::PerceptionGroupPublication::Prepare(
-        const AiScenePerceptionGroupInput &input, const Runtime::RuntimeSceneView &scene,
+        PerceptionSpatialBroadphase &spatial, const std::optional<AiScenePerceptionGroupInput> &input,
+        const Runtime::RuntimeSceneView &scene,
         const std::span<const Runtime::RuntimeEntityView> created, const std::span<const Runtime::EntityRef> destroyed,
         const std::span<const AgentRuntimeState> additions, const Runtime::SceneStructuralHierarchyView &hierarchy) {
         using Publication = Result<std::optional<PerceptionGroupPublication>>;
-        const auto previous = input.spatial.Current();
+        const auto previous = spatial.Current();
         const auto retires = [destroyed](const auto &endpoint) {
             return std::ranges::find(destroyed, endpoint.entity) != destroyed.end();
         };
@@ -372,7 +373,9 @@ namespace Horo::AI {
             (previous && (std::ranges::any_of(previous->listeners_, retires) || std::ranges::any_of(previous->sources_, retires)));
         if (!changes)
             return Publication::Success(std::nullopt);
-        if (!previous || input.spatial.CurrentFor(scene) != previous)
+        if (input && &input->spatial != &spatial)
+            return Publication::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
+        if (!previous || spatial.CurrentFor(scene) != previous)
             return Publication::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (previous->Revision() == std::numeric_limits<std::uint64_t>::max())
             return Publication::Failure(MakeError(AIErrors::PerceptionSpatialLimitExceeded));
@@ -394,12 +397,12 @@ namespace Horo::AI {
         std::erase_if(listeners, inactive);
         std::erase_if(sources, inactive);
         if (!prospective.empty()) {
-            if (static_cast<bool>(input.positions) == static_cast<bool>(input.positionsWithHierarchy) ||
-                (input.positionsWithHierarchy && !hierarchy.find))
+            if (!input || static_cast<bool>(input->positions) == static_cast<bool>(input->positionsWithHierarchy) ||
+                (input->positionsWithHierarchy && !hierarchy.find))
                 return Publication::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
             std::ranges::sort(prospective, {}, &Runtime::RuntimeEntityView::entity);
-            const auto captured = input.positionsWithHierarchy ? input.positionsWithHierarchy(scene, prospective, hierarchy)
-                                                               : input.positions(scene, prospective);
+            const auto captured = input->positionsWithHierarchy ? input->positionsWithHierarchy(scene, prospective, hierarchy)
+                                                               : input->positions(scene, prospective);
             if (captured.HasError())
                 return Publication::Failure(captured.ErrorValue());
             const auto &positions = captured.Value();
@@ -413,10 +416,12 @@ namespace Horo::AI {
                 AppendEndpoints(agent, position->position, listeners, sources);
             }
         }
-        auto next = input.spatial.Prepare(scene, previous->Revision() + 1, listeners, sources, input.filtering, prospective);
+        // Pure removals reuse the exact published filtering policy and require no position callback.
+        const auto &filtering = input ? input->filtering : previous->Inputs().filtering;
+        auto next = spatial.Prepare(scene, previous->Revision() + 1, listeners, sources, filtering, prospective);
         if (next.HasError())
             return Publication::Failure(next.ErrorValue());
-        return Publication::Success(PerceptionGroupPublication{&input.spatial, previous, std::move(next).Value(), scene});
+        return Publication::Success(PerceptionGroupPublication{&spatial, previous, std::move(next).Value(), scene});
     }
 
     /** @copydoc Detail::PerceptionGroupPublication::IsCurrent */

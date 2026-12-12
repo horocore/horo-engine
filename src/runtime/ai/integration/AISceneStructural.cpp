@@ -345,9 +345,10 @@ namespace Horo::AI::Detail {
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(transfer.ErrorValue());
             if (auto capacity = ValidatePerceptionCapacity(state.agents, candidate->additions, candidate->removals); capacity.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(capacity.ErrorValue());
-            if (perception_) {
+            if (state.perceptionSpatial || perception_) {
+                auto &spatial = state.perceptionSpatial ? *state.perceptionSpatial : perception_->spatial;
                 auto preparedPerception =
-                    PerceptionGroupPublication::Prepare(*perception_, scene, created, destroyed, candidate->additions, hierarchy);
+                    PerceptionGroupPublication::Prepare(spatial, perception_, scene, created, destroyed, candidate->additions, hierarchy);
                 if (preparedPerception.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(preparedPerception.ErrorValue());
                 if (auto owner = candidate->ValidateOwner(); owner.HasError())

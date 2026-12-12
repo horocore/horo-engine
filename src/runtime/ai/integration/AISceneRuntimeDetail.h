@@ -99,7 +99,8 @@ namespace Horo::AI::Detail {
                                                                              std::span<const AgentRuntimeState> agents);
         /** @brief Projects exact new and surviving endpoints before any structural publication. */
         [[nodiscard]] static Result<std::optional<PerceptionGroupPublication>> Prepare(
-            const AiScenePerceptionGroupInput &input, const Runtime::RuntimeSceneView &scene,
+            PerceptionSpatialBroadphase &spatial, const std::optional<AiScenePerceptionGroupInput> &input,
+            const Runtime::RuntimeSceneView &scene,
             std::span<const Runtime::RuntimeEntityView> created, std::span<const Runtime::EntityRef> destroyed,
             std::span<const AgentRuntimeState> additions, const Runtime::SceneStructuralHierarchyView &hierarchy);
         /** @brief Fences a concurrent owner mutation during aggregate preparation. @return True for the same retained predecessor. */
@@ -139,7 +140,7 @@ namespace Horo::AI::Detail {
         std::unique_ptr<AiTaskScheduler> scheduler;
         std::optional<SceneDecisionReplayPending> decisionReplay;
         std::optional<AiScenePerceptionExecution> perceptionExecution;
-        const PerceptionSpatialBroadphase *perceptionSpatial{}; /**< Exact publisher borrowed for the same activation lifetime. */
+        PerceptionSpatialBroadphase *perceptionSpatial{}; /**< Exact publisher borrowed for the same activation lifetime. */
         std::uint64_t lastPerceptionTick{};
         std::size_t nextPerceptionAgent{};
         std::optional<Error> perceptionPollFailure; /**< Same-tick retries cannot replay native callbacks. */
