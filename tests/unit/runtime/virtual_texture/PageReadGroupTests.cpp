@@ -1,6 +1,9 @@
 #include "Horo/VirtualTexture/PageReadGroup.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "PageProviderFixture.h"
+
+#include <type_traits>
 
 namespace Horo::VirtualTexture {
     namespace {
@@ -43,11 +46,13 @@ namespace Horo::VirtualTexture {
         REQUIRE(delivered.HasValue());
         REQUIRE(delivered.Value());
         const auto &output = *delivered.Value();
-        CHECK(f.provider->Matches(f.scope.request, output.page));
-        CHECK(output.page.bytes.front() == std::byte{127});
-        REQUIRE(output.consumers.size() == 2);
-        CHECK(output.consumers[0].id == 1);
-        CHECK(output.consumers[1].id == 2);
+        const auto bytes = output.Borrow(*f.provider, f.scope, {1, f.first.Token()});
+        REQUIRE(bytes.HasValue());
+        CHECK(bytes.Value().front() == std::byte{127});
+        REQUIRE(output.Snapshot().ConsumerCount() == 2);
+        CHECK(output.ConsumerId(0) == 1);
+        CHECK(output.ConsumerId(1) == 2);
+        CHECK_FALSE(output.ConsumerId(2));
         CHECK(group->Poll(*f.provider, f.scope).HasError());
         CHECK(group->Join(*f.provider, f.scope, {3, {}}).HasError());
         CHECK(f.provider->BeginRead(f.scope.request).HasValue());
@@ -75,9 +80,93 @@ namespace Horo::VirtualTexture {
         const auto delivered = group->Poll(*f.provider, f.scope);
         REQUIRE(delivered.HasValue());
         REQUIRE(delivered.Value());
-        REQUIRE(delivered.Value()->consumers.size() == 1);
-        CHECK(delivered.Value()->consumers.front().id == survivor);
-        CHECK(f.provider->Matches(f.scope.request, delivered.Value()->page));
+        REQUIRE(delivered.Value()->Snapshot().ConsumerCount() == 1);
+        CHECK(delivered.Value()->ConsumerId(0) == survivor);
+        const auto token = survivor == 1 ? f.first.Token() : f.second.Token();
+        CHECK(delivered.Value()->Borrow(*f.provider, f.scope, {survivor, token}).HasValue());
+    }
+
+    TEST_CASE("Deferred use rechecks the full delivered scope and original consumer", "[vtx][demand][snapshot]") {
+        static_assert(!std::is_copy_constructible_v<DecodedPageDemand>);
+        static_assert(!std::is_aggregate_v<DecodedPageDemand>);
+        static_assert(!std::is_default_constructible_v<DecodedPageSnapshot>);
+        DemandFixture f;
+        auto group = f.Begin();
+        const PageConsumer first{1, f.first.Token()};
+        const PageConsumer second{2, f.second.Token()};
+        REQUIRE(group->Join(*f.provider, f.scope, second).HasValue());
+        f.jobs.Shutdown(ShutdownPolicy::Drain);
+        auto delivered = group->Poll(*f.provider, f.scope).Value();
+        REQUIRE(delivered);
+        group.reset();
+        const auto snapshot = delivered->Snapshot();
+        CHECK(snapshot.Scope() == f.scope);
+        CHECK(snapshot.DecodedBytes() == 4096);
+        REQUIRE(delivered->Borrow(*f.provider, f.scope, first).HasValue());
+
+        auto current = snapshot.Scope();
+        auto active = f.provider;
+        auto consumer = first;
+        SECTION("descriptor replaced") {
+            ++current.descriptorGeneration;
+        }
+        SECTION("new device generation") {
+            ++current.deviceGeneration;
+        }
+        SECTION("reservation replaced") {
+            ++current.reservation;
+        }
+        SECTION("reservation recycled") {
+            ++current.reservationGeneration;
+        }
+        SECTION("operation superseded") {
+            ++current.request.operation;
+        }
+        SECTION("provider reopened with identical bytes") {
+            active = f.texture.Create();
+        }
+        SECTION("unknown consumer with an admitted token") {
+            consumer.id = 3;
+        }
+        SECTION("same consumer ID and a different token") {
+            consumer.cancellation = second.cancellation;
+        }
+        const auto rejected = delivered->Borrow(*active, current, consumer);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        CHECK(snapshot.Scope() == f.scope);
+        f.first.RequestCancellation();
+        const auto cancelled = delivered->Borrow(*f.provider, f.scope, first);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(delivered->Borrow(*f.provider, f.scope, second).HasValue());
+        delivered.reset();
+        CHECK(snapshot.ConsumerCount() == 2);
+    }
+
+    TEST_CASE("CPU delivery and its detached snapshot do not pin retired provider storage", "[vtx][demand][snapshot]") {
+        Tests::ProviderFixture f;
+        Assets::MemoryAssetProvider published;
+        f.Publish(published);
+        const auto selection = f.Selection();
+        PageProviderSlot slot{selection.asset, f.limits, selection.maximumGenerationBytes};
+        auto pending = slot.Begin(selection).Value();
+        REQUIRE(pending.Prepare(published).HasValue());
+        f.request.generation = slot.Commit(std::move(pending), selection).Value();
+        const auto provider = slot.Current();
+        const PageReadScope scope{f.request, 3, 5, 7, 11};
+        const PageConsumer consumer{1, {}};
+        JobSystem jobs{{.workerCount = 0}};
+        auto group = PageReadGroup::Begin(*provider, jobs, scope, consumer, 1).Value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        const auto delivered = group->Poll(*provider, scope).Value();
+        REQUIRE(delivered);
+        const auto snapshot = delivered->Snapshot();
+        slot.Shutdown();
+        CHECK(slot.Drained());
+        CHECK(delivered->Borrow(*provider, scope, consumer).HasError());
+        CHECK(snapshot.Scope() == scope);
+        CHECK(snapshot.DecodedBytes() == 4096);
     }
 
     TEST_CASE("Demand cannot cross provider or host generations", "[vtx][demand]") {

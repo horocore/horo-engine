@@ -210,10 +210,17 @@ token. The ID remains charged until the operation ends to prevent stale rebinds.
 Poll at the owner safe point even when all demand may have cancelled. The final
 cancellation stops the underlying job there. An empty successful poll retains
 the provider slot. Terminal delivery transfers one decoded buffer and the live
-consumer list exactly once. Recheck tokens before deferred use. The owner
-retains the decoded byte charge until the last consumer releases the buffer.
-This establishes only the Decoded stage of ADR-166. Mapping and residency
-require their own later acknowledgements.
+consumer list exactly once. The owner retains the decoded byte charge until
+the last consumer releases the buffer.
+
+For deferred use, keep the move-only delivery alive. Its detached
+`DecodedPageSnapshot` records the exact scope, decoded bytes and consumer
+count at delivery without keeping storage or the provider alive. At each
+owner safe point call `Borrow` with the current provider, current host scope
+and original consumer registration. Discard the span before leaving that
+safe point. Reopening identical content, replacing a reservation or cancelling
+a consumer invalidates its access. This establishes only the Decoded stage
+of ADR-166. Mapping and residency require their own later acknowledgements.
 
 ### Provider replacement and publication
 

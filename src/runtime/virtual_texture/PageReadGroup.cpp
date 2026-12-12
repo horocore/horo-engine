@@ -12,6 +12,27 @@ namespace Horo::VirtualTexture {
         }
     }  // namespace
 
+    /** @copydoc DecodedPageDemand::ConsumerId */
+    std::optional<std::uint64_t> DecodedPageDemand::ConsumerId(const std::size_t index) const noexcept {
+        if (index >= consumers_.size())
+            return std::nullopt;
+        return consumers_[index].id;
+    }
+
+    /** @copydoc DecodedPageDemand::Borrow */
+    Result<std::span<const std::byte>> DecodedPageDemand::Borrow(const PageProvider &active, const PageReadScope &current,
+                                                                const PageConsumer &consumer) const & {
+        using Return = Result<std::span<const std::byte>>;
+        if (scope_ != current || !active.Matches(current.request, page_))
+            return Return::Failure(MakeError(ImportErrors::Stale));
+        const auto registration = std::ranges::find(consumers_, consumer);
+        if (registration == consumers_.end())
+            return Return::Failure(MakeError(ImportErrors::Stale, "Use the original page consumer registration."));
+        if (Cancelled(*registration))
+            return Return::Failure(MakeError(ExtractionCancelled));
+        return Return::Success(page_.bytes);
+    }
+
     /** @copydoc PageReadGroup::PageReadGroup */
     PageReadGroup::PageReadGroup(PageReadScope scope, const std::size_t maximumConsumers)
         : scope_(std::move(scope)), maximumConsumers_(maximumConsumers) {
@@ -89,7 +110,7 @@ namespace Horo::VirtualTexture {
         std::erase_if(consumers_, Cancelled);
         if (consumers_.empty())
             return Return::Failure(MakeError(ExtractionCancelled));
-        return Return::Success(DecodedPageDemand{std::move(*result.Value()), std::move(consumers_)});
+        return Return::Success(DecodedPageDemand{scope_, std::move(result).Value().value(), std::move(consumers_)});
     }
 
     /** @copydoc PageReadGroup::Shutdown */
