@@ -176,6 +176,32 @@ namespace Horo::AI {
                 CHECK(harness.Capture() == original);
                 CHECK(harness.runtime.Find(harness.handle).Value().hasRunningTask);
             }
+            SECTION("asset references must have valid identities before they enter the record") {
+                auto candidate = original;
+                auto &entry = RestoreHarness::Blackboard(candidate).entries.front();
+                BlackboardStoredAssetReference reference;
+                const auto assign = [&entry](const BlackboardStoredAssetReference &asset, const bool collection) {
+                    if (collection) {
+                        BlackboardCollectionValue values{.elementKind = BlackboardValueKind::AssetReference, .count = 1};
+                        values.elements.front() = asset;
+                        entry.value = values;
+                    } else {
+                        entry.value = BlackboardScalarValue{asset};
+                    }
+                };
+                for (const bool collection : {false, true}) {
+                    assign(reference, collection);
+                    ExpectError(EncodeAiCanonicalStateRecord(candidate, limit), AIErrors::CanonicalStateInvalid);
+                    auto valid = reference;
+                    valid.canonicalBytes.back() = 1;
+                    assign(valid, collection);
+                    const auto encoded = EncodeAiCanonicalStateRecord(candidate, limit);
+                    REQUIRE(encoded.HasValue());
+                    const auto decoded = DecodeAiCanonicalStateRecord(encoded.Value(), limit);
+                    REQUIRE(decoded.HasValue());
+                    CHECK(decoded.Value() == candidate);
+                }
+            }
             SECTION("duplicate keys and Scene-local entity projections cannot enter a Save record") {
                 auto invalid = original;
                 auto &entries = RestoreHarness::Blackboard(invalid).entries;
