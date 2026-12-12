@@ -64,6 +64,19 @@ namespace Horo::XR {
                    capability == VisibilityMask || capability == SpaceWarp;
         }
 
+        [[nodiscard]] constexpr bool ValidFallback(const XRFeatureRequest &feature) noexcept {
+            if (feature.kind >= XRFeatureRequirementKind::Count || feature.fallback >= XRFeatureFallback::Count)
+                return false;
+            if (feature.kind == XRFeatureRequirementKind::Optional)
+                return feature.fallback == XRFeatureFallback::Disable ||
+                       (feature.fallback == XRFeatureFallback::BaselineProjection && AllowsProjectionFallback(feature.capability));
+            return feature.fallback == XRFeatureFallback::None;
+        }
+
+        [[nodiscard]] bool IsReservedExtra(const XRFeatureProfile profile, const XRCapability capability) noexcept {
+            return IsPostOne(capability) && !IsProfileRequired(profile, capability);
+        }
+
         [[nodiscard]] constexpr bool IsOptionalOne(const XRFeatureProfile profile, const XRCapability capability) noexcept {
             using enum XRCapability;
             if (profile == XRFeatureProfile::FoveatedInsetProjection && (capability == SpaceWarp || capability == FixedFoveation))
@@ -91,7 +104,10 @@ namespace Horo::XR {
                 return false;
             std::array<bool, FeatureCount> seen{};
             for (const XRFeatureRequest &feature : request.features) {
-                if (!RuntimeInternal::ValidExtraRequest(request.profile, feature) || seen[static_cast<std::size_t>(feature.capability)])
+                const bool valid = IsReservedExtra(request.profile, feature.capability)
+                                       ? ValidFallback(feature)
+                                       : RuntimeInternal::ValidExtraRequest(request.profile, feature);
+                if (!valid || seen[static_cast<std::size_t>(feature.capability)])
                     return false;
                 seen[static_cast<std::size_t>(feature.capability)] = true;
             }
@@ -146,16 +162,12 @@ namespace Horo::XR {
     /** @copydoc RuntimeInternal::ValidExtraRequest */
     bool RuntimeInternal::ValidExtraRequest(const XRFeatureProfile profile, const XRFeatureRequest &feature) noexcept {
         if (!IsKnown(feature.capability) || IsPostOne(feature.capability) || !IsOptionalOne(profile, feature.capability) ||
-            IsProfileRequired(profile, feature.capability) || feature.kind >= XRFeatureRequirementKind::Count ||
-            feature.fallback >= XRFeatureFallback::Count)
+            IsProfileRequired(profile, feature.capability) || !ValidFallback(feature))
             return false;
         if (feature.capability == XRCapability::SpaceWarp)
             return (feature.kind == XRFeatureRequirementKind::Optional && feature.fallback == XRFeatureFallback::BaselineProjection) ||
                    (feature.kind == XRFeatureRequirementKind::Disabled && feature.fallback == XRFeatureFallback::None);
-        if (feature.kind == XRFeatureRequirementKind::Optional)
-            return feature.fallback == XRFeatureFallback::Disable ||
-                   (feature.fallback == XRFeatureFallback::BaselineProjection && AllowsProjectionFallback(feature.capability));
-        return feature.fallback == XRFeatureFallback::None;
+        return true;
     }
 
     /** @copydoc XRFeaturePlan::XRFeaturePlan */
@@ -204,12 +216,12 @@ namespace Horo::XR {
             return {StaleSystem, XRCapability::Count, {}, std::nullopt};
         if (evidence.Revision() != expectedRevision)
             return {StaleRevision, XRCapability::Count, {}, std::nullopt};
-        for (const XRFeatureRequest &feature : request.features) {
-            if (IsPostOne(feature.capability) && !IsProfileRequired(request.profile, feature.capability))
-                return {UnsupportedPath, feature.capability, evidence.State(feature.capability), std::nullopt};
-        }
         if (!ValidRequestShape(request))
             return {InvalidRequest, XRCapability::Count, {}, std::nullopt};
+        for (const XRFeatureRequest &feature : request.features) {
+            if (IsReservedExtra(request.profile, feature.capability))
+                return {UnsupportedPath, feature.capability, evidence.State(feature.capability), std::nullopt};
+        }
         if (!LimitsFit(request.requestedLimits, evidence.Limits()))
             return {CapacityExceeded, XRCapability::Count, {}, std::nullopt};
 
