@@ -73,11 +73,50 @@ namespace Horo::Application {
         }
     }
 
+    /** @copydoc InspectSaveArchivePage */
+    Result<SaveInspectionPage> InspectSaveArchivePage(const ValidatedSaveArchive &archive, const SaveInspectionQuery &query) {
+        using Outcome = Result<SaveInspectionPage>;
+        const auto entries = archive.Directory().Entries();
+        const auto &participants = archive.Manifest().participants;
+        if (query.limit == 0 || query.limit > MaximumSaveInspectionPageSize || query.offset >= entries.size() ||
+            (query.offset != 0 && !query.expectedContent))
+            return Outcome::Failure(MakeError(SaveErrors::StorageOperationInvalid));
+        const auto content = archive.Integrity().archiveContent;
+        if (query.expectedContent && *query.expectedContent != content)
+            return Outcome::Failure(MakeError(SaveErrors::SlotGenerationConflict));
+        try {
+            SaveInspectionPage page{.content = content, .offset = query.offset};
+            const auto selected = entries.subspan(query.offset, std::min(query.limit, entries.size() - query.offset));
+            page.entries.reserve(selected.size());
+            for (const auto &entry : selected) {
+                const auto participant = std::ranges::lower_bound(participants, entry.owner, {}, &SaveManifestParticipant::participant);
+                if (participant == participants.end() || participant->participant != entry.owner)
+                    return Outcome::Failure(MakeError(SaveErrors::ArchiveDirectoryInvalid));
+                const auto record = std::ranges::lower_bound(participant->chunks, entry.record);
+                if (record == participant->chunks.end() || *record != entry.record)
+                    return Outcome::Failure(MakeError(SaveErrors::ArchiveDirectoryInvalid));
+                page.entries.push_back({.participantIndex = static_cast<std::size_t>(participant - participants.begin()),
+                                        .recordIndex = static_cast<std::size_t>(record - participant->chunks.begin()),
+                                        .participantVersion = participant->schemaVersion,
+                                        .required = participant->required,
+                                        .codec = entry.codec,
+                                        .storedBytes = entry.storedByteLength,
+                                        .decodedBytes = entry.decodedByteLength});
+            }
+            if (query.offset + selected.size() < entries.size())
+                page.nextOffset = query.offset + selected.size();
+            return Outcome::Success(std::move(page));
+        } catch (const std::bad_alloc &) {
+            return Outcome::Failure(MakeError(SaveErrors::ArchiveAllocationFailed));
+        }
+    }
+
     /** @copydoc InspectSaveArchiveCopy */
     Result<SaveArchiveInspection> InspectSaveArchiveCopy(const Platform::IProjectReadFiles &files,
                                                          const Platform::ProjectReadContext &context, const SaveGameSlotId slot,
-                                                         const std::optional<SlotGenerationId> expected, const SaveInspectionDepth depth) {
-        if (!slot.IsValid() || (expected && !expected->IsValid()) ||
+                                                         const std::optional<SlotGenerationId> expected, const SaveInspectionDepth depth,
+                                                         const std::optional<SaveInspectionQuery> page) {
+        if ((page && depth != SaveInspectionDepth::Metadata) || !slot.IsValid() || (expected && !expected->IsValid()) ||
             (depth != SaveInspectionDepth::Metadata && depth != SaveInspectionDepth::Chunks))
             return Inspection::Failure(MakeError(SaveErrors::StorageOperationInvalid));
         try {
@@ -96,6 +135,13 @@ namespace Horo::Application {
             const auto &header = archive.Header();
             if (header.slot != slot || (expected && *expected != header.slotGeneration))
                 return Inspection::Failure(MakeError(SaveErrors::SlotGenerationConflict));
+            std::optional<SaveInspectionPage> projected;
+            if (page) {
+                auto selected = InspectSaveArchivePage(archive, *page);
+                if (selected.HasError())
+                    return Inspection::Failure(selected.ErrorValue());
+                projected = std::move(selected).Value();
+            }
             if (depth == SaveInspectionDepth::Chunks) {
                 if (auto verified = VerifyChunks(archive, context); verified.HasError())
                     return Inspection::Failure(verified.ErrorValue());
@@ -114,7 +160,8 @@ namespace Horo::Application {
                                         .chunks = archive.Directory().Entries().size(),
                                         .archiveBytes = copy.text->size(),
                                         .decodedBytes = decodedBytes,
-                                        .signaturePresent = archive.Signature().algorithm != SaveArchiveSignatureAlgorithm::None});
+                                        .signaturePresent = archive.Signature().algorithm != SaveArchiveSignatureAlgorithm::None,
+                                        .page = std::move(projected)});
         } catch (const std::bad_alloc &) {
             return Inspection::Failure(MakeError(SaveErrors::ArchiveAllocationFailed));
         }

@@ -302,6 +302,28 @@ The external-copy profile has no live catalog, migration, deletion or write
 authority. Existing runtime slot directories and hidden generations remain
 outside this workflow.
 
+To inspect participant and record references, request 1–32 entries per page.
+When `hasMore` is true, use `nextOffset` and `archiveHash` from the result.
+A replaced copy fails the hash check even if it reused the same generation.
+
+```sh
+horo-engine save inspect --archive-root "$copies" --slot "$slot" --page-size 16 --output=json
+horo-engine save inspect --archive-root "$copies" --slot "$slot" --page-size 16 --offset "$nextOffset" --archive-hash "$archiveHash" --output=json
+```
+
+`pageEntryCount` bounds the `entry0`, `entry1`, … field groups in canonical
+directory order. `ParticipantIndex` and `RecordIndex` are zero-based positions in
+the manifest and that participant's record list. Other fields show schema
+version, required status, codec ID and declared stored and decoded byte counts.
+Only a verified archive content hash is shown. No game-defined names, record
+identifiers, payload previews or unverified per-record digests are exposed.
+Framing, integrity or directory failure returns a typed error without a page.
+
+`InspectSaveArchivePage` borrows a reader-admitted archive and copies only the
+requested scalar rows. A new CLI invocation still reads one bounded external
+file into its own immutable snapshot before admission. It never allocates the
+decoded payload to inspect metadata.
+
 Exit 2 indicates invalid arguments, 3 malformed or mismatched archive data,
 4 an unavailable reader or verifier, 5 a storage read failure, 6 unsafe access,
 7 cancellation and 8 a deadline. Use the structured error code for details.

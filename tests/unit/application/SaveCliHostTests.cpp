@@ -1,6 +1,7 @@
 #include "../runtime/save/SaveArchiveReaderTestHelpers.h"
 #include "../runtime/save/SaveFilesystemTestSupport.h"
 #include "CliHostErrorTranslation.h"
+#include "Horo/Application/SaveArchiveInspection.h"
 #include "Horo/Cli/CliErrors.h"
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "SaveCliHost.h"
@@ -32,7 +33,8 @@ namespace Horo::Application::Internal {
                 REQUIRE(file.good());
             }
 
-            CliTerminalResult Run(std::string action, std::string id = {}, std::string generation = {}, CancellationToken stop = {}) const {
+            CliTerminalResult Run(std::string action, std::string id = {}, std::string generation = {}, CancellationToken stop = {},
+                                  std::vector<CliParsedOption> options = {}) const {
                 const auto descriptors = DescribeSaveCommands();
                 const std::vector<CliCapabilityId> grants{{"horo.save.inspect"}};
                 auto registry = CliCommandRegistry::Create(descriptors, {.activeHost = CliHostKind::HoroEngine,
@@ -57,6 +59,8 @@ namespace Horo::Application::Internal {
                     request.options.push_back({.name = "slot", .values = {{.value = std::move(id)}}});
                 if (!generation.empty())
                     request.options.push_back({.name = "generation", .values = {{.value = std::move(generation)}}});
+                for (auto &option : options)
+                    request.options.push_back(std::move(option));
                 return std::move(dispatcher)
                     .Value()
                     .Dispatch(request, {.invocation = {1}, .configuration = &configuration.Value(), .cancellation = stop});
@@ -158,6 +162,105 @@ namespace Horo::Application::Internal {
                 std::ofstream(fixture.root / (name + ".horosave"));
             }
             CheckExit(fixture.Run("list"), Hosts::ExitCategory::Validation);
+        }
+
+        TEST_CASE("Save inspection pages bind manifest references to the exact archive content", "[save-cli][save-inspection]") {
+            SaveCliFixture fixture;
+            fixture.Write(MakeArchiveWithUnknown(false, std::byte{1}, "private-build"));
+            const CliParsedOption size{.name = "page-size", .values = {{.value = std::int64_t{1}}}};
+            const auto first = fixture.Run("inspect", fixture.slot, {}, {}, {size});
+            CHECK(std::get<std::int64_t>(Field(first, "pageEntryCount")) == 1);
+            CHECK(std::get<std::int64_t>(Field(first, "entry0ParticipantIndex")) == 0);
+            CHECK(std::get<std::int64_t>(Field(first, "entry0ParticipantVersion")) == 1);
+            CHECK(std::get<bool>(Field(first, "entry0Required")));
+            CHECK(std::get<std::int64_t>(Field(first, "entry0RecordIndex")) == 0);
+            CHECK(std::get<std::int64_t>(Field(first, "entry0StoredBytes")) == 4);
+            const auto digest = std::get<std::string>(Field(first, "archiveHash"));
+            REQUIRE(ParseSha256(digest).HasValue());
+            const CliParsedOption fence{.name = "archive-hash", .values = {{.value = digest}}};
+            const CliParsedOption offset{.name = "offset", .values = {{.value = std::get<std::int64_t>(Field(first, "nextOffset"))}}};
+            const auto second = fixture.Run("inspect", fixture.slot, {}, {}, {size, offset, fence});
+            CHECK(std::get<std::int64_t>(Field(second, "entry0ParticipantIndex")) == 1);
+            CHECK(std::get<std::int64_t>(Field(second, "entry0ParticipantVersion")) == 9);
+            CHECK_FALSE(std::get<bool>(Field(second, "entry0Required")));
+            CHECK(std::get<std::int64_t>(Field(second, "entry0RecordIndex")) == 0);
+            CHECK(std::get<std::int64_t>(Field(second, "entry0DecodedBytes")) == 3);
+            CHECK_FALSE(std::get<bool>(Field(second, "hasMore")));
+            for (const auto &field : second.Outcome().Value().fields)
+                if (const auto *value = std::get_if<std::string>(&field.value))
+                    CHECK((*value == fixture.slot || *value == Header().slotGeneration.ToString() || *value == digest));
+            CheckExit(fixture.Run("inspect", fixture.slot, {}, {}, {size, offset}), Hosts::ExitCategory::Usage);
+            CheckExit(fixture.Run("inspect", fixture.slot, {}, {},
+                                  {size, fence, {.name = "offset", .values = {{.value = std::int64_t{2}}}}}),
+                      Hosts::ExitCategory::Validation);
+            fixture.Write(MakeArchiveWithUnknown(false, std::byte{2}, "private-build"));
+            CheckExit(fixture.Run("inspect", fixture.slot, {}, {}, {size, offset, fence}), Hosts::ExitCategory::Validation);
+        }
+
+        TEST_CASE("Large admitted archives page without any chunk read work", "[save-cli][save-inspection]") {
+            auto manifest = Manifest();
+            auto &owner = manifest.participants.front();
+            owner.chunks.clear();
+            const std::vector<std::byte> bytes(64U << 10U, std::byte{42});
+            const auto digest = ComputeSha256(bytes);
+            std::vector<PreservedSaveChunk> chunks;
+            for (std::size_t n = 1; n <= 129; ++n) {
+                const auto record = Id<SaveRecordId>(static_cast<std::uint8_t>(n));
+                owner.chunks.push_back(record);
+                chunks.push_back({.entry = {.record = record,
+                                            .owner = owner.participant,
+                                            .storedByteLength = bytes.size(),
+                                            .decodedByteLength = bytes.size(),
+                                            .decodedHash = digest},
+                                  .storedBytes = bytes});
+            }
+            const auto written = SaveArchiveContainerWriter::Write(Header(), manifest, chunks, V<ArchiveFormatVersion>(1));
+            REQUIRE(written.HasValue());
+            const auto source = written.Value().Bytes();
+            const auto initial = ComputeSha256(source);
+            SaveArchiveReaderLimits limits;
+            limits.maximumReadWorkBytes = 3 * source.size();
+            const auto archive = SaveArchiveReader{limits}.Read(source);
+            REQUIRE(archive.HasValue());
+            SaveInspectionQuery query{.limit = MaximumSaveInspectionPageSize};
+            std::size_t observed{};
+            for (std::size_t pageIndex = 0; pageIndex < 5; ++pageIndex) {
+                const auto page = InspectSaveArchivePage(archive.Value(), query);
+                REQUIRE(page.HasValue());
+                CHECK(page.Value().offset == observed);
+                CHECK(page.Value().entries.size() == (pageIndex == 4 ? 1 : MaximumSaveInspectionPageSize));
+                for (const auto &row : page.Value().entries) {
+                    CHECK(row.participantIndex == 0);
+                    CHECK(row.recordIndex == observed);
+                    ++observed;
+                }
+                CHECK(page.Value().nextOffset.has_value() == (pageIndex < 4));
+                if (!page.Value().nextOffset)
+                    break;
+                query.offset = *page.Value().nextOffset;
+                query.expectedContent = page.Value().content;
+            }
+            CHECK(observed == chunks.size());
+            CHECK(archive.Value().SelectChunk(owner.chunks.front()).HasError());
+            CHECK(ComputeSha256(source) == initial);
+        }
+
+        TEST_CASE("Save inspection respects page bounds and never claims decoded validation", "[save-cli][save-inspection]") {
+            SaveCliFixture fixture;
+            auto archive = MakeArchive();
+            archive.bytes[archive.chunkEntryOffset + 164] ^= std::byte{1};
+            Rehash(archive);
+            fixture.Write(archive);
+            const CliParsedOption size{.name = "page-size", .values = {{.value = std::int64_t{32}}}};
+            const auto inspected = fixture.Run("inspect", fixture.slot, {}, {}, {size});
+            CHECK(std::get<std::int64_t>(Field(inspected, "pageEntryCount")) == 1);
+            CheckExit(fixture.Run("validate", fixture.slot), Hosts::ExitCategory::Validation);
+            for (const auto limit : {0, 33, -1})
+                CheckExit(fixture.Run("inspect", fixture.slot, {}, {}, {{.name = "page-size", .values = {{.value = std::int64_t{limit}}}}}),
+                          Hosts::ExitCategory::Usage);
+            archive.bytes.back() ^= std::byte{1};
+            fixture.Write(archive);
+            CheckExit(fixture.Run("inspect", fixture.slot, {}, {}, {size}), Hosts::ExitCategory::Validation);
         }
 
         TEST_CASE("Save CLI has no mutation or live namespace authority", "[save-cli]") {
