@@ -2527,11 +2527,15 @@ namespace Horo::Editor {
                     return;
                 }
                 ImGui::TextWrapped("%s", LocalizedText(locale, "context_review").c_str());
-                if (contextPreview_->Viewport()) {
+                const bool viewportReview = contextPreview_->Viewport().has_value();
+                const bool destinationVisible = !viewportReview || IsReviewableOllamaEndpoint(endpoint_);
+                if (viewportReview) {
                     const auto width = ImGui::GetContentRegionAvail().x;
-                    if (IsReviewableOllamaEndpoint(endpoint_)) {
+                    if (destinationVisible) {
                         Ui::WrappedText(width, LocalizedText(locale, "endpoint"), Theme::Muted(), fonts);
                         Ui::WrappedText(width, endpoint_, Theme::Text(), fonts);
+                    } else if (!endpoint_.empty()) {
+                        Ui::WrappedText(width, LocalizedText(locale, "invalid"), Theme::ConsoleWarning(), fonts);
                     }
                     if (!model_.empty()) {
                         Ui::WrappedText(width, LocalizedText(locale, "model"), Theme::Muted(), fonts);
@@ -2547,7 +2551,7 @@ namespace Horo::Editor {
                 if (DrawViewportComponentChoice(locale))
                     return;
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                if (Button(locale, "context_approve", CanSendPrompt() && !exhausted)) {
+                if (Button(locale, "context_approve", destinationVisible && CanSendPrompt() && !exhausted)) {
                     const bool selected = ReviewSelectionCurrent();
                     auto approved = std::exchange(contextPreview_, std::nullopt);
                     if (selected && approved->Approve())

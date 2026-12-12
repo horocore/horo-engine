@@ -2068,12 +2068,21 @@ namespace {
         CHECK(changed.find(FirstModel) == std::string::npos);
 
         fixture.Enter("##Endpoint", InvalidAddress);
+        fixture.Activate("###context_approve");
         const auto invalid = reviewText();
+        CHECK(invalid.find(label("invalid")) != std::string::npos);
+        CHECK(invalid.find("camera.position = [4, 5, 6]") != std::string::npos);
         CHECK(invalid.find("example-name") == std::string::npos);
         CHECK(invalid.find("example-secret") == std::string::npos);
         CHECK(invalid.find("example-query") == std::string::npos);
         CHECK(invalid.find("example-fragment") == std::string::npos);
         CHECK(invalid.find(NextAddress) == std::string::npos);
+
+        fixture.Enter("##Endpoint", NextAddress);
+        const auto corrected = reviewText();
+        CHECK(corrected.find(NextAddress) != std::string::npos);
+        CHECK(corrected.find(label("invalid")) == std::string::npos);
+        CHECK(corrected.find("camera.position = [4, 5, 6]") != std::string::npos);
         fixture.Activate("###context_cancel");
         CHECK(fixture.DrawnText(width).find(label("context_review")) == std::string::npos);
     }
