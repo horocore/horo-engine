@@ -357,6 +357,65 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(fixture.ai.PublishPerceptionAtSafePoint(replacementScene, 3, replacementPositions.Value(), broadphase).HasValue());
         }
 
+        TEST_CASE("Headless AI health exposes preserved controllers without executing a decision provider",
+                  "[prefab][integration][ai][health][host]") {
+            using namespace Network;
+            const auto controller = AI::TestSupport::MakeFixture(1, 11, 1, 0);
+            Runtime::SceneDefinitionBuilder source{{7}, {1}};
+            source.Add({.object = {1}, .components = {.aiAgent = controller.agent.agent, .aiController = controller.agent.controller}});
+            auto definition = std::move(source).Build();
+            REQUIRE(definition.HasValue());
+            JobSystem jobs{{1, 8}};
+            Assets::MemoryAssetProvider bytes;
+            Assets::AssetLoadService loader{jobs, bytes};
+            Assets::AssetRegistry registry;
+            const Internal::HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{3}};
+            Internal::HeadlessSceneActivationInput input{Physics::PhysicsRuntimeMode::Canonical, Physics::Settings(), registry, loader,
+                                                         load};
+            input.aiSettings.missingController = AI::AiMissingControllerPolicy::PreserveInactive;
+            auto role = NetworkProjectRole::Standalone;
+            NetworkModeWorld world{NetworkModeWorldKind::Standalone, {7}};
+            bool degraded = true;
+            SECTION("standalone") {}
+            SECTION("standalone with an explicit controller catalog") {
+                input.aiControllers = std::span{&controller.descriptor, 1};
+                input.aiSettings.missingController = AI::AiMissingControllerPolicy::Reject;
+                degraded = false;
+            }
+            SECTION("dedicated authority") {
+                role = NetworkProjectRole::DedicatedServer;
+                world.kind = NetworkModeWorldKind::AuthorityServer;
+            }
+            SECTION("a listen client holds only inert agent identities") {
+                role = NetworkProjectRole::ListenServer;
+                world.kind = NetworkModeWorldKind::Client;
+            }
+            const auto composed = Internal::ComposeHeadlessSceneNetworkServices(std::make_shared<const Runtime::RuntimeSceneDefinition>(
+                                                                                    std::move(definition).Value()),
+                                                                                std::move(input));
+            REQUIRE(composed.HasValue());
+            const auto &health = composed.Value().aiHealth;
+            REQUIRE(health);
+            const auto built = composed.Value().factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Scene)](
+                {NetworkModeServiceKind::Scene, role, {}, world.kind, world.scene});
+            REQUIRE(built.HasValue());
+            CHECK_FALSE(health(world, 0));
+            REQUIRE(built.Value()->Prepare().HasValue());
+            REQUIRE(built.Value()->Activate().HasValue());
+            const auto report = health(world, 0);
+            if (world.kind == NetworkModeWorldKind::Client) {
+                CHECK_FALSE(report);
+            } else {
+                REQUIRE(report);
+                CHECK(report->degraded == degraded);
+                CHECK(report->degradedAgents == (degraded ? 1 : 0));
+                CHECK(report->evaluated == 0);
+                CHECK(report->perceptionListeners == 0);
+            }
+            built.Value()->Shutdown();
+            CHECK_FALSE(health(world, 0));
+        }
+
         TEST_CASE("Configured headless Scene requires authored Perception endpoints and authoritative positions",
                   "[prefab][integration][ai][perception][host]") {
             using namespace Network;

@@ -720,7 +720,9 @@ namespace Horo::Application::Internal {
         /** @brief Looks up the exact live authoritative record within the host's bounded world slots. */
         std::optional<HeadlessAiHealth> ReadAiHealth(const WorldOwners &owners, const Network::NetworkModeWorld world,
                                                      const std::uint64_t committedTick) {
-            if (std::this_thread::get_id() != owners.owner || owners.retirementStarted)
+            using Kind = Network::NetworkModeWorldKind;
+            if (std::this_thread::get_id() != owners.owner || owners.retirementStarted ||
+                (world.kind != Kind::Standalone && world.kind != Kind::AuthorityServer))
                 return std::nullopt;
             for (const auto &slot : owners.known) {
                 const auto record = slot.lock();
@@ -894,7 +896,10 @@ namespace Horo::Application::Internal {
                                               [owners](std::uint32_t maximumRecords) {
             return owners->PollRetirement(maximumRecords);
         }};
-        if (owners->configured->cookedDecisions || owners->configured->perceptionPositions) {
+        // An unavailable controller can leave a degraded roster even with no decision or perception provider.
+        const auto &configured = *owners->configured;
+        if (configured.cookedDecisions || configured.perceptionPositions || !configured.aiControllers.empty() ||
+            configured.aiSettings.missingController == AI::AiMissingControllerPolicy::PreserveInactive) {
             composition.aiHealth = [owners](const Network::NetworkModeWorld world, const std::uint64_t tick) {
                 return ReadAiHealth(*owners, world, tick);
             };
