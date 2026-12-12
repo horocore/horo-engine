@@ -580,8 +580,9 @@ TEST_CASE("A stale approved source review prevents the isolated build from start
     CHECK(processes.calls == 0U);
 }
 
-TEST_CASE("An isolated build rechecks approved sources after configure before launching compile", "[unit][gameplay][build]") {
-    TerminalProcessRunner processes{ProcessTerminationReason::Exited};
+TEST_CASE("An isolated build rejects stale review evidence after configure completes or times out", "[unit][gameplay][build]") {
+    const auto outcome = GENERATE(ProcessTerminationReason::Exited, ProcessTerminationReason::TimedOut);
+    TerminalProcessRunner processes{outcome};
     GameplayBuildFixture fixture{processes};
     auto request = fixture.Request();
     request.validateSources = [&processes](const CancellationToken &) {

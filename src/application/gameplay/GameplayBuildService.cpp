@@ -362,7 +362,7 @@ namespace Horo::Application {
             if (executed.HasError())
                 return ResolvePhaseFailure(*session, executed.ErrorValue());
             if (executed.Value().reason == ProcessTerminationReason::TimedOut)
-                return Result<void>::Failure(MakeError(TimedOutDescriptor));
+                return ResolvePhaseFailure(*session, MakeError(TimedOutDescriptor));
             if (executed.Value().reason == ProcessTerminationReason::Cancelled)
                 return Result<void>::Failure(MakeError(CancelledDescriptor));
 
