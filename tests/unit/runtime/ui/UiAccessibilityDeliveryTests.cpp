@@ -171,6 +171,40 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("Accessibility actions retain the presented modal activation even across extractor replacement",
+                  "[runtime_ui][accessibility][platform]") {
+            auto tree = MakeTree();
+            auto graph = Focus(tree);
+            ProjectionFixture fixture;
+            const auto source = Descriptor(tree);
+            const UiFocusModalDescriptor modal{tree.Find(Stable<UiElementId>(5)).Value(), Stable<UiElementId>(5), Stable<UiElementId>(4)};
+            const auto opened = graph.PushModal(modal).Value();
+            const auto first = MakeExtractor(tree).Extract(tree, source, fixture.View(), graph).Value();
+            const auto target = first.Find(Stable<UiElementId>(4)).Value();
+            UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
+                                                 source.treeRevision, source.interactionRevision, source.semanticRevision,
+                                                 target, Action(4), {}, graph.Owner().scope};
+            RequireError(ValidateUiAccessibilityActionRequest(first, request), UiErrors::AccessibilityActionStale);
+            request.activeModal = first.FocusState()->activeModal;
+            REQUIRE(ValidateUiAccessibilityActionRequest(first, request).HasValue());
+
+            REQUIRE(graph.PopModal(opened.modal).HasValue());
+            const auto closed = MakeExtractor(tree).Extract(tree, source, fixture.View(), graph).Value();
+            RequireError(ValidateUiAccessibilityActionRequest(closed, request), UiErrors::AccessibilityActionStale);
+            const auto reopened = graph.PushModal(modal).Value();
+            REQUIRE(reopened.modal != opened.modal);
+            const auto second = MakeExtractor(tree).Extract(tree, source, fixture.View(), graph).Value();
+            REQUIRE(second.Find(Stable<UiElementId>(4)).Value() == target);
+            RequireError(ValidateUiAccessibilityActionRequest(second, request), UiErrors::AccessibilityActionStale);
+            request.activeModal = second.FocusState()->activeModal;
+            const auto before = accessibilityAllocations.load();
+            const auto accepted = ValidateUiAccessibilityActionRequest(second, request);
+            const auto after = accessibilityAllocations.load();
+            REQUIRE(accepted.HasValue());
+            CHECK(after == before);
+            RequireError(ValidateUiAccessibilityActionRequest(first, request), UiErrors::AccessibilityActionStale);
+        }
+
         TEST_CASE("Accessibility rejects stale audience and contradictory focus candidates before publication",
                   "[runtime_ui][accessibility][focus]") {
             auto tree = MakeTree();

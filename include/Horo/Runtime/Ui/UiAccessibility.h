@@ -366,6 +366,7 @@ namespace Horo::Runtime::Ui {
         UiAccessibilityActionId action;
         UiAccessibilityValueInput argument;
         std::optional<UiFocusScope> audience{}; /**< Copy the presented graph scope. Absent only for graphless snapshots. */
+        std::optional<UiFocusModalId> activeModal{}; /**< Exact presented top modal activation, absent outside a modal. */
     };
 
     class UiAccessibilityExtractor;

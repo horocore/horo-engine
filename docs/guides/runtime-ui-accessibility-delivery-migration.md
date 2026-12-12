@@ -30,13 +30,16 @@ text and focus evidence through graph reload/shutdown. Extraction without a grap
 remains available for noninteractive semantic consumers; it has no focus-order or
 audience evidence. Mixing it with graph publication cancels prior scoped speech.
 
-`UiAccessibilityActionRequest` now ends with an optional `audience` field.
+`UiAccessibilityActionRequest` ends with optional `audience` and `activeModal` fields.
 Rebuild clients and adapters. When forming a request, copy the presented
 snapshot's `FocusOwner()->scope` if it has a focus owner. Leave the field empty
 only for snapshots without a focus graph. A shared focus layer still has a
 scope even when it has no individual player. The UI owner rejects mismatched
 or missing scope as stale, including when both audiences share every node ID
-and revision. Do not fill the field from the destination at dequeue time.
+and revision. Copy `FocusState()->activeModal` from the presented snapshot when a focus
+graph exists. Leave it empty outside a modal. Reopening the same dialog creates
+a new activation even if an extractor replacement reuses the element and
+semantic revisions. Never fill either field from the destination at dequeue time.
 
 `UiFocusSnapshot` now includes `modalRoot`. Code manually constructing an active
 modal snapshot must supply the matching root target; obtain snapshots from the
