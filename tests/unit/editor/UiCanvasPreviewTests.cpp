@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"
 #include "UiCanvasPreview.h"
@@ -18,7 +19,8 @@ namespace {
     }
 
     UiDocument Document(bool profiles = false, const UiElementPresentation *presentation = nullptr,
-                        UiPresentationProfileSelector selector = {.formFactor = UiPresentationFormFactor::Handheld}) {
+                        UiPresentationProfileSelector selector = {.formFactor = UiPresentationFormFactor::Handheld},
+                        const UiLocalizedAssetReference *localized = nullptr) {
         UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(1).Value()};
         REQUIRE(builder
                     .AddCanvas({.id = Id<UiCanvasId>(2),
@@ -47,6 +49,8 @@ namespace {
                          {{Id<UiPresentationProfileId>(5), 1, selector, {{panel.id, compact}}}}})
                     .HasValue());
         }
+        if (localized)
+            REQUIRE(builder.AddLocalizedAsset(*localized).HasValue());
         auto source = std::move(builder).Build();
         REQUIRE(source.HasValue());
         return std::move(source).Value();
@@ -552,4 +556,78 @@ TEST_CASE("Preview preserves typed missing style and intrinsic capability failur
     CHECK(SerializeUiDocument(source).Value() == before);
     REQUIRE(BuildUiCanvasPreview(Document(), {}, Instance(), nullptr, &problem).HasValue());
     CHECK_FALSE(problem);
+}
+
+TEST_CASE("Canvas preview resolves only the simulated locale against the pinned registry", "[ui_canvas][preview][localization]") {
+    const auto french = UiLocaleTag::Parse("fr").Value();
+    const auto german = UiLocaleTag::Parse("de").Value();
+    const auto selected = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto other = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
+    const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+    const auto reference =
+        UiLocalizedAssetReference::Create(type, UiLocalizedAssetFallbackPolicy::Required, {{french, selected}, {german, other}}).Value();
+    const auto document = Document(false, nullptr, {}, &reference);
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    REQUIRE(BuildUiCanvasPreview(document, state, instance).Value().localizedAssets.empty());
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(
+        UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr-CA").Value(), french}).Value());
+    std::optional<Assets::AssetRegistry> registry{std::in_place};
+    Assets::AssetRecord image{selected, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
+                              ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
+    REQUIRE(registry->Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot pinned{.assets = registry->Snapshot()};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto preview = BuildUiCanvasPreview(document, state, instance, &pinned, &problem);
+    REQUIRE(preview.HasValue());
+    REQUIRE(preview.Value().localizedAssets.size() == 1);
+    CHECK(preview.Value().localizedAssets.front() == selected);
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({german}).Value());
+    REQUIRE(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasError());
+    REQUIRE(problem);
+    CHECK(problem->code.Value() == UiErrors::AssetMissing.code.Value());
+    CHECK(problem->category == UiDiagnosticCategory::Document);
+    REQUIRE(problem->correlationCount == 2);
+    CHECK(std::get<UiDocumentId>(problem->correlation[0].value) == document.Id());
+    CHECK(std::get<UiCanvasId>(problem->correlation[1].value) == document.Canvases().front().id);
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({french}).Value());
+    image.type = Assets::AssetTypeId::Parse("core.font").Value();
+    REQUIRE(registry->Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot replaced{.assets = registry->Snapshot()};
+    REQUIRE(BuildUiCanvasPreview(document, state, instance, &replaced, &problem).HasError());
+    REQUIRE(problem);
+    CHECK(problem->code.Value() == UiErrors::AssetTypeMismatch.code.Value());
+    registry.reset();
+    CHECK(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasValue());
+    CHECK_FALSE(problem);
+}
+
+TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", "[ui_canvas][preview][localization]") {
+    using enum UiLocalizedAssetFallbackPolicy;
+    const auto policy = GENERATE(Required, UseNeutral, Omit);
+    const auto variant = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto neutral = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
+    const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+    const auto reference = UiLocalizedAssetReference::Create(type, policy, {{UiLocaleTag::Parse("fr").Value(), variant}},
+                                                            policy == UseNeutral ? std::optional{neutral} : std::nullopt).Value();
+    const auto document = Document(false, nullptr, {}, &reference);
+    UiCanvasPreviewState state;
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(
+        UiLocaleFallbackChain::Create({UiLocaleTag::Parse("de").Value()}).Value());
+    Assets::AssetRegistry registry;
+    Assets::AssetRecord image{neutral, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
+                              ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
+    REQUIRE(registry.Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot resources{.assets = registry.Snapshot()};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto preview = BuildUiCanvasPreview(document, state, Instance(), &resources, &problem);
+    if (policy == Required) {
+        REQUIRE(preview.HasError());
+        REQUIRE(problem);
+        CHECK(problem->code.Value() == UiErrors::LocalizedAssetUnavailable.code.Value());
+    } else {
+        REQUIRE(preview.HasValue());
+        REQUIRE(preview.Value().localizedAssets.size() == 1);
+        CHECK(preview.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
+    }
 }

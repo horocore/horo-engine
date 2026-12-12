@@ -6,6 +6,7 @@
 
 #include "Horo/Runtime/Ui/UiCanvasSpace.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
+#include "Horo/Runtime/Ui/UiLocalization.h"
 #include "Horo/Runtime/Ui/UiPresentationProfiles.h"
 
 #include <array>
@@ -49,6 +50,9 @@ namespace Horo::Editor {
         static constexpr int MaximumScalePercent = 300;
         int userScalePercent{100}; /**< Virtual Runtime UI user scale, independent of editor zoom. */
 
+        /** @brief Optional immutable simulation supplied by the session, independent of the editor display language. */
+        std::shared_ptr<const Runtime::Ui::UiLocaleFallbackChain> assetLocales;
+
         /** @brief Resolves the virtual input devices independently of the physical editor host.
          * @return Explicit capability set (including None), or the selected preview preset.
          */
@@ -86,5 +90,7 @@ namespace Horo::Editor {
         std::vector<UiCanvasPreviewBox> boxes;
         std::vector<Runtime::Ui::UiElementId> focusOrder; /**< Stable IDs in the preview graph's initial participation order. */
         std::shared_ptr<const UiCanvasSpatialPreview> spatial; /**< Isolated owner-thread evidence for selection changes. */
+        /** @brief Stable IDs in document reference order, null for omitted slots. Empty when simulation is disabled. */
+        std::vector<std::optional<Assets::AssetId>> localizedAssets;
     };
 }  // namespace Horo::Editor

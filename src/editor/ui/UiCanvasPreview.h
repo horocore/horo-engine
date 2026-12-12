@@ -16,7 +16,7 @@ namespace Horo::Editor {
     /** @brief Resolve device evidence and run the Runtime UI layout authority outside draw work.
      * @param source Canonical immutable authored document. @param state Session preview values.
      * @param ownership Exact document workspace incarnation, isolated from game runtime ownership.
-     * @param resources Optional committed style resources.
+     * @param resources Pinned assets for selected locale variants and optional committed styles.
      * @param problem Optional retained diagnostic. Reset on every evaluation; filled only for a supported Runtime UI failure.
      * @param styleProblem Optional exact rejected override ID; reset before every evaluation.
      * @return Evaluated boxes or the original typed resolution/layout failure.

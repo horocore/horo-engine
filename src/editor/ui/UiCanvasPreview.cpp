@@ -41,6 +41,29 @@ namespace Horo::Editor {
             }
         }
 
+        /** @brief Resolve only the simulated variant and retain stable IDs without borrowing locale or registry storage. */
+        Result<void> ResolvePreviewAssets(const UiDocument &source, const UiLocaleFallbackChain &locales,
+                                          const UiInspectorResourceSnapshot *resources, UiCanvasPreview &preview) {
+            preview.localizedAssets.reserve(source.LocalizedAssets().size());
+            for (const auto &reference : source.LocalizedAssets()) {
+                const auto selection = reference.Resolve(locales);
+                if (selection.HasError())
+                    return Result<void>::Failure(selection.ErrorValue());
+                if (!selection.Value()) {
+                    preview.localizedAssets.emplace_back(std::nullopt);
+                    continue;
+                }
+                const auto id = selection.Value()->asset;
+                const auto *record = resources ? resources->assets.Find(id) : nullptr;
+                if (!record)
+                    return Result<void>::Failure(MakeError(UiErrors::AssetMissing));
+                if (record->type != reference.ExpectedType())
+                    return Result<void>::Failure(MakeError(UiErrors::AssetTypeMismatch));
+                preview.localizedAssets.emplace_back(id);
+            }
+            return Result<void>::Success();
+        }
+
         UiCanvasViewportEvidence Viewport(const UiCanvasPreviewState &state) {
             UiCanvasViewportEvidence result;
             using enum UiCanvasPreviewDevice;
@@ -394,6 +417,11 @@ namespace Horo::Editor {
                 return Result<UiCanvasPreview>::Failure(std::move(error));
             };
             UiCanvasPreview result;
+            if (state.assetLocales) {
+                const auto assets = ResolvePreviewAssets(source, *state.assetLocales, resources, result);
+                if (assets.HasError())
+                    return fail(UiDiagnosticCategory::Document, assets.ErrorValue());
+            }
             result.viewport = Viewport(state);
             const auto resolved = ResolveUiScreenCanvasWithEvidence(source.Canvases().front(), result.viewport);
             if (resolved.HasError())
