@@ -265,7 +265,7 @@ namespace Horo::Runtime::SaveMigrationDetail {
     [[nodiscard]] Result<void> AppendRoute(SaveMigrationPlan &plan, const std::vector<const SaveMigrationDefinition *> &route,
                                            const SaveMigrationLimits &limits);
     [[nodiscard]] Sha256Digest CatalogIdentity(const std::vector<SaveMigrationDefinition> &definitions);
-    [[nodiscard]] Sha256Digest RouteIdentity(const SaveMigrationPlan &plan);
+    [[nodiscard]] Sha256Digest RouteIdentity(const SaveMigrationPlan &plan, const SaveMigrationSource &source);
     [[nodiscard]] Result<SaveMigrationPlan> PlanSnapshot(const SaveMigrationRegistrySnapshot &snapshot, const SaveMigrationSource &source,
                                                          const SaveMigrationSupportDescriptor &support, const SaveMigrationLimits &limits,
                                                          const std::vector<SaveMigrationDefinition> &definitions,

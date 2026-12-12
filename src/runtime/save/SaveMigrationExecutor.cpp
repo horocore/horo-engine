@@ -387,10 +387,16 @@ namespace Horo::Runtime {
                                                        const SaveMigrationLimits &limits) {
             if (!ValidLimits(limits) || plan.registryGeneration == 0 || plan.definitions.size() > limits.maximumPlanSteps ||
                 plan.sourceArchiveFormat != source.archiveFormatVersion || plan.sourceSaveSchema != source.saveSchemaVersion ||
-                plan.sourceProductCompatibility != source.productCompatibility || plan.routeIdentity != RouteIdentity(plan))
+                plan.sourceProductCompatibility != source.productCompatibility ||
+                plan.participantTargets.size() != source.participants.size())
                 return Result<void>::Failure(
                     MigrationError(SaveErrors::MigrationPlanInvalid, "Migration plan does not bind to its supplied source or limits."));
-            return ValidateState(source, limits);
+            if (auto validated = ValidateState(source, limits); validated.HasError())
+                return validated;
+            if (plan.routeIdentity != RouteIdentity(plan, source))
+                return Result<void>::Failure(
+                    MigrationError(SaveErrors::MigrationPlanInvalid, "Migration route does not match the supplied source inventory."));
+            return Result<void>::Success();
         }
 
         /** @brief Executes and validates a bounded migration candidate without publishing it. */
