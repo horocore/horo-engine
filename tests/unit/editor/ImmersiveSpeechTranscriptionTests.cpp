@@ -1578,6 +1578,45 @@ namespace Horo::Editor {
             CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
         }
 
+        TEST_CASE("Immersive capture preserves publication order across pose and timing-only records", "[agent][immersive][speech]") {
+            using Record = ImmersiveSpatialCaptureStatus;
+            using enum ImmersiveCommandStatus;
+            SpeechFixture fixture;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            const auto pose = SpatialObservation(context, 2, 1'005'000, 1'010'000);
+            const auto earlier = SpatialObservation(context, 1, 0, 0).cutoff;
+            const auto current = SpatialObservation(context, 3, 0, 0).cutoff;
+            const ImmersiveControllerPress outside{Transcript().end, Transcript().end};
+            auto other = pose.candidate.device;
+            ++other.slot.index;
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            SECTION("a late timing-only record cannot leave a newer pose eligible") {
+                REQUIRE(capture.Record(context, std::span{&pose, 1}) == Record::Recorded);
+                CHECK(capture.RecordUnlocatedPress(earlier, other, outside) == Record::OutOfOrder);
+            }
+            SECTION("a late pose cannot be inserted before a timing-only record") {
+                REQUIRE(capture.RecordUnlocatedPress(current, other, outside) == Record::Recorded);
+                CHECK(capture.Record(context, std::span{&pose, 1}) == Record::OutOfOrder);
+            }
+            SECTION("both controllers may contribute to the same publication") {
+                REQUIRE(capture.RecordUnlocatedPress(pose.cutoff, other, outside) == Record::Recorded);
+                REQUIRE(capture.Record(context, std::span{&pose, 1}) == Record::Recorded);
+                capture.Seal();
+                CHECK(capture.Assemble(speech, current).status == Aligned);
+                return;
+            }
+            CHECK(capture.RecordUnlocatedPress(current, other, outside) == Record::OutOfOrder);
+            capture.Seal();
+            CHECK(capture.Assemble(speech, current).status == AmbiguousTiming);
+            const auto preview = capture.AssemblePreview(speech, current);
+            REQUIRE(preview.status == SpeechOnlySpatialRejected);
+            REQUIRE(preview.envelope);
+            CHECK(preview.envelope->Spatial().empty());
+            CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
+        }
+
         TEST_CASE("Timing-only presses share the XR publication timeline across controllers", "[agent][immersive][speech]") {
             using enum ImmersiveCommandStatus;
             SpeechFixture fixture;

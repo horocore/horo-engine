@@ -219,7 +219,8 @@ namespace Horo::Editor {
         StaleContext,
         CapacityExceeded,
         UnmeasuredPress,
-        PointingSourceRetired
+        PointingSourceRetired,
+        OutOfOrder
     };
 
     /** @brief Fixed storage for admitted XR evidence during one listening operation.

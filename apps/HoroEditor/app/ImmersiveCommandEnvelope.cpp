@@ -515,6 +515,12 @@ namespace Horo::Editor {
             failure_ = Status::CapacityExceeded;
             return Status::CapacityExceeded;
         }
+        // Separate histories lose their interleaving at seal. Check the other stream before copying this batch.
+        if (!observations.empty() && unlocatedCount_ &&
+            !OrderedCutoffs(unlocatedPresses_[unlocatedCount_ - 1].cutoff, observations.front().cutoff)) {
+            failure_ = Status::OutOfOrder;
+            return *failure_;
+        }
         std::ranges::copy(observations, std::span{observations_}.subspan(count_).begin());
         count_ += observations.size();
         return Status::Recorded;
@@ -551,6 +557,10 @@ namespace Horo::Editor {
         }
         if (count_ + unlocatedCount_ == observations_.size()) {
             failure_ = Status::CapacityExceeded;
+            return *failure_;
+        }
+        if (count_ && !OrderedCutoffs(observations_[count_ - 1].cutoff, cutoff)) {
+            failure_ = Status::OutOfOrder;
             return *failure_;
         }
         unlocatedPresses_[unlocatedCount_++] = {cutoff, device, *interval};
@@ -594,7 +604,7 @@ namespace Horo::Editor {
             return {SpatialCaptureOpen, {}};
         if (failure_ == ImmersiveSpatialCaptureStatus::CapacityExceeded)
             return {CapacityExceeded, {}};
-        if (failure_ == ImmersiveSpatialCaptureStatus::UnmeasuredPress)
+        if (failure_ == ImmersiveSpatialCaptureStatus::UnmeasuredPress || failure_ == ImmersiveSpatialCaptureStatus::OutOfOrder)
             return {AmbiguousTiming, {}};
         if (PointingSourceRetired())
             return {InvalidSpatialEvidence, {}};
