@@ -1,11 +1,13 @@
 #include "Horo/Physics/PhysicsCollisionSchema.h"
 #include "PhysicsStateWorldTestSupport.h"
 #include "PhysicsWorldInternal.h"
+#include "state/envelope/PhysicsStateEnvelope.h"
 
 #include <algorithm>
 #include <limits>
 #include <optional>
 #include <thread>
+#include <vector>
 
 namespace Horo::Physics::StateTest {
     TEST_CASE("Real Physics restore cancellation preserves last-good state and validation is the explicit same-fence claim",
@@ -124,6 +126,38 @@ namespace Horo::Physics::StateTest {
             CHECK(SamePublication(fixture.world->PublishedTick(), retired));
             Test::RequireError(fixture.world->ReadSceneBodyReconciliation(body), PhysicsErrors::HandleStale);
         }
+    }
+
+    TEST_CASE("Snapshot restore admits only command counts within the target world's per-tick budget",
+              "[physics][native][state][bounds]") {
+        auto descriptor = StateWorldSettings().Values();
+        constexpr std::uint32_t limit = 3;
+        descriptor.budgets.maximumCommandsPerTick = limit;
+        WorldFixture fixture{Take(PhysicsWorldSettings::Capture(descriptor))};
+        static_cast<void>(fixture.Configure(2));
+        const auto checkpoint = fixture.Capture();
+        const auto before = fixture.world->PublishedTick();
+        auto header = Take(StateDetail::InspectSnapshotEnvelope(checkpoint->Bytes())).header;
+        std::vector<std::byte> bytes(checkpoint->Bytes().begin(), checkpoint->Bytes().end());
+        const auto setCount = [&](std::uint32_t count) {
+            header.appliedCommands = count;
+            StateDetail::Wire writer{std::span{bytes}.first(StateDetail::SnapshotHeader::Bytes)};
+            StateDetail::SnapshotHeaderFields(writer, header);
+            REQUIRE(writer.Complete());
+        };
+        for (const auto count : {limit + 1U, std::numeric_limits<std::uint32_t>::max()}) {
+            CAPTURE(count);
+            setCount(count);
+            Test::RequireError(fixture.world->DecodeStateSnapshot(bytes), PhysicsErrors::CapacityExceeded);
+            REQUIRE(SamePublication(fixture.world->PublishedTick(), before));
+        }
+        setCount(limit);
+        auto decoded = Take(fixture.world->DecodeStateSnapshot(bytes));
+        auto restore = Take(fixture.world->PrepareStateRestore(decoded));
+        Check(restore.ValidatePublication());
+        restore.Publish();
+        CHECK(fixture.world->PublishedTick().appliedCommands == limit);
+        CHECK(fixture.world->PublishedTick().publicationRevision == before.publicationRevision + 1);
     }
 
     TEST_CASE("Real Physics snapshot slots reject capacity without overwriting old leases and recycle only after their readers drop",
