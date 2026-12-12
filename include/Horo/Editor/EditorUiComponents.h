@@ -606,6 +606,14 @@ namespace Horo::Editor::Ui {
     [[nodiscard]] bool ColorHexControl(const char *id, char *buffer, size_t bufferSize, const Theme::Fonts &fonts);
     [[nodiscard]] bool ColorHexControl(const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts);
 
+    /** @brief Uses the borrowed localized label for the swatch, picker and redacted text field.
+     * @details The separate stable ID preserves keyboard identity across locale changes. The label is already resolved text.
+     * @return True when typing or the picker commits a valid color.
+     */
+    [[nodiscard]] bool ColorHexControl(const char *label, const char *id, char *buffer, size_t bufferSize, const Theme::Fonts &fonts);
+    /** @brief String-backed variant of the labeled color control. @return Whether a valid color was committed. */
+    [[nodiscard]] bool ColorHexControl(const char *label, const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts);
+
     enum class SliderValueFormat : std::uint8_t {
         Integer,
         Minutes,

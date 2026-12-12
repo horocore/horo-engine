@@ -216,8 +216,8 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingRow(customThemeLabel.c_str(), customThemeDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
             (void)InputTextControl("##custom-theme", st.appearance.customThemePath, 128, ctx.theme.fonts);
         });
-        SettingRow(accentLabel.c_str(), accentDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            (void)ColorHexControl("accent-color", st.appearance.accentHex, 16, ctx.theme.fonts);
+        SettingRow(accentLabel.c_str(), accentDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &accentLabel]() {
+            (void)ColorHexControl(accentLabel.c_str(), "accent-color", st.appearance.accentHex, 16, ctx.theme.fonts);
         });
     }
 

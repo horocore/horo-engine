@@ -12,6 +12,11 @@ source tab. The separate path tooltip and internal ID stay out of captured text.
 A closable tab also exposes an independent button named by its localized close
 tooltip. Keyboard focus can move between these items while the selected state
 stays on the active tab.
+The contrast panel names its source, theme pair and text category selectors.
+Each color control exposes a swatch button and a separate text field with the
+same localized name. Tab to the swatch and press Enter to open the picker.
+The draft text stays redacted, including when it contains an invalid color.
+The picker internals are outside this shared-control observation.
 Settings sliders publish the localized row label and the current integer value.
 Tab moves between controls. Left and Right step from the minimum and can reach
 both bounds. Invalid ranges and nonpositive steps disable the control. Hidden

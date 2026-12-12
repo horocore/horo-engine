@@ -2134,3 +2134,51 @@ TEST_CASE("Disabled shared links and selected theme chips retain actual metadata
     CHECK(frame.controls[1].role == UiAccessibilityRole::Button);
     CHECK(frame.controls[1].state.Has(UiAccessibilityStateFlag::Selected));
 }
+
+TEST_CASE("Color swatches open by keyboard with localized names and redacted drafts", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    std::string draft{"#DA11A5"};
+    bool opened = false;
+    bool changed = false;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({540, 420});
+        ImGui::Begin("Color test");
+        changed |= Ui::ColorHexControl("Renk##1", "##hidden-color", draft, 16, gui.fonts);
+        ImGui::PushID("##hidden-color");
+        opened = ImGui::IsPopupOpen("picker");
+        ImGui::PopID();
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    const auto observed = capture.Frame();
+    REQUIRE(observed.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(observed.controls.size() == 2);
+    const auto &button = observed.controls.front();
+    const auto &field = observed.controls.back();
+    CHECK(button.item != field.item);
+    CHECK(button.role == UiAccessibilityRole::Button);
+    CHECK(button.state.Has(UiAccessibilityStateFlag::Focusable));
+    CHECK(observed.Text(button.name) == "Renk##1");
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(observed.Text(field.name) == "Renk##1");
+    CHECK(field.valueRedacted);
+    CHECK(field.value.kind == UiAccessibilityValueKind::None);
+    CHECK_FALSE(opened);
+    const auto swatch = button.item;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+        if (gui.context->NavId == swatch)
+            break;
+    }
+    REQUIRE(gui.context->NavId == swatch);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    CHECK(opened);
+    CHECK_FALSE(changed);
+    CHECK(draft == "#DA11A5");
+}

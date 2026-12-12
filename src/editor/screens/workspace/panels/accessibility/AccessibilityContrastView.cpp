@@ -270,7 +270,10 @@ namespace Horo::Editor {
                                 kTextScope.Text(localization, "pair_native_disabled").c_str()};
         static_assert(labels.size() == static_cast<std::size_t>(ThemeContrastPair::Count));
         int selection = static_cast<int>(themePair_);
-        if (Ui::ComboControl("##ContrastThemePair", &selection, labels.data(), static_cast<int>(labels.size()), context.fonts))
+        const auto &selectionLabel = kTextScope.Text(context.localization, "pair_label");
+        ImGui::TextWrapped("%s", selectionLabel.c_str());
+        if (Ui::ComboControl(selectionLabel.c_str(), "##ContrastThemePair", &selection,
+                             labels.data(), static_cast<int>(labels.size()), context.fonts))
             themePair_ = static_cast<ThemeContrastPair>(selection);
     }
 
@@ -281,22 +284,29 @@ namespace Horo::Editor {
         const std::array sourceLabels{kTextScope.Text(context.localization, "custom").c_str(),
                                       kTextScope.Text(context.localization, "theme").c_str()};
         int source = inspectTheme_ ? 1 : 0;
-        if (Ui::ComboControl("##ContrastSource", &source, sourceLabels.data(), static_cast<int>(sourceLabels.size()), context.fonts))
+        const auto &sourceLabel = kTextScope.Text(context.localization, "source_label");
+        ImGui::TextWrapped("%s", sourceLabel.c_str());
+        if (Ui::ComboControl(sourceLabel.c_str(), "##ContrastSource", &source,
+                             sourceLabels.data(), static_cast<int>(sourceLabels.size()), context.fonts))
             inspectTheme_ = source == 1;
         if (!inspectTheme_) {
-            ImGui::TextUnformatted(kTextScope.Text(context.localization, "foreground").c_str());
-            static_cast<void>(
-                Ui::ColorHexControl("##ContrastForeground", draft_.foreground.data(), draft_.foreground.size(), context.fonts));
-            ImGui::TextUnformatted(kTextScope.Text(context.localization, "background").c_str());
-            static_cast<void>(
-                Ui::ColorHexControl("##ContrastBackground", draft_.background.data(), draft_.background.size(), context.fonts));
+            const auto color = [&](const char *key, const char *id, auto &draft) {
+                const auto &label = kTextScope.Text(context.localization, key);
+                ImGui::TextWrapped("%s", label.c_str());
+                static_cast<void>(Ui::ColorHexControl(label.c_str(), id, draft.data(), draft.size(), context.fonts));
+            };
+            color("foreground", "##ContrastForeground", draft_.foreground);
+            color("background", "##ContrastBackground", draft_.background);
         } else {
             DrawThemePairSelection(context);
         }
         const std::array labels{kTextScope.Text(context.localization, "standard").c_str(),
                                 kTextScope.Text(context.localization, "large").c_str()};
         int category = static_cast<int>(draft_.size);
-        if (Ui::ComboControl("##ContrastTextCategory", &category, labels.data(), static_cast<int>(labels.size()), context.fonts))
+        const auto &categoryLabel = kTextScope.Text(context.localization, "category_label");
+        ImGui::TextWrapped("%s", categoryLabel.c_str());
+        if (Ui::ComboControl(categoryLabel.c_str(), "##ContrastTextCategory", &category,
+                             labels.data(), static_cast<int>(labels.size()), context.fonts))
             draft_.size = static_cast<Accessibility::ContrastTextSize>(category);
         ImGui::TextWrapped("%s", kTextScope.Text(context.localization, "large_hint").c_str());
         const auto result = inspectTheme_ ? EvaluateThemeContrastPair(themePair_, draft_.size) : draft_.Evaluate();

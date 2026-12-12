@@ -291,6 +291,8 @@ namespace Horo::Editor {
         Tests::HeadlessEditorGuiFixture fixture;
         LocalizationService localization{LocaleTag{"en-US"}};
         AccessibilityContrastView view;
+        Detail::EditorControlMetadataCapture capture;
+        REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
         const auto root = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
         for (const char *locale : {"en-US", "tr-TR"})
             REQUIRE(localization.LoadCatalogFile(root / (std::string{locale} + ".json")));
@@ -305,6 +307,23 @@ namespace Horo::Editor {
                 ImGui::End();
                 fixture.EndFrame();
                 REQUIRE(ImGui::GetDrawData()->TotalVtxCount > 0);
+                const auto frame = capture.Frame();
+                REQUIRE(frame.status == Detail::EditorControlMetadataStatus::Complete);
+                CHECK(frame.missingNames == 0);
+                using enum Runtime::Ui::UiAccessibilityRole;
+                const auto named = [&](const auto role, const char *key) {
+                    const auto &label = localization.Get("editor", std::string{"workspace.accessibility_contrast."} + key);
+                    REQUIRE_FALSE(label.empty());
+                    return std::ranges::count_if(frame.controls, [&](const auto &control) {
+                        return control.role == role && frame.Text(control.name) == label;
+                    });
+                };
+                CHECK(named(List, "source_label") == 1);
+                CHECK(named(List, "category_label") == 1);
+                for (const auto *key : {"foreground", "background"}) {
+                    CHECK(named(Button, key) == 1);
+                    CHECK(named(TextField, key) == 1);
+                }
             }
         }
     }

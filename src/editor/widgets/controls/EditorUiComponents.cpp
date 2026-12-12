@@ -1436,11 +1436,15 @@ namespace Horo::Editor::Ui {
     }
 
     bool ColorHexControl(const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts) {
+        return ColorHexControl(nullptr, id, value, maxSize, fonts);
+    }
+
+    bool ColorHexControl(const char *label, const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts) {
         if (maxSize == 0)
             return false;
         value.resize(std::min(value.size(), maxSize - 1));
         value.resize(maxSize - 1, '\0');
-        const bool changed = ColorHexControl(id, value.data(), value.size() + 1, fonts);
+        const bool changed = ColorHexControl(label, id, value.data(), value.size() + 1, fonts);
         const auto nullPos = value.find('\0');
         value.resize(nullPos == std::string::npos ? value.size() : nullPos);
         return changed;
@@ -1484,6 +1488,10 @@ namespace Horo::Editor::Ui {
     }
 
     bool ColorHexControl(const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts) {
+        return ColorHexControl(nullptr, id, buffer, bufferSize, fonts);
+    }
+
+    bool ColorHexControl(const char *label, const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts) {
         const auto pack = [](const ImVec4 color) {
             return ImGui::ColorConvertFloat4ToU32(color);
         };
@@ -1506,8 +1514,10 @@ namespace Horo::Editor::Ui {
 
         const ImVec2 swatchPosition = ImGui::GetCursorScreenPos();
         constexpr ImVec2 swatchSize{34.0F, 34.0F};
-        ImGui::InvisibleButton("swatch", swatchSize);
-        const bool openPicker = ImGui::IsItemClicked();
+        constexpr ImGuiButtonFlags activation = static_cast<ImGuiButtonFlags>(ImGuiButtonFlags_EnableNav) | ImGuiButtonFlags_PressedOnClick;
+        const bool openPicker = ImGui::InvisibleButton("swatch", swatchSize, activation);
+        const auto kind = label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel;
+        RecordControlMetadata(UiAccessibilityRole::Button, label ? label : id, {}, {}, false, kind);
         ImDrawList *const drawList = ImGui::GetWindowDrawList();
         const ImVec2 swatchEnd{swatchPosition.x + swatchSize.x, swatchPosition.y + swatchSize.y};
         drawList->AddRectFilled(swatchPosition, swatchEnd, ImGui::ColorConvertFloat4ToU32(current), Theme::GetActiveTokens().radii.control);
@@ -1521,7 +1531,9 @@ namespace Horo::Editor::Ui {
         bool validChange = false;
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Label(), Theme::FontPx::SansCompact);
-            if (ImGui::InputText("hex", buffer, bufferSize) && ParseHexColor(buffer, current)) {
+            const bool edited = ImGui::InputText("hex", buffer, bufferSize);
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, {}, {}, true, kind);
+            if (edited && ParseHexColor(buffer, current)) {
                 storage->SetInt(lastValidKey, static_cast<int>(pack(current)));
                 validChange = true;
             }
@@ -1530,7 +1542,8 @@ namespace Horo::Editor::Ui {
         PopControlStyle();
 
         if (ImGui::BeginPopup("picker")) {
-            ImGui::TextUnformatted("Accent color");
+            if (label)
+                ImGui::TextUnformatted(label);
             ImGui::Separator();
             if (ImGui::ColorPicker3("##color-picker", &current.x, ImGuiColorEditFlags_NoSidePreview)) {
                 WriteCanonicalColor(buffer, bufferSize, current);
