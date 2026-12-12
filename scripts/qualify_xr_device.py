@@ -45,7 +45,8 @@ DESKTOP_RENDERER = "vulkan"
 CATEGORIES = {"Reference", "Compatibility", "Enterprise", "Conditional", "Future"}
 LEVELS = {"StaticContract", "DeterministicFake", "SimulatorReplay",
           "RuntimeCompatibility", "PhysicalDeviceQualification"}
-STATUSES = {"Passed", "PassedWithLimitations", "Failed", "Blocked", "NotRun"}
+OBSERVED_STATUSES = {"Passed", "PassedWithLimitations", "Failed"}
+STATUSES = OBSERVED_STATUSES | {"Blocked", "NotRun"}
 CONNECTION_MODES = {"Tethered", "WirelessStreaming", "Standalone"}
 IDENTITY_FIELDS = (
     "buildSha256", "packageReceiptSha256", "headsetModel", "runtime", "runtimeVersion",
@@ -254,7 +255,7 @@ def validate_identity(value: object, *, complete: bool) -> dict:
 def validate_check(value: object, name: str) -> None:
     check = fields(value, {"status", "evidenceSha256", "issue"}, f"{name} check")
     require(in_set(check["status"], STATUSES), f"Invalid {name} status")
-    if check["status"] in {"Passed", "PassedWithLimitations", "Failed"}:
+    if check["status"] in OBSERVED_STATUSES:
         require(is_digest(check["evidenceSha256"]), f"{name} requires observed evidence")
     elif check["evidenceSha256"] is not None:
         require(is_digest(check["evidenceSha256"]), f"Invalid {name} evidence digest")
@@ -402,14 +403,14 @@ def validate_record(value: object) -> dict:
     require(in_set(record["category"], CATEGORIES), "Invalid planning category")
     require(in_set(record["evidenceLevel"], LEVELS), "Invalid evidence level")
     require(in_set(record["status"], STATUSES), "Invalid record status")
-    observed_record = record["status"] not in {"Blocked", "NotRun"}
-    validate_identity(record["tuple"], complete=observed_record and record["evidenceLevel"] == "PhysicalDeviceQualification")
     checks = fields(record["checks"], ALL_CHECKS, "checks")
     for name, check in checks.items():
         validate_check(check, name)
     validate_summary(record["status"], checks)
-    observed_check = any(check["status"] in {"Passed", "PassedWithLimitations", "Failed"} for check in checks.values())
-    validate_provenance(record["provenance"], record["tuple"], observed=observed_record or observed_check)
+    # A run blocked partway through still needs an exact identity for its completed checks.
+    observed = any(check["status"] in OBSERVED_STATUSES for check in checks.values())
+    validate_identity(record["tuple"], complete=observed and record["evidenceLevel"] == "PhysicalDeviceQualification")
+    validate_provenance(record["provenance"], record["tuple"], observed=observed)
     validate_display_check(record["display"], checks["displayEnumeration"])
     return record
 

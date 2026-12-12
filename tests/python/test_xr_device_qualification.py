@@ -351,6 +351,40 @@ def test_partially_observed_blocked_run_requires_a_run_identity(smoke):
     assert xr.validate_record(smoke)["status"] == "Blocked"
 
 
+@pytest.mark.parametrize(("field", "error"), [
+    ("headsetModel", "Invalid identity in headsetModel"),
+    ("runtimeVersion", "Invalid identity in runtimeVersion"),
+    ("buildSha256", "Invalid digest in buildSha256"),
+    ("connectionMode", "Invalid connection mode"),
+    ("streamingClient", "Wireless streaming requires a client identity"),
+])
+@pytest.mark.parametrize("result", ["Passed", "PassedWithLimitations"])
+def test_blocked_physical_run_binds_first_observation_to_a_complete_tuple(smoke, field, error, result):
+    smoke["status"] = "Blocked"
+    smoke["display"] = None
+    for check in smoke["checks"].values():
+        check.update(status="Blocked", evidenceSha256=None, issue="controller-unavailable")
+    identity = smoke["tuple"]
+    set_connection(identity, "WirelessStreaming")
+    complete = deepcopy(identity)
+    if field == "streamingClient":
+        del identity[field]
+    elif field == "connectionMode":
+        del identity["streamingClient"]
+        identity[field] = None
+    else:
+        identity[field] = None
+    assert xr.validate_record(smoke)["status"] == "Blocked"
+
+    smoke["checks"]["setup"].update(status=result, evidenceSha256=DIGEST,
+                                     issue="limited-setup" if result == "PassedWithLimitations" else None)
+    with pytest.raises(ValueError, match=error):
+        xr.validate_record(smoke)
+
+    smoke["tuple"] = complete
+    assert xr.validate_record(smoke)["status"] == "Blocked"
+
+
 def test_device_cli_requires_the_declared_mixed_reality_capture(tmp_path, smoke):
     smoke["tuple"]["admittedExtensions"].insert(0, "XR_ANDROID_light_estimation")
     record_path = tmp_path / "device.json"
