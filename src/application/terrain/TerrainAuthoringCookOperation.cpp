@@ -19,6 +19,19 @@ namespace Horo::Application::TerrainCookDetail {
                    profile.source.maximumBytes > 0 && profile.source.maximumBytes <= 64 * MiB;
         }
 
+        /** @brief Project limits can narrow the canonical tier even when the artifact cache key is unchanged. */
+        bool FitsProjectProfile(const TerrainAuthoringCookProfile &profile) noexcept {
+            const auto &configuration = profile.configuration.Data();
+            const auto &limits = configuration.limits;
+            const auto &artifacts = profile.artifacts;
+            const auto &tiles = artifacts.tiles;
+            return tiles.tier == configuration.tier && tiles.interiorQuads <= limits.maximumTileInteriorQuads &&
+                   tiles.lodLevels <= limits.maximumLodLevels && tiles.maximumTiles <= limits.maximumActiveTerrainTiles &&
+                   tiles.maximumPayloadBytes <= limits.maximumStagingBytes && tiles.maximumWorkItems <= limits.maximumWorkItems &&
+                   artifacts.maximumOwnedBytes <= limits.maximumStagingBytes && artifacts.maximumWorkItems <= limits.maximumWorkItems &&
+                   artifacts.maximumVertices <= limits.maximumWorkItems && artifacts.maximumTriangles <= limits.maximumWorkItems * 2;
+        }
+
         Result<Assets::AssetRegistrySnapshot> RootRecord(const Capture &capture) {
             const auto *record = capture.inputs->Registry().Find(capture.source.source.sourceAsset);
             if (!record)
@@ -80,6 +93,8 @@ namespace Horo::Application::TerrainCookDetail {
             return Return::Failure(MakeError(TerrainAuthoringCookErrors::Cancelled));
         if (!CaptureLimits(request.profile) || !OutputLimits(request.profile))
             return Return::Failure(MakeError(Terrain::TerrainSourceErrors::LimitExceeded));
+        if (!FitsProjectProfile(request.profile))
+            return Return::Failure(MakeError(Terrain::TerrainTileCookErrors::InvalidProfile));
         auto lease = environment.mutations->TryAcquire({request.sourceRoot, Editor::ProjectMutationOwner::Asset, "terrain.authoring.cook"});
         if (lease.HasError())
             return Return::Failure(std::move(lease).ErrorValue());

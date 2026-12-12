@@ -86,6 +86,58 @@ TEST_CASE("Terrain cook host publishes real three-role geometry and reuses the e
     CheckGeometry(project, second);
 }
 
+TEST_CASE("Terrain cook rechecks project geometry limits before reusing a cached source", "[terrain][cook-host]") {
+    CookProject project;
+    project.profile.artifacts.tiles.interiorQuads = 4;
+    project.profile.artifacts.tiles.lodLevels = 2;
+    const auto prior = project.Cook();
+    auto request = project.Request();
+    auto configuration = request.profile.configuration.Data();
+    configuration.limits = GetTerrainTierProfile(TerrainFeatureTier::Baseline).Value().limits;
+    configuration.limits.maximumSamplesPerAxis = 9;
+    configuration.limits.maximumTileInteriorQuads = 4;
+    configuration.limits.maximumLodLevels = 2;
+
+    project.profile.configuration = TerrainConfigurationSnapshot::Create(configuration).Value();
+    const auto cached = project.Cook();
+    CHECK(cached.cacheHits == 1);
+    CHECK(cached.generation.generationRoot == prior.generation.generationRoot);
+
+    const auto *expected = &TerrainTileCookErrors::InvalidProfile;
+    SECTION("one sample over the project axis limit") {
+        configuration.limits.maximumSamplesPerAxis = 8;
+        expected = &TerrainTileCookErrors::LimitExceeded;
+    }
+    SECTION("tile geometry exceeds the project limit") {
+        configuration.limits.maximumTileInteriorQuads = 2;
+    }
+    SECTION("LOD count exceeds the project limit") {
+        configuration.limits.maximumLodLevels = 1;
+    }
+    SECTION("tile budget exceeds the project limit") {
+        --configuration.limits.maximumActiveTerrainTiles;
+    }
+    SECTION("staging budget exceeds the project limit") {
+        --configuration.limits.maximumStagingBytes;
+    }
+    SECTION("work budget exceeds the project limit") {
+        --configuration.limits.maximumWorkItems;
+    }
+    SECTION("tile tier disagrees with the captured project tier") {
+        request.profile.artifacts.tiles.tier = TerrainFeatureTier::Baseline;
+    }
+    request.profile.configuration = TerrainConfigurationSnapshot::Create(configuration).Value();
+    REQUIRE(project.host->Start(request).HasValue());
+    project.AwaitTerminal();
+    const auto completed = project.Completion();
+    REQUIRE(completed.result.HasError());
+    CHECK(completed.result.ErrorValue().code.Value() == expected->code.Value());
+    const auto current = Assets::ResolveCurrentCookGeneration(project.files, request.cookedRoot, project.profile.assets);
+    REQUIRE(current.HasValue());
+    CHECK(current.Value().manifestDigest == prior.generation.manifestDigest);
+    CHECK(current.Value().generationRoot == prior.generation.generationRoot);
+}
+
 TEST_CASE("Terrain cook completion remains owned until consumed and survives explicit drain", "[terrain][cook-host]") {
     CookProject project;
     const auto request = project.Request();
