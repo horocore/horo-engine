@@ -284,6 +284,65 @@ namespace {
                     .HasError());
     }
 
+    TEST_CASE("Simulator replay fences each hand space across a one-sided reconnect", "[xr][simulator][hands][spaces]") {
+        using enum XRTrackedDeviceRole;
+        auto runtime = Runtime();
+        auto both = runtime->Controls();
+        both.sourceCount = 5;
+        both.sources[3] = {LeftHand, XRTrackedPoseKind::Palm, XRTrackedDeviceState::Tracked, {}};
+        both.sources[4] = {RightHand, XRTrackedPoseKind::Palm, XRTrackedDeviceState::Tracked, {}};
+        both.jointCount = 3;
+        both.joints[0] = {XRHandedness::Left, XRHandJoint::Palm, {}, 0.01F};
+        both.joints[1] = {XRHandedness::Left, XRHandJoint::IndexTip, {}, 0.01F};
+        both.joints[2] = {XRHandedness::Right, XRHandJoint::Palm, {}, 0.01F};
+        auto rightOnly = both;
+        rightOnly.sources[3].state = XRTrackedDeviceState::Disconnected;
+        rightOnly.sources[3].pose.positionValid = false;
+        rightOnly.sources[3].pose.orientationValid = false;
+        rightOnly.jointCount = 1;
+        rightOnly.joints[0] = both.joints[2];
+        const std::array steps{both, rightOnly, both};
+        REQUIRE(runtime->LoadScenario(Scenario(steps)).HasValue());
+        REQUIRE(runtime->Replay().HasValue());
+        REQUIRE(runtime->Tick(Cutoff(1)).Value().consumed);
+        REQUIRE(runtime->Tracking());
+        const auto initial = *runtime->Tracking();
+        const auto joints = initial.HandJoints();
+        REQUIRE(joints.size() == 3);
+        REQUIRE(initial.Poses().size() == 5);
+        const auto left = joints[0].sample->Source().id;
+        const auto tip = joints[1].sample->Source().id;
+        const auto right = joints[2].sample->Source().id;
+        CHECK(left == tip);
+        CHECK(left != right);
+        for (const auto &pose : initial.Poses()) {
+            const auto source = pose.sample.Source().id;
+            if (pose.kind == XRTrackedPoseKind::Palm) {
+                CHECK(source == (pose.device == joints[0].device ? left : right));
+            } else {
+                CHECK(source != left);
+                CHECK(source != right);
+            }
+        }
+
+        REQUIRE(runtime->Tick(Cutoff(2)).Value().consumed);
+        REQUIRE(runtime->Tracking());
+        REQUIRE(runtime->Tracking()->HandJoints().size() == 1);
+        CHECK(runtime->Tracking()->HandJoints().front().sample->Source().id == right);
+        REQUIRE(runtime->Tick(Cutoff(3)).Value().consumed);
+        REQUIRE(runtime->Tracking());
+        const auto restored = runtime->Tracking()->HandJoints();
+        REQUIRE(restored.size() == 3);
+        for (const auto index : {0U, 1U}) {
+            const auto oldSlot = joints[index].sample->Source().id.slot;
+            const auto slot = restored[index].sample->Source().id.slot;
+            CHECK(slot.index == oldSlot.index);
+            CHECK(slot.generation == oldSlot.generation + 1);
+            CHECK(slot.generation == restored[index].device.slot.generation);
+        }
+        CHECK(restored[2].sample->Source().id == right);
+    }
+
     /** @brief Reads one complete canonical cutoff in head, left grip/aim, right grip/aim order. */
     std::array<XRCoordinateSpace, 5> SimulatedPoseSources(const XRSimulatorRuntime &runtime) {
         using enum XRTrackedDeviceRole;

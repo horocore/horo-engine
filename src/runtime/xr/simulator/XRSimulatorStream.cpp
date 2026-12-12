@@ -50,6 +50,13 @@ namespace Horo::XR {
             return found == devices.end() ? nullptr : std::to_address(found);
         }
 
+        /** @brief Palm and joint samples share their hand's space. The joint enum identifies the anatomical point. */
+        XRSpaceId HandSpace(const XRTrackedDeviceRecord &device) noexcept {
+            // View, Local and the four controller routes own the first six of the simulator's eight spaces.
+            const auto slot = device.role == XRTrackedDeviceRole::LeftHand ? 7U : 8U;
+            return {device.id.session, {slot, device.id.slot.generation}};
+        }
+
         XRFakeActionKind FakeKind(const XRTrackedActionKind kind) noexcept {
             using enum Horo::XR::XRFakeActionKind;
             constexpr std::array values{Boolean, Float, Vector2};
@@ -171,6 +178,8 @@ namespace Horo::XR {
                 const auto handOffset = source.role == RightController ? 2U : 0U;
                 const auto poseOffset = source.kind == XRTrackedPoseKind::Aim ? 1U : 0U;
                 pose.source.id.slot = {firstControllerPoseSlot + handOffset + poseOffset, device->id.slot.generation};
+            } else if (source.role == LeftHand || source.role == RightHand) {
+                pose.source.id = HandSpace(*device);
             }
             poses[count++] = {device->id, source.kind, pose};
         }
@@ -217,7 +226,9 @@ namespace Horo::XR {
             const auto *device = Device(host.Devices(), role);
             if (!device)
                 return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-            const auto sample = XRPoseSample::Create(Pose(joint.pose, session, time, simulationTime, false, false), session, origin);
+            auto pose = Pose(joint.pose, session, time, simulationTime, false, false);
+            pose.source.id = HandSpace(*device);
+            const auto sample = XRPoseSample::Create(pose, session, origin);
             if (sample.HasError())
                 return Result<void>::Failure(sample.ErrorValue());
             records[index] = {device->id, joint.hand, joint.joint, sample.Value(), joint.radiusMeters};
