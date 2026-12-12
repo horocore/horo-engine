@@ -361,6 +361,13 @@ sufficient storage and nonoverlapping output/input and output/output regions.
 Malformed calls return fixed-size status without consuming input, writing output,
 or changing phase. General error formatting belongs outside the callback.
 
+For a neutral pitch, the converter retains an integer remainder modulo the
+output rate. Exact input and output clock boundaries coincide even after many
+blocks. An actual pitch change continues from the same fractional position in
+floating point until reset. With neutral pitch and nonempty input, the number
+of output frames including the tail is
+`ceil((inputFrames + taps/2 - 1) * outputRate / inputRate)`.
+
 Input is consumed only to satisfy the next output's look-ahead. The caller retains
 and re-submits unconsumed frames. A zero-capacity output call is a no-op and does
 not adopt an end marker. Fractional input position is shared by all channels and

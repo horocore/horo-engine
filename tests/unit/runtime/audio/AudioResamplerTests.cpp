@@ -198,6 +198,26 @@ namespace Horo::Audio {
                 Reference::RequireSamples(actual[channel], source[channel], Reference::Exact);
         }
 
+        TEST_CASE("Stereo conversion ends exactly on a shared rate boundary including the FIR tail", "[audio][resampler][reference]") {
+            const auto inputRate = GENERATE(32'000U, 44'100U, 48'000U, 96'000U);
+            const auto outputRate = inputRate == 48'000 ? 44'100U : 48'000U;
+            const auto quality = GENERATE(AudioResamplerQuality::Linear, AudioResamplerQuality::Sinc32, AudioResamplerQuality::Sinc64);
+            const auto plan = Plan(quality, 1.0, inputRate, outputRate);
+            // The final nonempty window extends taps/2 - 1 source frames past the media.
+            const auto frames = inputRate / 100 - (plan.Taps() / 2 - 1);
+            const Signal stereo{std::vector<float>(frames, 1.0F), std::vector<float>(frames, -0.5F)};
+            auto processor = Create(plan);
+            const auto split = Render(processor, stereo, 7, 13);
+            processor.Reset();
+            if (quality == AudioResamplerQuality::Linear)
+                REQUIRE(processor.SetLinearPitch(1.0, 17));
+            const auto whole = Render(processor, stereo, 128, 128);
+            CAPTURE(inputRate, outputRate, plan.Taps());
+            REQUIRE(split == whole);
+            for (const auto &channel : whole)
+                REQUIRE(channel.size() == outputRate / 100);
+        }
+
         TEST_CASE("Streaming linear unity conversion preserves samples and channel headroom", "[unit][audio][resampler]") {
             auto processor = Create(Plan());
             const auto source = Source();

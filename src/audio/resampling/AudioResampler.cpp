@@ -71,6 +71,8 @@ namespace Horo::Audio {
         std::uint32_t oldest{};
         std::uint32_t needed{};
         std::uint32_t padding{};
+        std::uint32_t rateRemainder{};
+        bool exactRate{};
         double fraction{};
         double step{};
         double targetStep{};
@@ -90,6 +92,8 @@ namespace Horo::Audio {
             oldest = 0;
             needed = plan.Taps() / 2 + 1;
             padding = plan.Taps();
+            rateRemainder = 0;
+            exactRate = plan.Descriptor().pitch == 1.0;
             fraction = 0.0;
             targetStep = plan.InputStep();
             step = targetStep;
@@ -173,6 +177,16 @@ namespace Horo::Audio {
                     SafeSample(kernel.Evaluate(samples, oldest, fraction), progress.sanitizedSamples);
             });
             ++progress.produced;
+            if (exactRate) {
+                // Both rates are at most 384 kHz. Keep the clock remainder exact at shared frame boundaries.
+                const auto &format = plan.Descriptor();
+                const auto units = rateRemainder + format.inputRate;
+                needed = units / format.outputRate;
+                rateRemainder = units % format.outputRate;
+                fraction = static_cast<double>(rateRemainder) / format.outputRate;
+                progress.sourceAdvance = progress.produced * step;
+                return;
+            }
             if (pitchRamp != 0) {
                 step += (targetStep - step) / pitchRamp;
                 --pitchRamp;
@@ -223,6 +237,9 @@ namespace Horo::Audio {
         if (descriptor.stage != AudioResamplerStage::ClipToMix || descriptor.quality != AudioResamplerQuality::Linear ||
             step < 1.0 / 64.0 || step > 64.0)
             return false;
+        // A pitch change leaves the rational clock grid. Preserve the current phase until reset.
+        if (pitch != 1.0)
+            state_->exactRate = false;
         state_->targetStep = step;
         state_->pitchRamp = rampFrames;
         if (rampFrames == 0)
