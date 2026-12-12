@@ -234,6 +234,47 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 2);
         }
 
+        TEST_CASE("Decision traces retain a superseded selector task only in its cancellation tick",
+                  "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 3;
+            fixture.probe.condition = false;
+            std::array registrations{Registration(fixture.probe), Registration(fixture.probe, 502)};
+            registrations[1].contract.role = DecisionNodeRole::Condition;
+            auto generation = DecisionNodeGeneration::Capture(registrations, fixture.admission);
+            REQUIRE(generation.HasValue());
+            fixture.providers = std::move(generation).Value();
+
+            auto selector = TreeNode(2, DecisionControlKind::Selector);
+            selector.kind = BehaviorTreeNodeKind::Composite;
+            selector.minimumChildren = selector.maximumChildren = 2;
+            selector.pins.back().cardinality = BehaviorTreePinCardinality::Multiple;
+            auto condition = TreeNode(3, DecisionControlKind::Condition);
+            condition.kind = BehaviorTreeNodeKind::Decorator;
+            condition.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
+            condition.minimumChildren = condition.maximumChildren = 1;
+            condition.control.abortMode = BehaviorTreeAbortMode::LowerPriority;
+            const std::array sources{Tree(1,
+                                          {TreeNode(1, DecisionControlKind::Root), selector, condition,
+                                           TreeNode(4, DecisionControlKind::Task), TreeNode(5, DecisionControlKind::Task)},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 3, 4), Edge(4, 2, 5, 1)})};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot().Value();
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Running);
+            REQUIRE(fixture.probe.tasks.size() == 1);
+            const auto original = fixture.probe.tasks.front();
+            fixture.probe.condition = true;
+            REQUIRE(instance->StepWithTrace({2, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Running);
+            REQUIRE(fixture.probe.abortedTasks == std::vector{original});
+            const auto retired = std::ranges::find(trace.Records(), original, &DecisionStepRecord::handle);
+            REQUIRE(retired != trace.Records().end());
+            CHECK(retired->node == Node(5));
+            CHECK(retired->state == AiTaskState::Cancelled);
+            REQUIRE(instance->StepWithTrace({3, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Succeeded);
+            CHECK(std::ranges::find(trace.Records(), original, &DecisionStepRecord::handle) == trace.Records().end());
+        }
+
         TEST_CASE("A yielded loop traces its completed task only in the owning decision tick", "[ai][decision-graph-runtime][trace]") {
             Fixture fixture;
             fixture.probe.succeedTick = 1;

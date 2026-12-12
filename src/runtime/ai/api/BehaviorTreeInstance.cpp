@@ -429,6 +429,9 @@ namespace Horo::AI {
                     executor_->CancelSubplan(plan_->Nodes()[index].execution.id, reason);
                 state.status = AiTaskState::Cancelled;
             }
+            // Priority changes reset the outgoing branch before the step trace is collected.
+            if (reason == AiTaskCancellationReason::Superseded)
+                state.retired = {tick_, state.TraceHandle(), state.status};
         }
     }
 
@@ -439,7 +442,7 @@ namespace Horo::AI {
         for (std::size_t index = node; index < nodes[node].subtreeEnd; ++index) {
             auto &state = states_[index];
             if (yielding && Terminal(state.status))
-                state.yielded = {tick_, state.TraceHandle(), state.status};
+                state.retired = {tick_, state.TraceHandle(), state.status};
             state.status = AiTaskState::Idle;
             state.cursor = 0;
             state.iterations = 0;
@@ -582,15 +585,15 @@ namespace Horo::AI {
         const auto nodes = plan_->Nodes();
         for (std::size_t index = 0; index < nodes.size(); ++index) {
             const auto &state = states_[index];
-            const bool yielded = state.status == AiTaskState::Idle;
-            if (yielded && state.yielded.tick != trace.Header().tick)
+            const bool retired = state.status == AiTaskState::Idle;
+            if (retired && state.retired.tick != trace.Header().tick)
                 continue;
             const auto &node = nodes[index].execution;
             trace.Append({.occurrence = occurrence,
                           .node = node.id,
                           .task = node.task,
-                          .handle = yielded ? state.yielded.handle : state.TraceHandle(),
-                          .state = yielded ? state.yielded.status : state.status});
+                          .handle = retired ? state.retired.handle : state.TraceHandle(),
+                          .state = retired ? state.retired.status : state.status});
         }
     }
 

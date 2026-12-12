@@ -5,8 +5,8 @@
 namespace Horo::AI {
     /** @brief Owner-only state for one admitted control node. */
     struct BehaviorTreeInstance::NodeState final {
-        /** @brief Trace-only identity and outcome after a loop releases its completed iteration. */
-        struct YieldedOutcome final {
+        /** @brief Trace-only identity and outcome after control flow resets a subtree. */
+        struct RetiredOutcome final {
             std::uint64_t tick{};
             TaskHandle handle{};
             AiTaskState status{AiTaskState::Idle};
@@ -22,7 +22,7 @@ namespace Horo::AI {
         bool condition{};
         std::optional<AiTaskLifecycle> task;
         AiTaskContinuation continuation;
-        YieldedOutcome yielded;
+        RetiredOutcome retired;
 
         /** @brief Copies a task identity without retaining its continuation or operation context. */
         [[nodiscard]] TaskHandle TraceHandle() const noexcept {

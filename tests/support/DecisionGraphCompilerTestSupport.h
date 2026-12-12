@@ -40,6 +40,7 @@ namespace Horo::AI::DecisionGraphTestSupport {
         AiTaskContinuation continuation;
         TaskHandle lastResumeTask;
         std::optional<AiTaskResumeReason> lastResumeReason;
+        bool condition{true};
         std::uint64_t succeedTick{2};
         std::size_t factories{};
         std::size_t starts{};
@@ -100,7 +101,7 @@ namespace Horo::AI::DecisionGraphTestSupport {
         }
 
         Result<bool> Check(const BehaviorTreeEvaluationContext &) noexcept override {
-            return Result<bool>::Success(true);
+            return Result<bool>::Success(probe_.condition);
         }
 
         Result<void> Service(const BehaviorTreeEvaluationContext &) noexcept override {
