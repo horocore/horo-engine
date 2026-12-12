@@ -61,8 +61,8 @@ namespace Horo::Editor {
         /** @brief Emits preview gestures and returns true only for an explicit diagnostic click. */
         bool DrawPreview(const UiCanvasWorkspaceDocument &document, UiCanvasWorkspaceAction &output) const;
         /** @brief Begin an exact source/selection-fenced gesture or emit a bounded guide/selection intent. */
-        void HandlePress(const UiCanvasWorkspaceDocument &document, ImVec2 viewportExtent, ImVec2 origin, float scale, bool changed,
-                         UiCanvasWorkspaceAction &output) const;
+        void HandlePress(const UiCanvasWorkspaceDocument &document, ImVec2 viewportExtent, ImVec2 origin, ImVec2 pickEnd, float scale,
+                         bool changed, UiCanvasWorkspaceAction &output) const;
         /** @brief Finish at captured scale, preserving source and selection publication fences. */
         void FinishGesture(const UiCanvasWorkspaceDocument &document, UiCanvasWorkspaceAction &output) const;
     };

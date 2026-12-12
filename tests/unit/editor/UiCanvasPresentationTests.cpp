@@ -2,6 +2,7 @@
 #include "editor/screens/workspace/ui_canvas/UiCanvasDocumentView.h"
 #include "support/UiCanvasRenderFixture.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
@@ -141,6 +142,27 @@ namespace {
         ImGui::End();
         ImGui::Render();
         return action;
+    }
+
+    /** @brief Click a physical pixel in an unpanned device preview without reproducing the logical transform under test. */
+    UiCanvasWorkspaceAction ClickPreviewPixel(UiCanvasDocumentView &view, const UiCanvasWorkspaceDocument &source, const ImVec2 pixel) {
+        for (int frame = 0; frame < 3; ++frame)
+            REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+        ImGuiWindow *preview = nullptr;
+        for (auto *window : GImGui->Windows)
+            if (std::string_view{window->Name}.find("/canvas_preview_") != std::string_view::npos)
+                preview = window;
+        REQUIRE(preview);
+        const auto device = source.preview.layout->viewport.pixelExtent;
+        const float padding = Theme::GetActiveTokens().spacing.propertyRowGap * 2;
+        const float fit = std::min((preview->WorkRect.GetWidth() - 2 * padding) / static_cast<float>(device.width),
+                                   (preview->WorkRect.GetHeight() - 2 * padding) / static_cast<float>(device.height));
+        const auto origin = preview->DC.CursorStartPos;
+        auto &io = ImGui::GetIO();
+        io.AddMousePosEvent(origin.x + padding + pixel.x * fit, origin.y + padding + pixel.y * fit);
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        return DrawCanvas(view, source);
     }
 }  // namespace
 
@@ -460,25 +482,15 @@ TEST_CASE("Canvas pointer selection includes the padded target outside its conte
     preview.viewport.pixelExtent = {100, 100};
     preview.canvas.pixelExtent = preview.viewport.pixelExtent;
     preview.canvas.logicalExtent = {6400, 6400};
+    preview.canvas.pixelsPerDip = {1, 1};
     SerializedUiId bytes{};
     bytes.back() = 4;
     const auto button = UiElementId::Create(bytes).Value();
     preview.boxes.push_back({.element = button, .bounds = {{3200, 3200}, {1280, 1280}}, .hitTest = {{640, 640}, {5120, 5120}}});
     UiCanvasDocumentView view{harness.context};
-    for (int frame = 0; frame < 3; ++frame)
-        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
-    ImGuiWindow *previewWindow = nullptr;
-    for (auto *window : GImGui->Windows)
-        if (std::string_view{window->Name}.find("/canvas_preview_") != std::string_view::npos)
-            previewWindow = window;
-    REQUIRE(previewWindow);
-    auto &io = ImGui::GetIO();
     const bool insidePadding = GENERATE(true, false);
-    const float offset = previewWindow->Size.y * (insidePadding ? 0.3F : 0.05F);
-    io.AddMousePosEvent(previewWindow->Pos.x + offset, previewWindow->Pos.y + offset);
-    REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
-    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    const auto action = DrawCanvas(view, source);
+    const auto pixel = insidePadding ? 30.0F : 5.0F;
+    const auto action = ClickPreviewPixel(view, source, {pixel, pixel});
     if (insidePadding) {
         REQUIRE(action.kind == UiCanvasActionKind::Select);
         CHECK(action.element == button);
@@ -486,6 +498,37 @@ TEST_CASE("Canvas pointer selection includes the padded target outside its conte
     } else {
         CHECK(action.kind == UiCanvasActionKind::None);
     }
+}
+
+TEST_CASE("Canvas picking respects inset and rounded logical viewport edges", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    auto &preview = source.preview.layout.emplace();
+    SerializedUiId bytes{};
+    bytes.back() = 4;
+    const auto button = UiElementId::Create(bytes).Value();
+    const bool roundDown = GENERATE(true, false);
+    const UiCanvasDescriptor canvas{.id = UiCanvasId::Create(bytes).Value(),
+                                    .rootElement = source.root,
+                                    .referenceResolution = {1, 1},
+                                    .presentation = {.safeArea = UiSafeAreaMode::Inset, .uiScale = {roundDown ? 8U : 7U, 1}}};
+    source.preview.state.userScalePercent = 200;
+    preview.viewport = {{100, 100}, {1, 1}, {20, 20, 20, 20}, {2, 1}};
+    const auto resolved = ResolveUiScreenCanvasWithEvidence(canvas, preview.viewport);
+    REQUIRE(resolved.HasValue());
+    preview.canvas = resolved.Value();
+    // Magnify fixed-point rounding: the 60-pixel safe extent rounds down to two logical units or up to three.
+    const auto extent = roundDown ? 2 : 3;
+    REQUIRE(preview.canvas.logicalExtent == UiCanvasLogicalExtent{extent, extent});
+    preview.boxes.push_back({.element = button, .bounds = {{-1, -1}, {5, 5}}});
+    const float pixel = GENERATE(10.0F, 40.0F, 75.0F, 83.0F, 90.0F);
+    const bool horizontal = GENERATE(true, false);
+    UiCanvasDocumentView view{harness.context};
+    const auto action = ClickPreviewPixel(view, source, horizontal ? ImVec2{pixel, 40} : ImVec2{40, pixel});
+    CAPTURE(roundDown, horizontal, pixel);
+    const bool inside = pixel == 40 || (pixel == 75 && !roundDown);
+    CHECK(action.kind == (inside ? UiCanvasActionKind::Select : UiCanvasActionKind::None));
 }
 
 TEST_CASE("Canvas preview input controls publish combined capabilities and restore device defaults", "[editor][ui][canvas][render]") {

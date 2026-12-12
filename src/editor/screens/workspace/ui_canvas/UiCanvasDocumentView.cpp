@@ -285,6 +285,7 @@ namespace Horo::Editor {
 
         struct PreviewGeometry final {
             ImVec2 origin;
+            ImVec2 pickEnd;
             float scale;
         };
 
@@ -293,19 +294,25 @@ namespace Horo::Editor {
             const auto &preview = *document.preview.layout;
             const auto &state = document.preview.state;
             const float padding = Theme::GetActiveTokens().spacing.propertyRowGap * 2;
-            const auto pixelWidth = static_cast<float>(preview.viewport.pixelExtent.width);
-            const auto pixelHeight = static_cast<float>(preview.viewport.pixelExtent.height);
+            const auto pixelWidth = static_cast<float>(preview.canvas.pixelExtent.width);
+            const auto pixelHeight = static_cast<float>(preview.canvas.pixelExtent.height);
             const float fit =
                 std::max(0.001F, std::min((available.x - padding * 2) / pixelWidth, (available.y - padding * 2) / pixelHeight));
             const float deviceScale = fit * static_cast<float>(state.zoomPercent) / 100;
             const auto safe = preview.canvas.ContentPixelRect();
-            const float scale = deviceScale * static_cast<float>(safe.width) / static_cast<float>(preview.canvas.logicalExtent.width);
+            // The logical extent is rounded to fixed-point units. Keep the resolved pixel ratio for both axes.
+            const auto ratio = preview.canvas.pixelsPerDip;
+            const float scale = deviceScale * static_cast<float>(ratio.pixelUnits) /
+                                (static_cast<float>(ratio.logicalDips) * Runtime::Ui::UiScalarUnitsPerDip);
             const ImVec2 deviceOrigin{start.x + padding + static_cast<float>(state.pan.x) * scale,
                                       start.y + padding + static_cast<float>(state.pan.y) * scale};
             const ImVec2 origin{deviceOrigin.x + static_cast<float>(safe.x) * deviceScale,
                                 deviceOrigin.y + static_cast<float>(safe.y) * deviceScale};
-            const float widthDip = static_cast<float>(preview.canvas.logicalExtent.width) / 64;
-            const float heightDip = static_cast<float>(preview.canvas.logicalExtent.height) / 64;
+            const float width = static_cast<float>(safe.width) * deviceScale;
+            const float height = static_cast<float>(safe.height) * deviceScale;
+            const auto logical = preview.canvas.logicalExtent;
+            const ImVec2 pickEnd{origin.x + std::min(width, static_cast<float>(logical.width) * scale),
+                                 origin.y + std::min(height, static_cast<float>(logical.height) * scale)};
             const auto point = [&](Runtime::Ui::UiLogicalPoint p) {
                 return ImVec2{origin.x + static_cast<float>(p.x) * scale, origin.y + static_cast<float>(p.y) * scale};
             };
@@ -313,11 +320,11 @@ namespace Horo::Editor {
             const auto accent = ImGui::GetColorU32(ImGuiCol_ButtonActive);
             auto *draw = ImGui::GetWindowDrawList();
             draw->AddRect(deviceOrigin, {deviceOrigin.x + pixelWidth * deviceScale, deviceOrigin.y + pixelHeight * deviceScale}, accent);
-            draw->AddRect(origin, {origin.x + widthDip * 64 * scale, origin.y + heightDip * 64 * scale}, color);
+            draw->AddRect(origin, {origin.x + width, origin.y + height}, color);
             // Rulers use bounded major divisions regardless of zoom or document extent.
             for (int i = 0; i <= 10; ++i) {
-                const float x = origin.x + widthDip * 64 * scale * static_cast<float>(i) / 10;
-                const float y = origin.y + heightDip * 64 * scale * static_cast<float>(i) / 10;
+                const float x = origin.x + width * static_cast<float>(i) / 10;
+                const float y = origin.y + height * static_cast<float>(i) / 10;
                 draw->AddLine({x, origin.y - padding}, {x, origin.y}, color);
                 draw->AddLine({origin.x - padding, y}, {origin.x, y}, color);
             }
@@ -340,7 +347,7 @@ namespace Horo::Editor {
                 if (box.element == document.selection && box.hitTest != box.bounds)
                     outline(box.hitTest, accent);
             }
-            return {origin, scale};
+            return {origin, pickEnd, scale};
         }
     }  // namespace
 
@@ -417,7 +424,8 @@ namespace Horo::Editor {
 
     /** @copydoc UiCanvasDocumentView::HandlePress */
     void UiCanvasDocumentView::HandlePress(const UiCanvasWorkspaceDocument &document, const ImVec2 viewportExtent, const ImVec2 origin,
-                                           const float scale, const bool changed, UiCanvasWorkspaceAction &output) const {
+                                           const ImVec2 pickEnd, const float scale, const bool changed,
+                                           UiCanvasWorkspaceAction &output) const {
         if (changed || !ImGui::IsItemHovered())
             return;
         const auto mouse = ImGui::GetIO().MousePos;
@@ -446,6 +454,9 @@ namespace Horo::Editor {
             }
             return;
         }
+        // Runtime screen picking requires both physical safe content and logical canvas coverage.
+        if (mouse.x < origin.x || mouse.y < origin.y || mouse.x >= pickEnd.x || mouse.y >= pickEnd.y)
+            return;
         const auto &boxes = document.preview.layout->boxes;
         const auto hit = std::find_if(boxes.rbegin(), boxes.rend(), [&](const auto &box) {
             const float x = origin.x + static_cast<float>(box.hitTest.origin.x) * scale;
@@ -496,7 +507,7 @@ namespace Horo::Editor {
             output.preview = state;
             m_gesture.reset();
         }
-        if (document.preview.diagnostic || !document.preview.layout) {
+        if (document.preview.diagnostic || !document.preview.layout || !document.preview.layout->canvas.IsValid()) {
             Ui::ErrorText(label("workspace.ui_canvas.preview.unavailable"), m_context.theme.fonts);
             if (const auto &problem = document.preview.problem) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, problem->code.Value().c_str(), Theme::Muted(), m_context.theme.fonts);
@@ -536,7 +547,7 @@ namespace Horo::Editor {
              m_gesture->viewportExtent.y != viewportExtent.y || m_gesture->origin.x != geometry.origin.x ||
              m_gesture->origin.y != geometry.origin.y || ImGui::IsKeyPressed(ImGuiKey_Escape)))
             m_gesture.reset();
-        HandlePress(document, viewportExtent, geometry.origin, geometry.scale, changed, output);
+        HandlePress(document, viewportExtent, geometry.origin, geometry.pickEnd, geometry.scale, changed, output);
         FinishGesture(document, output);
         ImGui::EndChild();
         return false;
