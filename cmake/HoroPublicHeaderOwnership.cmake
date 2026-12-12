@@ -903,6 +903,7 @@ horo_configure_target_header_boundary(HoroAudioApi PUBLIC_HEADERS
     Horo/Audio/AudioBackendCapabilities.h
     Horo/Audio/AudioCallbackEvents.h
     Horo/Audio/AudioAcousticQuery.h
+    Horo/Audio/AudioAcousticDebug.h
     Horo/Audio/AudioMiddlewareVoiceBudget.h
     Horo/Audio/AudioAcousticGeometry.h
     Horo/Audio/AudioAcousticBake.h

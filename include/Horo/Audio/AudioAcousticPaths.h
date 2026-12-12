@@ -40,6 +40,9 @@ namespace Horo::Audio {
     struct AudioAcousticPathQuality final {
         std::size_t maximumPaths{MaximumAudioAcousticPaths};
         float maximumDelaySeconds{MaximumAudioAcousticPathDelaySeconds};
+
+        /** @brief Check control and diagnostic limits. @return True for finite ceilings within the hard contract. */
+        [[nodiscard]] bool IsValid() const noexcept;
     };
 
     /** @brief Optional path solver outcome, independent of the basic occlusion result. */
@@ -67,12 +70,19 @@ namespace Horo::Audio {
     struct AudioAcousticPathOutcome final {
         AudioAcousticStatus status{AudioAcousticStatus::InvalidResult};
         AudioAcousticPathSet arrivals;
+        AudioAcousticProviderId provider; /**< Source of the direct result, including when path processing degraded. */
+        std::uint64_t providerGeneration{};
     };
 
     /** @brief AUD-006 dispatch and scalar outcomes plus one path outcome per input result, in source result order. */
     struct AudioAcousticPathReport final {
         AudioAcousticReport control;
         std::array<AudioAcousticPathOutcome, MaximumAudioAcousticSources> results{};
+        std::size_t resultCount{};
+        std::uint64_t controlUpdate{};
+        std::uint64_t elapsedMilliseconds{};
+        AudioAcousticListenerHandle listener;
+        AudioAcousticPathQuality quality;
     };
 
     /** @brief Advance an occlusion ledger and admit extra arrivals only for accepted direct results.

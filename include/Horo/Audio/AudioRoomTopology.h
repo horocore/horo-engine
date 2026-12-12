@@ -41,6 +41,16 @@ namespace Horo::Audio {
         std::span<const AudioPortal> portals;
     };
 
+    /** @brief Owned diagnostic copy of an admitted topology. Only populated prefixes are valid. */
+    struct AudioRoomSnapshot final {
+        AudioSceneContextHandle scene;
+        std::uint64_t revision{};
+        std::array<AudioRoom, MaximumAudioRooms> rooms{};
+        std::size_t roomCount{};
+        std::array<AudioPortal, MaximumAudioPortals> portals{};
+        std::size_t portalCount{};
+    };
+
     /** @brief Room memberships supplied by scene extraction for one exact source/listener observation. */
     struct AudioRoomObservation final {
         AudioSceneContextHandle scene;
@@ -88,6 +98,11 @@ namespace Horo::Audio {
          * @return Ok or a rejection preserving all current paths and the revision.
          */
         [[nodiscard]] AudioRoomStatus Update(const AudioRoomUpdate &update) noexcept;
+        /** @brief Capture the exact admitted room and portal facts alongside a normal topology update.
+         * @param update Borrowed scene snapshot. @param snapshot Owned copy, unchanged on rejection.
+         * @return The same status as the ordinary update. Use only during control-side topology publication.
+         */
+        [[nodiscard]] AudioRoomStatus Update(const AudioRoomUpdate &update, AudioRoomSnapshot &snapshot) noexcept;
         /** @brief Close an exact scene generation permanently. @param scene Unloading scene. @return True if retired. */
         [[nodiscard]] bool Retire(AudioSceneContextHandle scene) noexcept;
         /** @brief Revalidate deferred provider work. @param scene Expected scene. @param revision Expected topology.

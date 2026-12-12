@@ -46,7 +46,7 @@ namespace Horo::Audio {
     AudioRoomTopology::AudioRoomTopology(const AudioRuntimeId owner, const std::uint32_t sceneSlot) noexcept
         : scene_{owner, sceneSlot, 0} {}
 
-    /** @copydoc AudioRoomTopology::Update */
+    /** @copydoc AudioRoomTopology::Update(const AudioRoomUpdate&) */
     AudioRoomStatus AudioRoomTopology::Update(const AudioRoomUpdate &update) noexcept {
         using enum AudioRoomStatus;
         if (update.rooms.size() > MaximumAudioRooms || update.portals.size() > MaximumAudioPortals)
@@ -86,6 +86,17 @@ namespace Horo::Audio {
                 for (std::size_t b = 0; b < count_; ++b)
                     energy_[a][b] = std::max(energy_[a][b], energy_[a][via] * energy_[via][b]);
         return Ok;
+    }
+
+    /** @copydoc AudioRoomTopology::Update(const AudioRoomUpdate&,AudioRoomSnapshot&) */
+    AudioRoomStatus AudioRoomTopology::Update(const AudioRoomUpdate &update, AudioRoomSnapshot &snapshot) noexcept {
+        if (const auto status = Update(update); status != AudioRoomStatus::Ok)
+            return status;
+        AudioRoomSnapshot next{scene_, revision_, rooms_, count_};
+        std::ranges::copy(update.portals, next.portals.begin());
+        next.portalCount = update.portals.size();
+        snapshot = next;
+        return AudioRoomStatus::Ok;
     }
 
     /** @copydoc AudioRoomTopology::Retire */

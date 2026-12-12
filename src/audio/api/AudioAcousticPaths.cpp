@@ -55,12 +55,16 @@ namespace Horo::Audio {
         return true;
     }
 
+    /** @copydoc AudioAcousticPathQuality::IsValid */
+    bool AudioAcousticPathQuality::IsValid() const noexcept {
+        return maximumPaths <= MaximumAudioAcousticPaths && Bounded(maximumDelaySeconds, MaximumAudioAcousticPathDelaySeconds);
+    }
+
     /** @copydoc AdvanceAudioAcousticPaths */
     AudioAcousticStatus AdvanceAudioAcousticPaths(AudioAcousticQueryLedger &ledger, const AudioAcousticPathUpdate &update,
                                                   AudioAcousticPathReport &report) noexcept {
         using enum AudioAcousticStatus;
-        if (update.quality.maximumPaths > MaximumAudioAcousticPaths ||
-            !Bounded(update.quality.maximumDelaySeconds, MaximumAudioAcousticPathDelaySeconds))
+        if (!update.quality.IsValid())
             return InvalidCapabilities;
         if (update.results.size() > MaximumAudioAcousticSources || update.candidates.size() > MaximumAudioAcousticSources)
             return InvalidQuery;
@@ -78,8 +82,17 @@ namespace Horo::Audio {
         if (const auto status = ledger.Advance(batch, report.control); status != Ok)
             return status;
         report.results = {};
-        for (std::size_t index = 0; index < update.results.size(); ++index)
-            report.results[index] = Project(update.results[index], report.control.results[index].status, update.quality);
+        report.resultCount = update.results.size();
+        report.controlUpdate = update.controlUpdate;
+        report.elapsedMilliseconds = update.elapsedMilliseconds;
+        report.listener = update.listener;
+        report.quality = update.quality;
+        for (std::size_t index = 0; index < update.results.size(); ++index) {
+            auto &outcome = report.results[index];
+            outcome = Project(update.results[index], report.control.results[index].status, update.quality);
+            outcome.provider = direct[index].provider;
+            outcome.providerGeneration = direct[index].providerGeneration;
+        }
         return Ok;
     }
 }  // namespace Horo::Audio
