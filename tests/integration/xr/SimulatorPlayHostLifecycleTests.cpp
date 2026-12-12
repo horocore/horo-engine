@@ -68,6 +68,7 @@ namespace {
         std::unique_ptr<EditorSimulatorSceneSource> source;
         std::shared_ptr<SimulatorPlayHost> simulator;
         std::unique_ptr<XRSimulatorModel> model;
+        Runtime::RuntimeSceneService *scenes{};
         std::unique_ptr<Runtime::RuntimeHost> host;
 
         explicit Fixture(const float rootX = 0, const std::optional<Input::PlayerId> player = std::nullopt,
@@ -96,6 +97,7 @@ namespace {
             Require(port);
             Require(simulator->AttachInput(port.Value(), source->Port()));
             auto participant = std::make_unique<InputAndScene>(*simulator);
+            scenes = &participant->scenes;
             Require(participant->scenes.AddActivationParticipant(simulator->MakeSceneParticipant()));
             Require(participant->scenes.QueuePreparation(source->Definition()));
             Require(host->AddParticipant(std::move(participant)));
@@ -178,6 +180,46 @@ namespace {
         fixture.Frame();
         CHECK(fixture.model->Snapshot().state.session.session != session);
         CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
+    }
+
+    TEST_CASE("Simulator Aim stays bound to the exact live Scene topology", "[xr][simulator][lifecycle][pointing]") {
+        constexpr auto left = XRTrackedDeviceRole::LeftController;
+        Fixture fixture{5.0F, std::nullopt, true};
+        const auto initial = fixture.model->Snapshot();
+        auto controls = initial.controls;
+        controls.sources[3] = controls.sources[2];
+        controls.sources[2] = {left, XRTrackedPoseKind::Aim, XRTrackedDeviceState::Tracked, {.position = {0, 0, 3}}};
+        controls.sourceCount = 4;
+        Require(fixture.model->Apply({initial.state.session.session, XRSimulatorCommandKind::Controls, controls}));
+        fixture.Frame();
+
+        const auto aim = fixture.simulator->ReadSimulatorAim(left);
+        REQUIRE(aim);
+        std::array<Runtime::SceneObjectId, 1> hits{};
+        Require(fixture.simulator->QuerySimulatorAim(*aim, hits));
+        REQUIRE(hits.front().value == 2);
+        SECTION("a different owner cannot rebind the same numeric Scene and entity IDs") {
+            auto other = Runtime::RuntimeScene::Create(fixture.source->Definition(), aim->scene);
+            Require(other);
+            CHECK(fixture.simulator->UpdateScene(other.Value()->View()).HasError());
+            CHECK(fixture.simulator->ReadSimulatorAim(left) == aim);
+            Require(fixture.simulator->QuerySimulatorAim(*aim, hits));
+        }
+        SECTION("destroyed targets are unavailable even before the next geometry update") {
+            const auto view = fixture.scenes->ActiveScene();
+            REQUIRE(view);
+            const auto target = view->Find(hits.front());
+            REQUIRE(target);
+            Runtime::SceneCommandBuffer removal;
+            removal.Destroy(*target);
+            Require(fixture.scenes->QueueStructuralCommands(std::move(removal)));
+            fixture.Frame();
+            REQUIRE_FALSE(view->IsCurrent());
+            CHECK_FALSE(fixture.simulator->ReadSimulatorAim(left));
+            hits.front() = {99};
+            CHECK(fixture.simulator->QuerySimulatorAim(*aim, hits).HasError());
+            CHECK(hits.front().value == 99);
+        }
     }
 
     TEST_CASE("Shared simulator retires both Aim reviews after a focused Wait gap", "[xr][simulator][lifecycle][pointing][aim-gap]") {

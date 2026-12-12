@@ -25,7 +25,7 @@ namespace Horo::Application::Internal {
             Runtime::SceneRuntimeId identity;
             std::unique_ptr<Editor::PreparedEditorXrGeometry> geometry;
             Math::Transform root;
-            std::uint64_t structuralRevision{};
+            Runtime::RuntimeSceneView geometryView; /**< Non-owning witness for the last successful geometry update. */
             std::uint64_t trackingRootRevision{1};
             bool published{};
         };

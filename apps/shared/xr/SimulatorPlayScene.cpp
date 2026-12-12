@@ -51,9 +51,9 @@ namespace Horo::Application::Internal {
     /** @copydoc SimulatorPlayHost::Impl::CurrentAim */
     std::optional<SimulatorPlayHost::Impl::ActiveAim> SimulatorPlayHost::Impl::CurrentAim(const XRTrackedDeviceRole role) const noexcept {
         const auto foundRole = std::ranges::find(AimRoles, role);
-        if (foundRole == AimRoles.end() || !Readable() || !input || !input->RoutingEligible() || !committedInputFrame ||
-            committedInputFrame != composition.router.Snapshot().frame || !activeInput || !activeInput->projection ||
-            !activeInput->coordinator->Current())
+        if (foundRole == AimRoles.end() || !Readable() || !scene->geometryView.IsCurrent() || !input || !input->RoutingEligible() ||
+            !committedInputFrame || committedInputFrame != composition.router.Snapshot().frame || !activeInput ||
+            !activeInput->projection || !activeInput->coordinator->Current())
             return std::nullopt;
         const auto *tracking = runtime->Tracking();
         if (!tracking || tracking->Session() != activeInput->session || tracking->BindingRevision() != activeInput->coordinator->Revision())
@@ -62,9 +62,10 @@ namespace Horo::Application::Internal {
         if (!aim)
             return std::nullopt;
         const auto roleIndex = static_cast<std::size_t>(foundRole - AimRoles.begin());
-        return ActiveAim{{role, aim->device, DescribeXRInteractionCutoff(*tracking), scene->identity, scene->structuralRevision,
-                          scene->trackingRootRevision, committedInputFrame, activeInput->lastUnfocusedInputFrame,
-                          activeInput->lastUnavailableAimInputFrames[roleIndex], input->ReadPlayerAssignmentRevision()},
+        return ActiveAim{{role, aim->device, DescribeXRInteractionCutoff(*tracking), scene->identity,
+                          scene->geometryView.StructuralRevision(), scene->trackingRootRevision, committedInputFrame,
+                          activeInput->lastUnfocusedInputFrame, activeInput->lastUnavailableAimInputFrames[roleIndex],
+                          input->ReadPlayerAssignmentRevision()},
                          aim->pose};
     }
 
@@ -191,7 +192,7 @@ namespace Horo::Application::Internal {
             return Output::Failure(root.ErrorValue());
         scene = std::make_shared<SceneState>();
         scene->identity = view.RuntimeId();
-        scene->structuralRevision = view.StructuralRevision();
+        scene->geometryView = view;
         scene->root = root.Value();
         scene->geometry = std::move(geometry).Value();
 
@@ -243,7 +244,7 @@ namespace Horo::Application::Internal {
     Result<void> SimulatorPlayHost::UpdateScene(const Runtime::RuntimeSceneView &view) {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
-        if (!impl_->admitted || !impl_->scene || impl_->scene->identity != view.RuntimeId())
+        if (!impl_->admitted || !impl_->scene || !view.SameIncarnation(impl_->scene->geometryView))
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (auto updated = impl_->scene->geometry->Update(view); updated.HasError()) {
             impl_->Revoke();
@@ -264,7 +265,7 @@ namespace Horo::Application::Internal {
             impl_->preview.reset();
             impl_->committedInputFrame = 0;
         }
-        impl_->scene->structuralRevision = view.StructuralRevision();
+        impl_->scene->geometryView = view;
         impl_->scene->root = root.Value();
         return Result<void>::Success();
     }
