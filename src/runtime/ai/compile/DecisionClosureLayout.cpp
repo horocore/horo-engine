@@ -43,7 +43,7 @@ namespace Horo::AI::Detail {
                     if (auto advanced = Advance(); advanced.HasError())
                         return Result<DecisionClosureLayout>::Failure(advanced.ErrorValue());
                 }
-                if (auto bounded = ValidateBudgets(); bounded.HasError())
+                if (auto bounded = ValidateDecisionMemoryBudget(layout_.storage, limits_); bounded.HasError())
                     return Result<DecisionClosureLayout>::Failure(bounded.ErrorValue());
                 layout_.storage.occurrences = layout_.occurrences.size();
                 std::vector<DecisionCallOccurrence>(layout_.occurrences.begin(), layout_.occurrences.end()).swap(layout_.occurrences);
@@ -143,39 +143,26 @@ namespace Horo::AI::Detail {
                 return Append(call.calleePlan, frame.occurrence, call.node, frame.depth + 1);
             }
 
-            Result<void> ValidateProviderPolicy() const {
-                using enum Horo::AI::DecisionMemoryPolicy;
-                if (limits_.memoryPolicy >= Count)
-                    return Limit<void>();
-                if (limits_.memoryPolicy == CoreBound)
-                    return Result<void>::Success();
-                if (layout_.storage.unknownNativeProviders != 0)
-                    return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
-                if (limits_.memoryPolicy == EnforcedTotal && layout_.storage.nativeDeclaredProviders != 0)
-                    return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
-                return Result<void>::Success();
-            }
-
-            Result<void> ValidateBudgets() const {
-                auto core = layout_.storage.compiledBytes;
-                if (!Add(core, layout_.storage.coreInstanceBytes) || !Add(core, layout_.storage.scratchBytes))
-                    return Limit<void>();
-                if (core > limits_.maximumCoreBytes)
-                    return Limit<void>();
-                auto provider = layout_.storage.enforcedVmBytes;
-                if (!Add(provider, layout_.storage.nativeDeclaredBytes))
-                    return Limit<void>();
-                if (provider > limits_.maximumProviderBytes)
-                    return Limit<void>();
-                return ValidateProviderPolicy();
-            }
-
             std::span<const DecisionCompiledGraph> graphs_;
             const DecisionCompilationLimits &limits_;
             DecisionClosureLayout layout_;
             std::vector<Frame> frames_;
         };
     }  // namespace
+
+    Result<void> ValidateDecisionMemoryBudget(const DecisionStorageRequirements &storage, const DecisionCompilationLimits &limits) {
+        auto core = storage.compiledBytes;
+        if (!Add(core, storage.coreInstanceBytes) || !Add(core, storage.scratchBytes) || core > limits.maximumCoreBytes)
+            return Limit<void>();
+        auto provider = storage.enforcedVmBytes;
+        if (!Add(provider, storage.nativeDeclaredBytes) || provider > limits.maximumProviderBytes)
+            return Limit<void>();
+        using enum DecisionMemoryPolicy;
+        if (limits.memoryPolicy != CoreBound &&
+            (storage.unknownNativeProviders != 0 || (limits.memoryPolicy == EnforcedTotal && storage.nativeDeclaredProviders != 0)))
+            return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        return Result<void>::Success();
+    }
 
     Result<DecisionClosureLayout> BuildDecisionClosureLayout(std::span<const DecisionCompiledGraph> graphs, std::size_t root,
                                                              const DecisionCompilationLimits &limits) {

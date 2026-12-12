@@ -70,6 +70,64 @@ namespace Horo::AI {
             CHECK(fixture.Step(*instance, 2) == AiTaskState::Succeeded);
         }
 
+        TEST_CASE("Decision cooked encoding enforces the requested closure limits", "[ai][decision-codec]") {
+            Fixture fixture;
+            const std::array sources{CallingMachine(1, 2, DecisionPlanKind::BehaviorTree), TaskTree(2)};
+            const auto plan = fixture.Compile(sources, 1);
+            const auto &storage = plan->Storage();
+            const auto nodeCount = plan->Graphs()[0].bindings->Nodes().size() + plan->Graphs()[1].bindings->Nodes().size();
+            const auto coreBytes = storage.compiledBytes + storage.coreInstanceBytes + storage.scratchBytes;
+            const auto providerBytes = storage.nativeDeclaredBytes + storage.enforcedVmBytes;
+            DecisionCodecLimits limits{.compilation = {.maximumAssets = sources.size(),
+                                                       .maximumNodes = nodeCount,
+                                                       .maximumCallDepth = storage.maximumCallDepth,
+                                                       .maximumOccurrences = storage.occurrences,
+                                                       .maximumExecutionDepth = storage.maximumExecutionDepth,
+                                                       .maximumTaskSlots = storage.taskSlots,
+                                                       .maximumCoreBytes = coreBytes,
+                                                       .maximumProviderBytes = providerBytes,
+                                                       .memoryPolicy = DecisionMemoryPolicy::IncludeTrustedDeclarations}};
+            const auto encoded = DecisionPlanCodec::EncodeCooked(*plan, limits);
+            REQUIRE(encoded.HasValue());
+            const auto loaded = DecisionPlanCodec::DecodeCooked(encoded.Value(), fixture.Environment(), limits);
+            REQUIRE(loaded.HasValue());
+            REQUIRE(loaded.Value().plan);
+            CHECK(loaded.Value().plan->Digest() == plan->Digest());
+
+            SECTION("asset count") {
+                --limits.compilation.maximumAssets;
+            }
+            SECTION("node count") {
+                --limits.compilation.maximumNodes;
+            }
+            SECTION("call depth") {
+                --limits.compilation.maximumCallDepth;
+            }
+            SECTION("occurrence count") {
+                --limits.compilation.maximumOccurrences;
+            }
+            SECTION("execution depth") {
+                --limits.compilation.maximumExecutionDepth;
+            }
+            SECTION("task slots") {
+                --limits.compilation.maximumTaskSlots;
+            }
+            SECTION("core storage") {
+                --limits.compilation.maximumCoreBytes;
+            }
+            SECTION("provider storage") {
+                --limits.compilation.maximumProviderBytes;
+            }
+            auto expected = AIErrors::DecisionAssetLimitExceeded.code.Value();
+            SECTION("provider memory policy") {
+                limits.compilation.memoryPolicy = DecisionMemoryPolicy::EnforcedTotal;
+                expected = AIErrors::RuntimeUnavailable.code.Value();
+            }
+            const auto refused = DecisionPlanCodec::EncodeCooked(*plan, limits);
+            REQUIRE(refused.HasError());
+            CHECK(refused.ErrorValue().code.Value() == expected);
+        }
+
         TEST_CASE("Unknown authored nodes and opaque values remain inspectable but cannot become an executable plan",
                   "[ai][decision-codec]") {
             Fixture fixture;

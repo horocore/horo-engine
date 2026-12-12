@@ -1,4 +1,5 @@
 #include "DecisionBinary.h"
+#include "DecisionClosureLayout.h"
 #include "DecisionCompileDetail.h"
 #include "DecisionCompileLimits.h"
 #include "Horo/AI/DecisionPlanCodec.h"
@@ -12,6 +13,23 @@ namespace Horo::AI {
 
         template <typename T> Result<T> Invalid() {
             return Result<T>::Failure(MakeError(AIErrors::DecisionAssetSchemaInvalid));
+        }
+
+        /** @brief Checks whether the admitted immutable closure fits the requested encoding profile. */
+        Result<void> ValidateEncodingLimits(const CookedDecisionPlan &plan, const DecisionCompilationLimits &limits) {
+            const auto &storage = plan.Storage();
+            if (plan.Graphs().size() > limits.maximumAssets || storage.maximumCallDepth > limits.maximumCallDepth ||
+                storage.occurrences > limits.maximumOccurrences || storage.maximumExecutionDepth > limits.maximumExecutionDepth ||
+                storage.taskSlots > limits.maximumTaskSlots)
+                return Result<void>::Failure(MakeError(AIErrors::DecisionAssetLimitExceeded));
+            auto remainingNodes = limits.maximumNodes;
+            for (const auto &graph : plan.Graphs()) {
+                const auto nodes = graph.bindings->Nodes().size();
+                if (nodes > remainingNodes)
+                    return Result<void>::Failure(MakeError(AIErrors::DecisionAssetLimitExceeded));
+                remainingNodes -= nodes;
+            }
+            return Detail::ValidateDecisionMemoryBudget(storage, limits);
         }
 
         void WriteStorage(Detail::DecisionWriter &writer, const DecisionStorageRequirements &storage) {
@@ -72,6 +90,8 @@ namespace Horo::AI {
         if (!plan.IsCurrent())
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         try {
+            if (const auto admitted = ValidateEncodingLimits(plan, limits.compilation); admitted.HasError())
+                return Output::Failure(admitted.ErrorValue());
             Detail::DecisionWriter payload(limits.maximumBytes);
             payload.Unsigned(plan.runtimeLayoutVersion_, 4);
             payload.Bytes(plan.environmentIdentity_.bytes);
