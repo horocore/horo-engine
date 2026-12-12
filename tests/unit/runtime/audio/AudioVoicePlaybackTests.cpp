@@ -26,6 +26,30 @@ namespace Horo::Audio {
         using PlaybackTest::Registry;
         using PlaybackTest::Samples;
 
+        TEST_CASE("Resident gain overflow cannot poison a held stop ramp", "[audio][voice_playback][gain]") {
+            auto registry = Registry();
+            Samples samples;
+            samples.pcm.fill(-2.0F);
+            samples.pcm[3] = 0.5F;
+            const float maximum = std::numeric_limits<float>::max();
+            auto created = AudioVoicePlayback::Create(registry, samples.Source(), {Plan(), {}, 4, 1'000'000, 40'000'000, maximum});
+            REQUIRE(created.HasValue());
+            auto voice = std::move(created).Value();
+            Control(voice, Start);
+            const auto rendered = voice.Render(samples.Destination(8));
+            REQUIRE(rendered.error == nullptr);
+            CHECK(rendered.produced == 8);
+            CHECK(rendered.sanitizedSamples == 7);
+            CHECK(samples.output[3] == maximum * 0.5F);
+            CHECK(samples.output[7] == 0.0F);
+            Control(voice, Stop);
+            const auto stopped = voice.Render(samples.Destination(4));
+            REQUIRE(stopped.terminal);
+            CHECK(stopped.sanitizedSamples == 0);
+            CHECK(std::ranges::all_of(std::span(samples.output).first(4), [](float value) { return value == 0.0F; }));
+            CHECK_FALSE(voice.Render(samples.Destination(1)).terminal);
+        }
+
         TEST_CASE("Resident voice controls render ramps and hold pause cursor", "[audio][voice_playback]") {
             auto registry = Registry();
             Samples samples;

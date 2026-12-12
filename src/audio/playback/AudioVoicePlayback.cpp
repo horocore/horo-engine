@@ -378,11 +378,18 @@ namespace Horo::Audio {
         }
 
         /** @brief Write new PCM through fade-in and advance audible time once. */
-        void RenderPcm(const AudioResamplerOutput output, const std::uint32_t frame) noexcept {
+        void RenderPcm(const AudioResamplerOutput output, const std::uint32_t frame, AudioVoiceRenderResult &result) noexcept {
             const float gain =
                 fade.fadeIn == 0 ? 1.0F : static_cast<float>(fade.rampFrames - --fade.fadeIn) / static_cast<float>(fade.rampFrames);
             for (std::size_t channel = 0; channel < output.planes.size(); ++channel) {
-                amplitudes.last[channel] = ApplyGain(ApplyGain(outputCells[channel].samples[0], amplitudes.playbackGain), gain);
+                // Keep unrepresentable products out of both the output and the next held fade.
+                const double scaled = static_cast<double>(outputCells[channel].samples[0]) * amplitudes.playbackGain;
+                if (std::abs(scaled) > std::numeric_limits<float>::max()) {
+                    ++result.sanitizedSamples;
+                    amplitudes.last[channel] = 0.0F;
+                } else {
+                    amplitudes.last[channel] = ApplyGain(static_cast<float>(scaled), gain);
+                }
                 output.planes[channel][frame] = amplitudes.last[channel];
             }
             Advance();
@@ -416,7 +423,7 @@ namespace Horo::Audio {
                 (void)registry.TryTransition(voice, Failed);
                 return false;
             }
-            RenderPcm(output, frame);
+            RenderPcm(output, frame, result);
             ++result.produced;
             return true;
         }
