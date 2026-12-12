@@ -257,6 +257,28 @@ TEST_CASE("Canvas inspector follows the cached focus order with the keyboard", "
     bool allowed = true;
     int tabs = 1;
     auto expected = neighbor;
+    SECTION("review the next small target from the keyboard") {
+        ++bytes.back();
+        expected = UiElementId::Create(bytes).Value();
+        order.push_back(expected);
+        source.preview.layout->smallTargets = {{1, source.selection, {0, 0}}, {3, expected, {128, 128}}};
+    }
+    SECTION("review wraps to the first small target from the end") {
+        ++bytes.back();
+        order = {neighbor, UiElementId::Create(bytes).Value(), source.selection};
+        source.preview.selectedFocusPosition = 3;
+        source.preview.layout->smallTargets = {{1, neighbor, {128, 128}}};
+    }
+    SECTION("stale target evidence cannot select a different participant") {
+        source.preview.layout->smallTargets = {{1, neighbor, {128, 128}}};
+        key = "workspace.ui_inspector.focus_small_next";
+        allowed = false;
+    }
+    SECTION("one small target cannot select itself") {
+        source.preview.layout->smallTargets = {{1, source.selection, {0, 0}}};
+        key = "workspace.ui_inspector.focus_small_next";
+        allowed = false;
+    }
     SECTION("forward from the first participant") {}
     SECTION("automatic directions select the cached target instead of the next participant") {
         using enum UiNavigationDirection;

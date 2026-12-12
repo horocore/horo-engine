@@ -355,8 +355,16 @@ namespace Horo::Editor {
             if (count.HasError())
                 return Outcome::Failure(count.ErrorValue());
             preview.focusOrder.reserve(count.Value());
-            for (const auto &target : std::span{targets}.first(count.Value()))
+            constexpr auto minimum = UiCanvasSmallTarget::Minimum;
+            for (const auto &target : std::span{targets}.first(count.Value())) {
+                const auto record = snapshot.Get(target.element);
+                if (record.HasError())
+                    return Outcome::Failure(record.ErrorValue());
                 preview.focusOrder.push_back(target.id);
+                const auto extent = record.Value().arrangement.hitTest.extent;
+                if (extent.width < minimum || extent.height < minimum)
+                    preview.smallTargets.push_back({preview.focusOrder.size(), target.id, extent});
+            }
             if (count.Value() > 0)
                 preview.spatial = std::make_shared<UiCanvasSpatialPreview>(std::move(graph).Value(), snapshot);
             return Outcome::Success();

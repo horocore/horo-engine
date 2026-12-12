@@ -11,6 +11,7 @@
 #include "Horo/Runtime/Ui/UiPresentationProfiles.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -89,6 +90,15 @@ namespace Horo::Editor {
         std::optional<UiCanvasPreviewSurface> surface;
     };
 
+    /** @brief Advisory about one initial focus participant before runtime target expansion and clipping. */
+    struct UiCanvasSmallTarget final {
+        static constexpr auto Minimum = static_cast<Runtime::Ui::UiScalar>(Runtime::Ui::DefaultUiAccessibleTargetDips) *
+                                        Runtime::Ui::UiScalarUnitsPerDip;
+        std::size_t position{}; /**< One-based position in the same preview's focus order. */
+        Runtime::Ui::UiElementId element;
+        Runtime::Ui::UiLogicalExtent extent;
+    };
+
     struct UiCanvasSpatialPreview;
 
     /** @brief Copied actual layout output; a failed refresh discards stale interaction geometry. */
@@ -98,6 +108,7 @@ namespace Horo::Editor {
         std::optional<Runtime::Ui::UiPresentationProfileId> profile;
         std::vector<UiCanvasPreviewBox> boxes;
         std::vector<Runtime::Ui::UiElementId> focusOrder; /**< Stable IDs in the preview graph's initial participation order. */
+        std::vector<UiCanvasSmallTarget> smallTargets; /**< Increasing focus positions, prepared only during refresh. */
         std::shared_ptr<const UiCanvasSpatialPreview> spatial; /**< Isolated owner-thread evidence for selection changes. */
         /** @brief Stable IDs in document reference order, null for omitted slots. Empty when simulation is disabled. */
         std::vector<std::optional<Assets::AssetId>> localizedAssets;

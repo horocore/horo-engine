@@ -70,6 +70,30 @@ namespace Horo::Editor {
             return selected;
         }
 
+        /** @brief Navigate cached layout advisories without authoring geometry or moving the running game's focus. */
+        UiElementId DrawSmallTargets(const EditorGuiContext &context, const UiCanvasPreview &layout, const std::size_t position,
+                                     const bool enabled) {
+            const auto &issues = layout.smallTargets;
+            if (issues.empty())
+                return {};
+            auto next = std::ranges::lower_bound(issues, position, {}, &UiCanvasSmallTarget::position);
+            if (next != issues.end() && next->position == position) {
+                if (!position || next->element != layout.focusOrder[position - 1])
+                    return {};
+                DrawEvaluatedExtent(context, "focus_hit_extent", next->extent);
+                constexpr auto minimum = UiCanvasSmallTarget::Minimum;
+                DrawEvaluatedExtent(context, "focus_minimum", {minimum, minimum});
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, Label(context, "focus_target_hint"), Theme::Text(), context.theme.fonts);
+                ++next;
+            }
+            if (next == issues.end())
+                next = issues.begin();
+            if (next->position == position || !next->position || next->position > layout.focusOrder.size() ||
+                next->element != layout.focusOrder[next->position - 1] || !next->element.IsValid())
+                return {};
+            return Action(context, "focus_small_next", enabled) ? next->element : UiElementId{};
+        }
+
         /** @brief Inspect adjacent participants in the cached runtime order without moving live focus or editing source. */
         UiElementId DrawFocusOrder(const EditorGuiContext &context, const UiCanvasWorkspaceDocument &source, const bool enabled) {
             const auto &preview = source.preview;
@@ -79,6 +103,8 @@ namespace Horo::Editor {
             const auto position = preview.selectedFocusPosition;
             if (position > order.size() || (position && order[position - 1] != source.selection))
                 return {};
+            if (const auto small = DrawSmallTargets(context, *preview.layout, position, enabled); small.IsValid())
+                return small;
             Ui::FieldLabel(Label(context, "focus_order"), context.theme.fonts);
             if (!position) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, Label(context, "focus_excluded"), Theme::Muted(), context.theme.fonts);

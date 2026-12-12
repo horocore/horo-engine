@@ -669,3 +669,53 @@ TEST_CASE("Canvas high contrast composes with authored availability without chan
     CHECK_FALSE(unstyled.Value().boxes.back().surface);
     CHECK(SerializeUiDocument(source).Value() == before);
 }
+
+TEST_CASE("Canvas focus target advisories use the initial hit box including padding", "[ui_canvas][preview][focus]") {
+    const auto root = Id<UiElementId>(3);
+    const auto narrow = Id<UiElementId>(4);
+    const auto shortButton = Id<UiElementId>(5);
+    constexpr auto unit = UiScalarUnitsPerDip;
+    constexpr auto floor = static_cast<UiScalar>(DefaultUiAccessibleTargetDips) * unit;
+    const auto document = [&](const bool repaired) {
+        UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(repaired ? 2 : 1).Value()};
+        REQUIRE(builder.AddCanvas({.id = Id<UiCanvasId>(2), .rootElement = root}).HasValue());
+        auto canvas = CreateUiElement(UiElementKind::Canvas, root, {}).Value();
+        canvas.presentation->state.focusable = false;
+        REQUIRE(builder.AddElement(canvas).HasValue());
+        const auto button = [&](UiElementId id, UiScalar width, UiScalar height, UiScalar padding, bool visible = true) {
+            auto control = CreateUiElement(UiElementKind::Button, id, root).Value();
+            control.presentation->state.visible = visible;
+            auto &layout = control.presentation->layout;
+            layout.positioning = UiLayoutPositioning::Absolute;
+            layout.width = UiLength::Dip(width);
+            layout.height = UiLength::Dip(height);
+            layout.padding = {padding, padding, padding, padding};
+            REQUIRE(builder.AddElement(control).HasValue());
+        };
+        button(narrow, repaired ? floor : floor - 1, floor, 0);
+        button(Id<UiElementId>(6), floor - 8 * unit, floor - 8 * unit, 4 * unit);
+        button(shortButton, floor, repaired ? floor : 0, 0);
+        button(Id<UiElementId>(7), unit, unit, 0, false);
+        return std::move(builder).Build().Value();
+    };
+    const auto source = document(false);
+    const auto before = SerializeUiDocument(source).Value();
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    state.userScalePercent = GENERATE(50, 100, 200);
+    const auto preview = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(preview.HasValue());
+    const auto &issues = preview.Value().smallTargets;
+    REQUIRE(issues.size() == 2);
+    CHECK(issues[0].position == 1);
+    CHECK(issues[0].element == narrow);
+    CHECK(issues[0].extent.width == floor - 1);
+    CHECK(issues[1].position == 3);
+    CHECK(issues[1].element == shortButton);
+    CHECK(issues[1].extent.height == 0);
+    const auto fixed = BuildUiCanvasPreview(document(true), state, instance);
+    REQUIRE(fixed.HasValue());
+    CHECK(fixed.Value().smallTargets.empty());
+    CHECK(issues.size() == 2);
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
