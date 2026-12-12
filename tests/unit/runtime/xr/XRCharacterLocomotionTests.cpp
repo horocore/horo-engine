@@ -83,12 +83,15 @@ namespace {
         Result<XRLocomotionAdmission> QueueRecenter(const XRLocomotionIntent &intent, const CancellationToken &lifetime) override {
             if (busy)
                 return Result<XRLocomotionAdmission>::Success(XRLocomotionAdmission::Busy);
+            if (onQueue)
+                onQueue();
             request = intent;
             cancellation = lifetime;
             return Result<XRLocomotionAdmission>::Success(XRLocomotionAdmission::Queued);
         }
 
         bool busy{};
+        std::function<void()> onQueue;
         std::optional<XRLocomotionIntent> request;
         CancellationToken cancellation;
     };
@@ -357,6 +360,33 @@ namespace {
         REQUIRE(recenter->cancellation.IsCancellationRequested());
         RequireError(teleport->Apply(host.World(), query(2), target.destinationRevision), XRErrors::OperationUnavailable);
         REQUIRE(host.World().ControllerTransform(host.Controller()).Value().position == target.position);
+    }
+
+    TEST_CASE("XR recenter keeps the admitted tick and sequence when the owner reuses caller storage", "[xr][character][locomotion]") {
+        Fixture host;
+        const auto tracking = host.Tracking();
+        auto recenter = std::make_shared<RecenterQueue>();
+        auto adapter = host.Adapter({}, recenter);
+        const XRLocomotionRecenter operation{host.Space(XRSpaceKind::Stage)};
+        host.Tick([&](const Runtime::FixedStepContext &step) {
+            auto input = host.Intent(tracking, step, operation);
+            const auto admitted = input;
+            recenter->onQueue = [&] {
+                ++input.tick;
+                ++input.sequence;
+            };
+            const auto result = adapter.Submit(input, tracking, Fixture::revision, step);
+            recenter->onQueue = {};
+            REQUIRE(result.Value() == XRLocomotionAdmission::Queued);
+            REQUIRE(recenter->request);
+            CHECK(recenter->request->tick == admitted.tick);
+            CHECK(recenter->request->sequence == admitted.sequence);
+            RequireError(adapter.Submit(admitted, tracking, Fixture::revision, step), XRErrors::IdentityStale);
+        });
+        host.Tick([&](const Runtime::FixedStepContext &step) {
+            const auto next = host.Intent(tracking, step, operation);
+            REQUIRE(adapter.Submit(next, tracking, Fixture::revision, step).Value() == XRLocomotionAdmission::Queued);
+        });
     }
 
     TEST_CASE("XR teleport leaves the previous transform in place when Character rejects clearance", "[xr][character][locomotion]") {

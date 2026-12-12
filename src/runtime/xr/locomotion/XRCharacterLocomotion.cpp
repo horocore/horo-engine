@@ -153,8 +153,8 @@ namespace Horo::XR {
             return owner ? owner->QueueRecenter(intent, lifetime.Token()) : Reject<XRLocomotionAdmission>(XRErrors::OperationUnsupported);
         }
 
-        /** @brief Contains foreign owners and advances watermarks only after a command was copied. */
-        Submission Dispatch(const XRLocomotionIntent &intent, std::uint64_t characterTick) {
+        /** @brief Keeps the validated intent and its watermarks stable while an owner can reuse the caller's storage. */
+        Submission Dispatch(const XRLocomotionIntent intent, std::uint64_t characterTick) {
             const SubmissionScope scope{busy};
             try {
                 auto submitted = std::visit([this, &intent, characterTick](const auto &operation) {
