@@ -3,6 +3,7 @@
 #include "SceneReplicationTransformFields.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -15,6 +16,7 @@ namespace Horo::Network {
             std::optional<Math::Transform> transform;
             CancellationToken receipt;
             CancellationToken world;
+            std::shared_ptr<const std::atomic_bool> codecAdmission;
         };
 
         /** @brief Owns a detached transform batch; RuntimeScene publishes only after complete command validation. */
@@ -36,7 +38,7 @@ namespace Horo::Network {
                 Runtime::SceneCommandBuffer commands;
                 for (const auto &replacement : replacements_) {
                     if (cancellation.IsCancellationRequested() || replacement.receipt.IsCancellationRequested() ||
-                        replacement.world.IsCancellationRequested())
+                        replacement.world.IsCancellationRequested() || !replacement.codecAdmission->load())
                         return Result<void>::Failure(MakeError(ReplicationStateErrors::Stale));
                     if (replacement.transform)
                         commands.SetLocalTransform(replacement.entity, *replacement.transform,
@@ -89,7 +91,8 @@ namespace Horo::Network {
                                                       const ReplicationSchemaId schema, const ReplicationSchemaVersion version) {
             if (!update.state.IsCurrent() || update.mapping.provenance.schema != schema ||
                 update.mapping.provenance.schemaVersion != version || update.mapping.entity.runtime != view.RuntimeId() ||
-                update.role.object != update.mapping.object || update.state.Object() != update.mapping.object ||
+                !update.role.IsValid() || update.role.object != update.mapping.object || update.role.schema != schema ||
+                update.role.schemaVersion != version ||
                 (update.role.role != ReplicationExecutionRole::SimulatedClient &&
                  update.role.role != ReplicationExecutionRole::AutonomousClient))
                 return Result<Math::Transform>::Failure(MakeError(ReplicationStateErrors::Stale));
@@ -224,6 +227,8 @@ namespace Horo::Network {
         for (const auto &update : updates) {
             if (std::ranges::find(replacements, update.mapping.entity, &TransformReplacement::entity) != replacements.end())
                 return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(MakeError(ReplicationStateErrors::Invalid));
+            if (update.state.mapping_ != update.mapping)
+                return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(MakeError(ReplicationStateErrors::Stale));
             auto current = ResolveLocalTransform(view, update, schema_, version_);
             if (current.HasError())
                 return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(current.ErrorValue());
@@ -232,7 +237,7 @@ namespace Horo::Network {
             if (projected.HasError())
                 return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(projected.ErrorValue());
             replacements.emplace_back(update.mapping.entity, projected.Value() ? std::optional{transform} : std::nullopt,
-                                      update.cancellation, update.worldCancellation);
+                                      update.cancellation, update.worldCancellation, update.state.admission_);
         }
         return Result<std::unique_ptr<IReplicationApplyCandidate>>::Success(
             std::make_unique<SceneCandidate>(scene_, service_, evidence_, view, std::move(replacements)));

@@ -77,6 +77,7 @@ namespace Horo::Network {
 
     private:
         friend class ReplicationStateCodec;
+        friend class SceneReplicationApplyOwner;  // Verifies the decoded mapping and retains only its revocation signal.
         ReplicationDecodedState() = default;
         NetworkObjectId object_;
         NetworkObjectMappingEntry mapping_;
