@@ -57,10 +57,6 @@ namespace Horo::Physics {
             return {left.xx + right.xx, left.yy + right.yy, left.zz + right.zz, left.xy + right.xy, left.xz + right.xz, left.yz + right.yz};
         }
 
-        [[nodiscard]] DoubleTensor SubtractTensor(const DoubleTensor &left, const DoubleTensor &right) noexcept {
-            return {left.xx - right.xx, left.yy - right.yy, left.zz - right.zz, left.xy - right.xy, left.xz - right.xz, left.yz - right.yz};
-        }
-
         [[nodiscard]] DoubleTensor ScaleTensor(const DoubleTensor &value, const double scalar) noexcept {
             return {value.xx * scalar, value.yy * scalar, value.zz * scalar, value.xy * scalar, value.xz * scalar, value.yz * scalar};
         }
@@ -74,10 +70,9 @@ namespace Horo::Physics {
         }
 
         [[nodiscard]] DoubleTensor ParallelAxis(const double mass, const DoubleVector &offset) noexcept {
-            const double squaredLength = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
-            return {mass * (squaredLength - offset.x * offset.x),
-                    mass * (squaredLength - offset.y * offset.y),
-                    mass * (squaredLength - offset.z * offset.z),
+            return {mass * (offset.y * offset.y + offset.z * offset.z),
+                    mass * (offset.x * offset.x + offset.z * offset.z),
+                    mass * (offset.x * offset.x + offset.y * offset.y),
                     -mass * offset.x * offset.y,
                     -mass * offset.x * offset.z,
                     -mass * offset.y * offset.z};
@@ -165,8 +160,8 @@ namespace Horo::Physics {
             }, descriptor);
         }
 
-        [[nodiscard]] Result<void> ValidateAccumulated(const double volume, const DoubleVector &firstMoment, const DoubleTensor &inertia) {
-            if (!std::isfinite(volume) || volume <= 0.0 || !IsFinite(firstMoment) || !IsFinite(inertia))
+        [[nodiscard]] Result<void> ValidateAccumulated(const double volume, const DoubleVector &center, const DoubleTensor &inertia) {
+            if (!std::isfinite(volume) || volume <= 0.0 || !IsFinite(center) || !IsFinite(inertia))
                 return Result<void>::Failure(
                     MakeError(PhysicsErrors::DescriptorInvalid, "Physics mass-property accumulation overflowed or became non-finite."));
             return Result<void>::Success();
@@ -258,8 +253,8 @@ namespace Horo::Physics {
         if (request.shapes.size() > MaximumPhysicsMassPropertyShapes)
             return Invalid<PhysicsMassProperties>("Physics mass derivation exceeds the bounded compound contributor limit.");
 
-        DoubleVector firstMoment;
-        DoubleTensor originInertia;
+        DoubleVector center;
+        DoubleTensor centeredInertia;
         double volume{};
         for (const PhysicsMassPropertiesShape &shape : request.shapes) {
             if (const auto descriptor = ValidatePhysicsShapeDescriptor(shape.geometry); descriptor.HasError())
@@ -274,11 +269,16 @@ namespace Horo::Physics {
                 return Invalid<PhysicsMassProperties>("Physics contributor volume or inertia is non-finite or non-positive.");
             const DoubleVector position = ToDouble(shape.localPose.translation);
             const DoubleTensor rotatedInertia = RotateTensor(unit.inertia, shape.localPose.rotation);
-            const DoubleTensor shiftedInertia = AddTensor(rotatedInertia, ParallelAxis(unit.volume, position));
-            volume += unit.volume;
-            firstMoment = AddVector(firstMoment, ScaleVector(position, unit.volume));
-            originInertia = AddTensor(originInertia, shiftedInertia);
-            if (const auto valid = ValidateAccumulated(volume, firstMoment, originInertia); valid.HasError())
+            // Combine centroidal tensors directly. Subtracting two large moments about the origin loses small local inertia.
+            const DoubleVector separation{position.x - center.x, position.y - center.y, position.z - center.z};
+            const double combined = volume + unit.volume;
+            const double reducedVolume = volume * unit.volume / combined;
+            centeredInertia = AddTensor(AddTensor(centeredInertia, rotatedInertia), ParallelAxis(reducedVolume, separation));
+            // Measure the centroid shift from the heavier side to avoid cancelling a large offset against a near-unit fraction.
+            center = volume >= unit.volume ? AddVector(center, ScaleVector(separation, unit.volume / combined))
+                                           : AddVector(position, ScaleVector(separation, -volume / combined));
+            volume = combined;
+            if (const auto valid = ValidateAccumulated(volume, center, centeredInertia); valid.HasError())
                 return Result<PhysicsMassProperties>::Failure(valid.ErrorValue());
         }
 
@@ -286,9 +286,6 @@ namespace Horo::Physics {
         if (density.HasError())
             return Result<PhysicsMassProperties>::Failure(density.ErrorValue());
         const double scale = density.Value();
-        const double mass = scale * volume;
-        const DoubleVector center = ScaleVector(firstMoment, 1.0 / volume);
-        const DoubleTensor inertia = SubtractTensor(ScaleTensor(originInertia, scale), ParallelAxis(mass, center));
-        return ConvertProperties(mass, center, inertia);
+        return ConvertProperties(scale * volume, center, ScaleTensor(centeredInertia, scale));
     }
 }  // namespace Horo::Physics

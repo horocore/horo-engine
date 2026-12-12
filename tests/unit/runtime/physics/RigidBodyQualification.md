@@ -36,6 +36,11 @@ presentation and ticks with multiple samples.
   the detached pose evaluator only.
 - `[activation]` checks sleep recovery, shutdown, reset, and foreign-thread observation.
 - `[mass-properties]` checks SI mass and inertia against primitive and compound fixtures.
+  Two 1 kg cubes with 0.125 m edges retain their centre-of-mass inertia within a relative
+  tolerance of 10⁻⁷ at common X offsets of 0 and ±8191 m. Detached analytic inputs also
+  exercise a 10⁹ m reference offset, unequal masses in both orders, signed products of
+  inertia and rejection when the actual moments exceed float range. These checks do
+  not expand the solver's local world bounds.
 - `[dynamics]` checks typed controls, authority, bounds, and ordering. The native trajectory
   uses the supported velocity mutation. It does not claim solver integration of every
   standalone force and torque command.
