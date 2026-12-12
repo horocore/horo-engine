@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "Horo/Network/ReplicationSnapshotHistory.h"
 #include "ReplicationInboundApplyTestSupport.h"
 
 #include <algorithm>
@@ -63,6 +64,31 @@ namespace Horo::Network {
                 });
             }
         };
+
+        /** @brief Build a detached receiver for the authority's projection, then retire the previous routes. */
+        void InstallProjection(ApplyFixture &host, const ReplicationRoleBinding &publication) {
+            const auto projection = publication.ProjectRecipient(host.Authority().localRecipient).Value();
+            auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(projection).Value());
+            auto codec = std::shared_ptr<ReplicationStateCodec>{
+                ReplicationStateCodec::Create(host.sender.registry, projection, ReplicationRecordKind::Update, 1).Value()};
+            auto replacement =
+                ReplicationInboundApply::Create(host.Authority(), host.world, host.owner, 22, {2, 2, 2 * ImpairedReplica::StateBytes, 256})
+                    .Value();
+            REQUIRE(replacement->RegisterObject(Object(), role, codec).HasValue());
+            REQUIRE(replacement->RegisterObject(Object(2), host.roles[1], host.codecs[1]).HasValue());
+            REQUIRE(host.inbound->Shutdown().HasValue());
+            host.inbound = std::move(replacement);
+            host.roles[0] = std::move(role);
+            host.codecs[0] = std::move(codec);
+        }
+
+        /** @brief Exact correlation retained after encoding and before the impaired transport accepts the send. */
+        ReplicationAcknowledgedBaseline SentProjection(ApplyFixture &host) {
+            const auto state = host.sender.Pin();
+            const auto &codec = *host.codecs[0];
+            return {state, state->PublicationRevision(), codec.Recipient().revision, codec.ProjectionFingerprint(),
+                    codec.DescriptorGeneration()};
+        }
     }  // namespace
 
     TEST_CASE("Lost and duplicated deltas converge from the last committed projection within two retained states",
@@ -105,6 +131,105 @@ namespace Horo::Network {
         }
         std::cout << "NET-004.12 retained_limit=" << 2 * ImpairedReplica::StateBytes << " max_apply_requests=" << maxRequests
                   << " max_apply_requested_bytes=" << maxBytes << '\n';
+    }
+
+    TEST_CASE("A committed handoff rejects delayed owner work and converges through a fresh full state and delta",
+              "[network][apply][qualification][ownership]") {
+        ImpairedReplica replica;
+        auto &host = replica.host;
+        RpcDispatchTestSupport::Fixture caller;
+        const ReplicationOwnershipPeer previous{caller.peer, caller.connection, caller.generation};
+        const ReplicationOwnershipPeer successor{NetworkPeerId::Create(11).Value(), ConnectionHandle::Create(3, 1).Value(),
+                                                 TestSupport::Session(8)};
+        const auto second = RpcDispatchTestSupport::Fixture::ActiveSessionFor(successor.connection, successor.generation);
+        const ReplicationRoleBinding initial{Recipient().revision,
+                                             World().session,
+                                             Object().object,
+                                             SchemaId(10),
+                                             {1, 0},
+                                             ReplicationExecutionRole::AuthorityServer,
+                                             {},
+                                             previous.identity};
+        auto authority = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(initial).Value());
+        auto dispatch = RpcGameplayDispatch::Create(caller.descriptors, host.sender.lifecycle).Value();
+        REQUIRE(
+            dispatch->RegisterPeer(caller.session, previous.connection, previous.generation, previous.identity, RpcRemoteRole::Client, 22)
+                .HasValue());
+        REQUIRE(dispatch->RegisterPeer(second, successor.connection, successor.generation, successor.identity, RpcRemoteRole::Client, 22)
+                    .HasValue());
+        REQUIRE(dispatch->RegisterObject(initial.object, authority).HasValue());
+        REQUIRE(dispatch->RegisterHandler(caller.rpc, caller.handler, {}, caller.moduleLease).HasValue());
+        InstallProjection(host, authority->Snapshot().Value());
+        auto history = ReplicationSnapshotHistory::Create({host.peer.connection, World().session, World().scene, 1}, {4, 4096, 20}).Value();
+        const auto baseline = [&] {
+            const auto &codec = *host.codecs[0];
+            return history
+                ->Baseline(host.sender.Pin(), codec.Recipient().revision, codec.DescriptorGeneration(), codec.ProjectionFingerprint(),
+                           replica.tick)
+                .Value();
+        };
+
+        host.Capture(1, 4, -4);
+        const auto first = host.Message(0);
+        const auto oldReceipt = history->RetainSent(SentProjection(host), replica.tick).Value();
+        replica.State(first);
+        REQUIRE(host.Apply().Value().applied == 1);
+        REQUIRE(history->Acknowledge(oldReceipt, replica.tick).HasValue());
+        const auto before = host.scene->View();
+        host.Capture(2, 7, -7);
+        const auto oldDelta = host.Message(0, baseline());
+        REQUIRE(oldDelta.payload.at(5) == std::byte{1});
+        replica.State(oldDelta, 0);
+        const auto delayed = caller.Message(2, initial.object);
+        replica.Deliver(caller.Message(1, initial.object), 2, [&](const auto &message, std::size_t copy) {
+            const auto accepted = dispatch->HandleAdmitted(caller.Context(), message);
+            if (copy == 0)
+                REQUIRE(accepted.HasValue());
+            else
+                TestSupport::RequireError(accepted, NetworkErrors::MessageDeliveryInvalid);
+        });
+
+        const ReplicationWorldWorkRequest work{World().scene, World().session, Runtime::RuntimePhase::FixedUpdate, 23, {}};
+        const auto published = dispatch->TransferOwnershipAtSafePoint(work, {initial, previous, successor}, 23);
+        REQUIRE(published.HasValue());
+        REQUIRE(authority->IsCurrent(published.Value()));
+        REQUIRE(published.Value().autonomousOwner == successor.identity);
+        REQUIRE(published.Value().revision.Value() == 2);
+        InstallProjection(host, published.Value());
+        REQUIRE(dispatch->DrainAtGameplaySafePoint(work).Value().rejected == 1);
+        const InboundMessageContext delayedContext{previous.connection, previous.generation, caller.session, 24, {}};
+        replica.Deliver(delayed, 2, [&](const auto &message, std::size_t) {
+            TestSupport::RequireError(dispatch->HandleAdmitted(delayedContext, message), NetworkErrors::ReplicationAuthorityDenied);
+        });
+        CHECK(caller.handler->calls == 0);
+        replica.Deliver(oldDelta, 2, [&](const auto &message, std::size_t) {
+            TestSupport::RequireError(host.Stage(message), ReplicationStateErrors::Stale);
+        });
+        REQUIRE(host.Apply().Value().applied == 0);
+        REQUIRE(before.IsCurrent());
+        REQUIRE(host.Value(0) == 4.0F);
+
+        host.Capture(3, 11, -11);
+        REQUIRE(history->Acknowledge(oldReceipt, replica.tick).HasValue());
+        REQUIRE_FALSE(baseline().state);
+        const auto full = host.Message(0, baseline());
+        REQUIRE(full.payload.at(5) == std::byte{0});
+        const auto currentReceipt = history->RetainSent(SentProjection(host), replica.tick).Value();
+        replica.State(full);
+        REQUIRE(before.IsCurrent());
+        REQUIRE(host.Apply().Value().applied == 1);
+        CHECK(host.Value(0) == 11.0F);
+        REQUIRE(history->Acknowledge(currentReceipt, replica.tick).HasValue());
+        host.Capture(4, 17, -17);
+        REQUIRE(baseline().publicationRevision == currentReceipt.publicationRevision);
+        const auto delta = host.Message(0, baseline());
+        REQUIRE(delta.payload.at(5) == std::byte{1});
+        replica.State(delta);
+        CHECK(host.Value(0) == 11.0F);
+        REQUIRE(host.Apply().Value().applied == 1);
+        CHECK(host.Value(0) == 17.0F);
+        CHECK(host.Value(1) == 0.0F);
+        CHECK(host.Apply().Value().applied == 0);
     }
 
     TEST_CASE("Interrupted late join requires the complete authored and prefab inventory after packet loss",
