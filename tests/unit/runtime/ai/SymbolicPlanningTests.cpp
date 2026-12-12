@@ -165,6 +165,24 @@ namespace Horo::AI {
             CHECK(exhausted.Steps().empty());
             CHECK(exhausted.Cost() == 0);
 
+            // The shortcut takes the last slot needed by the four-action layer. All
+            // omitted non-goals still need a positive-cost action to finish.
+            withShortcut.back().cost = 5;
+            const auto boundedDomain = SymbolicDomain::Capture(facts, withShortcut, input.Registry());
+            REQUIRE(boundedDomain.HasValue());
+            const auto bounded = boundedDomain.Value().Search({}, effects, SymbolicDomain::MaximumWork);
+            REQUIRE(bounded.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(bounded.Steps().size() == 1);
+            CHECK(bounded.Steps().front().action == withShortcut.back().action);
+            CHECK(bounded.Cost() == 5);
+
+            // With a narrower goal the omitted final four-action state is itself a
+            // solution. The queued five-cost shortcut must not escape as optimal.
+            const auto cheaper = boundedDomain.Value().Search({}, std::span{effects}.last(4), SymbolicDomain::MaximumWork);
+            CHECK(cheaper.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(cheaper.Steps().empty());
+            CHECK(cheaper.Cost() == 0);
+
             // The shortcut occupies a slot, so the first omitted state now costs four actions.
             // Reaching the goal at that same cost still proves it is optimal.
             withShortcut.back().cost = 4;

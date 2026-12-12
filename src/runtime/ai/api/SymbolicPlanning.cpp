@@ -38,7 +38,8 @@ namespace Horo::AI {
     struct SymbolicDomain::Frontier final {
         std::array<Label, SymbolicPlan::MaximumStates> labels{};
         std::size_t count{1};
-        std::optional<std::uint64_t> minimumOmittedCost;
+        Mask goal;
+        std::optional<std::uint64_t> minimumOmittedGoalCost{};
 
         std::size_t Pop() noexcept {
             auto next = NoNode;
@@ -62,7 +63,10 @@ namespace Horo::AI {
                 return;
             }
             if (count == labels.size()) {
-                minimumOmittedCost = std::min(minimumOmittedCost.value_or(candidate.cost), candidate.cost);
+                // A non-goal state still needs at least one positive-cost action. Only a
+                // discarded goal can compete with a queued solution at the candidate's cost.
+                const auto bound = candidate.cost + (goal.Matches(candidate.state) ? 0U : 1U);
+                minimumOmittedGoalCost = std::min(minimumOmittedGoalCost.value_or(bound), bound);
                 return;
             }
             labels[count++] = candidate;
@@ -189,7 +193,7 @@ namespace Horo::AI {
         const auto required = Encode(goal);
         if (!start || !required || work == 0 || work > MaximumWork)
             return Frontier::Stopped(InvalidInput);
-        Frontier queue;
+        Frontier queue{.goal = *required};
         queue.labels.front().state = start->values;
         AiWorkBudget budget{work};
         const auto actions = std::span{actions_}.first(actionCount_);
@@ -198,14 +202,14 @@ namespace Horo::AI {
                 return Frontier::Stopped(BudgetExhausted);
             const auto current = queue.Pop();
             if (current == NoNode)
-                return Frontier::Stopped(queue.minimumOmittedCost ? BudgetExhausted : NoPlan);
+                return Frontier::Stopped(queue.minimumOmittedGoalCost ? BudgetExhausted : NoPlan);
             const auto cost = queue.labels[current].cost;
-            if (queue.minimumOmittedCost && cost > *queue.minimumOmittedCost)
+            if (queue.minimumOmittedGoalCost && cost > *queue.minimumOmittedGoalCost)
                 return Frontier::Stopped(BudgetExhausted);
-            if (required->Matches(queue.labels[current].state))
+            if (queue.goal.Matches(queue.labels[current].state))
                 return queue.Complete(current, actions, budget, cancellation, operation);
             // Positive action costs put every successor of a tied state above the omitted cost bound.
-            if (queue.minimumOmittedCost && cost == *queue.minimumOmittedCost)
+            if (queue.minimumOmittedGoalCost && cost == *queue.minimumOmittedGoalCost)
                 continue;
             if (const auto stopped = queue.Expand(current, actions, budget, cancellation, operation))
                 return Frontier::Stopped(*stopped);
