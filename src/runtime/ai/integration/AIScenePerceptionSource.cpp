@@ -709,6 +709,9 @@ namespace Horo::AI {
             return Result<void>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (state->perceptionPollFailure)
             return Result<void>::Failure(*state->perceptionPollFailure);
+        const auto &policy = state->perceptionExecution;
+        if (!policy || !policy->generation->CanAdmit())
+            return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         for (auto cursor = first; cursor != state->agents.end(); ++cursor) {
             const auto &agent = *cursor;
             auto *sensing = agent.sensing.get();
@@ -727,6 +730,9 @@ namespace Horo::AI {
             const auto expectedRevision = revision + !committed.Value().Changes().empty();
             if (active_ != state || state->closed || state->revision != expectedRevision || spatial.CurrentFor(scene) != filtering)
                 return Result<void>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
+            // A Blackboard observer may retire the provider before the next recipient is projected.
+            if (!policy->generation->CanAdmit())
+                return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
             sensing->projectionDrops = candidate.drops;
             sensing->projectedTick = tick;
             sensing->projectedSpatialRevision = filtering->Revision();
@@ -748,6 +754,9 @@ namespace Horo::AI {
             return Snapshot::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (active_->perceptionPollFailure)
             return Snapshot::Failure(*active_->perceptionPollFailure);
+        const auto &policy = active_->perceptionExecution;
+        if (!policy || !policy->generation->CanAdmit())
+            return Snapshot::Failure(MakeError(AIErrors::RuntimeUnavailable));
         Detail::SceneAgentPerception *sensing = nullptr;
         const auto [first, last] = active_->agentsByOwner.equal_range(recipient);
         for (auto owner = first; owner != last; ++owner) {

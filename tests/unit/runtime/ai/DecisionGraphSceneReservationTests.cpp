@@ -880,7 +880,8 @@ namespace Horo::AI {
                 registrations[1].contract.workUnits = 3;
                 registrations[2].contract.workUnits = 8;
             }
-            auto generation = PerceptionSenseGeneration::Capture(registrations, std::make_shared<std::atomic_bool>(true));
+            const auto admission = std::make_shared<std::atomic_bool>(true);
+            auto generation = PerceptionSenseGeneration::Capture(registrations, admission);
             REQUIRE(generation.HasValue());
             auto endpoints = AiControllerPerceptionEndpoints{.registry = std::make_shared<const PerceptionDescriptorRegistry>(
                                                                  WakeSenseRegistry(registrations, {listener, otherListener, thirdListener},
@@ -1053,6 +1054,28 @@ namespace Horo::AI {
             CHECK(fixture.probe.resumes == 1);
             CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
             CHECK(evaluate(4) == 0);
+            SECTION("unloading the provider after sensing withdraws memory before Blackboard publication") {
+                const auto recipient = *view.Find(Runtime::SceneObjectId{1});
+                const auto refreshed = sensing.positions(view);
+                REQUIRE(refreshed.HasValue());
+                REQUIRE(runtime.PublishPerceptionAtSafePoint(view, 6, refreshed.Value(), spatial).HasValue());
+                const auto step = Duration::FromNanoseconds(sensing.execution->memory.fixedStep.count());
+                REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 5, step).HasValue());
+                REQUIRE(runtime.ReadPerceptionAtSafePoint(view, recipient).Value().count == 2);
+                TestSupport::ExpectError(capability.ReadBlackboard(agent, keys.sources), AIErrors::BlackboardInstanceStale);
+
+                admission->store(false);
+                TestSupport::ExpectError(runtime.ReadPerceptionAtSafePoint(view, recipient), AIErrors::RuntimeUnavailable);
+                TestSupport::ExpectError(runtime.PublishPerceptionBlackboardsAtBlackboardSync(view, spatial, 5),
+                                         AIErrors::RuntimeUnavailable);
+                TestSupport::ExpectError(capability.ReadBlackboard(agent, keys.sources), AIErrors::BlackboardInstanceStale);
+                TestSupport::ExpectError(capability.ReadBlackboard(ignored, keys.positions), AIErrors::BlackboardInstanceStale);
+                const auto retired = runtime.CaptureAgentInspectionAtSafePoint(view, agent, {});
+                REQUIRE(retired.HasValue());
+                CHECK(retired.Value().stimuli.empty());
+                REQUIRE(retired.Value().perceptionFailure);
+                CHECK(retired.Value().perceptionFailure->code.Value() == AIErrors::RuntimeUnavailable.code.Value());
+            }
             SECTION("removing the watch leaves later observations idle") {
                 REQUIRE(runtime.SetCookedPerceptionWatchesAtSafePoint(agent, {}).HasValue());
                 primary.sees = true;
