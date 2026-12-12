@@ -874,6 +874,10 @@ namespace Horo::AI {
         const auto committed = blackboard.CommitAtBlackboardSync(std::move(batch));
         if (committed.HasError())
             return PublicationResult::Failure(committed.ErrorValue());
+        // Blackboard observers can replace the policy or retire its endpoints before the commit returns.
+        if (filtering.CurrentFor(view) != spatial || !spatial->ReadAuthorization()->IsCurrent() || !MatchesBinding(view, blackboard) ||
+            blackboard.RevisionAtSafePoint() != committed.Value().revision)
+            return PublicationResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         next.snapshot.blackboardRevision = committed.Value().revision;
         filtering_ = spatial;
         current_ = next.snapshot;

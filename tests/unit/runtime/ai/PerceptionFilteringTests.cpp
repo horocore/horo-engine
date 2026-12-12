@@ -432,6 +432,39 @@ namespace Horo::AI {
             CHECK(next.Value().memory.count == 1);
         }
 
+        TEST_CASE("Perception withholds a publication revoked by a blackboard observer", "[unit][ai][perception][filter]") {
+            PublicationFixture fixture;
+
+            struct Probe final {
+                PublicationFixture &fixture;
+                bool replaced{};
+            } probe{fixture};
+
+            const auto replace = [](void *context, const BlackboardNotificationBatch &) noexcept {
+                auto &state = *static_cast<Probe *>(context);
+                auto &fixture = state.fixture;
+                fixture.source.visibility = PerceptionGameplayVisibility::Hidden;
+                state.replaced =
+                    fixture.broadphase.Publish(fixture.scene->View(), 2, std::span{&fixture.listener, 1}, std::span{&fixture.source, 1})
+                        .HasValue();
+            };
+            const auto observer = fixture.blackboard->RegisterObserverAtBlackboardSync(
+                {fixture.agent, {fixture.agent.incarnation, {1, 1}}, fixture.keys.sources, replace, &probe});
+            REQUIRE(observer.HasValue());
+            const auto refused = fixture.Sync();
+            CHECK(probe.replaced);
+            ExpectError(refused, AIErrors::PerceptionSpatialStale);
+            ExpectError(fixture.Publication().Current(fixture.scene->View(), fixture.broadphase, *fixture.blackboard),
+                        AIErrors::PerceptionSpatialStale);
+            ExpectError(fixture.blackboard->Snapshot().Value().Read(fixture.keys.sources), AIErrors::BlackboardInstanceStale);
+
+            REQUIRE(fixture.blackboard->RemoveObserverAtBlackboardSync(observer.Value()).Value());
+            const auto recovered = fixture.Sync();
+            REQUIRE(recovered.HasValue());
+            CHECK(recovered.Value().memory.count == 0);
+            CHECK(fixture.Read(fixture.keys.sources).count == 0);
+        }
+
         TEST_CASE("Staged perception refreshes and forgetting publish once per listener tick", "[unit][ai][perception][filter]") {
             PublicationFixture fixture;
             const auto first = fixture.Sync();
