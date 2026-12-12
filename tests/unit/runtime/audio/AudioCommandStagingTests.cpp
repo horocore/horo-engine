@@ -1,5 +1,6 @@
 #include "AudioCommandTestProbe.h"
 #include "Horo/Audio/AudioCommandStaging.h"
+#include "Horo/Audio/ScheduledAudioCommandBatch.h"
 
 #include <algorithm>
 #include <array>
@@ -345,6 +346,52 @@ namespace Horo::Audio {
                 REQUIRE(output.sequence == sequence);
             }
             REQUIRE(staging.IsDrained());
+        }
+
+        TEST_CASE("Critical reservation cannot carry ordinary children across a closing gate", "[unit][audio][commands][batch]") {
+            auto staging = Staging();
+            REQUIRE(staging.RegisterScene(Scene()) == AudioCommandStagingStatus::Ok);
+            const AudioMemoryHandle storage{Owner(), AudioMemoryPoolId::Create(23).Value(), 1, 1};
+            ScheduledAudioCommandBatch batch{.commandCount = 2};
+            batch.commands[0] = Start();
+            batch.commands[1] = Stop();
+            AudioCommand mixed;
+            REQUIRE(MakeScheduledAudioBatchCommand(batch, storage, mixed) == ScheduledAudioCommandBatchStatus::Ok);
+            REQUIRE(staging.Submit(Start()).sequence == 1);
+            REQUIRE(staging.Submit(Start()).sequence == 2);
+            REQUIRE(staging.Submit(mixed).sequence == 3);
+            REQUIRE(staging.Submit(Stop()).sequence == 4);
+
+            bool resetting = false;
+            SECTION("scene unload is waiting for reserved capacity") {
+                REQUIRE(staging.StageSceneUnload(Scene()).status == AudioCommandStagingStatus::CriticalRetry);
+            }
+            SECTION("epoch reset is waiting for reserved capacity") {
+                resetting = true;
+                REQUIRE(staging.StageReset().status == AudioCommandStagingStatus::CriticalRetry);
+            }
+            REQUIRE(staging.Pump(2).published == 2);
+            const auto blocked = resetting ? AudioCommandStagingStatus::Closed : AudioCommandStagingStatus::InvalidScene;
+            REQUIRE(staging.Submit(mixed).status == blocked);
+
+            auto critical = batch;
+            critical.commands[0] = Stop();
+            critical.commands[1].payload = AudioReleaseResourceCommand{storage};
+            auto releaseStorage = storage;
+            releaseStorage.slot = 2;
+            AudioCommand release;
+            REQUIRE(MakeScheduledAudioBatchCommand(critical, releaseStorage, release) == ScheduledAudioCommandBatchStatus::Ok);
+            REQUIRE(staging.Submit(release).sequence == 5);
+            const auto barrier = resetting ? staging.StageReset() : staging.StageSceneUnload(Scene());
+            REQUIRE(barrier.sequence == 6);
+            REQUIRE(staging.Close() == AudioCommandStagingStatus::Ok);
+            AudioCommandRecord record;
+            for (std::uint64_t sequence = 1; sequence <= 6; ++sequence) {
+                static_cast<void>(staging.Pump(1));
+                REQUIRE(staging.TryConsume(record));
+                REQUIRE(record.sequence == sequence);
+            }
+            CHECK(staging.IsDrained());
         }
 
         TEST_CASE("Audio staging close drains accepted records and moves leave inert owners", "[unit][audio][commands]") {

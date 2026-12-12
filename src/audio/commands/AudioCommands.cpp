@@ -103,8 +103,7 @@ namespace Horo::Audio {
                                           command.target.clockGeneration == 0 && command.target.discontinuityRevision == 0;
                 const bool sampleTarget = command.target.kind == ExactSampleFrame && command.target.clockGeneration != 0 &&
                                           command.target.discontinuityRevision != 0;
-                return Storage(command.storage) && command.commandCount != 0 && command.commandCount <= MaximumScheduledAudioCommands &&
-                       (bufferTarget || sampleTarget);
+                return Storage(command.storage) && command.HasValidCount() && (bufferTarget || sampleTarget);
             }
         };
     }  // namespace
@@ -127,6 +126,12 @@ namespace Horo::Audio {
         return Ok;
     }
 
+    /** @copydoc IsAudioCommandBarrier */
+    bool IsAudioCommandBarrier(const AudioCommand &command) noexcept {
+        return std::holds_alternative<AudioSceneUnloadCommand>(command.payload) ||
+               std::holds_alternative<AudioResetCommand>(command.payload);
+    }
+
     /** @copydoc ClassifyAudioCommand */
     AudioCommandClass ClassifyAudioCommand(const AudioCommand &command) noexcept {
         const bool critical = std::holds_alternative<AudioStopVoiceCommand>(command.payload) ||
@@ -134,10 +139,9 @@ namespace Horo::Audio {
                                (std::get<AudioVoiceControlRequest>(command.payload).control == AudioVoiceControl::Stop ||
                                 std::get<AudioVoiceControlRequest>(command.payload).control == AudioVoiceControl::Cancel)) ||
                               std::holds_alternative<AudioReleaseResourceCommand>(command.payload) ||
-                              std::holds_alternative<AudioSceneUnloadCommand>(command.payload) ||
-                              std::holds_alternative<AudioResetCommand>(command.payload) ||
+                              IsAudioCommandBarrier(command) ||
                               (std::holds_alternative<AudioScheduledBatchCommand>(command.payload) &&
-                               std::get<AudioScheduledBatchCommand>(command.payload).containsCriticalCommand);
+                               std::get<AudioScheduledBatchCommand>(command.payload).ContainsCriticalCommand());
         return critical ? AudioCommandClass::Critical : AudioCommandClass::Ordinary;
     }
 

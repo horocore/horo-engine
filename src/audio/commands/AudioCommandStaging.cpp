@@ -210,11 +210,9 @@ namespace Horo::Audio {
         using enum AudioCommandStagingStatus;
         return WithState(state_.get(), AudioCommandAdmission{}, [&command](State &state) {  // NOSONAR - cohesive admission transition.
             AudioCommand normalized;
-            const std::array barriers{std::holds_alternative<AudioSceneUnloadCommand>(command.payload),
-                                      std::holds_alternative<AudioResetCommand>(command.payload)};
             if (const std::array valid{command.scope.owner == state.descriptor.callback.owner,
                                        command.scope.epoch == state.descriptor.callback.epoch,
-                                       !std::ranges::any_of(barriers, std::identity{}),
+                                       !IsAudioCommandBarrier(command),
                                        NormalizeAudioCommand(command, normalized) == AudioCommandStatus::Ok};
                 !std::ranges::all_of(valid, std::identity{})) {
                 return AudioCommandAdmission{.status = InvalidCommand};
@@ -224,8 +222,11 @@ namespace Horo::Audio {
             if (!lock.owns_lock()) {  // NOSONAR - moving the lock into this if would end protection too early.
                 return AudioCommandAdmission{.status = Busy};
             }
-            const bool ordinary = ClassifyAudioCommand(normalized) == AudioCommandClass::Ordinary;
-            const std::array resetBlocksOrdinary{state.resetPending, ordinary};
+            // Critical capacity protects a whole mixed batch, but it cannot reopen admission for any ordinary child.
+            const auto *batch = std::get_if<AudioScheduledBatchCommand>(&normalized.payload);
+            const bool requiresOpenAdmission =
+                batch ? batch->ContainsOrdinaryCommand() : ClassifyAudioCommand(normalized) == AudioCommandClass::Ordinary;
+            const std::array resetBlocksOrdinary{state.resetPending, requiresOpenAdmission};
             if (const std::array closed{state.closing, std::ranges::all_of(resetBlocksOrdinary, std::identity{})};
                 std::ranges::any_of(closed, std::identity{})) {
                 return AudioCommandAdmission{.status = Closed};
@@ -234,7 +235,7 @@ namespace Horo::Audio {
             if (!gate) {
                 return AudioCommandAdmission{.status = InvalidScene};
             }
-            const std::array closingCritical{gate->phase == ScenePhase::Closing, !ordinary};
+            const std::array closingCritical{gate->phase == ScenePhase::Closing, !requiresOpenAdmission};
             if (const std::array admitted{gate->phase == ScenePhase::Open, std::ranges::all_of(closingCritical, std::identity{})};
                 !std::ranges::any_of(admitted, std::identity{})) {
                 return AudioCommandAdmission{.status = InvalidScene};

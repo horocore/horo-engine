@@ -51,7 +51,7 @@ namespace Horo::Audio {
             const auto &reference = std::get<AudioScheduledBatchCommand>(prepared.payload);
             REQUIRE(reference.target.sampleFrame == 144'000);
             REQUIRE(reference.commandCount == 2);
-            REQUIRE_FALSE(reference.containsCriticalCommand);
+            REQUIRE_FALSE(reference.ContainsCriticalCommand());
 
             auto buffer = Buffer();
             REQUIRE(buffer.TryPublish({.sequence = 1, .command = prepared}) == AudioCommandPublishStatus::Published);
@@ -93,6 +93,38 @@ namespace Horo::Audio {
             REQUIRE(MakeScheduledAudioBatchCommand(batch, Storage(), prepared) != ScheduledAudioCommandBatchStatus::Ok);
             REQUIRE(prepared.scope == before.scope);
             REQUIRE(std::holds_alternative<AudioStartVoiceCommand>(prepared.payload));
+        }
+
+        TEST_CASE("Scheduled audio batches cannot publish control-owned barriers", "[unit][audio][commands][batch]") {
+            auto batch = Batch();
+            SECTION("scene unload among otherwise valid intents") {
+                batch.commands[1].payload = AudioSceneUnloadCommand{};
+            }
+            SECTION("standalone epoch reset") {
+                batch.commandCount = 1;
+                batch.commands[0].scope.scene = {};
+                batch.commands[0].payload = AudioResetCommand{};
+            }
+            auto output = Batch();
+            output.target.sampleFrame = 42;
+            REQUIRE(NormalizeScheduledAudioCommandBatch(batch, output) == ScheduledAudioCommandBatchStatus::InvalidCommand);
+            CHECK(output.target.sampleFrame == 42);
+            auto prepared = Start(9);
+            REQUIRE(MakeScheduledAudioBatchCommand(batch, Storage(), prepared) == ScheduledAudioCommandBatchStatus::InvalidCommand);
+            CHECK(std::get<AudioStartVoiceCommand>(prepared.payload).voice.slot == 9);
+        }
+
+        TEST_CASE("Scheduled audio admission requires the prepared child count", "[unit][audio][commands][batch]") {
+            auto batch = Batch();
+            batch.commands[1].payload = AudioStopVoiceCommand{.voice = {.owner = Owner(), .slot = 3, .generation = 1}};
+            AudioCommand prepared;
+            REQUIRE(MakeScheduledAudioBatchCommand(batch, Storage(), prepared) == ScheduledAudioCommandBatchStatus::Ok);
+            auto &reference = std::get<AudioScheduledBatchCommand>(prepared.payload);
+            CHECK(reference.ContainsOrdinaryCommand());
+            CHECK(reference.ContainsCriticalCommand());
+            reference.commandCount = 1;
+            AudioCommand normalized;
+            CHECK(NormalizeAudioCommand(prepared, normalized) == AudioCommandStatus::InvalidPayload);
         }
 
         TEST_CASE("Scheduled audio batch rejects nesting and reserves critical capacity as one unit", "[unit][audio][commands][batch]") {

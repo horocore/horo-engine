@@ -9,6 +9,7 @@
 #include "Horo/Audio/AudioParameterAutomation.h"
 #include "Horo/Audio/AudioVoiceControls.h"
 
+#include <limits>
 #include <variant>
 
 namespace Horo::Audio {
@@ -96,15 +97,39 @@ namespace Horo::Audio {
         std::uint64_t discontinuityRevision{};
     };
 
+    struct AudioCommand;
+    struct ScheduledAudioCommandBatch;
+    enum class ScheduledAudioCommandBatchStatus : std::uint8_t;
+
     /**
      * @brief One callback-visible reference to a complete retained batch prepared by control.
-     * The referenced fixed batch is one FIFO record and therefore cannot be partially published.
+     * Build references with MakeScheduledAudioBatchCommand. Its private counts distinguish reserved queue capacity
+     * from lifecycle admission. The host retains the referenced batch unchanged until acknowledgement.
      */
     struct AudioScheduledBatchCommand final {
         AudioMemoryHandle storage;
         AudioCommandTarget target;
         std::uint32_t commandCount{};
-        bool containsCriticalCommand{};
+
+        /** @brief Check the reference against the prepared children. @return False for an empty or altered count. */
+        [[nodiscard]] bool HasValidCount() const noexcept {
+            return commandCount != 0 && commandCount == static_cast<std::uint32_t>(ordinaryCount_) + criticalCount_;
+        }
+        /** @brief Inspect reservation requirements. @return True if any child needs critical capacity. */
+        [[nodiscard]] bool ContainsCriticalCommand() const noexcept {
+            return criticalCount_ != 0;
+        }
+        /** @brief Inspect lifecycle requirements. @return True if any child needs an open scene and epoch. */
+        [[nodiscard]] bool ContainsOrdinaryCommand() const noexcept {
+            return ordinaryCount_ != 0;
+        }
+
+    private:
+        friend ScheduledAudioCommandBatchStatus MakeScheduledAudioBatchCommand(const ScheduledAudioCommandBatch &,
+                                                                                 const AudioMemoryHandle &, AudioCommand &) noexcept;
+        static_assert(MaximumScheduledAudioCommands <= std::numeric_limits<std::uint8_t>::max());
+        std::uint8_t ordinaryCount_{};
+        std::uint8_t criticalCount_{};
     };
 
     /** @brief Allocation-free tagged payload; clock-mapped scheduled batches are a separate timing contract. */
@@ -141,6 +166,10 @@ namespace Horo::Audio {
      * Structural validation is not proof of liveness. Resource owners must outlive consumption/acknowledgement.
      */
     [[nodiscard]] AudioCommandStatus NormalizeAudioCommand(const AudioCommand &command, AudioCommand &normalized) noexcept;
+    /** @brief Identify lifecycle barriers reserved to control.
+     * @param command Intent to inspect. @return True for scene unload or runtime reset.
+     */
+    [[nodiscard]] bool IsAudioCommandBarrier(const AudioCommand &command) noexcept;
     /** @brief Classify stop/cancel/release/unload/reset as critical; other intents consume ordinary capacity.
      * @param command Structurally validated intent. @return Reservation class, with FIFO ordering unchanged.
      */

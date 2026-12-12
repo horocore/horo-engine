@@ -32,6 +32,7 @@ namespace Horo::Audio {
      * @param input Commands in declared stable order with one buffer or exact-sample target.
      * @param normalized Output assigned only on success; aliasing input is allowed.
      * @return Typed structural result. All commands must share one exact runtime, epoch and scene scope.
+     * @note Lifecycle barriers require direct control staging and are invalid as batch children.
      * @note Exact-sample targets require nonzero clock/discontinuity generations. Buffer targets require all timing fields zero.
      */
     [[nodiscard]] ScheduledAudioCommandBatchStatus NormalizeScheduledAudioCommandBatch(const ScheduledAudioCommandBatch &input,
@@ -41,7 +42,8 @@ namespace Horo::Audio {
      * @brief Build the single command record that publishes a normalized retained batch atomically.
      * @param batch Valid complete batch stored at storage by its control owner through callback acknowledgement.
      * @param storage Live CommandStorage handle whose owner matches the batch scope.
-     * @param command Output assigned only on success and suitable for ordinary staging publication.
+     * @param command Output assigned only on success. A mixed batch reserves critical capacity while admission is open.
+     * @details During unload/reset retry, only batches composed entirely of critical commands may enter.
      * @return Ok or a typed batch/storage failure. The callback applies every child in array order at target.
      */
     [[nodiscard]] ScheduledAudioCommandBatchStatus MakeScheduledAudioBatchCommand(const ScheduledAudioCommandBatch &batch,

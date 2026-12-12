@@ -1886,7 +1886,12 @@ generations. Control retains the complete fixed batch in admitted CommandStorage
 and publishes one `AudioScheduledBatchCommand` reference through the existing
 FIFO. The callback therefore observes the batch as one indivisible record and
 applies its children in declared array order at the named boundary. Nested batches,
-mixed scopes, ambiguous targets and incomplete storage fail before publication.
+scene unload, runtime reset, mixed scopes, ambiguous targets and incomplete
+storage fail before publication. Build references with
+`MakeScheduledAudioBatchCommand`. A mixed batch reserves critical capacity but
+requires open admission for ordinary children. On unload or reset retry every
+child must be critical. Use `ContainsCriticalCommand()` for classification.
+Retain the original children unchanged through acknowledgement.
 These contracts do not execute voices or commit lifecycle state. Implementations
 must consume them rather than inventing string opcodes or callback-side asset/ECS
 lookups.
