@@ -287,6 +287,8 @@ namespace Horo::XR {
             return status;
         if (!image.IsValid())
             return XRFrameStatus::InvalidInput;
+        if (image.target.session != frame.session)
+            return XRFrameStatus::StaleSession;
         const auto index = FindImage(image);
         if (index == XRFrameHardLimits::MaximumImages)
             return XRFrameStatus::ImageNotAcquired;

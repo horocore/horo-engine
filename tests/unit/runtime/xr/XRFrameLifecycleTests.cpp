@@ -708,8 +708,13 @@ namespace Horo::XR {
             REQUIRE(frames.Snapshot().phase == XRFramePhase::ImagesAcquired);
             REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
             REQUIRE(frames.End(frame, 0) == XRFrameStatus::ImageNotReleased);
-            REQUIRE(frames.Release(frame, Image(foreign, 1)) == XRFrameStatus::StaleSession);
+            const auto retired = Image(foreign, 1);
+            REQUIRE(frames.Release(frame, retired) == XRFrameStatus::StaleSession);
+            CHECK(frames.ValidateReleasedImage(frame, retired) == XRFrameStatus::StaleSession);
+            CHECK(frames.ValidateReleasedImage(frame, first) == XRFrameStatus::ImageNotReleased);
             REQUIRE(frames.Release(frame, first) == XRFrameStatus::Ok);
+            CHECK(frames.ValidateReleasedImage(frame, retired) == XRFrameStatus::StaleSession);
+            CHECK(frames.ValidateReleasedImage(frame, first) == XRFrameStatus::Ok);
             REQUIRE(frames.Release(frame, first) == XRFrameStatus::Duplicate);
             REQUIRE(frames.Release(frame, second) == XRFrameStatus::Ok);
             REQUIRE(frames.End(frame, 0) == XRFrameStatus::Ok);
