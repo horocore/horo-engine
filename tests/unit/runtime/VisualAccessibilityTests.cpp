@@ -111,6 +111,44 @@ namespace Horo::Accessibility {
         REQUIRE(captured.Value().Settings().custom.values.back() == 4.0F);
     }
 
+    TEST_CASE("User color settings retain exact coefficients beneath session overrides and reset omitted values on reload",
+              "[accessibility][configuration][color]") {
+        const auto schema = ColorSchema();
+        const SettingKey mode{"accessibility.colorblind.mode"};
+        const SettingKey severity{"accessibility.colorblind.severity"};
+        const SettingKey coefficient{"accessibility.colorblind.custom.m01"};
+        ConfigurationResolutionRequest inputs;
+        inputs.user[mode].value = std::int64_t{5};
+        inputs.user[severity].value = std::int64_t{997};
+        inputs.user[coefficient].value = std::int64_t{-1};
+        inputs.session[mode].value = std::int64_t{4};
+        inputs.session[severity].value = std::int64_t{20};
+        inputs.session[coefficient].value = std::int64_t{4000000};
+        const auto active = ConfigurationResolver::Resolve(schema, inputs, 1);
+        REQUIRE(active.HasValue());
+        const auto initial = ColorAccessibilitySnapshot::Capture(active.Value());
+        REQUIRE(initial.HasValue());
+        CHECK(initial.Value().GetActiveColorblindMode() == ColorblindMode::Achromatopsia);
+        CHECK(initial.Value().GetColorblindSeverity() == 0.02F);
+        CHECK(initial.Value().Settings().custom.values[1] == 4.0F);
+
+        ConfigurationService service{schema};
+        const auto saved = active.Value().SourceToJson(ConfigurationSource::User);
+        REQUIRE(service.LoadJson(saved).HasValue());
+        const auto restored = ColorAccessibilitySnapshot::Capture(service.Snapshot());
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().GetActiveColorblindMode() == ColorblindMode::CustomMatrix);
+        CHECK(restored.Value().GetColorblindSeverity() == 0.997F);
+        CHECK(restored.Value().Settings().custom.values[1] == -0.000001F);
+
+        REQUIRE(service.LoadJson(R"({"schemaVersion":1,"values":{"accessibility.colorblind.mode":5}})").HasValue());
+        const auto sparse = ColorAccessibilitySnapshot::Capture(service.Snapshot());
+        REQUIRE(sparse.HasValue());
+        CHECK(sparse.Value().GetColorblindSeverity() == 1.0F);
+        CHECK(sparse.Value().Settings().custom.values == ColorMatrix{}.values);
+        CHECK(restored.Value().Settings().custom.values[1] == -0.000001F);
+    }
+
     TEST_CASE("Configured custom coefficients retain row-major order at the queried severity",
               "[accessibility][configuration][color][reference]") {
         ConfigurationResolutionRequest request;

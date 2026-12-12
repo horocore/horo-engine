@@ -639,8 +639,9 @@ configuration schema accepts only the canonical visual keys below.
 | `accessibility.captions.show_sound_descriptions` | `bool` | `true` | `User` | Include sound and music descriptions |
 | `accessibility.captions.show_directional_indicators` | `bool` | `false` | `User` | Request directional labels from the text owner |
 | `accessibility.captions.safe_area_margin_percent` | `integer` | `5000` | `User` | Margin per edge in thousandths of a percent, 0–25000 |
-| `accessibility.colorblind.mode` | `enum` | `None` | `User` | Colorblind filter mode |
-| `accessibility.colorblind.severity` | `float` | `1.0` | `User` | Color transform strength |
+| `accessibility.colorblind.mode` | `integer` | `0` | `User` | 0 None, 1 Protanopia, 2 Deuteranopia, 3 Tritanopia, 4 Achromatopsia, 5 CustomMatrix |
+| `accessibility.colorblind.severity` | `integer` | `1000` | `User` | Transform strength in thousandths, 0–1000 inclusive |
+| `accessibility.colorblind.custom.mRC` | `integer` | `1000000` on the diagonal, `0` elsewhere | `User` | Nine row-major coefficients in millionths, −4000000 to 4000000 inclusive. Replace R and C with row and column indices 0–2, as in `m01`. |
 | `accessibility.input.sticky_keys` | `bool` | `false` | `User` | Enable sequential modifier chords |
 | `accessibility.input.toggle_actions` | `bool` | `false` | `User` | Enable toggle mode for held actions |
 | `accessibility.input.hold_duration` | `float` | `0.4` | `User` | Hold action duration threshold (seconds) |
