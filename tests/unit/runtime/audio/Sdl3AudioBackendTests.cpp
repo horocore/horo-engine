@@ -203,7 +203,7 @@ namespace Horo::Audio::Backend {
         }
 
         /** @brief Independently exercised reasons for stopping the bound live source. */
-        enum class MonitorRetirement { QuiesceOutput, WithdrawConsent };
+        enum class MonitorRetirement { QuiesceOutput, WithdrawConsent, StopAfterPressure };
 
         /** @brief Waits for output to advance after capture is withdrawn. */
         bool OutputAdvances(const Trace &trace) {
@@ -266,6 +266,42 @@ namespace Horo::Audio::Backend {
                     .foreground = true};
         }
 
+        /** @brief Proves an idle live consumer drops whole blocks without stalling the independent output. */
+        void VerifyMonitorPressure(Sdl3AudioBackend &backend, const Sdl3CaptureGrant &grant, const AudioCaptureBufferDescriptor &capture,
+                                   const AudioStreamingService &service, const AudioStreamHandle stream, const AudioStreamRenderPort &port,
+                                   const Trace &trace) {
+            // Keep the sole reader idle until the producer cannot fit a complete block.
+            std::vector<AudioSample> pcm(capture.maximumFrames * capture.format.layout.orderedChannels.size());
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+            bool refused = false;
+            while (!refused && std::chrono::steady_clock::now() < deadline) {
+                const auto before = port.AvailableFrames();
+                const auto read = backend.PumpMonitoringSource(grant, pcm);
+                if (read.HasError()) {
+                    REQUIRE(read.ErrorValue().code.Value() == AudioErrors::StreamCapacityExceeded.code.Value());
+                    CHECK(port.AvailableFrames() == before);
+                    refused = true;
+                } else if (read.Value() != AudioMonitorRead::Copied) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                }
+            }
+            REQUIRE(refused);
+            const auto snapshot = service.Snapshot(stream);
+            REQUIRE(snapshot.HasValue());
+            CHECK(snapshot.Value().liveCapacityRejectedFrames > 0);
+            CHECK_FALSE(snapshot.Value().stopped);
+            REQUIRE(OutputAdvances(trace));
+            const auto buffered = port.AvailableFrames();
+            REQUIRE(buffered > 0);
+            REQUIRE(port.Discard(capture.maximumFrames) == buffered);
+            RequireMonitorBlock(capture, [&](const std::span<AudioSample> block) { return backend.PumpMonitoringSource(grant, block); });
+            CHECK(port.AvailableFrames() > 0);
+            REQUIRE(backend.StopCapture(capture.generation).HasValue());
+            CHECK(port.IsStopped());
+            CHECK(port.AvailableFrames() == 0);
+            CHECK(OutputAdvances(trace));
+        }
+
         TEST_CASE("SDL local monitoring requires a pinned output and retires before output quiescence", "[audio][sdl3][monitor]") {
             auto selection = PlaybackSelection::FollowDefault;
             auto retirement = MonitorRetirement::QuiesceOutput;
@@ -274,6 +310,10 @@ namespace Horo::Audio::Backend {
             }
             SECTION("pinned physical output has an exact local route") {
                 selection = PlaybackSelection::PinPhysical;
+            }
+            SECTION("a stalled monitor drops whole blocks then resumes without blocking output") {
+                selection = PlaybackSelection::PinPhysical;
+                retirement = MonitorRetirement::StopAfterPressure;
             }
             SECTION("consent withdrawal retires the pinned route") {
                 selection = PlaybackSelection::PinPhysical;
@@ -313,6 +353,10 @@ namespace Horo::Audio::Backend {
                 return backend.ReadMonitoring(capture.generation, grant, raw, pcm);
             });
             VerifyMonitorBinding(backend, grant, capture, service, prepared.Value());
+            if (retirement == MonitorRetirement::StopAfterPressure) {
+                VerifyMonitorPressure(backend, grant, capture, *service, prepared.Value(), port.Value(), trace);
+                return;
+            }
             VerifyMonitorStream(backend, grant, capture, fixture.epoch, retirement, port.Value());
             if (retirement == MonitorRetirement::WithdrawConsent)
                 CHECK(OutputAdvances(trace));
