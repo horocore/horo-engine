@@ -1,3 +1,4 @@
+#include "Horo/Audio/AudioMusicClock.h"
 #include "Horo/Audio/AudioPlaybackEventBridge.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -204,6 +205,87 @@ namespace Horo::Audio {
             CHECK(rig.Submit(bridge, 5).status == Status::Closed);
             CHECK(bridge.Unload(rig.scope).sequence == 5);
             CHECK(bridge.Unload(rig.scope).status == AudioCommandStagingStatus::AlreadyStaged);
+        }
+
+        TEST_CASE("Jittered animation and quantized music reach one sample through the shared FIFO", "[audio][transport-integration]") {
+            for (const auto jitterMs : {0U, 1U, 73U, 246U, 249U}) {
+                EventRig rig;
+                auto &clock = rig.correlation.clock;
+                clock.sampleFrame += 48 * jitterMs;
+                rig.correlation.producerNanoseconds += 1'000'000 * jitterMs;
+                const AudioMusicTimeline timeline{{rig.owner, 1, 1}, 2, rig.scope, 3, 7, 48'000};
+                const std::array tempos{AudioMusicTempo{}};
+                const AudioMusicTarget marker{AudioMusicQuantization::Marker, AudioMusicSegment::Transition, 25};
+                const std::array points{AudioMusicPoint{{0, 0, 480}, marker}};
+                std::array<AudioMusicBoundary, 1> boundaries{};
+                REQUIRE(MapAudioMusicBoundaries({timeline, 96'000, tempos}, clock, points, boundaries) == AudioMusicClockStatus::Mapped);
+                AudioMusicTransitionScheduler scheduler{timeline};
+                const AudioMusicTransitionRequest request{{timeline, 1}, marker, 96'000, 48};
+                const std::array commands{AudioCommand{rig.scope, AudioStartVoiceCommand{{rig.owner, 4, 1}}}};
+                REQUIRE(scheduler.Schedule(clock, request, boundaries, commands).status == AudioMusicTransitionStatus::Scheduled);
+                REQUIRE(scheduler.Handoff(request.id, clock, rig.slots[0]) == AudioMusicTransitionStatus::HandedOff);
+                const AudioMemoryHandle storage{rig.owner, AudioMemoryPoolId::Create(31).Value(), 1, 1};
+                AudioCommand reference;
+                REQUIRE(MakeScheduledAudioBatchCommand(rig.slots[0], storage, reference) == ScheduledAudioCommandBatchStatus::Ok);
+                REQUIRE(rig.staging.Submit(reference).sequence == 1);
+
+                AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging};
+                rig.event.serial = 39;
+                rig.event.tick += 13;
+                REQUIRE(rig.Submit(bridge, 2).admission.sequence == 2);
+                CHECK(rig.Submit(bridge, 3).status == Status::Duplicate);
+                REQUIRE(bridge.Unload(rig.scope).sequence == 3);
+                for (std::uint32_t slot = 1; slot <= 2; ++slot) {
+                    const auto record = rig.Read();
+                    CHECK(record.command.scope == rig.scope);
+                    const auto &batch = std::get<AudioScheduledBatchCommand>(record.command.payload);
+                    CHECK(batch.storage.slot == slot);
+                    CHECK(batch.target.sampleFrame == 108'000);
+                    CHECK(batch.target.clockGeneration == timeline.clockGeneration);
+                    CHECK(batch.target.discontinuityRevision == timeline.discontinuityRevision);
+                }
+                CHECK(std::holds_alternative<AudioSceneUnloadCommand>(rig.Read().command.payload));
+                CHECK(rig.staging.Pump(4).published == 0);
+            }
+        }
+
+        TEST_CASE("Device replacement fences pending music and skipped animation before scene retirement",
+                  "[audio][transport-integration]") {
+            EventRig rig;
+            auto &clock = rig.correlation.clock;
+            const AudioMusicTimeline timeline{{rig.owner, 1, 1}, 2, rig.scope, 3, 7, 48'000};
+            AudioMusicTransitionScheduler music{timeline};
+            const AudioMusicTarget beat{AudioMusicQuantization::Beat, AudioMusicSegment::Intro};
+            const std::array boundaries{AudioMusicBoundary{108'000, beat}};
+            const AudioMusicTransitionRequest request{{timeline, 1}, beat, 96'000, 48};
+            const std::array commands{AudioCommand{rig.scope, AudioStartVoiceCommand{{rig.owner, 4, 1}}}};
+            REQUIRE(music.Schedule(clock, request, boundaries, commands).status == AudioMusicTransitionStatus::Scheduled);
+            AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging};
+            ++clock.generation;
+            clock.sampleFrame = 0;
+            rig.event.serial = 12;
+            CHECK(music.Handoff(request.id, clock, rig.slots[0]) == AudioMusicTransitionStatus::Stale);
+            CHECK(music.Cancel(request.id) == AudioMusicTransitionStatus::Cancelled);
+            CHECK(rig.Submit(bridge, 2).mapping == AudioClockMappingStatus::StaleClock);
+            CHECK(rig.slots[0].commandCount == 0);
+            CHECK(rig.slots[1].commandCount == 0);
+            REQUIRE(bridge.Unload(rig.scope).sequence == 1);
+            const auto barrier = rig.Read();
+            REQUIRE(std::holds_alternative<AudioSceneUnloadCommand>(barrier.command.payload));
+            REQUIRE(barrier.command.scope == rig.scope);
+            // Simulate host execution acknowledgement. No batch reached this scene before the barrier.
+            REQUIRE(rig.staging.AcknowledgeScene(rig.scope.scene, barrier.sequence) == AudioCommandStagingStatus::Ok);
+            ++rig.source.scope.scene.generation;
+            REQUIRE(rig.staging.RegisterScene(rig.source.scope.scene) == AudioCommandStagingStatus::Ok);
+            ++rig.expected.clockGeneration;
+            AudioPlaybackEventBridge replacement{rig.source, rig.expected, rig.staging};
+            CHECK(rig.Submit(replacement).status == Status::Stale);
+            rig.event.source = rig.source;
+            ++rig.event.voice.generation;
+            REQUIRE(rig.Submit(replacement).status == Status::Scheduled);
+            const auto admitted = rig.Read();
+            CHECK(admitted.command.scope == rig.source.scope);
+            CHECK(std::get<AudioScheduledBatchCommand>(admitted.command.payload).target.sampleFrame == 12'000);
         }
     }  // namespace
 }  // namespace Horo::Audio

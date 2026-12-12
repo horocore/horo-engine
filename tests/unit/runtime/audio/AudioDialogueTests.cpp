@@ -1,6 +1,7 @@
 #include "AudioRepeatedPlaybackTestFixture.h"
 #include "AudioVoiceRenderTestFixture.h"
 #include "Horo/Audio/AudioDialogue.h"
+#include "Horo/Audio/AudioLocalizedVoiceTiming.h"
 
 namespace Horo::Tests::VoiceRenderFixture {
     namespace {
@@ -25,7 +26,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             }
 
             /** @brief Publish the actual voice route, dispatch Start, and project the canonical reservation. */
-            void StartFirst() {
+            std::uint32_t StartFirst() {
                 const auto decision = lane.Submit(first, *rig.registry, admission);
                 REQUIRE(decision.HasValue());
                 REQUIRE(decision.Value().action == Action::Start);
@@ -39,10 +40,12 @@ namespace Horo::Tests::VoiceRenderFixture {
                 REQUIRE(rendered.error == nullptr);
                 CHECK(rendered.input.busIndex == *rig.plan->ResolveBus(context.voiceBus));
                 CHECK(rendered.input.samples.planes[0][8] > 0.0F);
+                const auto frames = rendered.input.samples.validFrames;
                 rig.voice->EndBlock();
                 REQUIRE(rig.voice->Reconcile().applied);
                 reservation = {.snapshot = rig.registry->Snapshot(first.voice).Value(), .priority = first.priority, .physical = true};
                 admission.voices = {&reservation, 1};
+                return frames;
             }
         };
 
@@ -152,6 +155,42 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK_FALSE(test.lane.CancelQueued(test.second.cue));
             CHECK(registry.State(test.first.voice).Value() == AudioVoiceState::Playing);
             CHECK(test.lane.Submit(test.second, registry, test.admission).Value().action == Action::Stale);
+        }
+
+        TEST_CASE("Interrupting a rendered line retires pending localized cues at the next block",
+                  "[audio][transport-integration]") {
+            DialogueRig test;
+            using Timing = AudioLocalizedTimingStatus;
+            AudioLocalizedVoiceTiming outgoing;
+            AudioLocalizedVoiceTiming incoming;
+            const std::array<AudioLocalizedCueMarker, 2> markers{{{test.first.cue, 0}, {{17, 3}, 1, true, 12}}};
+            const std::array replacement{AudioLocalizedCueMarker{test.second.cue, 0}};
+            REQUIRE(outgoing.Prepare(test.context, test.first, {test.first.clip.Asset(), 3, 5, markers}) == Timing::Prepared);
+            REQUIRE(incoming.Prepare(test.context, test.second, {test.second.clip.Asset(), 3, 5, replacement}) == Timing::Prepared);
+            const auto frames = test.StartFirst();
+            const auto started = test.lane.Observe(test.reservation.snapshot, test.clock);
+            REQUIRE(started.has_value());
+            REQUIRE(outgoing.Observe(*started, 10).captionCount == 1);
+            CHECK(incoming.Observe(*started, 10).status == Timing::Stale);
+
+            auto &registry = *test.rig.registry;
+            const auto interrupted = test.lane.Submit(test.second, registry, test.admission);
+            REQUIRE(interrupted.HasValue());
+            REQUIRE(interrupted.Value().action == Action::Interrupt);
+            test.rig.Apply(interrupted.Value().command->payload);
+            REQUIRE(test.rig.voice->Render(16).terminal);
+            test.rig.voice->EndBlock();
+            test.clock.sampleFrame += frames;
+            const auto stopped = test.lane.Observe(registry.Snapshot(test.first.voice).Value(), test.clock);
+            REQUIRE(stopped.has_value());
+            CHECK(stopped->clock.sampleFrame == started->clock.sampleFrame + 16);
+            CHECK(incoming.Observe(*stopped, 11).status == Timing::Stale);
+            const auto retired = outgoing.Observe(*stopped, 11);
+            CHECK(retired.status == Timing::Closed);
+            CHECK(retired.missed == 1);
+            CHECK(retired.captionCount == 0);
+            CHECK(retired.visualCount == 0);
+            CHECK(outgoing.Observe(*stopped, 12).missed == 0);
         }
     }  // namespace
 }  // namespace Horo::Tests::VoiceRenderFixture

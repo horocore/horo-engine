@@ -1943,6 +1943,15 @@ create action before the feature can create valid runtime data.
 
 ## Real-Time Command Queue
 
+AUD-008.8 headless checks tagged `[transport-integration]` compare independent music and animation
+targets in the same FIFO. At 48 kHz, five producer observations from 0 to 249 ms place both events
+on sample 108000 with zero sample drift and stable publication order before unload. A simulated device
+reset rejects pending work from the previous clock generation before a replacement scene accepts new
+intent. A paused loop seek locates the first outro PCM sample at the mapped marker inside a render block.
+Priority interruption retires the outgoing localized markers at the next 16-frame block boundary and
+leaves the incoming track untouched. The checks cover queue targets, rendered blocks and control
+observations. They do not measure device latency or exercise a cinematic host.
+
 For AUD-008.7, the host drains committed, eligible animation or gameplay occurrences after evaluation.
 `AudioPlaybackEventBridge` binds one original player or gameplay producer incarnation to one scene,
 mapping revision and clock expectation. It maps producer timestamps to sample frames and stages owned

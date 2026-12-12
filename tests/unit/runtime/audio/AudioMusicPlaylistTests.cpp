@@ -1,5 +1,6 @@
 #include "AllocationProbe.h"
 #include "AudioStreamingTestFixture.h"
+#include "Horo/Audio/AudioMusicClock.h"
 #include "Horo/Audio/AudioMusicPlaylist.h"
 
 namespace Horo::Audio {
@@ -196,6 +197,48 @@ namespace Horo::Audio {
             CHECK(stopped.state == Playback::Cancelled);
             CHECK(stopped.produced == 0);
             CHECK_FALSE(playlist.Render(1).terminal);
+        }
+
+        TEST_CASE("A reanchored score marker locates the first outro sample after a paused loop seek",
+                  "[audio][transport-integration]") {
+            PlaylistRig rig;
+            auto playlist = rig.Prepare();
+            REQUIRE(playlist.Apply(rig.timeline, Start) == Status::Ok);
+            rig.Fill();
+            REQUIRE(playlist.Render(1).produced == 1);
+            REQUIRE(playlist.Apply(rig.timeline, Pause) == Status::Ok);
+            REQUIRE(playlist.Apply(rig.timeline, Seek, {1, 1}) == Status::Ok);
+            rig.Fill(1);
+            AudioSampleClock clock{rig.owner, 1, 1, 1, 2'001, 48'000, {1, 0}, AudioSampleClockState::Paused};
+            // At 48 kHz this fixture's score advances exactly one sample per tick.
+            const std::array tempos{AudioMusicTempo{{}, 20'000}};
+            const AudioMusicTempoMap map{rig.timeline, clock.sampleFrame, tempos};
+            const AudioMusicTarget exit{AudioMusicQuantization::Marker, AudioMusicSegment::Exit, 9};
+            const std::array points{AudioMusicPoint{{0, 0, 3}, exit}};
+            std::array<AudioMusicBoundary, 1> markers{};
+            CHECK(MapAudioMusicBoundaries(map, clock, points, markers) == AudioMusicClockStatus::Paused);
+            for (const auto block : {3U, 8U, 2U}) {
+                const auto held = playlist.Render(block);
+                CHECK(held.produced == 0);
+                CHECK(held.cursor == AudioMusicCursor{1, 1});
+            }
+            REQUIRE(playlist.Apply(rig.timeline, Resume) == Status::Ok);
+            clock.state = AudioSampleClockState::Running;
+            REQUIRE(MapAudioMusicBoundaries(map, clock, points, markers) == AudioMusicClockStatus::Mapped);
+            const auto first = playlist.Render(2);
+            REQUIRE(first.produced == 2);
+            CHECK(first.output.planes[0][0] == 5.0F);
+            CHECK(first.output.planes[0][1] == 4.0F);
+            clock.sampleFrame += first.produced;
+            REQUIRE(MapAudioMusicBoundaries(map, clock, points, markers) == AudioMusicClockStatus::Mapped);
+            const auto crossing = playlist.Render(3);
+            REQUIRE(crossing.produced == 3);
+            REQUIRE(markers[0].sampleFrame == clock.sampleFrame + 1);
+            const auto offset = markers[0].sampleFrame - clock.sampleFrame;
+            CHECK(crossing.output.planes[0][offset - 1] == 5.0F);
+            CHECK(crossing.output.planes[0][offset] == 6.0F);
+            CHECK(crossing.output.planes[0][offset + 1] == 7.0F);
+            CHECK(crossing.cursor == AudioMusicCursor{2, 2});
         }
     }  // namespace
 }  // namespace Horo::Audio
