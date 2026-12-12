@@ -19,13 +19,12 @@ namespace Horo::AI {
         : grant_(grant), lastObservation_(now) {}
 
     AiEvaluationCapture::AiEvaluationCapture(AiEvaluationCapture &&source) noexcept
-        : grant_(std::exchange(source.grant_, std::nullopt)),
-          lastObservation_(source.lastObservation_),
+        : grant_(std::exchange(source.grant_, std::nullopt)), lastObservation_(source.lastObservation_),
           metrics_(std::exchange(source.metrics_, {})) {}
 
     /** @copydoc AiEvaluationCapture::Begin */
     Result<AiEvaluationCapture> AiEvaluationCapture::Begin(const std::optional<AiEvaluationGrant> &grant,
-                                                            const std::chrono::steady_clock::time_point now) {
+                                                           const std::chrono::steady_clock::time_point now) {
         using Outcome = Result<AiEvaluationCapture>;
         if (!grant || now < grant->grantedAt || now >= grant->expiresAt)
             return Outcome::Failure(MakeError(AIErrors::CapabilityUnavailable));
@@ -46,9 +45,8 @@ namespace Horo::AI {
     }
 
     /** @copydoc AiEvaluationCapture::Record */
-    Result<void> AiEvaluationCapture::Record(const std::optional<AiEvaluationGrant> &grant,
-                                              const std::chrono::steady_clock::time_point now, const AiEvaluationScenario scenario,
-                                              const AiEvaluationMetrics metrics) {
+    Result<void> AiEvaluationCapture::Record(const std::optional<AiEvaluationGrant> &grant, const std::chrono::steady_clock::time_point now,
+                                             const AiEvaluationScenario scenario, const AiEvaluationMetrics metrics) {
         if (auto admitted = Admit(grant, now); admitted.HasError())
             return admitted;
         const auto index = static_cast<std::size_t>(scenario);
@@ -62,13 +60,15 @@ namespace Horo::AI {
 
     /** @copydoc AiEvaluationCapture::Export */
     Result<AiEvaluationReport> AiEvaluationCapture::Export(const std::optional<AiEvaluationGrant> &grant,
-                                                             const std::chrono::steady_clock::time_point now) {
+                                                           const std::chrono::steady_clock::time_point now) {
         using Outcome = Result<AiEvaluationReport>;
         if (auto admitted = Admit(grant, now); admitted.HasError())
             return Outcome::Failure(admitted.ErrorValue());
         if (!grant_->allowExport)
             return Outcome::Failure(MakeError(AIErrors::CapabilityUnavailable));
-        if (std::ranges::any_of(metrics_, [](const auto &metrics) { return metrics.trials == 0; }))
+        if (std::ranges::any_of(metrics_, [](const auto &metrics) {
+            return metrics.trials == 0;
+        }))
             return Outcome::Failure(MakeError(AIErrors::TaskTransitionInvalid));
         return Outcome::Success({AiEvaluationReport::CurrentVersion, grant_->run, grant_->provenance, grant_->expiresAt, metrics_});
     }

@@ -34,7 +34,13 @@ namespace Horo::AI {
     };
 
     /** @brief Independently reported evaluation scenarios. */
-    enum class AiEvaluationScenario : std::uint8_t { Failure, Bias, Replay, Offline, Count };
+    enum class AiEvaluationScenario : std::uint8_t {
+        Failure,
+        Bias,
+        Replay,
+        Offline,
+        Count
+    };
 
     /** @brief Aggregate results reported by an offline scenario runner. Contains no entity IDs or provider payload. */
     struct AiEvaluationMetrics final {

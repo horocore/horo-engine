@@ -1,7 +1,6 @@
 #include "Horo/AI/AIEvaluationEvidence.h"
 
 #include <catch2/catch_test_macros.hpp>
-
 #include <utility>
 
 namespace Horo::AI {
@@ -16,7 +15,9 @@ namespace Horo::AI {
         AiEvaluationGrant Grant() {
             return {Digest(std::byte{1}),
                     {1, Digest(std::byte{2}), Digest(std::byte{3}), Digest(std::byte{4}), Digest(std::byte{5})},
-                    Started, Started + 30s, true};
+                    Started,
+                    Started + 30s,
+                    true};
         }
 
         void RecordScenarios(AiEvaluationCapture &capture, const AiEvaluationGrant &grant) {
@@ -66,18 +67,24 @@ namespace Horo::AI {
         REQUIRE(started.HasValue());
         auto capture = std::move(started).Value();
         RecordScenarios(capture, grant);
-        SECTION("owner withdraws consent") { CHECK(capture.Export(std::nullopt, Started).HasError()); }
+        SECTION("owner withdraws consent") {
+            CHECK(capture.Export(std::nullopt, Started).HasError());
+        }
         SECTION("workload replaces the admitted version") {
             auto replacement = grant;
             replacement.provenance.workload = Digest(std::byte{9});
             CHECK(capture.Export(replacement, Started).HasError());
         }
-        SECTION("retention interval ends") { CHECK(capture.Export(grant, grant.expiresAt).HasError()); }
+        SECTION("retention interval ends") {
+            CHECK(capture.Export(grant, grant.expiresAt).HasError());
+        }
         SECTION("clock regresses") {
             REQUIRE(capture.Export(grant, Started + 1s).HasValue());
             CHECK(capture.Export(grant, Started).HasError());
         }
-        SECTION("owner clears retained metrics") { capture.Clear(); }
+        SECTION("owner clears retained metrics") {
+            capture.Clear();
+        }
         CHECK(capture.Export(grant, Started + 2s).HasError());
     }
 
