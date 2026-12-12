@@ -60,9 +60,17 @@ namespace Horo::Editor {
         }
 
         /** @brief Checks targets on the same workspace lane that can stage a viewport review. */
-        bool InspectEditScope(const EditorInspectionCommandEndpoint &scene, const Agent::AgentPlanObjectScope &scope) noexcept {
+        bool InspectEditScope(std::shared_ptr<const EditorInspectionCommandEndpoint> &scene,
+                              const Agent::AgentPlanObjectScope &scope) noexcept {
             try {
-                return scene.inspectEditTargets({scope.opening, scope.revision}, scope.objects).HasValue();
+                if (scene->lifetime.IsCancellationRequested() ||
+                    !scene->inspectEditTargets({scope.opening, scope.revision}, scope.objects).HasValue())
+                    return false;
+                // Do not let our borrow mask the workspace releasing its last reference during inspection.
+                const std::weak_ptr owner{scene};
+                scene.reset();
+                scene = owner.lock();
+                return scene && !scene->lifetime.IsCancellationRequested();
             } catch (...) {
                 return false;
             }
@@ -164,24 +172,25 @@ namespace Horo::Editor {
     const Agent::AgentTurnPlan *ImmersivePlanReview::ReadSceneProposal(const ImmersivePlanningContext &current) const & noexcept {
         if (current.Identity().mode != ImmersiveAuthoringMode::Edit || !HasSceneProposal(plan_))
             return nullptr;
-        const auto scene = scene_.lock();
+        auto scene = scene_.lock();
         if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets || stagedPreview_ || staging_)
             return nullptr;
         const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
-            return InspectEditScope(*scene, scope);
+            return InspectEditScope(scene, scope);
         });
         return stagedPreview_ || staging_ ? nullptr : plan;
     }
 
     /** @copydoc ImmersivePlanReview::ReadSceneImpact */
     bool ImmersivePlanReview::ReadSceneImpact(const ImmersivePlanningContext &current, EditorScenePlanImpact &impact) const noexcept {
-        const auto scene = scene_.lock();
         const auto *plan = ReadSceneProposal(current);
+        auto scene = scene_.lock();
         if (!scene || !plan)
             return false;
         try {
             const auto &intent = plan->draft->toolIntents.front();
             auto result = InspectEditorScenePlanImpact(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false));
+            scene.reset();
             if (result.HasError() || !ReadSceneProposal(current))
                 return false;
             impact = std::move(result).Value();
@@ -203,7 +212,7 @@ namespace Horo::Editor {
             return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
         EditStagingScope staging{staging_};
         const auto *plan = Read(current, [&scene](const Agent::AgentPlanObjectScope &scope) {
-            return InspectEditScope(*scene, scope);
+            return InspectEditScope(scene, scope);
         });
         if (!plan || !HasSceneProposal(*plan))
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
@@ -561,7 +570,7 @@ namespace Horo::Editor {
         if (!inspected.tool || inspected.status != Agent::AgentTurnStatus::Completed ||
             inspected.tool->effect != Agent::AgentPlannedEffect::Presentation || !inspected.tool->scope ||
             !MatchesPlanScene(inspected, current.Identity()) || inspected.tool->scope->objects != candidate.scope_.objects ||
-            !InspectEditScope(*scene, *inspected.tool->scope))
+            !InspectEditScope(scene, *inspected.tool->scope))
             return Output::Failure(MakeError(Mcp::McpErrors::ToolUnavailable));
         if (candidate.source_.Generation() != editTransferSource_)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));

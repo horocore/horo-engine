@@ -636,6 +636,7 @@ namespace Horo::Editor {
             std::function<bool()> viewportAuthority;
             std::function<void()> beforeStaging;
             std::function<void()> afterStaging;
+            std::function<void()> duringInspection;
             std::function<void()> duringPendingRead;
             std::size_t pendingReads{};
             bool rejectStaging{};
@@ -678,6 +679,8 @@ namespace Horo::Editor {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 REQUIRE(objects.size() == 1);
                 CHECK(objects.front() == 42);
+                if (auto callback = std::exchange(duringInspection, {}))
+                    callback();
                 if (publishDuringInspection)
                     CHECK(owner.Publish(*publishDuringInspection, {}));
                 return targetsAvailable ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
@@ -919,6 +922,37 @@ namespace Horo::Editor {
             CHECK(review.StageScenePreview(*context).HasError());
             CHECK(staged == 0);
             targetsAvailable = true;
+            SECTION("retiring a still-owned endpoint during target inspection blocks viewport publication") {
+                duringInspection = [&] {
+                    endpoint->retire();
+                };
+                CHECK(review.StageScenePreview(*context).HasError());
+                CHECK(bindingLifetime.Token().IsCancellationRequested());
+                CHECK(staged == 0);
+                CHECK_FALSE(viewportAuthority);
+                return;
+            }
+            SECTION("detaching the workspace during target inspection withdraws the review before publication") {
+                REQUIRE(review.ReadSceneProposal(*context));
+                duringInspection = [&] {
+                    endpoint.reset();
+                };
+                SECTION("proposal") {
+                    CHECK_FALSE(review.ReadSceneProposal(*context));
+                }
+                SECTION("impact") {
+                    EditorScenePlanImpact impact;
+                    CHECK_FALSE(review.ReadSceneImpact(*context, impact));
+                    CHECK(impact.entries.empty());
+                }
+                SECTION("viewport preview") {
+                    CHECK(review.StageScenePreview(*context).HasError());
+                }
+                CHECK_FALSE(endpoint);
+                CHECK(staged == 0);
+                CHECK_FALSE(viewportAuthority);
+                return;
+            }
             SECTION("a session that closes during viewport publication cannot return a review ID") {
                 afterStaging = [&] {
                     CHECK(session.Close().HasValue());
