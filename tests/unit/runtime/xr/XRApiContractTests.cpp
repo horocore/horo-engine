@@ -330,6 +330,37 @@ namespace Horo::XR {
             CHECK(hit.distance == 999.99F);
         }
 
+        TEST_CASE("XR placement ranks the nearer surface before rounding distances for publication", "[unit][xr][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const auto now = XRRuntimeTime::Create(100).Value();
+            const auto age = Duration::FromNanoseconds(30);
+            const auto surface = [&](std::uint32_t slot, float height) {
+                return XRPlaneObservation{.id = {session, {slot, 1}},
+                                          .centerMeters = {0, height, 0},
+                                          .extentMeters = {2, 2},
+                                          .confidence = XRTrackingConfidence::High};
+            };
+            const std::array planes{surface(1, 0.0F), surface(2, 0.01F), surface(3, 0.01F)};
+            XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {3, Duration::FromNanoseconds(10), age}).HasValue());
+            REQUIRE(publication.Publish(scope, now, planes).HasValue());
+            const auto snapshot = publication.Read(scope, now);
+            REQUIRE(snapshot.HasValue());
+            const XRSpatialHitRequest request{scope, {{0, 1'000'000, 0}, {0, -1, 0}, 0, 1'000'000}, now, age, 3};
+            const auto result = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(result.HasValue());
+            const auto hits = result.Value().Hits();
+            REQUIRE(hits.size() == planes.size());
+            CHECK(hits.front().intersection.distance == hits.back().intersection.distance);
+            CHECK(hits.front().intersection.position.y == planes[1].centerMeters.y);
+            CHECK(hits[0].plane == planes[1].id);
+            CHECK(hits[1].plane == planes[2].id);
+            CHECK(hits[2].plane == planes[0].id);
+        }
+
         TEST_CASE("Retained XR plane copies cannot outlive their observation policy or grant", "[unit][xr][planes][spatial]") {
             const auto session = MakeSession(MakeSystem());
             const XRPlaneScope scope{session,

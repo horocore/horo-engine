@@ -1,6 +1,7 @@
 #include "Horo/XR/XRSpatialHitTest.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <tuple>
@@ -15,9 +16,17 @@ namespace Horo::XR {
             return snapshot.IsAuthorized() ? &XRErrors::TrackingSnapshotStale : &XRErrors::PermissionDenied;
         }
 
+        /** @brief Keeps the unrounded distance until ordering is complete. The plane belongs to the queried snapshot. */
+        struct PlaneIntersection final {
+            double distance;
+            Math::Vec3 position;
+            Math::Vec3 normal;
+            const XRPlaneObservation *plane;
+        };
+
         /** @brief Restricts an infinite plane hit to the observation's finite local X/Z rectangle. */
-        Result<std::optional<Math::RayHit>> Intersect(const Math::Ray &ray, const XRPlaneObservation &plane) {
-            using Outcome = Result<std::optional<Math::RayHit>>;
+        Result<std::optional<PlaneIntersection>> Intersect(const Math::Ray &ray, const XRPlaneObservation &plane) {
+            using Outcome = Result<std::optional<PlaneIntersection>>;
             const auto normalized = Math::TryNormalize(plane.orientation.Rotate({0.0F, 1.0F, 0.0F}));
             if (normalized.HasError())
                 return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
@@ -56,7 +65,7 @@ namespace Horo::XR {
             if (std::abs(worldX) > limit || std::abs(worldY) > limit || std::abs(worldZ) > limit)
                 return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             const Math::Vec3 position{static_cast<float>(worldX), static_cast<float>(worldY), static_cast<float>(worldZ)};
-            return Outcome::Success(Math::RayHit{static_cast<float>(distance), position, normal});
+            return Outcome::Success(PlaneIntersection{distance, position, normal, &plane});
         }
     }  // namespace
 
@@ -82,20 +91,28 @@ namespace Horo::XR {
         if (ray.HasError())
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
 
-        XRSpatialHits result{snapshot};
+        std::array<PlaneIntersection, XRPlaneSnapshot::MaximumPlanes> intersections{};
+        std::size_t count{};
         for (const auto &plane : snapshot.Planes()) {
             const auto hit = Intersect(ray.Value(), plane);
             if (hit.HasError())
                 return Outcome::Failure(hit.ErrorValue());
             if (!hit.Value())
                 continue;
-            if (result.count_ == request.maximumHits)
+            if (count == request.maximumHits)
                 return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
-            result.hits_[result.count_++] = {plane.id, *hit.Value(), plane.classification, plane.confidence};
+            intersections[count++] = *hit.Value();
         }
-        std::ranges::sort(std::span{result.hits_}.first(result.count_), [](const XRSpatialHit &lhs, const XRSpatialHit &rhs) {
-            return std::tie(lhs.intersection.distance, lhs.plane) < std::tie(rhs.intersection.distance, rhs.plane);
+        const auto ordered = std::span{intersections}.first(count);
+        std::ranges::sort(ordered, [](const PlaneIntersection &lhs, const PlaneIntersection &rhs) {
+            return std::tie(lhs.distance, lhs.plane->id) < std::tie(rhs.distance, rhs.plane->id);
         });
+        XRSpatialHits result{snapshot};
+        for (const auto &hit : ordered) {
+            const auto &plane = *hit.plane;
+            const Math::RayHit intersection{static_cast<float>(hit.distance), hit.position, hit.normal};
+            result.hits_[result.count_++] = {plane.id, intersection, plane.classification, plane.confidence};
+        }
         if (const auto *failure = ObservationFailure(snapshot))
             return Outcome::Failure(MakeError(*failure));
         return Outcome::Success(std::move(result));
