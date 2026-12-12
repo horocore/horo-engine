@@ -1020,6 +1020,7 @@ if(HORO_BUILD_PHYSICS_NATIVE)
         support/AllocationProbe.cpp
         unit/runtime/physics/PhysicsStateWorldTestSupport.cpp
         unit/runtime/physics/PhysicsStateWorldSnapshotTests.cpp
+        unit/runtime/physics/PhysicsReplayTraceTests.cpp
         unit/runtime/physics/PhysicsStateWorldRestoreTests.cpp
         unit/runtime/physics/PhysicsStateRuntimeRetirementTests.cpp)
     target_compile_features(HoroPhysicsStateWorldTests PRIVATE cxx_std_20)
