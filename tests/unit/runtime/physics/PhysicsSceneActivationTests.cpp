@@ -386,6 +386,52 @@ namespace Horo::Physics {
             REQUIRE(play.Stop(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
         }
 
+        TEST_CASE("Play reload requires the exact prepared scene owner and structural revision", "[physics][play][lifecycle]") {
+            auto runtime = RequireRuntime();
+            const auto definition = Definition();
+            auto scene = RequireScene(definition);
+            PhysicsPlayWorldSession play{*runtime, Settings(1)};
+            constexpr auto safePoint = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+            REQUIRE(play.Prepare(definition, scene->View()).HasValue());
+            REQUIRE(play.Commit(safePoint, scene->View()).HasValue());
+            const auto active = play.WorldIdentity();
+            const auto prepared = scene->View();
+            REQUIRE(play.Prepare(definition, prepared).HasValue());
+
+            auto other = RequireScene(definition);
+            auto source = scene->View();
+            SECTION("An unrelated owner reuses every numeric identity") {
+                source = other->View();
+                REQUIRE_FALSE(source.SameIncarnation(prepared));
+                REQUIRE(source.StructuralRevision() == prepared.StructuralRevision());
+            }
+            SECTION("A new borrow hides a structural commit on the original owner") {
+                Runtime::SceneCommandBuffer commands;
+                Math::Transform moved;
+                moved.translation.x = 5.0F;
+                commands.SetLocalTransform(*prepared.Find({1}), moved);
+                REQUIRE(scene->Commit(commands).HasValue());
+                source = scene->View();
+                REQUIRE(source.SameIncarnation(prepared));
+                REQUIRE(source.StructuralRevision() != prepared.StructuralRevision());
+            }
+            REQUIRE(source.IsCurrent());
+            REQUIRE(source.RuntimeId() == prepared.RuntimeId());
+            REQUIRE(source.DefinitionId() == prepared.DefinitionId());
+            REQUIRE(source.DefinitionRevision() == prepared.DefinitionRevision());
+            REQUIRE(source.AssetRegistryRevision() == prepared.AssetRegistryRevision());
+            const auto rejected = play.Commit(safePoint, source);
+            Test::RequireError(rejected, PhysicsErrors::QuerySnapshotStale);
+            CHECK(rejected.ErrorValue().message.find("play-world source") != std::string::npos);
+            CHECK_FALSE(play.HasPendingCandidate());
+            CHECK(play.WorldIdentity() == active);
+
+            REQUIRE(play.Prepare(definition, scene->View()).HasValue());
+            REQUIRE(play.Commit(safePoint, scene->View()).HasValue());
+            CHECK(play.WorldIdentity() != active);
+            REQUIRE(play.Stop(safePoint).HasValue());
+        }
+
         TEST_CASE("Play candidate cannot publish after its process runtime shuts down", "[physics][play][shutdown]") {
             auto runtime = RequireRuntime();
             const auto definition = Definition();

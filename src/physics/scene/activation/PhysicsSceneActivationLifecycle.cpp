@@ -327,10 +327,8 @@ namespace Horo::Physics {
         auto prepared = participant_.Prepare(definition, scene);
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
-        pendingScene_ = scene.RuntimeId();
-        pendingDefinition_ = definition.Id();
-        pendingRevision_ = definition.Revision();
-        pendingAssets_ = scene.AssetRegistryRevision();
+        pendingSource_ = {scene.RuntimeId(), definition.Id(), definition.Revision(), scene.AssetRegistryRevision(), scene.Identity(),
+                          scene.StructuralRevision()};
         pending_ = std::move(prepared).Value();
         return Result<void>::Success();
     }
@@ -341,32 +339,26 @@ namespace Horo::Physics {
             return safePoint;
         if (!pending_)
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "No play-world candidate is pending."));
-        if (!source.IsCurrent() || source.RuntimeId() != pendingScene_ || source.DefinitionId() != pendingDefinition_ ||
-            source.DefinitionRevision() != pendingRevision_ || source.AssetRegistryRevision() != pendingAssets_) {
+        if (!source.IsCurrent() || !source.SameIncarnation(pendingSource_.owner) ||
+            source.StructuralRevision() != pendingSource_.structuralRevision || source.RuntimeId() != pendingSource_.scene ||
+            source.DefinitionId() != pendingSource_.definition || source.DefinitionRevision() != pendingSource_.revision ||
+            source.AssetRegistryRevision() != pendingSource_.assets) {
             Retire(pending_);
-            pendingScene_ = {};
-            pendingDefinition_ = {};
-            pendingRevision_ = {};
-            pendingAssets_ = {};
-            return Result<void>::Failure(
-                MakeError(PhysicsErrors::QuerySnapshotStale, "The play-world source scene changed before publication."));
+            pendingSource_ = {};
+            return Result<void>::Failure(MakeError(
+                PhysicsErrors::QuerySnapshotStale,
+                "The play-world source owner, revision or assets changed before publication. Prepare the replacement again."));
         }
         if (const Result<void> valid = pending_->ValidatePublication(); valid.HasError()) {
             Retire(pending_);
-            pendingScene_ = {};
-            pendingDefinition_ = {};
-            pendingRevision_ = {};
-            pendingAssets_ = {};
+            pendingSource_ = {};
             return valid;
         }
         pending_->Publish();
         std::unique_ptr<Runtime::SceneActivationCandidate> old = std::move(active_);
         active_ = std::move(pending_);
-        activeScene_ = pendingScene_;
-        pendingScene_ = {};
-        pendingDefinition_ = {};
-        pendingRevision_ = {};
-        pendingAssets_ = {};
+        activeScene_ = pendingSource_.scene;
+        pendingSource_ = {};
         Retire(old);
         return Result<void>::Success();
     }
@@ -377,10 +369,7 @@ namespace Horo::Physics {
             return safePoint;
         Retire(pending_);
         Retire(active_);
-        pendingScene_ = {};
-        pendingDefinition_ = {};
-        pendingRevision_ = {};
-        pendingAssets_ = {};
+        pendingSource_ = {};
         activeScene_ = {};
         return Result<void>::Success();
     }
