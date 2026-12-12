@@ -68,22 +68,16 @@ namespace Horo::Audio {
             return &AudioErrors::VoiceInvalidTransition;
         if (!ValidStreamPosition(request))
             return &AudioErrors::PlaybackRequestInvalid;
-        auto next = streamPlayback.cursor;
-        auto loop = streamPlayback.loop;
-        if (request.control == Seek) {
-            next = {.frame = request.seekFrame};
-        } else {
-            loop = request.loop;
-            if (loop.enabled && next.frame >= loop.end)
-                next = {.frame = loop.begin};
-        }
-        if (!streamPlayback.virtualMode && !stream->RequestPosition(next.frame, loop))
+        const auto loop = request.control == SetLoop ? request.loop : streamPlayback.loop;
+        auto frame = request.control == Seek ? request.seekFrame : streamPlayback.cursor.frame;
+        if (loop.enabled && frame >= loop.end)
+            frame = loop.begin;
+        if (!streamPlayback.virtualMode && !stream->RequestPosition(frame, loop))
             return &AudioErrors::VoiceAdmissionClosed;
-        if (next.fraction == 0.0) {
-            streamPlayback.ratePhase = {};
-            streamPlayback.exactRate = !callback.active || callback.active->target.pitch == 1.0;
-        }
-        streamPlayback.cursor = next;
+        // An explicit loop edit restarts the converter at an integer frame, unlike a continuous loop wrap.
+        streamPlayback.ratePhase = {};
+        streamPlayback.exactRate = !callback.active || callback.active->target.pitch == 1.0;
+        streamPlayback.cursor = {.frame = frame};
         streamPlayback.loop = loop;
         callback.buffered = 0;
         callback.sourceEnded = false;

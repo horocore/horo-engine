@@ -209,6 +209,50 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime);
     }
 
+    TEST_CASE("A streamed loop edit resets the fractional rate clock at the decoder restart frame",
+              "[audio][stream][stream-rate][loop]") {
+        const auto logical = GENERATE(false, true);
+        CAPTURE(logical);
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.outputFormat.sampleRate = 24'000;
+        StreamRig rig{true, request};
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        auto conversion = StreamRig::Conversion();
+        conversion.inputRate = request.decoder.outputFormat.sampleRate;
+        auto prepared =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), rig.service, rig.stream, conversion, CoefficientBytes, Descriptor());
+        REQUIRE(prepared.HasValue());
+        auto runtime = std::move(prepared).Value();
+        StreamRig::Publish(*runtime, *plan, staging);
+        if (logical)
+            StreamRig::Control(*runtime, staging, AudioVoiceControl::StartVirtual);
+        else {
+            REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+            StreamRig::Start(*runtime, staging);
+        }
+        REQUIRE(runtime->Render(3).error == nullptr);
+        REQUIRE(runtime->Cursor().frame == 1);
+        REQUIRE(runtime->Cursor().fraction == 0.5);
+
+        const AudioVoiceControlRequest loop{.voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 1, 3}};
+        REQUIRE(staging.Submit({Scope, loop}).status == AudioCommandStagingStatus::Ok);
+        REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+        CHECK(runtime->Cursor().frame == 1);
+        CHECK(runtime->Cursor().fraction == 0.0);
+        if (!logical)
+            REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+        const auto first = runtime->Render(1);
+        REQUIRE(first.error == nullptr);
+        CHECK(first.input.samples.planes[0][0] == (logical ? 0.0F : 2.0F));
+        CHECK(runtime->Cursor().frame == 1);
+        CHECK(runtime->Cursor().fraction == 0.5);
+        REQUIRE(runtime->Render(3).error == nullptr);
+        CHECK(runtime->Cursor().frame == 1);
+        CHECK(runtime->Cursor().fraction == 0.0);
+        rig.Finish(*runtime, logical ? 0 : 1);
+    }
+
     TEST_CASE("Stream voices agree on the ten millisecond boundary through virtual and physical execution",
               "[audio][virtualization][stream][stream-rate]") {
         const auto rate = GENERATE(32'000U, 44'100U, 48'000U);
