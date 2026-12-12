@@ -6,6 +6,12 @@ value and current framework state immediately after their real item. The first
 coverage includes buttons, activity/icon buttons, checkboxes, toggles, text
 inputs, text links, theme chips, side dock tabs, and dropdown fields/rows.
 Side dock tabs expose their localized names, selected state and keyboard focus.
+Document tabs expose the displayed caption, including literal hashes and the
+dirty marker, as their name. The workspace supplies only the file name for a
+source tab. The separate path tooltip and internal ID stay out of captured text.
+A closable tab also exposes an independent button named by its localized close
+tooltip. Keyboard focus can move between these items while the selected state
+stays on the active tab.
 Settings sliders publish the localized row label and the current integer value.
 Tab moves between controls. Left and Right step from the minimum and can reach
 both bounds. Invalid ranges and nonpositive steps disable the control. Hidden

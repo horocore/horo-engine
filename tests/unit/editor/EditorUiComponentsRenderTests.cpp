@@ -1006,6 +1006,93 @@ TEST_CASE("Document tabs reserve trailing close padding and distinguish focus fr
     CHECK(action == Ui::DocumentTabAction::Focus);
 }
 
+TEST_CASE("Document tab metadata separates resolved captions from the close action and private identities",
+          "[unit][editor][gui][source-tab][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    std::string rendered;
+    RenderMetadataFrame([&] {
+        ImGui::LogToBuffer();
+        static_cast<void>(Ui::DocumentTabButton("##pinned", "Viewport", "Unused", false, gui.fonts, false));
+        ImGui::SameLine();
+        ImGui::BeginDisabled();
+        const std::string title = "A##B.ui *";
+        const std::string close = "Kapat###sekme";
+        static_cast<void>(Ui::DocumentTabButton("private/root/document", title.c_str(), close.c_str(), true, gui.fonts));
+        ImGui::EndDisabled();
+        rendered = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+    });
+    CHECK(rendered.find("A##B.ui *") != std::string::npos);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 3);
+    CHECK(frame.missingNames == 0);
+    const auto &pinned = frame.controls[0];
+    const auto &body = frame.controls[1];
+    const auto &close = frame.controls[2];
+    CHECK(pinned.role == UiAccessibilityRole::TabItem);
+    CHECK(frame.Text(pinned.name) == "Viewport");
+    CHECK_FALSE(pinned.state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(body.role == UiAccessibilityRole::TabItem);
+    CHECK(frame.Text(body.name) == "A##B.ui *");
+    CHECK(body.state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(close.role == UiAccessibilityRole::Button);
+    CHECK(frame.Text(close.name) == "Kapat###sekme");
+    CHECK_FALSE(close.state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(body.item != close.item);
+    CHECK(body.bounds[2] <= close.bounds[0]);
+    CHECK(body.state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK(close.state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK(std::string_view(frame.text.data(), frame.text.size()).find("private/root") == std::string_view::npos);
+}
+
+TEST_CASE("Document tab metadata follows actual keyboard focus across caption changes",
+          "[unit][editor][gui][source-tab][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    bool selected = false;
+    auto action = Ui::DocumentTabAction::None;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Document tab");
+        const auto result = Ui::DocumentTabButton("stable", selected ? "Main.ui *" : "Main.ui", "Close", selected, gui.fonts);
+        if (result != Ui::DocumentTabAction::None)
+            action = result;
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    const auto before = capture.Frame();
+    REQUIRE(before.controls.size() == 2);
+    const auto bodyId = before.controls[0].item;
+    const auto closeId = before.controls[1].item;
+    CHECK(before.controls[0].state.Has(UiAccessibilityStateFlag::Focused));
+    CHECK_FALSE(before.controls[1].state.Has(UiAccessibilityStateFlag::Focused));
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    CHECK(action == Ui::DocumentTabAction::Focus);
+    selected = true;
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    const auto after = capture.Frame();
+    REQUIRE(after.controls.size() == 2);
+    CHECK(after.controls[0].item == bodyId);
+    CHECK(after.controls[1].item == closeId);
+    CHECK(after.Text(after.controls[0].name) == "Main.ui *");
+    CHECK(after.controls[0].state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK_FALSE(after.controls[0].state.Has(UiAccessibilityStateFlag::Focused));
+    CHECK(after.controls[1].state.Has(UiAccessibilityStateFlag::Focused));
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    CHECK(action == Ui::DocumentTabAction::Close);
+}
+
 TEST_CASE("Pinned Viewport and closable source tabs share height typography and active chrome",
           "[unit][editor][gui][design-system][source-tab]") {
     using namespace Horo::Editor;

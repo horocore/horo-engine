@@ -837,6 +837,9 @@ namespace Horo::Editor::Ui {
         DocumentTabAction action = DocumentTabAction::None;
         if (ImGui::InvisibleButton("##document-tab", {bodyWidth, height}, ImGuiButtonFlags_EnableNav))
             action = DocumentTabAction::Focus;
+        RecordControlMetadata(UiAccessibilityRole::TabItem, label,
+                              selected ? UiAccessibilityStateFlag::Selected : UiAccessibilityStateFlag::None, {}, false,
+                              Detail::EditorControlLabelKind::ResolvedText);
         const bool highlighted = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         auto *draw = ImGui::GetWindowDrawList();
         ImVec4 surface = highlighted ? Theme::Hover() : Theme::Bg0();
@@ -848,11 +851,14 @@ namespace Horo::Editor::Ui {
                                 Theme::U32(Theme::Accent()));
         const float textRight = pos.x + bodyWidth - padding;
         const ImVec2 textPosition{pos.x + textPadding, pos.y + (height - ImGui::GetFontSize()) * 0.5F};
-        ImGui::RenderTextEllipsis(draw, textPosition, {textRight, pos.y + height}, textRight, textRight, label, nullptr, nullptr);
+        // The caption is resolved text. Its literal hashes are independent of the tab's stable ID.
+        ImGui::RenderTextEllipsis(draw, textPosition, {textRight, pos.y + height}, textRight, textRight, label, label + std::strlen(label),
+                                  nullptr);
         if (closable) {
             ImGui::SameLine(0, 0);
             if (IconCloseButton("##close", {closeWidth, height}, CloseButtonVariant::Compact))
                 action = DocumentTabAction::Close;
+            RecordControlMetadata(UiAccessibilityRole::Button, closeLabel, {}, {}, false, Detail::EditorControlLabelKind::ResolvedText);
             if (ImGui::IsItemHovered())
                 ShowTooltip(closeLabel, &fonts);
             ImGui::SameLine(0, 0);
