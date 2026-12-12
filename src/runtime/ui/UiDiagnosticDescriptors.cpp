@@ -209,25 +209,65 @@ namespace Horo::Runtime::Ui::DiagnosticsInternal {
             &UiErrors::AccessibilitySnapshotSourceStale,  &UiErrors::AccessibilitySnapshotStorageExhausted,
             &UiErrors::AccessibilityLifecycleUnavailable, &UiErrors::AccessibilityActionStale,
             &UiErrors::AccessibilityActionRejected,       &UiErrors::AccessibilityFocusConflict,
+            &UiErrors::VisualAccessibilityInvalid,
+            &UiErrors::CaptionInvalid,
+            &UiErrors::CaptionCapacityExceeded,
         };
-        const auto descriptors = [] {
-            std::array<const ErrorCodeDescriptor *, core.size() + textLayout.size() + textShaping.size() + glyphAtlas.size() +
-                                                        pointerCapture.size() + actions.size() + bindings.size() + controls.size() +
-                                                        focus.size() + renderGeometry.size() + accessibility.size()>
-                combined{};
-            auto output = std::ranges::copy(core, combined.begin()).out;
-            output = std::ranges::copy(textLayout, output).out;
-            output = std::ranges::copy(textShaping, output).out;
-            output = std::ranges::copy(glyphAtlas, output).out;
-            output = std::ranges::copy(pointerCapture, output).out;
-            output = std::ranges::copy(actions, output).out;
-            output = std::ranges::copy(bindings, output).out;
-            output = std::ranges::copy(controls, output).out;
-            output = std::ranges::copy(focus, output).out;
-            output = std::ranges::copy(renderGeometry, output).out;
-            std::ranges::copy(accessibility, output);
+        const std::array capabilities{
+            &UiErrors::CapabilityUnavailable,
+            &UiErrors::CapabilityDenied,
+            &UiErrors::CapabilityRevoked,
+            &UiErrors::CapabilityWrongThread,
+            &UiErrors::CapabilityBusy,
+            &UiErrors::CapabilityUnsupported,
+        };
+        const std::array serialization{
+            &UiErrors::DocumentSchemaUnsupported,
+            &UiErrors::DocumentSerializationInvalid,
+            &UiErrors::DocumentPayloadTooLarge,
+            &UiErrors::DocumentDuplicateProperty,
+            &UiErrors::DocumentReferenceInvalid,
+            &UiErrors::DocumentHierarchyInvalid,
+            &UiErrors::DocumentRouteInvalid,
+            &UiErrors::DocumentMigrationMissing,
+            &UiErrors::DocumentMigrationInvalid,
+        };
+        const std::array styles{
+            &UiErrors::StyleIdentityConflict,
+            &UiErrors::StyleCycle,
+            &UiErrors::StyleStateInvalid,
+            &UiErrors::StyleSourceStale,
+            &UiErrors::StyleSnapshotStorageExhausted,
+            &UiErrors::StyleLifecycleUnavailable,
+        };
+        const std::array navigationFeedback{
+            &UiErrors::NavigationCapabilityUnsupported,
+            &UiErrors::FeedbackInvalid,
+            &UiErrors::FeedbackSourceStale,
+            &UiErrors::FeedbackCapacityExceeded,
+            &UiErrors::FeedbackLifecycleUnavailable,
+            &UiErrors::FeedbackConsumerFailed,
+        };
+        const std::array routes{
+            &UiErrors::RouteStackInvalid,
+            &UiErrors::RouteOperationInvalid,
+            &UiErrors::RouteOperationStale,
+            &UiErrors::RouteOperationReentrant,
+            &UiErrors::RouteOperationAlreadyCompleted,
+            &UiErrors::RouteOperationLifecycleUnavailable,
+        };
+
+        /** @brief Keeps storage size and declaration order tied to the same descriptor groups. */
+        template <std::size_t... Sizes>
+        auto Combine(const std::array<const ErrorCodeDescriptor *, Sizes> &...groups) {
+            std::array<const ErrorCodeDescriptor *, (Sizes + ...)> combined{};
+            auto output = combined.begin();
+            ((output = std::ranges::copy(groups, output).out), ...);
             return combined;
-        }();
+        }
+
+        const auto descriptors = Combine(core, textLayout, textShaping, glyphAtlas, pointerCapture, actions, bindings, controls, focus,
+                                         renderGeometry, accessibility, capabilities, serialization, styles, navigationFeedback, routes);
     }  // namespace
 
     std::span<const ErrorCodeDescriptor *const> ErrorDescriptors() noexcept {

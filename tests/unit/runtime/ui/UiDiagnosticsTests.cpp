@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Ui/UiDiagnostics.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "Horo/Runtime/Ui/UiVisualAccessibility.h"
 
 #include <algorithm>
 #include <array>
@@ -25,9 +26,18 @@ namespace Horo::Runtime::Ui {
             REQUIRE((result.HasError() && result.ErrorValue().code.Value() == expected.code.Value()));
         }
 
-        /** @brief Requires the complete typed cooked-asset, clock and animation error surface to stay in the registry. */
+        /** @brief Checks representative source errors independently of the descriptor count. */
         void RequireRegisteredErrors(const std::span<const ErrorCodeDescriptor *const> descriptors) {
             const std::array newlyRegistered{
+                &UiErrors::VisualAccessibilityInvalid,
+                &UiErrors::CaptionInvalid,
+                &UiErrors::CaptionCapacityExceeded,
+                &UiErrors::NavigationCapabilityUnsupported,
+                &UiErrors::FeedbackConsumerFailed,
+                &UiErrors::StyleCycle,
+                &UiErrors::DocumentMigrationMissing,
+                &UiErrors::CapabilityRevoked,
+                &UiErrors::RouteOperationLifecycleUnavailable,
                 &UiErrors::PresentationProfileMalformed,
                 &UiErrors::PresentationProfileSourceStale,
                 &UiErrors::PresentationProfileUnsupported,
@@ -81,7 +91,7 @@ namespace Horo::Runtime::Ui {
 
         TEST_CASE("Runtime UI diagnostic records map every canonical error and reject invented sources", "[runtime_ui][diagnostics]") {
             const auto descriptors = UiDiagnosticErrorDescriptors();
-            REQUIRE(descriptors.size() == 216);
+            REQUIRE(descriptors.size() == 252);
             RequireRegisteredErrors(descriptors);
             for (std::size_t index = 0; index < descriptors.size(); ++index) {
                 const ErrorCodeDescriptor *descriptor = descriptors[index];
@@ -104,6 +114,36 @@ namespace Horo::Runtime::Ui {
                 auto foreign = MakeError(UiErrors::DiagnosticInvalid);
                 foreign.domain = ErrorDomainId{"horo.physics"};
                 RequireUiFailure(MakeUiDiagnosticRecord(UiDiagnosticCategory::Document, foreign), UiErrors::DiagnosticUnsupported);
+            }
+        }
+
+        TEST_CASE("Rejected accessible text size retains the affected document, element and canvas",
+                  "[runtime_ui][diagnostics][accessibility]") {
+            ConfigurationSchema schema;
+            for (const auto &setting : MakeUiVisualAccessibilityContribution().settings)
+                REQUIRE(schema.Register(setting).HasValue());
+            REQUIRE(schema.Seal().HasValue());
+            const ConfigurationService service{std::move(schema)};
+            const auto snapshot = UiVisualAccessibilitySnapshot::Capture(service.Snapshot());
+            REQUIRE(snapshot.HasValue());
+            const auto size = snapshot.Value().TextSize(0);
+            REQUIRE(size.HasError());
+
+            const auto document = DiagnosticIdentity<UiDocumentId>(1);
+            const auto element = DiagnosticIdentity<UiElementId>(2);
+            const auto canvas = DiagnosticIdentity<UiCanvasId>(3);
+            const std::array target{UiDiagnosticCorrelationEntry{UiDiagnosticCorrelationKey::Document, document},
+                                    UiDiagnosticCorrelationEntry{UiDiagnosticCorrelationKey::Element, element},
+                                    UiDiagnosticCorrelationEntry{UiDiagnosticCorrelationKey::Canvas, canvas}};
+            const auto record = MakeUiDiagnosticRecord(UiDiagnosticCategory::Accessibility, size.ErrorValue(), target);
+            REQUIRE(record.HasValue());
+            CHECK(record.Value().category == UiDiagnosticCategory::Accessibility);
+            CHECK(record.Value().code.Value() == UiErrors::VisualAccessibilityInvalid.code.Value());
+            CHECK(record.Value().message == size.ErrorValue().message);
+            REQUIRE(record.Value().correlationCount == target.size());
+            for (std::size_t index = 0; index < target.size(); ++index) {
+                CHECK(record.Value().correlation[index].key == target[index].key);
+                CHECK(record.Value().correlation[index].value == target[index].value);
             }
         }
 
