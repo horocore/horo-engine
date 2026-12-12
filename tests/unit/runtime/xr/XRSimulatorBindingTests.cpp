@@ -461,6 +461,51 @@ namespace {
         REQUIRE(host.runtime->Snapshot().cursor == 1);
     }
 
+    TEST_CASE("Simulator capture admission withdraws stale action evidence before another input cutoff",
+              "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->StopCapture().HasValue());
+        const auto *held = host.runtime->Tracking();
+        REQUIRE(held);
+        REQUIRE(held->Actions().size() == 1);
+        REQUIRE(held->Actions().front().active);
+        const auto session = held->Session();
+
+        const auto *expected = &XRErrors::CapabilityStale;
+        SECTION("the input binding owner shuts down") {
+            host.candidate->Shutdown();
+        }
+        SECTION("the host cannot verify the current binding owner") {
+            host.throwQuery = true;
+            expected = &XRErrors::OperationUnavailable;
+        }
+        const auto refused = host.runtime->ArmCapture();
+        REQUIRE(refused.HasError());
+        CHECK(ErrorChainContains(refused.ErrorValue(), expected->domain, expected->code));
+        CHECK(host.runtime->Tracking() == nullptr);
+        const auto snapshot = host.runtime->Snapshot();
+        CHECK(snapshot.playback == XRSimulatorPlayback::Failed);
+        CHECK(snapshot.cursor == 1);
+        CHECK(snapshot.capture.state == XRSimulatorCaptureState::Complete);
+        REQUIRE(host.runtime->RecordedScenario().HasValue());
+
+        host.throwQuery = false;
+        REQUIRE(host.runtime->Reset().HasValue());
+        CHECK(host.runtime->Snapshot().session.session != session);
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        CHECK(host.runtime->Tracking()->Actions().empty());
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(2)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        CHECK(host.runtime->Tracking()->Actions().front().active);
+    }
+
     TEST_CASE("Simulator compatibility encoding separates semantic field boundaries", "[xr][simulator][bindings]") {
         BoundHost first{"ab", "c"};
         BoundHost second{"a", "bc"};

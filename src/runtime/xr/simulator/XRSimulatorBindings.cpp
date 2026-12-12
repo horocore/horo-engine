@@ -147,21 +147,28 @@ namespace Horo::XR {
             children->Release(stage, session);
     }
 
-    Result<void> XRSimulatorRuntime::Impl::CheckBindings() const {
+    /** @copydoc XRSimulatorRuntime::Impl::CheckBindings */
+    Result<void> XRSimulatorRuntime::Impl::CheckBindings() {
         if (!query)
             return Result<void>::Success();
+        const auto withdraw = [this](const ErrorCodeDescriptor &failure) {
+            host.RevokeTracking();
+            playback = XRSimulatorPlayback::Failed;
+            EndCapture(XRSimulatorCaptureState::Partial);
+            return Result<void>::Failure(MakeError(failure));
+        };
         const auto before = host.Snapshot().session;
         const XRActionBindingCoordinator *coordinator{};
         try {
             coordinator = query();
         } catch (...) {
-            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+            return withdraw(XRErrors::OperationUnavailable);
         }
         if (shutdownRequested || host.Snapshot().session != before || before != activeBindings.session ||
             coordinator != activeBindings.owner)
-            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+            return withdraw(XRErrors::IdentityStale);
         if (!CurrentCoordinator(coordinator, before) || coordinator->Revision() != activeBindings.revision)
-            return Result<void>::Failure(MakeError(XRErrors::CapabilityStale));
+            return withdraw(XRErrors::CapabilityStale);
         return Result<void>::Success();
     }
 

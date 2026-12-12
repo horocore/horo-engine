@@ -63,7 +63,8 @@ namespace Horo::XR {
         void Release(XRSessionPreparation stage, const XRSessionId &session) noexcept override;
         [[nodiscard]] Result<void> CopyBindings(const XRResolvedActionBindings &plan);
         [[nodiscard]] Result<void> PrepareBindings(const XRSessionId &candidate);
-        [[nodiscard]] Result<void> CheckBindings() const;
+        /** @brief Withdraws tracking and ends active recording if the session loses its bound Input authority. */
+        [[nodiscard]] Result<void> CheckBindings();
         [[nodiscard]] static Result<void> ValidateControlBindings(const XRSimulatorStep &step, const Bindings &bindings);
 
         [[nodiscard]] bool ReplayExhausted() const noexcept {

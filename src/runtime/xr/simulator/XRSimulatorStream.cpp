@@ -242,12 +242,8 @@ namespace Horo::XR {
         if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid() ||
             hostCutoff.simulation < simulationTime)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-        if (auto bindings = CheckBindings(); bindings.HasError()) {
-            host.RevokeTracking();
-            playback = XRSimulatorPlayback::Failed;
-            EndCapture(XRSimulatorCaptureState::Partial);
+        if (auto bindings = CheckBindings(); bindings.HasError())
             return Result<XRSimulatorAdvance>::Failure(bindings.ErrorValue());
-        }
         if (ReplayExhausted()) {
             playback = XRSimulatorPlayback::Paused;
             host.RevokeTracking();
