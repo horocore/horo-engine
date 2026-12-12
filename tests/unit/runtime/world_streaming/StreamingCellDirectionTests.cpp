@@ -103,6 +103,54 @@ namespace Horo::WorldStreaming {
         REQUIRE(log.leases == 0);
     }
 
+    TEST_CASE("Load completion retains scheduler capacity until the admitted asset leases transfer or drain",
+              "[unit][world_streaming][direction][load][replacement]") {
+        auto scheduler = Scheduler();
+        const auto config = Config(StreamingCellOperationKind::Load);
+        ParticipantLog log;
+        Participants participants;
+        Add(participants, log, config, 1).ready = true;
+        auto &reader = Add(participants, log, config, 2);
+        auto owner = StreamingCellDirectionOwner::Create(scheduler, config, participants).Value();
+        Forward(owner, StreamingCellOperationTransition::BeginPreparation);
+
+        SECTION("Current providers transfer both leases and release admission") {
+            Forward(owner, StreamingCellOperationTransition::Complete);
+            REQUIRE(owner.TakeTerminalResult().Value().Outcome() == StreamingCellOperationOutcome::Succeeded);
+            auto resident = owner.TakeSucceededParticipants().Value();
+            REQUIRE(resident.size() == 2);
+            REQUIRE(log.leases == 2);
+            REQUIRE(scheduler.ReservedCount() == 0);
+            resident.clear();
+            REQUIRE(log.leases == 0);
+        }
+
+        SECTION("A rebound reader cannot publish a stale load or escape cancellation during shutdown") {
+            reader.rebound = Requirement(2, 2);
+            RequireError(owner.Advance(owner.Operation(), StreamingCellOperationTransition::Complete),
+                         WorldStreamingErrors::CellDirectionStale);
+            REQUIRE(owner.Operation().State() == StreamingCellOperationState::Preparing);
+            RequireError(owner.TakeSucceededParticipants(), WorldStreamingErrors::CellDirectionLifecycleUnavailable);
+            REQUIRE(log.leases == 2);
+            REQUIRE(scheduler.ReservedCapacityUnits() == 5);
+
+            scheduler.BeginShutdown();
+            REQUIRE(owner.Interrupt(owner.Operation().Handle(), StreamingCellOperationTransition::Cancel).HasValue());
+            auto budget = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                            IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
+                              .Value();
+            REQUIRE(owner.PollRetirement(budget, 0).Value().State() == StreamingCellOperationState::Retiring);
+            RequireError(owner.PollRetirement(budget, 0), WorldStreamingErrors::CellDirectionStale);
+            REQUIRE(log.leases == 1);
+            REQUIRE(scheduler.ReservedCapacityUnits() == 5);
+            reader.rebound.reset();
+            reader.ready = true;
+            REQUIRE(owner.PollRetirement(budget, 0).Value().Outcome() == StreamingCellOperationOutcome::Cancelled);
+            REQUIRE(log.leases == 0);
+            REQUIRE(scheduler.State() == StreamingSchedulerAdmissionState::Closed);
+        }
+    }
+
     TEST_CASE("Replacement provider cannot retire a pending asset lease with its own revision",
               "[unit][world_streaming][direction][replacement]") {
         auto scheduler = Scheduler();

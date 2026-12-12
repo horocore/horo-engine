@@ -34,6 +34,14 @@ namespace Horo::WorldStreaming {
 
         using Requirements = std::vector<StreamingCellActivationRequirement>;
 
+        /** @brief Requires every lease to retain its original binding before publishing a load or activation. */
+        [[nodiscard]] bool BindingsCurrent(const std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> &participants,
+                                           const Requirements &requirements, const StreamingCellOperationHandle &operation) noexcept {
+            return std::ranges::equal(participants, requirements, [&](const auto &participant, const auto &requirement) {
+                return participant && MatchesBinding(*participant, requirement, operation);
+            });
+        }
+
         /** @brief Captures each adapter binding before transferring ownership or reserving scheduler capacity. */
         [[nodiscard]] Result<Requirements> CaptureRequirements(
             const StreamingCellDirectionConfig &config,
@@ -132,6 +140,9 @@ namespace Horo::WorldStreaming {
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionUnsupported);
         if (!scheduler_ || !reservation_ || demandClosed_ || scheduler_->State() != StreamingSchedulerAdmissionState::Accepting)
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionLifecycleUnavailable);
+        if (transition == Complete && operation_.State() == StreamingCellOperationState::Preparing &&
+            !BindingsCurrent(participants_, requirements_, operation_.Handle()))
+            return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
         auto next = scheduler_->Advance(*reservation_, transition);
         if (next.HasError())
             return next;
@@ -158,11 +169,9 @@ namespace Horo::WorldStreaming {
         }
         if (budget.Limits().owner != scheduler_->Owner())
             return Internal::Failure<void>(WorldStreamingErrors::OwnerFrameStale);
-        for (std::size_t index = 0; index < participants_.size(); ++index) {
-            if (!MatchesBinding(*participants_[index], requirements_[index], operation_.Handle())) {
-                transaction.Rollback();
-                return Internal::Failure<void>(WorldStreamingErrors::CellDirectionStale);
-            }
+        if (!BindingsCurrent(participants_, requirements_, operation_.Handle())) {
+            transaction.Rollback();
+            return Internal::Failure<void>(WorldStreamingErrors::CellDirectionStale);
         }
         if (const auto committed = transaction.Commit(operation_, point, lifecycle, budget, elapsedNanoseconds); committed.HasError())
             return committed;
