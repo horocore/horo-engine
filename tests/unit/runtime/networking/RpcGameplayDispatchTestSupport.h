@@ -447,6 +447,11 @@ namespace Horo::Network {
             }
 
             std::shared_ptr<PeerSessionLifecycle> ActiveSession() const {
+                return ActiveSessionFor(connection, generation);
+            }
+
+            static std::shared_ptr<PeerSessionLifecycle> ActiveSessionFor(ConnectionHandle connection,
+                                                                          NetworkOperationGeneration generation) {
                 auto created = PeerSessionLifecycle::Create(connection, generation, {10, 20, 30, 100, 10});
                 auto result = std::make_shared<PeerSessionLifecycle>(std::move(created).Value());
                 REQUIRE(result->BeginNegotiation(connection, generation, 1).HasValue());
@@ -502,7 +507,11 @@ namespace Horo::Network {
                 Append(message.payload, sequence);
                 const auto defaultRecipient = outbound ? localRecipient.Value() : 0ULL;
                 Append(message.payload, recipient.IsValid() ? recipient.Value() : defaultRecipient);
-                Append<std::uint16_t>(message.payload, descriptor.parameters.empty() ? 0 : 1);
+                const auto revision = role->Snapshot().Value().revision.Value();
+                const std::uint16_t count = descriptor.parameters.empty() ? 0 : 1;
+                Append<std::uint16_t>(message.payload, revision == 1 ? count : count | RpcExplicitRoleRevision);
+                if (revision != 1)
+                    Append(message.payload, revision);
                 if (!descriptor.parameters.empty()) {
                     const auto bytes = serializer->Encode(ReplicationRuntimeValue{std::int64_t{7}}).Value();
                     Append<std::uint32_t>(message.payload, 1);

@@ -23,6 +23,23 @@ namespace Horo::Network {
         Authority
     };
 
+    /** @brief An exact host-admitted client occurrence, scoped to one registered dispatch. */
+    struct ReplicationOwnershipPeer final {
+        NetworkPeerId identity;
+        ConnectionHandle connection;
+        NetworkOperationGeneration generation;
+    };
+
+    /** @brief Server command to replace an exact object grant at a single owner safe point. */
+    struct ReplicationOwnershipTransfer final {
+        ReplicationRoleBinding expected;                   /**< Complete expected authority publication, including its revision. */
+        std::optional<ReplicationOwnershipPeer> previous;  /**< Required for a currently owned object. */
+        std::optional<ReplicationOwnershipPeer> successor; /**< An empty successor withdraws the current grant. */
+    };
+
+    /** @brief RPC parameter-count flag introducing a little-endian u64 role revision greater than one after the count. */
+    inline constexpr std::uint16_t RpcExplicitRoleRevision = 0x8000U;
+
     /** @brief Closed numeric representation; constraints never retain arbitrary strings or byte buffers. */
     using RpcScalar = std::variant<std::int64_t, std::uint64_t, double>;
 
@@ -197,6 +214,18 @@ namespace Horo::Network {
          * @param id Exact revoked declaration; replay evidence remains retained. */
         void RevokeHandler(RpcId id) noexcept;
 
+        /**
+         * @brief Publishes one authority handoff at FixedUpdate outside RPC receipt and Gameplay callbacks.
+         * @param request Active authority world, fixed tick and cancellation token.
+         * @param transfer Expected object grant and exact client admissions, supplied only by the authority host.
+         * @param nowTick Current monotonic admission clock for validating both sessions.
+         * @return The committed binding or a terminal rejection with the previous publication unchanged.
+         * @details Cancellation is checked before staging. No callbacks or asynchronous work separate stage and commit.
+         */
+        [[nodiscard]] Result<ReplicationRoleBinding> TransferOwnershipAtSafePoint(const ReplicationWorldWorkRequest &request,
+                                                                                  const ReplicationOwnershipTransfer &transfer,
+                                                                                  std::uint64_t nowTick);
+
         /** @brief Rejects a message that lacks registered admission evidence.
          * @param message Unadmitted message.
          * @return Always a typed Gameplay dispatch rejection. */
@@ -240,6 +269,8 @@ namespace Horo::Network {
         struct WorkScope;
         struct AdmittedInvocation;
 
+        /** @brief Validates the exact current client admission for a grant, if present. */
+        [[nodiscard]] Result<void> ValidateOwnershipPeer(const std::optional<ReplicationOwnershipPeer> &peer, std::uint64_t nowTick) const;
         /** @brief Checks reliable logical replay and ledger capacity without consuming the occurrence. */
         [[nodiscard]] Result<ReplayScope *> CheckReplay(const Peer &peer, NetworkObjectId object, const RpcDescriptor &descriptor,
                                                         std::uint64_t sequence);

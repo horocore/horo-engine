@@ -1,0 +1,213 @@
+#include "ReplicationDescriptorTestSupport.h"
+#include "RpcAuthorizationPolicyTestSupport.h"
+
+#include <limits>
+
+namespace Horo::Network {
+    using RpcAuthorizationPolicyTestSupport::PublishRole;
+    using RpcDispatchTestSupport::Fixture;
+
+    namespace {
+        struct TransferFixture final {
+            Fixture host;
+            ReplicationOwnershipPeer previous{host.peer, host.connection, host.generation};
+            ReplicationOwnershipPeer successor{NetworkPeerId::Create(11).Value(), ConnectionHandle::Create(3, 1).Value(),
+                                               TestSupport::Session(8)};
+            std::shared_ptr<PeerSessionLifecycle> second = Fixture::ActiveSessionFor(successor.connection, successor.generation);
+            ReplicationOwnershipTransfer transfer{host.role->Snapshot().Value(), previous, successor};
+            ReplicationWorldWorkRequest work = host.Work();
+
+            TransferFixture() {
+                REQUIRE(
+                    host.dispatch
+                        ->RegisterPeer(second, successor.connection, successor.generation, successor.identity, RpcRemoteRole::Client, 22)
+                        .HasValue());
+            }
+
+            Result<ReplicationRoleBinding> Commit() const {
+                return host.dispatch->TransferOwnershipAtSafePoint(work, transfer, 23);
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("First receipt of a delayed RPC cannot regain authority after an ownership round trip", "[unit][network][rpc][ownership]") {
+        Fixture fixture;
+        const auto delayed = fixture.Message(1);
+        PublishRole(fixture, NetworkPeerId::Create(11).Value());
+        PublishRole(fixture, fixture.peer);
+        TestSupport::RequireError(fixture.dispatch->HandleAdmitted(fixture.Context(), delayed), NetworkErrors::RpcPermissionDenied);
+        REQUIRE(fixture.dispatch->TerminalTotals().Value().accepted == 0);
+    }
+
+    TEST_CASE("An autonomous world still receives broadcasts for simulated objects", "[unit][network][rpc][ownership]") {
+        Fixture fixture(true, RpcTarget::AllClients);
+        auto replica = fixture.role->Snapshot().Value();
+        replica.role = ReplicationExecutionRole::SimulatedClient;
+        replica.autonomousOwner = NetworkPeerId::Create(11).Value();
+        fixture.dispatch->RevokeObject(fixture.object);
+        fixture.role = std::make_shared<ReplicationRoleState>(std::move(ReplicationRoleState::Create(replica)).Value());
+        REQUIRE(fixture.dispatch->RegisterObject(fixture.object, fixture.role).HasValue());
+        REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), fixture.Message(1)).HasValue());
+        REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value().invoked == 1);
+    }
+
+    TEST_CASE("One authority publication changes RPC permission and field routing together", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        REQUIRE(host.dispatch->HandleAdmitted(host.Context(), host.Message(1)).HasValue());
+
+        const auto accepted = fixture.Commit();
+        REQUIRE(accepted.HasValue());
+        const auto &published = accepted.Value();
+        REQUIRE(published == host.role->Snapshot().Value());
+        REQUIRE(published.autonomousOwner == fixture.successor.identity);
+        REQUIRE(published.revision.Value() == 2);
+        TestSupport::RequireError(fixture.Commit(), NetworkErrors::ReplicationRoleTransitionStale);
+        REQUIRE(host.role->Snapshot().Value() == published);
+
+        const auto before = published.ProjectRecipient(host.peer).Value();
+        const auto after = published.ProjectRecipient(fixture.successor.identity).Value();
+        REQUIRE(before.revision == after.revision);
+        REQUIRE(before.role == ReplicationExecutionRole::SimulatedClient);
+        REQUIRE(after.role == ReplicationExecutionRole::AutonomousClient);
+        auto field = TestSupport::Field();
+        field.condition = ReplicationCondition::OwnerOnly;
+        REQUIRE_FALSE(EvaluateReplicationCondition(field, before, ReplicationRecordKind::Update).Value());
+        REQUIRE(EvaluateReplicationCondition(field, after, ReplicationRecordKind::Update).Value());
+        field.condition = ReplicationCondition::SkipOwner;
+        REQUIRE(EvaluateReplicationCondition(field, before, ReplicationRecordKind::Update).Value());
+        REQUIRE_FALSE(EvaluateReplicationCondition(field, after, ReplicationRecordKind::Update).Value());
+        TestSupport::RequireError(before.ProjectRecipient(host.peer), NetworkErrors::ReplicationRoleContextInvalid);
+
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(host.Context(), host.Message(2)),
+                                  NetworkErrors::ReplicationAuthorityDenied);
+        const InboundMessageContext next{fixture.successor.connection, fixture.successor.generation, fixture.second, 23, {}};
+        REQUIRE(host.dispatch->HandleAdmitted(next, host.Message(1)).HasValue());
+        const auto report = host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value();
+        REQUIRE(report.rejected == 1);
+        REQUIRE(report.invoked == 1);
+        REQUIRE(host.handler->calls == 1);
+    }
+
+    TEST_CASE("A transfer rejection preserves all ownership facts", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto original = host.role->Snapshot().Value();
+        CancellationSource cancellation;
+        const auto *error = &NetworkErrors::ReplicationRoleTransitionStale;
+        SECTION("stale world") {
+            fixture.work.session = NetworkSessionGeneration::Create(2).Value();
+            error = &NetworkErrors::ReplicationWorldStale;
+        }
+        SECTION("retired generation") {
+            REQUIRE(host.world.RetireObject(host.entity.runtime, host.worldSession, host.object).HasValue());
+            error = &NetworkErrors::NetworkObjectMappingUnknown;
+        }
+        SECTION("wrong safe point") {
+            fixture.work.phase = Runtime::RuntimePhase::NetworkPoll;
+            error = &NetworkErrors::ReplicationWorldPhaseInvalid;
+        }
+        SECTION("reordered revision") {
+            fixture.transfer.expected.revision = ReplicationRoleRevision::Create(2).Value();
+        }
+        SECTION("previous grant omitted") {
+            fixture.transfer.previous.reset();
+            error = &NetworkErrors::ReplicationRoleContextInvalid;
+        }
+        SECTION("no change") {
+            fixture.transfer.successor = fixture.previous;
+            error = &NetworkErrors::ReplicationRoleContextInvalid;
+        }
+        SECTION("stale successor admission") {
+            fixture.transfer.successor->generation = TestSupport::Session(9);
+            error = &NetworkErrors::NetworkLifecycleOperationStale;
+        }
+        SECTION("current owner revoked") {
+            host.dispatch->RevokePeer(host.connection);
+            error = &NetworkErrors::NetworkLifecycleOperationStale;
+        }
+        SECTION("successor disconnected") {
+            REQUIRE(fixture.second->Shutdown(23));
+            error = &NetworkErrors::NetworkLifecycleOperationStale;
+        }
+        SECTION("transfer cancelled") {
+            fixture.work.cancellation = cancellation.Token();
+            cancellation.RequestCancellation();
+            error = &NetworkErrors::ReplicationWorldCancelled;
+        }
+        SECTION("shutdown") {
+            host.dispatch->Shutdown();
+            error = &NetworkErrors::SessionShuttingDown;
+        }
+        SECTION("another host publication is already staged") {
+            auto pending = original;
+            pending.revision = ReplicationRoleRevision::Create(2).Value();
+            REQUIRE(host.role->Stage({original.revision, pending}).HasValue());
+            error = &NetworkErrors::ReplicationRoleTransitionPending;
+        }
+        TestSupport::RequireError(fixture.Commit(), *error);
+        REQUIRE(host.role->Snapshot().Value() == original);
+    }
+
+    TEST_CASE("Withdraw and regrant invalidates legacy and intermediate RPC publications", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto legacy = host.Message(1);
+        fixture.transfer.successor.reset();
+        const auto revoked = fixture.Commit();
+        REQUIRE(revoked.HasValue());
+        REQUIRE_FALSE(revoked.Value().autonomousOwner);
+        const auto intermediate = host.Message(1);
+        fixture.transfer = {revoked.Value(), {}, fixture.previous};
+        REQUIRE(fixture.Commit().HasValue());
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(host.Context(), legacy), NetworkErrors::RpcPermissionDenied);
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(host.Context(), intermediate), NetworkErrors::RpcPermissionDenied);
+        REQUIRE(host.dispatch->HandleAdmitted(host.Context(), host.Message(1)).HasValue());
+        REQUIRE(host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value().invoked == 1);
+    }
+
+    TEST_CASE("A transfer cannot interrupt a running Gameplay callback or wrap an exhausted publication",
+              "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        SECTION("callback") {
+            host.handler->duringExecute = [&fixture] {
+                TestSupport::RequireError(fixture.Commit(), NetworkErrors::ReplicationWorldPhaseInvalid);
+            };
+            REQUIRE(host.dispatch->HandleAdmitted(host.Context(), host.Message(1)).HasValue());
+            REQUIRE(host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value().invoked == 1);
+            REQUIRE(host.role->Snapshot().Value() == fixture.transfer.expected);
+            REQUIRE(fixture.Commit().HasValue());
+        }
+        SECTION("revision exhausted") {
+            auto &last = fixture.transfer.expected;
+            const auto previous = last.revision;
+            last.revision = ReplicationRoleRevision::Create(std::numeric_limits<std::uint64_t>::max()).Value();
+            REQUIRE(host.role->Stage({previous, last}).HasValue());
+            REQUIRE(host.role->CommitAtSafePoint(last.revision).HasValue());
+            TestSupport::RequireError(fixture.Commit(), NetworkErrors::ReplicationRoleTransitionStale);
+            REQUIRE(host.role->Snapshot().Value() == last);
+        }
+    }
+
+    TEST_CASE("Extended RPC counts require the canonical revision and preserve typed parameters", "[unit][network][rpc][ownership]") {
+        Fixture fixture(false, RpcTarget::Authority, true, true);
+        PublishRole(fixture, fixture.peer);
+        const auto valid = fixture.Message(1);
+        for (std::size_t length = 50; length < 58; ++length) {
+            auto message = valid;
+            message.payload.resize(length);
+            TestSupport::RequireError(fixture.dispatch->HandleAdmitted(fixture.Context(), message), NetworkErrors::RpcDescriptorInvalid);
+        }
+        for (const auto invalid : {std::byte{0}, std::byte{1}}) {
+            auto message = valid;
+            message.payload[50] = invalid;
+            TestSupport::RequireError(fixture.dispatch->HandleAdmitted(fixture.Context(), message), NetworkErrors::RpcDescriptorInvalid);
+        }
+        auto excessive = valid;
+        excessive.payload[48] = std::byte{65};
+        TestSupport::RequireError(fixture.dispatch->HandleAdmitted(fixture.Context(), excessive), NetworkErrors::RpcDescriptorInvalid);
+        REQUIRE(fixture.dispatch->HandleAdmitted(fixture.Context(), valid).HasValue());
+        REQUIRE(fixture.dispatch->DrainAtGameplaySafePoint(fixture.Work()).Value().invoked == 1);
+    }
+}  // namespace Horo::Network

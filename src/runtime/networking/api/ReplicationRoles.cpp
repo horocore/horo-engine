@@ -47,6 +47,23 @@ namespace Horo::Network {
         return false;
     }
 
+    /** @copydoc ReplicationRoleBinding::IsValidFor */
+    bool ReplicationRoleBinding::IsValidFor(const ReplicationExecutionRole world) const noexcept {
+        using enum ReplicationExecutionRole;
+        return IsValid() && (world == role || (world == AutonomousClient && role == SimulatedClient));
+    }
+
+    /** @copydoc ReplicationRoleBinding::ProjectRecipient */
+    Result<ReplicationRoleBinding> ReplicationRoleBinding::ProjectRecipient(const NetworkPeerId recipient) const {
+        using enum ReplicationExecutionRole;
+        if (!IsValid() || role != AuthorityServer || !recipient.IsValid())
+            return Failure<ReplicationRoleBinding>(NetworkErrors::ReplicationRoleContextInvalid);
+        auto projection = *this;
+        projection.localPeer = recipient;
+        projection.role = autonomousOwner == recipient ? AutonomousClient : SimulatedClient;
+        return Result<ReplicationRoleBinding>::Success(projection);
+    }
+
     /** @copydoc EvaluateReplicationCondition */
     Result<bool> EvaluateReplicationCondition(const ReplicationFieldDescriptor &field, const ReplicationRoleBinding &recipient,
                                               const ReplicationRecordKind record,

@@ -956,10 +956,22 @@ deliberately closes native peers; connectivity alone cannot register gameplay.
 an exact admitted `InboundMessageDispatcher` message binding. Its bounded payload
 format is little-endian `RpcId:u64, authorityEpoch:u64, objectSlot:u64,
 objectGeneration:u32, schemaMajor:u16, schemaMinor:u16, logicalSequence:u64,
-recipientPeer:u64, parameterCount:u16`, followed by ascending distinct
-`RpcParameterId:u32, byteLength:u32, canonicalBytes` records. Recipient is zero
-for client-to-authority calls and the exact host-bound local peer for
-authority-to-client calls. Framing, descriptor compatibility, canonical typed
+recipientPeer:u64, parameterCount:u16`. For role revision 1 the count is
+unchanged (0–64). For every later role publication set bit 15 of the count
+and append `roleRevision:u64` immediately after it, before the ascending,
+distinct `RpcParameterId:u32, byteLength:u32, canonicalBytes` records.
+The remaining 15 bits still encode 0–64 parameters. The extended encoding
+requires revision 2 or later. A revision is evidence of freshness only.
+Receipt and execution both check the server-issued binding.
+
+For NET-004.14, update senders and receivers together before enabling live
+transfers. Reserve eight extra bytes in the descriptor and transport budgets.
+A legacy receiver rejects the extended count. A legacy invocation remains
+valid only at revision 1, so a delayed packet can never inherit a later grant
+to the same peer. Keep reliable sequence numbers monotonic across transfers.
+
+Recipient is zero for client-to-authority calls and the exact host-bound
+local peer for authority-to-client calls. Framing, descriptor compatibility, canonical typed
 decoding, live object/role/session authority and reliable logical replay are
 checked before queuing. The transport delivery class comes from admitted context,
 and a reliable declaration cannot arrive through an unreliable lane. Each invocation

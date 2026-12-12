@@ -321,6 +321,28 @@ most one complete role/ownership replacement and publishes it only at the matchi
 owner-thread safe point. Stale, cross-session, cross-object, cross-schema, concurrent
 or post-shutdown changes fail without altering the published binding.
 
+The authority host can call `RpcGameplayDispatch::TransferOwnershipAtSafePoint`
+at FixedUpdate, outside a receipt or Gameplay callback. The host supplies the
+complete expected server binding, the exact peer admissions and the current
+admission clock separately from the simulation tick. The route checks both
+client sessions against its live registry and validates the mapped object in
+the active authority world. Omit the previous peer only to grant an
+unowned object. Omit the successor to revoke a grant. Same-owner and exhausted
+revision requests fail without publication.
+
+This is a synchronous owner-thread operation. It checks cancellation before
+staging, then stages and commits the next revision without callbacks. The
+return value is the one terminal result. Revocation or shutdown before this
+point rejects the transfer. Later revocation cannot undo a committed result.
+A duplicate request retains the old expected binding and fails as stale.
+Call `ProjectRecipient` on the committed server binding for each recipient.
+Initial replication and live handoff use the same role projection. The host
+must retire old prediction history and baselines before publishing updates.
+Remote delivery and prediction reset remain host responsibilities. Rebuild
+consumers of the additive Runtime API and follow the
+[RPC wire migration](networking-architecture.md#delivery-semantics-and-backpressure)
+before enabling live transfers.
+
 Field routing evaluates the descriptor's closed `ReplicationCondition` against one
 validated pinned recipient value in constant work. `InitialOnly` depends on the typed
 spawn/update record kind; owner-only, skip-owner and simulated-only decisions use the

@@ -63,6 +63,16 @@ namespace Horo::Network {
 
         /** @brief Validates role, peer, session, object, and schema invariants. @return Whether the binding is coherent. */
         [[nodiscard]] bool IsValid() const noexcept;
+        /** @brief Checks whether the world can host this binding, including non-owned objects in an autonomous world.
+         * @param world Published world execution role.
+         * @return True only for a valid compatible object role. */
+        [[nodiscard]] bool IsValidFor(ReplicationExecutionRole world) const noexcept;
+
+        /** @brief Derives a client projection from this authority publication without changing the owner or revision.
+         * @param recipient Exact peer in this world session.
+         * @return Recipient binding for field routing and presentation, or a typed invalid-context failure. */
+        [[nodiscard]] Result<ReplicationRoleBinding> ProjectRecipient(NetworkPeerId recipient) const;
+
         [[nodiscard]] auto operator<=>(const ReplicationRoleBinding &) const noexcept = default;
     };
 

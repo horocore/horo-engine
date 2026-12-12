@@ -187,18 +187,18 @@ namespace Horo::Network {
                                                                  NetworkPeerId recipient) {
         if (ownership.object != mapping.object)
             return Reject<ReplicationRoleBinding>(NetworkErrors::ReplicationWorldStale);
-        const auto role =
-            ownership.autonomousOwner == recipient ? ReplicationExecutionRole::AutonomousClient : ReplicationExecutionRole::SimulatedClient;
-        ReplicationRoleBinding binding{ownership.revision,
-                                       session,
-                                       mapping.object,
-                                       mapping.provenance.schema,
-                                       mapping.provenance.schemaVersion,
-                                       role,
-                                       recipient,
-                                       ownership.autonomousOwner};
-        return binding.IsValid() ? Result<ReplicationRoleBinding>::Success(binding)
-                                 : Reject<ReplicationRoleBinding>(NetworkErrors::ReplicationDescriptorIncompatible);
+        const ReplicationRoleBinding authority{ownership.revision,
+                                               session,
+                                               mapping.object,
+                                               mapping.provenance.schema,
+                                               mapping.provenance.schemaVersion,
+                                               ReplicationExecutionRole::AuthorityServer,
+                                               {},
+                                               ownership.autonomousOwner};
+        auto projection = authority.ProjectRecipient(recipient);
+        if (projection.HasError())
+            return Reject<ReplicationRoleBinding>(NetworkErrors::ReplicationDescriptorIncompatible);
+        return projection;
     }
 
     /** @copydoc ReadNetworkInitialStateStamp */

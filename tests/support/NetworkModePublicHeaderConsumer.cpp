@@ -19,6 +19,12 @@
 
 #include <type_traits>
 
+static_assert(std::is_trivially_copyable_v<Horo::Network::ReplicationOwnershipTransfer>);
+static_assert(std::is_same_v<decltype(&Horo::Network::RpcGameplayDispatch::TransferOwnershipAtSafePoint),
+                             Horo::Result<Horo::Network::ReplicationRoleBinding> (Horo::Network::RpcGameplayDispatch::*)(
+                                 const Horo::Network::ReplicationWorldWorkRequest &, const Horo::Network::ReplicationOwnershipTransfer &,
+                                 std::uint64_t)>);
+
 namespace {
     template <typename Dispatcher>
     concept BypassesRpcFactory =

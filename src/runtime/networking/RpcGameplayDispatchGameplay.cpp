@@ -2,6 +2,7 @@
 #include "RpcGameplayDispatchState.h"
 
 #include <algorithm>
+#include <limits>
 #include <new>
 #include <ranges>
 #include <stdexcept>
@@ -12,6 +13,47 @@ namespace Horo::Network {
     using Detail::DispatchFlagGuard;
 
     namespace {
+        /** @brief Resolves a grant only against its exact world, entity generation and schema. */
+        Result<Runtime::EntityRef> ResolveRole(const ReplicationWorldReadLease &world, const ReplicationRoleBinding &role,
+                                               const NetworkObjectId target) {
+            using Outcome = Result<Runtime::EntityRef>;
+            const auto &active = world.Descriptor();
+            if (active.authority != target.Epoch() || role.session != active.session || role.object != target ||
+                !role.IsValidFor(active.role))
+                return Outcome::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+            const auto entries = world.Mapping().Entries();
+            const auto mapped = std::ranges::find(entries, target, &NetworkObjectMappingEntry::object);
+            if (mapped == entries.end() || role.schema != mapped->provenance.schema ||
+                role.schemaVersion != mapped->provenance.schemaVersion)
+                return Outcome::Failure(MakeError(NetworkErrors::NetworkObjectMappingUnknown));
+            return Outcome::Success(mapped->entity);
+        }
+
+        /** @brief Distinguishes server-owned objects from a specific autonomous peer. */
+        std::optional<NetworkPeerId> OwnerOf(const std::optional<ReplicationOwnershipPeer> &peer) noexcept {
+            return peer ? std::optional{peer->identity} : std::nullopt;
+        }
+
+        /** @brief Computes the unique next grant only for an exact, replaceable server publication. */
+        Result<ReplicationRoleBinding> PrepareOwnershipTransfer(const ReplicationOwnershipTransfer &transfer,
+                                                                const ReplicationRoleState &role) {
+            using Outcome = Result<ReplicationRoleBinding>;
+            const auto &expected = transfer.expected;
+            const auto successor = OwnerOf(transfer.successor);
+            if (!expected.IsValidFor(ReplicationExecutionRole::AuthorityServer) || expected.autonomousOwner != OwnerOf(transfer.previous) ||
+                expected.autonomousOwner == successor)
+                return Outcome::Failure(MakeError(NetworkErrors::ReplicationRoleContextInvalid));
+            const auto current = role.Snapshot();
+            if (current.HasError())
+                return Outcome::Failure(current.ErrorValue());
+            if (current.Value() != expected || expected.revision.Value() == std::numeric_limits<std::uint64_t>::max())
+                return Outcome::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
+            auto next = expected;
+            next.autonomousOwner = successor;
+            next.revision = ReplicationRoleRevision::Create(expected.revision.Value() + 1).Value();
+            return Outcome::Success(next);
+        }
+
         /** @brief Contains arbitrary module exceptions and preserves legitimate Gameplay failure causes. */
         Result<void> InvokeGameplay(IRpcGameplayHandler &handler, const RpcGameplayContext &context,
                                     const std::span<const ReplicationRuntimeValue> values) {
@@ -86,24 +128,65 @@ namespace Horo::Network {
         auto lease = world_.Acquire({active.Value().scene, active.Value().session, phase, nowTick, {}});
         if (lease.HasError())
             return Result<ReplicationWorldReadLease>::Failure(lease.ErrorValue());
-        if (lease.Value().Descriptor().role == ReplicationExecutionRole::Standalone ||
-            lease.Value().Descriptor().authority != target.Epoch())
-            return Result<ReplicationWorldReadLease>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         const auto role = object.role->Snapshot();
-        if (role.HasError() || role.Value().session != lease.Value().Descriptor().session || role.Value().object != target ||
-            role.Value().role != lease.Value().Descriptor().role)
-            return Result<ReplicationWorldReadLease>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
-        const auto entries = lease.Value().Mapping().Entries();
-        const auto mapped = std::ranges::find_if(entries, [target](const NetworkObjectMappingEntry &entry) {
-            return entry.object == target;
-        });
-        if (mapped == entries.end() || role.Value().schema != mapped->provenance.schema ||
-            role.Value().schemaVersion != mapped->provenance.schemaVersion)
-            return Result<ReplicationWorldReadLease>::Failure(MakeError(NetworkErrors::NetworkObjectMappingUnknown));
+        if (role.HasError())
+            return Result<ReplicationWorldReadLease>::Failure(role.ErrorValue());
+        const auto mapped = ResolveRole(lease.Value(), role.Value(), target);
+        if (mapped.HasError())
+            return Result<ReplicationWorldReadLease>::Failure(mapped.ErrorValue());
         if (const auto allowed = ValidateTarget(peer, descriptor, role.Value(), wireRecipient); allowed.HasError())
             return Result<ReplicationWorldReadLease>::Failure(allowed.ErrorValue());
-        entity = mapped->entity;
+        entity = mapped.Value();
         return Result<ReplicationWorldReadLease>::Success(std::move(lease).Value());
+    }
+
+    /** @copydoc RpcGameplayDispatch::ValidateOwnershipPeer */
+    Result<void> RpcGameplayDispatch::ValidateOwnershipPeer(const std::optional<ReplicationOwnershipPeer> &peer,
+                                                            const std::uint64_t nowTick) const {
+        if (!peer)
+            return Result<void>::Success();
+        const auto registered = std::ranges::find(peers_, peer->identity, &Peer::identity);
+        if (registered == peers_.end() || registered->role != RpcRemoteRole::Client || registered->connection != peer->connection ||
+            registered->generation != peer->generation)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkLifecycleOperationStale));
+        return registered->session->AdmitGameplay(peer->connection, peer->generation, nowTick);
+    }
+
+    /** @copydoc RpcGameplayDispatch::TransferOwnershipAtSafePoint */
+    Result<ReplicationRoleBinding> RpcGameplayDispatch::TransferOwnershipAtSafePoint(const ReplicationWorldWorkRequest &request,
+                                                                                     const ReplicationOwnershipTransfer &transfer,
+                                                                                     const std::uint64_t nowTick) {
+        using Outcome = Result<ReplicationRoleBinding>;
+        if (const auto owner = CheckOwner(); owner.HasError())
+            return Outcome::Failure(owner.ErrorValue());
+        if (draining_ || request.phase != Runtime::RuntimePhase::FixedUpdate)
+            return Outcome::Failure(MakeError(NetworkErrors::ReplicationWorldPhaseInvalid));
+        const auto &expected = transfer.expected;
+        const auto object = std::ranges::find(objects_, expected.object, &Object::identity);
+        if (object == objects_.end())
+            return Outcome::Failure(MakeError(NetworkErrors::NetworkObjectMappingUnknown));
+        auto candidate = PrepareOwnershipTransfer(transfer, *object->role);
+        if (candidate.HasError())
+            return candidate;
+        if (auto admitted = ValidateOwnershipPeer(transfer.previous, nowTick); admitted.HasError())
+            return Outcome::Failure(std::move(admitted).ErrorValue());
+        if (auto admitted = ValidateOwnershipPeer(transfer.successor, nowTick); admitted.HasError())
+            return Outcome::Failure(std::move(admitted).ErrorValue());
+        const auto live = world_.AcquireFor(request, ReplicationWorldCapability::PublishAuthority);
+        if (live.HasError())
+            return Outcome::Failure(live.ErrorValue());
+        if (auto mapped = ResolveRole(live.Value(), expected, object->identity); mapped.HasError())
+            return Outcome::Failure(std::move(mapped).ErrorValue());
+
+        const auto &next = candidate.Value();
+        // This is the last cancellation point. No user code or owner-thread work can interleave the two calls.
+        if (request.cancellation.IsCancellationRequested())
+            return Outcome::Failure(MakeError(NetworkErrors::ReplicationWorldCancelled));
+        if (auto staged = object->role->Stage({expected.revision, next}); staged.HasError())
+            return Outcome::Failure(std::move(staged).ErrorValue());
+        if (auto committed = object->role->CommitAtSafePoint(next.revision); committed.HasError())
+            return Outcome::Failure(std::move(committed).ErrorValue());
+        return candidate;
     }
 
     /** @copydoc RpcGameplayDispatch::DrainAtGameplaySafePoint */

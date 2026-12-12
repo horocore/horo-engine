@@ -25,6 +25,7 @@ namespace Horo::Network {
             ReplicationSchemaVersion version;
             std::uint64_t sequence{};
             NetworkPeerId recipient;
+            ReplicationRoleRevision revision;
             std::vector<WireParameter> parameters;
         };
 
@@ -51,6 +52,20 @@ namespace Horo::Network {
             return true;
         }
 
+        /** @brief Legacy calls pin revision one. Extended calls carry a unique later publication. */
+        bool ReadRoleRevision(const std::span<const std::byte> bytes, std::size_t &offset, std::uint16_t &count,
+                              std::uint64_t &revision) noexcept {
+            if (!Read(bytes, offset, count))
+                return false;
+            revision = 1;
+            if ((count & RpcExplicitRoleRevision) != 0) {
+                count ^= RpcExplicitRoleRevision;
+                if (!Read(bytes, offset, revision) || revision <= 1)
+                    return false;
+            }
+            return count <= 64;
+        }
+
         /** @brief Parses a complete versioned invocation before inspecting live state. */
         [[nodiscard]] Result<WireInvocation> DecodeWire(const std::span<const std::byte> bytes) {
             std::size_t offset = 0;
@@ -63,10 +78,11 @@ namespace Horo::Network {
             std::uint16_t major = 0;
             std::uint16_t minor = 0;
             std::uint16_t count = 0;
+            std::uint64_t revision = 0;
             if (!Read(bytes, offset, rpc) || !Read(bytes, offset, epoch) || !Read(bytes, offset, slot) ||
                 !Read(bytes, offset, generation) || !Read(bytes, offset, major) || !Read(bytes, offset, minor) ||
-                !Read(bytes, offset, sequence) || !Read(bytes, offset, recipient) || !Read(bytes, offset, count) || count > 64 ||
-                sequence == 0)
+                !Read(bytes, offset, sequence) || !Read(bytes, offset, recipient) || sequence == 0 ||
+                !ReadRoleRevision(bytes, offset, count, revision))
                 return Result<WireInvocation>::Failure(MakeError(NetworkErrors::RpcDescriptorInvalid));
             const auto id = RpcId::Create(rpc);
             const auto authority = ReplicationAuthorityEpoch::Create(epoch);
@@ -80,6 +96,7 @@ namespace Horo::Network {
                                       {major, minor},
                                       sequence,
                                       recipient == 0 ? NetworkPeerId{} : NetworkPeerId::Create(recipient).Value(),
+                                      ReplicationRoleRevision::Create(revision).Value(),
                                       {}};
             invocation.parameters.reserve(count);
             std::uint32_t lastId = 0;
@@ -258,6 +275,8 @@ namespace Horo::Network {
         if (admitted.HasError())
             return Result<void>::Failure(std::move(admitted).ErrorValue());
         const auto &target = admitted.Value();
+        if (target.role.revision != wire.revision)
+            return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
         auto values = DecodeValues(wire, *target.binding.descriptor, target.binding.serializers, target.binding.metadata,
                                    limits_.maximumInvocationBytes);
         if (values.HasError())

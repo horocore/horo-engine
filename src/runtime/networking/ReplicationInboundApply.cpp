@@ -22,12 +22,6 @@ namespace Horo::Network {
                    request.phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges && request.simulationTick != 0;
         }
 
-        /** @brief An autonomous-capable world may also host simulated replicas of other objects. */
-        bool SupportsReplicaRole(ReplicationExecutionRole world, ReplicationExecutionRole object) {
-            return world == object ||
-                   (world == ReplicationExecutionRole::AutonomousClient && object == ReplicationExecutionRole::SimulatedClient);
-        }
-
         /** @brief Preserves the requested result type when constructing a domain rejection. */
         template <typename T> Result<T> Fail(const ErrorCodeDescriptor &error) {
             return Result<T>::Failure(MakeError(error));
@@ -159,7 +153,7 @@ namespace Horo::Network {
             return Result<void>::Failure(role.ErrorValue());
         if (const auto &recipient = object.codec->Recipient();
             role.Value() != recipient || recipient.object != object.mapping.object || recipient.session != authority_.networkSession ||
-            recipient.localPeer != authority_.localRecipient || !SupportsReplicaRole(world.Descriptor().role, recipient.role) ||
+            recipient.localPeer != authority_.localRecipient || !recipient.IsValidFor(world.Descriptor().role) ||
             recipient.schema != object.mapping.provenance.schema || recipient.schemaVersion != object.mapping.provenance.schemaVersion)
             return Fail<void>(ReplicationStateErrors::Stale);
         if (std::ranges::find(world.Mapping().Entries(), object.mapping) == world.Mapping().Entries().end())
