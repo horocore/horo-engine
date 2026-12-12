@@ -426,8 +426,11 @@ namespace Horo::Character::Detail {
         auto shape = ResolveShapeChange(impl, command, capturedInput, previous.publication, descriptor, previous.capsule, previous.stance);
         if (shape.HasError())
             return Result<CharacterShapeMovementCandidate>::Failure(shape.ErrorValue());
-        if (shape.Value().status == CharacterShapeChangeStatus::Applied && input.query.bodyPoseFrame &&
-            Math::LengthSquared(carryDisplacement) > 0.0F && !SameCapsule(previous.capsule, shape.Value().effectiveCapsule)) {
+        // A platform can tilt around the rider's root without translating it, changing clearance for the resized capsule.
+        const auto &frame = input.query.bodyPoseFrame;
+        const bool endpointChanged = frame && (frame->sourcePose != frame->predictedPose || carryDisplacement != Math::Vec3{});
+        if (shape.Value().status == CharacterShapeChangeStatus::Applied && endpointChanged &&
+            !SameCapsule(previous.capsule, shape.Value().effectiveCapsule)) {
             auto transported = previous.publication;
             transported.position += carryDisplacement;
             shape = ResolveShapeChange(impl, command, input, transported, descriptor, previous.capsule, previous.stance);
