@@ -47,12 +47,6 @@ namespace Horo::Audio {
             return false;
         }
 
-        [[nodiscard]] Result<void> ValidateMedia(const AudioMediaDescriptor &media) {
-            if (media.frameCount == 0 || media.frameCount > (1ULL << 40U) || !ValidateAudioProcessingFormat(media.format))
-                return Invalid();
-            return Result<void>::Success();
-        }
-
         [[nodiscard]] Result<void> ValidateLoops(const std::vector<AudioLoopRegion> &loops, const std::uint64_t frameCount,
                                                  const std::size_t maximumLoops) {
             if (loops.size() > maximumLoops)
@@ -140,7 +134,7 @@ namespace Horo::Audio {
                                                        const AudioAssetSchemaLimits &limits) {
             if (const Result<void> preamble = ValidateSchemaPreamble(version, limits); preamble.HasError())
                 return preamble;
-            return ValidateMedia(media);
+            return ValidateAudioMediaDescriptor(media);
         }
 
         [[nodiscard]] Result<void> ValidateSeekPoints(const AudioStreamPayloadDescriptor &payload, const AudioAssetSchemaLimits &limits) {
@@ -185,6 +179,13 @@ namespace Horo::Audio {
             if (!valid)
                 return LimitExceeded();
         }
+        return Result<void>::Success();
+    }
+
+    /** @copydoc ValidateAudioMediaDescriptor */
+    Result<void> ValidateAudioMediaDescriptor(const AudioMediaDescriptor &media) {
+        if (media.frameCount == 0 || media.frameCount > (1ULL << 40U) || !ValidateAudioProcessingFormat(media.format))
+            return Invalid();
         return Result<void>::Success();
     }
 

@@ -34,6 +34,7 @@ add_executable(HoroAudioApiTests
         unit/runtime/audio/AudioRaycastOcclusionTests.cpp
         unit/runtime/audio/AudioAcousticMaterialTests.cpp
         unit/runtime/audio/AudioAssetSchemaTests.cpp
+        unit/runtime/audio/AudioBuildDiagnosticsTests.cpp
         unit/runtime/audio/MixerAssetSchemaTests.cpp
         unit/runtime/audio/AudioStreamDecoderTests.cpp
         unit/runtime/audio/AudioCodecProviderTests.cpp

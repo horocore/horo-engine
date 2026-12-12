@@ -14,6 +14,7 @@ add_library(HoroAudioApi STATIC
         audio/api/AudioRaycastOcclusion.cpp
         audio/api/AudioAcousticMaterial.cpp
         audio/api/AudioAssetSchema.cpp
+        audio/api/AudioBuildDiagnostics.cpp
         audio/api/AudioBackendCapabilities.cpp
         audio/api/AudioCallbackEvents.cpp
         audio/api/AudioDeviceDiscovery.cpp
