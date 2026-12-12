@@ -170,7 +170,7 @@ namespace Horo::Editor {
         const auto bytes = std::as_bytes(std::span(encoded.Value()));
         record->payload.assign(bytes.begin(), bytes.end());
         const auto published = checkpoint.acceptedRecovery ? recovery.ReplaceAccepted(*record, *checkpoint.acceptedRecovery, cancellation)
-                                                           : recovery.Write(*record, cancellation);
+                                                           : recovery.WriteWithReceipt(*record, cancellation);
         return published.HasError() ? Return::Failure(published.ErrorValue()) : Return::Success(std::move(record));
     }
 

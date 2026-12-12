@@ -627,6 +627,54 @@ namespace Horo::Editor {
                   .identity == original.acceptedSource);
     }
 
+    TEST_CASE("Prefab recovery receipts distinguish retried captures from undo to identical bytes", "[editor][prefab][session]") {
+        Fixture fixture;
+        fixture.Rename("Retained intent");
+        const auto first = fixture.document->CaptureRecovery();
+        REQUIRE(first.HasValue());
+        REQUIRE(first.Value());
+        ReentrantFiles files;
+        std::size_t writes{};
+        files.duringWrite = [&writes] { ++writes; };
+        DocumentRecoveryService recovery(fixture.project.directory.path, fixture.project.mutations, files);
+        const auto original = WritePrefabRecovery(*first.Value(), recovery);
+        REQUIRE(original.HasValue());
+        REQUIRE(writes > 0);
+
+        SECTION("A retry at a later time returns the original durable receipt without rewriting") {
+            auto retry = *first.Value();
+            ++retry.record.capturedAtUnixSeconds;
+            const auto before = writes;
+            const auto receipt = WritePrefabRecovery(retry, recovery);
+            REQUIRE(receipt.HasValue());
+            CHECK(writes == before);
+            CHECK(*receipt.Value() == *original.Value());
+            CHECK(recovery.Discard(*receipt.Value()).HasValue());
+        }
+        SECTION("Undo publishes a new revision that fences a delayed intermediate capture") {
+            REQUIRE(fixture.document->AcknowledgeRecovery(*first.Value()));
+            fixture.Rename("Intermediate intent");
+            const auto delayed = fixture.document->CaptureRecovery();
+            REQUIRE(delayed.HasValue());
+            REQUIRE(delayed.Value());
+            REQUIRE(fixture.document->Replay(fixture.document->Snapshot().fence, false).HasValue());
+            const auto restored = fixture.document->CaptureRecovery();
+            REQUIRE(restored.HasValue());
+            REQUIRE(restored.Value());
+            const auto receipt = WritePrefabRecovery(*restored.Value(), recovery);
+            REQUIRE(receipt.HasValue());
+            REQUIRE(receipt.Value()->payload == original.Value()->payload);
+            REQUIRE(receipt.Value()->revision > delayed.Value()->record.revision);
+            const auto persisted = recovery.Inspect(fixture.project.asset, receipt.Value()->document);
+            REQUIRE(persisted.HasValue());
+            CHECK(persisted.Value() == *receipt.Value());
+            const auto stale = WritePrefabRecovery(*delayed.Value(), recovery);
+            CHECK(stale.HasError());
+            CHECK(recovery.ReplaceAccepted(*original.Value(), *original.Value()).HasError());
+            CHECK(recovery.Discard(*receipt.Value()).HasValue());
+        }
+    }
+
     TEST_CASE("Explicit prefab recovery discard preserves edits and refuses a replaced candidate", "[editor][prefab][session]") {
         Fixture fixture;
         const auto original = fixture.document->Snapshot();
