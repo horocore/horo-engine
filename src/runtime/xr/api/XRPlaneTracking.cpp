@@ -132,11 +132,16 @@ namespace Horo::XR {
             stored = plane;
             stored.orientation = orientation.Value();
         }
-        // A hit or miss describes a complete batch. Retention starts at the first one and advances on plane loss.
-        if (!current_ || planes.empty() ||
-            !std::ranges::includes(candidate.Planes(), current_->Planes(), std::ranges::less{}, &XRPlaneObservation::id,
-                                   &XRPlaneObservation::id))
-            authority_->earliest.store(sampledAt.Nanoseconds(), std::memory_order_release);
+        // A hit or miss describes a complete batch. Plane loss withdraws all earlier batches.
+        auto earliest = sampledAt.Nanoseconds();
+        if (current_ && !planes.empty() &&
+            std::ranges::includes(candidate.Planes(), current_->Planes(), std::ranges::less{}, &XRPlaneObservation::id,
+                                  &XRPlaneObservation::id)) {
+            // Even unchanged geometry cannot extend the producer's lifetime for an older observation.
+            const auto oldestAllowed = sampledAt.Nanoseconds() - limits_.maximumAge.ToNanoseconds();
+            earliest = std::max(authority_->earliest.load(std::memory_order_relaxed), oldestAllowed);
+        }
+        authority_->earliest.store(earliest, std::memory_order_release);
         current_ = std::move(candidate);
         return Result<void>::Success();
     }

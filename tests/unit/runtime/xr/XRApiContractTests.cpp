@@ -394,6 +394,27 @@ namespace Horo::XR {
             RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
             request.now = sampledAt;
 
+            SECTION("unchanged planes cannot extend the lifetime of earlier samples or hits") {
+                const auto boundary = XRRuntimeTime::Create(130).Value();
+                const auto later = XRRuntimeTime::Create(140).Value();
+                REQUIRE(publication->Publish(scope, boundary, std::span{&plane, 1}).HasValue());
+                const auto recent = publication->Read(scope, boundary);
+                REQUIRE(recent.HasValue());
+                CHECK(recent.Value().RetainsObservation(sampledAt));
+                CHECK(snapshot.Value().IsRetained());
+                CHECK(hits.Value().IsRetained());
+
+                RequireFailureIdentity(publication->Publish(scope, later, std::array{plane, plane}), XRErrors::TrackingSnapshotInvalid);
+                CHECK(snapshot.Value().IsRetained());
+                REQUIRE(publication->Publish(scope, later, std::span{&plane, 1}).HasValue());
+                CHECK(snapshot.Value().IsAuthorized());
+                CHECK(snapshot.Value().Planes().empty());
+                CHECK(hits.Value().Hits().empty());
+                CHECK_FALSE(recent.Value().RetainsObservation(sampledAt));
+                RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), request), XRErrors::TrackingSnapshotStale);
+                request.now = later;
+                REQUIRE(QueryXRPlaneHits(recent.Value(), request).HasValue());
+            }
             SECTION("an empty observation withdraws retained geometry without retiring the grant") {
                 const auto emptyAt = XRRuntimeTime::Create(110).Value();
                 REQUIRE(publication->Publish(scope, emptyAt, {}).HasValue());
