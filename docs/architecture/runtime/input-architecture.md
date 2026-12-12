@@ -765,7 +765,10 @@ empty override of a required action appears as a missing binding in the check.
 
 Keyboard/pointer player ownership is explicit through `AssignKeyboardMouse`.
 Player zero owns those controls initially. Player-filtered reads exclude other
-owners; aggregate reads retain editor/global delivery. Gamepad bindings without
+owners. Reassignment releases the former player's keyboard, pointer and
+keyboard-dependent chord mappings once. It clears the player sticky latch
+without transferring it to the new owner. Aggregate reads retain editor/global
+delivery and their sequential modifiers. Gamepad bindings without
 keyboard chords remain eligible while another player holds keyboard modifiers.
 Pointer-device loss retires pointing controls while keyboard/gamepad ownership
 continues. Focus loss retires every control and rejects later unfocused events.

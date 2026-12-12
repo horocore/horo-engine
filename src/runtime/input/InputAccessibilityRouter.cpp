@@ -94,6 +94,13 @@ namespace Horo::Input::Detail {
                 Cancel(cell);
     }
 
+    /** @copydoc InputAccessibilityRouter::CancelAssignedKeyboardMouse */
+    void InputAccessibilityRouter::CancelAssignedKeyboardMouse() noexcept {
+        for (auto &cell : cells_)
+            if (cell.player && RequiresKeyboardMouse(cell.source))
+                Cancel(cell);
+    }
+
     /** @copydoc InputAccessibilityRouter::CancelContext */
     void InputAccessibilityRouter::CancelContext(const std::uint64_t context, const bool ownerRemoved) noexcept {
         for (auto &cell : cells_) {

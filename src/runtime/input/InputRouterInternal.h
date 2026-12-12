@@ -38,12 +38,36 @@ namespace Horo::Input {
     };
 
     struct InputRouter::Impl {
+        /** @brief Shares physical edges and consumption while fencing player latches across keyboard transfers. */
+        struct ContextModifiers {
+            StickyModifierLatch aggregate;
+            StickyModifierLatch assigned;
+
+            /** @brief Feeds the same snapshot to both readers. @param physical Current physical modifiers. */
+            void Observe(const ModifierState physical) noexcept {
+                aggregate.Observe(physical);
+                assigned.Observe(physical);
+            }
+
+            /** @brief Consumes each sequential chord once across both read paths. */
+            void Consume() noexcept {
+                aggregate.Consume();
+                assigned.Consume();
+            }
+
+            /** @brief Clears both latches on a shared context or device boundary. */
+            void Reset() noexcept {
+                aggregate.Reset();
+                assigned.Reset();
+            }
+        };
+
         struct Context {
             std::uint64_t token;
             InputContextId id;
             InputContextKind kind;
             InputContextPropagation propagation{InputContextPropagation::Exclusive};
-            StickyModifierLatch sticky;
+            ContextModifiers sticky;
         };
 
         struct Capture {

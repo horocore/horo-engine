@@ -1380,8 +1380,6 @@ namespace Horo::Input {
                                                                      const std::optional<PlayerId> player, ImplType &impl,
                                                                      const bool consume = true,
                                                                      const std::optional<GamepadDeviceId> preferred = std::nullopt) {
-            if (binding.kind <= BindingControlKind::PointerWheelY && player && impl.keyboardMousePlayer != player)
-                return {};
             using enum BindingControlKind;
             switch (binding.kind) {
                 case Key:
@@ -1494,7 +1492,7 @@ namespace Horo::Input {
             const bool eligible = chordEligible && ModifiersMatch(modifiers, binding.requiredModifiers);
             if (!accessible && !eligible)
                 return;
-            if (!ownsKeyboard && (binding.chordSize != 0 || binding.requiredModifiers != ModifierState{}))
+            if (!ownsKeyboard && Detail::RequiresKeyboardMouse(binding))
                 return;
 
             const Detail::AccessibilityMappingKey mappingKey{context, impl.accessibilityActions[actionIndex], bindingIndex, player};
@@ -1581,7 +1579,7 @@ namespace Horo::Input {
         if (impl_->accessibilityActions[actionIndex])
             transaction.emplace(impl_->accessibility);
         const auto contextEntry = std::ranges::find(impl_->contexts, context.token_, &Impl::Context::token);
-        const auto sticky = contextEntry->sticky.Effective();
+        const auto sticky = (player ? contextEntry->sticky.assigned : contextEntry->sticky.aggregate).Effective();
         const auto keysBefore = impl_->consumed.keys;
         const auto pointerBefore = impl_->consumed.pointerButtons;
         const auto gyroBefore = impl_->consumed.gyroTransitions;
@@ -1716,6 +1714,9 @@ namespace Horo::Input {
     void InputRouter::AssignKeyboardMouse(const std::optional<PlayerId> player) noexcept {
         if (impl_->keyboardMousePlayer != player) {
             impl_->keyboardMousePlayer = player;
+            impl_->accessibility.CancelAssignedKeyboardMouse();
+            for (auto &context : impl_->contexts)
+                context.sticky.assigned.Reset();
             AdvanceRevision(impl_->assignmentRevision);
         }
     }

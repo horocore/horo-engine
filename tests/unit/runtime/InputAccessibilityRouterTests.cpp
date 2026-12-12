@@ -317,6 +317,108 @@ namespace Horo::Input {
         REQUIRE_FALSE(fixture.input.Router().Snapshot().modifiers.control);
     }
 
+    TEST_CASE("Keyboard and pointer transfers withdraw the old player's toggle and require a neutral sample",
+              "[input][accessibility][router][transfer]") {
+        MappingFixture fixture{{.digital = {.toggle = true}}};
+        auto &router = fixture.input.Router();
+        SECTION("Keyboard") {}
+        SECTION("Pointer") {
+            InputBinding pointer{.kind = BindingControlKind::PointerButton, .pointerButton = PointerButton::Primary};
+            pointer.accessibility.digital.toggle = true;
+            REQUIRE(router.SetProfile({.overrides = {{fixture.action, {pointer}}}}).HasValue());
+        }
+        const auto read = [&](const PlayerId player) { return router.ReadAction(fixture.context, fixture.action, player); };
+        const auto sample = [&](const bool down) {
+            fixture.Begin(std::nullopt);
+            fixture.input.Collector().SetKey(Key::K, down);
+            fixture.input.Collector().SetPointerButton(PointerButton::Primary, down);
+            static_cast<void>(fixture.input.CommitFrame());
+        };
+        sample(false);
+        REQUIRE_FALSE(read(0).down);
+        REQUIRE_FALSE(read(1).down);
+        sample(true);
+        REQUIRE(read(0).pressed);
+        router.AssignKeyboardMouse(0);
+        CHECK(read(0).down);
+        router.AssignKeyboardMouse(1);
+        CHECK(read(0).released);
+        CHECK_FALSE(read(0).down);
+        CHECK_FALSE(read(0).released);
+        CHECK_FALSE(read(1).down);
+        sample(true);
+        CHECK_FALSE(read(1).down);
+        sample(false);
+        CHECK_FALSE(read(1).down);
+        sample(true);
+        REQUIRE(read(1).pressed);
+        sample(false);
+        REQUIRE(read(1).down);
+        router.AssignKeyboardMouse(std::nullopt);
+        CHECK(read(1).released);
+        CHECK_FALSE(read(1).down);
+    }
+
+    TEST_CASE("Transferring the keyboard withdraws a gamepad toggle that depends on a keyboard chord",
+              "[input][accessibility][router][transfer]") {
+        MappingFixture fixture{{.digital = {.toggle = true}}};
+        auto &router = fixture.input.Router();
+        VirtualGamepad pad{fixture.input.Collector()};
+        InputBinding binding{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        binding.chord[0] = Key::K;
+        binding.chordSize = 1;
+        binding.accessibility.digital.toggle = true;
+        REQUIRE(router.SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
+        fixture.Begin(std::nullopt);
+        const auto device = pad.Connect();
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(router.AssignGamepad(0, device));
+        const auto read = [&] { return router.ReadAction(fixture.context, fixture.action, 0); };
+        REQUIRE_FALSE(read().down);
+        fixture.Begin(std::nullopt);
+        fixture.input.Collector().SetKey(Key::K, true);
+        REQUIRE(pad.Press(GamepadButton::South));
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(read().pressed);
+        router.AssignKeyboardMouse(1);
+        CHECK(read().released);
+        CHECK_FALSE(read().down);
+        CHECK(router.PlayerForGamepad(device) == 0);
+    }
+
+    TEST_CASE("A reassigned keyboard keeps aggregate sticky chords but cannot transfer a player latch",
+              "[input][accessibility][router][transfer]") {
+        MappingFixture fixture{{.stickyModifiers = true}};
+        auto &router = fixture.input.Router();
+        InputBinding binding{.kind = BindingControlKind::Key, .key = Key::K, .requiredModifiers = {.control = true}};
+        binding.accessibility.stickyModifiers = true;
+        REQUIRE(router.SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
+        REQUIRE_FALSE(fixture.Sample(std::nullopt, false).value.down);
+        REQUIRE_FALSE(router.ReadAction(fixture.context, fixture.action, 1).down);
+        const auto modifiers = [&](const bool control) {
+            fixture.Begin(std::nullopt);
+            fixture.input.Collector().SetModifiers({.control = control});
+            static_cast<void>(fixture.input.CommitFrame());
+        };
+        modifiers(true);
+        modifiers(false);
+        router.AssignKeyboardMouse(1);
+        modifiers(false);
+        REQUIRE_FALSE(router.ReadAction(fixture.context, fixture.action, 1).down);
+        fixture.Begin(std::nullopt);
+        fixture.input.Collector().SetKey(Key::K, true);
+        static_cast<void>(fixture.input.CommitFrame());
+        CHECK_FALSE(router.ReadAction(fixture.context, fixture.action, 1).down);
+        CHECK(fixture.Read().value.pressed);
+        CHECK_FALSE(fixture.Sample(std::nullopt, false).value.down);
+        modifiers(true);
+        modifiers(false);
+        fixture.Begin(std::nullopt);
+        fixture.input.Collector().SetKey(Key::K, true);
+        static_cast<void>(fixture.input.CommitFrame());
+        CHECK(router.ReadAction(fixture.context, fixture.action, 1).pressed);
+    }
+
     TEST_CASE("Profile rejection preserves live state while accepted rebinding withdraws the previous mapping first",
               "[input][accessibility][router][profile]") {
         MappingFixture fixture{{.digital = {.toggle = true}}};
@@ -506,6 +608,9 @@ namespace Horo::Input {
             REQUIRE(pad->Release(GamepadButton::South));
         static_cast<void>(input.CommitFrame());
 
+        router.AssignKeyboardMouse(1);
+        CHECK(router.ReadAction(context, action, 0).down);
+        CHECK(router.ReadAction(context, action, 1).down);
         REQUIRE(router.AssignGamepad(1, first.Id()));
         CHECK(router.ReadAction(context, action, 0).released);
         CHECK(router.ReadAction(context, action, 1).released);

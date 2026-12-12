@@ -6,6 +6,13 @@
 namespace Horo::Input::Detail {
     using AccessibilityActionIdentity = std::shared_ptr<const ActionId>;
 
+    /** @brief Identifies bindings that require the keyboard/pointer owner, including modified gamepad controls.
+     * @param binding Effective binding. @return Whether player-scoped delivery requires keyboard/pointer ownership.
+     */
+    [[nodiscard]] inline bool RequiresKeyboardMouse(const InputBinding &binding) noexcept {
+        return binding.kind <= BindingControlKind::PointerWheelY || binding.chordSize != 0 || binding.requiredModifiers != ModifierState{};
+    }
+
     /** @brief Call-duration exact ownership; the action lease is borrowed from immutable setup metadata. */
     struct AccessibilityMappingKey final {
         std::uint64_t context;
@@ -118,6 +125,8 @@ namespace Horo::Input::Detail {
          * @param displaced Previous gamepad of the destination player, if any.
          */
         void CancelDevices(GamepadDeviceId changed, std::optional<GamepadDeviceId> displaced = {}) noexcept;
+        /** @brief Withdraws player-filtered keyboard/pointer mappings without disturbing aggregate readers. */
+        void CancelAssignedKeyboardMouse() noexcept;
         /** @brief Retires one context's mappings; removed owners transfer release through TryDequeueRetired.
          * @param context Exact non-reusable context identity. @param ownerRemoved Whether its live token has ended.
          */
