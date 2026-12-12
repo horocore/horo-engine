@@ -84,7 +84,9 @@ namespace Horo::AI {
             auto swap = population.PrepareTransition(std::span{&second, 1}, std::span{&demoted, 1});
             REQUIRE(swap.HasValue());
             bool rejectedOnForeignLane = false;
-            std::thread foreign([&] { rejectedOnForeignLane = swap.Value().Publish().HasError(); });
+            std::thread foreign([&] {
+                rejectedOnForeignLane = swap.Value().Publish().HasError();
+            });
             foreign.join();
             CHECK(rejectedOnForeignLane);
             REQUIRE(swap.Value().Publish().HasValue());
@@ -129,20 +131,21 @@ namespace Horo::AI {
             Runtime::RuntimeSceneService scenes{registry, loads, {}, {30}};
             const std::array descriptors{fixture.descriptor};
             REQUIRE(scenes.AddActivationParticipant(std::make_unique<AiSceneActivationParticipant>(runtime, descriptors)).HasValue());
-            auto structural = runtime.MakeReducedPopulationStructuralParticipant(
-                descriptors, population, [&](const Runtime::RuntimeSceneView &scene, const Runtime::EntityRef entity) {
-                    using Output = Result<Math::WorldCoordinate64>;
-                    if (!allowDemotion)
-                        return Output::Failure(MakeError(AIErrors::CapabilityUnavailable));
-                    if (replacementPopulation)
-                        std::swap(*population, *replacementPopulation);
-                    const auto view = scene.Get(entity);
-                    REQUIRE(view.HasValue());
-                    REQUIRE(view.Value().localTransform);
-                    return Output::Success(
-                        Math::WorldCoordinate64::FromMillimeters(static_cast<std::int64_t>(view.Value().localTransform->translation.x * 1000),
-                                                                 0, 0));
-                });
+            auto structural = runtime.MakeReducedPopulationStructuralParticipant(descriptors, population,
+                                                                                 [&](const Runtime::RuntimeSceneView &scene,
+                                                                                     const Runtime::EntityRef entity) {
+                using Output = Result<Math::WorldCoordinate64>;
+                if (!allowDemotion)
+                    return Output::Failure(MakeError(AIErrors::CapabilityUnavailable));
+                if (replacementPopulation)
+                    std::swap(*population, *replacementPopulation);
+                const auto view = scene.Get(entity);
+                REQUIRE(view.HasValue());
+                REQUIRE(view.Value().localTransform);
+                return Output::Success(
+                    Math::WorldCoordinate64::FromMillimeters(static_cast<std::int64_t>(view.Value().localTransform->translation.x * 1000),
+                                                             0, 0));
+            });
             REQUIRE(structural.HasValue());
             REQUIRE(scenes.AddStructuralParticipant(std::move(structural).Value()).HasValue());
             const CancellationToken cancellation;
@@ -152,8 +155,10 @@ namespace Horo::AI {
             REQUIRE(scenes.QueuePreparation(definition.Value()).HasValue());
             std::uint64_t frame{};
             const auto advance = [&] {
-                REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
-                                       {.frameNumber = ++frame, .cancellation = cancellation}).HasValue());
+                REQUIRE(scenes
+                            .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
+                                     {.frameNumber = ++frame, .cancellation = cancellation})
+                            .HasValue());
             };
             advance();
             const auto admission = [&] {
@@ -170,9 +175,9 @@ namespace Horo::AI {
             };
             const auto promote = [&] {
                 Runtime::SceneCommandBuffer commands;
-                Runtime::RuntimeEntityGroupEntry added{.info = {.authoredObject = Runtime::SceneObjectId{9},
-                                                                .components = {.aiAgent = fixture.agent.agent,
-                                                                               .aiController = fixture.agent.controller}}};
+                Runtime::RuntimeEntityGroupEntry added{
+                    .info = {.authoredObject = Runtime::SceneObjectId{9},
+                             .components = {.aiAgent = fixture.agent.agent, .aiController = fixture.agent.controller}}};
                 added.info.localTransform.translation.x = 2;
                 const auto queued = commands.CreateGroup({std::move(added)}, {}, admission());
                 if (queued.HasError())

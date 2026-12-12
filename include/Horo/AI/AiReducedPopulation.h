@@ -14,7 +14,7 @@ namespace Horo::AI {
     namespace Detail {
         class AiSceneStructuralParticipant;
         class ReducedPopulationFence;
-    }
+    }  // namespace Detail
 
     /** @brief Stationary population sample in exact signed world millimetres. */
     struct AiReducedAgent final {
@@ -60,10 +60,12 @@ namespace Horo::AI {
 
         private:
             friend class AiReducedPopulation;
+
             struct Change final {
                 std::size_t slot;
                 std::optional<std::array<std::int64_t, 3>> demotion;
             };
+
             Transition(const std::shared_ptr<State> &state, std::vector<Change> changes);
 
             std::weak_ptr<State> state_;
