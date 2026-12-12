@@ -229,6 +229,19 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Success();
         }
 
+        /** @brief Checks local declarations before a standalone node can use a label to satisfy its name requirement. */
+        [[nodiscard]] Result<void> ValidateRelationDeclarations(const UiAccessibilityNodeInput &node) {
+            for (std::size_t index = 0; index < node.relations.size(); ++index) {
+                const auto &relation = node.relations[index];
+                if (!IsKnownRelationKind(relation.kind) || !relation.target.IsValid() || relation.target == node.element)
+                    return Failure<void>(UiErrors::AccessibilityRelationInvalid);
+                for (const auto &previous : node.relations.first(index))
+                    if (previous.kind == relation.kind && previous.target == relation.target)
+                        return Failure<void>(UiErrors::AccessibilityRelationInvalid);
+            }
+            return Result<void>::Success();
+        }
+
         [[nodiscard]] Result<void> ValidateNode(const UiAccessibilityNodeInput &node) {
             if (!node.element.IsValid() || !IsKnownSource(node.source) || !IsKnownExposure(node.exposure) || !node.bounds.IsValid())
                 return Failure<void>(UiErrors::AccessibilitySchemaInvalid);
@@ -264,22 +277,16 @@ namespace Horo::Runtime::Ui {
                 for (std::size_t previous = 0; previous < index; ++previous)
                     if (node.actions[index].id == node.actions[previous].id)
                         return Failure<void>(UiErrors::AccessibilityActionInvalid);
-            return Result<void>::Success();
+            return ValidateRelationDeclarations(node);
         }
 
-        [[nodiscard]] Result<void> ValidateRelations(const std::span<const UiAccessibilityNodeInput> nodes, const ProjectionLookup lookup) {
-            for (const auto &node : nodes) {
-                for (const auto &relation : node.relations) {
-                    if (!IsKnownRelationKind(relation.kind) || !relation.target.IsValid() ||
-                        FindProjectionIndex(lookup, relation.target) == std::numeric_limits<std::size_t>::max())
+        /** @brief Checks that all declared targets survive in this projection, including after hidden nodes are filtered. */
+        [[nodiscard]] Result<void> ValidateRelationTargets(const std::span<const UiAccessibilityNodeInput> nodes,
+                                                           const ProjectionLookup lookup) {
+            for (const auto &node : nodes)
+                for (const auto &relation : node.relations)
+                    if (FindProjectionIndex(lookup, relation.target) == std::numeric_limits<std::size_t>::max())
                         return Failure<void>(UiErrors::AccessibilityRelationInvalid);
-                }
-                for (std::size_t index = 0; index < node.relations.size(); ++index)
-                    for (std::size_t previous = 0; previous < index; ++previous)
-                        if (node.relations[index].kind == node.relations[previous].kind &&
-                            node.relations[index].target == node.relations[previous].target)
-                            return Failure<void>(UiErrors::AccessibilityRelationInvalid);
-            }
             return Result<void>::Success();
         }
 
@@ -366,7 +373,7 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::CapacityExceeded);
             if (totals.focused > 1)
                 return Failure<void>(UiErrors::AccessibilityFocusConflict);
-            if (const auto relations = ValidateRelations(projection.nodes, lookupScratch); relations.HasError())
+            if (const auto relations = ValidateRelationTargets(projection.nodes, lookupScratch); relations.HasError())
                 return relations;
             relationScratch.assign(projection.nodes.size(), RelationVisit::Unvisited);
             for (std::size_t index = 0; index < projection.nodes.size(); ++index) {
@@ -462,7 +469,7 @@ namespace Horo::Runtime::Ui {
         const UiAccessibilityProjection reading{readingScratch};
         if (const auto lookup = BuildProjectionLookup(reading.nodes, lookupScratch); lookup.HasError())
             return lookup;
-        return ValidateRelations(reading.nodes, lookupScratch);
+        return ValidateRelationTargets(reading.nodes, lookupScratch);
     }
 
     /** @copydoc UiAccessibilityExtractor::ExtractPrepared */
@@ -555,12 +562,16 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc ValidateUiAccessibilityNodeInput */
     Result<void> ValidateUiAccessibilityNodeInput(const UiAccessibilityNodeInput &node) {
+        constexpr UiAccessibilityLimits limits{1, MaximumUiAccessibilityRelations, MaximumUiAccessibilityActions,
+                                                MaximumUiAccessibilityTextBytes};
+        if (const auto bounds = AccessibilityInternal::ValidateInputBounds({std::span{&node, 1}}, limits); bounds.HasError())
+            return bounds;
         if (const auto valid = ValidateNode(node); valid.HasError())
             return valid;
         // A standalone node can declare a label reference. The full projection resolves its target.
         if (RequiresName(node.role) && !HasNameContent(node.name.text) &&
             std::ranges::none_of(node.relations, [](const UiAccessibilityRelationInput &relation) {
-                return relation.kind == UiAccessibilityRelationKind::LabelledBy && relation.target.IsValid();
+                return relation.kind == UiAccessibilityRelationKind::LabelledBy;
             }))
             return Failure<void>(UiErrors::AccessibilityNameMissing);
         return Result<void>::Success();

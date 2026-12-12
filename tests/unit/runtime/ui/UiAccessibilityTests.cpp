@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 void *operator new(const std::size_t size) {
     accessibilityAllocations.fetch_add(1, std::memory_order_relaxed);
@@ -270,6 +271,63 @@ namespace Horo::Runtime::Ui {
                 fixture.nodes[2].state = UiAccessibilityState{UiAccessibilityStateFlag::Focusable};
                 fixture.sliderActions[0].id = Action(2);
                 RequireError(MakeExtractor(tree).Extract(tree, Descriptor(tree), fixture.View()), UiErrors::AccessibilityActionInvalid);
+            }
+        }
+
+        TEST_CASE("Single node accessibility validation rejects malformed label declarations before projection",
+                  "[runtime_ui][accessibility][validation][labels]") {
+            ProjectionFixture fixture;
+            auto &slider = fixture.nodes[2];
+            slider.name = {};
+            const UiAccessibilityRelationInput label{UiAccessibilityRelationKind::LabelledBy, fixture.nodes[1].element};
+            const std::array valid{label, UiAccessibilityRelationInput{UiAccessibilityRelationKind::DescribedBy, label.target}};
+            auto links = valid;
+            slider.relations = links;
+            REQUIRE(ValidateUiAccessibilityNodeInput(slider).HasValue());
+
+            SECTION("An unnamed control cannot label itself") {
+                links[0].target = slider.element;
+            }
+            SECTION("A valid label cannot mask an invalid target") {
+                links[1].target = {};
+            }
+            SECTION("Unknown relation kinds are rejected") {
+                links[1].kind = static_cast<UiAccessibilityRelationKind>(255);
+            }
+            SECTION("Repeating the same relation and target is invalid") {
+                links[1] = label;
+            }
+            RequireError(ValidateUiAccessibilityNodeInput(slider), UiErrors::AccessibilityRelationInvalid);
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            RequireError(extractor.Extract(tree, Descriptor(tree), fixture.View()), UiErrors::AccessibilityRelationInvalid);
+            links = valid;
+            REQUIRE(ValidateUiAccessibilityNodeInput(slider).HasValue());
+            REQUIRE(extractor.Extract(tree, Descriptor(tree), fixture.View()).HasValue());
+        }
+
+        TEST_CASE("Standalone accessibility checks the full node budget before inspecting entries",
+                  "[runtime_ui][accessibility][validation][capacity]") {
+            ProjectionFixture fixture;
+            auto &node = fixture.nodes[2];
+            SECTION("relations") {
+                const std::vector<UiAccessibilityRelationInput> oversized(MaximumUiAccessibilityRelations + 1);
+                node.relations = oversized;
+                RequireError(ValidateUiAccessibilityNodeInput(node), UiErrors::CapacityExceeded);
+            }
+            SECTION("actions") {
+                const std::vector<UiAccessibilityActionInput> oversized(MaximumUiAccessibilityActions + 1);
+                node.actions = oversized;
+                RequireError(ValidateUiAccessibilityNodeInput(node), UiErrors::CapacityExceeded);
+            }
+            SECTION("combined name and description") {
+                const std::string text(MaximumUiAccessibilityTextBytes / 2, 'x');
+                node.actions = {};
+                node.name.text = text;
+                node.description.text = text;
+                REQUIRE(ValidateUiAccessibilityNodeInput(node).HasValue());
+                node.actions = fixture.sliderActions;
+                RequireError(ValidateUiAccessibilityNodeInput(node), UiErrors::CapacityExceeded);
             }
         }
 
