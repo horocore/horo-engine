@@ -200,6 +200,8 @@ namespace Horo::Application::Internal {
     bool OpenXRPlayHost::FrameState::GazeProfileCurrent() const {
         if (!gazeProfile)
             return true;
+        if (!lastProjectedViews)
+            return false;
         const auto now = RenderingGaze();
         return now && now->evidence == *gazeProfile;
     }
@@ -738,13 +740,15 @@ namespace Horo::Application::Internal {
         }
         if (const auto pacing = render_->CheckDeadline(); pacing.HasError() || !pacing.Value())
             return pacing;
-        if (!render_->GazeProfileCurrent()) {
+        const auto withdrawGazeFrame = [this] {
             if (auto aborted = AbortRenderFrame(); aborted.HasError())
                 return Output::Failure(aborted.ErrorValue());
             if (auto tail = ProgressTail(); tail.HasError())
                 return Output::Failure(tail.ErrorValue());
             return Output::Success(false);
-        }
+        };
+        if (!render_->GazeProfileCurrent())
+            return withdrawGazeFrame();
         const auto acquired = render_->PrepareProjectionInputs();
         if (acquired.HasError()) {
             if (const auto loss = PoseLocationOwnerLoss(acquired.ErrorValue()); loss != NativeOwnerLoss::None) {
@@ -755,6 +759,9 @@ namespace Horo::Application::Internal {
         }
         if (!acquired.Value())
             return Output::Success(false);
+        // The late locate may invalidate the tracked views used before swapchain acquisition.
+        if (render_->gazeProfile && !render_->lastProjectedViews)
+            return withdrawGazeFrame();
         if (auto bound = BindRenderFrame(frameNumber, admittedCanvas.Value(), comfortOpacity); bound.HasError())
             return RevokeImageOwnerAdmission() ? Output::Failure(bound.ErrorValue()) : render_->Fail(bound.ErrorValue());
         if (const auto pacing = render_->CheckDeadline(); pacing.HasError() || !pacing.Value())
@@ -979,7 +986,7 @@ namespace Horo::Application::Internal {
             WithdrawEditorPreviewEvidence();
             return Result<void>::Failure(nativeReference.ErrorValue());
         }
-        if (OwnsEditorPreview() && FrameState::HasTrackedEditorViews(*render_->views))
+        if (OwnsEditorPreview() && FrameState::HasTrackedPresentationViews(*render_->views))
             ReconcileEditorPreviewEvidence(true);
         const auto reference = render_->GameplayReferencePose(*scene_, nativeReference.Value());
         if (reference.HasError())
@@ -1305,7 +1312,7 @@ namespace Horo::Application::Internal {
         const bool projected = hasProjection && render_->rendered;
         if (projected) {
             render_->resolution.AcceptProjection(state.frame);
-            if (scene_ && scene_->gazeRenderingConsent)
+            if (scene_ && scene_->gazeRenderingConsent && render_->views && FrameState::HasTrackedPresentationViews(*render_->views))
                 render_->lastProjectedViews = render_->views;
             composition_.metrics.RecordAcceptedProjectionComfort(render_->vignetteBound);
         }

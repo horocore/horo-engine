@@ -249,8 +249,8 @@ namespace Horo::Application::Internal {
             return compositor.ObservePacing(frame, now.Value());
         }
 
-        /** @brief Requires tracked eye and reference components to admit native Edit planning. */
-        [[nodiscard]] static bool HasTrackedEditorViews(const XR::OpenXRInternal::NativePresentationViews &observed) noexcept {
+        /** @brief Requires tracked eye and reference components for Edit planning and custom gaze rendering. */
+        [[nodiscard]] static bool HasTrackedPresentationViews(const XR::OpenXRInternal::NativePresentationViews &observed) noexcept {
             constexpr XrViewStateFlags tracked = XR_VIEW_STATE_POSITION_TRACKED_BIT | XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
             const auto &components = observed.referenceToWorld.components;
             return (observed.flags & tracked) == tracked && components.positionMeters.validity == XR::XRPoseComponentValidity::Tracked &&
@@ -266,12 +266,16 @@ namespace Horo::Application::Internal {
                 return Result<void>::Failure(time.ErrorValue());
             auto observedViews = host.composition_.session.LocatePresentation(session, time.Value());
             if (observedViews.HasError()) {
+                lastProjectedViews.reset();
                 host.WithdrawEditorPreviewEvidence();
                 return Result<void>::Failure(observedViews.ErrorValue());
             }
             const auto &observed = observedViews.Value();
-            if (host.OwnsEditorPreview() && !HasTrackedEditorViews(observed))
-                host.WithdrawEditorPreviewEvidence();
+            if (!HasTrackedPresentationViews(observed)) {
+                lastProjectedViews.reset();
+                if (host.OwnsEditorPreview())
+                    host.WithdrawEditorPreviewEvidence();
+            }
             if (host.frames_.LocateViews(state.frame, observed.count) != XR::XRFrameStatus::Ok)
                 return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
             views.emplace(std::move(observedViews).Value());

@@ -3173,20 +3173,46 @@ namespace Horo::Tests::OpenXRApplication {
         project(1);
         script.frames.prediction += 1'000'000;
         project(2);
+        std::uint64_t nextFrame = 3;
+        std::size_t expectedModes = renderingGrant ? 3 : 1;
         if (renderingGrant) {
             REQUIRE((modes == std::vector{XR_FOVEATION_MODE_FIXED_HTC, XR_FOVEATION_MODE_CUSTOM_HTC}));
             for (const auto &eye : script.swapchain.gazeConfigurations) {
                 CHECK(eye.focalCenterOffset.x != 0.0F);
                 CHECK(std::abs(eye.focalCenterOffset.x) <= 1.0F);
             }
+            SECTION("the user withdraws consent while tracking remains active") {}
+            SECTION("late presentation tracking loss invalidates the custom profile without changing Input") {
+                const auto revision = fixture.play->ReadInspection().trackingRevision;
+                const auto tracked = script.presentation.flags;
+                script.presentation.flags &= ~XR_VIEW_STATE_POSITION_TRACKED_BIT;
+                script.frames.prediction += 1'000'000;
+                REQUIRE_FALSE(RequireValue(fixture.play->PrepareRenderFrame(nextFrame++)));
+                RequireValue(fixture.play->ProgressRenderTail());
+                CHECK(script.frames.layers == 0);
+                CHECK(script.frames.ends == 3);
+                CHECK(script.swapchain.releases == 3);
+                CHECK(modes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+                CHECK(fixture.play->ReadInspection().trackingRevision == revision);
+                CHECK(fixture.play->ReadEyeGaze());
+
+                script.presentation.flags = tracked;
+                script.frames.prediction += 1'000'000;
+                project(nextFrame++);
+                CHECK(modes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+                script.frames.prediction += 1'000'000;
+                project(nextFrame++);
+                CHECK(modes.back() == XR_FOVEATION_MODE_CUSTOM_HTC);
+                expectedModes = 6;
+            }
         } else {
             CHECK(modes == std::vector{XR_FOVEATION_MODE_FIXED_HTC});
         }
         preview.RevokeEyeGaze();
         script.frames.prediction += 1'000'000;
-        project(3);
+        project(nextFrame);
         CHECK(modes.back() == XR_FOVEATION_MODE_FIXED_HTC);
-        CHECK(modes.size() == (renderingGrant ? 3 : 1));
+        CHECK(modes.size() == expectedModes);
         CHECK(fixture.vulkan->native.commandState.state.waitCalls == 0);
         fixture.scheduler->Shutdown();
         scene->Shutdown();
