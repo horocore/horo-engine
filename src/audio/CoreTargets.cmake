@@ -89,6 +89,7 @@ add_library(HoroAudioMixer STATIC
         audio/mixer/MixerAutomationProjection.cpp
         audio/mixer/MixerBusMeter.cpp
         audio/mixer/MixerSnapshot.cpp
+        audio/mixer/AudioAccessibilityMix.cpp
         audio/mixer/MixerGraphCompiler.cpp
         audio/mixer/MixerCycleEvidence.cpp
         audio/mixer/MixerGraphRuntime.cpp
@@ -97,7 +98,7 @@ add_library(HoroAudioMixer STATIC
 )
 add_library(HoroEngine::AudioMixer ALIAS HoroAudioMixer)
 target_compile_features(HoroAudioMixer PUBLIC cxx_std_20)
-target_link_libraries(HoroAudioMixer PUBLIC HoroEngine::AudioDsp HoroEngine::AudioCommands)
+target_link_libraries(HoroAudioMixer PUBLIC HoroEngine::AudioDsp HoroEngine::AudioCommands HoroEngine::CaptionTransport)
 
 add_library(HoroAudioVoiceRender STATIC
         audio/playback/AudioVoiceRenderRuntime.cpp

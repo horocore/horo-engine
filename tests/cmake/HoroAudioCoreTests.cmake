@@ -137,6 +137,7 @@ target_sources(HoroAudioMixerPublicHeaderConsumer PRIVATE support/MixerSnapshotP
 add_executable(HoroAudioMixerTests
         unit/runtime/audio/MixerSnapshotRenderTests.cpp
         unit/runtime/audio/MixerSnapshotTests.cpp
+        unit/runtime/audio/AudioAccessibilityMixTests.cpp
         unit/runtime/audio/MixerGraphCompilerTests.cpp
         unit/runtime/audio/MixerGraphRuntimeTests.cpp
         unit/runtime/audio/MixerRenderPlanTests.cpp

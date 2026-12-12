@@ -1081,6 +1081,22 @@ compilation, runtime admission and faults. Preview compiles a revision-pinned
 candidate and instantiates it through the same AudioFrontend/voice/mixer path used
 by packaged games; stale results are discarded when the document revision changes.
 
+### Accessibility mix and cue timing
+
+`PrepareAccessibilityMix` builds an optional post-master mono matrix and one
+snapshot for the host's music, effects and dialogue faders. The host resolves
+the complete snapshot with `PrepareMixerSnapshot` before it publishes either
+change. Dialogue clarity attenuates competing buses without raising dialogue
+gain. Reduced and night range require a dedicated master compressor with
+the core threshold and ratio parameters. A full-range request restores unity
+ratio on that insert. Existing hosts retain their output path by default.
+
+`ObserveAudioCueStart` retains the semantic producer's session-qualified
+`CaptionCueId` and the observed sample clock. The host correlates that clock
+to simulation ticks. Caption eligibility, settings and presentation stay with
+their respective semantic and accessibility owners, including during mute,
+missing device or failed playback.
+
 ### Bus Sidechain And Auto-Ducking
 
 A host opts into automatic ducking by returning a `SidechainDuckNode` and
