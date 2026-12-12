@@ -2376,3 +2376,28 @@ including the timeline. Keep it isolated from active commands. The product
 must independently validate gameplay, rebind any timeline-specific data
 and authorize a fresh timeline before routing live operations. The drill
 neither rewinds the active writer nor discards newer mutations.
+
+### Headless update and rollback evidence
+
+Run the retained baseline and candidate Save CLIs on each target system.
+Supply absolute paths to two trusted, distinct built executables. Verify
+package provenance separately before running them.
+
+```sh
+python3 scripts/qualify_save_update.py --baseline /opt/previous/horo-engine \
+    --candidate /opt/candidate/horo-engine
+```
+
+The runner takes no profile or archive path. It decodes the digest-pinned
+v1 and v2 synthetic corpus into separate temporary Unicode user directories
+and runs list, paginated inspect, validate and diagnostics against the same
+exports before upgrade, after upgrade and after rollback. Both exports have
+the same slot and generation. A continuation must still identify the original
+bytes across versions and must fail against the other export. Every command
+must leave the export untouched. Retain the successful JSON report with
+the release evidence for that system. A nonzero exit provides no passing
+evidence. Both executables must support the version 1 Save CLI contract.
+
+This covers the exported archive reader only. Installed-game profile
+discovery, OS access rights, signed package verification, live migration,
+suspend and platform-service behavior need separate host qualification.
