@@ -128,7 +128,7 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<std::optional<XRPoseSample>>;
         if (auto lane = ControlLane(); lane.HasError())
             return Outcome::Failure(lane.ErrorValue());
-        if (sampling_ || syncSequence_ == 0 || tracking_.gazeSequence == syncSequence_)
+        if (sampling_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{sampling_};
         if (const auto current = Current(session); current.HasError())
@@ -136,10 +136,14 @@ namespace Horo::XR::OpenXRInternal {
         if (!tracking_.request || tracking_.gazeSpace == XR_NULL_HANDLE)
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
         const auto authorized = [this, &consent] {
-            return consent && HasCurrentGazeConsent();
+            if (!consent)
+                tracking_.gazeObservationRevision = std::numeric_limits<std::uint64_t>::max();
+            return HasCurrentGazeConsent();
         };
         if (!authorized())
             return Outcome::Failure(MakeError(XRErrors::PermissionDenied));
+        if (syncSequence_ == 0 || tracking_.gazeSequence == syncSequence_)
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
         if (!cutoff.runtimeSample.IsValid() || !cutoff.simulation || !cutoff.simulation->IsValid() || cutoff.renderPrediction ||
             ageLimit <= Duration{})
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));

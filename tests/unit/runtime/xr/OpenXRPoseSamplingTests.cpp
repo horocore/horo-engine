@@ -139,6 +139,7 @@ namespace Horo::Tests::OpenXRAction {
             RequireFailureIdentity(sample(), XRErrors::PermissionDenied);
             CHECK_FALSE(consent);
             CHECK(gaze.locationReads == expectedLocationReads);
+            CHECK_FALSE(fixture.actions.owner.HasCurrentGazeConsent());
         }
         SECTION("ordinary pose tracking never prepares an eye action") {
             REQUIRE(fixture.Prepare().HasValue());
@@ -195,6 +196,13 @@ namespace Horo::Tests::OpenXRAction {
             REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
             fixture.Activate(4);
             fixture.Sync();
+            auto &gaze = fixture.actions.script.gaze;
+            SECTION("before the synchronized sample is used") {}
+            SECTION("after the synchronized sample has already been used") {
+                gaze.sampleTime = 95;
+                REQUIRE(sample().Value());
+            }
+            const auto priorReads = gaze.locationReads;
             bool queried = false;
             fixture.actions.script.gaze.onActivity = [&queried] {
                 queried = true;
@@ -204,7 +212,13 @@ namespace Horo::Tests::OpenXRAction {
             REQUIRE(denied.HasError());
             CHECK(denied.ErrorValue().code.Value() == XRErrors::PermissionDenied.code.Value());
             CHECK_FALSE(queried);
-            CHECK(fixture.actions.script.gaze.locationReads == 0);
+            CHECK(gaze.locationReads == priorReads);
+            CHECK_FALSE(fixture.actions.owner.HasCurrentGazeConsent());
+            consent = true;
+            fixture.Sync();
+            RequireFailureIdentity(sample(), XRErrors::PermissionDenied);
+            CHECK_FALSE(queried);
+            CHECK(gaze.locationReads == priorReads);
         }
     }
 

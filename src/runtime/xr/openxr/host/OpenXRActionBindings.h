@@ -592,7 +592,7 @@ namespace Horo::XR::OpenXRInternal {
             XrSpace gazeSpace{XR_NULL_HANDLE};
             XRCoordinateSpace gazeIdentity;
             mutable std::uint64_t gazeSequence{};
-            std::uint64_t gazeObservationRevision{};
+            mutable std::uint64_t gazeObservationRevision{};
             mutable XRRuntimeTime gazeLastSample; /**< Latest accepted sample time for the current gaze grant. */
             mutable XRRuntimeTime gazeLastLoss; /**< Cutoff after which a fresh gaze sample is required. */
 
