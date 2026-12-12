@@ -100,7 +100,13 @@ namespace {
         CHECK(effect.Value() == McpToolEffect::PresentationSideEffect);
         const Json transform{{"object", 42}, {"translation", {1, -2, 3}}, {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
         const Json arguments{{"scene", {{"epoch", 6}, {"revision", 19}}}, {"transforms", Json::array({transform})}};
-        SECTION("an unsuccessful staging call cannot leave a live review") {
+        enum class Staging {
+            Success,
+            Expired,
+            Failed
+        };
+        const auto staging = GENERATE(Staging::Success, Staging::Expired, Staging::Failed);
+        if (staging != Staging::Success) {
             auto tools = MakeEditorInspectionMcpTools(endpoint);
             REQUIRE(tools.HasValue());
             const auto tool = std::ranges::find_if(tools.Value(), [](const auto &entry) {
@@ -111,13 +117,12 @@ namespace {
                                           .capabilities = {std::string{EditorSceneProposalGrant}},
                                           .projectIdentity = "project-one",
                                           .authorizationRevision = 3});
-            SECTION("the request expires while the owner prepares the preview") {
+            if (staging == Staging::Expired) {
                 duringStaging = [&] {
                     REQUIRE(retained());
                     context.deadline = std::chrono::steady_clock::time_point::min();
                 };
-            }
-            SECTION("the owner fails after retaining the callback") {
+            } else {
                 stagingFailed = true;
             }
             const auto result = tool->adapter->Invoke(arguments, context);
@@ -128,7 +133,6 @@ namespace {
             CHECK_FALSE(retained());
             return;
         }
-        SECTION("the approved client can review both types of proposal") {}
         const auto request = Command("proposal", "scene.propose_transforms", arguments);
         CHECK(session.Client()->Call(request).HasError());
         CHECK_FALSE(retained);
