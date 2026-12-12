@@ -1898,6 +1898,17 @@ Branches use positive integer weights in stable rule ID order and bounded reject
 seeded MT19937 words. Forced steps consume no random draw. Advance a copy and keep it only upon
 transport admission. Gameplay owns that choice and Audio retains clock, media and scheduling authority.
 
+`CaptureAdaptiveMusic` snapshots committed musical state at a safe point.
+Only stable definition and content revisions, state, segment, relative decoded
+frame, loop ordinal, optional marker, explicit policy and sorted effective
+parameter values persist. `RestoreAdaptiveMusic` prepares a position for a
+fresh timeline. Revision changes require an exact source and destination
+mapping. Changed content must resolve the same stable marker or allow an
+explicit segment restart. Unknown, duplicate and out-of-range values fail.
+The host resolves current media, applies ordinary stem Seek when required,
+waits for worker readiness, then applies Start. Live handles, queued requests,
+random generator state and rule cooldowns stay outside this checkpoint.
+
 `AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
 streams at its sample rate. Equal-length half-open loop regions may start at
 different trim offsets. All physical stems consume the common readable prefix
