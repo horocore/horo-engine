@@ -93,6 +93,27 @@ namespace Horo::Editor {
             return hasSample && report.tracking == XR::XRTrackingState::Active ? Current : WaitingForSample;
         }
 
+        /** @brief Validates the bounded action summary without discarding independent pose evidence. */
+        std::optional<std::span<const EditorXrInspectionAction>> InspectionActions(const EditorXrInspectionSnapshot &report) noexcept {
+            using Limits = XR::XRTrackingSnapshotHardLimits;
+            if (report.actionCount > Limits::MaximumActions || (report.actionCount && (!report.bindingRevision || !report.deviceCount)))
+                return std::nullopt;
+            const auto count = std::min<std::size_t>(report.actionCount, report.actions.size());
+            if (report.omittedActionCount != report.actionCount - count)
+                return std::nullopt;
+            const auto actions = std::span{report.actions}.first(count);
+            std::size_t active{};
+            for (const auto &action : actions) {
+                if (!action.deviceGeneration || action.bindingIndex >= Limits::MaximumActions ||
+                    action.kind >= XR::XRTrackedActionKind::Count || (action.role && *action.role >= XR::XRTrackedDeviceRole::Count))
+                    return std::nullopt;
+                active += action.active;
+            }
+            if (report.activeActionCount < active || report.activeActionCount > active + report.omittedActionCount)
+                return std::nullopt;
+            return actions;
+        }
+
         /** @brief Borrows the complete ordered refresh inventory or rejects malformed and unavailable observations. */
         std::span<const std::uint32_t> DisplayRates(const EditorXrDisplayObservation &display) noexcept {
             if (display.refreshRateState != XR::XRCapabilityState::Available || display.refreshRateCount > display.refreshMilliHertz.size())
@@ -270,14 +291,14 @@ namespace Horo::Editor {
     /** @copydoc XrSetupModal::DrawInspectionActions */
     void XrSetupModal::DrawInspectionActions(const EditorXrInspectionSnapshot &report) const {
         const InspectionRows rows{context_};
+        const auto actions = InspectionActions(report);
+        if (!actions) {
+            rows.Text(Text("inspect_action_count"), Text("inspect_not_available"));
+            return;
+        }
         rows.Begin(Text("inspect_action_count"));
         rows.Numbers("{} / {}", report.activeActionCount, report.actionCount);
-        const auto visibleActions =
-            report.omittedActionCount <= report.actionCount
-                ? std::min(report.actions.size(), static_cast<std::size_t>(report.actionCount - report.omittedActionCount))
-                : 0U;
-        for (std::size_t index = 0; index < visibleActions; ++index) {
-            const auto &action = report.actions[index];
+        for (const auto &action : *actions) {
             rows.Begin(Text(InspectionKey(action.kind, ActionKeys)));
             rows.Cell(Text(action.role ? InspectionKey(*action.role, DeviceRoleKeys) : "inspect_not_available"));
             rows.Cell(Text("inspect_binding_source"));

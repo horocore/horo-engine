@@ -274,6 +274,35 @@ namespace {
         CHECK(current.find(fixture.Label("inspect_devices")) != std::string::npos);
 
         using enum EditorXrInspectionStatus;
+        SECTION("invalid action evidence is withdrawn independently of current tracking") {
+            inspection.bindingRevision = 7;
+            inspection.actionCount = 1;
+            inspection.activeActionCount = 1;
+            inspection.actions.front() = {.deviceGeneration = 2,
+                                          .role = XR::XRTrackedDeviceRole::LeftController,
+                                          .kind = XR::XRTrackedActionKind::Boolean,
+                                          .active = true};
+            const auto valid = inspection;
+            REQUIRE(fixture.Draw().find(fixture.Label("inspect_boolean")) != std::string::npos);
+            SECTION("binding revision withdrawn") {
+                inspection.bindingRevision = 0;
+            }
+            SECTION("device generation withdrawn") {
+                inspection.actions.front().deviceGeneration = 0;
+            }
+            SECTION("active count contradicts the displayed sample") {
+                inspection.activeActionCount = 0;
+            }
+            SECTION("more samples than the display can hold without an omission count") {
+                inspection.actionCount = EditorXrInspectionSnapshot::MaximumDisplayedActions + 1;
+            }
+            const auto text = fixture.Draw();
+            CHECK(text.find(fixture.Label("inspect_devices")) != std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_action_count")) != std::string::npos);
+            CHECK(text.find(fixture.Label("inspect_boolean")) == std::string::npos);
+            inspection = valid;
+            CHECK(fixture.Draw().find(fixture.Label("inspect_boolean")) != std::string::npos);
+        }
         SECTION("loss reports its cause without exposing retained devices or actions") {
             using State = XR::XRTrackingState;
             for (const auto state : {State::PermissionLost, State::TrackingLost, State::SessionLost, State::Count}) {
