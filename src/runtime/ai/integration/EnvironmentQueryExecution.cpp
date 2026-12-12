@@ -410,7 +410,10 @@ namespace Horo::AI {
     void QueryExecution::Cancel() noexcept {
         if (!published_) {
             cancelled_ = true;
-            StopTest();
+            // A provider callback may cancel while PollTest still owns the request. Let the active phase
+            // observe the returned completion before retiring any work that remains pending.
+            if (!inPhase_)
+                StopTest();
         }
     }
 
@@ -571,11 +574,10 @@ namespace Horo::AI {
         if (!reason)
             return false;
         if (*reason == QueryExecutionStatus::Cancelled)
-            Cancel();
-        else {
+            cancelled_ = true;
+        else
             stale_ = true;
-            StopTest();
-        }
+        StopTest();
         return true;
     }
 
@@ -623,6 +625,8 @@ namespace Horo::AI {
             if (!completion.Value())
                 return;
             pending_ = false;
+            if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
+                return;
             const auto &sample = *completion.Value();
             if (sample.stage != scoring_.stages_[slot].rule.stage) {
                 RecordTestFailure(slot, QueryFailurePhase::TestCompletion, MakeError(AIErrors::EnvironmentQuerySchemaInvalid));

@@ -1871,6 +1871,32 @@ namespace Horo::AI {
             CHECK(probe.polls == 0);
         }
 
+        TEST_CASE("EQS cancellation during polling retires only outstanding work after the callback", "[unit][ai][eqs][execution]") {
+            auto scene = MakeScene();
+            ExecutionProbe probe{.ready = GENERATE(false, true)};
+            auto query = MakeExecution(probe, *scene);
+            AiWorkBudget budget{32};
+            REQUIRE_FALSE(query->Sync(5));
+            query->Advance(5, {budget, budget, budget});
+            REQUIRE(probe.attempts == 1);
+            probe.onPoll = [&] {
+                query->Cancel();
+                CHECK(probe.cancelled == 0);
+                CHECK_FALSE(query->Published());
+            };
+
+            REQUIRE(query->Sync(6));
+            REQUIRE(query->Published());
+            CHECK(query->Published()->status == QueryExecutionStatus::Cancelled);
+            CHECK(query->Published()->winners.empty());
+            CHECK(query->Published()->evaluated == 0);
+            CHECK(probe.polls == 1);
+            CHECK(probe.cancelled == (probe.ready ? 0 : 1));
+            CHECK_FALSE(query->Sync(7));
+            query.reset();
+            CHECK(probe.cancelled == (probe.ready ? 0 : 1));
+        }
+
         TEST_CASE("EQS retains pending work and retires it exactly once on cancellation or staleness", "[unit][ai][eqs][execution]") {
             auto scene = MakeScene();
             ExecutionProbe probe{.ready = false};
@@ -1962,6 +1988,8 @@ namespace Horo::AI {
             CHECK(query->Published()->status == expected);
             CHECK(query->Published()->winners.empty());
             CHECK_FALSE(query->Sync(7));
+            if (expected == QueryExecutionStatus::Cancelled)
+                CHECK(query->Published()->evaluated == 0);
             CHECK(probe.cancelled == cancelledRequests);
         }
 
