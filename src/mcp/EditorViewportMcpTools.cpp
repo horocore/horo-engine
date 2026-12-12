@@ -168,6 +168,11 @@ namespace Horo::Editor {
                 const auto review = endpoint->proposeEdits(observed.Value().scene, {}, {}, updates.Value(), {}, {}, std::move(authorized));
                 if (review.HasError())
                     return JsonResult::Failure(review.ErrorValue());
+                // Staging can retire the workspace synchronously. Do not advertise a review that already lost its owner.
+                if (endpoint->lifetime.IsCancellationRequested())
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+                if (context.IsStopRequested())
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
                 return JsonResult::Success({{"reviewId", std::to_string(review.Value())}});
             }
 
@@ -179,7 +184,7 @@ namespace Horo::Editor {
     /** @copydoc AppendEditorViewportTools */
     void AppendEditorViewportTools(const std::shared_ptr<const EditorInspectionCommandEndpoint> &endpoint,
                                    std::vector<Mcp::McpToolRegistration> &tools) {
-        if (!endpoint->readTransforms || !endpoint->proposeEdits)
+        if (!endpoint || endpoint->lifetime.IsCancellationRequested() || !endpoint->readTransforms || !endpoint->proposeEdits)
             return;
         tools.push_back(
             {.descriptor = {.id = {"viewport.propose_light_state"},

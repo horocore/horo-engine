@@ -144,6 +144,7 @@ namespace {
         std::vector<AgentSceneLightUpdate> updates;
         std::function<void(TransformInspectionPage &)> replaceObservation;
         CancellationSource workspaceLifetime;
+        bool retireDuringStaging{};
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
             EditorInspectionCommandEndpoint{.project = "project-one",
                                             .authorizationRevision = 3,
@@ -171,6 +172,8 @@ namespace {
             CHECK(renames.empty());
             updates.assign(lights.begin(), lights.end());
             live = std::move(authorized);
+            if (retireDuringStaging)
+                workspaceLifetime.RequestCancellation();
             return Result<std::uint64_t>::Success(71);
         },
                                             .lifetime = workspaceLifetime.Token()});
@@ -250,6 +253,22 @@ namespace {
             CHECK(Execute(session, command).at("status") == "failed");
             CHECK(updates.empty());
             CHECK_FALSE(live);
+            return;
+        }
+
+        SECTION("retirement during staging withholds the review and prevents registration on the retained endpoint") {
+            retireDuringStaging = true;
+            const auto command = Command("retired-during-staging", "viewport.propose_light_state", arguments);
+            Approve(session, command);
+            const auto result = Execute(session, command);
+            CHECK(result.at("status") == "failed");
+            CHECK(result.at("result").is_null());
+            REQUIRE(live);
+            CHECK_FALSE(live());
+
+            std::vector<McpToolRegistration> tools;
+            AppendEditorViewportTools(endpoint, tools);
+            CHECK(tools.empty());
             return;
         }
 
