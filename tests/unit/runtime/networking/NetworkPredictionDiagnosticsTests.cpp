@@ -207,6 +207,87 @@ namespace Horo::Network {
         REQUIRE_FALSE(debugger.Observe(Source, direct));
     }
 
+    TEST_CASE("Repeated input receipt comparisons cannot exhaust divergence or capture history", "[network][debugger][prediction]") {
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        InputLink link;
+        NetworkPredictionDiagnostics producer{debugger, link.local};
+        link.Advance(41, true);
+        link.Advance(42);
+        const auto ack = link.Receipt();
+        const auto original = Comparison(42);
+        REQUIRE(producer.Observe(link.local, 0, ack, original));
+        auto sibling = original;
+        sibling.field = FieldId::Create(24).Value();
+        REQUIRE(producer.Observe(link.local, 0, ack, sibling));
+        REQUIRE(debugger.Publish(Source, 1));
+
+        auto conflict = original;
+        conflict.correctionMicrounits = 91;
+        conflict.predicted = ComputeSha256(std::array{std::byte{9}});
+        CHECK_FALSE(producer.Observe(link.local, 0, ack, conflict));
+        std::size_t admitted{};
+        for (std::size_t i = 0; i < 300; ++i)
+            if (producer.Observe(link.local, 0, ack, original))
+                ++admitted;
+        CHECK(admitted == 0);
+        REQUIRE(debugger.Publish(Source, 2));
+        const auto saved = debugger.Snapshot();
+        CHECK(saved.capture.size == 2);
+        CHECK(saved.capture.dropped == 0);
+        CHECK(saved.divergence.dropped == 0);
+        REQUIRE(saved.divergence.size == 2);
+        REQUIRE(saved.divergence.records[0].comparison == original);
+        REQUIRE(saved.divergence.records[1].comparison == sibling);
+
+        REQUIRE(debugger.Request(Source, saved.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Publish(Source, 3));
+        REQUIRE(producer.Observe(link.local, 0, ack, original));
+        REQUIRE(debugger.Publish(Source, 4));
+        REQUIRE(debugger.Snapshot().capture.records.front().sequence == 3);
+    }
+
+    TEST_CASE("Divergence identity is scoped to the retained field occurrence", "[network][debugger][prediction]") {
+        const auto original = Scenario(true).divergence.records.front();
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(Source, true));
+        REQUIRE(debugger.Observe(Source, original));
+        auto altered = original;
+        altered.firstSequence = 2;
+        altered.latestMissingTick = 42;
+        REQUIRE_FALSE(debugger.Observe(Source, altered));
+
+        std::array<NetworkPredictionDivergence, 8> variants;
+        variants.fill(original);
+        variants[0].session = Id<NetworkSessionGeneration>(8);
+        variants[1].object = original.object.NextGeneration().Value();
+        variants[2].ownership = Id<ReplicationRoleRevision>(6);
+        variants[3].schema = Id<ReplicationSchemaId>(16);
+        variants[4].schemaVersion.minor = 1;
+        ++variants[5].inputStream;
+        variants[6].comparison.category = NetworkPredictionCategory::Scene;
+        ++variants[7].comparison.tick;
+        ++variants[7].lastSequence;
+        for (const auto &variant : variants)
+            REQUIRE(debugger.Observe(Source, variant));
+
+        auto other = original;
+        // Fill the remaining slots with distinct fields. The oldest record still suppresses duplicates until evicted.
+        for (std::uint32_t field = 1; field <= 32 - 1 - variants.size(); ++field) {
+            other.comparison.field = FieldId::Create(original.comparison.field.Value() + field).Value();
+            REQUIRE(debugger.Observe(Source, other));
+        }
+        REQUIRE_FALSE(debugger.Observe(Source, original));
+        other.comparison.field = FieldId::Create(1).Value();
+        REQUIRE(debugger.Observe(Source, other));
+        REQUIRE(debugger.Observe(Source, original));
+        REQUIRE(debugger.Publish(Source, 1));
+        const auto saved = debugger.Snapshot();
+        REQUIRE(saved.divergence.dropped == 2);
+        REQUIRE(saved.divergence.records.back() == original);
+        REQUIRE(saved.capture.size == 34);
+    }
+
     TEST_CASE("Prediction diagnostics bound allocation and preserve the original capture on overflow", "[network][debugger][prediction]") {
         NetworkDebugger debugger;
         REQUIRE(debugger.Begin(Source, true));

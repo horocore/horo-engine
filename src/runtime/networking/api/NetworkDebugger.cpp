@@ -20,6 +20,13 @@ namespace Horo::Network {
             return !record.latestMissingTick || (record.latestMissingTick > tick - record.lastSequence && record.latestMissingTick <= tick);
         }
 
+        /** @brief A committed field occurrence has one comparison. Hashes, correction and ACK details are its evidence. */
+        auto FieldOccurrence(const NetworkPredictionDivergence &record) noexcept {
+            const auto &state = record.comparison;
+            return std::tie(record.session, record.object, record.ownership, record.schema, record.schemaVersion, record.inputStream,
+                            state.tick, state.field, state.category);
+        }
+
         /** @brief Retains a finite prefix; excess incoming records never grow storage. */
         template <typename T, std::size_t N> void Retain(NetworkDiagnosticHistory<T, N> &history, const T &record) noexcept {
             if (history.size == N)
@@ -164,7 +171,12 @@ namespace Horo::Network {
             return false;
         if (!ValidInterval(record))
             return false;
-        Recent(current_.divergence, record);
+        auto &history = current_.divergence;
+        const auto occurrence = FieldOccurrence(record);
+        for (std::size_t i = 0; i < history.size; ++i)
+            if (FieldOccurrence(history.records[i]) == occurrence)
+                return false;
+        Recent(history, record);
         Capture(NetworkCaptureKind::Prediction, {}, state.tick);
         return true;
     }

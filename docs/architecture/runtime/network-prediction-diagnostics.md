@@ -37,6 +37,15 @@ decision. A host without canonical comparison hooks leaves this history empty.
 The debugger publishes the latest 32 mismatches in observation order. Records
 carry the replication session, exact object, ownership revision, input stream,
 inclusive acknowledged sequence range, last neutral tick and field comparison.
+Within this history, the first mismatch wins for each combination of session,
+object identity (epoch, slot and generation), ownership revision, schema
+and version, input stream, tick, field and category. A repeated observation
+returns false even when the submitted hashes, correction or receipt details
+disagree. It cannot evict evidence, consume a capture entry or advance the
+capture sequence.
+Eviction, clear or source replacement removes the corresponding duplicate
+check. The debugger retains no separate index of past simulation ticks.
+
 The general capture retains prediction tick markers under its existing pause
 and prefix-overflow policy. Live divergence history continues during capture
 pause. A clear command resets records and eviction counts at publication.
