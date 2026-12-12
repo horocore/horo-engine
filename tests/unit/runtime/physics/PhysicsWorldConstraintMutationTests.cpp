@@ -9,6 +9,13 @@
 #include <utility>
 
 namespace Horo::Physics {
+    TEST_CASE("Null Physics refuses velocity drives before resolving a target", "[physics][constraint][velocity-drive]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Null).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8826).Value()).HasValue());
+        Test::RequireError(world->ConfigureJointVelocityDrive({}, PhysicsSliderVelocityDrive{1, 1}), PhysicsErrors::CapabilityUnavailable);
+    }
+
 #if HORO_TEST_PHYSICS_NATIVE
     namespace {
         /** @brief Exercises cancellation and replacement at one occupied joint slot without an intermediate solver step. */
@@ -97,6 +104,172 @@ namespace Horo::Physics {
             CAPTURE(index);
             REQUIRE(Math::Length(uninterrupted[index] - rebuilt[index]) < 0.001F);
         }
+    }
+
+    TEST_CASE("Single-axis velocity drives cap motor impulse and keep hard limits active",
+              "[physics][native][constraint][velocity-drive]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        for (const bool hinge : {false, true}) {
+            CAPTURE(hinge);
+            auto settings = Test::SmallWorldSettings().Values();
+            settings.world.gravity = {};
+            auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+            REQUIRE(world->Activate(PhysicsWorldId::Create(hinge ? 8821 : 8822).Value()).HasValue());
+            PhysicsBodyDescriptor body;
+            body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+            body.motion = PhysicsMotionType::Dynamic;
+            body.mass = PhysicsMass{1};
+            const auto endpoint = world->CreateSceneBody({body, false, PhysicsInitialBodyActivity::Sleeping}).Value();
+            PhysicsConstraintDescriptor joint;
+            joint.first.body = endpoint;
+            if (hinge)
+                joint.parameters = PhysicsHingeConstraint{-0.05F, 0.05F};
+            else
+                joint.parameters = PhysicsSliderConstraint{-0.05F, 0.05F};
+            const auto handle = world->CreateSceneConstraint(joint).Value();
+            const auto drive = [&](float target, float cap) -> PhysicsJointVelocityDrive {
+                if (hinge)
+                    return PhysicsHingeVelocityDrive{target, cap};
+                return PhysicsSliderVelocityDrive{target, cap};
+            };
+            const auto speed = [&] {
+                const auto state = world->ReadSceneBodyReconciliation(endpoint).Value().state;
+                // With a world endpoint the coordinate measures the fixed frame relative to the moving first body.
+                return hinge ? -state.angularVelocity.y : -state.linearVelocity.x;
+            };
+            const auto step = [&] {
+                REQUIRE(world
+                            ->AdvanceFixedTick({.simulationTick = world->PublishedTick().completedTick + 1,
+                                                .sceneGeneration = 47,
+                                                .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                            .HasValue());
+            };
+            REQUIRE(world->ReadSceneBodyReconciliation(endpoint).Value().state.activity == PhysicsBodyActivity::Sleeping);
+            // A 1 kg unit cube has Iyy = 1/6 kg m^2. Both caps yield a 0.1 change of speed in 1/60 s.
+            const float cap = hinge ? 1.0F : 6.0F;
+            REQUIRE(world->ConfigureJointVelocityDrive(handle, drive(1, cap)).HasValue());
+            for (float invalid : {0.0F, -1.0F, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 2.0e9F})
+                Test::RequireError(world->ConfigureJointVelocityDrive(handle, drive(-1, invalid)), PhysicsErrors::DescriptorInvalid);
+            for (float invalid :
+                 {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), hinge ? -101.0F : -501.0F})
+                Test::RequireError(world->ConfigureJointVelocityDrive(handle, drive(invalid, cap)), PhysicsErrors::DescriptorInvalid);
+            step();
+            CHECK(std::abs(speed() - 0.1F) < 0.001F);
+            REQUIRE(world->ReadSceneJointState(handle).Value().coordinate > 0);
+            REQUIRE(world->ConfigureJointVelocityDrive(handle, drive(-1, cap * 0.5F)).HasValue());
+            step();
+            CHECK(std::abs(speed() - 0.05F) < 0.001F);
+            REQUIRE(world->ConfigureJointVelocityDrive(handle, std::nullopt).HasValue());
+            step();
+            CHECK(std::abs(speed() - 0.05F) < 0.001F);
+            REQUIRE(world->ConfigureJointVelocityDrive(handle, drive(0, cap)).HasValue());
+            step();
+            CHECK(std::abs(speed()) < 0.001F);
+            REQUIRE(world->ConfigureJointVelocityDrive(handle, drive(-0.5F, cap * 10)).HasValue());
+            step();
+            CHECK(std::abs(speed() + 0.5F) < 0.001F);
+            for (int i = 0; i < 30; ++i)
+                step();
+            CHECK(std::abs(world->ReadSceneJointState(handle).Value().coordinate + 0.05F) < 0.01F);
+        }
+    }
+
+    TEST_CASE("A capped two-body slider wakes both endpoints and rejects reentrant drive changes",
+              "[physics][native][constraint][velocity-drive]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.world.gravity = {};
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8825).Value()).HasValue());
+        PhysicsBodyDescriptor body;
+        body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1};
+        const auto first = world->CreateSceneBody({body, false, PhysicsInitialBodyActivity::Sleeping}).Value();
+        body.pose.translation = {2, 0, 0};
+        const auto second = world->CreateSceneBody({body, false, PhysicsInitialBodyActivity::Sleeping}).Value();
+        PhysicsConstraintDescriptor joint;
+        joint.first = {first, {{1, 0, 0}, {}}};
+        joint.second = PhysicsBodyAnchor{second, {{-1, 0, 0}, {}}};
+        joint.parameters = PhysicsSliderConstraint{};
+        const auto handle = world->CreateSceneConstraint(joint).Value();
+        REQUIRE(world->ConfigureJointVelocityDrive(handle, PhysicsSliderVelocityDrive{1, 6}).HasValue());
+        for (const auto endpoint : {first, second})
+            REQUIRE(world->ReadSceneBodyReconciliation(endpoint).Value().state.activity == PhysicsBodyActivity::Awake);
+
+        struct Probe final {
+            PhysicsWorld &owner;
+            ConstraintHandle handle;
+            bool rejected{};
+        } probe{*world, handle};
+
+        const auto observe = [](void *context, PhysicsTickPhase phase, std::uint64_t) noexcept {
+            if (phase != PhysicsTickPhase::ApplyDeferredPreStep)
+                return;
+            auto &state = *static_cast<Probe *>(context);
+            const auto update = state.owner.ConfigureJointVelocityDrive(state.handle, std::nullopt);
+            state.rejected = update.HasError() && update.ErrorValue().code.Value() == PhysicsErrors::InvalidState.code.Value();
+        };
+        REQUIRE(world
+                    ->AdvanceFixedTick({.simulationTick = 1,
+                                        .sceneGeneration = 47,
+                                        .fixedDelta = Duration::FromNanoseconds(16'666'667),
+                                        .observer = {&probe, observe}})
+                    .HasValue());
+        CHECK(probe.rejected);
+        const auto left = world->ReadSceneBodyReconciliation(first).Value().state.linearVelocity;
+        const auto right = world->ReadSceneBodyReconciliation(second).Value().state.linearVelocity;
+        CHECK(std::abs(left.x + 0.1F) < 0.001F);
+        CHECK(std::abs(right.x - 0.1F) < 0.001F);
+        CHECK(Math::Length(left + right) < 1.0e-5F);
+    }
+
+    TEST_CASE("Velocity drives reject wrong units and stale, foreign or unpublished owners",
+              "[physics][native][constraint][velocity-drive]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8823).Value()).HasValue());
+        PhysicsBodyDescriptor body;
+        body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1};
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = world->CreateSceneBody({body}).Value();
+        const PhysicsHingeVelocityDrive angular{1, 1};
+        const PhysicsSliderVelocityDrive linear{1, 1};
+        const auto fixed = world->CreateSceneConstraint(joint).Value();
+        Test::RequireError(world->ConfigureJointVelocityDrive(fixed, angular), PhysicsErrors::OperationUnsupported);
+        REQUIRE(world->DestroySceneConstraint(fixed).HasValue());
+        joint.parameters = PhysicsSliderConstraint{};
+        const auto slider = world->CreateSceneConstraint(joint).Value();
+        Test::RequireError(world->ConfigureJointVelocityDrive(slider, angular), PhysicsErrors::DescriptorInvalid);
+        REQUIRE(world->ConfigureJointVelocityDrive(slider, linear).HasValue());
+        REQUIRE(world->DestroySceneConstraint(slider).HasValue());
+        joint.parameters = PhysicsHingeConstraint{};
+        const auto hinge = world->CreateSceneConstraint(joint).Value();
+        Test::RequireError(world->ConfigureJointVelocityDrive(slider, linear), PhysicsErrors::HandleStale);
+        Test::RequireError(world->ConfigureJointVelocityDrive(hinge, linear), PhysicsErrors::DescriptorInvalid);
+        Test::RequireError(world->ConfigureJointVelocityDrive({}, angular), PhysicsErrors::HandleMalformed);
+        auto stale = hinge;
+        ++stale.slot.generation;
+        Test::RequireError(world->ConfigureJointVelocityDrive(stale, angular), PhysicsErrors::HandleStale);
+        auto foreign = hinge;
+        foreign.world = PhysicsWorldId::Create(8824).Value();
+        Test::RequireError(world->ConfigureJointVelocityDrive(foreign, angular), PhysicsErrors::HandleWorldMismatch);
+        bool rejected{};
+        std::thread worker([&] {
+            auto result = world->ConfigureJointVelocityDrive(hinge, angular);
+            rejected = result.HasError() && result.ErrorValue().code.Value() == PhysicsErrors::ThreadAffinityViolation.code.Value();
+        });
+        worker.join();
+        CHECK(rejected);
+        {
+            auto pending = world->PrepareSceneGroup({}, {}).Value();
+            Test::RequireError(world->ConfigureJointVelocityDrive(hinge, angular), PhysicsErrors::InvalidState);
+        }
+        REQUIRE(world->ConfigureJointVelocityDrive(hinge, angular).HasValue());
+        world->Shutdown();
+        Test::RequireError(world->ConfigureJointVelocityDrive(hinge, std::nullopt), PhysicsErrors::InvalidState);
     }
 
     TEST_CASE("Fixed-joint breaks stage both channels exactly once before returning slots", "[physics][native][constraint][joint-break]") {

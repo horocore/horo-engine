@@ -159,6 +159,10 @@ namespace Horo::Physics::Detail {
         }
     };
 
+    /** @brief Applies an admitted bounded velocity drive to an exact single-axis resident joint. */
+    [[nodiscard]] Result<void> ConfigureCanonicalJointVelocityDrive(CanonicalWorldHandle world, ConstraintHandle joint,
+                                                                    std::optional<PhysicsJointVelocityDrive> drive);
+
     /** @brief Changes an exact resident runtime fixed joint's owner-lane monitoring policy. */
     [[nodiscard]] Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle world, ConstraintHandle joint,
                                                             std::optional<PhysicsJointBreakLimits> limits);

@@ -2,6 +2,7 @@
 #include "../../internal/PhysicsStaticTileExecution.h"
 #include "../../state/construction/plans/PhysicsStateConstructionPlans.h"
 #include "../settings/PhysicsWorldBindingValidation.h"
+#include "Horo/Physics/PhysicsBodyDynamics.h"
 
 #include <algorithm>
 #include <array>
@@ -373,21 +374,52 @@ namespace Horo::Physics {
                 return Result<void>::Failure(MakeError(PhysicsErrors::QuerySnapshotStale));
             return Result<void>::Success();
         }
+
+        /** @brief Require an exact owner and an idle native world before accepting any transient joint policy. */
+        [[nodiscard]] Result<void> CheckJointPolicyChange(const auto &owner, ConstraintHandle constraint) {
+            if (owner.runtime->ownerThread != std::this_thread::get_id())
+                return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+            if (owner.state == PhysicsWorldState::ActiveNull)
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+            if (!owner.HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(owner.native))
+                return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+            if (auto valid = ValidatePhysicsHandleOwner(constraint, owner.identity); valid.HasError())
+                return valid;
+            if (owner.runtime->stateBuild)
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::ProfileUnsupported, "Snapshot profiles cannot restore runtime joint policies."));
+            return Result<void>::Success();
+        }
+
+        /** @brief A drive may brake at zero speed. Effort must be positive and stay in the canonical dynamics range. */
+        [[nodiscard]] bool ValidVelocityDrive(const PhysicsHingeVelocityDrive &drive) noexcept {
+            return std::isfinite(drive.targetRadiansPerSecond) && std::abs(drive.targetRadiansPerSecond) <= MaximumPhysicsAngularSpeed &&
+                   drive.maximumTorqueNewtonMeters > 0 && drive.maximumTorqueNewtonMeters <= MaximumPhysicsTorqueNewtonMeters;
+        }
+
+        /** @brief Slider targets use linear speed and force bounds, independent of angular policy. */
+        [[nodiscard]] bool ValidVelocityDrive(const PhysicsSliderVelocityDrive &drive) noexcept {
+            return std::isfinite(drive.targetMetersPerSecond) && std::abs(drive.targetMetersPerSecond) <= MaximumPhysicsLinearSpeed &&
+                   drive.maximumForceNewtons > 0 && drive.maximumForceNewtons <= MaximumPhysicsForceNewtons;
+        }
     }  // namespace
+
+    /** @copydoc PhysicsWorld::ConfigureJointVelocityDrive */
+    Result<void> PhysicsWorld::ConfigureJointVelocityDrive(ConstraintHandle constraint, std::optional<PhysicsJointVelocityDrive> drive) {
+        if (auto ready = CheckJointPolicyChange(*impl_, constraint); ready.HasError())
+            return ready;
+        if (drive && !std::visit([](const auto &value) {
+            return ValidVelocityDrive(value);
+        }, *drive))
+            return Result<void>::Failure(
+                MakeError(PhysicsErrors::DescriptorInvalid, "Expected a bounded joint speed and a positive force or torque cap."));
+        return Detail::ConfigureCanonicalJointVelocityDrive(impl_->native, constraint, drive);
+    }
 
     /** @copydoc PhysicsWorld::ConfigureJointBreak */
     Result<void> PhysicsWorld::ConfigureJointBreak(ConstraintHandle constraint, std::optional<PhysicsJointBreakLimits> limits) {
-        if (impl_->runtime->ownerThread != std::this_thread::get_id())
-            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
-        if (impl_->state == PhysicsWorldState::ActiveNull)
-            return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
-            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
-        if (auto valid = ValidatePhysicsHandleOwner(constraint, impl_->identity); valid.HasError())
-            return valid;
-        if (impl_->runtime->stateBuild)
-            return Result<void>::Failure(
-                MakeError(PhysicsErrors::ProfileUnsupported, "Snapshot profiles cannot restore joint break policies."));
+        if (auto ready = CheckJointPolicyChange(*impl_, constraint); ready.HasError())
+            return ready;
         if (limits) {
             const auto valid = [](std::optional<double> value) {
                 return !value || (std::isfinite(*value) && *value > 0);

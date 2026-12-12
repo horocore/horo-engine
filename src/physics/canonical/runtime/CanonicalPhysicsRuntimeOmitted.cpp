@@ -141,6 +141,11 @@ namespace Horo::Physics::Detail {
         return Result<CanonicalSceneBodyBatch>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
     }
 
+    /** @copydoc ConfigureCanonicalJointVelocityDrive */
+    Result<void> ConfigureCanonicalJointVelocityDrive(CanonicalWorldHandle, ConstraintHandle, std::optional<PhysicsJointVelocityDrive>) {
+        return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
     /** @copydoc ConfigureCanonicalJointBreak */
     Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle, ConstraintHandle, std::optional<PhysicsJointBreakLimits>) {
         return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));

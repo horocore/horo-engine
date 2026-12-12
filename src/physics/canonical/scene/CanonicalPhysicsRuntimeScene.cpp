@@ -833,6 +833,74 @@ namespace Horo::Physics::Detail {
         return PrepareLockedConstraint(*static_cast<CanonicalWorld *>(world.value), owner, descriptor, bodies.Value(), &creation);
     }
 
+    namespace {
+        /** @brief Reset cached impulses only when the requested motor policy actually changes. */
+        [[nodiscard]] bool SetVelocityDrive(JPH::HingeConstraint &hinge, const PhysicsHingeVelocityDrive *drive) noexcept {
+            auto &settings = hinge.GetMotorSettings();
+            const auto mode = drive ? JPH::EMotorState::Velocity : JPH::EMotorState::Off;
+            if (hinge.GetMotorState() == mode && (!drive || (hinge.GetTargetAngularVelocity() == drive->targetRadiansPerSecond &&
+                                                             settings.mMaxTorqueLimit == drive->maximumTorqueNewtonMeters)))
+                return false;
+            if (drive)
+                settings.SetTorqueLimit(drive->maximumTorqueNewtonMeters);
+            hinge.SetTargetAngularVelocity(drive ? drive->targetRadiansPerSecond : 0.0F);
+            hinge.SetMotorState(mode);
+            return true;
+        }
+
+        /** @brief Apply a symmetric force cap and signed relative linear speed. */
+        [[nodiscard]] bool SetVelocityDrive(JPH::SliderConstraint &slider, const PhysicsSliderVelocityDrive *drive) noexcept {
+            auto &settings = slider.GetMotorSettings();
+            const auto mode = drive ? JPH::EMotorState::Velocity : JPH::EMotorState::Off;
+            if (slider.GetMotorState() == mode && (!drive || (slider.GetTargetVelocity() == drive->targetMetersPerSecond &&
+                                                              settings.mMaxForceLimit == drive->maximumForceNewtons)))
+                return false;
+            if (drive)
+                settings.SetForceLimit(drive->maximumForceNewtons);
+            slider.SetTargetVelocity(drive ? drive->targetMetersPerSecond : 0.0F);
+            slider.SetMotorState(mode);
+            return true;
+        }
+    }  // namespace
+
+    /** @copydoc ConfigureCanonicalJointVelocityDrive */
+    Result<void> ConfigureCanonicalJointVelocityDrive(CanonicalWorldHandle world, ConstraintHandle joint,
+                                                      std::optional<PhysicsJointVelocityDrive> drive) {
+        if (!world.value)
+            return Result<void>::Failure(MakeError(PhysicsErrors::WorldInvalid));
+        auto &canonical = *static_cast<CanonicalWorld *>(world.value);
+        auto &records = canonical.scene.constraints;
+        const auto found = std::ranges::find(records, joint, &CanonicalSceneConstraintRecord::handle);
+        if (found == records.end())
+            return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
+        auto &native = static_cast<JPH::TwoBodyConstraint &>(*found->constraint.GetPtr());
+        if (drive && !native.GetBody1()->IsDynamic() && !native.GetBody2()->IsDynamic())
+            return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported, "A velocity drive needs a dynamic endpoint."));
+
+        bool changed{};
+        if (native.GetSubType() == JPH::EConstraintSubType::Hinge) {
+            const auto *target = drive ? std::get_if<PhysicsHingeVelocityDrive>(&*drive) : nullptr;
+            if (drive && !target)
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A hinge requires an angular velocity drive."));
+            changed = SetVelocityDrive(static_cast<JPH::HingeConstraint &>(native), target);
+        } else if (native.GetSubType() == JPH::EConstraintSubType::Slider) {
+            const auto *target = drive ? std::get_if<PhysicsSliderVelocityDrive>(&*drive) : nullptr;
+            if (drive && !target)
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A slider requires a linear velocity drive."));
+            changed = SetVelocityDrive(static_cast<JPH::SliderConstraint &>(native), target);
+        } else {
+            return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported, "Velocity drives require a hinge or slider."));
+        }
+        if (changed) {
+            native.ResetWarmStart();
+            auto &interface = canonical.native.system->GetBodyInterface();
+            for (const auto *body : {native.GetBody1(), native.GetBody2()})
+                if (body->IsDynamic())
+                    interface.ActivateBody(body->GetID());
+        }
+        return Result<void>::Success();
+    }
+
     /** @copydoc ConfigureCanonicalJointBreak */
     Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle world, ConstraintHandle joint,
                                               std::optional<PhysicsJointBreakLimits> limits) {

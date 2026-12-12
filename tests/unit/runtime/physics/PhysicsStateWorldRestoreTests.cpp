@@ -170,6 +170,22 @@ namespace Horo::Physics::StateTest {
         }
     }
 
+    TEST_CASE("Snapshot-bound worlds refuse transient velocity drive caps without changing resident joint state",
+              "[physics][native][state][velocity-drive]") {
+        WorldFixture fixture;
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = fixture.bodies[1].body;
+        joint.parameters = PhysicsHingeConstraint{};
+        const auto hinge = Take(fixture.world->CreateSceneConstraint(joint));
+        const auto before = Take(fixture.world->ReadSceneJointState(hinge));
+        Test::RequireError(fixture.world->ConfigureJointVelocityDrive(hinge, PhysicsHingeVelocityDrive{1, 1}),
+                           PhysicsErrors::ProfileUnsupported);
+        CHECK(Take(fixture.world->ReadSceneJointState(hinge)).coordinate == before.coordinate);
+        Check(fixture.world->DestroySceneConstraint(hinge));
+        static_cast<void>(fixture.Configure());
+        REQUIRE(fixture.Capture().IsValid());
+    }
+
     TEST_CASE("Required state tracking refuses unencodable joints before direct or grouped publication",
               "[physics][native][state][multi-axis]") {
         WorldFixture fixture;

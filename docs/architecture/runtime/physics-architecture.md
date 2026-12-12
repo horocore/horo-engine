@@ -326,12 +326,42 @@ or reject queued intent rather than treating numeric coordinates as durable iden
 around each anchor frame's local `+Y`, with local `+X` defining the zero-angle
 reference. A slider translates along each frame's local `+X`, with local `+Y`
 fixing orientation. Hinge limits are finite within `[-pi, 0]` and `[0, pi]`;
-slider limits are finite and bracket zero. The limits are hard; motors, springs,
-friction and break behavior on these axes remain unsupported. `ReadSceneJointState` returns a
+slider limits are finite and bracket zero. These limits remain hard during
+velocity control. `ReadSceneJointState` returns a
 non-owning owner-thread copy of the current signed angle in radians or displacement
 in meters. Fixed and distance joints return `OperationUnsupported` for that query.
 The serializable Scene producer still supports fixed and distance only; hinge and
 slider are runtime-only until a separate authored schema and migration are defined.
+
+### Runtime hinge and slider velocity drives
+
+Call `PhysicsWorld::ConfigureJointVelocityDrive` on the owner thread between
+joined steps, with no pending scene group. A drive persists on that exact
+joint until replaced, disabled or retired. Existing joints start undriven.
+The target is the signed rate of the coordinate from `ReadSceneJointState`.
+A positive target moves the second frame relative to the first. With a world
+anchor, the dynamic first body therefore moves in the opposite direction.
+
+| Drive | Target range | Symmetric motor effort cap |
+| --- | --- | --- |
+| `PhysicsHingeVelocityDrive` | −100 to 100 rad/s | Positive, at most 10⁹ N·m |
+| `PhysicsSliderVelocityDrive` | −500 to 500 m/s | Positive, at most 10⁹ N |
+
+A zero target brakes within the cap. Passing `std::nullopt` disables the
+motor and allows coasting. Changing the drive clears that joint's cached
+impulses and wakes dynamic endpoints. Repeating the same settings preserves
+the cache. The cap bounds motor impulse per step to effort times fixed delta.
+Hard limit reactions, collisions and other forces can change the total.
+The target is subject to body safety settings and solver constraints.
+
+At least one endpoint must be dynamic to enable a drive. Wrong units,
+out-of-range values and stale identities leave the prior drive unchanged.
+Runtime snapshot profiles reject these changes with `ProfileUnsupported`
+because the existing state format cannot reconstruct effort caps.
+Position targets, springs, friction and break policies on these axes remain
+unsupported. Rebuild consumers of `PhysicsWorld.h`. Existing descriptors,
+scene data and snapshot wire versions require no migration. Headless checks
+use `[velocity-drive]` in `HoroPhysicsTests` and `HoroPhysicsStateWorldTests`.
 
 ### Runtime fixed-joint break monitoring
 

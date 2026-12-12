@@ -44,6 +44,21 @@ namespace Horo::Character::Detail {
 namespace Horo::Physics {
     class PhysicsSceneActivationParticipant;
 
+    /** @brief Signed hinge coordinate speed in radians per second and symmetric motor torque cap in newton metres. */
+    struct PhysicsHingeVelocityDrive final {
+        float targetRadiansPerSecond{};
+        float maximumTorqueNewtonMeters{};
+    };
+
+    /** @brief Signed slider coordinate speed in metres per second and symmetric motor force cap in newtons. */
+    struct PhysicsSliderVelocityDrive final {
+        float targetMetersPerSecond{};
+        float maximumForceNewtons{};
+    };
+
+    /** @brief Runtime velocity control in the same signed coordinate as ReadSceneJointState. */
+    using PhysicsJointVelocityDrive = std::variant<PhysicsHingeVelocityDrive, PhysicsSliderVelocityDrive>;
+
     /** @brief Owned authored collider projection; native compound path ordinals are
      * never authored identity. */
     struct PhysicsSceneColliderBinding final {
@@ -708,6 +723,16 @@ namespace Horo::Physics {
          * copy retains no joint lease.
          */
         [[nodiscard]] Result<PhysicsJointState> ReadSceneJointState(ConstraintHandle constraint) const;
+
+        /**
+         * @brief Sets or disables a persistent velocity drive on an exact resident hinge or slider.
+         * @param constraint World-scoped joint handle. @param drive Matching target and positive effort cap, or empty to disable.
+         * @return Success or a typed lifecycle, identity, descriptor, unsupported joint or snapshot profile error.
+         * @pre Owner thread between joined ticks with no pending scene group.
+         * @details Targets obey the canonical angular or linear speed bound. Caps obey the corresponding torque or force bound.
+         * A zero target brakes. Changes wake dynamic endpoints. Existing joint limits remain active. Rejection preserves the drive.
+         */
+        [[nodiscard]] Result<void> ConfigureJointVelocityDrive(ConstraintHandle constraint, std::optional<PhysicsJointVelocityDrive> drive);
 
         /** @brief Maximum simultaneous monitored fixed joints and worst-case events in a world. */
         static constexpr std::size_t MaximumBreakableJoints = 256;
