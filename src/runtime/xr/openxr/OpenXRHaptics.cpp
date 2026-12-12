@@ -165,19 +165,20 @@ namespace Horo::XR::OpenXRInternal {
         if (sampling_)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{sampling_};
-        const auto current = Current(session);
-        if (current.HasError())
-            return Result<void>::Failure(current.ErrorValue());
-        if (hapticSessionLost_)
-            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "The OpenXR vibration session is retiring."));
         const auto hand = HapticHand(role);
         if (!hand || !std::isfinite(vibration.amplitude) || vibration.amplitude < 0.0F || vibration.amplitude > 1.0F ||
             vibration.duration.ToNanoseconds() <= 0)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         auto &action = haptics_[*hand];
+        // The first owner check can itself deliver a focus or device cancellation.
+        const Operation submission{action.submitting};
+        const auto current = Current(session);
+        if (current.HasError())
+            return Result<void>::Failure(current.ErrorValue());
+        if (hapticSessionLost_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "The OpenXR vibration session is retiring."));
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Previous vibration cancellation is pending."));
-        const Operation submission{action.submitting};
         if (auto available = ValidateHapticSource(*hand); available.HasError()) {
             // A lost binding can precede the device event. Retire the old effect before accepting a rebound source.
             action.stopRequested |= action.submitted;
@@ -198,9 +199,16 @@ namespace Horo::XR::OpenXRInternal {
             ObserveHapticSessionStatus(result);
             return Result<void>::Failure(HapticFailure("submit vibration", result));
         }
+        // An accepted native effect remains ours to stop if final host validation revokes its owner.
+        if (!action.stopRequested) {
+            if (auto valid = ValidateOwner(); valid.HasError()) {
+                action.stopRequested = true;
+                return valid;
+            }
+        }
         if (action.stopRequested)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Vibration cancellation is pending."));
-        return ValidateOwner();
+        return Result<void>::Success();
     }
 
     /** @copydoc OpenXRActionBindings::StopNativeHaptic */

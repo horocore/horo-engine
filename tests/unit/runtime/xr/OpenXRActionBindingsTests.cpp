@@ -645,6 +645,47 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR haptic admission observes cancellation throughout host validation", "[xr][openxr][haptics]") {
+        ActionFixture fixture;
+        const std::array catalog{LeftVibration};
+        REQUIRE(fixture.Create(catalog).HasValue());
+        auto &native = fixture.script.haptic;
+        fixture.script.currentProfiles[0] = native.suggestedProfile;
+        native.boundCount = 1;
+        const auto session = fixture.session.Request().candidate;
+        unsigned expectedApplies = 1;
+        SECTION("cancellation during the initial session check prevents submission") {
+            expectedApplies = 0;
+            fixture.session.fence.onValidate = [&] {
+                fixture.owner.RequestHapticCancellation(LeftVibration.role);
+            };
+        }
+        SECTION("cancellation during final validation prevents acknowledgement") {
+            fixture.session.fence.onValidate = [&] {
+                if (native.applies)
+                    fixture.owner.RequestHapticCancellation(LeftVibration.role);
+            };
+        }
+        SECTION("stale owner after submission leaves a stop obligation") {
+            native.onApply = [&] {
+                fixture.session.script.stale = true;
+            };
+        }
+        CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == expectedApplies);
+        fixture.session.fence.onValidate = {};
+        fixture.session.script.stale = false;
+        native.onApply = {};
+        if (expectedApplies)
+            CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
+        CHECK(native.applies == expectedApplies);
+        REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
+        CHECK(native.stops == expectedApplies);
+        REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(native.stops == expectedApplies + 1);
+    }
+
     TEST_CASE("OpenXR revocation inside native output cannot acknowledge an expired owner", "[xr][openxr][haptics]") {
         ActionFixture fixture;
         const std::array catalog{LeftVibration};
