@@ -6,10 +6,16 @@
  */
 
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Foundation/JobHandle.h"
 #include "Horo/VirtualTexture/PageStore.h"
 #include "Horo/VirtualTexture/TextureReference.h"
 
 #include <atomic>
+#include <optional>
+
+namespace Horo {
+    class JobSystem;
+}  // namespace Horo
 
 namespace Horo::VirtualTexture {
     /** @brief Process-local admission identity. Reopening identical content creates a distinct provider lifetime. */
@@ -106,9 +112,42 @@ namespace Horo::VirtualTexture {
 
     private:
         friend class PageProvider;
+        friend class PageReadJob;
         struct Reservation;
+        /** @brief Decodes while the caller continues to hold admission. */
+        static Result<PageReadResult> Decode(const Reservation *read);
         explicit PageReadHandle(std::unique_ptr<Reservation> reservation) noexcept;
         std::unique_ptr<Reservation> reservation_;
+    };
+
+    class PageProvider;
+
+    /** @brief Single-owner CPU job. Abandonment discards output without waiting for a worker. */
+    class PageReadJob final {
+    public:
+        PageReadJob(const PageReadJob &) = delete;
+        PageReadJob &operator=(const PageReadJob &) = delete;
+        PageReadJob(PageReadJob &&) noexcept = default;
+        PageReadJob &operator=(PageReadJob &&) noexcept = default;
+
+        /** @brief Returns scheduler progress and terminal evidence, or no snapshot after consumption. */
+        [[nodiscard]] std::optional<JobSnapshot> Snapshot() const;
+        /** @brief Revokes delivery and requests cancellation without joining. Safe to repeat. */
+        void Cancel();
+        /**
+         * @brief Polls once at the owner safe point without waiting or helping a worker.
+         * @param active Current provider selected by the owner.
+         * @param expected Current pending request, including the owner's operation ID.
+         * @return Empty while pending. A page or error consumes the job and releases its output slot.
+         * @pre Serialize access to this handle and provider replacement on the owner thread.
+         */
+        [[nodiscard]] Result<std::optional<PageReadResult>> Poll(const PageProvider &active, const PageReadRequest &expected);
+
+    private:
+        friend class PageProvider;
+        struct Operation;
+        explicit PageReadJob(std::shared_ptr<Operation> operation) noexcept : operation_(std::move(operation)) {}
+        std::shared_ptr<Operation> operation_;
     };
 
     /** @brief Thread-safe in-memory provider pinned to one generation. No mutable selector or path lookup. */
@@ -167,6 +206,15 @@ namespace Horo::VirtualTexture {
          * @return A move-only reservation or an immediate admission error.
          */
         [[nodiscard]] Result<PageReadHandle> BeginRead(PageReadRequest request, CancellationToken cancellation = {}) const;
+        /**
+         * @brief Reserves a page through delivery and schedules its verification and decode.
+         * @param jobs Host-owned bounded CPU scheduler with nonblocking background admission.
+         * @param request Exact operation identity and output ceiling.
+         * @param cancellation Parent signal observed through owner delivery.
+         * @return Exclusive job or a typed provider or scheduler admission error.
+         */
+        [[nodiscard]] Result<PageReadJob> ReadAsync(const JobSystem &jobs, PageReadRequest request,
+                                                     CancellationToken cancellation = {}) const;
         /** @copydoc Assets::IAssetProvider::Exists */
         [[nodiscard]] Result<bool> Exists(Assets::AssetId id, const CancellationToken &cancellation) const override;
         /** @copydoc Assets::IAssetProvider::Load */

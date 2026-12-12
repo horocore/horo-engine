@@ -184,6 +184,16 @@ new work and invalidates queued reads. Already returned bytes belong to the
 caller. The host chooses which published generation to install and schedules
 decoding off the frame thread.
 
+For scheduled CPU reads, the host supplies a bounded Foundation job system
+to `ReadAsync`. One background job verifies and decodes one page. Its
+reservation covers queue time, execution and unconsumed output. The owner
+may inspect progress and poll with the current provider and pending request.
+An empty successful poll keeps the job pending. Delivery checks cancellation
+and freshness again even after the job succeeds. Dropping the handle revokes
+delivery. A queued callback holds only a weak reference, and a running worker
+pins the generation until it returns. The host owns scheduler shutdown and
+any subsequent upload or transcode.
+
 For CPU replacement the host serializes access to one `PageProviderSlot`
 per logical texture. `Begin` reserves the sole candidate under the remaining
 envelope budget. `Prepare` runs on a worker against one bounded publication.

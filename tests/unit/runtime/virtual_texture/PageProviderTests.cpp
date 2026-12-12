@@ -1,4 +1,5 @@
 #include "Horo/Assets/AssetArchive.h"
+#include "Horo/Foundation/JobSystem.h"
 #include "Horo/VirtualTexture/PageProvider.h"
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "RecordingImmutableFiles.h"
@@ -6,6 +7,7 @@
 #include <array>
 #include <barrier>
 #include <catch2/catch_test_macros.hpp>
+#include <latch>
 #include <thread>
 #include <utility>
 
@@ -55,6 +57,124 @@ namespace Horo::VirtualTexture {
             }
         };
     }  // namespace
+
+    TEST_CASE("Scheduled page output retains its only slot until owner delivery", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystem jobs;
+        auto job = provider->ReadAsync(jobs, fixture.request).Value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        const auto snapshot = job.Snapshot();
+        REQUIRE(snapshot);
+        CHECK(snapshot->state == JobState::Succeeded);
+        CHECK(snapshot->progress.phase == "page.decode");
+        CHECK(snapshot->progress.value == 1.0F);
+        CHECK(provider->BeginRead(fixture.request).HasError());
+        CHECK(provider->Load(fixture.source.asset, {}).HasError());
+        auto result = job.Poll(*provider, fixture.request);
+        REQUIRE(result.HasValue());
+        REQUIRE(result.Value());
+        CHECK(provider->Matches(fixture.request, *result.Value()));
+        CHECK(result.Value()->bytes.front() == std::byte{127});
+        CHECK_FALSE(job.Snapshot());
+        CHECK(job.Poll(*provider, fixture.request).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("Scheduled pages release admission on scheduler or provider rejection", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        JobSystemConfig config;
+        config.priorityQueues[2].capacity = 0;
+        JobSystem jobs(config);
+        auto small = fixture.request;
+        --small.maximumResultBytes;
+        const auto rejected = provider->ReadAsync(jobs, small);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+        CHECK(provider->ReadAsync(jobs, fixture.request).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+        jobs.Shutdown(ShutdownPolicy::Cancel);
+        CHECK(provider->ReadAsync(jobs, fixture.request).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("Queued page delivery never waits for the busy CPU worker", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        std::latch entered{1}, release{1};
+        JobSystem jobs;
+        auto blocker = jobs.Submit({}, [&](const CancellationToken &) {
+            entered.count_down();
+            release.wait();
+        });
+        REQUIRE(blocker.HasValue());
+        struct ReleaseWorker {
+            std::latch &gate;
+            ~ReleaseWorker() { gate.count_down(); }
+        } guard{release};
+        entered.wait();
+        CancellationSource stop;
+        {
+            auto job = provider->ReadAsync(jobs, fixture.request, stop.Token()).Value();
+            REQUIRE(job.Snapshot()->state == JobState::Queued);
+            const auto pending = job.Poll(*provider, fixture.request);
+            REQUIRE(pending.HasValue());
+            CHECK_FALSE(pending.Value());
+            CHECK(provider->BeginRead(fixture.request).HasError());
+            SECTION("abandon") {}
+            SECTION("cancel") {
+                job.Cancel();
+                job.Cancel();
+                CHECK(provider->BeginRead(fixture.request).HasValue());
+            }
+            SECTION("parent cancellation") {
+                stop.RequestCancellation();
+                const auto cancelled = job.Poll(*provider, fixture.request);
+                REQUIRE(cancelled.HasError());
+                CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+                CHECK(provider->BeginRead(fixture.request).HasValue());
+            }
+            SECTION("shutdown") {
+                provider->Shutdown();
+                CHECK(job.Poll(*provider, fixture.request).HasError());
+                return;
+            }
+        }
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("Owner rejects obsolete scheduled pages even after successful decode", "[vtx][provider][async-page]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        const auto original = fixture.request;
+        CancellationSource stop;
+        JobSystem jobs;
+        auto job = provider->ReadAsync(jobs, original, stop.Token()).Value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(job.Snapshot()->state == JobState::Succeeded);
+        SECTION("same bytes reopened") {
+            const auto replacement = fixture.Create();
+            CHECK(job.Poll(*replacement, original).HasError());
+        }
+        SECTION("newer request") {
+            ++fixture.request.operation;
+            CHECK(job.Poll(*provider, fixture.request).HasError());
+        }
+        SECTION("cancelled parent") {
+            stop.RequestCancellation();
+            const auto cancelled = job.Poll(*provider, original);
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        }
+        SECTION("provider retired") {
+            provider->Shutdown();
+            CHECK(job.Poll(*provider, original).HasError());
+            return;
+        }
+        CHECK_FALSE(job.Snapshot());
+        CHECK(provider->BeginRead(original).HasValue());
+    }
 
     TEST_CASE("An owned page read decodes the exact range and echoes the worker identity", "[vtx][provider]") {
         ProviderFixture fixture;

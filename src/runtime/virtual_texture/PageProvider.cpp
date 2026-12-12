@@ -1,5 +1,6 @@
 #include "Horo/VirtualTexture/PageProvider.h"
 
+#include "Horo/Foundation/JobSystem.h"
 #include "TextureCompatibility.h"
 
 #include <algorithm>
@@ -77,8 +78,13 @@ namespace Horo::VirtualTexture {
 
     /** @copydoc PageReadHandle::Complete */
     Result<PageReadResult> PageReadHandle::Complete() {
-        using Return = Result<PageReadResult>;
         const auto read = std::move(reservation_);
+        return Decode(read.get());
+    }
+
+    /** @copydoc PageReadHandle::Decode */
+    Result<PageReadResult> PageReadHandle::Decode(const Reservation *read) {
+        using Return = Result<PageReadResult>;
         if (!read || read->owner->closed.load())
             return Return::Failure(MakeError(PageReadErrors::Closed));
         if (read->cancellation.IsCancellationRequested())
@@ -100,6 +106,91 @@ namespace Horo::VirtualTexture {
             if (read->cancellation.IsCancellationRequested())
                 return Return::Failure(MakeError(ExtractionCancelled));
             return Return::Success(std::move(result));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    struct PageReadJob::Operation final {
+        PageReadHandle read;
+        JobHandle job;
+        std::optional<PageReadResult> output;
+
+        explicit Operation(PageReadHandle handle) : read(std::move(handle)) {}
+    };
+
+    /** @copydoc PageReadJob::Snapshot */
+    std::optional<JobSnapshot> PageReadJob::Snapshot() const {
+        return operation_ ? operation_->job.Snapshot() : std::nullopt;
+    }
+
+    /** @copydoc PageReadJob::Cancel */
+    void PageReadJob::Cancel() {
+        if (auto operation = std::move(operation_))
+            (void)operation->job.RequestCancel();
+    }
+
+    /** @copydoc PageReadJob::Poll */
+    Result<std::optional<PageReadResult>> PageReadJob::Poll(const PageProvider &active, const PageReadRequest &expected) {
+        using Return = Result<std::optional<PageReadResult>>;
+        if (!operation_)
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        const auto &read = *operation_->read.reservation_;
+        if (read.cancellation.IsCancellationRequested()) {
+            Cancel();
+            return Return::Failure(MakeError(ExtractionCancelled));
+        }
+        if (expected != read.request || active.Identity() != read.request.generation) {
+            Cancel();
+            return Return::Failure(MakeError(ImportErrors::Stale));
+        }
+        const auto snapshot = Snapshot();
+        if (snapshot && !snapshot->terminalResult)
+            return Return::Success(std::nullopt);
+
+        // Only a terminal scheduler snapshot synchronizes access to the worker's output.
+        const auto operation = std::move(operation_);
+        if (!snapshot)
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        const auto &terminal = *snapshot->terminalResult;
+        if (terminal.state == JobState::Cancelled)
+            return Return::Failure(MakeError(ExtractionCancelled));
+        if (terminal.error)
+            return Return::Failure(*terminal.error);
+        if (!operation->output || !active.Matches(expected, *operation->output))
+            return Return::Failure(MakeError(ImportErrors::Stale));
+        return Return::Success(std::move(operation->output));
+    }
+
+    /** @copydoc PageProvider::ReadAsync */
+    Result<PageReadJob> PageProvider::ReadAsync(const JobSystem &jobs, PageReadRequest request, CancellationToken cancellation) const {
+        using Return = Result<PageReadJob>;
+        auto read = BeginRead(request, cancellation);
+        if (read.HasError())
+            return Return::Failure(read.ErrorValue());
+        try {
+            auto operation = std::make_shared<PageReadJob::Operation>(std::move(read).Value());
+            JobDescriptor descriptor;
+            descriptor.parentCancellation = std::move(cancellation);
+            descriptor.priority = JobPriority::Background;
+            auto job = jobs.SubmitContext(descriptor, [weak = std::weak_ptr{operation}](const JobExecutionContext &context) {
+                const auto work = weak.lock();
+                if (!work || context.Cancellation().IsCancellationRequested())
+                    return JobCancelled();
+                if (auto progress = context.UpdateProgress("page.decode", 0.0F); progress.HasError())
+                    return progress;
+                auto decoded = PageReadHandle::Decode(work->read.reservation_.get());
+                if (context.Cancellation().IsCancellationRequested())
+                    return JobCancelled();
+                if (decoded.HasError())
+                    return Result<void>::Failure(decoded.ErrorValue());
+                work->output.emplace(std::move(decoded).Value());
+                return context.UpdateProgress("page.decode", 1.0F);
+            });
+            if (job.HasError())
+                return Return::Failure(job.ErrorValue());
+            operation->job = std::move(job).Value();
+            return Return::Success(PageReadJob(std::move(operation)));
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(ImportErrors::Capacity));
         }
