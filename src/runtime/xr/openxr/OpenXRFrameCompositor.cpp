@@ -25,11 +25,11 @@ namespace Horo::XR::OpenXRInternal {
             return Result<T>::Success(std::bit_cast<T>(raw));
         }
 
-        /** @brief Preserves the view ordinals required by the OpenXR quad presentation ABI. */
-        [[nodiscard]] bool HasNativeQuadOrder(std::span<const XRViewDescriptor> views) noexcept {
+        /** @brief Preserves the view ordinals required by the OpenXR stereo and quad presentation ABIs. */
+        [[nodiscard]] bool HasNativeViewOrder(std::span<const XRViewDescriptor> views, bool quad) noexcept {
             constexpr std::array roles{XRViewRole::PrimaryLeft, XRViewRole::PrimaryRight, XRViewRole::FoveatedInsetLeft,
                                        XRViewRole::FoveatedInsetRight};
-            return std::ranges::equal(views, roles, {}, &XRViewDescriptor::role);
+            return std::ranges::equal(views, std::span{roles}.first(quad ? roles.size() : 2), {}, &XRViewDescriptor::role);
         }
 
         /** @brief Checks the two encoded inset projections against their peripheral counterparts. */
@@ -431,7 +431,7 @@ namespace Horo::XR::OpenXRInternal {
         if (plan.Configuration().type != layout || plan.Views().size() != native.Value().viewCount ||
             plan.Configuration().blendMode != XREnvironmentBlendMode::Opaque)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
-        if (quad && !HasNativeQuadOrder(plan.Views()))
+        if (!HasNativeViewOrder(plan.Views(), quad))
             return Result<void>::Failure(MakeError(XRErrors::ViewPlanInvalid));
         for (std::size_t index = 0; index < targets.size(); ++index) {
             const auto &target = targets[index];

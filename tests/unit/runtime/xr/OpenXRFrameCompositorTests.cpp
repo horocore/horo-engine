@@ -976,6 +976,34 @@ namespace Horo::Tests::OpenXR {
             }
         }
 
+        TEST_CASE("Native OpenXR preserves stereo eye order for bounded view plans", "[unit][xr][compositor]") {
+            CompositorFixture f;
+            f.Bind();
+            const auto frame = f.Begin();
+            const auto image = f.Acquire(frame);
+            const auto stereo = f.Plan(frame, image);
+            std::array views{stereo.Views()[0], stereo.Views()[1]};
+            std::swap(views[0].role, views[1].role);
+            const std::array images{image};
+            const auto reversed = XRViewRenderPlan::Create({.configuration = stereo.Configuration(),
+                                                            .predictedDisplayTime = f.frames.Snapshot().predictedDisplayTime,
+                                                            .views = views,
+                                                            .targets = stereo.Targets(),
+                                                            .acquiredImages = images},
+                                                           f.session, f.configuration, stereo.Configuration().revision,
+                                                           f.local.worldOriginRevision, 2, {XRViewAdmissionMode::BoundedNView, 4});
+            REQUIRE(reversed.HasValue());
+            f.images.complete = true;
+            REQUIRE(f.frames.Submit(frame, images) == XRFrameStatus::Ok);
+            REQUIRE(f.color.PollRelease().Value());
+            REQUIRE(f.frames.Release(frame, image) == XRFrameStatus::Ok);
+            const std::array owners{NativeProjectionTarget{&f.color, image}};
+            RequireFailureIdentity(f.compositor.EndProjection(frame, reversed.Value(), owners), XRErrors::ViewPlanInvalid);
+            CHECK(f.script.ends == 0);
+            REQUIRE(f.compositor.EndProjection(frame, stereo, owners).HasValue());
+            CHECK(f.script.ends == 1);
+        }
+
         TEST_CASE("Native OpenXR submits only complete valid quad projections", "[unit][xr][compositor][quad]") {
             enum class Submission {
                 Valid,
