@@ -2,6 +2,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/AuthoringModelTargets.cmake")
 
 add_library(HoroAudioApi STATIC
         audio/api/AudioAcousticQuery.cpp
+        audio/api/AudioAcousticPaths.cpp
         audio/api/AudioRoomTopology.cpp
         audio/api/AudioRaycastOcclusion.cpp
         audio/api/AudioAcousticMaterial.cpp
