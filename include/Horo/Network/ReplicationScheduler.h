@@ -59,6 +59,7 @@ namespace Horo::Network {
         ReplicationSelection status{};
         std::uint32_t age{}; /**< Continuous eligibility in ticks, capped at the configured service deadline. */
         ReplicationRecovery recovery{};
+        InterestQuery cut{}; /**< Exact scheduling scope and tick. A selection cannot be reused across cuts. */
     };
 
     /** @brief Accepted cost and bounded overload evidence for one committed cut. */
@@ -94,8 +95,8 @@ namespace Horo::Network {
         /**
          * @brief Reserve once per increasing tick. Input validation precedes any debit or output mutation.
          * @param cut Exact pinned peer, session, generation and committed tick.
-         * @param records Authorized records in strictly increasing object order, one per object.
-         * @param output Scratch with one slot per input. Only selected decisions may proceed to encoding.
+         * @param records Authorized records in strictly increasing slot order, one generation per slot.
+         * @param output One decision per input bound to this cut. Only selected records may proceed to encoding.
          * @param probe Optional owner-thread selection. Collection failure never changes the decision.
          * @return Aggregate charges, or a stale cut, malformed input or capacity failure.
          */

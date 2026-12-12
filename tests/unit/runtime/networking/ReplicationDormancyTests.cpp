@@ -33,8 +33,12 @@ namespace Horo::Network {
                 return ReplicationDormancy::Create(settings, cut, Activity(slot).authority.object, policy).Value();
             }
 
+            ReplicationDecision Decision(ReplicationSelection status = ReplicationSelection::Selected) const {
+                return {.object = activity.authority.object, .status = status, .cut = cut};
+            }
+
             void Send(ReplicationDormancy &ledger) const {
-                REQUIRE(ledger.CommitSent(cut, activity, {activity.authority.object, 0, ReplicationSelection::Selected}).HasValue());
+                REQUIRE(ledger.CommitSent(cut, activity, Decision()).HasValue());
             }
 
             ReplicationDormancy Sleeping() {
@@ -67,7 +71,7 @@ namespace Horo::Network {
         CHECK(wake.required);
         CHECK_FALSE(wake.fullState);
         for (const auto status : {ReplicationSelection::Deferred, ReplicationSelection::Oversized})
-            CHECK(ledger.CommitSent(cut, activity, {activity.authority.object, 0, status}).HasError());
+            CHECK(ledger.CommitSent(cut, activity, Decision(status)).HasError());
         activity.required = false;
         ++activity.publicationRevision;
         cut.tick += 1000;
@@ -76,7 +80,7 @@ namespace Horo::Network {
         CHECK(delayed.required);
         CHECK(delayed.frequency != ReplicationFrequency::Dormant);
         Send(ledger);
-        CHECK(ledger.CommitSent(cut, activity, {activity.authority.object, 0, ReplicationSelection::Selected}).HasError());
+        CHECK(ledger.CommitSent(cut, activity, Decision()).HasError());
         ++cut.tick;
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
     }
@@ -138,11 +142,47 @@ namespace Horo::Network {
             CHECK(update.wake == ReplicationWake::Descriptor);
             CHECK(update.fullState);
         }
-        CHECK(ledger.CommitSent(cut, previous, {activity.authority.object, 0, ReplicationSelection::Selected}).HasError());
+        CHECK(ledger.CommitSent(cut, previous, Decision()).HasError());
         Send(ledger);
         ++cut.tick;
         CHECK(ledger.Evaluate(cut, previous).HasError());
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
+    }
+
+    TEST_CASE_METHOD(DormancyFixture, "A selection cannot retire another recipient or tick's pending state", "[network][dormancy]") {
+        auto ledger = Make();
+        const auto first = ledger.Evaluate(cut, activity).Value();
+        REQUIRE(first.eligibleSince);
+        auto foreign = cut;
+        SECTION("another peer") {
+            foreign.recipient = NetworkPeerId::Create(4).Value();
+        }
+        SECTION("an earlier tick") {
+            ++cut.tick;
+            REQUIRE(ledger.Evaluate(cut, activity).Value().eligibleSince == first.eligibleSince);
+        }
+        SECTION("another generation") {
+            ++foreign.generation;
+        }
+        SECTION("another session") {
+            foreign.session = NetworkSessionGeneration::Create(2).Value();
+        }
+
+        const std::array candidates{
+            ReplicationCandidate{activity.authority.object, ReplicationTraffic::State, *first.eligibleSince, 1, 1, 1, 1, 1}};
+        std::array<ReplicationDecision, 1> output{};
+        auto other = ReplicationScheduler::Create(settings, foreign, {1, 100, 4, 100}).Value();
+        REQUIRE(other.Schedule(foreign, candidates, output).Value().selected == 1);
+        REQUIRE(ledger.CommitSent(cut, activity, output.front()).HasError());
+
+        ++cut.tick;
+        const auto pending = ledger.Evaluate(cut, activity).Value();
+        CHECK(pending.eligibleSince == first.eligibleSince);
+        CHECK(pending.required);
+        CHECK(pending.fullState);
+        auto current = ReplicationScheduler::Create(settings, cut, {1, 100, 4, 100}).Value();
+        REQUIRE(current.Schedule(cut, candidates, output).Value().selected == 1);
+        REQUIRE(ledger.CommitSent(cut, activity, output.front()).HasValue());
     }
 
     TEST_CASE_METHOD(DormancyFixture, "Coalescing leaves a deferred object older than a competing fresh publication",
@@ -182,7 +222,7 @@ namespace Horo::Network {
         ++stale.generation;
         ++stale.tick;
         CHECK(ledger.Evaluate(stale, activity).HasError());
-        CHECK(ledger.CommitSent(stale, activity, {object, 0, ReplicationSelection::Selected}).HasError());
+        CHECK(ledger.CommitSent(stale, activity, Decision()).HasError());
         ++cut.tick;
         auto replacement = activity;
         replacement.authority.object = object.NextGeneration().Value();
@@ -197,7 +237,7 @@ namespace Horo::Network {
         REQUIRE(ledger.Evaluate(cut, activity).Value().frequency == ReplicationFrequency::Dormant);
         ledger.Shutdown();
         CHECK(ledger.Evaluate(cut, activity).HasError());
-        CHECK(ledger.CommitSent(cut, activity, {object, 0, ReplicationSelection::Selected}).HasError());
+        CHECK(ledger.CommitSent(cut, activity, Decision()).HasError());
     }
 
     TEST_CASE_METHOD(DormancyFixture, "A waiting optional update can become required without a second change", "[network][dormancy]") {
@@ -247,13 +287,13 @@ namespace Horo::Network {
         ++cut.tick;
         activity.proximity = ReplicationProximity::Irrelevant;
         CHECK_FALSE(ledger.Evaluate(cut, activity).Value().eligibleSince);
-        CHECK(ledger.CommitSent(cut, activity, {activity.authority.object, 0, ReplicationSelection::Selected}).HasError());
+        CHECK(ledger.CommitSent(cut, activity, Decision()).HasError());
         ++cut.tick;
         activity.proximity = ReplicationProximity::Near;
         CHECK(ledger.Evaluate(cut, activity).Value().eligibleSince == cut.tick);
         ledger.Shutdown();
         ledger.Shutdown();
-        CHECK(ledger.CommitSent(cut, activity, {activity.authority.object, 0, ReplicationSelection::Selected}).HasError());
+        CHECK(ledger.CommitSent(cut, activity, Decision()).HasError());
         ++cut.tick;
         CHECK(ledger.Evaluate(cut, activity).HasError());
     }

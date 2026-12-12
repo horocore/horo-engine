@@ -84,6 +84,8 @@ real-time guarantee. Scheduling work units are synthetic cost inputs.
 
 The major fixed fixture storage occupied 1,202,816 bytes by summing the
 16 peer objects, 4,096 spatial points and one shared scratch structure.
+With NET-006.6 decision scope validation the same fixture occupies
+1,204,736 bytes on this platform (48 decisions × 40 additional bytes).
 Occupied ledger bytes count live ledgers times `sizeof(ReplicationDormancy)`
 within that storage. These measures exclude transport heap storage,
 allocator overhead, framework state, telemetry arrays and process RSS.

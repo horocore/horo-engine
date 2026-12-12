@@ -123,7 +123,7 @@ namespace Horo::Network {
         output = output.first(records.size());
         const auto deadline = profile_.maxEligibleStarvationTicks.value;
         for (std::size_t i = 0; i < records.size(); ++i) {
-            output[i] = {records[i].object, i};
+            output[i] = {.object = records[i].object, .sourceIndex = i, .cut = cut};
             output[i].age = static_cast<std::uint32_t>(std::min<std::uint64_t>(deadline, cut.tick - records[i].eligibleSince));
         }
         std::ranges::sort(output, {}, [&](const ReplicationDecision &item) {
