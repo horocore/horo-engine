@@ -224,27 +224,39 @@ namespace Horo::XR::OpenXRInternal {
                                                  world,
                                                  {{x, y, z, w}, {px, py, pz}},
                                                  now.Nanoseconds()};
+        const auto rollback = [&](Error failure, std::optional<XRAnchorWithdrawal> reason) {
+            if (reason)
+                anchors_.Withdraw(*reason);
+            else
+                (void)publication.Value()->Retire(scope, id.Value());
+            if (auto released = anchors_.Release(*free); released.HasError())
+                failure = WithCause(std::move(released).ErrorValue(), std::move(failure));
+            return Outcome::Failure(std::move(failure));
+        };
+
         XrSpatialAnchorMSFT created{XR_NULL_HANDLE};
-        auto status = anchors_.create(session_, &info, &created);
+        const auto status = anchors_.create(session_, &info, &created);
         if (XR_SUCCEEDED(status))
             free->anchor = created;
-        const auto prepared = publication.Value()->CheckScope(scope);
-        if (status == XR_SUCCESS && free->anchor != XR_NULL_HANDLE && prepared.HasValue())
-            status = anchors_.AttachSpace(*free, session_);
-        const auto current = publication.Value()->Read(scope, id.Value(), now);
-        if (status == XR_SUCCESS && free->space != XR_NULL_HANDLE && current.HasValue()) {
-            free->id = id.Value();
-            free->lastSample = now;
-            return id;
-        }
-        if (const auto reason = WithdrawalFor(status))
-            anchors_.Withdraw(*reason);
-        else
-            (void)publication.Value()->Retire(scope, id.Value());
-        auto failure = current.HasError() ? current.ErrorValue() : AnchorFailure("OpenXR anchor creation", status);
-        if (auto released = anchors_.Release(*free); released.HasError())
-            failure = WithCause(std::move(released).ErrorValue(), std::move(failure));
-        return Outcome::Failure(std::move(failure));
+        if (status != XR_SUCCESS || free->anchor == XR_NULL_HANDLE)
+            return rollback(AnchorFailure("xrCreateSpatialAnchorMSFT", status), WithdrawalFor(status));
+
+        // Either native call can outlive the session's composition grant while the logical scope remains focused.
+        if (const auto owner = Validate(scope.space.id.session); owner.HasError())
+            return rollback(owner.ErrorValue(), XRAnchorWithdrawal::ProviderStopped);
+        if (const auto prepared = publication.Value()->CheckScope(scope); prepared.HasError())
+            return rollback(prepared.ErrorValue(), std::nullopt);
+        const auto attached = anchors_.AttachSpace(*free, session_);
+        if (attached != XR_SUCCESS || free->space == XR_NULL_HANDLE)
+            return rollback(AnchorFailure("xrCreateSpatialAnchorSpaceMSFT", attached), WithdrawalFor(attached));
+
+        if (const auto owner = Validate(scope.space.id.session); owner.HasError())
+            return rollback(owner.ErrorValue(), XRAnchorWithdrawal::ProviderStopped);
+        if (const auto current = publication.Value()->Read(scope, id.Value(), now); current.HasError())
+            return rollback(current.ErrorValue(), std::nullopt);
+        free->id = id.Value();
+        free->lastSample = now;
+        return id;
     }
 
     Result<void> OpenXRNativeSession::SampleSpatialAnchor(const XRAnchorScope &scope, XrSpace world, const XRSpatialAnchorId &id,

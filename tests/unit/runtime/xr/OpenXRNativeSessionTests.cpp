@@ -49,6 +49,8 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(info->time == 10);
                 REQUIRE(info->space == NativeHandle<XrSpace>(11));
                 const auto result = Script::Record("anchor");
+                if (Script::active->fail == "withdraw-on-anchor")
+                    Script::active->stale = true;
                 if (result == XR_SUCCESS)
                     *out = NativeHandle<XrSpatialAnchorMSFT>(21);
                 return result;
@@ -57,6 +59,8 @@ namespace Horo::Tests::OpenXR {
             static XRAPI_ATTR XrResult XRAPI_CALL CreateSpace(XrSession, const XrSpatialAnchorSpaceCreateInfoMSFT *info, XrSpace *out) {
                 REQUIRE(info->anchor == NativeHandle<XrSpatialAnchorMSFT>(21));
                 const auto result = Script::Record("anchor-space");
+                if (Script::active->fail == "withdraw-on-anchor-space")
+                    Script::active->stale = true;
                 *out = NativeHandle<XrSpace>(result == XR_SUCCESS ? 12 : 99);
                 return result;
             }
@@ -219,10 +223,17 @@ namespace Horo::Tests::OpenXR {
         XrResult destroyFailureStatus{XR_ERROR_RUNTIME_FAILURE};
         bool malformedLocation{};
         bool withdrawNativeFence{};
+        std::string_view withdrawDuringCreate;
         SECTION("advertisement alone grants no native access") {
             requested = false;
         }
         SECTION("selected anchor route") {}
+        SECTION("native withdrawal after anchor creation prevents space creation") {
+            withdrawDuringCreate = "withdraw-on-anchor";
+        }
+        SECTION("native withdrawal after space creation prevents identity publication") {
+            withdrawDuringCreate = "withdraw-on-anchor-space";
+        }
         SECTION("individual retirement retries a failed space release") {
             destroyFailure = "destroy-anchor-space";
         }
@@ -261,6 +272,25 @@ namespace Horo::Tests::OpenXR {
         }
         REQUIRE(start.HasValue());
         const auto createdAt = XRRuntimeTime::Create(10).Value();
+        if (!withdrawDuringCreate.empty()) {
+            fixture.script.fail = withdrawDuringCreate;
+            RequireFailureIdentity(fixture.owner.CreateSpatialAnchor(scope, world, {}, createdAt), XRErrors::CapabilityStale);
+            CHECK(lifecycle->Snapshot().admitsActions);
+            CHECK(publication->CheckScope(scope).HasError());
+            const int spaces = withdrawDuringCreate == "withdraw-on-anchor-space" ? 1 : 0;
+            CHECK(std::ranges::count(fixture.script.calls, "anchor-space") == spaces);
+            CHECK(std::ranges::count(fixture.script.calls, "destroy-anchor-space") == spaces);
+            CHECK(fixture.script.calls.back() == "destroy-anchor");
+            fixture.script.fail = {};
+            fixture.script.stale = false;
+            RequireFailureIdentity(fixture.owner.CreateSpatialAnchor(scope, world, {}, createdAt), XRErrors::IdentityStale);
+            CHECK(std::ranges::count(fixture.script.calls, "anchor") == 1);
+            REQUIRE(fixture.owner.StopSpatialAnchors(scope, XRAnchorWithdrawal::ProviderStopped).HasValue());
+            REQUIRE(fixture.owner.Close().HasValue());
+            CHECK(std::ranges::count(fixture.script.calls, "destroy-anchor") == 1);
+            CHECK(std::ranges::count(fixture.script.calls, "destroy-anchor-space") == spaces);
+            return;
+        }
         fixture.script.fail = "anchor-space";
         REQUIRE(fixture.owner.CreateSpatialAnchor(scope, world, {}, createdAt).HasError());
         CHECK(fixture.script.calls.back() == "destroy-anchor");
