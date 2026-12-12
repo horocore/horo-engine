@@ -798,6 +798,55 @@ TEST_CASE("Workspace plans reject ambiguous evidence and conflicting destination
     }
 }
 
+TEST_CASE("Structural review uses the final destination inspection after listing", "[editor][proposal][plan]") {
+    struct ChangedDestination final : TestSupport::NativePublicationFiles {
+        std::filesystem::path changed;
+        std::optional<FileEntryInfo> replacement;
+        CancellationSource stop;
+        bool cancel{};
+
+        Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+            if (path != changed)
+                return native.InspectEntry(path);
+            if (cancel)
+                stop.RequestCancellation();
+            return Result<std::optional<FileEntryInfo>>::Success(replacement);
+        }
+    } files;
+
+    Workspace workspace;
+    const auto &root = workspace.project.directory;
+    const auto target = Path("src/new.cpp");
+    files.changed = root / "src";
+    auto expected = PlanConflictReason::DestinationRedirect;
+    SECTION("a parent is replaced by a redirect") {
+        files.replacement = FileEntryInfo{.kind = FileEntryKind::Redirect};
+    }
+    SECTION("a parent disappears") {
+        expected = PlanConflictReason::DestinationParentMissing;
+    }
+    SECTION("a redirect appears at a previously absent leaf") {
+        files.changed /= "new.cpp";
+        files.replacement = FileEntryInfo{.kind = FileEntryKind::Redirect};
+    }
+    SECTION("cancellation during the final inspection cannot confirm absence") {
+        files.changed /= "new.cpp";
+        files.cancel = true;
+        expected = PlanConflictReason::DestinationUnavailable;
+    }
+    const auto observed = ObserveSourceDestination(target, root, files, files.stop.Token());
+    const std::array observations{SourcePathObservation{target, observed}};
+    const auto proposal = workspace.Build({CreateFile{target, "generated"}});
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations);
+    REQUIRE(plan.HasValue());
+    const auto &entry = plan.Value().entries.front();
+    REQUIRE(std::holds_alternative<PlanConflict>(entry));
+    CHECK(std::get<PlanConflict>(entry).reason == expected);
+    ReviewDecisions decisions{proposal};
+    CHECK(decisions.Decide(plan.Value(), {}, ReviewChoice::Accept).HasError());
+    CHECK_FALSE(std::filesystem::exists(root / "src/new.cpp"));
+}
+
 TEST_CASE("Workspace plans protect a removed directory needed by an open draft outside the proposal", "[editor][proposal][plan]") {
     Workspace workspace;
     const auto &root = workspace.project.directory;

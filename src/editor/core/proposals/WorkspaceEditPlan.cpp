@@ -22,12 +22,27 @@ namespace Horo::Editor::Proposals {
             return std::ranges::equal(left, right, {}, fold, fold);
         }
 
+        /** @brief Classifies the final no-follow inspection after a directory listing, including late changes. */
+        SourcePathState RecheckDestinationComponent(const std::filesystem::path &path, const bool leaf, const DurableFileSystem &files,
+                                                    const CancellationToken &stop) {
+            const auto inspected = files.InspectEntry(path);
+            if (inspected.HasError() || stop.IsCancellationRequested())
+                return SourcePathState::Unavailable;
+            if (!inspected.Value())
+                return leaf ? SourcePathState::Absent : SourcePathState::ParentMissing;
+            if (inspected.Value()->kind == FileEntryKind::Redirect)
+                return SourcePathState::Redirect;
+            if (!leaf && inspected.Value()->kind != FileEntryKind::Directory)
+                return SourcePathState::Unavailable;
+            return SourcePathState::Occupied;
+        }
+
         /** @brief Checks one exact child spelling and refuses redirects before stepping into a parent. */
         SourcePathState InspectDestinationComponent(const std::filesystem::path &parent, const std::filesystem::path &name, const bool leaf,
                                                     const DurableFileSystem &files, const CancellationToken &stop) {
             constexpr std::size_t MaximumDirectoryEntries = 8192;
             const auto entries = files.ListDirectory(parent, MaximumDirectoryEntries, stop);
-            if (entries.HasError())
+            if (entries.HasError() || stop.IsCancellationRequested())
                 return SourcePathState::Unavailable;
             const auto spelling = name.generic_u8string();
             const FileDirectoryEntry *exact{};
@@ -44,17 +59,10 @@ namespace Horo::Editor::Proposals {
                     return SourcePathState::Occupied;
                 if (exact->info.kind != FileEntryKind::Directory)
                     return SourcePathState::Unavailable;
-                const auto inspected = files.InspectEntry(parent / name);
-                return inspected.HasValue() && inspected.Value() && inspected.Value()->kind == FileEntryKind::Directory
-                           ? SourcePathState::Occupied
-                           : SourcePathState::Unavailable;
-            }
-            if (!leaf)
+            } else if (!leaf) {
                 return SourcePathState::ParentMissing;
-            const auto inspected = files.InspectEntry(parent / name);
-            if (inspected.HasError())
-                return SourcePathState::Unavailable;
-            return inspected.Value() ? SourcePathState::Occupied : SourcePathState::Absent;
+            }
+            return RecheckDestinationComponent(parent / name, leaf, files, stop);
         }
 
         /** @brief Presents the source, result and original-byte edits of one canonical operation. */
