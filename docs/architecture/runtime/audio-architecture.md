@@ -1214,6 +1214,18 @@ compilation, runtime admission and faults. Preview compiles a revision-pinned
 candidate and instantiates it through the same AudioFrontend/voice/mixer path used
 by packaged games; stale results are discarded when the document revision changes.
 
+AUD-013.7 provides `SoundGeneratorDocument` in the full headless
+`HoroEngine::EditorAudioAuthoring` target. The owner copies an admitted source,
+orders node and link records by stable ID and preserves speaker order. A
+transaction may insert, replace or remove nodes and links and reassign existing
+output channels. The 64-command bound applies before candidate construction.
+Every edit, undo and redo must compile as a complete candidate under the
+original profile before a new revision becomes visible. History retains up to
+64 semantic transactions within 1 MiB. A preview captures an immutable compiled
+program for the exact document instance and revision. Existing voices keep their
+program while the host prepares a replacement through the normal voice path.
+The document never calls the callback or stores a device handle.
+
 ### Accessibility mix and cue timing
 
 `PrepareAccessibilityMix` builds an optional post-master mono matrix and one
