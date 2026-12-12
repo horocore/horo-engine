@@ -230,8 +230,13 @@ TEST_CASE("Ollama output limit cannot complete a partial reply", "[agent][model]
     CHECK_FALSE(turn.finalUsage);
 }
 
-TEST_CASE("A malformed or truncated local tool batch withholds the entire scene plan before inspection", "[agent][model][http][plan]") {
-    const auto *model = GENERATE("local-scene-plan-malformed", "local-scene-plan-truncated");
+TEST_CASE("An incomplete local tool batch withholds the entire scene plan before inspection", "[agent][model][http][plan]") {
+    const auto [model, expected] = GENERATE(Catch::Generators::table<const char *, ModelErrorCode>({
+        {"local-scene-plan-malformed", ModelErrorCode::Protocol},
+        {"local-scene-plan-truncated", ModelErrorCode::Protocol},
+        {"local-scene-plan-load", ModelErrorCode::Unavailable},
+        {"local-scene-plan-unload", ModelErrorCode::Unavailable},
+    }));
     CAPTURE(model);
     auto provider = Create(false);
     auto request = Request(model);
@@ -246,7 +251,7 @@ TEST_CASE("A malformed or truncated local tool batch withholds the entire scene 
     };
     const auto rejected = runtime.Plan(*provider, 1, request, {}, inspect);
     CHECK(rejected.status == AgentTurnStatus::ProviderFailed);
-    CHECK(rejected.providerError == ModelErrorCode::Protocol);
+    CHECK(rejected.providerError == expected);
     CHECK_FALSE(rejected.draft);
     CHECK(rejected.tools.empty());
     CHECK(inspections == 0);

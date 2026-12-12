@@ -29,6 +29,11 @@ namespace Horo::Agent::Detail {
 
     private:
         using Json = nlohmann::json;
+        enum class OllamaCompletion {
+            Generated,
+            Truncated,
+            ModelLifecycle
+        };
         static constexpr std::size_t kMaximumOutputBytes = 8U << 20U;
 
         bool Emit(const ModelEvent &event);
@@ -45,7 +50,7 @@ namespace Horo::Agent::Detail {
         std::map<std::size_t, ModelToolIntent> m_tools;
         ModelUsage m_usage;
         bool m_done{};
-        bool m_outputTruncated{};
+        OllamaCompletion m_ollamaCompletion{OllamaCompletion::Generated};
         bool m_error{};
         bool m_cancelled{};
         std::size_t m_outputBytes{};

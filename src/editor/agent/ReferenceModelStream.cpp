@@ -61,7 +61,10 @@ namespace Horo::Agent::Detail {
             return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
         if (m_error || !m_done)
             return {ModelError{ModelErrorCode::Protocol, "Incomplete or invalid model stream", std::nullopt}};
-        if (m_outputTruncated)
+        if (m_ollamaCompletion == OllamaCompletion::ModelLifecycle)
+            return {ModelError{ModelErrorCode::Unavailable, "Local model loaded or unloaded without generating a reply. Retry the request.",
+                               std::nullopt}};
+        if (m_ollamaCompletion == OllamaCompletion::Truncated)
             return {ModelError{ModelErrorCode::Protocol,
                                "Local model reached its output limit. Shorten the request or increase the output limit.", std::nullopt}};
         // Validate the entire batch before exposing any intent to the host's approval flow.
@@ -122,10 +125,15 @@ namespace Horo::Agent::Detail {
             return false;
         }
         m_done = frame.value("done", false);
-        // Ollama closes the transport normally even when generation stopped at the token limit.
-        if (m_done && frame.contains("done_reason") && frame["done_reason"] == "length") {
-            m_outputTruncated = true;
-            return true;
+        // A successful HTTP exchange can acknowledge a model lifecycle change without completing a chat turn.
+        if (m_done && frame.contains("done_reason")) {
+            const auto &reason = frame["done_reason"];
+            if (reason == "load" || reason == "unload")
+                m_ollamaCompletion = OllamaCompletion::ModelLifecycle;
+            else if (reason == "length")
+                m_ollamaCompletion = OllamaCompletion::Truncated;
+            if (m_ollamaCompletion != OllamaCompletion::Generated)
+                return true;
         }
         if (frame.contains("message") && frame["message"].is_object()) {
             const auto &message = frame["message"];
