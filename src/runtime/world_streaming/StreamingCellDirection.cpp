@@ -2,6 +2,8 @@
 
 #include "WorldStreamingInternal.h"
 
+#include <algorithm>
+#include <new>
 #include <utility>
 
 namespace Horo::WorldStreaming {
@@ -23,31 +25,41 @@ namespace Horo::WorldStreaming {
                    (kind == StreamingCellOperationKind::Activate && desired != StreamingDesiredResidency::Activated);
         }
 
-        /** @brief Validates every immutable participant before ownership or admission changes. */
-        [[nodiscard]] Result<void> ValidateParticipants(
+        using Requirements = std::vector<StreamingCellActivationRequirement>;
+
+        /** @brief Captures each adapter binding before transferring ownership or reserving scheduler capacity. */
+        [[nodiscard]] Result<Requirements> CaptureRequirements(
             const StreamingCellDirectionConfig &config,
             const std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> &participants) {
             if (config.maximumParticipants == 0 || config.maximumParticipants > 1024 || !config.revision.IsValid() ||
                 config.operation.State() != StreamingCellOperationState::Queued || config.capacityUnits == 0)
-                return Internal::Failure<void>(WorldStreamingErrors::CellDirectionInvalid);
+                return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionInvalid);
             if (!IsKnown(config.desired))
-                return Internal::Failure<void>(WorldStreamingErrors::CellDirectionUnsupported);
+                return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionUnsupported);
             if (Reverses(config.operation.Kind(), config.desired))
-                return Internal::Failure<void>(WorldStreamingErrors::CellDirectionInvalid);
+                return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionInvalid);
             if (participants.size() > config.maximumParticipants)
-                return Internal::Failure<void>(WorldStreamingErrors::CellDirectionCapacityExceeded);
-            for (std::size_t index{}; index < participants.size(); ++index) {
-                const auto &participant = participants[index];
-                if (!participant || !participant->Requirement().participant.IsValid() || !participant->Requirement().revision.IsValid() ||
-                    participant->MaximumRetirementNanoseconds() == 0)
-                    return Internal::Failure<void>(WorldStreamingErrors::CellDirectionInvalid);
-                if (participant->Operation() != config.operation.Handle())
-                    return Internal::Failure<void>(WorldStreamingErrors::CellDirectionStale);
-                for (std::size_t prior{}; prior < index; ++prior)
-                    if (participants[prior]->Requirement().participant == participant->Requirement().participant)
-                        return Internal::Failure<void>(WorldStreamingErrors::CellDirectionInvalid);
+                return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionCapacityExceeded);
+
+            Requirements requirements;
+            try {
+                requirements.reserve(participants.size());
+            } catch (const std::bad_alloc &) {
+                return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionCapacityExceeded);
             }
-            return Result<void>::Success();
+            for (const auto &participant : participants) {
+                if (!participant || participant->MaximumRetirementNanoseconds() == 0)
+                    return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionInvalid);
+                const auto requirement = participant->Requirement();
+                const auto duplicate =
+                    std::ranges::find(requirements, requirement.participant, &StreamingCellActivationRequirement::participant);
+                if (!requirement.participant.IsValid() || !requirement.revision.IsValid() || duplicate != requirements.end())
+                    return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionInvalid);
+                if (participant->Operation() != config.operation.Handle())
+                    return Internal::Failure<Requirements>(WorldStreamingErrors::CellDirectionStale);
+                requirements.push_back(requirement);
+            }
+            return Result<Requirements>::Success(std::move(requirements));
         }
     }  // namespace
 
@@ -55,23 +67,25 @@ namespace Horo::WorldStreaming {
     Result<StreamingCellDirectionOwner> StreamingCellDirectionOwner::Create(
         StreamingSchedulerAdmissionLedger &scheduler, const StreamingCellDirectionConfig &config,
         std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> &participants) {
-        if (const auto valid = ValidateParticipants(config, participants); valid.HasError())
-            return Result<StreamingCellDirectionOwner>::Failure(valid.ErrorValue());
+        auto requirements = CaptureRequirements(config, participants);
+        if (requirements.HasError())
+            return Result<StreamingCellDirectionOwner>::Failure(requirements.ErrorValue());
         auto reservation = scheduler.TryAdmit(config.operation, config.capacityUnits, scheduler.Limits().concurrency.revision);
         if (reservation.HasError())
             return Result<StreamingCellDirectionOwner>::Failure(reservation.ErrorValue());
         const auto admitted = config.operation.Advance(config.operation.Handle(), StreamingCellOperationTransition::Admit).Value();
         return Result<StreamingCellDirectionOwner>::Success(
-            StreamingCellDirectionOwner{scheduler, admitted, reservation.Value(), config, std::move(participants)});
+            StreamingCellDirectionOwner{scheduler, admitted, reservation.Value(), config, std::move(participants),
+                                        std::move(requirements).Value()});
     }
 
     /** @copydoc StreamingCellDirectionOwner::StreamingCellDirectionOwner */
     StreamingCellDirectionOwner::StreamingCellDirectionOwner(StreamingCellDirectionOwner &&other) noexcept
         : scheduler_(std::exchange(other.scheduler_, nullptr)), operation_(other.operation_),
           reservation_(std::exchange(other.reservation_, std::nullopt)), revision_(other.revision_), desired_(other.desired_),
-          participants_(std::move(other.participants_)), nextRetirement_(other.nextRetirement_),
-          retirementStarted_(other.retirementStarted_), demandClosed_(other.demandClosed_), terminalConsumed_(other.terminalConsumed_),
-          participantsConsumed_(other.participantsConsumed_) {
+          participants_(std::move(other.participants_)), requirements_(std::move(other.requirements_)),
+          nextRetirement_(other.nextRetirement_), retirementStarted_(other.retirementStarted_), demandClosed_(other.demandClosed_),
+          terminalConsumed_(other.terminalConsumed_), participantsConsumed_(other.participantsConsumed_) {
         other.demandClosed_ = true;
         other.terminalConsumed_ = true;
         other.participantsConsumed_ = true;
@@ -192,6 +206,9 @@ namespace Horo::WorldStreaming {
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::OwnerFrameStale);
         if (nextRetirement_ < participants_.size()) {
             auto &participant = participants_[nextRetirement_];
+            const auto &expected = requirements_[nextRetirement_];
+            if (participant->Requirement() != expected || participant->Operation() != operation_.Handle())
+                return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
             const auto admitted = budget.TryConsume(scheduler_->Owner(), participant->MaximumRetirementNanoseconds(), elapsedNanoseconds);
             if (admitted.HasError())
                 return Result<StreamingCellOperation>::Failure(admitted.ErrorValue());
@@ -206,7 +223,7 @@ namespace Horo::WorldStreaming {
                 return Result<StreamingCellOperation>::Failure(polled.ErrorValue());
             if (!polled.Value())
                 return Result<StreamingCellOperation>::Success(operation_);
-            if (const auto &ack = *polled.Value(); ack.operation != operation_.Handle() || ack.participant != participant->Requirement())
+            if (const auto &ack = *polled.Value(); ack.operation != operation_.Handle() || ack.participant != expected)
                 return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
             participant.reset();
             ++nextRetirement_;
@@ -278,7 +295,8 @@ namespace Horo::WorldStreaming {
 
     StreamingCellDirectionOwner::StreamingCellDirectionOwner(
         StreamingSchedulerAdmissionLedger &scheduler, StreamingCellOperation operation, StreamingSchedulerReservation reservation,
-        const StreamingCellDirectionConfig &config, std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants) noexcept
+        const StreamingCellDirectionConfig &config, std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants,
+        std::vector<StreamingCellActivationRequirement> requirements) noexcept
         : scheduler_(&scheduler), operation_(std::move(operation)), reservation_(reservation), revision_(config.revision),
-          desired_(config.desired), participants_(std::move(participants)) {}
+          desired_(config.desired), participants_(std::move(participants)), requirements_(std::move(requirements)) {}
 }  // namespace Horo::WorldStreaming

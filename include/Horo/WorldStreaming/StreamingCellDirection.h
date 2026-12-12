@@ -163,7 +163,8 @@ namespace Horo::WorldStreaming {
     private:
         StreamingCellDirectionOwner(StreamingSchedulerAdmissionLedger &scheduler, StreamingCellOperation operation,
                                     StreamingSchedulerReservation reservation, const StreamingCellDirectionConfig &config,
-                                    std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants) noexcept;
+                                    std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants,
+                                    std::vector<StreamingCellActivationRequirement> requirements) noexcept;
         /** @brief Retains the first cleanup disposition and fences publication before adapter calls. */
         [[nodiscard]] Result<void> BeginInterruption(StreamingCellOperationTransition reason);
         /** @brief Revokes every participant before ordered cleanup begins. */
@@ -177,6 +178,7 @@ namespace Horo::WorldStreaming {
         StreamingCellDemandRevision revision_;
         StreamingDesiredResidency desired_{};
         std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants_;
+        std::vector<StreamingCellActivationRequirement> requirements_; /**< Admission bindings in retirement order. */
         std::size_t nextRetirement_{};
         bool retirementStarted_{};
         bool demandClosed_{};

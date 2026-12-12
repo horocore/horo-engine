@@ -103,6 +103,46 @@ namespace Horo::WorldStreaming {
         REQUIRE(log.leases == 0);
     }
 
+    TEST_CASE("Replacement provider cannot retire a pending asset lease with its own revision",
+              "[unit][world_streaming][direction][replacement]") {
+        auto scheduler = Scheduler();
+        const auto config = Config(StreamingCellOperationKind::Retire);
+        ParticipantLog log;
+        Participants participants;
+        auto &reader = Add(participants, log, config, 1);
+        Add(participants, log, config, 2).ready = true;
+        auto owner = StreamingCellDirectionOwner::Create(scheduler, config, participants).Value();
+        Forward(owner, StreamingCellOperationTransition::BeginRetirement);
+        auto budget = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                        IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
+                          .Value();
+        REQUIRE(owner.PollRetirement(budget, 0).Value().State() == StreamingCellOperationState::Retiring);
+        auto draining = std::move(owner);
+        scheduler.BeginShutdown();
+
+        // Simulate an adapter forwarding the replacement provider's identity and acknowledgement together.
+        reader.rebound = Requirement(1, 2);
+        reader.staleRevision = true;
+        reader.ready = true;
+        RequireError(draining.PollRetirement(budget, 0), WorldStreamingErrors::CellDirectionStale);
+        REQUIRE(budget.ConsumedUnits() == 1);
+        REQUIRE(log.destroyed.empty());
+        REQUIRE(log.started == std::vector<std::uint64_t>{1});
+        REQUIRE(log.leases == 2);
+        REQUIRE(scheduler.ReservedCapacityUnits() == 5);
+
+        reader.rebound.reset();
+        reader.staleRevision = false;
+        REQUIRE(draining.PollRetirement(budget, 0).Value().State() == StreamingCellOperationState::Retiring);
+        REQUIRE(log.destroyed == std::vector<std::uint64_t>{1});
+        REQUIRE(log.leases == 1);
+        REQUIRE(draining.PollRetirement(budget, 0).Value().IsTerminal());
+        REQUIRE(log.started == std::vector<std::uint64_t>{1, 2});
+        REQUIRE(log.destroyed == std::vector<std::uint64_t>{1, 2});
+        REQUIRE(log.leases == 0);
+        REQUIRE(scheduler.State() == StreamingSchedulerAdmissionState::Closed);
+    }
+
     TEST_CASE("Direction demand validation and participant admission are transactional", "[unit][world_streaming][direction][admission]") {
         [[maybe_unused]] auto frameBudget =
             StreamingOwnerFrameBudget::Create({IdentityFrom<StreamingSchedulerLedgerId>(1), IdentityFrom<StreamingOwnerWorkRevision>(1),
