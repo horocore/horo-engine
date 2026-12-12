@@ -200,6 +200,7 @@ namespace Horo::Editor::Proposals {
         struct Budget final {
             const Limits &limits;
             ReviewSourceMatch sourceMatch;
+            std::size_t proposalText{};
             std::size_t input{};
             std::size_t output{};
 
@@ -208,6 +209,16 @@ namespace Horo::Editor::Proposals {
                     return false;
                 used += bytes;
                 return true;
+            }
+
+            /** @brief Rechecks potentially narrower host limits before validation copies hunk text. */
+            bool ChargeProposal(const Operation &operation) {
+                if (operation.hunks.size() > limits.maximumHunksPerFile)
+                    return false;
+                for (const auto &hunk : operation.hunks)
+                    if (!Charge(hunk.before.size(), proposalText) || !Charge(hunk.after.size(), proposalText))
+                        return false;
+                return !operation.createdText || Charge(operation.createdText->size(), proposalText);
             }
         };
 
@@ -357,7 +368,7 @@ namespace Horo::Editor::Proposals {
         Result<PlanEntry> Prepare(const Operation &operation, const ObservationIndex &index, const std::vector<std::string> &paths,
                                   Budget &budget) {
             using Entry = Result<PlanEntry>;
-            if (operation.hunks.size() > budget.limits.maximumHunksPerFile)
+            if (!budget.ChargeProposal(operation))
                 return Entry::Failure(MakeError(Errors::Bounds));
             if (auto conflict = CheckPaths(operation, index, paths))
                 return Entry::Success(std::move(*conflict));

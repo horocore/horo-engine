@@ -487,6 +487,34 @@ TEST_CASE("Source proposal policy admits only canonical portable paths and colli
     CHECK(ProjectPolicy::Capture("p", 0, {{Path("src"), true}}).HasError());
 }
 
+TEST_CASE("Workspace planning reapplies narrower proposal text limits before copying hunks", "[editor][proposal][plan]") {
+    Fixture fixture;
+    auto draft = fixture.Values();
+    const auto destination = Path("src/new.cpp");
+    draft.files = {CreateFile{destination, "created\n"},
+                   EditFile{FileBase::Capture(fixture.code).Value(), {{0, "int x;\n", "int abc;\n"}}}};
+    const auto proposal = ChangeSet::Capture(fixture.policy, draft).Value();
+    const std::array observations{SourcePathObservation{fixture.code.Identity().key.source, fixture.code},
+                                  SourcePathObservation{destination, SourcePathState::Absent}};
+
+    // The source and disk base use 14 bytes, previews use 17, and both hunk sides plus the create use 24.
+    Limits limits;
+    limits.maximumTotalTextBytes = 24;
+    REQUIRE(ChangeSet::Capture(fixture.policy, draft, limits).HasValue());
+    REQUIRE(PlanWorkspaceEdits(proposal, fixture.policy, observations, limits).HasValue());
+    REQUIRE(PlanRecoveredWorkspaceEdits(proposal, fixture.policy, observations, limits).HasValue());
+
+    --limits.maximumTotalTextBytes;
+    CHECK(ChangeSet::Capture(fixture.policy, draft, limits).HasError());
+    for (const auto plan : {PlanWorkspaceEdits, PlanRecoveredWorkspaceEdits}) {
+        const auto result = plan(proposal, fixture.policy, observations, limits);
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+    }
+    CHECK(fixture.code.IsCurrent());
+    CHECK(fixture.code.Text() == "int x;\n");
+}
+
 TEST_CASE("Source proposal structure text and arithmetic obey finite exact boundaries", "[editor][proposal]") {
     Fixture fixture;
     auto limits = Limits{};
