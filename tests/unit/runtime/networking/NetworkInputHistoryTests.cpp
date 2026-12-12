@@ -346,4 +346,59 @@ namespace Horo::Network {
         REQUIRE(smallWindow.Consume(link.remote, 41).Value().missing);
         REQUIRE(smallWindow.ReceiveBatch(link.remote, delayed).Value() == 2);
     }
+
+    TEST_CASE("An attached local prediction loses both resend and receipt evidence when the live role ends",
+              "[network][input][ownership]") {
+        Link link;
+        auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(link.local.binding).Value());
+        link.client = NetworkInputHistory::CreateBound(link.local, {4, 2}, role).Value();
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        REQUIRE(link.client.Record(link.local, Frame(42)).HasValue());
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(41)).Value() == 2);
+        REQUIRE(link.server.Consume(link.remote, 41).HasValue());
+        const auto ack = link.client.Acknowledge(link.local, link.Receipt()).Value();
+        REQUIRE(ack.AcceptedFor(link.local, 0));
+        SECTION("ownership is committed to another player") {
+            auto next = link.local.binding;
+            next.role = ReplicationExecutionRole::SimulatedClient;
+            next.autonomousOwner = Id<NetworkPeerId>(8);
+            next.revision = Id<ReplicationRoleRevision>(6);
+            REQUIRE(role->Stage({link.local.binding.revision, next}).HasValue());
+            REQUIRE(ack.AcceptedFor(link.local, 0));
+            REQUIRE_FALSE(link.Send(42).empty());
+            REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
+        }
+        SECTION("state shuts down") {
+            REQUIRE(role->Shutdown().HasValue());
+        }
+        SECTION("state is destroyed") {
+            const std::weak_ptr<ReplicationRoleState> weak = role;
+            role.reset();
+            REQUIRE(weak.expired());
+        }
+        CHECK_FALSE(ack.AcceptedFor(link.local, 0));
+        std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
+        RequireError(link.client.EncodeBatch(link.local, 42, bytes), NetworkErrors::ReplicationWorldStale);
+        RequireError(link.client.Record(link.local, Frame(43)), NetworkErrors::MessageDeliveryTerminal);
+    }
+
+    TEST_CASE("An input history attaches only to the exact committed local role", "[network][input][ownership]") {
+        const auto grant = Grant(ReplicationExecutionRole::AutonomousClient);
+        const auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(grant.binding).Value());
+        RequireError(NetworkInputHistory::CreateBound(grant, {2, 2}, {}), NetworkErrors::ReplicationRoleContextInvalid);
+        auto stale = grant;
+        stale.binding.revision = Id<ReplicationRoleRevision>(4);
+        RequireError(NetworkInputHistory::CreateBound(stale, {2, 2}, role), NetworkErrors::ReplicationWorldStale);
+        auto history = NetworkInputHistory::CreateBound(grant, {2, 2}, role).Value();
+        bool observed{};
+        std::jthread foreign([&] {
+            observed = role->IsCurrent(grant.binding);
+        });
+        foreign.join();
+        CHECK_FALSE(observed);
+        RequireError(history.Record(stale, Frame(41)), NetworkErrors::ReplicationWorldStale);
+        REQUIRE(history.Record(grant, Frame(41)).HasValue());
+        REQUIRE(role->Shutdown().HasValue());
+        RequireError(NetworkInputHistory::CreateBound(grant, {2, 2}, role), NetworkErrors::ReplicationRoleShuttingDown);
+    }
 }  // namespace Horo::Network

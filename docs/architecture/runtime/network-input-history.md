@@ -18,6 +18,16 @@ authenticated caller on packet receipt. It must revoke the ledger at disconnect,
 ownership change, object retirement, scene travel, resync or shutdown. A new
 activation needs a fresh grant even when the object and connection survive.
 
+Hosts supporting ownership transfer can use `NetworkInputHistory::CreateBound`
+with the same shared role state used at the transfer safe point. A weak
+reference to the original role fences input and local ACK evidence after
+shutdown, destruction or the first different committed revision. Returning
+to the same owner requires a fresh stream even if no input was consumed
+during the interim. The first ledger operation after revocation frees the
+ring. Staged and cancelled transfers leave it usable. This local guard
+does not send a new grant to remote peers. The host must still deliver
+the new projection and revoke old admissions on disconnect.
+
 Payloads travel inside the host's authenticated, schema-registered message lane.
 The host owns caller admission, direction, rate and byte budgets, scheduling and
 transport. A packet cannot establish a grant. Gameplay still validates the

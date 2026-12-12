@@ -8,6 +8,7 @@
 #include <concepts>
 #include <limits>
 #include <new>
+#include <utility>
 
 namespace Horo::Network {
     namespace {
@@ -141,6 +142,15 @@ namespace Horo::Network {
             return (flags & 0xe0U) == 0;
         }
 
+        /** @brief An expired attachment must never fall back to caller-only evidence. */
+        bool RoleCurrent(const std::optional<std::weak_ptr<const ReplicationRoleState>> &role,
+                         const ReplicationRoleBinding &binding) noexcept {
+            if (!role)
+                return true;
+            const auto state = role->lock();
+            return state && state->IsCurrent(binding);
+        }
+
         /** @brief Role validity alone does not grant the caller permission to send another player's input. */
         bool Authorized(const NetworkInputGrant &grant) noexcept {
             const auto &role = grant.binding;
@@ -168,12 +178,34 @@ namespace Horo::Network {
         }
     }
 
+    /** @copydoc NetworkInputHistory::CreateBound */
+    Result<NetworkInputHistory> NetworkInputHistory::CreateBound(const NetworkInputGrant &grant, const NetworkInputLimits limits,
+                                                                 const std::shared_ptr<const ReplicationRoleState> &role) {
+        if (!role)
+            return Reject<NetworkInputHistory>(NetworkErrors::ReplicationRoleContextInvalid);
+        const auto published = role->Snapshot();
+        if (published.HasError())
+            return Result<NetworkInputHistory>::Failure(published.ErrorValue());
+        if (published.Value() != grant.binding)
+            return Reject<NetworkInputHistory>(NetworkErrors::ReplicationWorldStale);
+        auto created = Create(grant, limits);
+        if (created.HasError())
+            return created;
+        auto history = std::move(created).Value();
+        history.role_.emplace(role);
+        return Result<NetworkInputHistory>::Success(std::move(history));
+    }
+
     /** @brief Rejects stale grants before accessing any queued frames. */
     Result<void> NetworkInputHistory::Check(const NetworkInputGrant &current, const ReplicationExecutionRole expected) const {
         if (std::this_thread::get_id() != owner_)
             return Reject(NetworkErrors::ReplicationRoleWrongThread);
         if (!frames_)
             return Reject(NetworkErrors::MessageDeliveryTerminal);
+        if (!RoleCurrent(role_, grant_.binding)) {
+            frames_.reset();
+            return Reject(NetworkErrors::ReplicationWorldStale);
+        }
         if (current != grant_)
             return Reject(NetworkErrors::ReplicationWorldStale);
         if (grant_.binding.role != expected)
@@ -304,7 +336,7 @@ namespace Horo::Network {
 
     /** @copydoc NetworkInputAcknowledgement::AcceptedFor */
     bool NetworkInputAcknowledgement::AcceptedFor(const NetworkInputGrant &grant, const std::uint64_t previousSequence) const noexcept {
-        if (!origin.grant_.firstTick || origin.grant_ != grant)
+        if (!origin.grant_.firstTick || origin.grant_ != grant || !RoleCurrent(origin.role_, grant.binding))
             return false;
         const auto baseline = grant.firstTick - 1;
         return previousSequence == origin.previousTick_ - baseline && throughTick == origin.throughTick_ &&
@@ -336,6 +368,7 @@ namespace Horo::Network {
 
         ack.correctionRequired = ack.latestMissingTick > retired_;
         ack.origin.grant_ = grant_;
+        ack.origin.role_ = role_;
         ack.origin.previousTick_ = retired_;
         ack.origin.throughTick_ = ack.throughTick;
         ack.origin.latestMissingTick_ = ack.latestMissingTick;

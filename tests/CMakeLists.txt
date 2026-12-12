@@ -654,7 +654,7 @@ add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/RpcParameterPolicyTests.cpp
 )
 target_compile_features(HoroNetworkRuntimeTests PRIVATE cxx_std_20)
-target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroNetworkModeHostInternal HoroEngine::NetworkChaosHarness)
+target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroEngine::NetworkInputHistory HoroNetworkModeHostInternal HoroEngine::NetworkChaosHarness)
 target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroEngine::NetworkRuntime HoroEngine::NetworkTransportNull)
 horo_register_catch_test(HoroNetworkRuntimeTests LABELS "unit;network;headless")
 add_executable(HoroReplicationStateCaptureTests

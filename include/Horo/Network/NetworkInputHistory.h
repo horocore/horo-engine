@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <thread>
 
@@ -71,6 +72,7 @@ namespace Horo::Network {
             friend struct NetworkInputAcknowledgement;
 
             NetworkInputGrant grant_{};
+            std::optional<std::weak_ptr<const ReplicationRoleState>> role_;
             Input::SimulationTick previousTick_{};
             Input::SimulationTick throughTick_{};
             Input::SimulationTick latestMissingTick_{};
@@ -83,6 +85,7 @@ namespace Horo::Network {
          * @param grant Exact client grant at the comparison safe point.
          * @param previousSequence Cumulative sequence before the receipt, zero initially.
          * @return True only for decisions accepted by the matching client ledger at this prefix.
+         * A role-bound receipt additionally requires the original live publication on its owner thread.
          */
         [[nodiscard]] bool AcceptedFor(const NetworkInputGrant &grant, std::uint64_t previousSequence) const noexcept;
     };
@@ -102,6 +105,19 @@ namespace Horo::Network {
          * @return Active owner or a typed grant, policy or allocation failure.
          */
         [[nodiscard]] static Result<NetworkInputHistory> Create(const NetworkInputGrant &grant, NetworkInputLimits limits);
+
+        /**
+         * @brief Creates a ledger that weakly observes the exact object role used for ownership commits.
+         * @param grant Current player stream. The host still validates the admission on every call.
+         * @param limits Hard history and wire bounds.
+         * @param role Owner-thread authority state or local autonomous projection. Must match the entire grant binding.
+         * @return Active ledger or a typed role, policy or allocation failure.
+         * @details Staging does not affect the ledger. Commit of a new revision, shutdown or destruction invalidates
+         * every pending command and receipt immediately. The next ledger operation releases the ring and reports
+         * ReplicationWorldStale. Subsequent operations report MessageDeliveryTerminal. Start a fresh stream to resume.
+         */
+        [[nodiscard]] static Result<NetworkInputHistory> CreateBound(const NetworkInputGrant &grant, NetworkInputLimits limits,
+                                                                     const std::shared_ptr<const ReplicationRoleState> &role);
 
         NetworkInputHistory(const NetworkInputHistory &) = delete;
         NetworkInputHistory &operator=(const NetworkInputHistory &) = delete;
@@ -171,7 +187,9 @@ namespace Horo::Network {
         std::thread::id owner_;
         NetworkInputGrant grant_;
         NetworkInputLimits limits_;
-        std::unique_ptr<Input::GameplayInputFrame[]> frames_;
+        std::optional<std::weak_ptr<const ReplicationRoleState>> role_;
+        /** @brief Even a const send attempt must release invalidated storage before reading a frame. */
+        mutable std::unique_ptr<Input::GameplayInputFrame[]> frames_;
         Input::SimulationTick retired_{};  /**< Last cumulative server decision on either end. */
         Input::SimulationTick produced_{}; /**< Last client tick recorded, including retired inputs. */
         Input::SimulationTick lastMissing_{};

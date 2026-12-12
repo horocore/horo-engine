@@ -1,6 +1,8 @@
+#include "Horo/Network/NetworkInputHistory.h"
 #include "ReplicationDescriptorTestSupport.h"
 #include "RpcAuthorizationPolicyTestSupport.h"
 
+#include <array>
 #include <limits>
 
 namespace Horo::Network {
@@ -87,6 +89,88 @@ namespace Horo::Network {
         REQUIRE(report.rejected == 1);
         REQUIRE(report.invoked == 1);
         REQUIRE(host.handler->calls == 1);
+    }
+
+    TEST_CASE("A successor reconnect keeps the committed owner and fences both previous RPC contexts", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto delayed = host.Message(1);
+        const auto published = fixture.Commit().Value();
+        const auto &owner = fixture.successor;
+        const InboundMessageContext original{owner.connection, owner.generation, fixture.second, 23};
+        const auto invocation = host.Message(1);
+        REQUIRE(host.dispatch->HandleAdmitted(original, invocation).HasValue());
+        host.dispatch->RevokePeer(owner.connection);
+
+        const auto connection = ConnectionHandle::Create(3, 2).Value();
+        const auto generation = TestSupport::Session(9);
+        const auto session = Fixture::ActiveSessionFor(connection, generation);
+        REQUIRE(host.dispatch->RegisterPeer(session, connection, generation, owner.identity, RpcRemoteRole::Client, 23).HasValue());
+        const InboundMessageContext current{connection, generation, session, 23};
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(original, invocation), NetworkErrors::GameplayDispatchRejected);
+        const InboundMessageContext former{host.connection, host.generation, host.session, 23};
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(former, invocation), NetworkErrors::ReplicationAuthorityDenied);
+        TestSupport::RequireError(host.dispatch->HandleAdmitted(current, delayed), NetworkErrors::RpcPermissionDenied);
+        fixture.transfer = {published, owner, fixture.previous};
+        TestSupport::RequireError(fixture.Commit(), NetworkErrors::NetworkLifecycleOperationStale);
+        REQUIRE(host.role->Snapshot().Value() == published);
+        REQUIRE(host.dispatch->HandleAdmitted(current, invocation).HasValue());
+        REQUIRE(host.dispatch->DrainAtGameplaySafePoint(host.Work()).Value().invoked == 1);
+        const auto terminals = host.dispatch->TerminalTotals().Value();
+        CHECK(terminals.accepted == 2);
+        CHECK(terminals.cancelled == 1);
+        CHECK(terminals.succeeded == 1);
+        CHECK(host.handler->calls == 1);
+    }
+
+    TEST_CASE("An authority handoff retires buffered inputs even when the caller reuses the old grant",
+              "[unit][network][ownership][input]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        NetworkInputGrant grant{fixture.transfer.expected,
+                                host.connection,
+                                host.generation,
+                                host.peer,
+                                TestSupport::Id<NetworkInputStreamId>(1),
+                                TestSupport::WireIdentity<MessageSchemaId>(1),
+                                23};
+        auto clientGrant = grant;
+        clientGrant.binding = grant.binding.ProjectRecipient(host.peer).Value();
+        clientGrant.remote = TestSupport::Id<NetworkPeerId>(90);
+        auto client = NetworkInputHistory::Create(clientGrant, {2, 2}).Value();
+        auto server = NetworkInputHistory::CreateBound(grant, {2, 2}, host.role).Value();
+        REQUIRE(client.Record(clientGrant, {.tick = 23, .jumpPressed = true}).HasValue());
+        std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
+        const auto packet = std::span{bytes}.first(client.EncodeBatch(clientGrant, 23, bytes).Value());
+        REQUIRE(server.ReceiveBatch(grant, packet).Value() == 1);
+        SECTION("rejection leaves the original command intact") {
+            fixture.transfer.successor->generation = TestSupport::Session(9);
+            REQUIRE(fixture.Commit().HasError());
+            REQUIRE(server.Consume(grant, 23).Value().frame.jumpPressed);
+        }
+        SECTION("return to the original owner still requires a new input stream") {
+            const auto successor = fixture.Commit();
+            REQUIRE(successor.HasValue());
+            fixture.transfer = {successor.Value(), fixture.successor, fixture.previous};
+            const auto restored = fixture.Commit();
+            REQUIRE(restored.HasValue());
+            REQUIRE(restored.Value().autonomousOwner == host.peer);
+            REQUIRE(restored.Value().revision.Value() == 3);
+            TestSupport::RequireError(server.Consume(grant, 23), NetworkErrors::ReplicationWorldStale);
+        }
+        SECTION("successful handoff discards pending and delayed commands") {
+            const auto published = fixture.Commit().Value();
+            TestSupport::RequireError(server.Consume(grant, 23), NetworkErrors::ReplicationWorldStale);
+            TestSupport::RequireError(server.ReceiveBatch(grant, packet), NetworkErrors::MessageDeliveryTerminal);
+            grant.binding = published;
+            grant.remote = fixture.successor.identity;
+            grant.connection = fixture.successor.connection;
+            grant.admission = fixture.successor.generation;
+            grant.stream = TestSupport::Id<NetworkInputStreamId>(2);
+            auto successor = NetworkInputHistory::CreateBound(grant, {2, 2}, host.role).Value();
+            TestSupport::RequireError(successor.ReceiveBatch(grant, packet), NetworkErrors::ReplicationWorldStale);
+            REQUIRE(successor.Consume(grant, 23).Value().missing);
+        }
     }
 
     TEST_CASE("A transfer rejection preserves all ownership facts", "[unit][network][rpc][ownership]") {

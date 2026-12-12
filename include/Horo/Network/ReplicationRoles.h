@@ -138,6 +138,15 @@ namespace Horo::Network {
          */
         [[nodiscard]] Result<void> CommitAtSafePoint(ReplicationRoleRevision revision);
 
+        /**
+         * @brief Tests exact committed evidence without copying or observing a staged transition.
+         * @param binding Previously granted role, including its revision and object occurrence.
+         * @return False on a foreign thread, after shutdown, or when the publication differs.
+         */
+        [[nodiscard]] bool IsCurrent(const ReplicationRoleBinding &binding) const noexcept {
+            return std::this_thread::get_id() == ownerThread_ && !stopped_ && current_ == binding;
+        }
+
         /** @brief Returns an owned copy of the current binding on the owner thread. @return Current binding or typed failure. */
         [[nodiscard]] Result<ReplicationRoleBinding> Snapshot() const;
 
