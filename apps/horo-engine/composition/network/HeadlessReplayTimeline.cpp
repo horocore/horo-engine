@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <limits>
+#include <string>
 #include <utility>
 
 namespace Horo::Application::Internal {
@@ -31,6 +32,26 @@ namespace Horo::Application::Internal {
         Json DecisionFields(const Json &record) {
             return SelectFields(record, {"graphId", "nodeId", "taskId", "transitionId"},
                                 {"kind", "occurrence", "state", "transitionOrdinalOrCount"});
+        }
+
+        /** @brief Names changed comparison fields without disclosing scores, runtime bindings or extension metadata. */
+        Json DecisionChanges(const Json &recorded, const Json &replayed, const std::optional<std::size_t> ordinal) {
+            auto changes = Json::array();
+            if (ordinal) {
+                // Only iterate the closed v4 projection. Source keys may contain private extension names.
+                const auto before = ReadHeadlessReplayDecisionRecord(recorded.at("records").at(*ordinal));
+                const auto after = ReadHeadlessReplayDecisionRecord(replayed.at("records").at(*ordinal));
+                for (const auto &[name, value] : before.items())
+                    if (value != after.at(name))
+                        changes.push_back(name);
+                return changes;
+            }
+            if (recorded.at("outcome") != replayed.at("outcome"))
+                changes.push_back("outcome");
+            for (const auto *name : {"schemaGeneration", "instanceGeneration", "revision"})
+                if (recorded.at("blackboard").at(name) != replayed.at("blackboard").at(name))
+                    changes.push_back(std::string{"blackboard."} + name);
+            return changes;
         }
 
         /** @brief Projects bounded terminal diagnostics without provider payloads. */
@@ -299,8 +320,8 @@ namespace Horo::Application::Internal {
         const bool operationChanged = ordinal < std::max(left.Size(), right.Size());
         const auto tickText = std::to_string(tick);
         const auto agentText = std::to_string(agent);
-        auto address = EventAddress(tickText, agentText, HeadlessReplayBoundaryNames[static_cast<std::size_t>(boundary)],
-                                    operationChanged ? std::optional{ordinal} : std::nullopt);
+        const auto operation = operationChanged ? std::optional{ordinal} : std::nullopt;
+        auto address = EventAddress(tickText, agentText, HeadlessReplayBoundaryNames[static_cast<std::size_t>(boundary)], operation);
         const auto project = [&](const ReplayRecords &records, const Json &frame) {
             if (!operationChanged)
                 return SummaryFor(frame, boundary);
@@ -308,6 +329,8 @@ namespace Horo::Application::Internal {
         };
         address["recorded"] = project(left, recorded);
         address["replayed"] = project(right, replayed);
+        if (boundary == Decision && (!operation || ordinal < common))
+            address["changedFields"] = DecisionChanges(recorded.at("decision"), replayed.at("decision"), operation);
         if (boundary == PerceptionInput) {
             if (auto stimulus = RelatedStimulus(recorded, replayed, tickText, agentText))
                 address["relatedStimulus"] = std::move(*stimulus);

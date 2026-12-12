@@ -598,10 +598,46 @@ namespace Horo::Application::PrefabAtomicTest {
             CHECK(node.at("recorded").at("nodeId") == originalNode);
             CHECK(node.at("replayed").at("nodeId") == "999");
             CHECK_FALSE(node.at("replayed").contains("privatePayload"));
+            CHECK(node.at("changedFields") == nlohmann::json::array({"nodeId"}));
             record["nodeId"] = "0999";
             writeCandidate();
             expectRejected();
             record["nodeId"] = originalNode;
+
+            // Both redacted operations can be identical even when their comparison fields differ.
+            const auto score = record.at("utilityScore");
+            record["utilityScore"] = 0.123456789;
+            record["private-extension-name"] = "fixture-private-input";
+            writeCandidate();
+            const auto scored = ReadDivergenceLocation(file, candidate);
+            CHECK(scored.at("ordinal") == decisions.size() - 1);
+            CHECK(scored.at("recorded") == scored.at("replayed"));
+            CHECK(scored.at("changedFields") == nlohmann::json::array({"utilityScore"}));
+            const auto report = scored.dump();
+            CHECK(report.find("0.123456789") == std::string::npos);
+            CHECK(report.find("private-extension-name") == std::string::npos);
+            CHECK(report.find("fixture-private-input") == std::string::npos);
+            record["utilityScore"] = score;
+
+            auto &generation = decision.at("blackboard").at("instanceGeneration");
+            const auto originalGeneration = generation;
+            generation = originalGeneration.get<std::uint32_t>() + 1U;
+            writeCandidate();
+            const auto replaced = ReadDivergenceLocation(file, candidate);
+            CHECK(replaced.at("ordinal").is_null());
+            CHECK(replaced.at("recorded") == replaced.at("replayed"));
+            CHECK(replaced.at("changedFields") == nlohmann::json::array({"blackboard.instanceGeneration"}));
+            generation = originalGeneration;
+
+            const auto lastRecord = decisions.back();
+            decisions.erase(decisions.size() - 1);
+            writeCandidate();
+            const auto missing = ReadDivergenceLocation(file, candidate);
+            CHECK(missing.at("ordinal") == decisions.size());
+            CHECK(missing.at("replayed").is_null());
+            CHECK_FALSE(missing.contains("changedFields"));
+            decisions.push_back(lastRecord);
+
             const auto schemaVersion = decision.at("blackboard").at("schemaVersion");
             decision.at("blackboard")["schemaVersion"] = schemaVersion.get<std::uint32_t>() + 1U;
             writeCandidate();

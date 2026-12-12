@@ -4219,7 +4219,11 @@ For a diverging boundary, the comparison also prints a JSON address with the
 tick, agent, boundary and first differing record ordinal. Its two redacted
 operation summaries identify the respective decision node, query, or movement
 recipient. When the evidence only identifies a publication or state hash, a
-null ordinal points to that boundary's summary row.
+null ordinal points to that boundary's summary row. When comparing two Decision
+records or summaries, `changedFields` identifies the differing trace fields.
+This distinguishes changes to Utility scores and Blackboard generations even
+when both redacted summaries look identical. The list excludes extension names
+and values. A missing record has a null operation on that side and no field list.
 
 When native Perception polls the selected agent, the timeline also includes the
 post-poll stimulus memory. Each row carries the authored source, listener,
