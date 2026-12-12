@@ -110,13 +110,16 @@ namespace Horo::XR {
         }
 
         /** @brief Requires an exact live source and a focused publication before dispatching a command. */
-        Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
+        Result<void> ValidateIntent(const XRLocomotionIntent &intent, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
+            const auto &scope = intent.scope;
             if (scope.assignmentRevision != assignment || scope.player != binding.player)
                 return Reject<void>(XRErrors::IdentityStale);
             // The host publication supersedes older input even when the routed intent missed that update.
             const auto current = DescribeXRInteractionCutoff(tracking);
             if (auto observed = ObserveTracking(current, assignment); observed.HasError())
                 return observed;
+            if (intent.tick <= lastTick || intent.sequence <= lastSequence)
+                return Reject<void>(XRErrors::IdentityStale);
             if (scope.tracking != current)
                 return Reject<void>(XRErrors::TrackingSnapshotStale);
             if (tracking.Focus() != XRTrackingFocusState::Focused || tracking.Visibility() != XRTrackingVisibilityState::Visible ||
@@ -258,9 +261,7 @@ namespace Horo::XR {
             return Submission::Failure(dispatch.ErrorValue());
         if (state->busy)
             return Submission::Success(XRLocomotionAdmission::Busy);
-        if (intent.tick <= state->lastTick || intent.sequence <= state->lastSequence)
-            return Reject<XRLocomotionAdmission>(XRErrors::IdentityStale);
-        if (auto live = state->ValidateScope(intent.scope, tracking, assignmentRevision); live.HasError())
+        if (auto live = state->ValidateIntent(intent, tracking, assignmentRevision); live.HasError())
             return Submission::Failure(live.ErrorValue());
         const auto target = characterTick.value_or(intent.tick);
         if (target == 0)

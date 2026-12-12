@@ -319,6 +319,11 @@ namespace {
                 RequireError(adapter.Submit(host.Intent(*old, step, motion), *lost, Fixture::revision, step),
                              XRErrors::TrackingSnapshotStale);
             }
+            SECTION("The current tick carries a previously admitted sequence") {
+                auto repeated = host.Intent(*old, step, motion);
+                --repeated.sequence;
+                RequireError(adapter.Submit(repeated, *lost, Fixture::revision, step), XRErrors::IdentityStale);
+            }
             RequireError(adapter.Submit(host.Intent(*old, step, motion), *old, Fixture::revision, step), XRErrors::TrackingSnapshotStale);
             const auto retry = host.Intent(*recovered, step, motion);
             REQUIRE(adapter.Submit(retry, *recovered, Fixture::revision, step).Value() == XRLocomotionAdmission::Queued);
