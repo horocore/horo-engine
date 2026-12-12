@@ -105,6 +105,44 @@ namespace Horo::Prefab {
         CHECK(fixture.provider.ValidateAdmission(lease).HasError());
     }
 
+    TEST_CASE("Rejected template results release request pins while observation handles survive", "[prefab][provider]") {
+        Fixture fixture({.maximumTemplates = 1});
+        auto handle = fixture.Load();
+        fixture.PumpUntil([&handle] {
+            return handle.State() != PrefabTemplateLoadState::Loading;
+        });
+        REQUIRE(handle.State() == PrefabTemplateLoadState::Succeeded);
+        REQUIRE(fixture.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+
+        SECTION("Registry replacement retires the unclaimed generation") {
+            REQUIRE(fixture.registry.Publish(fixture.records).status == Assets::AssetRegistryBuildStatus::Complete);
+            REQUIRE(fixture.provider.Advance().HasValue());
+            const auto stale = fixture.provider.TakeResult(handle);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == PrefabErrors::ResolutionStale.code.Value());
+            CHECK(handle.State() == PrefabTemplateLoadState::Failed);
+        }
+        SECTION("Late cancellation preserves an independent cache-hit lease") {
+            auto lease = fixture.Ready();
+            fixture.provider.Evict(Test::Asset());
+            handle.RequestCancel();
+            const auto cancelled = fixture.provider.TakeResult(handle);
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+            CHECK(handle.State() == PrefabTemplateLoadState::Cancelled);
+            CHECK(fixture.provider.ValidateAdmission(lease).HasValue());
+            CHECK(lease.Artifact().Digest() == Digest(fixture.root));
+            REQUIRE(lease.Dependencies().size() == 1);
+            CHECK(lease.Dependencies().front().artifact.Digest() == Digest(fixture.dependency));
+            CHECK(fixture.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+        }
+
+        CHECK(fixture.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+        auto replacement = fixture.Ready();
+        CHECK(replacement.RegistryRevision() == fixture.registry.Snapshot().Revision());
+        CHECK(fixture.provider.ValidateAdmission(replacement).HasValue());
+    }
+
     TEST_CASE("Malformed or wrong-generation canonical bytes never become a template lease", "[prefab][provider]") {
         Fixture fixture;
         auto corrupt = fixture.root;
