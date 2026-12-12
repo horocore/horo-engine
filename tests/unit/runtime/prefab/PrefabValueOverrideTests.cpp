@@ -7,6 +7,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <optional>
 
 namespace Horo::Prefab {
     namespace {
@@ -49,7 +50,7 @@ namespace Horo::Prefab {
                                                    Limits());
             REQUIRE(document.HasValue());
             auto revision = original.sourceRevision;
-            revision.contentDigest.bytes.front() = 1;
+            revision.contentDigest.bytes.front() = variant ? 1 : 2;
             auto sources =
                 BuildPrefabSourceResolverSnapshot(registry.Snapshot(), {{original}, {std::move(document).Value(), revision}}, Limits());
             REQUIRE(sources.HasValue());
@@ -331,6 +332,44 @@ namespace Horo::Prefab {
             REQUIRE(redundant.Value().effective);
             CHECK(redundant.Value().redundantRecords == 1);
             CHECK(redundant.Value().rebased.records.empty());
+        }
+
+        TEST_CASE("Instance rebase validates replacement evidence before returning a history candidate",
+                  "[unit][prefab][override][lifecycle][boundary]") {
+            const auto schemas = Schemas();
+            const auto source = ComposedSource(false);
+            const auto replacement = ComposedSource(true);
+            REQUIRE(source.RootAsset() == replacement.RootAsset());
+            const auto target = [](const unsigned slot) {
+                return PrefabObjectAddress::Create(std::array{LocalObjectId{slot}}, {0}).Value();
+            };
+            std::optional<PrefabValueOverrideSet> original;
+            for (const auto slot : {3U, 4U}) {
+                const PrefabValueEdit move{PrefabValueEditKind::Assign, target(slot), Math::Transform{.translation = {3, 0, 0}}};
+                original = PreparePrefabValueEdit(source, original, move, &schemas, Limits()).Value().rebased;
+            }
+            const auto before = SerializePrefabValueOverrides(*original, Limits()).Value();
+            const PrefabValueEdit rebase{PrefabValueEditKind::Rebase, Object(), false};
+            const auto tight = PrefabLimitProfile::Create({.maximumConflictAndOrphanRecords = 1}).Value();
+            REQUIRE(ValidatePrefabValueOverrideSet(*original, tight).HasValue());
+            const auto rejected = PreparePrefabValueEdit(replacement, original, rebase, &schemas, tight);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+            CHECK(SerializePrefabValueOverrides(*original, tight).Value() == before);
+
+            const PrefabValueEdit revert{PrefabValueEditKind::Revert, target(3), false};
+            const auto repaired = PreparePrefabValueEdit(replacement, original, revert, &schemas, tight);
+            REQUIRE(repaired.HasValue());
+            REQUIRE(repaired.Value().rebased.orphans.size() == 1);
+            CHECK(repaired.Value().rebased.orphans.front().original.target == PrefabValueOverrideTarget{target(4)});
+
+            const auto exact = PrefabLimitProfile::Create({.maximumConflictAndOrphanRecords = 2}).Value();
+            const auto retry = PreparePrefabValueEdit(replacement, original, rebase, &schemas, exact);
+            REQUIRE(retry.HasValue());
+            CHECK_FALSE(retry.Value().effective);
+            REQUIRE(retry.Value().rebased.orphans.size() == 2);
+            const auto evidence = SerializePrefabValueOverrides(retry.Value().rebased, exact).Value();
+            CHECK(ParsePrefabValueOverrides(evidence, exact).Value() == retry.Value().rebased);
         }
 
         TEST_CASE("Prefab override validation rejects malformed values duplicates budgets and cancellation atomically",
