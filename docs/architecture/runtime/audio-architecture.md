@@ -1511,6 +1511,15 @@ An unavailable optional provider can use the existing core stereo fallback
 only if stereo panning satisfies the requested capability. A hard binaural
 requirement fails admission in that case.
 
+`AudioSpatialProviderRegistry` binds a trusted output epoch and prepares
+first-party HRTF or explicitly compatible core stereo plus required acoustic
+capabilities before publication. Generation, epoch or requirement failures
+preserve the previous binding. Control issues voice and job pins, closes
+admission with `Remove`, detaches voices and joins jobs before retrying
+`Pending`. Revocation rejects new blocks without touching output. The host
+silences rejected output. External module loading and service queries remain
+outside the callback.
+
 ### First-order Ambisonic decoding
 
 `HoroAudioDsp` accepts explicit ACN/SN3D W,Y,Z,X fields through
