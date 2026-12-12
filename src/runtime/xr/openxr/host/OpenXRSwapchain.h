@@ -321,9 +321,9 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> AdoptColorProjection(const XRSwapchainTargetId &target);
 
         /** @brief Applies the runtime's fixed profile to an unissued stereo color allocation. */
-        [[nodiscard]] Result<bool> StageFixedProjection(const NativeSessionPreparation &session,
-                                                        const Render::RenderTextureDescriptor &texture, std::int64_t format,
-                                                        std::array<Render::FramebufferExtent, 2> eyes, PFN_xrGetInstanceProcAddr getProc);
+        [[nodiscard]] Result<bool> StageFixedProjection(const NativeSessionPreparation &session, Render::RenderTextureDescriptor texture,
+                                                        std::int64_t format, std::array<Render::FramebufferExtent, 2> eyes,
+                                                        PFN_xrGetInstanceProcAddr getProc);
         /** @brief Imports the same staged allocation into the newly issued native session. */
         [[nodiscard]] Result<void> AdoptFixedProjection(const XRSwapchainTargetId &target);
 

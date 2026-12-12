@@ -19,6 +19,7 @@ namespace Horo::Tests::OpenXR {
             bool stale{};
             bool rejectEnumeration{};
             bool selectAbsentFormat{};
+            Render::FramebufferExtent enumeratedExtent{};
             std::uint32_t imports{};
             std::uint32_t retirements{};
             std::function<void()> onImport;
@@ -31,8 +32,9 @@ namespace Horo::Tests::OpenXR {
                 return Result<std::int64_t>::Success(selectAbsentFormat ? 99 : 37);
             }
 
-            Result<void> Enumerate(const NativeSwapchainRequest &, std::uint32_t count,
+            Result<void> Enumerate(const NativeSwapchainRequest &request, std::uint32_t count,
                                    const IOpenXRSwapchainImageEnumeration &enumeration) override {
+                enumeratedExtent = request.texture.extent;
                 CHECK(enumeration.IsAvailable());
                 std::uint32_t written{};
                 CHECK(enumeration.Enumerate(0, &written, nullptr) == XR_SUCCESS);
@@ -160,7 +162,13 @@ namespace Horo::Tests::OpenXR {
                                                     .layerCount = 2,
                                                     .usage = Render::RenderTextureUsage::RenderAttachment};
         const std::array eyes{Render::FramebufferExtent{800, 540}, Render::FramebufferExtent{760, 600}};
-        const auto staged = swapchain.StageFixedProjection(preparation, color, 37, eyes, &SwapchainScript::GetProc);
+        auto requestedColor = color;
+        script.afterCall = [&](std::string_view operation) {
+            if (operation == "foveation")
+                requestedColor.extent = {640, 480};
+        };
+        const auto staged = swapchain.StageFixedProjection(preparation, requestedColor, 37, eyes, &SwapchainScript::GetProc);
+        script.afterCall = {};
         if (runtime == Runtime::LosesSession) {
             REQUIRE(staged.HasError());
             CHECK(swapchain.Acquire().HasError());
@@ -197,6 +205,7 @@ namespace Horo::Tests::OpenXR {
                 CHECK(subImage.imageRect.extent.height == static_cast<std::int32_t>(eyes[eye].height));
             }
             REQUIRE(swapchain.AdoptFixedProjection(target).HasValue());
+            CHECK(images.enumeratedExtent == color.extent);
             CHECK(script.creates == 1);
             CHECK(swapchain.AdoptFixedProjection(target).HasError());
             const std::array invalid{Math::Vec2{2.0F, 0.0F}, Math::Vec2{}};

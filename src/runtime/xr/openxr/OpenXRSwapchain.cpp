@@ -457,7 +457,7 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     Result<bool> OpenXRSwapchain::StageFixedProjection(const NativeSessionPreparation &session,
-                                                       const Render::RenderTextureDescriptor &texture, const std::int64_t format,
+                                                       const Render::RenderTextureDescriptor texture, const std::int64_t format,
                                                        const std::array<Render::FramebufferExtent, 2> eyes,
                                                        PFN_xrGetInstanceProcAddr getProc) {
         using Staged = Result<bool>;
