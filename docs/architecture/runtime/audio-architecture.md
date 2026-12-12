@@ -1519,10 +1519,14 @@ not from untrusted provider output. The ledger is single-control-owner state and
 has no provider function pointer, callback access, Physics dependency, or native
 API types.
 
-This is an additive Audio API contract with no existing caller migration. Actual
-physics-backed raycasts, zone extraction, deadline/fallback policy, provider
-selection, and host-to-runtime command composition remain later AUD-006 work;
-admitting a provider or query here does not claim those capabilities are active.
+`AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
+scalar contract or batch updates for a ledger's lifetime. Each control update
+settles results from the preceding update and releases expired requests before
+dispatch. Candidates compete by priority, oldest issue time and source slot.
+The stricter provider or profile cadence applies. The control report identifies
+budget drops, missed deadlines, value ages and one-shot neutral ramps. The host
+owns provider selection, physics-backed queries and staging of ramps through
+ordinary audio commands.
 
 The 1.0 baseline ships a null/reference provider plus a qualified basic physics-
 backed raycast provider. It may raycast outside the real-time callback, then feed

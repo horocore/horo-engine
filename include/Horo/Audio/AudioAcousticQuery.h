@@ -5,12 +5,13 @@
  * @brief Bounded off-callback acoustic query and generation-checked result contract.
  */
 
-#include "Horo/Audio/AudioIdentity.h"
+#include "Horo/Audio/AudioSoundReference.h"
 #include "Horo/Math/SceneMath.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace Horo::Audio {
     /** @brief Maximum distinct acoustic source slots in one control-owned query ledger. */
@@ -118,7 +119,10 @@ namespace Horo::Audio {
         Unsupported,
         TimedOut,
         Cancelled,
-        ProviderFailed
+        ProviderFailed,
+        BudgetExceeded,
+        ValueExpired,
+        ModeMismatch
     };
 
     /** @brief Prepared provider query or a typed rejection with an empty query. */
@@ -140,6 +144,52 @@ namespace Horo::Audio {
     struct AudioAcousticApplyOutcome final {
         AudioAcousticStatus status{AudioAcousticStatus::InvalidResult};
         AudioAcousticAppliedValue applied;
+    };
+
+    /** @brief Non-RT quality profile. A zero issue budget still runs deadlines and stale-value recovery. */
+    struct AudioAcousticBudget final {
+        std::uint32_t maximumQueriesPerUpdate{MaximumAudioAcousticSources};
+        std::uint32_t minimumUpdateInterval{1}; /**< Combined with the provider minimum using the stricter cadence. */
+        std::uint32_t maximumValueAgeUpdates{1}; /**< Inclusive age measured from the sampling update. */
+        std::uint32_t fallbackSmoothingUpdates{1}; /**< Positive control steps to ramp the last accepted value to zero. */
+    };
+
+    /** @brief At most one request per source slot per update. Higher priority wins. */
+    struct AudioAcousticCandidate final {
+        AudioAcousticQueryInput input;
+        AudioPriority priority{128};
+    };
+
+    /** @brief One complete control tick for one selected listener. No caller spans are retained. */
+    struct AudioAcousticUpdate final {
+        std::uint64_t controlUpdate{}; /**< Strictly increasing, nonzero game-frame index. */
+        std::uint64_t elapsedMilliseconds{}; /**< Monotonic host clock, for age reporting only. */
+        AudioAcousticListenerHandle listener;
+        AudioAcousticBudget budget;
+        std::span<const AudioAcousticResult> results;       /**< Responses due from the preceding game frame. */
+        std::span<const AudioAcousticCandidate> candidates; /**< Every candidate must match this tick and listener. */
+    };
+
+    /** @brief Explicit neutral ramp for a previously accepted value, with its sample age and cause. */
+    struct AudioAcousticFallback final {
+        AudioAcousticAppliedValue target; /**< Zero occlusion, obstruction or environmental send. */
+        AudioAcousticStatus reason{AudioAcousticStatus::ValueExpired};
+        std::uint64_t ageMilliseconds{};
+    };
+
+    /** @brief Caller-owned control report. Only populated prefixes are valid after a successful update. */
+    struct AudioAcousticReport final {
+        std::array<AudioAcousticQueryOutcome, MaximumAudioAcousticSources> queries{}; /**< In candidate order, including rejections. */
+        std::array<AudioAcousticApplyOutcome, MaximumAudioAcousticSources> results{}; /**< In input result order. */
+        std::array<AudioAcousticFallback, MaximumAudioAcousticSources * static_cast<std::size_t>(AudioAcousticFeature::Count)> fallbacks{};
+        std::size_t fallbackCount{};
+        std::array<AudioAcousticQueryId, MaximumAudioAcousticSources> timedOut{}; /**< Query IDs that missed this deadline. */
+        std::size_t timedOutCount{};
+        std::uint64_t deadlineAgeMilliseconds{}; /**< Age of requests due this tick, all issued together. */
+        std::uint32_t activeQueries{};
+        std::uint32_t budgetDrops{}; /**< This tick, including provider capacity. */
+        std::uint64_t deadlineMisses{}; /**< Saturating total since ledger construction. */
+        std::uint64_t oldestValueAgeMilliseconds{}; /**< Oldest live or expiring value this tick. */
     };
 
     /**
@@ -192,18 +242,65 @@ namespace Horo::Audio {
          */
         [[nodiscard]] AudioAcousticApplyOutcome AcceptResult(const AudioAcousticResult &result) noexcept;
 
+        /**
+         * @brief Settle the prior frame and schedule one budgeted batch on the control owner.
+         * @param update Complete bounded inputs. Skipped frames expire outstanding requests before accepting results.
+         * @param report Caller storage for outcomes, one-shot neutral ramps and metrics. Unchanged on batch rejection.
+         * @return Ok or a structural error. Per-query failures appear in the report. Choose either this operation
+         * or scalar BeginQuery/AcceptResult for the ledger lifetime. Switching returns ModeMismatch.
+         * @details Deliver results no later than the next control update. Missing results release capacity and
+         * retire the old query ID. Priority ties favor the oldest issue time, then the lowest source slot.
+         * A listener change retires prior listener work. Apply successful values and fallback ramps on control.
+         */
+        [[nodiscard]] AudioAcousticStatus Advance(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+
+    private:
+        /** @brief Sampling timestamp of a successfully staged feature. Zero update means no active value. */
+        struct ValueStamp final {
+            std::uint64_t update{};
+            std::uint64_t milliseconds{};
+        };
+
     private:
         struct SourceSlot final {
             AudioAcousticSourceHandle source;
             AudioAcousticQuery pendingQuery;
             std::uint64_t lastIssuedUpdate{};
+            std::array<ValueStamp, static_cast<std::size_t>(AudioAcousticFeature::Count)> values{};
             bool active{};
             bool pending{};
         };
 
+        /** @brief Invalidate every pending ID without emitting a deadline miss for an intentional ownership change. */
+        void CancelPending() noexcept;
         /** @brief Resolve an owned, in-range slot without assuming its generation is active. */
         [[nodiscard]] SourceSlot *FindSlot(AudioAcousticSourceHandle source) noexcept;
 
+        /** @brief Internal scalar correlation operations shared with budgeted dispatch. */
+        [[nodiscard]] AudioAcousticQueryOutcome Issue(const AudioAcousticQueryInput &input, const AudioAcousticBudget &budget) noexcept;
+        /** @brief Consume only an exact terminal response. */
+        [[nodiscard]] AudioAcousticApplyOutcome Consume(const AudioAcousticResult &result) noexcept;
+        /** @brief Reject invalid batch envelopes before changing the ledger. */
+        [[nodiscard]] AudioAcousticStatus ValidateUpdate(const AudioAcousticUpdate &update) const noexcept;
+        /** @brief Complete or expire prior work and account for ages before admitting new requests. */
+        void Settle(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+        /** @brief Publish the oldest age and expire values that have outlived their active profile. */
+        void CheckAges(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+        /** @brief Retire a feature's stale value exactly once. */
+        void Expire(SourceSlot &slot, AudioAcousticFeature feature, AudioAcousticStatus reason,
+                    const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+
+        /** @brief Account for one deadline and invalidate correlated history. */
+        void Timeout(SourceSlot &slot, AudioAcousticQueryId id, AudioAcousticFeature feature,
+                     const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+        /** @brief Reject late work before starting another frame. */
+        void ExpirePending(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+
+        AudioAcousticListenerHandle listener_;
+        bool providerChanged_{};
+        std::uint64_t lastUpdate_{};
+        std::uint64_t lastMilliseconds_{};
+        std::uint64_t deadlineMisses_{};
         AudioRuntimeId owner_;
         AudioAcousticProviderCapabilities provider_;
         std::array<SourceSlot, MaximumAudioAcousticSources> sources_{};
