@@ -206,6 +206,7 @@ namespace Horo::Runtime {
                                                                 std::optional<Error> error = {}) const;
         void ApplyFailure(SaveBarrierReason reason);
         void MeasureElapsed();
+        [[nodiscard]] bool QuiescenceExpired();
 
         std::uint64_t authority_{};
         Clock *clock_{};

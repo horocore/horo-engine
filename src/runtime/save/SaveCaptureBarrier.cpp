@@ -274,26 +274,34 @@ namespace Horo::Runtime {
         }
     }
 
+    /** @brief Sample under the reentry guard. A failed clock leaves ownership with the caller. */
+    bool SaveCaptureBarrier::QuiescenceExpired() {
+        capturing_ = true;
+        const CaptureScope scope(capturing_);
+        MeasureElapsed();
+        ++snapshot_.revision;
+        if (snapshot_.elapsed < policy_.quiesceTimeout)
+            return false;
+        ApplyFailure(SaveBarrierReason::Timeout);
+        return true;
+    }
+
     /** @copydoc SaveCaptureBarrier::CheckQuiescenceDeadline */
     Result<void> SaveCaptureBarrier::CheckQuiescenceDeadline(const OperationId operation) {
         if (const auto owner = ValidateOwner(); owner.HasError())
             return owner;
         if (snapshot_.operation != operation || snapshot_.state != SaveBarrierState::Pending)
             return Failure<void>(SaveErrors::OperationInvalid);
-        capturing_ = true;
-        const CaptureScope scope(capturing_);
-        ++snapshot_.revision;
+        bool expired{};
         try {
-            MeasureElapsed();
+            expired = QuiescenceExpired();
         } catch (...) {
+            ++snapshot_.revision;
             snapshot_.state = SaveBarrierState::Failed;
             snapshot_.reason = SaveBarrierReason::CaptureFailure;
             return Failure<void>(SaveErrors::LifecycleCallbackFailed);
         }
-        if (snapshot_.elapsed < policy_.quiesceTimeout)
-            return Result<void>::Success();
-        ApplyFailure(SaveBarrierReason::Timeout);
-        return Failure<void>(SaveErrors::OperationDeadlineExceeded);
+        return expired ? Failure<void>(SaveErrors::OperationDeadlineExceeded) : Result<void>::Success();
     }
 
     /** @copydoc SaveCaptureBarrier::CaptureAtSafePoint */
@@ -304,9 +312,11 @@ namespace Horo::Runtime {
                                                                              const RuntimeSaveCaptureLimits &limits) {
         if (const auto validation = ValidateCapture(phase, generation, provenance, participants); validation.HasError())
             return Result<SaveCaptureBarrierOutcome>::Failure(validation.ErrorValue());
+        // The scheduler and session contain host clock exceptions and own cancellation of a pending poll.
+        const bool expired = QuiescenceExpired();
         snapshot_.epoch = provenance.epoch;
-        if (auto deadline = CheckQuiescenceDeadline(snapshot_.operation); deadline.HasError())
-            return Outcome({}, std::move(deadline).ErrorValue());
+        if (expired)
+            return Outcome({}, MakeError(SaveErrors::OperationDeadlineExceeded));
         if (!IsReady(provenance.epoch))
             return Outcome();
         return CaptureReady(provenance, std::move(participants), limits);
