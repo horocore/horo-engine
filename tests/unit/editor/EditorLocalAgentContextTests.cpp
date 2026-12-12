@@ -350,6 +350,36 @@ namespace Horo::Editor {
         }
     }
 
+    TEST_CASE("Scene evidence needs revocable workspace and scene ownership before review", "[unit][agent][context][viewport]") {
+        CancellationSource workspace;
+        CancellationSource scene;
+        AgentSceneSelectionSnapshot snapshot{.documentEpoch = 2,
+                                             .documentRevision = 6,
+                                             .selectionRevision = 7,
+                                             .objects = {42},
+                                             .objectCount = 1,
+                                             .lifetime = scene.Token()};
+        auto project = workspace.Token();
+        SECTION("missing scene owner") {
+            snapshot.lifetime = {};
+        }
+        SECTION("missing workspace owner") {
+            project = {};
+        }
+        CHECK(EditorLocalAgentContext::PrepareSceneSelection(snapshot, "project", 1, project, 9).HasError());
+        CHECK(EditorLocalAgentContext::PrepareImmersiveEditScope(snapshot, "project", 1, project, 9).HasError());
+
+        snapshot.viewport = AgentViewportOverview{.revision = 8,
+                                                  .position = {1, 2, 3},
+                                                  .up = {0, 1, 0},
+                                                  .verticalExtent = 1,
+                                                  .nearPlane = 1,
+                                                  .farPlane = 100};
+        snapshot.transforms[0] = {42, {7, 8, 9}, {0, 0, 0, 1}, {1, 1, 1}};
+        snapshot.transformCount = 1;
+        CHECK(EditorLocalAgentContext::PrepareSceneSelection(snapshot, "project", 1, project, 9).HasError());
+    }
+
     TEST_CASE("Explicit viewport consent binds numeric camera values to the captured scene", "[unit][agent][context][viewport]") {
         using namespace Agent;
         CancellationSource workspace;
@@ -382,6 +412,10 @@ namespace Horo::Editor {
         SECTION("The exact preview is used") {}
         SECTION("The owner can revoke the viewport before send") {
             viewport.RequestCancellation();
+            retired = true;
+        }
+        SECTION("closing the workspace withdraws consent even if the viewport is still held") {
+            workspace.RequestCancellation();
             retired = true;
         }
         RecordingModel provider;

@@ -354,7 +354,7 @@ namespace Horo::Editor {
                                                                                        const std::uint64_t workspaceGeneration,
                                                                                        CancellationToken lifetime,
                                                                                        const std::uint64_t requestId) {
-        if (selection.truncated || selection.viewport || selection.transformCount || selection.lifetime == CancellationToken{})
+        if (selection.truncated || selection.viewport || selection.transformCount)
             return Result<EditorLocalAgentContext>::Failure(MakeError(Application::CodeQueryErrors::Invalid));
         return PrepareSceneScope(selection, std::move(projectIdentity), workspaceGeneration, std::move(lifetime), requestId, true);
     }
@@ -367,7 +367,8 @@ namespace Horo::Editor {
                                                                                const bool immersiveEdit) {
         using Output = Result<EditorLocalAgentContext>;
         using namespace Agent;
-        if (!selection.documentEpoch ||
+        // A default token never cancels. Both owners must be able to withdraw their evidence after consent.
+        if (lifetime == CancellationToken{} || selection.lifetime == CancellationToken{} || !selection.documentEpoch ||
             (!immersiveEdit && !selection.viewport && (!selection.selectionRevision || !selection.objectCount)) ||
             selection.objectCount > selection.objects.size())
             return Output::Failure(MakeError(Application::CodeQueryErrors::Invalid));
