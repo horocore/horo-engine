@@ -6,6 +6,8 @@
 #include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <set>
+#include <vector>
 
 namespace Horo::Runtime {
     namespace {
@@ -18,6 +20,12 @@ namespace Horo::Runtime {
             {"validation", "compatibility", "storage", "cancellation", "quota", "corruption", "participant", "lifecycle", "unclassified"});
         static_assert(FailureCategories.size() == static_cast<std::size_t>(SaveFailureCategory::Count) + 1);
 
+        constexpr std::size_t MaximumSources = 32;
+        constexpr std::size_t MaximumRows = 2048;
+        constexpr std::size_t MaximumRowBytes = 4096;
+        constexpr std::size_t MaximumBytes = 8U * 1024U * 1024U;
+        constexpr int MaximumJsonDepth = 64;
+
         struct Summary {
             std::array<std::uint64_t, FailureCategories.size()> failures{};
             std::array<std::array<std::uint64_t, 4>, 9> counts{};
@@ -26,7 +34,13 @@ namespace Horo::Runtime {
             std::uint64_t invalid{};
             std::uint64_t missing{};
             std::uint64_t inspected{};
+            std::size_t bytes{};
             bool truncated{};
+
+            /** @brief Checks whether the shared row or byte budget is exhausted across all sources. */
+            [[nodiscard]] bool Exhausted() const noexcept {
+                return inspected >= MaximumRows || bytes >= MaximumBytes;
+            }
         };
 
         /** @brief Saturates aggregate evidence rather than allowing retained inputs to wrap counters. */
@@ -43,9 +57,36 @@ namespace Horo::Runtime {
             return static_cast<std::size_t>(std::min(field->get<std::uint64_t>(), static_cast<std::uint64_t>(unclassified)));
         }
 
+        /** @brief Rejects ambiguous keys and excessive nesting before selecting any retained evidence. */
+        nlohmann::json ParseRetainedRow(const std::string &row) {
+            using Json = nlohmann::json;
+            if (row.find('\0') != std::string::npos)
+                return {};
+
+            struct InvalidStructure final {};
+
+            std::vector<std::set<std::string>> objects;
+            const auto validate = [&objects](const int depth, const Json::parse_event_t event, Json &value) {
+                if (depth > MaximumJsonDepth)
+                    throw InvalidStructure{};
+                if (event == Json::parse_event_t::object_start)
+                    objects.emplace_back();
+                else if (event == Json::parse_event_t::object_end)
+                    objects.pop_back();
+                else if (event == Json::parse_event_t::key && !objects.back().insert(value.get_ref<const std::string &>()).second)
+                    throw InvalidStructure{};
+                return true;
+            };
+            try {
+                return Json::parse(row, validate, false);
+            } catch (const InvalidStructure &) {
+                return {};
+            }
+        }
+
         /** @brief Accepts only fixed Save event names and unsigned scalar evidence; ignores all other fields. */
         void Include(Summary &summary, const std::string &row) {
-            const auto record = nlohmann::json::parse(row, nullptr, false);
+            const auto record = ParseRetainedRow(row);
             if (record.is_discarded() || !record.is_object()) {
                 ++summary.invalid;
                 return;
@@ -89,30 +130,38 @@ namespace Horo::Runtime {
         }
 
         /** @brief Reads bounded rows and bytes only during explicit diagnostic export. */
-        void Inspect(Summary &summary, const std::filesystem::path &path, std::size_t &bytes) {
+        void Inspect(Summary &summary, const std::filesystem::path &path) {
             std::ifstream input{path, std::ios::binary};
             if (!input) {
                 ++summary.missing;
                 return;
             }
             std::string row;
-            row.reserve(4096);
+            row.reserve(MaximumRowBytes);
+            bool oversized{};
             char value{};
-            while (input.get(value)) {
-                if (++bytes > 8U * 1024U * 1024U || summary.inspected >= 2048 || row.size() >= 4096) {
-                    summary.truncated = true;
-                    return;
-                }
+            while (!summary.Exhausted() && input.get(value)) {
+                ++summary.bytes;
                 if (value == '\n') {
                     ++summary.inspected;
-                    Include(summary, row);
+                    if (!oversized)
+                        Include(summary, row);
                     row.clear();
-                } else {
+                    oversized = false;
+                } else if (row.size() < MaximumRowBytes) {
                     row.push_back(value);
+                } else {
+                    // Drain only the offending record, charging every discarded byte against the shared budget.
+                    summary.truncated = true;
+                    oversized = true;
                 }
             }
-            if (!row.empty())
+            if (summary.Exhausted() && input.peek() != std::char_traits<char>::eof())
+                summary.truncated = true;
+            else if (!row.empty() && !oversized)
                 ++summary.invalid;  // Unflushed partial rows are never authoritative observations.
+            if (input.bad())
+                summary.truncated = true;
         }
 
         /** @brief Serializes only canonical closed names and validated numeric aggregates. */
@@ -145,12 +194,13 @@ namespace Horo::Runtime {
     Result<std::pair<std::string, std::string>> SummarizeSaveTelemetry(const std::span<const std::filesystem::path> retainedLogs) {
         try {
             Summary summary;
-            std::size_t bytes{};
-            summary.truncated = retainedLogs.size() > 32;
-            for (const auto &path : retainedLogs.first(std::min<std::size_t>(retainedLogs.size(), 32))) {
-                Inspect(summary, path, bytes);
-                if (bytes > 8U * 1024U * 1024U || summary.inspected >= 2048)
+            summary.truncated = retainedLogs.size() > MaximumSources;
+            for (const auto &path : retainedLogs.first(std::min(retainedLogs.size(), MaximumSources))) {
+                if (summary.Exhausted()) {
+                    summary.truncated = true;
                     break;
+                }
+                Inspect(summary, path);
             }
             return Result<std::pair<std::string, std::string>>::Success({"save.summary", Serialize(summary)});
         } catch (const std::bad_alloc &) {

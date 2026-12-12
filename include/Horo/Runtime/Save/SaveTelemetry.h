@@ -59,7 +59,8 @@ namespace Horo::Runtime {
     /** @brief Derives a bounded safe summary exclusively from retained canonical Save log records.
      * @param retainedLogs Explicit host-owned JSONL sources; at most 32 sources, 2,048 rows and 8 MiB are inspected.
      * @return Canonical save.summary metadata containing numeric stage/outcome totals and incomplete-input counts;
-     * malformed/oversized rows are omitted, and no source path, raw text or private context is copied.
+     * malformed rows, duplicate keys and nesting beyond depth 64 are rejected. Rows over 4 KiB
+     * are skipped within the shared budget. No source path, raw text or private context is copied.
      */
     [[nodiscard]] Result<std::pair<std::string, std::string>> SummarizeSaveTelemetry(std::span<const std::filesystem::path> retainedLogs);
 
