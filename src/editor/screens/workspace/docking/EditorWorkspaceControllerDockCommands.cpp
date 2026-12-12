@@ -52,6 +52,31 @@ namespace Horo::Editor {
             StageRegionActivation(panelId, region, command);
             return command;
         }
+
+        /** @brief Keeps a title-bar drop and later activity-based reopening in the same dock region. */
+        [[nodiscard]] std::optional<ActivityBarSlot> TitleDropActivitySlot(const ActivityBarLayout &activities,
+                                                                           const std::string_view panelId,
+                                                                           const WorkspaceDockPlacement &target) {
+            const auto current = activities.FindSlot(panelId);
+            if (!current || target.area == WorkspaceDockArea::Document)
+                return {};
+            const auto matches = [&](const ActivityBarSlot slot) {
+                const auto placement = WorkspaceDockPlacementForSlot(slot);
+                return placement && placement->area == target.area && (!target.sideSlot || placement->sideSlot == target.sideSlot) &&
+                       (!target.bottomSlot || placement->bottomSlot == target.bottomSlot);
+            };
+            if (matches(*current))
+                return {};
+            for (const auto rail : {ActivityBarRail::Left, ActivityBarRail::Right}) {
+                const auto &groups = activities.Groups(rail);
+                for (std::size_t index = 0; index < groups.size(); ++index) {
+                    const ActivityBarSlot slot{rail, index, groups[index].items.size()};
+                    if (matches(slot))
+                        return slot;
+                }
+            }
+            return {};
+        }
     }  // namespace
 
     bool EditorWorkspaceController::IsPanelActive(const std::string_view panelId) const {
@@ -229,15 +254,14 @@ namespace Horo::Editor {
         if (area == WorkspaceDockArea::Document && target.kind != TabCenter)
             return;
 
-        EditorWorkspaceViewCommandData activation;
-        activation.command = EditorWorkspaceViewCommand::ChangeActivePanel;
-        activation.targetIndex = static_cast<int>(area);
-        activation.stringPayload = *cmd.stringPayload;
+        WorkspaceDockPlacement placement{.area = area};
         if (area == WorkspaceDockArea::Bottom && target.kind != TabCenter) {
-            activation.bottomDockSlot = target.kind == SplitLeft || target.kind == SplitTop ? BottomDockSlot::Left : BottomDockSlot::Right;
+            placement.bottomSlot = target.kind == SplitLeft || target.kind == SplitTop ? BottomDockSlot::Left : BottomDockSlot::Right;
         } else if (area != WorkspaceDockArea::Document && target.kind != TabCenter) {
-            activation.sideDockSlot = target.kind == SplitTop || target.kind == SplitLeft ? SideDockSlot::Top : SideDockSlot::Bottom;
+            placement.sideSlot = target.kind == SplitTop || target.kind == SplitLeft ? SideDockSlot::Top : SideDockSlot::Bottom;
         }
+        auto activation = MakeRegionActivationCommand(*cmd.stringPayload, placement);
+        activation.activityBarSlot = TitleDropActivitySlot(m_viewModel->DockLayout().activityBarLayout, *cmd.stringPayload, placement);
         if (ProcessActivePanelCommand(activation))
             m_dataBus.Publish(WorkspacePanelDockedEvent{*cmd.stringPayload, target.targetNodeId, target.kind});
     }

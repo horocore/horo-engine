@@ -73,6 +73,51 @@ namespace {
         CHECK(layout.activeDocumentPanelId == "horo.viewport");
     }
 
+    TEST_CASE("Chat title drops retain the split location when reopened from a workspace action", "[unit][editor][dock]") {
+        TestWorkspaceController controller;
+        auto &workspace = controller.Controller();
+        const auto &layout = controller.ViewModel().DockLayout();
+        workspace.EnsureRightPanelActivity(LocalAgentWorkspacePanelId);
+        EditorWorkspaceViewCommandData open;
+        workspace.StagePanelActivation(LocalAgentWorkspacePanelId, WorkspaceDockArea::Right, open);
+        controller.ProcessCommand(open);
+        REQUIRE(IsWorkspaceDockPanelActive(layout, LocalAgentWorkspacePanelId));
+
+        EditorWorkspaceViewCommandData drop;
+        drop.command = EditorWorkspaceViewCommand::DockWorkspacePanel;
+        drop.stringPayload = LocalAgentWorkspacePanelId;
+        WorkspaceDockPlacement expected;
+        std::string neighbor;
+        SECTION("lower left side") {
+            drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.left", WorkspacePanelDropKind::SplitBottom};
+            expected = {.area = WorkspaceDockArea::Left, .sideSlot = SideDockSlot::Bottom};
+            neighbor = "horo.hierarchy";
+        }
+        SECTION("right half of the bottom dock") {
+            drop.workspaceDropTarget = WorkspacePanelDropTarget{"workspace.bottom", WorkspacePanelDropKind::SplitRight};
+            expected = {.area = WorkspaceDockArea::Bottom, .bottomSlot = BottomDockSlot::Right};
+            neighbor = "horo.global_dock";
+        }
+        controller.ProcessCommand(drop);
+        REQUIRE(IsWorkspaceDockPanelActiveIn(layout, LocalAgentWorkspacePanelId, expected));
+        const auto slot = layout.activityBarLayout.FindSlot(LocalAgentWorkspacePanelId);
+        REQUIRE(slot);
+        CHECK(WorkspaceDockPlacementForSlot(*slot) == expected);
+
+        EditorWorkspaceViewCommandData expand;
+        expand.command = EditorWorkspaceViewCommand::ChangeActivePanel;
+        expand.targetIndex = static_cast<int>(expected.area);
+        expand.stringPayload = neighbor;
+        controller.ProcessCommand(expand);
+        REQUIRE_FALSE(IsWorkspaceDockPanelActive(layout, LocalAgentWorkspacePanelId));
+        EditorWorkspaceViewCommandData reopen;
+        workspace.StagePanelActivation(LocalAgentWorkspacePanelId, WorkspaceDockArea::Right, reopen);
+        controller.ProcessCommand(reopen);
+        CHECK(IsWorkspaceDockPanelActiveIn(layout, LocalAgentWorkspacePanelId, expected));
+        CHECK(IsWorkspaceDockPanelActive(layout, neighbor));
+        CHECK(layout.activeDocumentPanelId == "horo.viewport");
+    }
+
     TEST_CASE("Document tabs open activate and close while Viewport stays pinned", "[unit][editor][documents]") {
         TestWorkspaceController controller;
         EditorWorkspaceViewCommandData open;
