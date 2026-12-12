@@ -2702,6 +2702,17 @@ restarts the daemon, checks old callback detachment and verifies a new
 negotiated format. Physical endpoint, latency and operating-system real-time
 scheduling qualification remain separate.
 
+`AudioProjectSettings` stores requested backend, default role, native rate,
+exclusive mode, mixer asset, focus and mono-to-stereo provider requirements.
+`ResolveAudioProjectQuality` applies a selected quality profile before probing.
+The profile refines rate, callback range, latency preference and mixer and
+spatial budgets. The optional explicit device handle is session-only.
+`PreflightAudioProject` checks immutable probe and discovery facts, negotiated
+format, endpoint evidence and callback epoch on control. It validates focus,
+tries detached spatial registration and compiles the identified mixer. Only
+success returns an unpublished graph. Host responsibilities include persistence,
+profile selection, freshness checks, registry activation and callback readiness.
+
 The application composition root links and registers only admitted backend
 targets, then resolves one stable backend ID before device construction. Backend
 identity remains fixed for the AudioRuntime lifetime; selecting another peer

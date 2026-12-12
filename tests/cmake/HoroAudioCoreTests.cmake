@@ -187,6 +187,7 @@ add_executable(HoroAudioMixerTests
         unit/runtime/audio/AudioAccessibilityMixTests.cpp
         unit/runtime/audio/AudioDSPPluginRegistryTests.cpp
         unit/runtime/audio/EnvironmentReverbTests.cpp
+        unit/runtime/audio/AudioProjectSettingsTests.cpp
         unit/runtime/audio/EnvironmentQualificationTests.cpp
         unit/runtime/audio/AdvancedAcousticQualificationTests.cpp
         unit/runtime/audio/MixerGraphCompilerTests.cpp
