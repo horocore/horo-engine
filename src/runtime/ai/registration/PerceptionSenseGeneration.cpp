@@ -156,7 +156,7 @@ namespace Horo::AI {
     Result<std::shared_ptr<const PerceptionSenseGeneration>> PerceptionSenseGeneration::CaptureVm(
         const std::span<const PerceptionSenseRegistration> registrations, std::shared_ptr<const std::atomic_bool> admission,
         std::shared_ptr<const PerceptionSenseGeneration> parent) {
-        if (!parent || parent->parent_ || !parent->CanAdmit())
+        if (!parent || !parent->OwnsGeneration(parent) || parent->parent_ || !parent->CanAdmit())
             return Result<std::shared_ptr<const PerceptionSenseGeneration>>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         return CaptureAdmitted(registrations, std::move(admission), std::move(parent));
     }
@@ -166,12 +166,13 @@ namespace Horo::AI {
         const std::span<const PerceptionSenseRegistration> registrations, std::shared_ptr<const std::atomic_bool> admission,
         std::shared_ptr<const PerceptionSenseGeneration> parent) {
         using Output = Result<std::shared_ptr<const PerceptionSenseGeneration>>;
-        if (!admission || !admission->load(std::memory_order_acquire))
+        if (!admission || admission.use_count() == 0 || !admission->load(std::memory_order_acquire))
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (registrations.size() > MaximumSenses)
             return Output::Failure(MakeError(AIErrors::PerceptionDescriptorLimitExceeded));
         try {
             auto generation = std::shared_ptr<PerceptionSenseGeneration>{new PerceptionSenseGeneration};
+            generation->self_ = generation;
             generation->owner_ = std::this_thread::get_id();
             generation->admission_ = std::move(admission);
             generation->parent_ = std::move(parent);
@@ -206,6 +207,11 @@ namespace Horo::AI {
         return contracts_;
     }
 
+    /** @copydoc PerceptionSenseGeneration::OwnsGeneration */
+    bool PerceptionSenseGeneration::OwnsGeneration(const std::shared_ptr<const PerceptionSenseGeneration> &lease) const noexcept {
+        return lease.get() == this && self_.lock().get() == this && !self_.owner_before(lease) && !lease.owner_before(self_);
+    }
+
     /** @copydoc PerceptionSenseGeneration::CanAdmit */
     bool PerceptionSenseGeneration::CanAdmit() const noexcept {
         return std::this_thread::get_id() == owner_ && admission_ && admission_->load(std::memory_order_acquire) &&
@@ -217,7 +223,7 @@ namespace Horo::AI {
         std::shared_ptr<const PerceptionSenseGeneration> self, const SenseTypeId sense, const PerceptionDescriptorRegistry &registry,
         const PerceptionCapabilitySet capabilities, PerceptionSenseBinding binding) const {
         using Output = Result<std::unique_ptr<PerceptionSenseInstance>>;
-        if (self.get() != this || !CanAdmit() || binding.cancellation.IsCancellationRequested())
+        if (!OwnsGeneration(self) || !CanAdmit() || binding.cancellation.IsCancellationRequested())
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto &root = parent_ ? *parent_ : *this;
         if (root.creating_)

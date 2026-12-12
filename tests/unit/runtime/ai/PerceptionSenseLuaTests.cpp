@@ -99,6 +99,15 @@ namespace Horo::AI {
             CHECK(independent->Evaluate(fixture.Input(), independentBudget, independentBudget).HasValue());
         }
 
+        TEST_CASE("Lua custom senses reject a borrowed parent backed by an unrelated owner", "[unit][ai][sense-lua]") {
+            Fixture fixture;
+            const std::shared_ptr<const PerceptionSenseGeneration> alias{fixture.admission, fixture.parent.get()};
+            const auto compiled =
+                Gameplay::LuaPerceptionSenseProgram::Compile("return function() return true end", fixture.contract, alias);
+            ExpectError(compiled, AIErrors::RuntimeUnavailable);
+            CHECK(fixture.parent->CanAdmit());
+        }
+
         TEST_CASE("Lua custom senses inherit native parent and program retirement fences", "[unit][ai][sense-lua]") {
             Fixture fixture;
             auto program = fixture.Program("return function() return true end");

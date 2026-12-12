@@ -377,6 +377,21 @@ namespace Horo::AI {
             CHECK(fixture.counters[1] == 2);
         }
 
+        TEST_CASE("Custom senses require ownership of both the module admission and captured generation", "[unit][ai][sense-provider]") {
+            Fixture fixture;
+            const std::shared_ptr<const std::atomic_bool> borrowed{std::shared_ptr<void>{}, &fixture.owner->admission};
+            ExpectError(PerceptionSenseGeneration::Capture(std::span{&fixture.registration, 1}, borrowed), AIErrors::RuntimeUnavailable);
+
+            const auto generation = fixture.Generation();
+            const auto registry = fixture.Registry();
+            const std::shared_ptr<const PerceptionSenseGeneration> alias{fixture.owner, generation.get()};
+            ExpectError(generation->Create(alias, fixture.registration.contract.sense.identity, registry, fixture.capabilities,
+                                           fixture.binding),
+                        AIErrors::RuntimeUnavailable);
+            CHECK(fixture.counters[0] == 0);
+            CHECK(fixture.Instance(generation)->CanEvaluate());
+        }
+
         TEST_CASE("Custom perception retains executable callback state through provider destruction", "[unit][ai][sense-provider]") {
             Fixture fixture;
             std::weak_ptr<ProviderOwner> observed = fixture.owner;

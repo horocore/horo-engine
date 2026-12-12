@@ -150,7 +150,10 @@ namespace Horo::AI {
         [[nodiscard]] static Result<std::shared_ptr<const PerceptionSenseGeneration>> CaptureAdmitted(
             std::span<const PerceptionSenseRegistration> registrations, std::shared_ptr<const std::atomic_bool> admission,
             std::shared_ptr<const PerceptionSenseGeneration> parent);
+        /** @brief Requires the original capture owner before retaining a generation for callback dispatch. */
+        [[nodiscard]] bool OwnsGeneration(const std::shared_ptr<const PerceptionSenseGeneration> &lease) const noexcept;
         PerceptionSenseGeneration() = default;
+        std::weak_ptr<const PerceptionSenseGeneration> self_; /**< Capture identity, independent of caller-supplied aliases. */
         std::vector<PerceptionSenseContract> contracts_;
         std::vector<PerceptionSenseFactory> factories_;
         std::shared_ptr<const std::atomic_bool> admission_;
