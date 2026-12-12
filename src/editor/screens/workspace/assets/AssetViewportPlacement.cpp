@@ -32,8 +32,12 @@ namespace Horo::Editor {
 
         float nearest = std::numeric_limits<float>::max();
         for (std::size_t index = 0; index < request.scene.instances.size(); ++index) {
-            if (index < request.scene.instanceObjects.size() && request.scene.instanceObjects[index] == AssetPlacementPreviewObject)
-                continue;
+            if (index < request.scene.instanceObjects.size()) {
+                const auto object = request.scene.instanceObjects[index];
+                // Review ghosts have no authored ID and are appended after the committed entity draws.
+                if (object == AssetPlacementPreviewObject || (index >= request.scene.instanceEntities.size() && !object.IsValid()))
+                    continue;
+            }
             const auto &instance = request.scene.instances[index];
             const Result<Math::Aabb> worldBounds = Math::TransformAabb(instance.localBounds, instance.localToWorld);
             if (worldBounds.HasError())
