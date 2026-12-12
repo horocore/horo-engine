@@ -12,6 +12,27 @@ namespace Horo::AI {
         using TestSupport::MakeIdentity;
         using TestSupport::Publish;
 
+        TEST_CASE("AI Scene creation validates the cooked scheduler profile before retaining it", "[unit][ai][scene][activation]") {
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2}};
+            AiSceneCookedDecisionExecution execution{.jobs = jobs,
+                                                     .scheduler = {.mode = AiSchedulingMode::BestEffort,
+                                                                   .simulationProfile = AiDecisionSimulationProfile{10, 20, 30, 2, 1}},
+                                                     .timing = AiCookedDecisionTiming::BestEffortRelevance};
+            REQUIRE(AiSceneRuntime::Create({}, execution).HasValue());
+            SECTION("overlapping distance bands") {
+                execution.scheduler.simulationProfile->reducedDistanceMillimeters = 10;
+            }
+            SECTION("deterministic timing with a relevance profile") {
+                execution.scheduler.mode = AiSchedulingMode::Deterministic;
+                execution.timing = AiCookedDecisionTiming::Deterministic;
+            }
+            SECTION("empty command budget") {
+                execution.scheduler.commandsPerTick = 0;
+            }
+            REQUIRE(execution.HasMatchingTiming());
+            ExpectError(AiSceneRuntime::Create({}, execution), AIErrors::SchedulerPolicyInvalid);
+        }
+
         TEST_CASE("AI Scene owner keeps live task and restore authority off worker threads", "[unit][ai][scene][activation]") {
             TestSupport::RestoreHarness harness;
             auto &runtime = harness.runtime;

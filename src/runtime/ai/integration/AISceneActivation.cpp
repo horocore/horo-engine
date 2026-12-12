@@ -476,6 +476,8 @@ namespace Horo::AI {
         if (!execution.HasMatchingTiming())
             return Failure<AiSceneRuntime>(AIErrors::SchedulerPolicyInvalid,
                                            "Cooked decisions require an explicit matching timing policy.");
+        if (const auto validated = AiTaskScheduler::ValidateSettings(execution.scheduler); validated.HasError())
+            return Result<AiSceneRuntime>::Failure(validated.ErrorValue());
         return Result<AiSceneRuntime>::Success(AiSceneRuntime{settings, std::move(execution)});
     }
 
