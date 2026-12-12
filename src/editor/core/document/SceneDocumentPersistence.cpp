@@ -1,9 +1,9 @@
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/core/document/SceneDocumentPersistenceInternal.h"
+#include "editor/core/document/SceneDocumentRecoveryValidation.h"
 #include "editor/core/document/SceneFileInspection.h"
 
 #include <algorithm>
@@ -464,10 +464,11 @@ namespace Horo::Editor {
         }
         const auto heldLease = std::move(lease).Value();
 
-        if (const auto children = SceneSource::ValidateSceneChildReferences(snapshot.childScenes); children.HasError())
-            return Result<SceneFileFingerprint>::Failure(children.ErrorValue());
         if (approval && !ValidApprovalReceipt(*approval, snapshot.revision, snapshot.state))
             return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery approval does not match the captured scene."));
+        // A serializable hierarchy can still fail restoration. Keep the last checkpoint until the replacement passes the same checks.
+        if (const auto valid = SceneDocumentDetail::ValidateRecoverySnapshot(snapshot); valid.HasError())
+            return Result<SceneFileFingerprint>::Failure(valid.ErrorValue());
         const std::string serialized = SerializeRecoveryRecord(absoluteScenePath, snapshot, savedRevision, savedState, approval);
         if (serialized.size() > kMaximumRecoveryBytes) {
             return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery record exceeds the supported size limit."));

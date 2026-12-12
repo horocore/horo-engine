@@ -627,6 +627,41 @@ TEST_CASE("An invalid recovery revision cannot replace an approved Scene checkpo
     CHECK(recovered.Value()->recoveredRevision == snapshot.revision);
 }
 
+TEST_CASE("An unrestorable Scene cannot replace an approved checkpoint", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto snapshot = AuthoredScene();
+    const SceneApprovalRecoveryReceipt approval{41, {snapshot.revision.value - 1}, snapshot.state, 1, true};
+    const auto original = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, {}, {1}, mutations, files, approval);
+    REQUIRE(original.HasValue());
+
+    SECTION("a later autosave repeats an object identity") {
+        snapshot.objects.push_back(snapshot.objects.front());
+    }
+    SECTION("a later autosave introduces a hierarchy cycle") {
+        snapshot.objects.front().parent = snapshot.objects.front().id;
+    }
+    SECTION("a later autosave leaves a prefab parent outside the Scene") {
+        REQUIRE_FALSE(snapshot.prefabInstances.empty());
+        snapshot.prefabInstances.front().parent = SceneObjectId{};
+    }
+    ++snapshot.revision.value;
+    ++snapshot.state.value;
+    CHECK(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, {}, {1}, mutations, files).HasError());
+
+    auto recovered = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(recovered.HasValue());
+    REQUIRE(recovered.Value());
+    CHECK(recovered.Value()->approval == approval);
+    SceneDocument restored;
+    const auto &record = *recovered.Value();
+    CHECK(restored.LoadRecovered(record.objects, record.prefabInstances, record.childScenes).HasValue());
+    REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &original.Value()).HasValue());
+    CHECK_FALSE(std::filesystem::exists(project.RecoveryPath()));
+}
+
 TEST_CASE("Scene recovery retains exact approval evidence after deleting the last object", "[unit][editor][persistence][recovery]") {
     TemporaryProject project;
     project.PrepareEmptyScene();
