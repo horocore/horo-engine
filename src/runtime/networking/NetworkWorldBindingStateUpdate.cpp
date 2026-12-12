@@ -199,9 +199,17 @@ namespace Horo::Network {
         const auto activePeer = peer.lifecycle;
         const auto cohort = peer.initialUpdateCohort;
         const auto &policy = *setup.policy.stateUpdates;
+        // A transport callback can retire the session or publish a different mapping without detaching the transport.
+        const auto validateRoute = [&]() -> Result<void> {
+            if (peer.lifecycle != activePeer || peer.initialUpdateCohort != cohort || !world.Value().mapping.HasCurrentMapping())
+                return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+            return activePeer->AdmitGameplay(peer.connection, peer.generation, now);
+        };
         const auto maximum = transport->Capabilities().maximumMessageBytes;
         if (stopped || detached || !transport || !activePeer->Negotiation())
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
+        if (auto current = validateRoute(); current.HasError())
+            return current;
         const auto maximumFrame = std::min(activePeer->Negotiation()->transport.maximumMessageBytes, maximum);
         auto captured = Detail::InvokeAdmissionProvider([&] {
             return setup.stateUpdateHost->CaptureUpdates(world.Value().mapping, world.Value().lifecycle, *activePeer, cohort->ownership,
@@ -261,6 +269,8 @@ namespace Horo::Network {
                 return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
             if (sent->HasError())
                 return Result<void>::Failure(std::move(*sent).ErrorValue());
+            if (auto current = validateRoute(); current.HasError())
+                return current;
         }
         return Result<void>::Success();
     }
