@@ -528,7 +528,8 @@ namespace Horo::AI {
         if (model.HasError())
             return Output::Failure(std::move(model).ErrorValue());
         const auto modelWork = model.Value() ? ModelWork(*model.Value()) : 0;
-        if (*limit > bounded.workUnitsPerTick || modelWork > bounded.workUnitsPerTick - *limit)
+        const auto available = std::min(bounded.workUnitsPerTick, decisionExecution_->scheduler.workUnitsPerTick);
+        if (*limit > available || modelWork > available - *limit)
             return Output::Failure(MakeError(AIErrors::SchedulerBudgetExhausted));
         const auto required = *limit + modelWork;
         if (!root.executionTask.IsValid())

@@ -2989,6 +2989,11 @@ namespace Horo::AI {
                                          {.jobs = jobs, .agent = {.workUnitsPerTick = *graphWork}, .localPolicies = policies}),
                                      AIErrors::SchedulerBudgetExhausted);
             CHECK(fixture.probe.factories == 0);
+            TestSupport::ExpectError(runtime.ActivateCookedDecisionsAtSafePoint(
+                                         {.jobs = jobs, .scheduler = {.workUnitsPerTick = *graphWork}, .localPolicies = policies}),
+                                     AIErrors::SchedulerBudgetExhausted);
+            CHECK(fixture.probe.factories == 0);
+            CHECK(runtime.TaskSchedulerAtSafePoint().HasError());
             REQUIRE(runtime.ActivateCookedDecisionsAtSafePoint({.jobs = jobs, .localPolicies = policies}).HasValue());
             auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
             Runtime::SceneDefinitionBuilder builder{Runtime::SceneDefinitionId{7}, Runtime::SceneDefinitionRevision{1}};
