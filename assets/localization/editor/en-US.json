@@ -6240,6 +6240,8 @@
     "workspace.ui_inspector.property_id": {"text": "New property ID"},
     "workspace.ui_inspector.add_override": {"text": "Add override for this ID"},
     "workspace.ui_inspector.focus_order": {"text": "Initial focus order"},
+    "workspace.ui_inspector.focus_previous": {"text": "Previous in focus order"},
+    "workspace.ui_inspector.focus_next": {"text": "Next in focus order"},
     "workspace.ui_inspector.focus_excluded": {"text": "Not in focus order"},
     "workspace.ui_inspector.layout_measured_dip": {"text": "Measured size (DIP)"},
     "workspace.ui_inspector.layout_content_dip": {"text": "Arranged content size (DIP)"},

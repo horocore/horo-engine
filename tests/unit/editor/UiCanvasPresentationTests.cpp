@@ -241,6 +241,79 @@ TEST_CASE("Canvas accessibility problem navigation focuses the inspector only fo
     CHECK(inspector->Scroll.y > 0);
 }
 
+TEST_CASE("Canvas inspector follows the cached focus order with the keyboard", "[editor][ui][inspector][focus]") {
+    UiRenderHarness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto source = SelectedSource();
+    SerializedUiId bytes{};
+    bytes.back() = 9;
+    const auto neighbor = UiElementId::Create(bytes).Value();
+    auto &order = source.preview.layout.emplace().focusOrder;
+    order = {source.selection, neighbor};
+    source.preview.selectedLayout.emplace().element = source.selection;
+    source.preview.selectedFocusPosition = 1;
+    const char *key = "workspace.ui_inspector.focus_next";
+    bool allowed = true;
+    SECTION("forward from the first participant") {}
+    SECTION("backward from the last participant") {
+        order = {neighbor, source.selection};
+        source.preview.selectedFocusPosition = 2;
+        key = "workspace.ui_inspector.focus_previous";
+    }
+    SECTION("start of the order does not wrap") {
+        key = "workspace.ui_inspector.focus_previous";
+        allowed = false;
+    }
+    SECTION("the only participant has no neighbor") {
+        order.resize(1);
+        allowed = false;
+    }
+    SECTION("a refreshed order no longer matches the selected position") {
+        order = {neighbor, source.selection};
+        allowed = false;
+    }
+    SECTION("a refreshed order is shorter than the cached position") {
+        source.preview.selectedFocusPosition = 3;
+        allowed = false;
+    }
+    UiCanvasInspectorPanel panel;
+    const auto draw = [&](const bool activate = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({540, 800});
+        ImGui::Begin("Focus order", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        UiCanvasWorkspaceAction output;
+        panel.Draw(source, harness.context, output);
+        if (activate) {
+            const auto &id = source.selection.Bytes();
+            const auto *start = reinterpret_cast<const char *>(id.data());
+            ImGui::PushID(start, start + id.size());
+            ImGui::ActivateItemByID(ImGui::GetID(harness.localization.Get("editor", key).c_str()));
+            ImGui::PopID();
+        }
+        ImGui::End();
+        ImGui::Render();
+        return output;
+    };
+    REQUIRE(draw().kind == UiCanvasActionKind::None);
+    REQUIRE(draw().kind == UiCanvasActionKind::None);
+    if (allowed) {
+        io.AddKeyEvent(ImGuiKey_Tab, true);
+        REQUIRE(draw().kind == UiCanvasActionKind::None);
+        io.AddKeyEvent(ImGuiKey_Tab, false);
+        REQUIRE(draw().kind == UiCanvasActionKind::None);
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+    } else {
+        REQUIRE(draw(true).kind == UiCanvasActionKind::None);
+    }
+    const auto action = draw();
+    CHECK(action.kind == (allowed ? UiCanvasActionKind::Select : UiCanvasActionKind::None));
+    CHECK(action.element == (allowed ? neighbor : UiElementId{}));
+    CHECK_FALSE(action.presentation);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    CHECK(draw().kind == UiCanvasActionKind::None);
+}
+
 TEST_CASE("UI canvas inspector host surface captures and releases exact selected source frames", "[editor][ui][inspector][render]") {
     UiRenderHarness harness;
     auto source = SelectedSource();

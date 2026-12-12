@@ -6240,6 +6240,8 @@
     "workspace.ui_inspector.property_id": {"text": "Yeni özellik kimliği"},
     "workspace.ui_inspector.add_override": {"text": "Bu kimlik için geçersiz kılma ekle"},
     "workspace.ui_inspector.focus_order": {"text": "Başlangıç odak sırası"},
+    "workspace.ui_inspector.focus_previous": {"text": "Odak sırasında önceki"},
+    "workspace.ui_inspector.focus_next": {"text": "Odak sırasında sonraki"},
     "workspace.ui_inspector.focus_excluded": {"text": "Odak sırası dışında"},
     "workspace.ui_inspector.layout_measured_dip": {"text": "Ölçülen boyut (DIP)"},
     "workspace.ui_inspector.layout_content_dip": {"text": "Yerleşen içerik boyutu (DIP)"},
