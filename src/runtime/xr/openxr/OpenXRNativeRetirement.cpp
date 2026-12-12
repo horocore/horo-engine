@@ -23,6 +23,7 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRNativeSession::DestroySession */
     Result<void> OpenXRNativeSession::DestroySession() {
+        RevokePlaneObservations();
         const auto passthrough = RetirePassthrough();
         const auto light = RetireLightEstimation();
         const auto anchors = RetireSpatialAnchors(XRAnchorWithdrawal::ProviderStopped);

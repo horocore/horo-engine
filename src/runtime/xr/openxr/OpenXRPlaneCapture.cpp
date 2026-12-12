@@ -77,6 +77,15 @@ namespace Horo::XR::OpenXRInternal {
         HORO_INVARIANT_MSG(!instance_, "Retire the native spatial context before destroying its scope owner");
     }
 
+    /** @copydoc OpenXRNativeSession::RevokePlaneObservations */
+    void OpenXRNativeSession::RevokePlaneObservations() noexcept {
+        for (auto *&publication : planePublications_) {
+            if (publication)
+                publication->Revoke();
+            publication = nullptr;
+        }
+    }
+
     /** @copydoc OpenXRPlaneCapture::Start */
     Result<void> OpenXRPlaneCapture::Start(XRLoaderPreflightAttempt attempt, const XRPlaneScope &scope, XrSpace world,
                                            const XRPlaneLimits &limits, XRRuntimeTime now) {
@@ -111,11 +120,16 @@ namespace Horo::XR::OpenXRInternal {
         const auto current = owner_.Borrow(scope.session);
         if (current.HasError() || current.Value().incarnation != owner.Value().incarnation)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        auto &publications = owner_.planePublications_;
+        const auto available = std::ranges::find(publications, nullptr);
+        if (available == publications.end())
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR plane observation registry is full."));
         if (const auto activated = publication_.Activate(scope, limits); activated.HasError())
             return activated;
         if (auto withdrawn = CheckWithdrawal())
             return Result<void>::Failure(std::move(*withdrawn));
 
+        *available = &publication_;
         dispatch_ = functions;
         scope_ = scope;
         limits_ = limits;
@@ -425,6 +439,7 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @brief Cancels futures and releases snapshot/context, retaining a failed child for explicit retry. */
     Result<void> OpenXRPlaneCapture::Retire() {
+        std::ranges::replace(owner_.planePublications_, &publication_, nullptr);
         if (future_ != XR_NULL_FUTURE_EXT) {
             const XrFutureCancelInfoEXT request{XR_TYPE_FUTURE_CANCEL_INFO_EXT, nullptr, future_};
             const auto result = dispatch_.cancel(instance_, &request);

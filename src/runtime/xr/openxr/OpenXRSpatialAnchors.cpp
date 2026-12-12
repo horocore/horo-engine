@@ -351,6 +351,7 @@ namespace Horo::XR::OpenXRInternal {
     void OpenXRNativeSession::RevokeCompositionObservations() {
         if (observationRevision_ != std::numeric_limits<std::uint64_t>::max())
             ++observationRevision_;
+        RevokePlaneObservations();
         RevokeLightEstimation();
         anchorStore_.admitted = false;
         anchors_.Withdraw(XRAnchorWithdrawal::AccessRevoked);

@@ -7,6 +7,7 @@
 #include "Horo/XR/XRLightEstimate.h"
 #include "Horo/XR/XRLoaderPreflight.h"
 #include "Horo/XR/XRPassthrough.h"
+#include "Horo/XR/XRPlaneTracking.h"
 #include "Horo/XR/XRSpatialAnchors.h"
 #include "OpenXRHostBindings.h"
 #include "OpenXRNativeCensus.h"
@@ -584,7 +585,9 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> CheckLightAccess(const XRLightEstimateScope &scope) const;
         /** @brief Publishes only a fresh decoded observation, dropping absent lobes on repeated samples. */
         [[nodiscard]] Result<bool> PublishLightObservation(const XRLightEstimate &sample, XRRuntimeTime now);
-        /** @brief Withdraws native light, anchor and passthrough admission before an owner-lane lifecycle transition. */
+        /** @brief Withdraws retained planes and derived hits without calling native code. */
+        void RevokePlaneObservations() noexcept;
+        /** @brief Withdraws native light, plane, anchor and passthrough admission before an owner-lane lifecycle transition. */
         void RevokeCompositionObservations();
         [[nodiscard]] Result<void> RetireSpatialAnchors(XRAnchorWithdrawal reason);
         [[nodiscard]] Result<void> RetireSpatialAnchorStore();
@@ -786,6 +789,8 @@ namespace Horo::XR::OpenXRInternal {
         bool passthroughCall_{};
         bool graphicsPrepared_{};
         bool retirementCall_{}; /**< Rejects reentrant native destruction while preserving explicit retry after return. */
+        /** @brief Borrowed only between plane capture admission and retirement, bounded like the session's provider registry. */
+        std::array<XRPlanePublication *, MaximumEnabledExtensions> planePublications_{};
         std::uint64_t observationRevision_{1}; /**< Owner-lane revocation fence for separately owned observation providers. */
     };
 }  // namespace Horo::XR::OpenXRInternal

@@ -1,4 +1,5 @@
 #include "Horo/XR/XRLightProjection.h"
+#include "Horo/XR/XRSpatialHitTest.h"
 #include "OpenXRPlaneCapture.h"
 #include "OpenXRPlaneSnapshot.h"
 #include "OpenXRSessionEvents.h"
@@ -1009,6 +1010,22 @@ namespace Horo::Tests::OpenXR {
         RequireFailureIdentity(capture.Start(attempt, scope, XR_NULL_HANDLE, limits, time(100)), XRErrors::CoordinateSpaceIncompatible);
         CHECK(script.contextStarts == 0);
         REQUIRE(capture.Start(attempt, scope, world, limits, time(100)).HasValue());
+        SECTION("plane publication registration is bounded and retirement returns the slot") {
+            std::array<std::optional<OpenXRPlaneCapture>, MaximumEnabledExtensions> providers;
+            for (auto &provider : providers)
+                provider.emplace(fixture.owner);
+            for (auto &provider : std::span{providers}.first(providers.size() - 1))
+                CHECK(provider->Start(attempt, scope, world, limits, time(100)).HasValue());
+            const auto overflow = providers.back()->Start(attempt, scope, world, limits, time(100));
+            CHECK(script.contextStarts == MaximumEnabledExtensions);
+            CHECK(capture.Close().HasValue());
+            CHECK(providers.back()->Start(attempt, scope, world, limits, time(101)).HasValue());
+            for (auto &provider : providers)
+                CHECK(provider->Close().HasValue());
+            RequireFailureIdentity(overflow, XRErrors::CapacityExceeded);
+            CHECK(script.contextStarts == MaximumEnabledExtensions + 1);
+            CHECK(script.cancels == script.contextStarts);
+        }
         SECTION("failed context creation cannot transfer undefined future or context handles") {
             REQUIRE(capture.Close().HasValue());
             const auto cancels = script.cancels;
@@ -1129,7 +1146,10 @@ namespace Horo::Tests::OpenXR {
                 CHECK(first.Planes().empty());
                 RequireFailureIdentity(capture.Read(scope, time(123)), XRErrors::OperationUnavailable);
             }
-            SECTION("a read after Play stops withdraws retained geometry before the next scan") {
+            SECTION("stopping Play withdraws retained geometry and hits without another capture read") {
+                const auto hits = QueryXRPlaneHits(first, {scope, {{1, 2, 4}, {0, 0, -1}, 0, 2}, time(121), limits.maximumAge, 2});
+                REQUIRE(hits.HasValue());
+                REQUIRE(hits.Value().Hits().size() == 1);
                 XRFrameLifecycle frames{sessions};
                 OpenXRSessionEvents events{fixture.owner, sessions, frames};
                 REQUIRE(events.Bind({&EventScript::GetProc}, {}).HasValue());
@@ -1139,9 +1159,11 @@ namespace Horo::Tests::OpenXR {
                 const auto stopped = events.Poll(false);
                 EventScript::active = nullptr;
                 REQUIRE(stopped.HasValue());
-                RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::PermissionDenied);
                 CHECK_FALSE(first.IsAuthorized());
                 CHECK(first.Planes().empty());
+                CHECK_FALSE(hits.Value().IsAuthorized());
+                CHECK(hits.Value().Hits().empty());
+                RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::PermissionDenied);
             }
             SECTION("expired geometry cannot be read at an earlier cutoff") {
                 const auto expired = capture.Read(scope, time(142));
