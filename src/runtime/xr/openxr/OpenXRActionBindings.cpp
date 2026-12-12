@@ -40,8 +40,8 @@ namespace Horo::XR::OpenXRInternal {
         template <typename GetProc, typename Function>
         Result<void> Load(GetProc getProc, XrInstance instance, const char *name, Function &function) {
             PFN_xrVoidFunction raw{};
-            if (const XrResult result = getProc(instance, name, &raw); XR_FAILED(result) || !raw)
-                return Result<void>::Failure(NativeFailure(name, XR_FAILED(result) ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
+            if (const XrResult result = getProc(instance, name, &raw); result != XR_SUCCESS || !raw)
+                return Result<void>::Failure(NativeFailure(name, result == XR_SUCCESS ? XR_ERROR_FUNCTION_UNSUPPORTED : result));
             function = std::bit_cast<Function>(raw);
             return Result<void>::Success();
         }
@@ -273,8 +273,8 @@ namespace Horo::XR::OpenXRInternal {
             const auto label = std::ranges::find(labels.sets, set.id, &NativeActionSetLabel::set);
             std::ranges::copy(label->label, info.localizedActionSetName);
             const auto result = dispatch_.createSet(native_.instance, &info, &set.native);
-            if (XR_FAILED(result) || set.native == XR_NULL_HANDLE)
-                return Result<void>::Failure(NativeFailure("create action set", XR_FAILED(result) ? result : XR_ERROR_RUNTIME_FAILURE));
+            if (result != XR_SUCCESS || set.native == XR_NULL_HANDLE)
+                return Result<void>::Failure(NativeFailure("create action set", result == XR_SUCCESS ? XR_ERROR_RUNTIME_FAILURE : result));
         }
         for (const auto *action : ordered) {
             const auto set = std::ranges::find(sets_, action->set, &Set::id);
@@ -289,8 +289,8 @@ namespace Horo::XR::OpenXRInternal {
             info.subactionPaths = &hands_[role];
             actions_.emplace_back(action->action, XR_NULL_HANDLE, action->valueType, action->role);
             const auto result = dispatch_.createAction(set->native, &info, &actions_.back().native);
-            if (XR_FAILED(result) || actions_.back().native == XR_NULL_HANDLE)
-                return Result<void>::Failure(NativeFailure("create action", XR_FAILED(result) ? result : XR_ERROR_RUNTIME_FAILURE));
+            if (result != XR_SUCCESS || actions_.back().native == XR_NULL_HANDLE)
+                return Result<void>::Failure(NativeFailure("create action", result == XR_SUCCESS ? XR_ERROR_RUNTIME_FAILURE : result));
         }
         return Result<void>::Success();
     }
@@ -311,9 +311,9 @@ namespace Horo::XR::OpenXRInternal {
             const std::string component{control->path};
             XrPath nativePath{};
             if (const auto result = dispatch_.stringToPath(native_.instance, component.c_str(), &nativePath);
-                XR_FAILED(result) || nativePath == XR_NULL_PATH)
+                result != XR_SUCCESS || nativePath == XR_NULL_PATH)
                 return Result<std::uint32_t>::Failure(
-                    NativeFailure("resolve control path", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+                    NativeFailure("resolve control path", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
             suggestions[count++] = {action->native, nativePath};
         }
         return Result<std::uint32_t>::Success(count);
@@ -329,9 +329,9 @@ namespace Horo::XR::OpenXRInternal {
             const auto source = std::ranges::find(profiles, profile.id, &NativeInteractionProfilePath::profile);
             const std::string path{source->path};
             auto result = dispatch_.stringToPath(native_.instance, path.c_str(), &profile.native);
-            if (XR_FAILED(result) || profile.native == XR_NULL_PATH)
+            if (result != XR_SUCCESS || profile.native == XR_NULL_PATH)
                 return Result<void>::Failure(
-                    NativeFailure("resolve interaction profile path", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+                    NativeFailure("resolve interaction profile path", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
             const std::array active{XRActiveInteractionProfile{XRTrackedDeviceRole::LeftController, profile.id},
                                     XRActiveInteractionProfile{XRTrackedDeviceRole::RightController, profile.id}};
             auto resolved = ResolveXRActionBindings(schema, catalog, active, overrides);
@@ -391,8 +391,9 @@ namespace Horo::XR::OpenXRInternal {
         constexpr std::array hands{"/user/hand/left", "/user/hand/right"};
         for (std::size_t index = 0; index < hands.size(); ++index) {
             const auto result = dispatch_.stringToPath(native_.instance, hands[index], &hands_[index]);
-            if (XR_FAILED(result) || hands_[index] == XR_NULL_PATH)
-                return Result<void>::Failure(NativeFailure("resolve controller role", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+            if (result != XR_SUCCESS || hands_[index] == XR_NULL_PATH)
+                return Result<void>::Failure(
+                    NativeFailure("resolve controller role", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
         }
         if (auto result = CreateActions(schema, labels); result.HasError())
             return result;

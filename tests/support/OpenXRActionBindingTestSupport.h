@@ -114,6 +114,8 @@ namespace Horo::Tests::OpenXRAction {
             active = nullptr;
         }
 
+        std::string_view unconfirmedPath;
+
         static XRAPI_ATTR XrResult XRAPI_CALL StringToPath(XrInstance, const char *path, XrPath *result) {
             const auto status = Script::Record("path");
             if (XR_FAILED(status))
@@ -126,6 +128,8 @@ namespace Horo::Tests::OpenXRAction {
                 found = std::prev(active->paths.end());
             }
             *result = found->second;
+            if (active->unconfirmedPath == path)
+                return XR_TIMEOUT_EXPIRED;
             return std::string_view{path}.ends_with("/grip/pose") ? active->posePathResult : XR_SUCCESS;
         }
 
@@ -479,7 +483,7 @@ namespace Horo::Tests::OpenXRAction {
             if (found == entries.end())
                 return Script::GetProc(instance, name, function);
             *function = found->function;
-            return XR_SUCCESS;
+            return Script::active->malformedDispatch == name ? XR_TIMEOUT_EXPIRED : XR_SUCCESS;
         }
 
         XrPath Find(std::string_view name) const {

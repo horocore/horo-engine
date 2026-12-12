@@ -88,6 +88,37 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR requires confirmed dispatch, paths and scalar action creation before attachment", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        fixture.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        SECTION("resolver returns an unconfirmed function pointer") {
+            fixture.session.script.malformedDispatch = "xrCreateAction";
+        }
+        SECTION("creation returns an unconfirmed set handle") {
+            fixture.session.script.fail = "create-set";
+        }
+        SECTION("creation returns an unconfirmed scalar action handle") {
+            fixture.session.script.fail = "create-action";
+        }
+        SECTION("resolution returns an unconfirmed controller route") {
+            fixture.script.unconfirmedPath = "/user/hand/left";
+        }
+        SECTION("resolution returns an unconfirmed interaction profile") {
+            fixture.script.unconfirmedPath = fixture.profilePaths.front().path;
+        }
+        SECTION("resolution returns an unconfirmed scalar component") {
+            fixture.script.unconfirmedPath = fixture.controlPaths.front().path;
+        }
+        const auto refused = fixture.Create();
+        REQUIRE(refused.HasError());
+        CHECK(refused.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(XR_TIMEOUT_EXPIRED))));
+        CHECK(fixture.script.suggestions == 0);
+        CHECK(fixture.script.attaches == 0);
+        CHECK(fixture.script.liveActions == 0);
+        CHECK(fixture.script.liveSets == 0);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR does not attach action sets after an unconfirmed binding suggestion", "[xr][openxr][actions]") {
         ActionFixture fixture;
         fixture.session.script.fail = "suggest";
