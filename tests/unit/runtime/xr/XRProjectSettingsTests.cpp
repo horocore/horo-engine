@@ -437,6 +437,46 @@ namespace Horo::XR {
                     XRErrors::LoaderPreflightCancelled.code.Value());
         }
 
+        TEST_CASE("XR preflight distinguishes a denied permission from a pending request", "[unit][xr][settings][preflight]") {
+            const auto state = GENERATE(XRCapabilityState::Denied, XRCapabilityState::PermissionRequired);
+            Evidence evidence;
+            XRCapabilityDescriptor descriptor{
+                .system = evidence.capabilities.System(),
+                .revision = evidence.capabilities.Revision(),
+                .limits = evidence.capabilities.Limits(),
+            };
+            descriptor.states.fill(XRCapabilityState::Available);
+            descriptor.states[static_cast<std::size_t>(XRCapability::HandTracking)] = state;
+            const auto capabilities = XRCapabilitySnapshot::Create(descriptor);
+            REQUIRE(capabilities.HasValue());
+            evidence.capabilities = capabilities.Value();
+
+            ConfigurationResolutionRequest request;
+            const std::string key = "xr.features.hand_tracking";
+            SECTION("Required hand tracking reports the winning setting and the appropriate recovery action") {
+                Project(request, key, static_cast<std::int64_t>(XRProjectFeaturePolicy::Required));
+                const auto plan = AdmitXRProjectSettings(Enabled(request), evidence.Admission());
+                REQUIRE(plan.HasError());
+                const auto &error = plan.ErrorValue();
+                const bool denied = state == XRCapabilityState::Denied;
+                const auto &expected = denied ? XRErrors::PermissionDenied : XRErrors::OperationUnavailable;
+                CHECK(error.code.Value() == expected.code.Value());
+                CHECK(error.message.find(denied ? "privacy settings" : "permission request") != std::string::npos);
+                REQUIRE_FALSE(error.diagnostics.empty());
+                CHECK(error.diagnostics.front().code.Value() == expected.code.Value());
+                CHECK(error.diagnostics.front().path == key);
+                CHECK(error.diagnostics.front().location.source == "project.json");
+            }
+            SECTION("Optional hand tracking uses its declared fallback without blocking startup") {
+                Project(request, key, static_cast<std::int64_t>(XRProjectFeaturePolicy::OptionalDisable));
+                const auto plan = AdmitXRProjectSettings(Enabled(request), evidence.Admission());
+                REQUIRE(plan.HasValue());
+                const auto decision = plan.Value().Decision(XRCapability::HandTracking);
+                CHECK(decision.state == XRFeatureDecisionState::OptionalDisabled);
+                CHECK(decision.observed == state);
+            }
+        }
+
         TEST_CASE("XR admission preserves failure provenance for unavailable required feature and finite budgets", "[unit][xr][settings]") {
             const Evidence evidence;
             ConfigurationResolutionRequest request;

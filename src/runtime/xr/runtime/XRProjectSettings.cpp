@@ -420,6 +420,18 @@ namespace Horo::XR {
             for (const auto &feature : FeatureSettings)
                 if (feature.capability == negotiated.capability)
                     key = feature.key;
+            if (negotiated.status == XRFeatureNegotiationStatus::RequiredUnavailable) {
+                if (negotiated.observed == XRCapabilityState::Denied)
+                    return fail(key, XRErrors::PermissionDenied,
+                                std::format("Permission for {} was denied. Review XR runtime and operating system privacy settings "
+                                            "before retrying preflight.",
+                                            key));
+                if (negotiated.observed == XRCapabilityState::PermissionRequired)
+                    return fail(key, XRErrors::OperationUnavailable,
+                                std::format("Permission is required for {}. Complete the platform permission request and run "
+                                            "preflight again.",
+                                            key));
+            }
             return fail(key, NegotiationError(negotiated.status),
                         std::format("The exact XR system cannot admit the selected profile, feature state or budget. Capability={}, "
                                     "observed state={}.",
