@@ -4233,7 +4233,9 @@ Scene and reports an unavailable read separately from empty memory. These
 observations are diagnostic. When a spatial publication diverges and both
 captures contain available post-poll memory, `relatedStimulus` links the
 first changed disclosed observation to its `perception-stimulus` timeline
-address. The spatial comparison still depends on the publication evidence.
+address. If the disclosed observations match but the unresolved source counts
+differ, the link points to the stimulus summary with a null ordinal. The
+spatial comparison still depends on the publication evidence.
 
 At the Scene safe point, the live agent inspection API copies the selected
 agent generation, Blackboard schema and revision, directly owned task, and

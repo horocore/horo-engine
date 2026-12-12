@@ -448,6 +448,25 @@ namespace Horo::Application::PrefabAtomicTest {
             stimulus["sensed"] = true;
             saveCandidate();
             CHECK_FALSE(ReadDivergenceLocation(file, candidate).contains("relatedStimulus"));
+            stimuli["unresolvedSources"] = 1;
+            stimuli["privatePayload"] = "private-stimulus-data";
+            saveCandidate();
+            const auto summary = ReadDivergenceLocation(file, candidate);
+            REQUIRE(summary.contains("relatedStimulus"));
+            const auto &sourceCount = summary.at("relatedStimulus");
+            CHECK(sourceCount.at("boundary") == "perception-stimulus");
+            CHECK(sourceCount.at("ordinal").is_null());
+            CHECK(sourceCount.at("recorded").at("unresolvedSources") == 0);
+            CHECK(sourceCount.at("replayed").at("unresolvedSources") == 1);
+            CHECK(sourceCount.dump().find("private-stimulus-data") == std::string::npos);
+            const auto updated = ExportReplayTimeline(candidate, "512");
+            CHECK(std::ranges::any_of(updated.at("events"), [&](const auto &event) {
+                return event.at("boundary") == sourceCount.at("boundary") && event.at("ordinal").is_null() &&
+                       event.at("tick") == sourceCount.at("tick") && event.at("agentId") == sourceCount.at("agentId") &&
+                       event.at("operation") == sourceCount.at("replayed");
+            }));
+
+            stimuli["unresolvedSources"] = 0;
             stimuli["available"] = false;
             stimuli["records"] = nlohmann::json::array();
             saveCandidate();

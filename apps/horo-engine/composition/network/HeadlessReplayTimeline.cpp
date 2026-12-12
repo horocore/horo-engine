@@ -109,6 +109,13 @@ namespace Horo::Application::Internal {
             return fields;
         }
 
+        /** @brief Projects only the read status and the count of sources without an authored identity. */
+        Json StimulusSummary(const Json &stimuli) {
+            auto state = SelectFields(stimuli, {}, {"unresolvedSources"});
+            state["available"] = stimuli.at("available");
+            return state;
+        }
+
         /** @brief Selects authored identities and fixed lifetime from a real post-poll stimulus. */
         Json StimulusFields(const Json &record) {
             auto fields =
@@ -243,18 +250,21 @@ namespace Horo::Application::Internal {
             const auto project = [](const Json &records, const std::size_t ordinal) {
                 return ordinal < records.size() ? StimulusFields(records.at(ordinal)) : Json(nullptr);
             };
+            const auto difference = [&](std::optional<std::size_t> ordinal, Json before, Json after) -> std::optional<Json> {
+                if (before == after)
+                    return std::nullopt;
+                auto address = EventAddress(tick, agent, "perception-stimulus", ordinal);
+                address["recorded"] = std::move(before);
+                address["replayed"] = std::move(after);
+                return address;
+            };
             const auto count = std::max(left->size(), right->size());
             for (std::size_t ordinal = 0; ordinal < count; ++ordinal) {
-                auto before = project(*left, ordinal);
-                auto after = project(*right, ordinal);
-                if (before != after) {
-                    auto address = EventAddress(tick, agent, "perception-stimulus", ordinal);
-                    address["recorded"] = std::move(before);
-                    address["replayed"] = std::move(after);
-                    return address;
-                }
+                if (auto changed = difference(ordinal, project(*left, ordinal), project(*right, ordinal)))
+                    return changed;
             }
-            return std::nullopt;
+            return difference(std::nullopt, StimulusSummary(recorded.at("perceptionStimuli")),
+                              StimulusSummary(replayed.at("perceptionStimuli")));
         }
     }  // namespace
 
@@ -285,9 +295,7 @@ namespace Horo::Application::Internal {
                 Add(name, ordinal, records.project(records.values->at(ordinal)));
             if (boundary == PerceptionInput) {
                 if (const auto stimuli = frame.find("perceptionStimuli"); stimuli != frame.end()) {
-                    auto state = SelectFields(*stimuli, {}, {"unresolvedSources"});
-                    state["available"] = stimuli->at("available");
-                    Add("perception-stimulus", std::nullopt, std::move(state));
+                    Add("perception-stimulus", std::nullopt, StimulusSummary(*stimuli));
                     std::size_t ordinal{};
                     for (const auto &record : stimuli->at("records"))
                         Add("perception-stimulus", ordinal++, StimulusFields(record));
