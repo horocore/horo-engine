@@ -269,17 +269,20 @@ namespace Horo::Tests::OpenXR {
             auto unrelated = scope;
             unrelated.grant = IdentityValue<XRPassthroughGrant>(2);
             const std::string_view withdrawnAt = GENERATE("feature", "layer", "start", "resume", "validation");
-            const bool platformPoll = GENERATE(false, true);
+            const std::string_view withdrawal = GENERATE("revoke", "deny", "replace");
             bool permitted = true;
-            const auto withdraw = [&] {
-                if (platformPoll)
-                    permitted = false;
-                else
-                    f.native.owner.RevokePassthrough(scope);
-            };
-            const NativePassthroughAuthorization authorization{&permitted, [](void *context, const XRPassthroughScope &) {
+            NativePassthroughAuthorization authorization{&permitted, [](void *context, const XRPassthroughScope &) {
                 return *static_cast<const bool *>(context);
             }};
+            const auto withdraw = [&] {
+                if (withdrawal == "revoke") {
+                    f.native.owner.RevokePassthrough(scope);
+                    return;
+                }
+                permitted = false;
+                if (withdrawal == "replace")
+                    authorization = ApprovedPassthrough;
+            };
             f.passthrough.onStartup = [&](std::string_view phase) {
                 CHECK(f.native.owner.ReadPassthrough(scope) == NativePassthroughState::Absent);
                 f.native.owner.RevokePassthrough(unrelated);
