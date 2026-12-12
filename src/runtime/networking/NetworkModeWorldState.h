@@ -52,8 +52,10 @@ namespace Horo::Network::Detail {
         [[nodiscard]] const NetworkWorldBindingRecord *PreparedServerBinding() const noexcept;
         /** @brief Cancel one pending aggregate, preserving all published worlds. */
         void CancelTravel(const ErrorCodeDescriptor *reason = nullptr) noexcept;
-        /** @brief Retain the first canonical reason a pending candidate retired. */
-        [[nodiscard]] Result<void> TravelStatus() const;
+        /** @brief Revalidate the client lifetime and frame before publication.
+         * @param cancellation Current host frame cancellation.
+         * @return Pending status or the first canonical reason for candidate retirement. */
+        [[nodiscard]] Result<void> ReconcileTravel(const CancellationToken &cancellation);
         /** @brief Retain the actual outbound canonical lifecycle; no world is granted here. */
         [[nodiscard]] Result<void> BindClient(std::shared_ptr<PeerSessionLifecycle> peer, ConnectionHandle connection,
                                               NetworkOperationGeneration generation, std::uint64_t nowTick);

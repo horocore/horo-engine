@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace Horo::Network::ModeBindingTests {
     using TestSupport::Bytes;
@@ -167,6 +168,8 @@ namespace Horo::Network::ModeBindingTests {
         }
 
         TransportCapabilities Capabilities() const noexcept override {
+            if (cancelOnCapabilities)
+                cancelOnCapabilities->RequestCancellation();
             TransportCapabilities caps;
             caps.revision = 3;
             caps.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = TransportSupport::Available;
@@ -184,6 +187,7 @@ namespace Horo::Network::ModeBindingTests {
         }
 
         std::array<std::byte, 8192> sent;
+        std::optional<CancellationSource> cancelOnCapabilities;
         std::function<void(ConnectionHandle, std::span<const std::byte>)> observeSend;
         const std::uint64_t maximumMessageBytes;
         std::size_t size{};

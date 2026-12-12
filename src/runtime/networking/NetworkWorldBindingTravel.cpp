@@ -23,9 +23,12 @@ namespace Horo::Network {
         return impl_->worlds.TravelPending();
     }
 
-    /** @copydoc NetworkWorldBindingController::TravelStatus */
-    Result<void> NetworkWorldBindingController::TravelStatus() const {
-        return impl_->worlds.TravelStatus();
+    /** @copydoc NetworkWorldBindingController::ReconcileTravel */
+    Result<void> NetworkWorldBindingController::ReconcileTravel(const CancellationToken &cancellation) {
+        if (auto checked = impl_->CheckOwner(); checked.HasError())
+            return checked;
+        const Impl::BusyScope busy{impl_->busy};
+        return impl_->worlds.ReconcileTravel(cancellation);
     }
 
     /** @copydoc NetworkWorldBindingController::TravelReady */
@@ -69,7 +72,10 @@ namespace Horo::Network {
                 }
             }
         }
-        auto committed = impl_->worlds.Commit(phase);
+        // Reserving COMMIT frames calls the transport. Recheck before any old world is retired.
+        auto committed = impl_->worlds.TravelPending() ? impl_->worlds.ReconcileTravel(cancellation) : Result<void>::Success();
+        if (committed.HasValue())
+            committed = impl_->worlds.Commit(phase);
         if (committed.HasError()) {
             if (reservedCommit)
                 impl_->ReleaseCommitReservations(*reservedCommit);

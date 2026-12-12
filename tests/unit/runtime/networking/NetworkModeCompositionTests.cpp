@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Horo::Network {
@@ -320,6 +321,83 @@ namespace Horo::Network {
         REQUIRE(polled.HasValue());
         CHECK(polled.Value().rejectedPackets == 1);
         CHECK_FALSE(stable->Ready(NetworkModeWorldKind::Client, worlds[1].scene));
+    }
+
+    TEST_CASE("Listen travel rechecks cancellation and client lifetime before publishing a replacement",
+              "[unit][network][mode][binding][travel]") {
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        constexpr auto authority = NetworkModeWorldKind::AuthorityServer;
+        constexpr auto replica = NetworkModeWorldKind::Client;
+        const std::array worlds{World(authority, 2), World(replica, 4)};
+        const auto plan = Fixture(NetworkProjectRole::ListenServer).Plan(worlds, {.localPlayer = true});
+        REQUIRE(plan.HasValue());
+        auto calls = std::make_shared<Calls>();
+        auto created = Compose(plan.Value(), Factories(calls), calls);
+        REQUIRE(created.HasValue());
+        auto mode = std::move(created).Value();
+        REQUIRE(mode.Start().HasValue());
+        auto client = ActiveSession();
+        REQUIRE(mode.AdmitClientSession(replica, client, Connection(), Session(), 22).HasValue());
+        calls->binding->PublishInitial(mode, client);
+        const auto oldAuthority = mode.Role(authority, worlds[0].scene).Value();
+        const auto oldClient = mode.Role(replica, worlds[1].scene).Value();
+        const std::array next{World(authority, 3), World(replica, 5)};
+        REQUIRE(mode.Travel(next, phase, Session()).HasValue());
+        auto owner = calls->binding->binding.lock();
+        REQUIRE(owner);
+        CancellationSource cancellation;
+        const auto &transport = calls->binding->transport;
+        std::uint64_t flushTick = 23;
+        std::optional<MessageEnvelope> delayed;
+        const auto *reason = &NetworkErrors::ReplicationWorldCancelled;
+        SECTION("cancel while PREPARE is still in flight") {
+            cancellation.RequestCancellation();
+        }
+        SECTION("cancel after a duplicate authenticated PREPARE") {
+            calls->binding->Deliver();
+            delayed = DecodeMessageEnvelope(std::span{transport.sent}.first(transport.size), *calls->binding->setup.codecs).Value();
+            REQUIRE(owner->HandleAdmitted({Connection(), Session(), client, 22, {}}, *delayed).HasValue());
+            cancellation.RequestCancellation();
+        }
+        SECTION("lost PREPARE expires before late delivery") {
+            REQUIRE(owner->Flush(22).HasValue());
+            delayed = DecodeMessageEnvelope(std::span{transport.sent}.first(transport.size), *calls->binding->setup.codecs).Value();
+            flushTick = 22 + calls->binding->setup.maximumPendingTicks;
+            REQUIRE(owner->Reconcile(flushTick).HasValue());
+            reason = &NetworkErrors::SessionTimedOut;
+        }
+        SECTION("cancel during the transport query that reserves COMMIT") {
+            calls->binding->Deliver();
+            calls->binding->transport.cancelOnCapabilities = cancellation;
+        }
+        SECTION("a prior disconnect keeps its terminal reason despite frame cancellation") {
+            REQUIRE(client->Shutdown(23));
+            cancellation.RequestCancellation();
+            reason = &NetworkErrors::SessionShuttingDown;
+        }
+        SECTION("client shutdown after authenticated PREPARE") {
+            calls->binding->Deliver();
+            REQUIRE(client->Shutdown(23));
+            reason = &NetworkErrors::SessionShuttingDown;
+        }
+        REQUIRE(mode.RunPhase(phase, 1, cancellation.Token()).HasValue());
+        REQUIRE_FALSE(mode.TravelInProgress());
+        REQUIRE(mode.ValidateRole(oldAuthority).HasValue());
+        REQUIRE(mode.Role(authority, next[0].scene).HasError());
+        REQUIRE(mode.Role(replica, next[1].scene).HasError());
+        CHECK(mode.ValidateRole(oldClient).HasValue() == (client->State() == PeerSessionState::Active));
+        const auto failed = mode.TakeTravelFailure();
+        REQUIRE(failed.has_value());
+        CHECK(failed->code.Value() == reason->code.Value());
+        calls->binding->transport.cancelOnCapabilities.reset();
+        calls->binding->transport.size = 0;
+        if (delayed)
+            RequireError(owner->HandleAdmitted({Connection(), Session(), client, flushTick, {}}, *delayed),
+                         NetworkErrors::NetworkModeStale);
+        REQUIRE(owner->Flush(flushTick).HasValue());
+        CHECK(calls->binding->transport.size == 0);
+        mode.Shutdown();
+        CHECK_FALSE(mode.TakeTravelFailure().has_value());
     }
 
     TEST_CASE("Published listen travel retains exact COMMIT debt through native backpressure", "[unit][network][mode][binding][travel]") {

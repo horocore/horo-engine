@@ -146,8 +146,14 @@ namespace Horo::Network::Detail {
         travelDeadline_ = 0;
     }
 
-    /** @copydoc NetworkModeWorldState::TravelStatus */
-    Result<void> NetworkModeWorldState::TravelStatus() const {
+    /** @copydoc NetworkModeWorldState::ReconcileTravel */
+    Result<void> NetworkModeWorldState::ReconcileTravel(const CancellationToken &cancellation) {
+        if (auto owner = CheckOwner(); owner.HasError())
+            return owner;
+        // A terminal between PREPARE and publication takes precedence over concurrent frame cancellation.
+        Reconcile(nowTick_);
+        if (cancellation.IsCancellationRequested())
+            CancelTravel(&NetworkErrors::ReplicationWorldCancelled);
         if (travelPending_)
             return Result<void>::Success();
         return Result<void>::Failure(MakeError(travelFailure_ ? *travelFailure_ : NetworkErrors::NetworkModeStale));

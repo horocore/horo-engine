@@ -93,8 +93,10 @@ namespace Horo::Network {
                                                  NetworkAuthoredSceneProjection client = {});
         /** @brief Whether one finite local travel candidate still exists; false after expiry/cancel/teardown. */
         [[nodiscard]] bool TravelPending() const noexcept;
-        /** @brief Query pending status or its original canonical retirement reason. */
-        [[nodiscard]] Result<void> TravelStatus() const;
+        /** @brief Revoke a terminal client before testing travel readiness.
+         * @param cancellation Current host frame cancellation.
+         * @return Pending status or the original canonical retirement reason. */
+        [[nodiscard]] Result<void> ReconcileTravel(const CancellationToken &cancellation);
         /** @brief Whether every local detached candidate and required commit outbox reservation is ready. */
         [[nodiscard]] bool TravelReady() const noexcept;
         /** @brief Commit only at the actual canonical safe point after all dependent service preparation. */

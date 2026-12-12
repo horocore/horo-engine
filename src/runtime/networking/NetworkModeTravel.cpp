@@ -138,7 +138,7 @@ namespace Horo::Network {
 
     Result<void> NetworkModeComposition::AdvanceTravel(const Runtime::RuntimePhase phase, std::uint64_t localSimulationTick,
                                                        const CancellationToken &cancellation) {
-        if (auto pending = binding_->TravelStatus(); pending.HasError())
+        if (auto pending = binding_->ReconcileTravel(cancellation); pending.HasError())
             return pending;
         if (!binding_->TravelReady())
             return Result<void>::Success();
