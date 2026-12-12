@@ -164,7 +164,12 @@ namespace Horo::Application {
                                             "--offset",       std::to_string(*page.nextOffset),
                                             "--archive-hash", initial.at("archiveHash").get<std::string>()};
         CHECK(workflow.Run("inspect", next).at("result").at("hasMore") == false);
-        workflow.Publish(MakeArchiveWithUnknown(false, std::byte{2}, "private-build"));
+        SECTION("replacement retains the same directory size") {
+            workflow.Publish(MakeArchiveWithUnknown(false, std::byte{2}, "private-build"));
+        }
+        SECTION("replacement is shorter than the previous continuation") {
+            workflow.Publish(MakeArchive("private-build"));
+        }
         const auto stale = workflow.Inspect(SaveInspectionDepth::Metadata,
                                             SaveInspectionQuery{.limit = 1, .offset = *page.nextOffset, .expectedContent = page.content});
         REQUIRE(stale.HasError());
@@ -173,6 +178,10 @@ namespace Horo::Application {
         const auto reopened = workflow.Run("inspect", {"--page-size", "1"}).at("result");
         CHECK(reopened.at("generation") == initial.at("generation"));
         CHECK(reopened.at("archiveHash") != initial.at("archiveHash"));
+        const auto invalid =
+            workflow.Run("inspect", {"--page-size", "1", "--offset", "2", "--archive-hash", reopened.at("archiveHash").get<std::string>()},
+                         3);
+        CHECK(invalid.at("error").at("code") == SaveErrors::StorageOperationInvalid.code.Value());
     }
 
     TEST_CASE("Save native validation preserves invalid evidence and reopens a restored copy", "[save][cli][integration]") {

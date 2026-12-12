@@ -78,12 +78,15 @@ namespace Horo::Application {
         using Outcome = Result<SaveInspectionPage>;
         const auto entries = archive.Directory().Entries();
         const auto &participants = archive.Manifest().participants;
-        if (query.limit == 0 || query.limit > MaximumSaveInspectionPageSize || query.offset >= entries.size() ||
-            (query.offset != 0 && !query.expectedContent))
+        if (query.limit == 0 || query.limit > MaximumSaveInspectionPageSize || (query.offset != 0 && !query.expectedContent))
             return Outcome::Failure(MakeError(SaveErrors::StorageOperationInvalid));
         const auto content = archive.Integrity().archiveContent;
         if (query.expectedContent && *query.expectedContent != content)
             return Outcome::Failure(MakeError(SaveErrors::SlotGenerationConflict));
+        // A valid continuation can fall past the end of a replacement archive. Check the original
+        // content identity first so clients can restart the scan instead of retrying an invalid offset.
+        if (query.offset >= entries.size())
+            return Outcome::Failure(MakeError(SaveErrors::StorageOperationInvalid));
         try {
             SaveInspectionPage page{.content = content, .offset = query.offset};
             const auto selected = entries.subspan(query.offset, std::min(query.limit, entries.size() - query.offset));
