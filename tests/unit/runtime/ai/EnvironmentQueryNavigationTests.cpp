@@ -717,6 +717,51 @@ namespace Horo::AI {
             CHECK(owner.coordinator.IsDrained());
         }
 
+        TEST_CASE("EQS Navigation reserves no path for a caller cancelled at admission", "[unit][ai][navigation][eqs][qualification]") {
+            struct AdmissionBackend final : INavigationQueryBackend {
+                ControlledBackend provider;
+                const CancellationSource *caller{};
+                mutable bool checked{};
+
+                NavigationProviderCapabilities Capabilities() const noexcept override {
+                    if (caller) {
+                        checked = true;
+                        caller->RequestCancellation();
+                    }
+                    return provider.Capabilities();
+                }
+
+                Result<NavigationPath> FindPath(const NavigationPathRequest &request, const CancellationToken &token) const override {
+                    return provider.FindPath(request, token);
+                }
+            };
+            CancellationSource caller;
+            auto backend = std::make_unique<AdmissionBackend>();
+            auto &admission = *backend;
+            ProbeOwner owner{std::move(backend)};
+            QueryNavigationProbe probe{owner.coordinator};
+            const auto stage = QueryStageId::Create(1).Value();
+            auto input = Input();
+            input.cancellation = caller.Token();
+            admission.caller = &caller;
+            const bool beforeAdmission = GENERATE(false, true);
+            if (beforeAdmission)
+                caller.RequestCancellation();
+
+            QueryTestSupport::ExpectError(probe.Start(owner.world, stage, input, 0), NavigationErrors::QueryCancelled);
+            CHECK(admission.checked == !beforeAdmission);
+            CHECK(owner.coordinator.IsDrained());
+
+            admission.caller = nullptr;
+            REQUIRE(probe.Start(owner.world, stage, Input(), 0).Value());
+            const std::array callers{input.caller};
+            owner.Complete(callers, 1);
+            const auto result = probe.Poll(Current(callers));
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value());
+            CHECK(result.Value()->filter == true);
+        }
+
         TEST_CASE("EQS Navigation releases an unconsumed path when its caller cancels", "[unit][ai][navigation][eqs][qualification]") {
             ProbeOwner owner{std::make_unique<ControlledBackend>()};
             QueryNavigationProbe probe{owner.coordinator};

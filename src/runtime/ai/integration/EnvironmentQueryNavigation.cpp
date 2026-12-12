@@ -398,10 +398,18 @@ namespace Horo::AI {
         const auto source = submission.source;
         const auto caller = submission.caller;
         const auto cancellation = submission.cancellation;
+        if (cancellation.IsCancellationRequested())
+            return Result<bool>::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
         const auto lease = world.Acquire(submission.request.world);
         if (lease.HasError())
             return Result<bool>::Failure(lease.ErrorValue());
         auto accepted = requests_.Submit(world, std::move(submission), tick);
+        // Admission can call into the backend. Retire a newly reserved slot before handing control back to a cancelled caller.
+        if (cancellation.IsCancellationRequested()) {
+            if (accepted.HasValue())
+                requests_.Abandon(accepted.Value());
+            return Result<bool>::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
+        }
         if (accepted.HasError()) {
             if (accepted.ErrorValue().code.Value() == Navigation::NavigationErrors::CapacityExceeded.code.Value() ||
                 accepted.ErrorValue().code.Value() == Navigation::NavigationErrors::AdmissionRejected.code.Value())

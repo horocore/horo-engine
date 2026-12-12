@@ -55,6 +55,7 @@ namespace Horo::AI {
          * @param world Exact active Navigation world. @param stage Authored EQS test identity.
          * @param submission Owned request, revisions, caller and deadlines. @param tick Admission tick.
          * @return True owns one request, false means capacity backpressure, or an exact typed error.
+         * @details Cancellation before or during admission returns QueryCancelled without retaining a reservation.
          */
         [[nodiscard]] Result<bool> Start(const Navigation::NavigationWorldLifecycle &world, QueryStageId stage,
                                          Navigation::NavigationPathSubmission submission, std::uint64_t tick);
