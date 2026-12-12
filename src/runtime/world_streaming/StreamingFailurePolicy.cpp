@@ -25,11 +25,12 @@ namespace Horo::WorldStreaming {
             return Result<void>::Success();
         }
 
-        /** @brief Checks retained authority, mounted incarnation and non-decreasing service time. */
+        /** @brief Checks retained authority, mounted incarnation and non-decreasing service time and producer revisions. */
         bool Matches(const StreamingFailureSnapshot &snapshot, const StreamingFailureContext &context) noexcept {
             return snapshot.policy == context.policy && snapshot.policyRevision == context.policyRevision &&
                    snapshot.operation.fence.partition == context.partition && snapshot.operation.fence.epoch == context.epoch &&
-                   snapshot.observedAtServiceMilliseconds <= context.serviceTimeMilliseconds;
+                   snapshot.observedAtServiceMilliseconds <= context.serviceTimeMilliseconds &&
+                   snapshot.contentRevision <= context.contentRevision && snapshot.providerRevision <= context.providerRevision;
         }
 
         /** @brief Checks whether an explicitly newer producer publication authorizes a fresh attempt series. */
@@ -45,7 +46,8 @@ namespace Horo::WorldStreaming {
         /** @brief Load completion must match the issued operation; its activation stage shares the exact attempt fence. */
         bool MatchesIssuedOperation(const StreamingFailureSnapshot &snapshot, const StreamingCellOperation &operation) noexcept {
             return snapshot.operation.fence == operation.Handle().fence &&
-                   (operation.Kind() == StreamingCellOperationKind::Activate || snapshot.operation == operation.Handle());
+                   (operation.Kind() == StreamingCellOperationKind::Activate ||
+                    (operation.Kind() == StreamingCellOperationKind::Load && snapshot.operation == operation.Handle()));
         }
 
         /** @brief Computes capped exponential delay with bounded iterations and no overflowing multiplication. */
@@ -139,8 +141,7 @@ namespace Horo::WorldStreaming {
             return Result<StreamingRetryDisposition>::Failure(valid.ErrorValue());
         if (authorization >= StreamingRetryAuthorization::Count)
             return Failure<StreamingRetryDisposition>(WorldStreamingErrors::FailurePolicyUnsupported);
-        if (!Matches(snapshot_, context) || context.contentRevision.Value() < snapshot_.contentRevision.Value() ||
-            context.providerRevision.Value() < snapshot_.providerRevision.Value())
+        if (!Matches(snapshot_, context))
             return Failure<StreamingRetryDisposition>(WorldStreamingErrors::FailurePolicyStale);
         if (snapshot_.retryIssued)
             return Result<StreamingRetryDisposition>::Success(AlreadyIssued);
@@ -188,7 +189,8 @@ namespace Horo::WorldStreaming {
         using enum StreamingCellOperationOutcome;
         if (const auto valid = ValidateContext(policy, context); !valid.HasValue())
             return Result<StreamingFailureRecord>::Failure(valid.ErrorValue());
-        if (!Matches(snapshot_, context) || !MatchesIssuedOperation(snapshot_, operation) || RevisionChanged(snapshot_, context))
+        // Cleanup can outlive a producer publication. Keep the issued revisions until a fresh retry is actually queued.
+        if (!Matches(snapshot_, context) || !MatchesIssuedOperation(snapshot_, operation))
             return Failure<StreamingFailureRecord>(WorldStreamingErrors::FailurePolicyStale);
         if (const auto outcome = operation.Outcome();
             !snapshot_.retryIssued || !operation.IsTerminal() || (outcome != Cancelled && outcome != Replaced && outcome != Shutdown))

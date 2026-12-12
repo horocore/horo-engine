@@ -36,6 +36,9 @@ residency, provider cleanup, clocks, queues or diagnostic storage.
 An issued retry that is cancelled, replaced or shut down remains charged to the
 retry allowance. After its exact canonical terminal proves cleanup, an active
 (resumed) authority calls `ReconcileInterruption` to retain the cause/count and
-begin the next cooldown or quarantine. Duplicate acknowledgements and live
-retirement snapshots are rejected. A closed authority simply retains history
-until teardown; it admits no new retry work.
+begin the next cooldown or quarantine. If content or providers changed during
+cleanup, pass the current revisions. The exact interrupted load or its activation
+can drain while the record retains the old revisions. Only a fresh queued retry
+adopts the new publications. Regressing revisions, retire operations, duplicate
+acknowledgements and live retirement snapshots are rejected. A closed authority
+retains history until teardown and admits no new retry work.

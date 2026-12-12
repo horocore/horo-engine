@@ -187,6 +187,62 @@ namespace Horo::WorldStreaming {
             }
         }
 
+        TEST_CASE("Replacing content during an issued retry drains only its interrupted attempt before fresh admission",
+                  "[unit][world_streaming][failure_policy][replacement]") {
+            using enum StreamingCellOperationTransition;
+            const auto policy = StreamingFailurePolicy::Create(Request()).Value();
+            auto admitted = Context(2'100);
+            admitted.contentRevision = IdentityFrom<StreamingContentRevision>(2);
+            admitted.providerRevision = IdentityFrom<StreamingProviderRevision>(2);
+            const auto issued = Record(StreamingFailureCause::Integrity).IssueRetry(policy, admitted, Queued(2)).Value();
+            auto current = admitted;
+            SECTION("the cooked payload changed") {
+                current.contentRevision = IdentityFrom<StreamingContentRevision>(3);
+            }
+            SECTION("the required provider changed") {
+                current.providerRevision = IdentityFrom<StreamingProviderRevision>(3);
+            }
+
+            auto operation = Queued(2);
+            operation = operation.Advance(operation.Handle(), Admit).Value();
+            operation = operation.Advance(operation.Handle(), Replace).Value();
+            REQUIRE(issued.EvaluateRetry(policy, current).Value() == StreamingRetryDisposition::AlreadyIssued);
+            RequireError(issued.ReconcileInterruption(policy, current, operation), WorldStreamingErrors::FailurePolicyTransitionInvalid);
+            operation = operation.Advance(operation.Handle(), AcknowledgeRetirement).Value();
+            auto regressed = current;
+            regressed.providerRevision = IdentityFrom<StreamingProviderRevision>(1);
+            RequireError(issued.ReconcileInterruption(policy, regressed, operation), WorldStreamingErrors::FailurePolicyStale);
+            const auto foreign = Queued(3);
+            RequireError(issued.ReconcileInterruption(policy, current, foreign.Advance(foreign.Handle(), Replace).Value()),
+                         WorldStreamingErrors::FailurePolicyStale);
+
+            const auto reconciled = issued.ReconcileInterruption(policy, current, operation);
+            REQUIRE(reconciled.HasValue());
+            const auto &retained = reconciled.Value();
+            REQUIRE_FALSE(retained.Snapshot().retryIssued);
+            REQUIRE(retained.Snapshot().cause == StreamingFailureCause::Integrity);
+            REQUIRE(retained.Snapshot().contentRevision == admitted.contentRevision);
+            REQUIRE(retained.Snapshot().providerRevision == admitted.providerRevision);
+            REQUIRE(retained.EvaluateRetry(policy, admitted).Value() == StreamingRetryDisposition::Quarantined);
+            REQUIRE(retained.EvaluateRetry(policy, current).Value() == StreamingRetryDisposition::Eligible);
+            RequireError(retained.IssueRetry(policy, current, Queued(2)), WorldStreamingErrors::FailurePolicyStale);
+            const auto fresh = retained.IssueRetry(policy, current, Queued(3)).Value();
+            REQUIRE(fresh.Snapshot().contentRevision == current.contentRevision);
+            REQUIRE(fresh.Snapshot().providerRevision == current.providerRevision);
+            RequireError(fresh.ReconcileInterruption(policy, current, operation), WorldStreamingErrors::FailurePolicyStale);
+        }
+
+        TEST_CASE("Retire operations cannot acknowledge an interrupted asset load with a reused handle",
+                  "[unit][world_streaming][failure_policy][replacement]") {
+            const auto policy = StreamingFailurePolicy::Create(Request()).Value();
+            const auto retry = Queued(2);
+            const auto issued = Record().IssueRetry(policy, Context(2'100), retry).Value();
+            auto retire = StreamingCellOperation::Create(retry.Handle(), StreamingCellOperationKind::Retire).Value();
+            retire = retire.Advance(retire.Handle(), StreamingCellOperationTransition::Replace).Value();
+            RequireError(issued.ReconcileInterruption(policy, Context(2'100), retire), WorldStreamingErrors::FailurePolicyStale);
+            REQUIRE(issued.EvaluateRetry(policy, Context(2'100)).Value() == StreamingRetryDisposition::AlreadyIssued);
+        }
+
         TEST_CASE("Load success retains history until exact generation becomes Active and activation failure consumes allowance",
                   "[unit][world_streaming][failure_policy]") {
             const auto policy = StreamingFailurePolicy::Create(Request()).Value();
