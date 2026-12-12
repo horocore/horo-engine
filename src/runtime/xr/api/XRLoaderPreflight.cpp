@@ -88,9 +88,12 @@ namespace Horo::XR {
         }
 
         /** @brief Maps the first failed discovery layer to its stable actionable identity. */
-        [[nodiscard]] const ErrorCodeDescriptor *DiscoveryFailure(const XRLoaderProbeEvidence &evidence) noexcept {
+        [[nodiscard]] const ErrorCodeDescriptor *DiscoveryFailure(const XRLoaderProbeEvidence &evidence,
+                                                                  const XRLoaderApiVersionRange &versions) noexcept {
             if (const auto *failure = LoaderFailure(evidence.loader); failure != nullptr)
                 return failure;
+            if (evidence.loaderApiVersion < versions.minimum || evidence.loaderApiVersion > versions.maximum)
+                return &XRErrors::LoaderIncompatible;
             if (const auto *failure = RuntimeFailure(evidence.runtime); failure != nullptr)
                 return failure;
             return SystemFailure(evidence.system);
@@ -120,11 +123,8 @@ namespace Horo::XR {
             evidence.system >= XRSystemAvailability::Count || evidence.consumedProbeSteps == 0 ||
             evidence.consumedProbeSteps > MaximumXRLoaderPreflightSteps || !ConsistentEvidence(evidence))
             return RejectPreflight(XRErrors::LoaderPreflightInvalid);
-        if (const auto *failure = DiscoveryFailure(evidence); failure != nullptr)
+        if (const auto *failure = DiscoveryFailure(evidence, request.admittedLoaderVersions); failure != nullptr)
             return RejectPreflight(*failure);
-        if (evidence.loaderApiVersion < request.admittedLoaderVersions.minimum ||
-            evidence.loaderApiVersion > request.admittedLoaderVersions.maximum)
-            return RejectPreflight(XRErrors::LoaderIncompatible);
         return Result<XRLoaderPreflightSnapshot>::Success(XRLoaderPreflightSnapshot{request, evidence});
     }
 
