@@ -74,7 +74,12 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Preserves admission error precedence while checking resident state and nonrevoked queue conflicts. */
+    /** @brief A frozen Scene command still owns its sequence even if its producer has since been revoked. */
+    [[nodiscard]] bool RetainsReservation(const CharacterQueuedMovement &queued, std::uint64_t frozenTick) noexcept {
+        return queued.request.tick == frozenTick || !queued.revocation.IsCancellationRequested();
+    }
+
+    /** @brief Preserves admission error precedence while checking resident state and retained queue conflicts. */
     [[nodiscard]] Result<void> ValidateLockedAdmission(const auto &impl, const CharacterMovementRequest &request) {
         if (const auto routing = ValidateLockedCommandRouting(impl, request); routing.HasError())
             return routing;
@@ -83,8 +88,9 @@ namespace Horo::Character::Detail {
             return Result<void>::Failure(record.ErrorValue());
         if (const auto mutation = ValidateCommandMutationState(*record.Value(), request); mutation.HasError())
             return mutation;
-        if (std::ranges::any_of(impl.fastPath.Commands(), [&request](const CharacterQueuedMovement &queued) {
-            return !queued.revocation.IsCancellationRequested() && ConflictsWithQueuedCommand(queued.request, request);
+        const auto frozen = impl.frozenSceneTick.load();
+        if (std::ranges::any_of(impl.fastPath.Commands(), [&request, frozen](const CharacterQueuedMovement &queued) {
+            return RetainsReservation(queued, frozen) && ConflictsWithQueuedCommand(queued.request, request);
         }))
             return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
         return Result<void>::Success();
@@ -183,7 +189,7 @@ namespace Horo::Character::Detail {
     void DiscardRevokedCommands(auto &impl) noexcept {
         const auto frozen = impl.frozenSceneTick.load();
         std::erase_if(impl.fastPath.Commands(), [frozen](const CharacterQueuedMovement &queued) {
-            return queued.request.tick != frozen && queued.revocation.IsCancellationRequested();
+            return !RetainsReservation(queued, frozen);
         });
         impl.pendingCommands.store(static_cast<std::uint32_t>(impl.fastPath.Commands().size()));
     }

@@ -1030,6 +1030,40 @@ namespace Horo::Character {
             CHECK(world->TickStatistics().pendingCommands == 0);
         }
 
+        TEST_CASE("Revocation after scene freeze preserves the pending sequence until commit or abort",
+                  "[physics][character][world][command][frozen-grant]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            auto grant = world.IssueCapability().Value();
+            const auto first = Movement(spawned.controller, 1, 2);
+            REQUIRE(grant.QueueMovementCommand(first).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(Access::Stage(world, {1, 1}, {.delta = FixedTick(1).fixedDelta}).HasValue());
+            grant.Revoke();
+            const auto duplicate = Movement(spawned.controller, 2, 2);
+            const auto stale = Movement(spawned.controller, 2, 1);
+            RequireError(world.QueueMovementCommand(duplicate), CharacterErrors::CommandOrderInvalid);
+            RequireError(world.QueueMovementCommand(stale), CharacterErrors::CommandOrderInvalid);
+            CHECK(world.TickStatistics().pendingCommands == 1);
+            SECTION("Commit retires the sequence and allows newer movement") {
+                REQUIRE(world.QueueMovementCommand(Movement(spawned.controller, 2, 3)).Value().status ==
+                        CharacterCommandAdmissionStatus::Deferred);
+                Access::Commit(world, {1, 1});
+                CHECK(world.PublishedTick().appliedCommands == 1);
+                RequireError(world.QueueMovementCommand(duplicate), CharacterErrors::CommandOrderInvalid);
+                REQUIRE(world.AdvanceFixedTick(FixedTick(2)).HasValue());
+                CHECK(world.PublishedTick().appliedCommands == 1);
+            }
+            SECTION("Abort releases the revoked reservation for a retry") {
+                Access::Abort(world, {1, 1});
+                REQUIRE(world.QueueMovementCommand(first).Value().status == CharacterCommandAdmissionStatus::Deferred);
+                REQUIRE(Access::Stage(world, {1, 2}, {.delta = FixedTick(1).fixedDelta}).HasValue());
+                Access::Commit(world, {1, 2});
+                CHECK(world.TickStatistics().pendingCommands == 0);
+                CHECK(world.PublishedTick().appliedCommands == 1);
+            }
+        }
+
         TEST_CASE("Per-tick reservations count replacements and release revoked slots before the queue is full",
                   "[physics][character][world][command][capacity]") {
             CharacterWorldSettingsDescriptor values;

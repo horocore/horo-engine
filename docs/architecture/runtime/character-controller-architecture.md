@@ -164,6 +164,8 @@ before moving it over the prior owner; failed preparation leaves prior authority
 unchanged. Shutdown/destruction revokes before releasing local state; moved-from
 owners fail closed. Existing Character command-closure semantics remain unchanged:
 revocation discards queued commands before freeze, never rewrites a frozen tick.
+A frozen command reserves its sequence against future input until the Scene
+owner commits or aborts. An abort releases revoked reservations for retry.
 Successful capture/translation/admission adds no heap allocation; creation is
 load-time and may throw `std::bad_alloc` without adopting or revoking the caller's
 grant. The boundary adds no serialized representation or asset version and changes
