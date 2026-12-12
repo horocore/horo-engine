@@ -560,6 +560,8 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] static Result<void> EvaluateTimelineCursor(Storage &storage, std::uint32_t index);
         /** @brief Copies clipped and scroll-translated focus geometry into preallocated scratch. @return Projection admission. */
         [[nodiscard]] static Result<void> PrepareFocusGeometry(Storage &storage);
+        /** @brief Keeps policy revisions monotonic and requires newer evidence for changes to each view's target floor. */
+        [[nodiscard]] static bool AdmitsViewportReplacement(const UiAnimationViewport &current, const UiAnimationViewport &next) noexcept;
         /** @brief Validates and selects primary attachment inputs before computed property projection. */
         [[nodiscard]] static Result<void> PrepareProfiles(Storage &storage, const UiAnimationViewport &viewport);
         /** @brief Allocates every cache before adopting the presentation tracker and exact attachment. */

@@ -35,14 +35,16 @@ namespace Horo::Runtime::Ui {
                 return Result<std::optional<UiLayoutClipEngine>>::Failure(created.ErrorValue());
             return Result<std::optional<UiLayoutClipEngine>>::Success(std::move(created).Value());
         }
-
-        /** @brief Requires strictly newer explicit evidence when any admitted viewport facts change. */
-        bool NewEvidence(const UiAnimationViewport &old, const UiAnimationViewport &next) noexcept {
-            if (old.minimumControlTargetDips != next.minimumControlTargetDips && next.policy <= old.policy)
-                return false;
-            return old == next || !old.presentation || (next.presentation && next.presentation->revision > old.presentation->revision);
-        }
     }  // namespace
+
+    /** @copydoc UiAnimationOwner::AdmitsViewportReplacement */
+    bool UiAnimationOwner::AdmitsViewportReplacement(const UiAnimationViewport &current, const UiAnimationViewport &next) noexcept {
+        if (next.policy < current.policy ||
+            (next.policy == current.policy && next.minimumControlTargetDips != current.minimumControlTargetDips))
+            return false;
+        return current == next || !current.presentation ||
+               (next.presentation && next.presentation->revision > current.presentation->revision);
+    }
 
     /** @copydoc UiAnimationOwner::AttachmentInputEligible */
     bool UiAnimationOwner::AttachmentInputEligible(const Storage &storage, const UiRenderViewId view) noexcept {
@@ -147,7 +149,7 @@ namespace Horo::Runtime::Ui {
         });
         if (found == owner.presentation.attachments.end())
             return Result<void>::Failure(MakeError(UiErrors::PresentationProfileForeignIdentity));
-        if (!NewEvidence((*found)->viewport, viewport))
+        if (!AdmitsViewportReplacement((*found)->viewport, viewport))
             return Result<void>::Failure(MakeError(UiErrors::PresentationProfileSourceStale));
         if (const auto *canvas = owner.publisher.Current()->Canvas(owner.definition.canvas);
             !viewport.constraints.IsValid() || !viewport.content.IsValid() || !viewport.fontScale.IsValid() ||
@@ -198,7 +200,8 @@ namespace Horo::Runtime::Ui {
         storage.candidate.presentation.viewport = viewport;
         storage.candidate.presentation.selection.reset();
         storage.candidate.presentation.revision = {};
-        if (storage.presentation.publishedViewport && !NewEvidence(*storage.presentation.publishedViewport, viewport))
+        if (storage.presentation.publishedViewport &&
+            !AdmitsViewportReplacement(*storage.presentation.publishedViewport, viewport))
             return Result<void>::Failure(MakeError(UiErrors::PresentationProfileSourceStale));
         if (!responsive)
             return Result<void>::Success();

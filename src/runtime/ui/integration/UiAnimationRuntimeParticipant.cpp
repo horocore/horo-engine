@@ -179,11 +179,7 @@ namespace Horo::Runtime {
         config.viewport = viewport;
         if (!ValidConfig(config))
             return Result<void>::Failure(MakeError(Ui::UiErrors::PresentationProfileMalformed));
-        const auto &current = storage_->config.viewport;
-        if (current.minimumControlTargetDips != viewport.minimumControlTargetDips && viewport.policy <= current.policy)
-            return Result<void>::Failure(MakeError(Ui::UiErrors::PresentationProfileSourceStale));
-        if (current.presentation && current != viewport &&
-            (!viewport.presentation || viewport.presentation->revision <= current.presentation->revision))
+        if (!Ui::UiAnimationOwner::AdmitsViewportReplacement(storage_->config.viewport, viewport))
             return Result<void>::Failure(MakeError(Ui::UiErrors::PresentationProfileSourceStale));
         storage_->config.viewport = std::move(viewport);
         return Result<void>::Success();
