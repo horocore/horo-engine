@@ -382,7 +382,8 @@ namespace Horo::Editor {
         }
         if (report.comfort)
             DrawComfortObservation(*report.comfort);
-        DrawInspection(setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{});
+        const auto inspection = setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{};
+        DrawInspection(inspection);
         auto *haptics = setup_ ? setup_->HapticPreview() : nullptr;
         if (previewOwner_ != haptics) {
             previewOwner_ = haptics;
@@ -390,8 +391,15 @@ namespace Horo::Editor {
             previewRequestIssue_ = EditorXrSetupIssue::None;
         }
         if (haptics) {
+            // Scope UI activation to the displayed session, independent of advancing sample times.
+            // Only the preview port admits the actual target and owns its receipt.
+            std::array<char, 64> scope{};
+            const auto key = std::format_to_n(scope.data(), scope.size(), "{}/{}/{}/{}", inspection.runtimeGeneration,
+                                              inspection.systemGeneration, inspection.sessionGeneration, inspection.bindingRevision);
             ImGui::PushID(haptics);
+            ImGui::PushID(scope.data(), key.out);
             DrawHapticPreview(*haptics);
+            ImGui::PopID();
             ImGui::PopID();
         }
         if (auto *preview = setup_ ? setup_->PlaneCapturePreview() : nullptr)

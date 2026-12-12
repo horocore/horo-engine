@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <format>
 #include <imgui_internal.h>
 #include <memory>
 #include <optional>
@@ -212,8 +213,14 @@ namespace {
             else if (label.starts_with("haptic_"))
                 preview = setup.haptics;
             const auto &text = Label(label);
-            const auto id = preview ? ImHashStr(text.c_str(), 0, (*window)->GetID(preview)) : (*window)->GetID(text.c_str());
-            ImGui::ActivateItemByID(id);
+            auto seed = preview ? (*window)->GetID(preview) : (*window)->IDStack.back();
+            if (label.starts_with("haptic_")) {
+                const auto &inspection = setup.inspection;
+                const auto scope = std::format("{}/{}/{}/{}", inspection.runtimeGeneration, inspection.systemGeneration,
+                                               inspection.sessionGeneration, inspection.bindingRevision);
+                seed = ImHashStr(scope.c_str(), scope.size(), seed);
+            }
+            ImGui::ActivateItemByID(ImHashStr(text.c_str(), 0, seed));
         }
 
         void PressControl(const std::string_view child, const std::string_view label) {
@@ -314,6 +321,58 @@ namespace {
         fixture.PressControl("##XrSetupBody", "gaze_revoke");
         CHECK_FALSE(preview.renderingArmed);
         CHECK(preview.state == EditorXrEyeGazeState::Ready);
+    }
+
+    /** @brief Provides a current focused setup report with stable session identity. */
+    void SetCurrentInspection(EditorXrInspectionSnapshot &inspection) {
+        inspection.session = XR::XRSessionState::Focused;
+        inspection.status = EditorXrInspectionStatus::Current;
+        inspection.tracking = XR::XRTrackingState::Active;
+        inspection.runtimeGeneration = 1;
+        inspection.systemGeneration = 2;
+        inspection.sessionGeneration = 3;
+        inspection.capabilityRevision = 4;
+        inspection.trackingRevision = 5;
+        inspection.originRevision = 6;
+        inspection.sampleNanoseconds = 1'000'000;
+        inspection.focused = true;
+        inspection.deviceCount = 2;
+    }
+
+    TEST_CASE("XR Setup keeps pending vibration activation with the displayed session on a shared preview port",
+              "[editor][xr][setup][haptics]") {
+        HapticPort preview;
+        SetupFixture fixture;
+        fixture.setup.haptics = &preview;
+        auto &inspection = fixture.setup.inspection;
+        SetCurrentInspection(inspection);
+        inspection.bindingRevision = 7;
+        static_cast<void>(fixture.Draw());
+        fixture.QueueControl("##XrSetupBody", "haptic_right");
+
+        SECTION("The session is replaced") {
+            ++inspection.sessionGeneration;
+        }
+        SECTION("The runtime is replaced with the same local session generation") {
+            ++inspection.runtimeGeneration;
+        }
+        SECTION("The system is replaced with the same local session generation") {
+            ++inspection.systemGeneration;
+        }
+        SECTION("The controller bindings are replaced") {
+            ++inspection.bindingRevision;
+        }
+        static_cast<void>(fixture.Draw());
+        CHECK(preview.requests == 0);
+
+        fixture.QueueControl("##XrSetupBody", "haptic_right");
+        ++inspection.trackingRevision;
+        ++inspection.sampleNanoseconds;
+        static_cast<void>(fixture.Draw());
+        CHECK(preview.requests == 1);
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        CHECK(preview.cancelled == EditorXrHapticPreviewId{1});
     }
 
     TEST_CASE("XR Setup ignores a pending vibration activation after a preview port change", "[editor][xr][setup][haptics]") {
@@ -538,18 +597,7 @@ namespace {
     TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
         SetupFixture fixture;
         auto &inspection = fixture.setup.inspection;
-        inspection.session = XR::XRSessionState::Focused;
-        inspection.status = EditorXrInspectionStatus::Current;
-        inspection.tracking = XR::XRTrackingState::Active;
-        inspection.runtimeGeneration = 1;
-        inspection.systemGeneration = 2;
-        inspection.sessionGeneration = 3;
-        inspection.capabilityRevision = 4;
-        inspection.trackingRevision = 5;
-        inspection.originRevision = 6;
-        inspection.sampleNanoseconds = 1'000'000;
-        inspection.focused = true;
-        inspection.deviceCount = 2;
+        SetCurrentInspection(inspection);
         const auto current = fixture.Draw();
         CHECK(current.find(fixture.Label("inspect_current")) != std::string::npos);
         CHECK(current.find(fixture.Label("inspect_devices")) != std::string::npos);
