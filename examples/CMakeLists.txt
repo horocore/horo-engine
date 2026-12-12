@@ -24,3 +24,12 @@ if(BUILD_TESTING)
     add_test(NAME HoroSaveGameSample COMMAND HoroSaveGameSample)
     set_tests_properties(HoroSaveGameSample PROPERTIES LABELS "examples;runtime;save;headless")
 endif()
+
+add_executable(HoroCharacterFirstPersonSample character/FirstPerson.cpp)
+target_compile_features(HoroCharacterFirstPersonSample PRIVATE cxx_std_20)
+target_link_libraries(HoroCharacterFirstPersonSample PRIVATE HoroEngine::Physics)
+if(BUILD_TESTING)
+    add_test(NAME HoroCharacterFirstPersonSample COMMAND HoroCharacterFirstPersonSample)
+    set_tests_properties(HoroCharacterFirstPersonSample PROPERTIES
+        LABELS "examples;physics;character;headless" TIMEOUT 30 SKIP_RETURN_CODE 77)
+endif()
