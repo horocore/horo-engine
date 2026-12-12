@@ -33,7 +33,12 @@ namespace Horo::XR {
             }
 
             bool number_float(number_float_t value, const string_t &text) override {
-                return std::isfinite(value) && text.size() <= XRSimulatorHardLimits::MaximumTextBytes && Scalar(value);
+                if (!std::isfinite(value) || text.size() > XRSimulatorHardLimits::MaximumTextBytes)
+                    return false;
+                // The lexer can round a nonzero significand to zero before field validation. Ignore exponent digits.
+                if (value == 0 && text.find_first_of("123456789") < text.find_first_of("eE"))
+                    return false;
+                return Scalar(value);
             }
 
             bool string(string_t &) override {

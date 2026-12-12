@@ -108,7 +108,7 @@ namespace {
             replacement = R"("x":0.99999999,"y":0)";
         }
         SECTION("a scalar's second component must be exactly zero") {
-            replacement = R"("x":1,"y":1e-50)";
+            replacement = GENERATE(R"("x":1,"y":1e-50)", R"("x":1,"y":1e-500)");
         }
         const std::array steps{step};
         const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = {std::byte{1}}});
@@ -144,7 +144,10 @@ namespace {
         constexpr std::string_view radius = R"("radius":0)";
         const auto position = text.find(radius);
         REQUIRE(position != std::string::npos);
-        text.replace(position, radius.size(), R"("radius":-1e-50)");
+        auto zero = text;
+        zero.replace(position, radius.size(), R"("radius":-0.00e-500)");
+        REQUIRE(Parse(zero).HasValue());
+        text.replace(position, radius.size(), GENERATE(R"("radius":-1e-50)", R"("radius":-1e-500)"));
         const auto rejected = Parse(text);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
