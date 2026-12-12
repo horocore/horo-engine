@@ -68,6 +68,8 @@ namespace Horo::XR {
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationInvalid));
         if (plan.Decision(XRCapability::SpaceWarp).state == XRFeatureDecisionState::OptionalEnabled)
             return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnsupported, "Fake XR has no SpaceWarp provider."));
+        if (plan.Decision(XRCapability::CancellableHaptics).state == XRFeatureDecisionState::Required)
+            return Result<XRSessionId>::Failure(MakeError(XRErrors::OperationUnsupported, "Fake XR has no cancellable haptic output."));
         resources_.failStage = failStage;
 
         struct ResetStage final {

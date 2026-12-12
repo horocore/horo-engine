@@ -102,7 +102,8 @@ namespace Horo::XR {
          * @param limits Frame bounds, checked before session publication.
          * @param failStage Optional candidate preparation failure, rolled back by the production gate.
          * @return Exact new owner or typed error; failure preserves the prior session and script.
-         * @details A SpaceWarp-enabled plan requires a provider and cannot activate in this harness.
+         * @details This harness has no SpaceWarp or cancellable haptic output provider. Activation rejects plans enabling
+         *          SpaceWarp or requiring cancellable haptics, including TrackedInteraction1_0.
          */
         [[nodiscard]] Result<XRSessionId> Activate(const XRCapabilitySnapshot &capabilities, const XRFeaturePlan &plan,
                                                    XRFrameLimits limits, std::optional<XRSessionPreparation> failStage = {});

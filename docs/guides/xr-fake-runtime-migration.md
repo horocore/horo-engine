@@ -7,7 +7,13 @@ a display and a loader are unnecessary. The harness owns its resource adapter,
 There is no change to existing production callers or target dependencies.
 
 Activate using the same capability snapshot and accepted feature plan as a
-production host. The returned exact session starts Ready. Load a script for that
+production host. The fake has no SpaceWarp or cancellable haptic output provider.
+A plan enabling SpaceWarp or requiring cancellable haptics, including
+`TrackedInteraction1_0`, returns `xr.operation.unsupported` before replacing a
+running script. Use a provider with cancellable output for tracked interaction
+tests. The fake never downgrades a required profile.
+
+The returned exact session starts Ready. Load a script for that
 owner containing event-only steps and predicted-frame steps. Start, visibility
 and focus come from explicit script events, rather than automatic activation.
 Each frame supplies validated presentation-purpose `XRPoseSample` values and a

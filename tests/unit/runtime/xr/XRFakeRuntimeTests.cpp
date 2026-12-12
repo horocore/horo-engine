@@ -127,6 +127,39 @@ namespace Horo::XR {
             CHECK(frame.frame.releasedImages == 1);
         }
 
+        TEST_CASE("Fake XR cannot promise cancellable haptics or replace a running script with a tracked interaction plan",
+                  "[unit][xr][fake][lifecycle][haptics]") {
+            const auto capabilities = Capabilities();
+            const auto tracked = NegotiateXRFeatures(capabilities, capabilities.System(), capabilities.Revision(),
+                                                      {.profile = XRFeatureProfile::TrackedInteraction1_0,
+                                                       .requestedLimits = {2, 2, 4, 2}});
+            REQUIRE(tracked.plan.has_value());
+            REQUIRE(tracked.plan->Decision(XRCapability::Haptics).state == XRFeatureDecisionState::Required);
+            REQUIRE(tracked.plan->Decision(XRCapability::CancellableHaptics).state == XRFeatureDecisionState::Required);
+            XRFakeRuntime runtime;
+            const auto reject = [&] {
+                const auto result = runtime.Activate(capabilities, *tracked.plan, {2, 1, 1});
+                REQUIRE(result.HasError());
+                CHECK(result.ErrorValue().code.Value() == XRErrors::OperationUnsupported.code.Value());
+            };
+            SECTION("An unsupported profile cannot start a session") {
+                reject();
+                CHECK_FALSE(runtime.Snapshot().session.IsValid());
+            }
+            SECTION("A running projection keeps its script and cursor") {
+                const auto session = Activate(runtime);
+                const std::array script{Event(XRSessionEvent::Started), Frame(session)};
+                REQUIRE(runtime.LoadScript(session, script) == XRFrameStatus::Ok);
+                REQUIRE(runtime.Step(session).status == XRFrameStatus::Ok);
+                reject();
+                CHECK(runtime.Snapshot().session == session);
+                const auto frame = runtime.Step(session);
+                REQUIRE(frame.status == XRFrameStatus::Ok);
+                CHECK(frame.nextStep == script.size());
+                CHECK(frame.frame.releasedImages == 1);
+            }
+        }
+
         TEST_CASE("Fake XR loses projection without discarding focused controller samples", "[unit][xr][fake]") {
             XRFakeRuntime runtime;
             const auto session = Activate(runtime);
