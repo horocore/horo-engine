@@ -373,6 +373,10 @@ namespace Horo::Character::Detail {
         AdmitPlatformDeparture(result, command, carry);
         if (const auto moved = ResolveDesiredDisplacement(impl, result, travelCommand, input, descriptor, motion); moved.HasError())
             return Result<CharacterMovementResult>::Failure(moved.ErrorValue());
+        // A zero combined path can still contain equal and opposite root and gameplay travel.
+        // Consume only the surviving projected share, never an unswept sub-threshold path or a solver stop.
+        if (result.termination == CharacterMovementTermination::Complete && motion.remaining == Math::Vec3{})
+            ConsumeRootTravel(motion, 1.0F);
         if (const auto feedback = FinishRootMotion(result, command, root, motion.rootTravel.value_or(SweepRootTravel{}).applied);
             feedback.HasError())
             return Result<CharacterMovementResult>::Failure(feedback.ErrorValue());

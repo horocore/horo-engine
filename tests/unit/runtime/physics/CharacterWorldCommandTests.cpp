@@ -319,6 +319,65 @@ namespace Horo::Character {
             CHECK(spawned.world->QueueMovementCommand(request).HasError());
         }
 
+        TEST_CASE("Character consumes additive root travel canceled by gameplay before and after a ceiling clip",
+                  "[physics][character][root-motion]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            SweepProbe probe;
+            auto input = FixedTick(1);
+            auto request = Movement(spawned.controller, 1, 1);
+            request.desiredVelocityMetersPerSecond = Math::Vec3{-15, 0, 0};
+            const auto yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, Math::Pi / 2.0F);
+            request.rootMotion = CharacterRootMotionIntent{{7, 11},
+                                                           {{0.25F, 0, 0}, yaw},
+                                                           CharacterRootTranslation::Additive,
+                                                           CharacterRootRotation::Additive};
+            float expectedRise{};
+            SECTION("Backend-free movement") {
+                REQUIRE_FALSE(input.query.sweep);
+            }
+            SECTION("Empty sweep") {
+                input.query = probe.Context(spawned.world->Descriptor(), 1);
+            }
+            SECTION("Ceiling blocks only the vertical part") {
+                request.rootMotion->delta.translation.y = 0.1F;
+                probe.configuredHits[0] = SweepHit(spawned.world->Descriptor(), 7, {0, -1, 0}, 0.05F);
+                probe.configuredHitCount = 1;
+                input.query = probe.Context(spawned.world->Descriptor(), 1);
+                expectedRise = 0.03F;
+            }
+            REQUIRE(spawned.world->QueueMovementCommand(request).HasValue());
+            REQUIRE(spawned.world->AdvanceFixedTick(input).HasValue());
+            const auto snapshot = spawned.world->ControllerLocomotionSnapshot(spawned.controller);
+            REQUIRE(snapshot.HasValue());
+            const auto &movement = snapshot.Value().movement;
+            REQUIRE(movement.rootMotion);
+            const auto &feedback = *movement.rootMotion;
+            CHECK(movement.finalPosition.x == Catch::Approx(0.0F).margin(1.0e-6F));
+            CHECK(feedback.applied.translation.x == Catch::Approx(0.25F));
+            CHECK(feedback.applied.translation.y == Catch::Approx(expectedRise));
+            CHECK(feedback.applied.rotation.y == Catch::Approx(yaw.y));
+            CHECK(feedback.remaining.translation.y == Catch::Approx(request.rootMotion->delta.translation.y - expectedRise));
+            CHECK(feedback.remaining.translation.z == Catch::Approx(0.0F).margin(1.0e-6F));
+            CHECK(feedback.remaining.rotation.w == Catch::Approx(1.0F));
+        }
+
+        TEST_CASE("Character retains unswept root travel below the minimum movement distance", "[physics][character][root-motion]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            SweepProbe probe;
+            auto input = FixedTick(1);
+            input.query = probe.Context(spawned.world->Descriptor(), 1);
+            auto request = Movement(spawned.controller, 1, 1);
+            request.rootMotion = CharacterRootMotionIntent{{7, 11}, {{0.0005F, 0, 0}, {}}, CharacterRootTranslation::Override};
+            REQUIRE(spawned.world->QueueMovementCommand(request).HasValue());
+            REQUIRE(spawned.world->AdvanceFixedTick(input).HasValue());
+            const auto snapshot = spawned.world->ControllerLocomotionSnapshot(spawned.controller);
+            REQUIRE(snapshot.HasValue());
+            const auto &movement = snapshot.Value().movement;
+            REQUIRE(movement.rootMotion);
+            CHECK(movement.rootMotion->applied.translation == Math::Vec3{});
+            CHECK(movement.rootMotion->remaining.translation == request.rootMotion->delta.translation);
+        }
+
         TEST_CASE("Character root motion distinguishes explicit zero intent and preserves capsule up",
                   "[physics][character][root-motion]") {
             auto spawned = SpawnedActiveWorldWithController();
