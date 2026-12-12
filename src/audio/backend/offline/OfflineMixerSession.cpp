@@ -3,6 +3,7 @@
 #include "Horo/Audio/AudioErrors.h"
 
 #include <new>
+#include <utility>
 
 namespace Horo::Audio::Backend {
     namespace {
@@ -39,6 +40,11 @@ namespace Horo::Audio::Backend {
         : source_(source), inputs_(source.voices.size()), epoch_(request.epoch), contentFrames_(request.contentFrames),
           pendingGraph_(&source.initialGraph) {}
 
+    /** @copydoc OfflineMixerSession::OfflineMixerSession */
+    OfflineMixerSession::OfflineMixerSession(OfflineMixerSession &&other) noexcept
+        : source_(other.source_), inputs_(std::move(other.inputs_)), epoch_(other.epoch_), contentFrames_(other.contentFrames_),
+          pendingGraph_(other.pendingGraph_), state_(std::exchange(other.state_, State::Retired)) {}
+
     /** @copydoc OfflineMixerSession::Prepare */
     Result<OfflineMixerSession> OfflineMixerSession::Prepare(const OfflineAudioRenderRequest &request, const OfflineMixerSource &source) {
         if (request.cancellation.stop_requested())
@@ -59,14 +65,22 @@ namespace Horo::Audio::Backend {
 
     RenderResult OfflineMixerSession::Process(void *context, const RenderInvocation &invocation) noexcept {
         auto &session = *static_cast<OfflineMixerSession *>(context);
-        if (invocation.epoch != session.epoch_)
+        const auto &clock = session.source_.initialClock;
+        if (session.state_ == State::Retired || invocation.epoch != session.epoch_ ||
+            invocation.startedAt.clockDomain != clock.observedAt.clockDomain || invocation.output.sampleRate != clock.sampleRate)
             return {RenderDisposition::Fault, AudioCallbackFaultCode::InvalidEpoch};
         switch (invocation.phase) {
             case RenderPhase::Priming:
+                if (session.state_ != State::Prepared || invocation.sampleFrame != 0 || invocation.startedAt.nanoseconds != 0)
+                    return {RenderDisposition::Fault, AudioCallbackFaultCode::InvalidEpoch};
+                session.state_ = State::Rendering;
                 return {RenderDisposition::Ready, AudioCallbackFaultCode::None};
             case RenderPhase::Rendering:
+                if (session.state_ != State::Rendering)
+                    return {RenderDisposition::Fault, AudioCallbackFaultCode::InvalidEpoch};
                 return session.RenderBlock(invocation);
             case RenderPhase::Quiescing:
+                session.state_ = State::Retired;
                 return {RenderDisposition::Quiesced, AudioCallbackFaultCode::None};
         }
         return {RenderDisposition::Fault, AudioCallbackFaultCode::BackendFailure};

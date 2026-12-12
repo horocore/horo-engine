@@ -142,6 +142,56 @@ namespace {
         CHECK(std::abs(whole.Value().interleaved[20 * 2] - expected) < 2e-6);
     }
 
+    TEST_CASE("Offline mixer ports reject replay without advancing the resident voice", "[audio][offline][mixer]") {
+        OfflineMixer offline;
+        const auto request = offline.Request(7);
+        auto prepared = OfflineMixerSession::Prepare(request, offline.Source());
+        REQUIRE(prepared.HasValue());
+        auto session = std::move(prepared).Value();
+        const auto port = session.Port();
+        REQUIRE(RenderOfflineAudio(request, port).HasValue());
+        REQUIRE(offline.voice->Cursor().frame == ContentFrames);
+
+        const auto replay = RenderOfflineAudio(request, port);
+        REQUIRE(replay.HasError());
+        CHECK(replay.ErrorValue().code.Value() == AudioErrors::CallbackFault.code.Value());
+        CHECK(offline.voice->Cursor().frame == ContentFrames);
+    }
+
+    TEST_CASE("Offline mixer checks the driving clock before consuming the prepared voice", "[audio][offline][mixer]") {
+        OfflineMixer offline;
+        auto request = offline.Request(7);
+        auto source = offline.Source();
+        source.automation = nullptr;
+        auto prepared = OfflineMixerSession::Prepare(request, source);
+        REQUIRE(prepared.HasValue());
+
+        SECTION("Foreign clock domain") {
+            ++request.clockDomain;
+        }
+        SECTION("Foreign sample rate") {
+            request.format.sampleRate = 44'100;
+        }
+        auto session = std::move(prepared).Value();
+        const auto foreign = RenderOfflineAudio(request, session.Port());
+        REQUIRE(foreign.HasError());
+        CHECK(foreign.ErrorValue().code.Value() == AudioErrors::CallbackFault.code.Value());
+        CHECK(offline.voice->Cursor().frame == 0);
+    }
+
+    TEST_CASE("Moving an offline mixer retires the original port and preserves the fresh session", "[audio][offline][mixer]") {
+        OfflineMixer offline;
+        const auto request = offline.Request(7);
+        auto prepared = OfflineMixerSession::Prepare(request, offline.Source());
+        REQUIRE(prepared.HasValue());
+        auto original = std::move(prepared).Value();
+        const auto stale = original.Port();
+        auto session = std::move(original);
+        REQUIRE(RenderOfflineAudio(request, stale).HasError());
+        CHECK(offline.voice->Cursor().frame == 0);
+        CHECK(RenderOfflineAudio(request, session.Port()).HasValue());
+    }
+
     TEST_CASE("Prepared offline mixer preserves fresh state when sample clock evidence is foreign", "[audio][offline][mixer]") {
         OfflineMixer offline;
         auto source = offline.Source();
