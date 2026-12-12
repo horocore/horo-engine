@@ -404,6 +404,41 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("HTN deterministic sibling groups do not exhaust backtracking frames", "[ai][planning][htn]") {
+            const DomainFixture input;
+            const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
+            const auto root = Id<SymbolicCompoundId>(1);
+            const auto group = Id<SymbolicCompoundId>(2);
+            const auto pair = Id<SymbolicCompoundId>(3);
+            constexpr std::size_t width = 8;
+            std::array<SymbolicSubtask, width> groups;
+            groups.fill(group);
+            std::array<SymbolicSubtask, width> pairs;
+            pairs.fill(pair);
+            const std::array<SymbolicSubtask, 2> actions{Id<SymbolicActionId>(10), Id<SymbolicActionId>(20)};
+            const std::array methods{SymbolicMethodSource{Id<SymbolicMethodId>(1), root, {}, groups},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(2), group, {}, pairs},
+                                     SymbolicMethodSource{Id<SymbolicMethodId>(3), pair, {}, actions}};
+            const auto hierarchy = SymbolicHierarchy::Capture(primitives, methods);
+            REQUIRE(hierarchy.HasValue());
+
+            // Each compound visits one method and schedules its children. Each primitive also spends one execution unit.
+            constexpr auto pairWork = 2 + 2 * actions.size();
+            constexpr auto groupWork = 2 + width + width * pairWork;
+            constexpr auto work = 2 + width + width * groupWork;
+            const auto exhausted = hierarchy.Value().Search({}, root, work - 1);
+            CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(exhausted.Steps().empty());
+            CHECK(exhausted.Cost() == 0);
+
+            const auto solved = hierarchy.Value().Search({}, root, work);
+            REQUIRE(solved.Status() == SymbolicPlanStatus::Solved);
+            REQUIRE(solved.Steps().size() == width * width * actions.size());
+            CHECK(solved.Cost() == width * width * 3);
+            for (std::size_t index = 0; index < solved.Steps().size(); ++index)
+                CHECK(solved.Steps()[index].task == (index % 2 == 0 ? input.pickTask : input.openTask));
+        }
+
         TEST_CASE("HTN validates references and caps recursive decomposition", "[ai][planning][htn]") {
             DomainFixture input;
             const auto primitives = std::make_shared<const SymbolicDomain>(input.Capture());
@@ -456,6 +491,10 @@ namespace Horo::AI {
             const auto capped = hierarchy.Value().Search(input.picked, root, 1024);
             CHECK(capped.Status() == SymbolicPlanStatus::BudgetExhausted);
             CHECK(capped.Steps().empty());
+            // The fallback method applies, but its primitive requires a closed door.
+            const auto failedFallback = hierarchy.Value().Search(input.goal, root, 1024);
+            CHECK(failedFallback.Status() == SymbolicPlanStatus::BudgetExhausted);
+            CHECK(failedFallback.Steps().empty());
             const auto exhausted = hierarchy.Value().Search({}, root, 3);
             CHECK(exhausted.Status() == SymbolicPlanStatus::BudgetExhausted);
             CHECK(exhausted.Steps().empty());

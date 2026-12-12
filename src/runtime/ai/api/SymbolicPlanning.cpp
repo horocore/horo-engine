@@ -334,8 +334,11 @@ namespace Horo::AI {
                     return WorkExhausted;
                 const auto &next = pending.tasks[--pending.count];
                 const auto *id = std::get_if<SymbolicActionId>(&next);
-                if (!id)
-                    return Compound(std::get<SymbolicCompoundId>(next), pending, state, depth, methodFrames);
+                if (!id) {
+                    if (const auto outcome = Compound(std::get<SymbolicCompoundId>(next), pending, state, depth, methodFrames))
+                        return *outcome;
+                    continue;
+                }
                 const auto *action = hierarchy.FindAction(*id);
                 if (!action || !action->preconditions.Matches(state))
                     return NoPlan;
@@ -348,22 +351,31 @@ namespace Horo::AI {
             return Cancelled;
         }
 
-        /** @brief Expands one admitted method while preserving the caller's pending stack for backtracking. */
-        Outcome ExpandMethod(const Method &method, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
-                             const std::size_t methodFrames) noexcept {
-            // The chosen method must retain a continuation so later failure can try another method with the same prior facts.
-            if (methodFrames == MaximumMethodFrames || method.childCount > pending.tasks.size() - pending.count)
+        /** @brief Schedules children in execution order. An empty outcome resumes the current traversal. */
+        std::optional<Outcome> Schedule(const Method &method, Pending &pending, const std::uint8_t depth) noexcept {
+            if (method.childCount > pending.tasks.size() - pending.count)
                 return Outcome::BranchBound;
             if (method.childCount > 0 && !budget.Consume(method.childCount))
                 return Outcome::WorkExhausted;
-            auto expanded = pending;
             for (auto index = method.childCount; index > 0; --index)
-                expanded.Push(method.children[index - 1], static_cast<std::uint8_t>(depth + 1));
+                pending.Push(method.children[index - 1], static_cast<std::uint8_t>(depth + 1));
+            return std::nullopt;
+        }
+
+        /** @brief Keeps a backtracking frame while later methods or an earlier truncated branch still need a decision. */
+        Outcome TryBranch(const Method &method, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
+                          const std::size_t methodFrames) noexcept {
+            if (methodFrames == MaximumMethodFrames)
+                return Outcome::BranchBound;
+            auto expanded = pending;
+            if (const auto stopped = Schedule(method, expanded, depth))
+                return *stopped;
             return Solve(expanded, state, methodFrames + 1);
         }
 
-        Outcome Compound(SymbolicCompoundId compound, const Pending &pending, const std::uint64_t state, const std::uint8_t depth,
-                         const std::size_t methodFrames) noexcept {
+        /** @brief Expands the final alternative in place when no earlier truncation needs to be remembered. */
+        std::optional<Outcome> Compound(SymbolicCompoundId compound, Pending &pending, const std::uint64_t state, const std::uint8_t depth,
+                                        const std::size_t methodFrames) noexcept {
             using enum Outcome;
             const auto methods = std::span{hierarchy.methods_}.first(hierarchy.methodCount_);
             const auto first = std::ranges::lower_bound(methods, compound, {}, &Method::compound);
@@ -375,7 +387,10 @@ namespace Horo::AI {
                     return WorkExhausted;
                 if (!method->preconditions.Matches(state))
                     continue;
-                const auto outcome = ExpandMethod(*method, pending, state, depth, methodFrames);
+                const auto next = method + 1;
+                if (incomplete == NoPlan && (next == methods.end() || next->compound != compound))
+                    return Schedule(*method, pending, depth);
+                const auto outcome = TryBranch(*method, pending, state, depth, methodFrames);
                 if (outcome == BranchBound)
                     incomplete = BranchBound;
                 else if (outcome != NoPlan)
