@@ -89,7 +89,12 @@ if(HORO_BUILD_PHYSICS_NATIVE)
         physics/canonical/scene/CanonicalPhysicsRuntimeScene.cpp
         physics/canonical/solver/CanonicalSolver.cpp
         physics/canonical/solver/CanonicalWorldSettings.cpp)
-    target_sources(HoroPhysics PRIVATE ${_horo_physics_native_runtime_sources})
+    # Horo's owner and table reservations need normal C++ unwinding on allocation failure.
+    # The solver and the remaining native adapter sources keep their no-exception policy.
+    set(_horo_physics_world_preparation physics/canonical/runtime/CanonicalWorldPreparation.cpp)
+    target_sources(HoroPhysics PRIVATE ${_horo_physics_native_runtime_sources} ${_horo_physics_world_preparation})
+    set_source_files_properties(${_horo_physics_world_preparation} PROPERTIES
+        COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/GR->;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>")
     target_link_libraries(HoroPhysics PRIVATE Jolt)
     set_source_files_properties(
         ${_horo_physics_native_runtime_sources}

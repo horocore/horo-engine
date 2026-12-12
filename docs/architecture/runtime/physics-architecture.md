@@ -283,7 +283,11 @@ typed error and prior coherent publication until reset, scene unload or shutdown
 
 Expected stage failures return `physics.initialization.failed` after reverse-order
 rollback. Horo ownership-allocation failure is contained before returning a typed
-capacity error. Native Jolt allocation cannot unwind through its no-exception frames:
+capacity error. The private Horo world preparation unit keeps C++ unwinding enabled
+so a failed table reservation releases the partially constructed owner and its
+earlier allocations. It translates allocation failures to `CapacityExceeded` before
+returning to the caller, including native clone and restart paths. RTTI stays
+disabled. Native Jolt allocation cannot unwind through its no-exception frames:
 the explicitly installed allocation hooks terminate on heap exhaustion rather than
 returning a null pointer into native code. This is not a recoverable world-creation
 OOM guarantee or a replacement for process-wide memory admission. Body quarantine

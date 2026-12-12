@@ -319,19 +319,28 @@ namespace Horo::Physics {
         REQUIRE(created.HasValue());
         const RuntimeLease runtime{created.Value()};
         const auto settings = Test::SmallWorldSettings();
-        // Exercise the world allocation, two native index tables and the first fixture reservation.
-        for (std::size_t failAt = 0; failAt < 4; ++failAt) {
+        // Fail the owner allocation, both index tables and all five bounded world reservations.
+        for (std::size_t failAt = 0; failAt < 8; ++failAt) {
             CAPTURE(failAt);
-            bool failed = false;
-            try {
-                Tests::AllocationProbe::ScopedFailure injection{failAt};
-                auto world = Detail::CreateCanonicalWorld(runtime.handle, settings);
-                if (world.HasValue())
-                    Detail::DestroyCanonicalWorld(world.Value());
-            } catch (const std::bad_alloc &) {
-                failed = true;
+            std::array<Tests::AllocationProbe::LiveAllocation, 16> records{};
+            Tests::AllocationProbe::LiveMeasurement usage;
+            bool rejected{};
+            {
+                Tests::AllocationProbe::ScopedLiveMeasurement live{records};
+                {
+                    Tests::AllocationProbe::ScopedFailure injection{failAt};
+                    auto world = Detail::CreateCanonicalWorld(runtime.handle, settings);
+                    if (world.HasValue())
+                        Detail::DestroyCanonicalWorld(world.Value());
+                    else
+                        rejected = world.ErrorValue().code.Value() == PhysicsErrors::CapacityExceeded.code.Value();
+                }
+                usage = live.Snapshot();
             }
-            REQUIRE(failed);
+            CHECK(rejected);
+            CHECK_FALSE(usage.incomplete);
+            CHECK(usage.liveBytes == 0);
+            CHECK(usage.liveUsableBytes == 0);
             REQUIRE(Detail::InspectCanonicalResources(runtime.handle) == Detail::CanonicalResourceCounts{});
         }
     }
