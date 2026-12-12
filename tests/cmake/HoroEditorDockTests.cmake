@@ -85,6 +85,9 @@ set(_horo_dock_checks
     HoroMcpAuditPaneTests HoroGlobalDockNetworkPaneTests HoroGlobalDockConsolePaneTests
     HoroGlobalDockOperationsPaneTests HoroGlobalDockBuildOutputTests HoroGlobalDockPreviewPaneTests HoroContentBrowserProjectionTests)
 if(HORO_EDITOR_DOCK_ONLY)
+    if(TARGET HoroNetworkPreviewControlInternal)
+        message(FATAL_ERROR "The isolated network pane must not pull in the topology launch adapter")
+    endif()
     include("${CMAKE_CURRENT_LIST_DIR}/HoroAssetSceneDropPolicyTests.cmake")
     list(APPEND _horo_dock_checks HoroAssetSceneDropPolicyTests)
 endif()
