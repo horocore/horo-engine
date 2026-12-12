@@ -619,7 +619,8 @@ namespace {
     void RequireSettingsCatalogKeys(const Horo::Editor::LocalizationService &service) {
         constexpr std::array focusHistoryKeys{"workspace.accessibility_contrast.controls_focus_history",
                                                "workspace.accessibility_contrast.controls_history_no_focus",
-                                               "workspace.accessibility_contrast.controls_history_named"};
+                                               "workspace.accessibility_contrast.controls_history_named",
+                                               "workspace.accessibility_contrast.controls_history_value_changed"};
         RequireCatalogKeys(service, focusHistoryKeys);
         REQUIRE_FALSE(service.Get("editor", "settings.configuration.agent_history_archive_days").starts_with("[missing:"));
         REQUIRE_FALSE(service.Get("editor", "settings.nav.packages").starts_with("[missing:"));

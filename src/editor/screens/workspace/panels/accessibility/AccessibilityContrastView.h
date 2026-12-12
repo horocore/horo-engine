@@ -69,7 +69,7 @@ namespace Horo::Editor {
     [[nodiscard]] Result<Accessibility::TextContrast> EvaluateThemeContrastPair(ThemeContrastPair pair,
                                                                                 Accessibility::ContrastTextSize size);
 
-    /** @brief Bounded opt-in history of focus transitions. It stores no names, text or widget values. */
+    /** @brief Bounded opt-in history of focus and value transitions. It stores no names, text or widget values. */
     class EditorControlFocusHistory final {
     public:
         static constexpr std::size_t Capacity = 12;
@@ -82,10 +82,12 @@ namespace Horo::Editor {
         struct Entry final {
             std::uint64_t frame{};
             State state{};
+            bool valueChanged{};
         };
 
         /** @brief Observes a completed frame and its observed focus, if present, once. */
-        void Observe(std::uint64_t frame, const Detail::EditorControlMetadataRecord *focused, bool named) noexcept;
+        void Observe(std::uint64_t frame, const Detail::EditorControlMetadataRecord *focused, bool named,
+                     bool valueChanged = false) noexcept;
         /** @brief Restarts change detection after an incomplete observation, preserving earlier evidence. */
         void BreakContinuity() noexcept;
 

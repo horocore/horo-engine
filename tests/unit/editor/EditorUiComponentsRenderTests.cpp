@@ -2391,3 +2391,96 @@ TEST_CASE("Completed control metadata reports only the final focus after a point
         CHECK(frame.controls.back().state.Has(UiAccessibilityStateFlag::Focused));
     }
 }
+
+TEST_CASE("Focused value changes compare the active scalar or copied text across consecutive captures",
+          "[unit][editor][gui][accessibility][metadata][focus]") {
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const auto kind = GENERATE(UiAccessibilityValueKind::Boolean, UiAccessibilityValueKind::Integer, UiAccessibilityValueKind::Number,
+                               UiAccessibilityValueKind::Text);
+    const auto draw = [&](const char *prefix, const bool changed, const int inactive) {
+        RenderMetadataFrame([&] {
+            static_cast<void>(ImGui::Button("Before"));
+            Metadata::ObserveEditorControl(UiAccessibilityRole::Button, prefix);
+            static_cast<void>(ImGui::Button("Field"));
+            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+            const std::string text = changed ? "blue" : "grey";
+            Metadata::ObserveEditorControl(UiAccessibilityRole::TextField, "Field", {},
+                                           {.kind = kind,
+                                            .boolean = kind == UiAccessibilityValueKind::Boolean ? changed : inactive != 0,
+                                            .integer = kind == UiAccessibilityValueKind::Integer ? INT64_MAX - changed : inactive,
+                                            .number = kind == UiAccessibilityValueKind::Number ? 0.125 + changed : inactive * 1.0,
+                                            .text = {text, UiAccessibilityTextSource::UserContent}});
+        });
+        const auto frame = capture.Frame();
+        REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+        REQUIRE(frame.controls.size() == 2);
+        REQUIRE(frame.controls.back().state.Has(UiAccessibilityStateFlag::Focused));
+        return frame.focusedValueChanged;
+    };
+    CHECK_FALSE(draw("Short", false, 0));
+    CHECK_FALSE(draw("A longer label moves the text offset", false, 1));
+    CHECK(draw("A longer label moves the text offset", true, 1));
+    CHECK_FALSE(draw("Short", true, 0));
+    CHECK(draw("Short", false, 0));
+}
+
+TEST_CASE("Focused value changes do not cross privacy, visibility, identity or capture boundaries",
+          "[unit][editor][gui][accessibility][metadata][focus]") {
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    int value{};
+    bool hidden{}, redacted{}, duplicate{};
+    const char *id = "Field";
+    auto role = UiAccessibilityRole::TextField;
+    const auto draw = [&] {
+        RenderMetadataFrame([&] {
+            if (hidden)
+                ImGui::PushClipRect({0, 0}, {1, 1}, true);
+            static_cast<void>(ImGui::Button(id));
+            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+            Metadata::ObserveEditorControl(role, "Field", {}, {.kind = UiAccessibilityValueKind::Integer, .integer = ++value}, redacted);
+            if (duplicate)
+                Metadata::ObserveEditorControl(role, "Field");
+            if (hidden)
+                ImGui::PopClipRect();
+        });
+        const auto frame = capture.Frame();
+        if (duplicate)
+            REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::InvalidInput);
+        else {
+            REQUIRE(frame.controls.size() == 1);
+            REQUIRE(frame.controls.front().clipped == hidden);
+        }
+        return frame.focusedValueChanged;
+    };
+    CHECK_FALSE(draw());
+    CHECK(draw());
+    redacted = true;
+    CHECK_FALSE(draw());
+    CHECK_FALSE(draw());
+    redacted = false;
+    CHECK_FALSE(draw());
+    hidden = true;
+    CHECK_FALSE(draw());
+    hidden = false;
+    CHECK_FALSE(draw());
+    role = UiAccessibilityRole::Slider;
+    CHECK_FALSE(draw());
+    id = "Other";
+    CHECK_FALSE(draw());
+    CHECK(draw());
+    duplicate = true;
+    CHECK_FALSE(draw());
+    duplicate = false;
+    CHECK_FALSE(draw());
+    CHECK(draw());
+    capture.Unbind();
+    REQUIRE(capture.Bind(gui.context));
+    CHECK_FALSE(draw());
+    CHECK(draw());
+}

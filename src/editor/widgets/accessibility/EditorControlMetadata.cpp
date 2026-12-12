@@ -93,7 +93,42 @@ namespace Horo::Editor::Detail {
             std::size_t count{}, bytes{};
             std::uint64_t sequence{};
             std::uint32_t missingNames{};
+            std::size_t focusedIndex{MaximumControls};
+            bool valueChanged{};
             EditorControlMetadataStatus status{EditorControlMetadataStatus::Complete};
+
+            /** @brief Compares only the focused, exposed model values while both complete stores are still owned. */
+            bool ChangedSince(const Buffer &previous) const noexcept {
+                if (previous.status != EditorControlMetadataStatus::Complete || previous.sequence + 1 != sequence ||
+                    previous.focusedIndex >= previous.count || focusedIndex >= count)
+                    return false;
+                const auto &before = previous.controls[previous.focusedIndex];
+                const auto &after = controls[focusedIndex];
+                if (before.window != after.window || before.item != after.item || before.role != after.role || before.clipped ||
+                    after.clipped || before.valueRedacted || after.valueRedacted)
+                    return false;
+                const auto &oldValue = before.value;
+                const auto &newValue = after.value;
+                using enum UiAccessibilityValueKind;
+                if (oldValue.kind == None || newValue.kind == None)
+                    return false;
+                if (oldValue.kind != newValue.kind)
+                    return true;
+                switch (newValue.kind) {
+                    case Boolean:
+                        return oldValue.boolean != newValue.boolean;
+                    case Integer:
+                        return oldValue.integer != newValue.integer;
+                    case Number:
+                        return oldValue.number != newValue.number;
+                    case Text:
+                        return std::string_view{previous.text.data() + oldValue.text.offset, oldValue.text.size} !=
+                               std::string_view{text.data() + newValue.text.offset, newValue.text.size};
+                    case None:
+                        return false;
+                }
+                return false;
+            }
 
             /** @brief Preflights every byte before copying any field. */
             bool HasCapacity(const std::string_view name, const UiAccessibilityValueInput &value) const noexcept {
@@ -138,6 +173,8 @@ namespace Horo::Editor::Detail {
             auto &buffer = buffers[writing];
             buffer.count = buffer.bytes = 0;
             buffer.missingNames = 0;
+            buffer.focusedIndex = MaximumControls;
+            buffer.valueChanged = false;
             buffer.identities.fill(0);
             buffer.status = EditorControlMetadataStatus::Complete;
             if (sequence == std::numeric_limits<std::uint64_t>::max()) {
@@ -152,6 +189,7 @@ namespace Horo::Editor::Detail {
         void Finish() noexcept {
             if (!active)
                 return;
+            const auto *previous = hasCompleted ? &buffers[completed] : nullptr;
             completed = writing;
             writing = 1 - writing;
             hasCompleted = true;
@@ -163,9 +201,12 @@ namespace Horo::Editor::Detail {
                 return;
 
             // Later items can take focus after an earlier one was observed. Only the final window/item pair owns it.
-            for (auto &control : std::span{buffer.controls}.first(buffer.count)) {
+            for (std::size_t index = 0; index < buffer.count; ++index) {
+                auto &control = buffer.controls[index];
                 if (control.window == context->NavWindow->ID && control.item == context->NavId) {
                     control.state.flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focused);
+                    buffer.focusedIndex = index;
+                    buffer.valueChanged = previous && buffer.ChangedSince(*previous);
                     break;
                 }
             }
@@ -289,7 +330,8 @@ namespace Horo::Editor::Detail {
                 .status = buffer.status,
                 .controls = std::span{buffer.controls}.first(complete ? buffer.count : 0),
                 .text = std::span{buffer.text}.first(complete ? buffer.bytes : 0),
-                .missingNames = complete ? buffer.missingNames : 0};
+                .missingNames = complete ? buffer.missingNames : 0,
+                .focusedValueChanged = complete && buffer.valueChanged};
     }
 
     /** @copydoc EditorControlMetadataHook */

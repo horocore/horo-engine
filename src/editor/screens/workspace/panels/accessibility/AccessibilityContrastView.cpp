@@ -87,15 +87,18 @@ namespace Horo::Editor {
 
     /** @copydoc EditorControlFocusHistory::Observe */
     void EditorControlFocusHistory::Observe(const std::uint64_t frame, const Detail::EditorControlMetadataRecord *focused,
-                                            const bool named) noexcept {
+                                            const bool named, const bool valueChanged) noexcept {
         if (frame <= lastFrame_)
             return;
+        const bool consecutive = frame - lastFrame_ == 1;
         lastFrame_ = frame;
         const auto focus = focused ? Focus{focused->window, focused->item, named ? State::Named : State::Unnamed} : Focus{};
-        if (previous_ == focus)
+        // The first observation cannot reveal edits made before opt-in or across gaps in the panel's history.
+        const bool changed = focused && consecutive && previous_ == focus && valueChanged;
+        if (previous_ == focus && !changed)
             return;
         previous_ = focus;
-        entries_[(oldest_ + count_) % Capacity] = {frame, focus.state};
+        entries_[(oldest_ + count_) % Capacity] = {frame, focus.state, changed};
         if (count_ == Capacity)
             oldest_ = (oldest_ + 1) % Capacity;
         else
@@ -224,7 +227,7 @@ namespace Horo::Editor {
             return;
         }
         const auto name = frame.Text(focused->name);
-        focusHistory_.Observe(frame.sequence, std::to_address(focused), !name.empty());
+        focusHistory_.Observe(frame.sequence, std::to_address(focused), !name.empty(), frame.focusedValueChanged);
         if (name.empty())
             ImGui::TextWrapped("%s", kTextScope.Text(localization, "controls_focus_unnamed").c_str());
         else
@@ -241,8 +244,8 @@ namespace Horo::Editor {
         constexpr std::array labels{"controls_history_no_focus", "controls_history_named", "controls_focus_unnamed"};
         for (std::size_t index = 0; index < focusHistory_.Size(); ++index) {
             const auto entry = focusHistory_.Read(index).value();
-            ImGui::TextWrapped("%llu %s", static_cast<unsigned long long>(entry.frame),
-                               kTextScope.Text(localization, labels[static_cast<std::size_t>(entry.state)]).c_str());
+            const auto key = entry.valueChanged ? "controls_history_value_changed" : labels[static_cast<std::size_t>(entry.state)];
+            ImGui::TextWrapped("%llu %s", static_cast<unsigned long long>(entry.frame), kTextScope.Text(localization, key).c_str());
         }
     }
 

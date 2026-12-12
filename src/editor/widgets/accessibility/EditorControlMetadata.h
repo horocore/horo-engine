@@ -59,6 +59,8 @@ namespace Horo::Editor::Detail {
         std::span<const EditorControlMetadataRecord> controls;
         std::span<const char> text;
         std::uint32_t missingNames{};
+        /** @brief The same visible, focused control changed its exposed value since the previous complete frame. */
+        bool focusedValueChanged{};
         /** @brief Resolves only an in-bounds reference from this frame. @param reference Owned text range.
          * @return Call-duration text or empty for an absent/invalid range. */
         [[nodiscard]] std::string_view Text(Runtime::Ui::UiAccessibilityTextRef reference) const noexcept;

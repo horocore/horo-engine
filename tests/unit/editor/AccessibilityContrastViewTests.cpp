@@ -47,6 +47,29 @@ namespace Horo::Editor {
         REQUIRE(history.Size() == 1);
     }
 
+    TEST_CASE("Editor review records focused value changes only during continuous inspection", "[editor][accessibility][contrast]") {
+        EditorControlFocusHistory history;
+        const Detail::EditorControlMetadataRecord control{.window = 7, .item = 9};
+        history.Observe(10, &control, true, true);
+        REQUIRE(history.Size() == 1);
+        CHECK_FALSE(history.Read(0)->valueChanged);
+        history.Observe(11, &control, true, true);
+        history.Observe(11, &control, true, true);
+        history.Observe(12, &control, true);
+        REQUIRE(history.Size() == 2);
+        CHECK(history.Read(1)->valueChanged);
+        CHECK(history.Read(1)->frame == 11);
+        history.Observe(14, &control, true, true);
+        CHECK(history.Size() == 2);
+        history.BreakContinuity();
+        history.Observe(15, &control, true, true);
+        REQUIRE(history.Size() == 3);
+        CHECK_FALSE(history.Read(2)->valueChanged);
+        history.Observe(16, nullptr, false, true);
+        REQUIRE(history.Size() == 4);
+        CHECK_FALSE(history.Read(3)->valueChanged);
+    }
+
     TEST_CASE("Contrast tool rejects intermediate drafts and never reports a previous valid result", "[editor][accessibility][contrast]") {
         ContrastInspectionDraft draft;
         REQUIRE(draft.Evaluate().Value().ratio == Catch::Approx(21));
@@ -164,6 +187,7 @@ namespace Horo::Editor {
         REQUIRE(localization.Prepare({"en-US"}));
         REQUIRE(localization.ActivatePrepared());
         AccessibilityContrastView view;
+        int value = 1;
         const auto draw = [&](const bool focusControl = false) {
             fixture.BeginFrame();
             ImGui::SetNextWindowPos({0, 0});
@@ -171,7 +195,7 @@ namespace Horo::Editor {
             ImGui::Begin("Control inspection test");
             if (focusControl)
                 ImGui::SetFocusID(ImGui::GetID("QA control"), ImGui::GetCurrentWindow());
-            static_cast<void>(Ui::Button({.label = "QA control"}));
+            Ui::InputIntControl("QA control", &value, fixture.Fonts(), false);
             ImGui::LogToBuffer();
             view.Draw(ImGui::GetContentRegionAvail(), context);
             const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
@@ -208,6 +232,12 @@ namespace Horo::Editor {
         const auto inspection = draw();
         CHECK(inspection.find("Shared controls observed") != std::string::npos);
         CHECK(inspection.find("Focused control QA control") != std::string::npos);
+        CHECK(inspection.find("Focused control value changed") == std::string::npos);
+        value = 12345678;
+        static_cast<void>(draw(true));
+        const auto changed = draw(true);
+        CHECK(changed.find("Focused control value changed") != std::string::npos);
+        CHECK(changed.find("12345678") == std::string::npos);
 
         if (hosted) {
             const auto prior = host.Frame().sequence;

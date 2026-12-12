@@ -18,7 +18,7 @@ def test_contrast_tool_copy_is_paired_and_covers_rendered_states() -> None:
     # Include keys selected by ternaries and history arrays before the lookup.
     rendered = set(re.findall(r'"([a-z][a-z0-9_]*)"', view))
     assert {"invalid", "needs_composition", "pass", "fail", "custom", "theme", "large_hint",
-            "controls_focus_history", "controls_history_named", "controls_history_no_focus"} <= rendered
+            "controls_focus_history", "controls_history_named", "controls_history_no_focus", "controls_history_value_changed"} <= rendered
     assert rendered <= keys
     assert "title" in keys
     assert {"preview_label", "preview_off", "preview_protanopia", "preview_deuteranopia", "preview_tritanopia",
