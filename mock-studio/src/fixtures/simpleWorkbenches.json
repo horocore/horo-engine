@@ -10,7 +10,7 @@
       ] },
       { "title": "Connections", "blocks": [
         {"type": "table", "title": "Session totals (all connections)", "headers": ["Metric", "Value"], "rows": [["Active connections", "1"], ["Mean RTT", "Unavailable"], ["Packet loss", "Unavailable"], ["Receive / send", "14540 B/s · 8910 B/s"], ["Queue depth", "0 / 1 / 0"]], "searchable": false},
-        {"type": "table", "title": "Connections", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Gameplay session admitted", "3:5", "Peer session generation 6 · Negotiated protocol 7 / 1.0"]], "searchable": true},
+        {"type": "table", "title": "Connections", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Transport connected", "3:5", "Bytes: No measured evidence"], ["2", "Gameplay session admitted", "3:5", "Peer session generation 6 · Negotiated protocol 7 / 1.0"]], "searchable": true},
         {"type": "actions", "labels": ["Restore link", "Simulate congestion", "Simulate packet blackout", "Trigger lag spike"]},
         {"type": "table", "title": "Play profiles · Project conditions (separate modal)", "headers": ["Preset 21", "Link timeline"], "rows": [["Initial conditions", "7 ticks latency · ±3 jitter · 1024 bytes/tick"], ["Tick 2", "Stall delivery"], ["Tick 10", "Resume delivery"]], "searchable": false},
         {"type": "actions", "labels": ["Add step", "Remove step", "Back", "Save conditions"]}

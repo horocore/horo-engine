@@ -278,6 +278,7 @@ namespace Horo::Network {
                     current_.capturePaused = false;
                     break;
                 case Clear:
+                    current_.lastClearRevision = current_.revision + 1;
                     current_.connections = {};
                     current_.replication = {};
                     current_.rpc = {};

@@ -280,6 +280,7 @@ namespace Horo::Network {
          * This redacted copy does not participate in duplicate suppression or retain an input receipt.
          */
         std::optional<NetworkPredictionDivergence> firstDivergence;
+        std::uint64_t lastClearRevision{}; /**< Publication that last cleared histories for this source, or zero before any clear. */
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {

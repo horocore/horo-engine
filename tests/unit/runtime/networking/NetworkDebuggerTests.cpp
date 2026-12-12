@@ -191,7 +191,12 @@ TEST_CASE("Real loopback measurements reach the application projection without s
     REQUIRE(live.snapshot.provider == NetworkDiagnosticProvider::Deterministic);
     REQUIRE(service.Request(source, live.snapshot.revision, NetworkCaptureAction::Clear));
     REQUIRE(service.Publish(source));
-    REQUIRE(service.Query().snapshot.capture.size == 0);
+    const auto cleared = service.Query().snapshot;
+    REQUIRE(cleared.capture.size == 0);
+    CHECK(cleared.lastClearRevision == cleared.revision);
+    CHECK(live.snapshot.lastClearRevision == 0);
+    REQUIRE(service.Publish(source));
+    CHECK(service.Query().snapshot.lastClearRevision == cleared.revision);
     service.Producer().Detach();
     REQUIRE(service.Begin(9, 5, true, NetworkDiagnosticProvider::Deterministic));
     REQUIRE(
@@ -199,6 +204,7 @@ TEST_CASE("Real loopback measurements reach the application projection without s
     REQUIRE(transport.Advance(3, events).Value() == 1);
     REQUIRE(service.Publish(service.Producer().Source()));
     REQUIRE(service.Query().snapshot.connections.size == 0);
+    CHECK(service.Query().snapshot.lastClearRevision == 0);
     REQUIRE_FALSE(service.Request(source, live.snapshot.revision, NetworkCaptureAction::Pause));
     service.Producer().Detach();
     REQUIRE(service.Query().state == Application::NetworkDebuggerState::Detached);

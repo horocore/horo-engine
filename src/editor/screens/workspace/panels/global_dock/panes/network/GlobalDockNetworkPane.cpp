@@ -67,6 +67,13 @@ namespace Horo::Editor {
             return std::format("{} / {}.{}", record.protocol.Value(), record.version.major, record.version.minor);
         }
 
+        /** @brief A lifecycle event carries no packet size, even if its storage defaults to zero. */
+        std::string PacketBytes(const Network::NetworkConnectionRecord &record, const EditorGuiContext &context) {
+            if (record.event == Network::NetworkTransportEventKind::PacketReceived && !record.peerSessionGeneration)
+                return std::to_string(record.bytes);
+            return GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
+        }
+
         /** @brief Formats measured bytes without duplicating the event and connection columns. */
         std::string DescribeRecord(const Network::NetworkConnectionRecord &record, const EditorGuiContext &context) {
             if (record.peerSessionGeneration)
@@ -74,7 +81,8 @@ namespace Horo::Editor {
                                    record.peerSessionGeneration,
                                    GlobalDockNetworkPane::kTextScope.Text(context.localization, "metric.protocol"),
                                    ProtocolLabel(record, context));
-            return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.bytes"), record.bytes);
+            return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.bytes"),
+                               PacketBytes(record, context));
         }
 
         /** @brief Summarizes actual committed replication publications. */
@@ -177,7 +185,7 @@ namespace Horo::Editor {
             if constexpr (std::is_same_v<T, Network::NetworkRpcEvent>)
                 return EnumLabel(record.phase, RpcPhases, context);
             if constexpr (std::is_same_v<T, Network::NetworkConnectionRecord>)
-                key = record.gameplayAdmitted ? "event.admitted" : EventKey(record.event);
+                key = record.peerSessionGeneration && record.gameplayAdmitted ? "event.admitted" : EventKey(record.event);
             if constexpr (std::is_same_v<T, Network::NetworkCaptureRecord>)
                 key = ViewKeys[static_cast<std::size_t>(record.kind)];
             return GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
@@ -282,7 +290,8 @@ namespace Horo::Editor {
         auto next = query_ ? query_->Query() : Application::NetworkDebuggerProjection{};
         const bool sourceChanged = next.snapshot.source != projection_.snapshot.source;
         rowsDirty_ = rowsDirty_ || sourceChanged || next.snapshot.revision != projection_.snapshot.revision;
-        if (sourceChanged)
+        if (sourceChanged || next.snapshot.attached != projection_.snapshot.attached ||
+            next.snapshot.lastClearRevision != projection_.snapshot.lastClearRevision)
             selection_.reset();
         else if (rowsDirty_)
             RefreshObjectSelection(next.snapshot);
@@ -689,11 +698,12 @@ namespace Horo::Editor {
             DrawEvidenceRow(width, context, text("column.event"), RecordEvent(r, context, static_cast<std::size_t>(view_)));
             DrawEvidenceRow(width, context, text("column.connection"), RecordConnection(r));
             if constexpr (std::is_same_v<T, Network::NetworkConnectionRecord>) {
-                field("field.bytes", r.bytes);
+                DrawEvidenceRow(width, context, text("field.bytes"), PacketBytes(r, context));
                 if (r.peerSessionGeneration)
                     field("field.session", r.peerSessionGeneration);
                 field("metric.protocol", ProtocolLabel(r, context));
-                DrawEvidenceRow(width, context, text("field.admitted"), text(r.gameplayAdmitted ? "value.yes" : "value.no"));
+                const auto *admitted = r.gameplayAdmitted ? "value.yes" : "value.no";
+                DrawEvidenceRow(width, context, text("field.admitted"), text(r.peerSessionGeneration ? admitted : "unavailable"));
             } else if constexpr (std::is_same_v<T, Network::NetworkReplicationRecord>) {
                 field("field.registered", r.registered);
                 field("field.retired", r.retired);

@@ -1438,6 +1438,8 @@ activation and publication. A host may supply an ordered roster through
 applies on the next frame and clears pinned event details. Filtering a client
 never reattributes session totals to a single connection. The negotiated family
 and version appear only on confirmed session events, independently of admission.
+Only session events report gameplay admission. Only a packet observation
+reports a byte count, including a measured zero.
 
 Transport rates use byte differences between two distinct unsaturated metric
 publications and their monotonic observation interval. Duplicate samples and
@@ -1482,7 +1484,10 @@ narrow widths. A padded toolbar is followed by a separate filter row, a bounded
 record table, and selected-record details. Details move below the table in narrow
 panes. Selection copies one typed record with its exact source/revision and is
 revoked on source replacement, category change, detach or an accepted clear
-request. A record is an owner observation or aggregate report, not necessarily a
+request. Other readers observe the last clear revision even if the owner has
+already repopulated the history before their next frame. The marker is local to
+the diagnostic source and resets on replacement. Rebuild snapshot readers and
+producers together. A record is an owner observation or aggregate report, not necessarily a
 wire packet; the pane does not invent packet timestamps, durations or payloads.
 Drop/eviction counters remain visible. Standalone editor Play publishes the actual cloned Scene as disabled
 and revokes publication on stop, failure and reload. Real transport events,

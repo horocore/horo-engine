@@ -773,3 +773,82 @@ TEST_CASE("Capture overflow and clear follow owner publication and source replac
     CHECK(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
     CHECK(harness.visibleText.find("Dropped: 3") == std::string::npos);
 }
+
+TEST_CASE("Connection selection observes a clear from another reader even when it misses the empty publication",
+          "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(41, 2, true));
+    const auto source = service.Producer().Source();
+    const auto connection = ConnectionHandle::Create(0, 1).Value();
+    const auto publishPacket = [&](std::uint64_t bytes) {
+        REQUIRE(service.Producer().Observe(source, NetworkConnectionRecord{connection, NetworkTransportEventKind::PacketReceived, bytes}));
+        REQUIRE(service.Publish(source));
+    };
+    publishPacket(145);
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "connections");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    REQUIRE(harness.visibleText.find("Bytes: 145") != std::string::npos);
+    publishPacket(154);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Bytes: 145") != std::string::npos);
+    REQUIRE(service.Request(source, service.Query().snapshot.revision, NetworkCaptureAction::Clear));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Bytes: 145") != std::string::npos);
+    REQUIRE(service.Publish(source));
+    publishPacket(461);
+    harness.Draw(pane);
+    REQUIRE(pane.Projection().snapshot.connections.size == 1);
+    CHECK(pane.Projection().snapshot.connections.records[0].bytes == 461);
+    CHECK(harness.visibleText.find("Record Details") == std::string::npos);
+    CHECK(harness.visibleText.find("Bytes: 145") == std::string::npos);
+
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    REQUIRE(harness.visibleText.find("Bytes: 461") != std::string::npos);
+    REQUIRE(harness.visibleText.find("Record Details") != std::string::npos);
+    service.Producer().Detach();
+    harness.Draw(pane);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Detached);
+    CHECK(harness.visibleText.find("Record Details") == std::string::npos);
+    CHECK(pane.Projection().snapshot.connections.size == 1);
+}
+
+TEST_CASE("Connection details distinguish transport measurements from session admission", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(22, 8, true));
+    const auto source = service.Producer().Source();
+    NetworkConnectionRecord record{ConnectionHandle::Create(2, 1).Value(), NetworkTransportEventKind::Connected};
+    const char *admission = "No measured evidence";
+    const char *bytes = "No measured evidence";
+    SECTION("empty packet") {
+        record.event = NetworkTransportEventKind::PacketReceived;
+        bytes = "0";
+    }
+    SECTION("transport connected") {}
+    SECTION("session negotiating") {
+        record.peerSessionGeneration = 3;
+        admission = "No";
+    }
+    REQUIRE(service.Producer().Observe(source, record));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "connections");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    REQUIRE(harness.visibleText.find("Record Details") != std::string::npos);
+    CHECK(harness.visibleText.find(std::string{"Gameplay admitted: "} + admission + "\n") != std::string::npos);
+    CHECK(harness.visibleText.find(std::string{"Bytes: "} + bytes) != std::string::npos);
+    CHECK(harness.visibleText.find("not admitted") == std::string::npos);
+}
