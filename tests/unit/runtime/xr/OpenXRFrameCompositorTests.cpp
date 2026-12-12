@@ -1291,11 +1291,23 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.compositor.EndProjection(frame, plan, owners, &convention).HasValue());
             CHECK(f.script.ends == 0);
             convention.maximumDepth = 1;
+            unsigned borrows{};
+            f.spaces.onBorrow = [&] {
+                if (++borrows == 2)
+                    convention = {.minimumDepth = 0.25F, .maximumDepth = 0.75F, .nearMeters = 0.1F, .farMeters = 1000};
+            };
             REQUIRE(f.compositor.EndProjection(frame, plan, owners, &convention).HasValue());
-            CHECK(f.script.depths[0].type == XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR);
-            CHECK(f.script.depths[0].nearZ == 1000);
-            CHECK(f.script.depths[0].farZ == 0.1F);
-            CHECK(f.script.depths[1].subImage.imageArrayIndex == 1);
+            f.spaces.onBorrow = {};
+            CHECK(borrows == 2);
+            for (std::uint32_t eye = 0; eye < 2; ++eye) {
+                const auto &submitted = f.script.depths[eye];
+                CHECK(submitted.type == XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR);
+                CHECK(submitted.minDepth == 0);
+                CHECK(submitted.maxDepth == 1);
+                CHECK(submitted.nearZ == 1000);
+                CHECK(submitted.farZ == 0.1F);
+                CHECK(submitted.subImage.imageArrayIndex == eye);
+            }
         }
 
         TEST_CASE("Native XR compositor rejects partial initialization budgets and unsupported color without native wait",

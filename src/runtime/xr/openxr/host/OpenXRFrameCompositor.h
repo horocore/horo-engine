@@ -221,7 +221,12 @@ namespace Horo::XR::OpenXRInternal {
         struct ProjectionEncoding final {
             const XRViewRenderPlan &plan;
             std::span<const NativeProjectionTarget> targets;
-            const NativeProjectionDepth *depth;
+            std::optional<NativeProjectionDepth> depth;
+
+            /** @brief Keeps both eyes on the same validated clip convention across native space and image callbacks. */
+            ProjectionEncoding(const XRViewRenderPlan &viewPlan, std::span<const NativeProjectionTarget> owners,
+                               const NativeProjectionDepth *convention) noexcept
+                : plan(viewPlan), targets(owners), depth(convention ? std::optional{*convention} : std::nullopt) {}
         };
 
         struct ReprojectionEncoding final {
