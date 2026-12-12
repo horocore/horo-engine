@@ -25,9 +25,10 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
         /** @brief Releases an acknowledged prefix and compacts owned bytes in bounded storage. */
         [[nodiscard]] Result<void> Acknowledge(const UiAccessibilityAnnouncementCursor &cursor);
 
-    private:
-        /** @brief Closes pending speech when document/tree, audience or modal activation changes. */
+        /** @brief Compares the incoming document, tree, audience and modal activation with the last committed owner. */
         [[nodiscard]] bool OwnerChanged(const UiAccessibilitySnapshot &snapshot) const noexcept;
+
+    private:
         /** @brief Cancels one accepted record without replay or sequence loss. */
         static void Cancel(UiAccessibilityAnnouncement &record, UiAccessibilityAnnouncementCancellation reason) noexcept;
         /** @brief Reclaims acknowledged/cancelled speech bytes without moving outside reserved storage. */

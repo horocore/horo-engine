@@ -329,7 +329,8 @@ namespace Horo::Runtime::Ui {
             }
             const auto before = baseline ? Focus(*baseline) : UiAccessibilityNodeId{};
             const auto after = Focus(snapshot);
-            if (before != after)
+            // The new audience or reopened modal needs focus even if it reuses the same element.
+            if (before != after || (after.IsValid() && delivery.OwnerChanged(snapshot)))
                 Append({.kind = UiAccessibilityChangeKind::Focus, .node = after, .previous = before});
         }
 

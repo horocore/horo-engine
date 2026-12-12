@@ -46,6 +46,11 @@ modal snapshot must supply the matching root target; obtain snapshots from the
 graph to preserve its invariants. `UiFocusGraph::Order` preflights output capacity
 and leaves the destination unchanged on failure.
 
+On a change of document, tree, audience or modal activation the publisher
+reports the new owner's current focus before announcement previews. A
+`Focus` record with equal previous and current node IDs delivers focus to
+the new owner. Consumers should preserve this record when processing deltas.
+
 ## Matching a presentation
 
 Apply the original presentation receipt to the host's view tracker before

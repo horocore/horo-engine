@@ -373,6 +373,29 @@ namespace Horo::Runtime::Ui {
             REQUIRE(publisher.Announcements().empty());
         }
 
+        TEST_CASE("Accessibility focus follows the current audience even when the element is unchanged",
+                  "[runtime_ui][accessibility][focus]") {
+            auto tree = MakeTree();
+            auto publisher = MakePublisher(tree);
+            auto graph = Focus(tree);
+            ProjectionFixture fixture;
+            const auto first = MakeExtractor(tree).Extract(tree, Descriptor(tree), fixture.View(), graph).Value();
+            REQUIRE(publisher.Publish(first).HasValue());
+            auto other = Focus(tree, 4);
+            const auto next = MakeExtractor(tree).Extract(tree, Descriptor(tree, 2), fixture.View(), other).Value();
+            const auto focused = next.Find(Stable<UiElementId>(4)).Value();
+            REQUIRE(publisher.Publish(next).HasValue());
+            REQUIRE(publisher.Changes().size() == 1);
+            const auto &change = publisher.Changes().front();
+            CHECK(change.kind == UiAccessibilityChangeKind::Focus);
+            CHECK(change.previous == focused);
+            CHECK(change.node == focused);
+
+            const auto same = MakeExtractor(tree).Extract(tree, Descriptor(tree, 3), fixture.View(), other).Value();
+            REQUIRE(publisher.Publish(same).HasValue());
+            CHECK(publisher.Changes().empty());
+        }
+
         TEST_CASE("Modal reactivation cancels old speech by generation while retained snapshots stay immutable",
                   "[runtime_ui][accessibility][delivery]") {
             auto tree = MakeTree();
@@ -398,6 +421,10 @@ namespace Horo::Runtime::Ui {
             REQUIRE(publisher.Announcements()[0].cancellation == UiAccessibilityAnnouncementCancellation::OwnerChanged);
             REQUIRE(publisher.AnnouncementText(publisher.Announcements()[0].cursor).empty());
             REQUIRE(publisher.Announcements()[1].state == UiAccessibilityAnnouncementState::Pending);
+            REQUIRE(publisher.Changes().size() == 2);
+            CHECK(publisher.Changes()[0].kind == UiAccessibilityChangeKind::Focus);
+            CHECK(publisher.Changes()[0].node == first.FocusOrder().front());
+            CHECK(publisher.Changes()[1].kind == UiAccessibilityChangeKind::Announcement);
             REQUIRE(first.FocusState()->activeModal == opened.modal);
             REQUIRE(second.FocusState()->activeModal == reopened.modal);
             const auto last = publisher.Announcements().back().cursor;
