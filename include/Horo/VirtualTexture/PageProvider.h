@@ -32,6 +32,16 @@ namespace Horo::VirtualTexture {
         std::size_t maximumAssetBytes{};
     };
 
+    /** @brief Trusted selection and bounded inventory supplied by a package or project publication owner. */
+    struct PageOpenRequest final {
+        Assets::AssetId asset;
+        Sha256Digest generation; /**< Complete manifest envelope digest from the publication. */
+        Sha256Digest dependencyFingerprint;
+        TargetProfile profile;
+        Assets::AssetCookLimits limits; /**< Maximum individual envelope bytes and total asset count. */
+        std::size_t maximumGenerationBytes{}; /**< Combined root and pack envelope budget. */
+    };
+
     namespace PageReadErrors {
         /** @brief Provider is retired or the request has already terminated. */
         extern const ErrorCodeDescriptor Closed;
@@ -79,6 +89,18 @@ namespace Horo::VirtualTexture {
         [[nodiscard]] static Result<std::shared_ptr<PageProvider>>
         Create(const Assets::IAssetProvider &published, PageGenerationLease generation, PageProviderLimits limits,
                const CancellationToken &cancellation = {});
+        /**
+         * @brief Opens a published generation without source pixels, cache access or a prior cook lease.
+         * @param published Host provider pinned for this call and bounded at the I/O boundary.
+         * @param request Trusted manifest identity, active profile and inventory limits.
+         * @param limits Admission and read limits for the returned provider.
+         * @param cancellation Stop signal checked between artifact loads and page decodes.
+         * @return An independent immutable provider after every pack and range verifies, or a typed failure.
+         * @pre Call on a worker. The owner checks selection freshness before installing the result.
+         */
+        [[nodiscard]] static Result<std::shared_ptr<PageProvider>>
+        Open(const Assets::IAssetProvider &published, const PageOpenRequest &request, PageProviderLimits limits,
+             const CancellationToken &cancellation = {});
         ~PageProvider() override;
 
         /**
@@ -98,6 +120,10 @@ namespace Horo::VirtualTexture {
     private:
         friend class PageReadHandle;
         struct State;
+        /** @brief Indexes a sealed generation, optionally comparing an existing lease with a publication. */
+        static Result<std::shared_ptr<PageProvider>> Admit(PageGenerationLease generation, PageProviderLimits limits,
+                                                           const CancellationToken &cancellation,
+                                                           const Assets::IAssetProvider *compare);
         explicit PageProvider(std::shared_ptr<State> state) noexcept;
         std::atomic<std::shared_ptr<State>> state_;
     };

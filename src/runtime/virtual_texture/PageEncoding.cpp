@@ -59,12 +59,15 @@ namespace Horo::VirtualTexture {
         const auto layout = MeasurePages(request, currentSourceRevision, profile);
         if (layout.HasError())
             return Result<PageEncoding>::Failure(layout.ErrorValue());
+        return Result<PageEncoding>::Success(FromValidated(request, profile, layout.Value().pageBytes));
+    }
+
+    /** @copydoc PageEncoding::FromValidated */
+    PageEncoding PageEncoding::FromValidated(const ImportRequest &request, const TargetProfile &profile, const std::size_t bytes) {
         const auto codec = request.settings.compression == Compression::Raw ? PageCodec::Raw : PageCodec::Deflate;
         // The largest schema-1 page is 1024 x 1024 x 4, within miniz's 32-bit input domain.
-        const auto bytes = layout.Value().pageBytes;
         const auto maximum = codec == PageCodec::Raw ? bytes : mz_compressBound(static_cast<mz_ulong>(bytes));
-        return Result<PageEncoding>::Success(PageEncoding{codec, bytes, static_cast<std::size_t>(maximum),
-                                                          EffectiveSettings(request, profile, codec)});
+        return PageEncoding{codec, bytes, static_cast<std::size_t>(maximum), EffectiveSettings(request, profile, codec)};
     }
 
     /** @copydoc PageEncoding::Encode */

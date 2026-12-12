@@ -146,8 +146,22 @@ tracked pixels into a fresh cache. Unknown schemas are never edited in place.
 
 The runtime `PageProvider` pins a single validated generation in memory.
 Opening it requires a host-selected, bounded `IAssetProvider` pinned to
-one publication or package. The worker compares every envelope with the
-sealed texture, one at a time. Missing or different bytes reject admission.
+one publication or package. When a cook lease exists, `Create` compares
+each published envelope with that sealed texture. After a restart, `Open`
+takes the host's trusted root asset ID and manifest envelope digest,
+dependency fingerprint, target profile and budgets. It loads the manifest
+once and derives the pack IDs from the root and their ordinals. It checks
+the entire V1 inventory against the source geometry, profile, cache keys
+and canonical mip, row and column order. Every pack must be partitioned
+exactly. Each page must pass stored and decoded digest checks before use.
+No decoded source image, previous lease or cache service is required.
+
+The generation budget covers retained envelopes. The host also budgets
+for the provider's bounded input buffers, decoded manifest, one temporary
+pack payload, the page index and one decoded scratch page. This eager
+worker path reads the whole selected generation before admission.
+Cancellation or a missing, stale or invalid artifact discards the private
+candidate. The host rechecks selection before replacing the active provider.
 Only this texture's IDs are indexed. No provider lookup occurs after admission.
 A worker completes a move-only reservation against its exact manifest digest,
 coordinate and operation ID. Full Assets loads and page reservations share

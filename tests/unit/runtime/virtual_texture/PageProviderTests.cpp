@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetArchive.h"
 #include "Horo/VirtualTexture/PageProvider.h"
 #include "RecordingImmutableFiles.h"
 
@@ -28,11 +29,24 @@ namespace Horo::VirtualTexture {
                 request = {generation->manifest.digest, {0, 2, 0}, 17, 4096};
             }
 
-            std::shared_ptr<PageProvider> Create() const {
-                Assets::MemoryAssetProvider published;
+            PageOpenRequest Selection() const {
+                auto bounds = options.limits;
+                bounds.maximumAssets = generation->packs.size() + 1;
+                auto bytes = generation->manifest.envelope.size();
+                for (const auto &pack : generation->packs)
+                    bytes += pack.envelope.size();
+                return {source.asset, generation->manifest.digest, options.dependencyFingerprint, profile, bounds, bytes};
+            }
+
+            void Publish(Assets::MemoryAssetProvider &published) const {
                 published.Insert(generation->manifest.id, generation->manifest.envelope);
                 for (const auto &pack : generation->packs)
                     published.Insert(pack.id, pack.envelope);
+            }
+
+            std::shared_ptr<PageProvider> Create() const {
+                Assets::MemoryAssetProvider published;
+                Publish(published);
                 auto result = PageProvider::Create(published, generation, limits);
                 REQUIRE(result.HasValue());
                 return std::move(result).Value();
@@ -225,5 +239,145 @@ namespace Horo::VirtualTexture {
         CHECK(admitted.load() == 2);
         CHECK(completed.load() == 2);
         CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("An archived texture opens after cook and archive owners retire", "[vtx][provider][archive]") {
+        std::shared_ptr<PageProvider> provider;
+        PageReadRequest read;
+        {
+            ProviderFixture fixture;
+            SECTION("raw") {
+                fixture.source.settings.compression = Compression::Raw;
+                fixture.generation = CookPageGeneration(fixture.source, 3, fixture.profile, fixture.options, fixture.cache).Value();
+            }
+            SECTION("lossless") {}
+            auto selection = fixture.Selection();
+            read = fixture.request;
+            read.generation = selection.generation;
+            std::vector<Assets::AssetArchiveInput> artifacts{{selection.asset, fixture.generation->manifest.envelope}};
+            Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("texture").Value(), .assets = {selection.asset}};
+            for (const auto &pack : fixture.generation->packs) {
+                artifacts.push_back({pack.id, pack.envelope});
+                chunk.assets.push_back(pack.id);
+            }
+            const auto plan = Assets::AssetChunkPlan::Create(std::array{chunk});
+            REQUIRE(plan.HasValue());
+            const auto archive = Assets::BuildAssetArchive(plan.Value(), fixture.profile.target, artifacts);
+            REQUIRE(archive.HasValue());
+            const auto published = Assets::AssetArchiveProvider::Open(archive.Value(), fixture.profile.target);
+            REQUIRE(published.HasValue());
+            fixture.generation.reset();
+            fixture.pixels.fill(std::byte{0});
+            auto opened = PageProvider::Open(published.Value(), selection, fixture.limits);
+            REQUIRE(opened.HasValue());
+            provider = std::move(opened).Value();
+            for (const auto &artifact : artifacts)
+                CHECK(provider->Load(artifact.id, {}).Value() == artifact.bytes);
+        }
+        auto handle = provider->BeginRead(read);
+        REQUIRE(handle.HasValue());
+        const auto result = std::move(handle).Value().Complete();
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().bytes == std::vector<std::byte>(4096, std::byte{127}));
+        read.page = {7, 0, 0};
+        REQUIRE(provider->BeginRead(read).Value().Complete().HasValue());
+    }
+
+    TEST_CASE("Opening a texture requires a current selection and exact capacity", "[vtx][provider][open]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider published;
+        fixture.Publish(published);
+        auto request = fixture.Selection();
+        auto &limits = fixture.limits;
+        REQUIRE(PageProvider::Open(published, request, limits).HasValue());
+        SECTION("one byte over total") { --request.maximumGenerationBytes; }
+        SECTION("root too large") { request.limits.maximumArtifactBytes = fixture.generation->manifest.envelope.size() - 1; }
+        SECTION("missing asset slot") { --request.limits.maximumAssets; }
+        SECTION("page result too large") { --limits.maximumPageBytes; }
+        SECTION("different generation") { request.generation.bytes.back() ^= 1; }
+        SECTION("different dependency closure") { request.dependencyFingerprint.bytes.front() ^= 1; }
+        SECTION("profile replacement") { ++request.profile.revision; }
+        SECTION("same revision with changed limits") { ++request.profile.maxPages; }
+        SECTION("different target") { request.profile.target = AssetCookTargetId::Parse("headless-null").Value(); }
+        SECTION("missing last pack") { published.Remove(fixture.generation->packs.back().id); }
+        SECTION("late replacement") {
+            const auto &pack = fixture.generation->packs.back();
+            auto bytes = pack.envelope;
+            bytes.back() ^= 1;
+            published.Insert(pack.id, std::move(bytes));
+        }
+        REQUIRE(PageProvider::Open(published, request, limits).HasError());
+        fixture.Publish(published);
+        CHECK(PageProvider::Open(published, fixture.Selection(), {1, 4096, 65536}).HasValue());
+    }
+
+    TEST_CASE("An intact outer envelope cannot admit a malformed texture manifest", "[vtx][provider][open]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider published;
+        fixture.Publish(published);
+        auto request = fixture.Selection();
+        auto root = Assets::DecodeCookedArtifact(fixture.generation->manifest.envelope).Value();
+        auto &payload = root.payload;
+        constexpr std::size_t header = 152;
+        constexpr std::size_t pack = 88;
+        constexpr std::size_t range = 100;
+        const auto first = header + pack * fixture.generation->packs.size();
+        REQUIRE(payload.size() == first + range * fixture.generation->pages.size());
+        SECTION("truncated prefix") { payload.resize(header - 1); }
+        SECTION("trailing data") { payload.push_back(1); }
+        SECTION("wrong magic") { payload[0] ^= 1; }
+        SECTION("future version") { ++payload[8]; }
+        SECTION("semantic with valid low byte") { payload[29] = 1; }
+        SECTION("unsupported codec") { payload[40] = 0; }
+        SECTION("zero pack grouping") { payload[44] = 0; }
+        SECTION("wrong page size") { ++payload[64]; }
+        SECTION("oversized pack count") { payload[79] = 255; }
+        SECTION("oversized page count") { payload[87] = 255; }
+        SECTION("changed recipe") { payload[88] ^= 1; }
+        SECTION("unexpected pack identity") { payload[header] ^= 1; }
+        SECTION("wrong pack key") { payload[header + 16] ^= 1; }
+        SECTION("wrong pack digest") { payload[header + 48] ^= 1; }
+        SECTION("wrong pack length") { ++payload[header + 80]; }
+        SECTION("duplicate page") { payload[first + range + 4] = 0; }
+        SECTION("wrong ordinal") { ++payload[first + 12]; }
+        SECTION("gap") { ++payload[first + 20]; }
+        SECTION("overflowing stored range") { payload[first + 35] = 255; }
+        SECTION("incorrect stored digest") { payload[first + 36] ^= 1; }
+        SECTION("incorrect last decoded digest") { payload.back() ^= 1; }
+        SECTION("incorrect root key") { root.cacheKeyDigest.bytes.front() ^= 1; }
+        root.payloadDigest = ComputeSha256(std::as_bytes(std::span{payload}));
+        auto envelope = Assets::EncodeCookedArtifact(root);
+        REQUIRE(envelope.HasValue());
+        REQUIRE(Assets::DecodeCookedArtifact(envelope.Value()).HasValue());
+        request.generation = ComputeSha256(std::as_bytes(std::span{envelope.Value()}));
+        request.maximumGenerationBytes = fixture.options.maximumArtifactBytes;
+        published.Insert(request.asset, std::move(envelope).Value());
+        CHECK(PageProvider::Open(published, request, fixture.limits).HasError());
+    }
+
+    TEST_CASE("Cancellation after a successful pack read discards the entire cold candidate", "[vtx][provider][open]") {
+        struct Delayed final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider published;
+            mutable CancellationSource stop;
+            mutable std::size_t loads{};
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
+                return published.Exists(id, token);
+            }
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
+                auto bytes = published.Load(id, token);
+                if (++loads == 2)
+                    stop.RequestCancellation();
+                return bytes;
+            }
+        } delayed;
+        ProviderFixture fixture;
+        fixture.Publish(delayed.published);
+        const auto cancelled = PageProvider::Open(delayed, fixture.Selection(), fixture.limits, delayed.stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        CHECK(delayed.loads == 2);
+        CHECK(PageProvider::Open(delayed, fixture.Selection(), fixture.limits, delayed.stop.Token()).HasError());
+        CHECK(delayed.loads == 2);
+        CHECK(PageProvider::Open(delayed.published, fixture.Selection(), fixture.limits).HasValue());
     }
 }  // namespace Horo::VirtualTexture

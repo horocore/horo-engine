@@ -1,6 +1,7 @@
 #include "Horo/VirtualTexture/PageExtraction.h"
 
 #include "MipFilter.h"
+#include "PageMetadata.h"
 #include "PageStorage.h"
 
 #include <algorithm>
@@ -55,8 +56,7 @@ namespace Horo::VirtualTexture {
             return Result<PageLayout>::Failure(plan.ErrorValue());
         const auto &image = plan.Value();
         const std::size_t channels = image.format == PixelFormat::R8 ? 1 : 4;
-        const auto edge = image.settings.pageSize + 2 * image.settings.border;
-        const auto pageBytes = channels * edge * edge;
+        const auto pageBytes = Detail::PageBytes(image);
         if (image.pageCount > std::numeric_limits<std::size_t>::max() / pageBytes)
             return Result<PageLayout>::Failure(MakeError(ImportErrors::Capacity, "Page output exceeds the address space."));
         const auto scratchBytes = image.mipCount == 1 ? 0 : channels * std::max(1U, image.width / 2) * std::max(1U, image.height / 2);

@@ -110,6 +110,13 @@ namespace Horo::VirtualTexture {
     /** @copydoc PageProvider::Create */
     Result<std::shared_ptr<PageProvider>> PageProvider::Create(const Assets::IAssetProvider &published, PageGenerationLease generation,
                                                                const PageProviderLimits limits, const CancellationToken &cancellation) {
+        return Admit(std::move(generation), limits, cancellation, &published);
+    }
+
+    /** @copydoc PageProvider::Admit */
+    Result<std::shared_ptr<PageProvider>> PageProvider::Admit(PageGenerationLease generation, const PageProviderLimits limits,
+                                                              const CancellationToken &cancellation,
+                                                              const Assets::IAssetProvider *compare) {
         using Return = Result<std::shared_ptr<PageProvider>>;
         if (!generation || !limits.maximumOutstanding || !limits.maximumAssetBytes ||
             generation->encoding.PageBytes() > limits.maximumPageBytes)
@@ -123,12 +130,15 @@ namespace Horo::VirtualTexture {
                 if (cancellation.IsCancellationRequested())
                     return Return::Failure(MakeError(ExtractionCancelled));
                 const auto &artifact = index ? packs[index - 1] : state->generation->manifest;
-                const auto selected = published.Load(artifact.id, cancellation);
-                if (selected.HasError())
-                    return Return::Failure(selected.ErrorValue());
-                if (selected.Value() != artifact.envelope)
-                    return Return::Failure(MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
-                state->artifacts.emplace(artifact.id, &artifact);
+                if (compare) {
+                    const auto selected = compare->Load(artifact.id, cancellation);
+                    if (selected.HasError())
+                        return Return::Failure(selected.ErrorValue());
+                    if (selected.Value() != artifact.envelope)
+                        return Return::Failure(MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
+                }
+                if (!state->artifacts.emplace(artifact.id, &artifact).second)
+                    return Return::Failure(MakeError(PageIntegrityFailed));
             }
             if (cancellation.IsCancellationRequested())
                 return Return::Failure(MakeError(ExtractionCancelled));

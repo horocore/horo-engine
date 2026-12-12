@@ -9,6 +9,10 @@
 #include "Horo/VirtualTexture/PageExtraction.h"
 
 namespace Horo::VirtualTexture {
+    namespace Detail {
+        struct GenerationBuilder;
+    }
+
     /** @brief Stable stored representation, independent of graphics API formats. */
     enum class PageCodec : std::uint8_t { Raw = 1, Deflate = 2 };
 
@@ -63,6 +67,9 @@ namespace Horo::VirtualTexture {
                                           std::span<std::byte> page) const;
 
     private:
+        friend struct Detail::GenerationBuilder;
+        /** @brief Uses metadata and page size already checked by the source or manifest validator. */
+        static PageEncoding FromValidated(const ImportRequest &request, const TargetProfile &profile, std::size_t bytes);
         PageEncoding(PageCodec codec, std::size_t pageBytes, std::size_t maximum, Sha256Digest settings) noexcept
             : codec_(codec), pageBytes_(pageBytes), maximumStoredBytes_(maximum), settingsDigest_(settings) {}
 

@@ -9,15 +9,6 @@
 #include <stdexcept>
 
 namespace Horo::VirtualTexture {
-    namespace Detail {
-        /** @brief Limits construction of publishable generations to the verified cook path. */
-        struct GenerationBuilder final {
-            static std::shared_ptr<PageGeneration> Begin(PageEncoding encoding) {
-                return std::make_shared<PageGeneration>(PageGeneration::Admission{}, encoding);
-            }
-        };
-    }  // namespace Detail
-
     namespace {
         using CookResult = Result<PageGenerationLease>;
 
@@ -111,24 +102,15 @@ namespace Horo::VirtualTexture {
 
         /** @brief Visits each mip in canonical order using the exact preflighted page extent. */
         Result<void> PackPages(Inventory &inventory, std::span<const std::byte> raw, const PageLayout &layout) {
-            const auto &source = inventory.inputs.source;
-            const auto edge = source.settings.pageSize;
-            auto width = source.width;
-            auto height = source.height;
-            for (std::uint32_t mip = 0; mip < layout.mipCount; ++mip) {
-                for (std::uint32_t y = 0; y <= (height - 1) / edge; ++y) {
-                    for (std::uint32_t x = 0; x <= (width - 1) / edge; ++x) {
-                        if (raw.size() < layout.pageBytes)
-                            return Result<void>::Failure(MakeError(PageIntegrityFailed));
-                        auto appended = inventory.Append({mip, x, y}, raw.first(layout.pageBytes));
-                        if (appended.HasError())
-                            return appended;
-                        raw = raw.subspan(layout.pageBytes);
-                    }
-                }
-                width = std::max(1U, width / 2);
-                height = std::max(1U, height / 2);
-            }
+            auto packed = Detail::VisitPages(inventory.inputs.source, layout.mipCount, [&](const PageCoordinate coordinate) {
+                if (raw.size() < layout.pageBytes)
+                    return Result<void>::Failure(MakeError(PageIntegrityFailed));
+                const auto page = raw.first(layout.pageBytes);
+                raw = raw.subspan(layout.pageBytes);
+                return inventory.Append(coordinate, page);
+            });
+            if (packed.HasError())
+                return packed;
             if (!raw.empty())
                 return Result<void>::Failure(MakeError(PageIntegrityFailed));
             return inventory.Flush();

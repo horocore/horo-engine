@@ -6,11 +6,6 @@
 
 namespace Horo::VirtualTexture::Detail {
     namespace {
-        constexpr std::string_view Magic = "HOROVTX1";
-        constexpr std::size_t HeaderBytes = Magic.size() + 10 * 4 + 5 * 8 + 2 * 32;
-        constexpr std::size_t PackBytes = 16 + 32 + 32 + 8;
-        constexpr std::size_t RangeBytes = 3 * 4 + 3 * 8 + 2 * 32;
-
         /** @brief Encodes wire integers independently of host byte order. */
         template <typename T> constexpr auto LittleEndian(T value) noexcept {
             std::array<std::uint8_t, sizeof(T)> result{};
@@ -29,24 +24,24 @@ namespace Horo::VirtualTexture::Detail {
             void U32(std::uint32_t value) { Append(LittleEndian(value)); }
             void U64(std::uint64_t value) { Append(LittleEndian(value)); }
         };
-
-        /** @brief Binds grouping and dependency evidence to every key, including packs in identical positions. */
-        Result<Assets::AssetCookCacheKey> Key(const ManifestInputs &inputs, Assets::AssetId id, const Assets::AssetTypeId &type) {
-            const auto grouping = LittleEndian(inputs.options.pagesPerPack);
-            const Assets::AssetCookCacheKeyInputs key{.assetId = id,
-                                                      .assetType = type,
-                                                      .sourceDigest = inputs.sourceDigest,
-                                                      .metadataDigest = ComputeSha256(std::as_bytes(std::span{grouping})),
-                                                      .metadataSchemaVersion = PageManifestVersion,
-                                                      .settingsDigest = inputs.encoding.SettingsDigest(),
-                                                      .settingsSchemaVersion = ImportSchemaVersion,
-                                                      .cookerContributionId = "horo.vtx.pages",
-                                                      .cookerVersion = "1",
-                                                      .target = inputs.profile.target,
-                                                      .artifactFormatVersion = Assets::AssetCookArtifact::CurrentFormatVersion};
-            return Assets::BuildAssetCookCacheKeyV2(key, {}, inputs.options.dependencyFingerprint, inputs.options.limits.maximumAssets);
-        }
     }  // namespace
+
+    /** @copydoc ArtifactKey */
+    Result<Assets::AssetCookCacheKey> ArtifactKey(const ManifestInputs &inputs, Assets::AssetId id, const Assets::AssetTypeId &type) {
+        const auto grouping = LittleEndian(inputs.options.pagesPerPack);
+        const Assets::AssetCookCacheKeyInputs key{.assetId = id,
+                                                  .assetType = type,
+                                                  .sourceDigest = inputs.sourceDigest,
+                                                  .metadataDigest = ComputeSha256(std::as_bytes(std::span{grouping})),
+                                                  .metadataSchemaVersion = PageManifestVersion,
+                                                  .settingsDigest = inputs.encoding.SettingsDigest(),
+                                                  .settingsSchemaVersion = ImportSchemaVersion,
+                                                  .cookerContributionId = "horo.vtx.pages",
+                                                  .cookerVersion = "1",
+                                                  .target = inputs.profile.target,
+                                                  .artifactFormatVersion = Assets::AssetCookArtifact::CurrentFormatVersion};
+        return Assets::BuildAssetCookCacheKeyV2(key, {}, inputs.options.dependencyFingerprint, inputs.options.limits.maximumAssets);
+    }
 
     /** @copydoc ClassifyManifest */
     PageCacheCondition ClassifyManifest(const std::span<const std::uint8_t> envelope, const PageArtifact &expected) {
@@ -89,7 +84,7 @@ namespace Horo::VirtualTexture::Detail {
         auto type = Assets::AssetTypeId::Parse(id == inputs.source.asset ? "core.vtx" : "core.vtx.pack");
         if (type.HasError())
             return Return::Failure(type.ErrorValue());
-        auto key = Key(inputs, id, type.Value());
+        auto key = ArtifactKey(inputs, id, type.Value());
         if (key.HasError())
             return Return::Failure(key.ErrorValue());
         auto limits = inputs.options.limits;

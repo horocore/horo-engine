@@ -194,4 +194,42 @@ namespace Horo::VirtualTexture {
             }
         }
     }
+
+    TEST_CASE("A published texture can reopen without cook state and survive replacement", "[vtx][publication][native]") {
+        Project project;
+        auto initial = project.Cook();
+        const auto first = project.Publish({}, initial);
+        REQUIRE(first.HasValue());
+        constexpr PageProviderLimits limits{1, 4096, 65536};
+        PageOpenRequest request{initial->manifest.id, initial->manifest.digest, project.options.dependencyFingerprint,
+                                project.profile, project.options.limits, project.options.maximumArtifactBytes};
+        const PageReadRequest read{request.generation, {0, 1, 0}, 1, 4096};
+        const Assets::FilesystemAssetProvider original{first.Value().generationRoot};
+        auto opened = PageProvider::Open(original, request, limits);
+        REQUIRE(opened.HasValue());
+        auto pending = opened.Value()->BeginRead(read);
+        REQUIRE(pending.HasValue());
+        project.pixels[64] = std::byte{23};
+        ++project.request.sourceRevision;
+        auto replacement = project.Cook();
+        const auto next = project.Publish(initial, replacement);
+        REQUIRE(next.HasValue());
+        const Assets::FilesystemAssetProvider selected{next.Value().generationRoot};
+        CHECK(PageProvider::Open(selected, request, limits).HasError());
+        request.generation = replacement->manifest.digest;
+        replacement.reset();
+        initial.reset();
+        project.pixels.fill(std::byte{0});
+        auto current = PageProvider::Open(selected, request, limits);
+        REQUIRE(current.HasValue());
+        CHECK(current.Value()->BeginRead(read).HasError());
+        const auto prior = std::move(pending).Value().Complete();
+        REQUIRE(prior.HasValue());
+        CHECK(prior.Value().bytes.front() == std::byte{1});
+        auto refreshed = read;
+        refreshed.generation = request.generation;
+        const auto result = current.Value()->BeginRead(refreshed).Value().Complete();
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().bytes.front() == std::byte{23});
+    }
 }  // namespace Horo::VirtualTexture

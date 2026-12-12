@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/SourceImport.h"
 
+#include "PageMetadata.h"
+
 #include <algorithm>
 #include <bit>
 #include <string>
@@ -57,6 +59,19 @@ namespace Horo::VirtualTexture {
     /** @copydoc ValidateImport */
     Result<ImportPlan> ValidateImport(const ImportRequest &request, const std::uint64_t currentSourceRevision,
                                       const TargetProfile &profile) {
+        auto plan = Detail::ValidateMetadata(request, currentSourceRevision, profile);
+        if (plan.HasError())
+            return plan;
+        const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
+        if (request.pixels.size() != static_cast<std::uint64_t>(request.width) * request.height * channels)
+            return Result<ImportPlan>::Failure(MakeError(ImportErrors::InvalidSource,
+                request.asset.ToString() + " Decoded pixel span must exactly match the tightly packed image."));
+        return plan;
+    }
+
+    /** @copydoc Detail::ValidateMetadata */
+    Result<ImportPlan> Detail::ValidateMetadata(const ImportRequest &request, const std::uint64_t currentSourceRevision,
+                                                 const TargetProfile &profile) {
         const auto fail = [&](const ErrorCodeDescriptor &error, const std::string_view reason) {
             return Result<ImportPlan>::Failure(MakeError(error, request.asset.ToString() + " " + std::string(reason)));
         };
@@ -76,8 +91,6 @@ namespace Horo::VirtualTexture {
         const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
         if (std::max(request.width, request.height) > profile.maxDimension || texels > profile.maxSourceBytes / channels)
             return fail(ImportErrors::Capacity, "Image dimensions or decoded byte count exceed the target limits.");
-        if (request.pixels.size() != texels * channels)
-            return fail(ImportErrors::InvalidSource, "Decoded pixel span must exactly match the tightly packed image.");
 
         const auto pages = [edge = request.settings.pageSize](const std::uint32_t dimension) -> std::uint64_t {
             return 1U + (dimension - 1U) / edge;
