@@ -339,13 +339,18 @@ namespace Horo::Network {
         return advanced;
     }
 
+    /** @copydoc NetworkChaosScenario::AcceptsPreviewGrant */
+    bool NetworkChaosScenario::AcceptsPreviewGrant(const NetworkPreviewConditionGrant &grant) const noexcept {
+        return !terminal_ && previewConnection_.IsValid() && grant.scope == descriptor_.scope && grant.connection == previewConnection_;
+    }
+
     /** @copydoc NetworkChaosScenario::AdvancePreview */
     Result<std::size_t> NetworkChaosScenario::AdvancePreview(const NetworkPreviewConditionGrant &grant,
                                                              const NetworkPreviewConditionCommand &command,
                                                              const std::span<DeterministicTransportEvent> output) {
         if (terminal_)
             return Fail<std::size_t>(NetworkErrors::TransportShuttingDown);
-        if (!previewConnection_.IsValid() || grant.scope != descriptor_.scope || grant.connection != previewConnection_)
+        if (!AcceptsPreviewGrant(grant))
             return Fail<std::size_t>(NetworkChaosErrors::Disabled);
         if (command.scope != grant.scope || command.connection != grant.connection || command.expectedRevision != descriptor_.revision)
             return Fail<std::size_t>(NetworkChaosErrors::StaleScope);

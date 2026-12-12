@@ -35,6 +35,41 @@ namespace Horo::Application::Internal {
         };
     }  // namespace
 
+    TEST_CASE_METHOD(PreviewFixture, "Preview control follows the active generation without rewriting the replay origin",
+                     "[network][preview]") {
+        const std::array actions{NetworkChaosAction{1, NetworkChaosActionKind::Restart, grant.connection}};
+        descriptor.timeline = actions;
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        REQUIRE(scenario.Advance(grant.scope, 1, events).HasValue());
+        const auto next = scenario.RestartedConnection(grant.scope, grant.connection);
+        REQUIRE(next.HasValue());
+        const NetworkPreviewConditionGrant current{grant.scope, next.Value()};
+        NetworkPreviewControl retired{service, scenario, grant};
+        CHECK_FALSE(retired.Status().enabled);
+        NetworkPreviewControl replacement{service, scenario, current};
+        REQUIRE(replacement.Status().enabled);
+        REQUIRE(replacement.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Blackout));
+        REQUIRE(replacement.ApplyPending(current, 2, events).HasValue());
+        CHECK(scenario.Descriptor().topology.front() == grant.connection);
+        CHECK(scenario.Descriptor().timeline.size() == 2);
+    }
+
+    TEST_CASE_METHOD(PreviewFixture, "Retired links cannot enable new preview controls", "[network][preview]") {
+        descriptor.durationTicks = 1;
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        SECTION("closed") {
+            REQUIRE(scenario.Close(grant.scope, grant.connection).HasValue());
+        }
+        SECTION("expired") {
+            REQUIRE(scenario.Advance(grant.scope, 1, events).HasValue());
+        }
+        SECTION("shutdown") {
+            (void)scenario.Shutdown();
+        }
+        NetworkPreviewControl retired{service, scenario, grant};
+        CHECK_FALSE(retired.Status().enabled);
+    }
+
     TEST_CASE_METHOD(PreviewFixture, "Preview commands require live evidence and a second owner grant before mutation",
                      "[network][preview]") {
         auto scenario = NetworkChaosScenario::Create(descriptor).Value();
@@ -82,6 +117,11 @@ namespace Horo::Application::Internal {
             REQUIRE(service.Publish(service.Producer().Source()));
             NetworkPreviewControl replacement{service, scenario, grant};
             CHECK_FALSE(replacement.Status().enabled);
+        }
+        SECTION("link closed after enqueue") {
+            REQUIRE(scenario.Close(grant.scope, grant.connection).HasValue());
+            REQUIRE(control.ApplyPending(grant, 1, events).HasError());
+            CHECK_FALSE(control.Status().enabled);
         }
         SECTION("grant withdrawn") {
             grant = {};

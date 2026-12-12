@@ -32,9 +32,7 @@ namespace Horo::Application::Internal {
         scenarioRevision_ = descriptor.revision;
         status_.enabled = snapshot.attached && snapshot.enabled && snapshot.provider == Network::NetworkDiagnosticProvider::Deterministic &&
                           descriptor.scope.host.Value() == snapshot.source.process &&
-                          descriptor.scope.session.Value() == snapshot.source.session &&
-                          descriptor.profile == Network::NetworkChaosProfile::Preview && descriptor.scope == grant.scope &&
-                          descriptor.topology.size() == 1 && descriptor.topology.front() == grant.connection;
+                          descriptor.scope.session.Value() == snapshot.source.session && scenario.AcceptsPreviewGrant(grant);
     }
 
     /** @brief Record under the queue lock, retaining only the most recent outcomes. */
@@ -85,7 +83,9 @@ namespace Horo::Application::Internal {
         request_.reset();
         status_.pending = false;
         command.tick = tick;
-        if (grant.connection != grant_.connection || grant.scope != grant_.scope ||
+        if (!scenario_.AcceptsPreviewGrant(grant_))
+            status_.enabled = false;
+        if (!status_.enabled || grant.connection != grant_.connection || grant.scope != grant_.scope ||
             !Matches(service_.Query(), status_.source, command.revision)) {
             command.outcome = NetworkPreviewOutcome::Denied;
             Record(command);

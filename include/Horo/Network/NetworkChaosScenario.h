@@ -168,6 +168,11 @@ namespace Horo::Network {
         [[nodiscard]] Result<std::size_t> Advance(NetworkChaosScope scope, std::uint64_t tick,
                                                   std::span<DeterministicTransportEvent> output);
 
+        /** @brief Checks the live preview generation on the scenario owner thread.
+         * @param grant Exact host, session and connection generation to validate.
+         * @return True only while this single preview link is active, including after a completed restart. */
+        [[nodiscard]] bool AcceptsPreviewGrant(const NetworkPreviewConditionGrant &grant) const noexcept;
+
         /** @brief Append a live impairment to a single-link Preview replay and advance its next tick.
          * All preplanned actions and checkpoints must have completed. Rejection preserves tick, revision and pending work.
          * Admitted edits append to the bounded timeline, increment the descriptor revision and affect only future sends.
