@@ -604,7 +604,16 @@ namespace {
         ReviewDecisions decisions{proposal};
         REQUIRE(decisions.Decide(*plan, {}, ReviewChoice::Accept).HasValue());
         NativeDurableFileSystem files;
-        SECTION("A target that appears after observation rejects the entire group") {
+        enum class Scenario {
+            OccupiedBeforeCommit,
+            AliasBeforeUndo,
+            EditedDraft,
+            SuccessfulUndo
+        };
+        const auto scenario =
+            GENERATE(Scenario::OccupiedBeforeCommit, Scenario::AliasBeforeUndo, Scenario::EditedDraft, Scenario::SuccessfulUndo);
+        CAPTURE(scenario);
+        if (scenario == Scenario::OccupiedBeforeCommit) {
             auto prepared = decisions.PrepareTransaction(policy, *plan);
             REQUIRE(prepared.HasValue());
             auto candidate = std::move(prepared).Value();
@@ -647,7 +656,7 @@ namespace {
         CHECK_FALSE(std::filesystem::exists(project.directory / "second.cpp"));
         SourceReviewCommand undo;
         REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
-        SECTION("A portable alias of the last draft prevents undo of the entire group") {
+        if (scenario == Scenario::AliasBeforeUndo) {
             project.Put("external", "Second.cpp");
             REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
             CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
@@ -658,7 +667,7 @@ namespace {
             CHECK(std::filesystem::file_size(project.directory / "Second.cpp") == 8);
             return;
         }
-        SECTION("Undo preserves newer edits to any draft") {
+        if (scenario == Scenario::EditedDraft) {
             REQUIRE(open.Documents().Edit(secondTab.instance, {empty.Revision(), 0, 0, "authored"}).HasValue());
             REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
             CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
@@ -667,14 +676,12 @@ namespace {
             CHECK(open.Documents().Snapshot(secondTab.instance).Value().Text() == "authored");
             return;
         }
-        SECTION("Vacant destinations allow the complete group to be undone") {
-            REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
-            CHECK(reviews.Status().feedback == SourceTransactionFeedback::Undone);
-            CHECK(open.Documents().Snapshot(original.instance).Value().Text() == "base");
-            host.RefreshDocuments();
-            REQUIRE(host.DocumentTabs().size() == 1);
-            CHECK(host.DocumentTabs().front().identity == original);
-        }
+        REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
+        CHECK(reviews.Status().feedback == SourceTransactionFeedback::Undone);
+        CHECK(open.Documents().Snapshot(original.instance).Value().Text() == "base");
+        host.RefreshDocuments();
+        REQUIRE(host.DocumentTabs().size() == 1);
+        CHECK(host.DocumentTabs().front().identity == original);
     }
 
     /** @brief Copy the path before Catch can consume a single-pass iterator when formatting successful assertions. */
