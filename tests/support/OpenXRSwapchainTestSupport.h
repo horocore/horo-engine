@@ -43,6 +43,7 @@ namespace Horo::Tests::OpenXR {
         XrSession fixedFoveationSession{XR_NULL_HANDLE};
         std::vector<XrFoveationModeHTC> foveationModes;
         bool rejectGazeProfile{};
+        XrResult foveationDispatchResult{XR_SUCCESS};
         std::array<XrFoveationConfigurationHTC, 2> gazeConfigurations{};
 
         SwapchainScript() {
@@ -175,7 +176,7 @@ namespace Horo::Tests::OpenXR {
             if (entry == entries.end())
                 return Script::GetProc(instance, name, function);
             *function = entry->function;
-            return XR_SUCCESS;
+            return entry->name == "xrApplyFoveationHTC" ? active->foveationDispatchResult : XR_SUCCESS;
         }
     };
 

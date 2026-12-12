@@ -410,8 +410,8 @@ namespace Horo::XR::OpenXRInternal {
             static_assert(std::is_same_v<std::invoke_result_t<Resolver &, XrInstance, const char *, PFN_xrVoidFunction *>, XrResult>);
             PFN_xrVoidFunction raw{};
             function = {};
-            if (const XrResult result = getProc(instance, name, &raw); XR_FAILED(result) || !raw)
-                return Result<void>::Failure(DispatchFailure(name, XR_FAILED(result) ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
+            if (const XrResult result = getProc(instance, name, &raw); result != XR_SUCCESS || !raw)
+                return Result<void>::Failure(DispatchFailure(name, result != XR_SUCCESS ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
             function = std::bit_cast<Function>(raw);
             return Result<void>::Success();
         }

@@ -104,12 +104,13 @@ namespace Horo::Tests::OpenXR {
         enum class Runtime {
             Unavailable,
             MissingDispatch,
+            UnconfirmedDispatch,
             Refuses,
             LosesSession,
             Supports
         };
-        const auto runtime =
-            GENERATE(Runtime::Unavailable, Runtime::MissingDispatch, Runtime::Refuses, Runtime::LosesSession, Runtime::Supports);
+        const auto runtime = GENERATE(Runtime::Unavailable, Runtime::MissingDispatch, Runtime::UnconfirmedDispatch, Runtime::Refuses,
+                                      Runtime::LosesSession, Runtime::Supports);
         Fixture fixture;
         SwapchainScript script;
         ImagePort images;
@@ -121,6 +122,8 @@ namespace Horo::Tests::OpenXR {
         }
         if (runtime == Runtime::MissingDispatch)
             fixture.script.absent = "xrApplyFoveationHTC";
+        if (runtime == Runtime::UnconfirmedDispatch)
+            script.foveationDispatchResult = XR_TIMEOUT_EXPIRED;
         if (runtime == Runtime::Refuses || runtime == Runtime::LosesSession)
             script.fail = "foveation";
         if (runtime == Runtime::LosesSession)
@@ -157,6 +160,10 @@ namespace Horo::Tests::OpenXR {
         }
         REQUIRE(staged.HasValue());
         CHECK(staged.Value() == (runtime == Runtime::Supports));
+        if (runtime == Runtime::UnconfirmedDispatch) {
+            CHECK(script.creates == 0);
+            CHECK(script.foveationModes.empty());
+        }
         CHECK(swapchain.Acquire().HasError());
         auto request = fixture.Request();
         request.extensions = requested;
