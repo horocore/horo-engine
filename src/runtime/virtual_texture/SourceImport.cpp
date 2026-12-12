@@ -77,8 +77,7 @@ namespace Horo::VirtualTexture {
         };
         if (!request.asset.IsValid() || request.sourceRevision == 0 || !request.width || !request.height)
             return fail(ImportErrors::InvalidSource, "Expected a tracked revision and non-empty image.");
-        if (!profile.target.IsValid() || profile.target != request.target || !profile.revision || !profile.maxDimension ||
-            !profile.maxSourceBytes || !profile.maxPages)
+        if (!Configured(profile) || profile.target != request.target)
             return fail(ImportErrors::Unsupported, "Missing, mismatched or unbounded target profile.");
         if (request.sourceRevision != currentSourceRevision || request.profileRevision != profile.revision)
             return fail(ImportErrors::Stale, "Source or target profile revision changed.");

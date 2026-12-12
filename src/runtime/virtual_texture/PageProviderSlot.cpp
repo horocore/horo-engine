@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 
+#include "PublicationRead.h"
+
 #include <algorithm>
 #include <new>
 #include <utility>
@@ -8,12 +10,8 @@ namespace Horo::VirtualTexture {
     namespace {
         /** @brief The manifest alone cannot authorize an installation after host policy changes. */
         bool SameSelection(const PageOpenRequest &a, const PageOpenRequest &b) noexcept {
-            const auto &left = a.profile;
-            const auto &right = b.profile;
             return a.asset == b.asset && a.generation == b.generation && a.dependencyFingerprint == b.dependencyFingerprint &&
-                   left.target == right.target && left.revision == right.revision && left.maxDimension == right.maxDimension &&
-                   left.maxPages == right.maxPages && left.maxSourceBytes == right.maxSourceBytes &&
-                   left.supportsLossless == right.supportsLossless && a.maximumGenerationBytes == b.maximumGenerationBytes &&
+                   a.profile == b.profile && a.maximumGenerationBytes == b.maximumGenerationBytes &&
                    a.limits.maximumAssets == b.limits.maximumAssets && a.limits.maximumArtifactBytes == b.limits.maximumArtifactBytes;
         }
     }  // namespace
@@ -66,14 +64,14 @@ namespace Horo::VirtualTexture {
             return Return::Failure(MakeError(PageReadErrors::Closed));
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
-        if (!asset_.IsValid() || selection.asset != asset_ || selection.generation == Sha256Digest{} ||
-            selection.dependencyFingerprint == Sha256Digest{})
+        if (selection.asset != asset_)
             return Return::Failure(MakeError(ImportErrors::InvalidSource));
+        if (const auto checked = Detail::ValidateSelection(selection, limits_); checked.HasError())
+            return Return::Failure(checked.ErrorValue());
         if (!pending_.expired() || !retiring_.expired())
             return Return::Failure(MakeError(PageReadErrors::Busy, "Release the previous update or retired page reads."));
         const auto reserved = active_ ? active_->RetainedEnvelopeBytes() : 0;
-        if (reserved >= maximumEnvelopeBytes_ || !selection.maximumGenerationBytes || !limits_.maximumOutstanding ||
-            !limits_.maximumPageBytes || !limits_.maximumAssetBytes)
+        if (reserved >= maximumEnvelopeBytes_)
             return Return::Failure(MakeError(ImportErrors::Capacity));
         try {
             auto operation = std::make_shared<PageProviderUpdate::Operation>(selection, limits_,

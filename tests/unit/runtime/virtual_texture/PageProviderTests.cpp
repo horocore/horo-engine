@@ -13,6 +13,54 @@
 
 namespace Horo::VirtualTexture {
     using Tests::ProviderFixture;
+    TEST_CASE("An unconfigured texture profile fails before any publication access or replacement reservation",
+              "[vtx][qualification][admission]") {
+        struct EmptyPublication final : Assets::IAssetProvider {
+            mutable unsigned accesses{};
+            Result<bool> Exists(Assets::AssetId, const CancellationToken &) const override {
+                ++accesses;
+                return Result<bool>::Success(false);
+            }
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId, const CancellationToken &) const override {
+                ++accesses;
+                return Result<std::vector<std::uint8_t>>::Failure(MakeError(PageReadErrors::Missing));
+            }
+        } empty;
+        ProviderFixture fixture;
+        auto request = fixture.Selection();
+        auto limits = fixture.limits;
+        const ErrorCodeDescriptor *expected = &ImportErrors::Unsupported;
+        SECTION("no target") { request.profile.target = {}; }
+        SECTION("no revision") { request.profile.revision = 0; }
+        SECTION("missing dimension") { request.profile.maxDimension = 0; }
+        SECTION("missing source budget") { request.profile.maxSourceBytes = 0; }
+        SECTION("missing page budget") { request.profile.maxPages = 0; }
+        SECTION("no pack capacity") {
+            request.limits.maximumAssets = 1;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("no envelope capacity") {
+            request.limits.maximumArtifactBytes = 0;
+            expected = &ImportErrors::Capacity;
+        }
+        SECTION("no generation capacity") {
+            request.maximumGenerationBytes = 0;
+            expected = &ImportErrors::Capacity;
+        }
+        const auto opened = PageProvider::Open(empty, request, limits);
+        REQUIRE(opened.HasError());
+        CHECK(opened.ErrorValue().code.Value() == expected->code.Value());
+        CHECK(empty.accesses == 0);
+        PageProviderSlot slot{request.asset, limits, 65536};
+        const auto update = slot.Begin(request);
+        REQUIRE(update.HasError());
+        CHECK(update.ErrorValue().code.Value() == expected->code.Value());
+        CHECK_FALSE(slot.Current());
+        CHECK(slot.Begin(fixture.Selection()).HasValue());
+        slot.Shutdown();
+        CHECK(slot.Drained());
+    }
+
 
     TEST_CASE("An owned page read decodes the exact range and echoes the worker identity", "[vtx][provider]") {
         ProviderFixture fixture;

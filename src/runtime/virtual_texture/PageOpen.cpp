@@ -241,15 +241,25 @@ namespace Horo::VirtualTexture {
         }
     }  // namespace
 
+    /** @copydoc Detail::ValidateSelection */
+    Result<void> Detail::ValidateSelection(const PageOpenRequest &request, const PageProviderLimits limits) {
+        if (!request.asset.IsValid() || request.generation == Sha256Digest{} || request.dependencyFingerprint == Sha256Digest{})
+            return Result<void>::Failure(MakeError(ImportErrors::InvalidSource));
+        if (!Configured(request.profile))
+            return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Supply a complete target profile before activation."));
+        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes ||
+            request.limits.maximumAssets < 2 || !request.maximumGenerationBytes || !request.limits.maximumArtifactBytes)
+            return Result<void>::Failure(MakeError(ImportErrors::Capacity));
+        return Result<void>::Success();
+    }
+
     /** @copydoc PageProvider::Open */
     Result<std::shared_ptr<PageProvider>> PageProvider::Open(const Assets::IAssetProvider &published, const PageOpenRequest &request,
                                                              const PageProviderLimits limits, const CancellationToken &cancellation) {
         if (cancellation.IsCancellationRequested())
             return OpenResult::Failure(MakeError(ExtractionCancelled));
-        if (!request.asset.IsValid() || request.generation == Sha256Digest{} || request.dependencyFingerprint == Sha256Digest{})
-            return OpenResult::Failure(MakeError(ImportErrors::InvalidSource));
-        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes || request.limits.maximumAssets < 2)
-            return OpenResult::Failure(MakeError(ImportErrors::Capacity));
+        if (const auto checked = Detail::ValidateSelection(request, limits); checked.HasError())
+            return OpenResult::Failure(checked.ErrorValue());
         try {
             Publication publication{published, request, cancellation, request.maximumGenerationBytes};
             auto generation = Restore(publication, limits);

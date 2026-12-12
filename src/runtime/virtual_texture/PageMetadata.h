@@ -8,6 +8,11 @@
 #include "Horo/VirtualTexture/SourceImport.h"
 
 namespace Horo::VirtualTexture::Detail {
+    /** @brief Rejects incomplete host configuration before querying any source or publication. */
+    inline bool Configured(const TargetProfile &profile) noexcept {
+        return profile.target.IsValid() && profile.revision && profile.maxDimension && profile.maxSourceBytes && profile.maxPages;
+    }
+
     /** @brief Validates identity, settings and dimensions without requiring the original image bytes. */
     [[nodiscard]] Result<ImportPlan> ValidateMetadata(const ImportRequest &request, std::uint64_t currentSourceRevision,
                                                       const TargetProfile &profile);
