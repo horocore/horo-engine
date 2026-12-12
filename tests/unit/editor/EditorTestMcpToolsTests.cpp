@@ -334,6 +334,19 @@ namespace {
             return;
         }
 
+        SECTION("a long stroke preserves the exact radius at its final dab") {
+            replaceObservation = [](TransformInspectionPage &page) {
+                page.records.front().worldPivot = {0, 0, 0};
+            };
+            arguments["brush"] = {{"pointsMeters", {{128, 0, 0}, {0.100000000000001, 0, 0}}}, {"radiusMeters", 0.1}};
+            const auto beyond = Command("past-endpoint", "viewport.propose_light_state", arguments);
+            Approve(session, beyond);
+            CHECK(Execute(session, beyond).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+
+            arguments["brush"]["pointsMeters"] = {{64, 0, 0}, {0.1, 0, 0}};
+        }
         SECTION("a pivot on the brush boundary is included") {}
         SECTION("an explicit selection does not need a brush") {
             arguments["objects"] = {42, 43};

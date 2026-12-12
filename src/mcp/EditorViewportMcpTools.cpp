@@ -58,6 +58,9 @@ namespace Horo::Editor {
                     lengthSquared += direction[axis] * direction[axis];
                 }
                 const double fraction = lengthSquared > 0 ? std::clamp(projection / lengthSquared, 0.0, 1.0) : 0.0;
+                // Reconstructing the endpoint from a long segment can move a pivot across the brush boundary.
+                if (fraction >= 1.0)
+                    return std::hypot(pivot[0] - end[0], pivot[1] - end[1], pivot[2] - end[2]);
                 return std::hypot(offset[0] - fraction * direction[0], offset[1] - fraction * direction[1],
                                   offset[2] - fraction * direction[2]);
             }
