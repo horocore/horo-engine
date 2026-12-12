@@ -6,7 +6,7 @@
 #include <string_view>
 
 namespace Horo::Character::Corpus {
-    inline constexpr std::uint32_t Version = 1;
+    inline constexpr std::uint32_t Version = 2;
     inline constexpr std::size_t MaximumControllers = 8;
     inline constexpr std::size_t MaximumTicks = 4;
 
@@ -26,14 +26,16 @@ namespace Horo::Character::Corpus {
         PlatformRotation,
         Crowd,
         DynamicAwake,
-        DynamicSleeping
+        DynamicSleeping,
+        PlanarCrowd
     };
     /** @brief Explicit semantic support; no recipe promises unimplemented peer avoidance or Character push/reaction. */
     enum class Semantics : std::uint8_t {
         StaticQueries,
         PredictedKinematicSupport,
         IndependentQueryControllers,
-        DynamicObstacleOnly
+        DynamicObstacleOnly,
+        PlanarPairs
     };
 
     /** @brief Immutable recipe identity and finite schedule. Dimensions and SI golds live in the shared authored runner. */
@@ -50,6 +52,7 @@ namespace Horo::Character::Corpus {
     inline constexpr std::array
         Recipes{Recipe{ReferenceScene::Ceiling, "ceiling", Semantics::StaticQueries, 1, 1},
                 Recipe{ReferenceScene::Corner, "corner", Semantics::StaticQueries, 1, 1},
+                Recipe{ReferenceScene::PlanarCrowd, "crowd-planar", Semantics::PlanarPairs, 4, 8},
                 Recipe{ReferenceScene::Crowd, "crowd-query-only", Semantics::IndependentQueryControllers, 4, 8},
                 Recipe{ReferenceScene::DynamicAwake, "dynamic-awake-obstacle", Semantics::DynamicObstacleOnly, 4, 1},
                 Recipe{ReferenceScene::DynamicSleeping, "dynamic-sleeping-obstacle", Semantics::DynamicObstacleOnly, 4, 1},

@@ -17,8 +17,8 @@ namespace Horo::Character {
         using namespace Corpus;
 
         TEST_CASE("Character reference manifest has canonical stable identities and finite schedules", "[physics][character-reference]") {
-            CHECK(Version == 1);
-            REQUIRE(Recipes.size() == 15);
+            CHECK(Version == 2);
+            REQUIRE(Recipes.size() == 16);
             std::array<bool, Recipes.size()> kinds{};
             std::string_view previous;
             for (const auto &recipe : Recipes) {
@@ -123,7 +123,8 @@ namespace Horo::Character {
                 configuration.work.maximumQueriesPerTick = 512;
                 configuration.work.maximumCommandsPerTick = 32;
                 character = CharacterWorld::Prepare(owner, CharacterWorldSettings::Capture(configuration).Value()).Value();
-                for (std::uint32_t ordinal = 0; ordinal < recipe.controllers; ++ordinal) {
+                for (std::uint32_t index = 0; index < recipe.controllers; ++index) {
+                    const auto ordinal = reverse ? recipe.controllers - index - 1 : index;
                     auto descriptor = ControllerDescriptor(character->Descriptor());
                     descriptor.capsule = {0.25F, 0.5F};
                     descriptor.gravity = {};
@@ -148,6 +149,8 @@ namespace Horo::Character {
             Math::Vec3 Start(const std::uint32_t ordinal) const {
                 if (Platform())
                     return {1, 1.02F, 0};
+                if (recipe.semantics == Semantics::PlanarPairs)
+                    return {ordinal % 2 == 0 ? -0.5F : 0.5F, 0.77F, static_cast<float>(ordinal / 2) * 2};
                 if (recipe.scene == ReferenceScene::Crowd)
                     return {ordinal % 2 == 0 ? -0.25F : 0.25F, 0.77F, static_cast<float>(ordinal / 2) * 2};
                 return {0, 0.77F, 0};
@@ -203,7 +206,11 @@ namespace Horo::Character {
                     expected = positions[tick - 1];
                 } else if (Dynamic())
                     expected.x = 0.48F;
-                else
+                else if (recipe.semantics == Semantics::PlanarPairs) {
+                    // After 240 mm of travel the pair has exactly one skin width between capsules.
+                    constexpr std::array offsets{0.4F, 0.3F, 0.26F, 0.26F};
+                    expected.x = std::copysign(offsets[tick - 1], expected.x);
+                } else
                     expected.x +=
                         static_cast<float>(tick) * 0.1F * (recipe.scene == ReferenceScene::Crowd && ordinal % 2 != 0 ? -1.0F : 1.0F);
                 return expected;
@@ -267,10 +274,12 @@ namespace Horo::Character {
                     for (std::uint32_t index = 0; index < recipe.controllers; ++index) {
                         const auto ordinal = reverse ? recipe.controllers - index - 1 : index;
                         auto request = Movement(controllers[ordinal], tick, tick);
-                        const float speed = Dynamic()                                                   ? 10.0F
-                                            : Platform()                                                ? 0.0F
-                                            : recipe.scene == ReferenceScene::Crowd && ordinal % 2 != 0 ? -1.0F
-                                                                                                        : 1.0F;
+                        const float speed =
+                            Dynamic()    ? 10.0F
+                            : Platform() ? 0.0F
+                            : (recipe.scene == ReferenceScene::Crowd || recipe.semantics == Semantics::PlanarPairs) && ordinal % 2 != 0
+                                ? -1.0F
+                                : 1.0F;
                         request.desiredVelocityMetersPerSecond = Math::Vec3{speed, 0, 0};
                         REQUIRE(character->QueueMovementCommand(request).HasValue());
                     }
@@ -284,13 +293,30 @@ namespace Horo::Character {
                         targets[0] = Target(tick);
                         input.platformTargets = targets;
                     }
-                    const auto advanced = character->AdvanceFixedTick(input);
-                    if (advanced.HasError())
-                        UNSCOPED_INFO(advanced.ErrorValue().message);
-                    REQUIRE(advanced.HasValue());
-                    RequireMovementBudget(*character, capture);
-                    REQUIRE(capture.snapshot.queries > 0);
-                    REQUIRE_FALSE(capture.snapshot.failed);
+                    if (recipe.semantics == Semantics::PlanarPairs) {
+                        using Access = Detail::CharacterSceneFixedAccess;
+                        std::array<Detail::CharacterPeerBinding, MaximumControllers> roster{};
+                        for (std::uint32_t index = 0; index < recipe.controllers; ++index) {
+                            const auto ordinal = reverse ? recipe.controllers - index - 1 : index;
+                            roster[index] = {ordinal + 1, controllers[ordinal]};
+                        }
+                        const auto staged = Access::Stage(*character, {tick, tick},
+                                                          {.delta = input.fixedDelta,
+                                                           .query = Query(tick),
+                                                           .peers = std::span{roster}.first(recipe.controllers)});
+                        if (staged.HasError())
+                            UNSCOPED_INFO(staged.ErrorValue().message);
+                        REQUIRE(staged.HasValue());
+                        Access::Commit(*character, {tick, tick});
+                    } else {
+                        const auto advanced = character->AdvanceFixedTick(input);
+                        if (advanced.HasError())
+                            UNSCOPED_INFO(advanced.ErrorValue().message);
+                        REQUIRE(advanced.HasValue());
+                        RequireMovementBudget(*character, capture);
+                        REQUIRE(capture.snapshot.queries > 0);
+                        REQUIRE_FALSE(capture.snapshot.failed);
+                    }
                     REQUIRE(character->PublishedTick().completedTick == tick);
                     for (std::uint32_t ordinal = 0; ordinal < recipe.controllers; ++ordinal) {
                         INFO("controller ordinal=" << ordinal);
@@ -304,6 +330,12 @@ namespace Horo::Character {
                         CHECK(snapshot.movement.grounded);
                         CHECK(snapshot.movement.termination == CharacterMovementTermination::Complete);
                         CHECK(snapshot.movement.sequence == tick);
+                        if (recipe.semantics == Semantics::PlanarPairs) {
+                            const auto flags = tick < 3 ? CharacterCollisionFlags::Ground
+                                                        : CharacterCollisionFlags::Ground | CharacterCollisionFlags::Sides;
+                            CHECK(snapshot.movement.collisions == flags);
+                            CHECK(std::abs(snapshot.transform.position.x) >= 0.26F - recipe.replayToleranceMeters);
+                        }
                         if (Platform()) {
                             CHECK(snapshot.movement.groundBody == body);
                             CHECK(snapshot.movement.platformAttached);
