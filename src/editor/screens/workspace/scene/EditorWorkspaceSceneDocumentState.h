@@ -37,6 +37,7 @@ namespace Horo::Editor {
         InstantiateSceneAssetUseCase instantiateAsset{document, commands};
         std::optional<SceneDocumentSnapshot> deferredRuntimeSnapshot;
         std::optional<AgentSceneReview> agentReview;
+        bool autosaveIncludesApproval{}; /**< Applies only while this workspace owns the current recovery fingerprint. */
     };
 
     /** @copydoc EditorWorkspaceController::SceneState */

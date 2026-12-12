@@ -44,7 +44,10 @@ namespace Horo::Editor {
 
         m_autosaveElapsedSeconds += elapsedSeconds;
         const float intervalSeconds = static_cast<float>(intervalMinutes) * 60.0F;
-        if (m_requestedSceneRecovery || m_autosaveElapsedSeconds >= intervalSeconds)
+        // New edits allocate increasing state IDs within an opening. Undo restores an earlier ID even as revision advances.
+        const bool approvalUndone =
+            m_sceneAutosaveFingerprint && SceneState().autosaveIncludesApproval && currentState < m_lastAutosavedState;
+        if (m_requestedSceneRecovery || approvalUndone || m_autosaveElapsedSeconds >= intervalSeconds)
             WriteAutosaveRecovery();
     }
 
@@ -92,6 +95,7 @@ namespace Horo::Editor {
         }
         m_lastAutosavedState = snapshot.state;
         m_sceneAutosaveFingerprint = std::move(written).Value();
+        SceneState().autosaveIncludesApproval = approval.has_value();
         if (approval && m_requestedSceneRecovery == approval)
             m_requestedSceneRecovery.reset();
         m_autosaveElapsedSeconds = 0.0F;

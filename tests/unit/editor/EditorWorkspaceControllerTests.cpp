@@ -1020,6 +1020,16 @@ namespace {
         REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, frame).HasValue());
         controller.SynchronizeRuntimeScenePreview();
 
+        bool hasUserEdit{};
+        SECTION("undo to a dirty authored state replaces the superseded approval on the next enabled tick") {
+            hasUserEdit = true;
+            controller.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::UpdateObjectName, .objectPayload = source.id, .stringPayload = "User edit"});
+            REQUIRE(controller.ViewModel().objects.front().name == "User edit");
+            const Runtime::FrameContext next{2, {}, 0.0, 0, {}, false, process.Token()};
+            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, next).HasValue());
+            controller.SynchronizeRuntimeScenePreview();
+        }
         const auto fence = controller.ViewModel().AssetDropFence();
         const std::array rename{AgentSceneObjectRename{source.id.value, "Approved name"}};
         const auto preview = controller.PreviewAgentSceneEdits({fence.replacementEpoch, fence.revision.value}, {}, rename, {});
@@ -1029,6 +1039,36 @@ namespace {
         REQUIRE(controller.ApproveAgentSceneReview(preview.Value()).HasValue());
         REQUIRE_FALSE(InspectProjectSceneRecovery(root, scenePath).Value());
 
+        if (hasUserEdit) {
+            // Undo must replace the approved checkpoint without dropping earlier unsaved work.
+            controller.UpdateAutosave(1.0F, 10);
+            const auto approved = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(approved.HasValue());
+            REQUIRE(approved.Value());
+            REQUIRE(approved.Value()->approval);
+            REQUIRE(approved.Value()->approval->reviewId == preview.Value());
+
+            controller.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::UndoScene));
+            REQUIRE(controller.ViewModel().isDirty);
+            REQUIRE(controller.ViewModel().objects.front().name == "User edit");
+            controller.UpdateAutosave(1.0F, 0);
+            const auto disabled = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(disabled.HasValue());
+            REQUIRE(disabled.Value());
+            CHECK(disabled.Value()->approval == approved.Value()->approval);
+
+            controller.UpdateAutosave(1.0F, 10);
+            const auto recovery = InspectProjectSceneRecovery(root, scenePath);
+            REQUIRE(recovery.HasValue());
+            REQUIRE(recovery.Value());
+            REQUIRE(recovery.Value()->objects.size() == 1);
+            CHECK(recovery.Value()->objects.front().name == "User edit");
+            CHECK_FALSE(recovery.Value()->approval);
+            const auto saved = LoadProjectScene(root, scenePath);
+            REQUIRE(saved.HasValue());
+            REQUIRE(saved.Value().objects.size() == 1);
+            CHECK(saved.Value().objects.front().name == source.name);
+        }
         SECTION("enabled autosave checkpoints the approved edit without saving the Scene") {
             controller.UpdateAutosave(1.0F, 10);
             const auto recovery = InspectProjectSceneRecovery(root, scenePath);
