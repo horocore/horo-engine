@@ -379,6 +379,7 @@ namespace Horo::AI {
     private:
         friend class AiRuntimeCapability;
         friend class AiSceneRuntime;
+        friend class PerceptionPublication;
 
         /** @brief Copies canonical values with the Scene's exact admitted projection replaced by schema defaults. */
         [[nodiscard]] Result<BlackboardCanonicalState> CaptureCanonicalWithoutProjection(

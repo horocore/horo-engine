@@ -492,6 +492,59 @@ namespace Horo::AI {
             CHECK(next.Value().memory.count == 1);
         }
 
+        TEST_CASE("A second blackboard with matching generations cannot reenter a perception publication",
+                  "[unit][ai][perception][filter]") {
+            PublicationFixture fixture;
+            auto other = BlackboardInstance::Create(fixture.blackboard->Binding(), fixture.schema);
+            REQUIRE(other.HasValue());
+            const auto initialRevision = other.Value()->RevisionAtSafePoint();
+            struct Probe final {
+                PublicationFixture &fixture;
+                BlackboardInstance &other;
+                bool rejected{};
+            } probe{fixture, *other.Value()};
+            const auto notify = [](void *context, const BlackboardNotificationBatch &) noexcept {
+                auto &state = *static_cast<Probe *>(context);
+                auto &owner = state.fixture;
+                const auto nested = owner.Publication().PublishAtBlackboardSync(*owner.scene, owner.broadphase, owner.memory,
+                                                                               state.other, 1000);
+                state.rejected = nested.HasError() && nested.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value();
+            };
+            const auto observer = fixture.blackboard->RegisterObserverAtBlackboardSync(
+                {fixture.agent, {fixture.agent.incarnation, {1, 1}}, fixture.keys.sources, notify, &probe});
+            REQUIRE(observer.HasValue());
+            REQUIRE(fixture.Sync().HasValue());
+            REQUIRE(fixture.blackboard->RemoveObserverAtBlackboardSync(observer.Value()).Value());
+            CHECK(probe.rejected);
+            CHECK(other.Value()->RevisionAtSafePoint() == initialRevision);
+            const auto next = fixture.Sync(2);
+            REQUIRE(next.HasValue());
+            CHECK(next.Value().memory.count == 1);
+        }
+
+        TEST_CASE("Perception follows the admitted board through ownership transfer but rejects an equal-revision peer",
+                  "[unit][ai][perception][filter]") {
+            PublicationFixture fixture;
+            auto admitted = std::move(fixture.blackboard);
+            auto other = BlackboardInstance::Create(admitted->Binding(), fixture.schema);
+            REQUIRE(other.HasValue());
+            const auto view = fixture.scene->View();
+            auto prepared = PerceptionPublication::PrepareAtSafePoint(view, fixture.listener.entity, *other.Value(), fixture.keys);
+            REQUIRE(prepared.HasValue());
+            auto peer = std::move(prepared).Value();
+            const auto publish = [&](PerceptionPublication &publisher, BlackboardInstance &board) {
+                return publisher.PublishAtBlackboardSync(*fixture.scene, fixture.broadphase, fixture.memory, board, 1);
+            };
+            REQUIRE(publish(fixture.Publication(), *admitted).HasValue());
+            REQUIRE(publish(peer, *other.Value()).HasValue());
+            REQUIRE(admitted->RevisionAtSafePoint() == other.Value()->RevisionAtSafePoint());
+            REQUIRE(fixture.Publication().Current(view, fixture.broadphase, *admitted).HasValue());
+            ExpectError(fixture.Publication().Current(view, fixture.broadphase, *other.Value()), AIErrors::PerceptionSpatialStale);
+            admitted.reset();
+            ExpectError(publish(fixture.Publication(), *other.Value()), AIErrors::PerceptionSpatialStale);
+            CHECK(peer.Current(view, fixture.broadphase, *other.Value()).HasValue());
+        }
+
         TEST_CASE("Perception withholds a publication revoked by a blackboard observer", "[unit][ai][perception][filter]") {
             PublicationFixture fixture;
 

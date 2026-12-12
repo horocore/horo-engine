@@ -860,19 +860,21 @@ namespace Horo::AI {
         if (capacity.HasError())
             return Result<PerceptionPublication>::Failure(capacity.ErrorValue());
         return Result<PerceptionPublication>::Success(
-            {scene, listener, blackboard.Binding(), std::move(schema), projection, capacity.Value()});
+            {scene, listener, blackboard, std::move(schema), projection, capacity.Value()});
     }
 
     /** @copydoc PerceptionPublication::PerceptionPublication */
     PerceptionPublication::PerceptionPublication(const Runtime::RuntimeSceneView &scene, const Runtime::EntityRef listener,
-                                                 const BlackboardInstanceBinding binding, std::shared_ptr<const BlackboardSchema> schema,
+                                                 const BlackboardInstance &blackboard, std::shared_ptr<const BlackboardSchema> schema,
                                                  const PerceptionBlackboardProjection projection, const std::size_t capacity) noexcept
-        : scene_(scene), listener_(listener), binding_(binding), schema_(std::move(schema)), projection_(projection), capacity_(capacity) {}
+        : scene_(scene), listener_(listener), binding_(blackboard.Binding()), boardGeneration_(blackboard.generationActive_),
+          schema_(std::move(schema)), projection_(projection), capacity_(capacity) {}
 
     /** @copydoc PerceptionPublication::MatchesBinding */
     bool PerceptionPublication::MatchesBinding(const Runtime::RuntimeSceneView &scene, const BlackboardInstance &blackboard) const {
         return scene_.SameIncarnation(scene) && scene.Get(listener_).HasValue() && blackboard.IsActive() &&
-               blackboard.Binding() == binding_ && blackboard.SchemaAtSafePoint() == schema_;
+               blackboard.Binding() == binding_ && boardGeneration_.lock() == blackboard.generationActive_ &&
+               blackboard.SchemaAtSafePoint() == schema_;
     }
 
     /** @copydoc PerceptionPublication::PublishAtBlackboardSync */

@@ -11,6 +11,9 @@
 #include "Horo/AI/PerceptionSpatialBroadphase.h"
 #include "Horo/Runtime/Scene/RuntimeSceneView.h"
 
+#include <atomic>
+#include <memory>
+
 namespace Horo::AI {
     /**
      * @brief Projects one generation-checked runtime entity into AI memory's weak source representation.
@@ -103,7 +106,7 @@ namespace Horo::AI {
 
     private:
         /** @brief Retains only immutable admission evidence and the recipient's exact identity. */
-        PerceptionPublication(const Runtime::RuntimeSceneView &scene, Runtime::EntityRef listener, BlackboardInstanceBinding binding,
+        PerceptionPublication(const Runtime::RuntimeSceneView &scene, Runtime::EntityRef listener, const BlackboardInstance &blackboard,
                               std::shared_ptr<const BlackboardSchema> schema, PerceptionBlackboardProjection projection,
                               std::size_t capacity) noexcept;
         /** @brief Checks the exact Scene recipient and the admitted blackboard generation and schema. */
@@ -111,6 +114,7 @@ namespace Horo::AI {
         Runtime::RuntimeSceneView scene_;
         Runtime::EntityRef listener_;
         BlackboardInstanceBinding binding_;
+        std::weak_ptr<const std::atomic_bool> boardGeneration_; /**< Exact instance identity, even when numeric bindings are reused. */
         std::shared_ptr<const BlackboardSchema> schema_;
         PerceptionBlackboardProjection projection_;
         std::size_t capacity_;
