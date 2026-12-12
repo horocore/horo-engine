@@ -101,8 +101,8 @@ namespace Horo::AI {
                 return SameEndpoint(a, b) && a.filtering == b.filtering && a.admission == b.admission;
             };
             const auto sameSource = [](const auto &a, const auto &b) {
-                return SameEndpoint(a, b) && a.team == b.team && a.layers == b.layers && a.listenerMask == b.listenerMask &&
-                       a.visibility == b.visibility;
+                return SameEndpoint(a, b) && a.affiliation == b.affiliation && a.team == b.team && a.layers == b.layers &&
+                       a.listenerMask == b.listenerMask && a.visibility == b.visibility;
             };
             return left.filtering == right.filtering && std::ranges::equal(left.listeners, right.listeners, sameListener) &&
                    std::ranges::equal(left.sources, right.sources, sameSource);

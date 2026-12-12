@@ -341,7 +341,12 @@ namespace Horo::AI {
             CHECK(policyAuthority->IsCurrent());
             CHECK(fixture.broadphase.Current()->ReadPolicyAuthorization() == policyAuthority);
 
-            fixture.source.visibility = PerceptionGameplayVisibility::Hidden;
+            SECTION("Gameplay visibility changes") {
+                fixture.source.visibility = PerceptionGameplayVisibility::Hidden;
+            }
+            SECTION("the source changes its host-defined affiliation") {
+                ++fixture.source.affiliation;
+            }
             fixture.Publish(3);
             CHECK_FALSE(policyAuthority->IsCurrent());
             CHECK(fixture.broadphase.Current()->ReadPolicyAuthorization()->IsCurrent());
