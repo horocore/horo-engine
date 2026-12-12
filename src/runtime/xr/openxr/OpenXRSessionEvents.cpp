@@ -114,7 +114,7 @@ namespace Horo::XR::OpenXRInternal {
         if (event.session != session)
             return Result<void>::Success();
         if (event.state <= XR_SESSION_STATE_UNKNOWN || event.state > XR_SESSION_STATE_EXITING)
-            return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
+            return RecordLoss(NativeSessionEventLoss::EventHistory);
         const auto previous = sessions_->Snapshot().state;
         if (auto applied = ApplyState(event.state, previous); applied.HasError())
             return applied;

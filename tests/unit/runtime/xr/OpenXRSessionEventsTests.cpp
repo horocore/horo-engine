@@ -280,12 +280,21 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.events.Running());
         }
 
-        TEST_CASE("OpenXR lost events revoke admission without retiring native frame debt", "[xr][native][events]") {
+        TEST_CASE("OpenXR unusable event history revokes admission without retiring native frame debt", "[xr][native][events]") {
             EventFixture f;
             f.script.Push(XR_SESSION_STATE_READY);
             REQUIRE(f.events.Poll(true).HasValue());
             REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
-            f.script.loseEvents = true;
+            SECTION("the runtime reports lost events") {
+                f.script.loseEvents = true;
+            }
+            SECTION("the runtime reports an unknown state for the current session") {
+                f.script.Push(XR_SESSION_STATE_UNKNOWN);
+            }
+            SECTION("the runtime reports an unrecognized state for the current session") {
+                f.script.Push(XR_SESSION_STATE_MAX_ENUM);
+            }
+            f.script.Push(XR_SESSION_STATE_READY);
             const auto observed = f.events.Poll(true);
             REQUIRE(observed.HasValue());
             CHECK(observed.Value().loss == NativeSessionEventLoss::EventHistory);
@@ -294,6 +303,12 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.sessions.Snapshot().admitsActions);
             REQUIRE_FALSE(f.sessions.AcceptedPlan());
             REQUIRE(f.sessions.ApplyEvent(f.session, XRSessionEvent::Ready).HasError());
+            CHECK(f.script.cursor < f.script.count);
+            const auto polls = f.script.polls;
+            const auto retained = f.events.Poll(true);
+            REQUIRE(retained.HasValue());
+            CHECK(retained.Value().loss == NativeSessionEventLoss::EventHistory);
+            CHECK(f.script.polls == polls);
             REQUIRE(f.events.Running());
             REQUIRE(f.script.ends == 0);
             REQUIRE(f.native.script.liveSessions == 1);
