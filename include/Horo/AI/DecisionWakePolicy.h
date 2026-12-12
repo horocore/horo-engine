@@ -144,6 +144,11 @@ namespace Horo::AI {
             bool enabled{true};
         };
 
+        struct PerceptionWatch final {
+            PerceptionListenerTypeId listener;
+            std::size_t node{};
+        };
+
         /** @brief Resolves one admitted stable identity. @param node Persistent identity. @return Offset or node count. */
         [[nodiscard]] std::size_t Find(DecisionNodeId node) const noexcept;
         /** @brief Checks active blackboard/agent publication without copying a snapshot. @return Generation validity. */
@@ -172,7 +177,7 @@ namespace Horo::AI {
         std::vector<NodeState> nodes_;
         std::vector<Watch> watches_;
         std::vector<Poll> polls_;
-        std::vector<DecisionWakePerceptionDependency> perception_;
+        std::vector<PerceptionWatch> perception_;
         std::vector<DecisionWakeRequest> admitted_;
         std::uint64_t tick_{};
         std::uint64_t nextPoll_{};

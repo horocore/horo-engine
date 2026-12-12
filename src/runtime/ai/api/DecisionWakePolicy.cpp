@@ -102,10 +102,13 @@ namespace Horo::AI {
 
     /** @copydoc DecisionWakePolicy::PreparePerception */
     Result<void> DecisionWakePolicy::PreparePerception(const std::span<const DecisionWakePerceptionDependency> perception) {
-        perception_.assign(perception.begin(), perception.end());
-        for (const auto &dependency : perception_)
-            if (!dependency.listener.IsValid() || Find(dependency.node) == nodes_.size())
+        perception_.reserve(perception.size());
+        for (const auto &dependency : perception) {
+            const auto node = Find(dependency.node);
+            if (!dependency.listener.IsValid() || node == nodes_.size())
                 return Result<void>::Failure(MakeError(AIErrors::DecisionAssetSchemaInvalid));
+            perception_.emplace_back(dependency.listener, node);
+        }
         std::ranges::sort(perception_, [](const auto &left, const auto &right) {
             return left.listener == right.listener ? left.node < right.node : left.listener < right.listener;
         });
@@ -245,15 +248,13 @@ namespace Horo::AI {
     Result<bool> DecisionWakePolicy::NotifyPerception(const AgentHandle agent, const PerceptionListenerTypeId listener) {
         if (!Current() || agent != binding_.agent || !listener.IsValid())
             return Result<bool>::Failure(MakeError(AIErrors::PerceptionEventStale));
-        bool matched{};
-        for (const auto &dependency : perception_) {
-            if (dependency.listener != listener)
-                continue;
-            nodes_[Find(dependency.node)].pending.perception = true;
-            matched = true;
-        }
-        pending_ = pending_ || matched;
-        return Result<bool>::Success(matched);
+        const auto watches = std::ranges::equal_range(perception_, listener, {}, &PerceptionWatch::listener);
+        if (watches.empty())
+            return Result<bool>::Success(false);
+        for (const auto &watch : watches)
+            nodes_[watch.node].pending.perception = true;
+        pending_ = true;
+        return Result<bool>::Success(true);
     }
 
     /** @copydoc DecisionWakePolicy::BindTask */
