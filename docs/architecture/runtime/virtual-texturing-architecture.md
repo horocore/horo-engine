@@ -257,6 +257,22 @@ variants. They serialize no descriptor index, physical coordinate or native hand
 Shader variants are produced offline under ADR-035; a page miss may emit bounded
 feedback and use a declared fallback, but cannot compile, allocate or mutate mappings.
 
+### Authored virtual texture reference
+
+A document owner may embed the fixed 24-byte `VTR1` field for a required slot.
+The four ASCII header bytes precede the persistent 16-byte Assets ID. The
+final four bytes encode semantic (mask, linear color, sRGB color or tangent
+normal, numbered 0–3), address mode (clamp 0 or repeat 1), mip intent
+(base only 0 or full chain 1) and required tier (atlas 1 or sparse 2).
+Unknown versions and extra bytes fail before resolution.
+
+The Assets owner resolves the stable ID and supplies the selected import
+source, current revision and target profile. `ResolveTextureReference` checks
+the exact sampling settings and independently admitted tier before returning
+a detached plan. Source replacement and profile changes require revalidation.
+No source revision, page address, physical resource or residency state is
+serialized. Materials remain responsible for choosing a fallback variant.
+
 ## Producers, Packaging And Servers
 
 [ADR-169: VTX Producer, Terrain, World Streaming, Packaging and Server Ownership](../../adr/169-vtx-producer-terrain-world-streaming-packaging-and-server-ownership.md)

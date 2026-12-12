@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/SourceImport.h"
+#include "Horo/VirtualTexture/TextureReference.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -105,5 +107,73 @@ namespace Horo::VirtualTexture {
         REQUIRE(plan.HasValue());
         CHECK(plan.Value().mipCount == 1);
         CHECK(plan.Value().pageCount == 1);
+    }
+
+    TEST_CASE("An authored virtual texture reference persists only stable sampling intent", "[vtx][reference]") {
+        Source source;
+        const TextureReference slot{source.request.asset, Semantic::LinearColor, AddressMode::Clamp, MipPolicy::FullChain,
+                                    TextureTier::Atlas};
+        const auto bytes = SerializeTextureReference(slot);
+        REQUIRE(bytes.HasValue());
+        constexpr SerializedTextureReference expected{'V', 'T', 'R', '1', 1, 0, 0, 0, 0, 0, 0, 0,
+                                                       0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1};
+        CHECK(bytes.Value() == expected);
+        const auto decoded = DeserializeTextureReference(expected);
+        REQUIRE(decoded.HasValue());
+        CHECK(decoded.Value() == slot);
+        const auto initial = ResolveTextureReference(slot, &source.request, 3, source.profile, TextureTier::Atlas);
+        REQUIRE(initial.HasValue());
+        ++source.request.sourceRevision;
+        ++source.request.profileRevision;
+        ++source.profile.revision;
+        const auto updated = ResolveTextureReference(decoded.Value(), &source.request, 4, source.profile, TextureTier::Atlas);
+        REQUIRE(updated.HasValue());
+        CHECK(updated.Value().sourceRevision == 4);
+        CHECK(initial.Value().sourceRevision == 3);
+        CHECK(SerializeTextureReference(decoded.Value()).Value() == expected);
+    }
+
+    TEST_CASE("Virtual texture reference decoding rejects partial and unknown fields", "[vtx][reference]") {
+        TextureReference slot{Assets::AssetId::FromBytes({42}), Semantic::Mask, AddressMode::Repeat, MipPolicy::BaseOnly,
+                              TextureTier::Sparse};
+        auto bytes = SerializeTextureReference(slot).Value();
+        CHECK(DeserializeTextureReference(bytes).Value() == slot);
+        for (std::size_t size = 0; size < bytes.size(); ++size)
+            CHECK(DeserializeTextureReference(std::span{bytes}.first(size)).HasError());
+        std::array<std::uint8_t, 25> extended{};
+        std::ranges::copy(bytes, extended.begin());
+        CHECK(DeserializeTextureReference(extended).HasError());
+        for (const auto offset : {0, 3, 20, 21, 22, 23}) {
+            auto damaged = bytes;
+            damaged[offset] = 255;
+            CHECK(DeserializeTextureReference(damaged).HasError());
+        }
+        bytes[4] = 0;
+        CHECK(DeserializeTextureReference(bytes).HasError());
+        slot.required = TextureTier::Unavailable;
+        CHECK(SerializeTextureReference(slot).HasError());
+    }
+
+    TEST_CASE("Virtual texture references require the exact authoring source and independent tier", "[vtx][reference]") {
+        Source source;
+        const ImportRequest *resolved = &source.request;
+        TextureReference slot{source.request.asset, Semantic::LinearColor, AddressMode::Clamp, MipPolicy::FullChain,
+                              TextureTier::Sparse};
+        auto tier = TextureTier::Sparse;
+        REQUIRE(ResolveTextureReference(slot, resolved, 3, source.profile, tier).HasValue());
+        SECTION("missing") { resolved = nullptr; }
+        SECTION("wrong identity") { source.request.asset = Assets::AssetId::FromBytes({9}); }
+        SECTION("different addressing") { slot.address = AddressMode::Repeat; }
+        SECTION("different mip chain") { slot.mips = MipPolicy::BaseOnly; }
+        SECTION("incompatible color space") { slot.semantic = Semantic::SrgbColor; }
+        SECTION("unavailable") { tier = TextureTier::Unavailable; }
+        SECTION("atlas cannot authorize sparse") { tier = TextureTier::Atlas; }
+        SECTION("sparse cannot authorize atlas") { slot.required = TextureTier::Atlas; }
+        SECTION("source superseded") { ++source.request.sourceRevision; }
+        SECTION("profile superseded") { ++source.profile.revision; }
+        SECTION("profile capacity") { --source.profile.maxPages; }
+        const auto result = ResolveTextureReference(slot, resolved, 3, source.profile, tier);
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().message.find(slot.asset.ToString()) != std::string::npos);
     }
 }  // namespace Horo::VirtualTexture

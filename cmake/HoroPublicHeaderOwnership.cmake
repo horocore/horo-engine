@@ -1460,6 +1460,7 @@ horo_configure_target_header_boundary(HoroTerrainRender PUBLIC_HEADERS
 )
 horo_configure_target_header_boundary(HoroVirtualTextureImport PUBLIC_HEADERS
     Horo/VirtualTexture/SourceImport.h
+    Horo/VirtualTexture/TextureReference.h
 )
 horo_configure_target_header_boundary(HoroVirtualTextureCook PUBLIC_HEADERS
     Horo/VirtualTexture/PageEncoding.h

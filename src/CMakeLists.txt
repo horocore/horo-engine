@@ -1751,7 +1751,10 @@ if(HORO_BUILD_XR_OPENXR)
     target_compile_features(HoroXROpenXRAnchorSaveHost PRIVATE cxx_std_20)
 endif()
 
-add_library(HoroVirtualTextureImport STATIC runtime/virtual_texture/SourceImport.cpp)
+add_library(HoroVirtualTextureImport STATIC
+        runtime/virtual_texture/SourceImport.cpp
+        runtime/virtual_texture/TextureReference.cpp
+)
 add_library(HoroEngine::VirtualTextureImport ALIAS HoroVirtualTextureImport)
 target_compile_features(HoroVirtualTextureImport PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureImport PUBLIC HoroEngine::Foundation HoroEngine::AssetIdentity)
