@@ -1,6 +1,7 @@
 #include "EnvironmentQueryTestSupport.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
+#include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -339,6 +340,52 @@ namespace Horo::AI {
             CHECK(generated.Value().provenance.revision == 19);
             CHECK(items[0] == QueryGeneratedItem{points[0]});
             CHECK(items[1] == QueryGeneratedItem{points[1]});
+        }
+
+        TEST_CASE("EQS rechecks the authored surface cap when reusing a live point generator", "[unit][ai][eqs][generator]") {
+            struct Surface final : IBuiltinPointGenerator {
+                bool IsCurrent(const Runtime::RuntimeSceneView &) const noexcept override {
+                    return true;
+                }
+
+                Result<QueryGenerationResult> Generate(const Runtime::RuntimeSceneView &, const QueryExecutionInputs &,
+                                                       const QueryGeneratorOutput &output) const override {
+                    return Result<QueryGenerationResult>::Success({.provenance = output.provenance});
+                }
+            };
+
+            const auto registry = CaptureBuiltinQuerySchema().Value();
+            const auto stage = MakeIdentity<QueryStageId>(22);
+            const auto source = CreateBuiltinNavigationSurfaceQuery(MakeIdentity<QueryId>(21), stage, MakeIdentity<QueryResultSchemaId>(23),
+                                                                    "Surface", {2000, 4}, 2);
+            REQUIRE(source.HasValue());
+            const bool composed = GENERATE(false, true);
+            const auto asset = composed ? AddBuiltinPointNavigationTest(source.Value(), MakeIdentity<QueryStageId>(24)) : source;
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry);
+            REQUIRE(plan.HasValue());
+            const auto *descriptor = registry.Find(plan.Value().Stages().front().generator);
+            REQUIRE(descriptor);
+            const auto scene = MakeScene();
+            const auto view = scene->View();
+            QueryContextCapture capture;
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry).Value();
+            const auto contexts = capture.Capture(plan.Value(), registry, providers, view, Source(view));
+            REQUIRE(contexts.HasValue());
+            LivePointQueryGenerator live{{stage, descriptor->id, descriptor->origin.provider, 1}, std::make_shared<Surface>(), 8, 8};
+            if (composed) {
+                ExpectError(CaptureBuiltinPointNavigation(plan.Value(), registry, *contexts.Value(), &live),
+                            AIErrors::EnvironmentQueryLimitExceeded);
+                live.maximumCandidates = 4;
+                CHECK(CaptureBuiltinPointNavigation(plan.Value(), registry, *contexts.Value(), &live).HasValue());
+            } else {
+                const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}}, contexts.Value()};
+                const QueryExecutionSettings settings{0, 4, 8, 2, 8};
+                ExpectError(AdmitBoundBuiltinPointQuery(plan.Value(), registry, view, inputs, settings, live),
+                            AIErrors::EnvironmentQueryLimitExceeded);
+                live.maximumCandidates = 4;
+                CHECK(AdmitBoundBuiltinPointQuery(plan.Value(), registry, view, inputs, settings, live).HasValue());
+            }
         }
 
         TEST_CASE("EQS alternate point generators retain their bounds and stage identities through authoring edits",
