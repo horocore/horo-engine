@@ -153,6 +153,11 @@ namespace Horo::AI {
         return state_ && state_->owner == std::this_thread::get_id() && state_->Find(agent).has_value();
     }
 
+    /** @copydoc AiReducedPopulation::TransitionLimit */
+    std::size_t AiReducedPopulation::TransitionLimit() const noexcept {
+        return OwnerRevision() ? state_->limits.maximumTransitions : 0;
+    }
+
     /** @copydoc AiReducedPopulation::NextUntrackedIdentity */
     std::optional<std::uint64_t> AiReducedPopulation::NextUntrackedIdentity(const std::uint64_t after) const noexcept {
         constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();

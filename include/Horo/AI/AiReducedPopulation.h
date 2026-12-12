@@ -113,6 +113,9 @@ namespace Horo::AI {
         /** @brief Returns the live owner-lane revision, or zero when no manifest can be read. */
         [[nodiscard]] std::uint64_t OwnerRevision() const noexcept;
 
+        /** @brief Returns the owner-lane transfer limit before sampling demoted agents. @return Zero for an unavailable manifest. */
+        [[nodiscard]] std::size_t TransitionLimit() const noexcept;
+
         /** @brief Finds the next unreserved prefab identity after the Scene's staged high-water mark.
          * @param after Current staged high-water value.
          * @return First free value, or absence on exhaustion or outside the owner lane.

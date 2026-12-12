@@ -183,7 +183,7 @@ namespace Horo::AI::Detail {
 
         /** @brief Prepares reduced ownership changes from the same admitted AI additions and exact Scene retirements. */
         Result<void> PrepareReducedTransfer(StructuralCandidate &candidate, const AiReducedPopulation &population,
-                                            const ReducedPositionSource &positions) {
+                                            const ReducedPositionSource &positions, const std::size_t limit) {
             for (const auto &identity : candidate.identities)
                 if (population.Tracks(identity.resolved))
                     return Failure<void>("A generated prefab AI identity conflicts with the reduced population manifest.");
@@ -197,7 +197,7 @@ namespace Horo::AI::Detail {
                 promotions.push_back(record.agent.agent);
             }
             std::ranges::sort(promotions);
-            std::vector<AiReducedAgent> demotions;
+            std::vector<std::size_t> retiring;
             for (const auto index : candidate.removals) {
                 const auto &record = candidate.state->agents[index].record;
                 const auto identity = record.agent.agent;
@@ -208,6 +208,20 @@ namespace Horo::AI::Detail {
                     promotions.erase(replacement);
                     continue;
                 }
+                if (retiring.size() == limit)
+                    return Result<void>::Failure(MakeError(AIErrors::TaskCapacityExceeded));
+                retiring.push_back(index);
+            }
+            // Same-identity replacements do not consume transfers. Count the net batch before any host callback.
+            if (promotions.size() > limit - retiring.size())
+                return Result<void>::Failure(MakeError(AIErrors::TaskCapacityExceeded));
+            if (promotions.empty() && retiring.empty())
+                return Result<void>::Success();
+            std::vector<AiReducedAgent> demotions;
+            demotions.reserve(retiring.size());
+            for (const auto index : retiring) {
+                const auto &record = candidate.state->agents[index].record;
+                const auto identity = record.agent.agent;
                 const auto position = positions(candidate.scene, record.owner);
                 if (position.HasError())
                     return Result<void>::Failure(position.ErrorValue());
@@ -215,8 +229,6 @@ namespace Horo::AI::Detail {
                     return owner;
                 demotions.push_back({identity, position.Value().Millimeters()});
             }
-            if (promotions.empty() && demotions.empty())
-                return Result<void>::Success();
             std::ranges::sort(demotions, {}, &AiReducedAgent::agent);
             auto prepared = population.PrepareTransition(promotions, demotions);
             if (prepared.HasError())
@@ -329,7 +341,7 @@ namespace Horo::AI::Detail {
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(prepared.ErrorValue());
             candidate->additions = std::move(prepared).Value();
             if (reduced_)
-                if (auto transfer = PrepareReducedTransfer(*candidate, *reduced_, positions_); transfer.HasError())
+                if (auto transfer = PrepareReducedTransfer(*candidate, *reduced_, positions_, reduced_->TransitionLimit()); transfer.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(transfer.ErrorValue());
             if (auto capacity = ValidatePerceptionCapacity(state.agents, candidate->additions, candidate->removals); capacity.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(capacity.ErrorValue());

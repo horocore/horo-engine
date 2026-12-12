@@ -95,6 +95,39 @@ namespace Horo::AI {
             CHECK(output.front().positionMillimeters == demoted.positionMillimeters);
         }
 
+        TEST_CASE("Reduced transfers enforce the batch limit before sampling authoritative poses", "[ai][reduced-population][scene]") {
+            TestSupport::RestoreHarness fixture;
+            const auto &agents = fixture.fixtures;
+            const std::array manifest{AiReducedAgent{agents[0].agent.agent.agent, {}}, AiReducedAgent{agents[1].agent.agent.agent, {}}};
+            auto created = AiReducedPopulation::Create({2, 1, 5000}, manifest);
+            REQUIRE(created.HasValue());
+            auto population = std::make_shared<AiReducedPopulation>(std::move(created).Value());
+            for (const auto &row : manifest) {
+                auto promotion = population->PrepareTransition(std::span{&row.agent, 1}, {});
+                REQUIRE(promotion.HasValue());
+                REQUIRE(promotion.Value().Publish().HasValue());
+            }
+            std::size_t poseReads{};
+            const std::array descriptors{agents.front().descriptor};
+            auto participant = fixture.runtime.MakeReducedPopulationStructuralParticipant(
+                descriptors, population, [&](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
+                    ++poseReads;
+                    return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64::FromMillimeters(0, 0, 0));
+                });
+            REQUIRE(participant.HasValue());
+            const std::array retiring{agents[0].owner, agents[1].owner};
+            const auto view = fixture.scene->View();
+            const auto oversized = participant.Value()->Prepare(view, {}, retiring);
+            TestSupport::ExpectError(oversized, AIErrors::TaskCapacityExceeded);
+            CHECK(poseReads == 0);
+            std::array<AiReducedAgent, 1> nearby{};
+            CHECK(population->EvaluatePromotions({}, nearby).Value() == 0);
+            const auto admitted = participant.Value()->Prepare(view, {}, std::span{retiring}.first(1));
+            REQUIRE(admitted.HasValue());
+            REQUIRE(admitted.Value()->ValidatePublication().HasValue());
+            CHECK(poseReads == 1);
+        }
+
         TEST_CASE("Reduced transfers refuse a manifest created on another lane", "[ai][reduced-population][scene]") {
             auto runtime = std::move(AiSceneRuntime::Create({.maximumAgents = 1})).Value();
             std::shared_ptr<AiReducedPopulation> population;
