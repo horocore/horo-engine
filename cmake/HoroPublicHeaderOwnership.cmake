@@ -640,6 +640,7 @@ horo_configure_target_header_boundary(HoroNetworkTransportPolicy PUBLIC_HEADERS
     Horo/Network/TransportBackendComposition.h
 )
 horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
+    Horo/Network/NetworkPredictionDiagnostics.h
     Horo/Network/NetworkInputHistory.h
 )
 horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS

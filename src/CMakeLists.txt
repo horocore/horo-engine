@@ -762,6 +762,7 @@ target_link_libraries(HoroRuntimeScene PUBLIC HoroEngine::RuntimeSceneService Ho
         PRIVATE HoroRuntimeSceneErrorsInternal)
 
 add_library(HoroNetworkInputHistory STATIC runtime/networking/NetworkInputHistory.cpp)
+target_sources(HoroNetworkInputHistory PRIVATE runtime/networking/NetworkPredictionDiagnostics.cpp)
 add_library(HoroEngine::NetworkInputHistory ALIAS HoroNetworkInputHistory)
 target_compile_features(HoroNetworkInputHistory PUBLIC cxx_std_20)
 target_link_libraries(HoroNetworkInputHistory PUBLIC HoroEngine::NetworkApi HoroEngine::Input)

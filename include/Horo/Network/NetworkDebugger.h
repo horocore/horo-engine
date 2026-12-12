@@ -2,8 +2,10 @@
 /** @file NetworkDebugger.h
  * @brief Bounded immutable network diagnostic publication, with exact host lifetime fences.
  */
+#include "Horo/Foundation/Sha256.h"
 #include "Horo/Network/NetworkMetrics.h"
 #include "Horo/Network/NetworkTransport.h"
+#include "Horo/Network/ReplicationRoles.h"
 
 #include <array>
 #include <mutex>
@@ -55,6 +57,46 @@ namespace Horo::Network {
         bool hasMapping{}, stale{};
     };
 
+    /** @brief Closed semantic state owners. No user labels or component data enter the debugger. */
+    enum class NetworkPredictionCategory : std::uint8_t {
+        Unavailable,
+        Gameplay,
+        Scene,
+        Physics,
+        Character,
+        Animation,
+        Clock,
+        RandomStream,
+        Count
+    };
+
+    /** @brief Two owner-computed canonical hashes for the same field at one committed fixed tick. */
+    struct NetworkPredictionComparison final {
+        std::uint64_t tick{};
+        FieldId field;
+        NetworkPredictionCategory category{};
+        Sha256Digest predicted;
+        Sha256Digest authoritative;
+        std::uint64_t correctionMicrounits{}; /**< Absolute error in millionths of the field's declared unit, never a tolerance. */
+
+        bool operator==(const NetworkPredictionComparison &) const noexcept = default;
+    };
+
+    /** @brief Redacted mismatch evidence. No input frame, credential, checkpoint or restore handle is retained. */
+    struct NetworkPredictionDivergence final {
+        NetworkPredictionComparison comparison;
+        NetworkSessionGeneration session;
+        NetworkObjectId object;
+        ReplicationRoleRevision ownership;
+        ReplicationSchemaId schema;
+        ReplicationSchemaVersion schemaVersion;
+        std::uint64_t inputStream{};
+        std::uint64_t firstSequence{}, lastSequence{}; /**< Inclusive range retired by the accepted receipt. */
+        std::uint64_t latestMissingTick{};             /**< Most recent neutral server decision, zero if none. */
+
+        bool operator==(const NetworkPredictionDivergence &) const noexcept = default;
+    };
+
     /** @brief Owner-provided interest accounting; unavailable until an actual scheduler publishes evidence. */
     struct NetworkInterestRecord final {
         std::uint64_t considered{}, relevant{}, deferred{};
@@ -68,7 +110,7 @@ namespace Horo::Network {
         std::uint64_t amount{};
     };
 
-    /** @brief Finite oldest-first retained history; overflow drops the incoming record and increments dropped. */
+    /** @brief Finite oldest-first history. Dropped counts evictions for live evidence or rejected entries for capture. */
     template <typename T, std::size_t Capacity> struct NetworkDiagnosticHistory final {
         std::array<T, Capacity> records{};
         std::size_t size{};
@@ -95,6 +137,7 @@ namespace Horo::Network {
         NetworkDiagnosticHistory<NetworkInterestRecord, 32> interest;
         NetworkDiagnosticHistory<NetworkCaptureRecord, 256> capture;
         bool attached{}, enabled{}, capturePaused{};
+        NetworkDiagnosticHistory<NetworkPredictionDivergence, 32> divergence;
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {
@@ -135,6 +178,10 @@ namespace Horo::Network {
         /** @brief Records timing evidence. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept;
+        /** @brief Records only mismatched canonical hashes from a qualified owner.
+         * @param source Cached producer identity. @param record Redacted comparison and receipt metadata.
+         * @return False for matching, incomplete or stale evidence. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionDivergence &record) noexcept;
         /** @brief Records actual interest accounting. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkInterestRecord &record) noexcept;

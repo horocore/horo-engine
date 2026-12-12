@@ -12,6 +12,14 @@ namespace Horo::Network {
                 ++count;
         }
 
+        /** @brief Sequence one names the first granted tick. A reported gap must belong to this stream. */
+        bool ValidInterval(const NetworkPredictionDivergence &record) noexcept {
+            const auto tick = record.comparison.tick;
+            if (!record.firstSequence || record.firstSequence > record.lastSequence || record.lastSequence > tick)
+                return false;
+            return !record.latestMissingTick || (record.latestMissingTick > tick - record.lastSequence && record.latestMissingTick <= tick);
+        }
+
         /** @brief Retains a finite prefix; excess incoming records never grow storage. */
         template <typename T, std::size_t N> void Retain(NetworkDiagnosticHistory<T, N> &history, const T &record) noexcept {
             if (history.size == N)
@@ -114,6 +122,23 @@ namespace Horo::Network {
     }
 
     /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkPredictionDivergence &record) noexcept {
+        if (!Admits(source) || !record.session.IsValid() || !record.object.IsValid() || !record.ownership.IsValid() ||
+            !record.schema.IsValid() || !record.schemaVersion.IsValid() || !record.inputStream)
+            return false;
+        const auto &state = record.comparison;
+        if (!state.field.IsValid() || state.category == NetworkPredictionCategory::Unavailable ||
+            state.category >= NetworkPredictionCategory::Count || state.predicted == Sha256Digest{} ||
+            state.authoritative == Sha256Digest{} || state.predicted == state.authoritative)
+            return false;
+        if (!ValidInterval(record))
+            return false;
+        Recent(current_.divergence, record);
+        Capture(NetworkCaptureKind::Prediction, {}, state.tick);
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkInterestRecord &record) noexcept {
         if (!Admits(source))
             return false;
@@ -146,6 +171,7 @@ namespace Horo::Network {
                     current_.replication = {};
                     current_.rpc = {};
                     current_.prediction = {};
+                    current_.divergence = {};
                     current_.interest = {};
                     current_.capture = {};
                     break;
