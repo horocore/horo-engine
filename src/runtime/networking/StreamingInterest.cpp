@@ -31,7 +31,7 @@ namespace Horo::Network {
                 return InterestStatus::Revoked;
             const auto &world = mapping.Descriptor();
             if (view.cut != baseline.cut || view.cut.session != world.session || view.cut.authority != world.authority ||
-                view.cut.tick != mapping.SimulationTick())
+                view.cut.tick != mapping.SimulationTick() || view.mappingRevision != mapping.MappingRevision())
                 return InterestStatus::Stale;
             if (view.cells.size() > NetworkStreamingAuthorityConfig::MaximumTrackedCells ||
                 view.cells.size() > profile.maxCandidatesPerConnectionPerTick.value)

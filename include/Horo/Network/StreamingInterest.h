@@ -26,12 +26,13 @@ namespace Horo::Network {
         std::span<const WorldStreaming::NetworkStreamingCommandSequence> expected; /**< Current server intent per route, zero if absent. */
         WorldStreaming::NetworkStreamingAuthorityLifecycle lifecycle{WorldStreaming::NetworkStreamingAuthorityLifecycle::Closed};
         std::span<const WorldStreaming::NetworkStreamingAuthorityRecord> cells; /**< Admitted peer snapshot in canonical cell order. */
+        std::uint64_t mappingRevision{}; /**< Authority mapping revision pinned when the location projection was built. */
     };
 
     /**
      * @brief Filters an existing permission-checked route set without granting new relevance.
      * @param baseline Complete sorted ordinary routes. Required lifecycle traffic uses its reserved path separately.
-     * @param mapping Exact authority NetworkFlush pin for this tick.
+     * @param mapping Exact authority NetworkFlush pin for this tick and the revision captured by the view.
      * @param view Call-scoped server locations and authenticated client readiness for this recipient.
      * @param settings Network profile supplying hard route and work limits.
      * @param scratch Independent caller storage for the output. Read only through a successful result.

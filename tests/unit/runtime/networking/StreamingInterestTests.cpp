@@ -87,7 +87,7 @@ namespace Horo::Network {
             }
 
             StreamingInterestView View() const {
-                return {cut, server, peer, locations, expected, projection.Lifecycle(), projection.Snapshot()};
+                return {cut, server, peer, locations, expected, projection.Lifecycle(), projection.Snapshot(), pin.MappingRevision()};
             }
 
             InterestPolicyResult Baseline() const {
@@ -122,6 +122,37 @@ namespace Horo::Network {
         REQUIRE(Filter().routes.size() == 2);
         REQUIRE(Filter().routes.front().authority.object == locations[1].object);
         REQUIRE(Baseline().routes.size() == 3);
+    }
+
+    TEST_CASE_METHOD(StreamingFixture, "A fresh mapping pin cannot revive a streaming view from an earlier same-tick publication",
+                     "[network][streaming]") {
+        Intent(1, 0);
+        Ready(1, 0);
+        const auto captured = View();
+        REQUIRE(Filter().routes.size() == 2);
+        auto missing = captured;
+        missing.mappingRevision = 0;
+        CHECK(FilterStreamingInterest(Baseline(), pin, missing, settings, scratch).status == InterestStatus::Stale);
+
+        const ReplicationWorldWorkRequest work{scene, cut.session, Runtime::RuntimePhase::CommitDeferredLifecycleChanges, cut.tick, {}};
+        const StreamingCellRetirement retirement{Fence(0), captured.mappingRevision, locations, std::span{entities}.subspan(1)};
+        std::array<NetworkObjectId, 2> workspace{};
+        auto pending = PrepareStreamingRetirement(world, work, retirement, workspace).Value();
+        REQUIRE(pending->ValidatePublication().HasValue());
+        // Returning to the original live rows does not restore the original structural revision.
+        const auto extra = NetworkObjectId::Create(cut.authority, 4, 1).Value();
+        const Runtime::EntityRef entity{scene, Runtime::EntityId{4, 1}};
+        REQUIRE(world.RegisterObject(scene, cut.session, {extra, entity, {Id<ReplicationSchemaId>(7), {1, 0}, {}, {}}, {}}).HasValue());
+        REQUIRE(world.RetireObject(scene, cut.session, extra).HasValue());
+        REQUIRE_FALSE(pin.IsCurrent());
+        RequireError(pending->ValidatePublication(), NetworkErrors::ReplicationWorldStale);
+        RequireError(PrepareStreamingRetirement(world, work, retirement, workspace), NetworkErrors::ReplicationWorldStale);
+        pin = Capture();
+        REQUIRE(pin.MappingRevision() != captured.mappingRevision);
+        const auto stale = FilterStreamingInterest(Baseline(), pin, captured, settings, scratch);
+        CHECK(stale.status == InterestStatus::Stale);
+        CHECK(stale.routes.empty());
+        CHECK(Filter().routes.size() == 2);
     }
 
     TEST_CASE_METHOD(StreamingFixture, "Streaming cannot mutate the pinned baseline or release a truncated route prefix",

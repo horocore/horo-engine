@@ -17,6 +17,15 @@ binds the admitted streaming peer session to the exact recipient and supplies
 only authenticated, immutable readiness evidence. The view and its backing
 storage must stay alive and unchanged through the call.
 
+When constructing the location projection, capture
+`ReplicationWorldCaptureRead::MappingRevision()` in the trailing
+`StreamingInterestView::mappingRevision` field. Existing hosts must rebuild and
+supply this revision. An omitted or zero value fails closed. If the mapping
+changes, discard the view and rebuild the routing evidence, even if the tick
+and all visible object IDs remain unchanged. Reacquiring a pin alone cannot
+validate earlier locations. The host must also discard projections on a cell
+handoff without a mapping change or on a readiness snapshot mutation.
+
 `FilterStreamingInterest` can only remove ordinary routes. A global object
 has an explicit row with no source cell or command. A cell-bound object needs
 the exact stable partition and cell, current RequireActive sequence, and
