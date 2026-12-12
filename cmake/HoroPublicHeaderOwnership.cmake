@@ -915,6 +915,7 @@ horo_configure_target_header_boundary(HoroAudioDsp PUBLIC_HEADERS
     Horo/Audio/CoreAudioDSPNode.h
     Horo/Audio/SidechainDuckNode.h
     Horo/Audio/SpatialVoiceProvider.h
+    Horo/Audio/SpatialVoiceDebug.h
     Horo/Audio/AlgorithmicReverbNode.h
     Horo/Audio/SpeakerLayoutConverter.h
     Horo/Audio/CoreStereoSpatialRenderer.h
