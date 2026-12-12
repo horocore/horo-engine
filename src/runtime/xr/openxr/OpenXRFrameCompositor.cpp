@@ -651,8 +651,10 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRFrameCompositor::EndPassthroughProjection */
     Result<void> OpenXRFrameCompositor::EndPassthroughProjection(const XRFrameId &frame, const XRViewRenderPlan &plan,
                                                                  std::span<const NativeProjectionTarget> targets,
-                                                                 const NativePassthroughProjection &passthrough,
+                                                                 const NativePassthroughProjection &receipt,
                                                                  const NativeProjectionDepth *depth) {
+        // Native callbacks can replace the caller's receipt. Keep the submitted grant and its permission source together.
+        const auto passthrough = receipt;
         const ProjectionEncoding encoding{plan, targets, depth};
         if (const auto valid = ValidateProjection(frame, encoding); valid.HasError())
             return valid;
@@ -770,8 +772,11 @@ namespace Horo::XR::OpenXRInternal {
         nativeDisplayTime_ = 0;
         if (lossPending)
             return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::EndLossPending));
-        if (current.HasError())
+        if (current.HasError()) {
+            if (passthrough)
+                session_->RevokePassthrough(passthrough->scope);
             return current;
+        }
         return ended == XRFrameStatus::Ok ? Result<void>::Success() : Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
     }
 

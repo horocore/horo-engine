@@ -96,6 +96,24 @@ namespace Horo::Tests::OpenXR {
                 CHECK(f.script.projectionFlags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
                 CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
             }
+            SECTION("loss of the session fence during submission retires the submitted grant") {
+                auto liveReceipt = receipt;
+                f.script.onEnd = [&] {
+                    liveReceipt.scope = differentGrant;
+                    f.native.script.stale = true;
+                };
+                const auto ended = f.compositor.EndPassthroughProjection(frame, plan, targets, liveReceipt);
+                f.native.script.stale = false;
+                f.script.onEnd = {};
+                RequireFailureIdentity(ended, XRErrors::CapabilityStale);
+                CHECK(f.script.ends == 1);
+                CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
+                CHECK(f.native.owner.ReadPassthrough(scope) == NativePassthroughState::Retiring);
+                CHECK_FALSE(f.passthrough.running);
+                CHECK(f.passthrough.pauses == 1);
+                REQUIRE(f.native.owner.StopPassthrough(scope).HasValue());
+                RequireFailureIdentity(f.native.owner.StartPassthrough(scope, ApprovedPassthrough), XRErrors::IdentityStale);
+            }
             SECTION("consent withdrawn during native submission pauses the provider before returning") {
                 f.script.onEnd = [&] {
                     f.native.owner.RevokePassthrough(scope);
@@ -117,7 +135,10 @@ namespace Horo::Tests::OpenXR {
                 liveReceipt.authorization = {&permitted, [](void *context, const XRPassthroughScope &) {
                                                  return *static_cast<const bool *>(context);
                                              }};
-                f.script.onEnd = [&] { permitted = false; };
+                f.script.onEnd = [&] {
+                    permitted = false;
+                    liveReceipt.authorization = ApprovedPassthrough;
+                };
                 REQUIRE(f.compositor.EndPassthroughProjection(frame, plan, targets, liveReceipt).HasValue());
                 f.script.onEnd = {};
                 CHECK(f.frames.Snapshot().phase == XRFramePhase::Idle);
