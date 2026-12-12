@@ -2,6 +2,7 @@
 
 #include "EditorMicrophoneMonitor.h"
 #include "EditorMicrophoneRecording.h"
+#include "EditorMicrophoneSpeechConsent.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Audio/Internal/Sdl3AudioBackend.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
@@ -126,7 +127,7 @@ namespace Horo::Editor {
 
         /** @brief Rejects stale editor scope and expires a live microphone independently of worker polling. */
         [[nodiscard]] bool SpeechCurrent(const Clock::time_point now) const noexcept {
-            return speech && speech->context.IsCurrent() && !SpeechExpired(now);
+            return speech && !speech->cancellation.stop_requested() && speech->context.IsCurrent() && !SpeechExpired(now);
         }
 
         /** @brief The live capture deadline does not withdraw an already detached input. */
@@ -541,7 +542,7 @@ namespace Horo::Editor {
             CancelSpeechCapture(generation);
             return Result<void>::Failure(MakeError(Audio::AudioErrors::OperationCancelled));
         }
-        if (!SpeechCapturePermissionsGranted())
+        if (!ObserveEditorSpeechConsent(check_->speech->cancellation, SpeechCapturePermissionsGranted()))
             check_->RetireSpeech(MakeError(Audio::AudioErrors::CapturePermissionDenied));
         else if (check_->SpeechExpired(CaptureCheck::Clock::now()))
             check_->RetireSpeech(MakeError(EditorSpeechCaptureDurationLimit));
@@ -552,7 +553,8 @@ namespace Horo::Editor {
 
     /** @copydoc EditorMicrophonePermission::CanPresentSpeech */
     bool EditorMicrophonePermission::CanPresentSpeech(const std::uint64_t generation) const noexcept {
-        return check_->OwnsSpeech(generation) && check_->SpeechCurrent(CaptureCheck::Clock::now()) && SpeechCapturePermissionsGranted();
+        return check_->OwnsSpeech(generation) && check_->SpeechCurrent(CaptureCheck::Clock::now()) &&
+               ObserveEditorSpeechConsent(check_->speech->cancellation, SpeechCapturePermissionsGranted());
     }
 
     /** @copydoc EditorMicrophonePermission::ReadSpeechClock */

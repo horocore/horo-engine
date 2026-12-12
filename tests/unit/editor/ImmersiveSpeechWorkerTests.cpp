@@ -1,3 +1,4 @@
+#include "../../../apps/HoroEditor/app/EditorMicrophoneSpeechConsent.h"
 #include "../../../apps/HoroEditor/app/ImmersiveSpeechWorker.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -307,7 +308,9 @@ namespace Horo::Editor {
             CHECK(fixture.worker.OwnsEvidence(*completed.evidence));
             const ImmersiveSpeechWorker foreign;
             CHECK_FALSE(foreign.OwnsEvidence(*completed.evidence));
-            fixture.capture.request_stop();
+            REQUIRE(ObserveEditorSpeechConsent(fixture.capture, true));
+            CHECK_FALSE(ObserveEditorSpeechConsent(fixture.capture, false));
+            CHECK_FALSE(ObserveEditorSpeechConsent(fixture.capture, true));
             CHECK_FALSE(fixture.worker.ReadProgress());
             CHECK_FALSE(fixture.worker.OwnsEvidence(*completed.evidence));
             CHECK_FALSE(completed.evidence->IsCurrent());
@@ -325,7 +328,16 @@ namespace Horo::Editor {
             REQUIRE(draft.evidence);
             REQUIRE(draft.evidence->PreviewText(SpeechHypothesisKind::Partial) == "First block");
 
-            fixture.capture.request_stop();
+            SECTION("the owner cancels capture") {
+                fixture.capture.request_stop();
+            }
+            SECTION("permission returns before the next control tick") {
+                REQUIRE(ObserveEditorSpeechConsent(fixture.capture, true));
+                CHECK_FALSE(ObserveEditorSpeechConsent(fixture.capture, false));
+                CHECK_FALSE(ObserveEditorSpeechConsent(fixture.capture, true));
+                std::stop_source freshCapture;
+                CHECK(ObserveEditorSpeechConsent(freshCapture, true));
+            }
             CheckRevokedDraft(draft);
             CHECK_FALSE(fixture.worker.OwnsEvidence(*draft.evidence));
             const auto completed = WaitForUpdate(fixture.worker);
