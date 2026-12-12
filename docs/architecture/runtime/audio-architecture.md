@@ -3175,6 +3175,17 @@ block new admissions until retirement. Backend replacement alone may originate a
 without proxies and must account for aggregate usage against the same immutable limits. The adapter
 owns enforcement before spawning work. No vendor object or private playing ID crosses the contract.
 
+For AUD-016.2 `PrepareAudioFrontendFrame` copies exact source and listener poses
+from a selected spatial frame. The host supplies the output epoch, absolute
+sample time, content generation, bus and proxy. The private control bridge
+validates numeric bindings and acknowledged output before activation, reserves
+the declared voice cost before adapter submission and returns typed outcomes
+with request IDs. Sequence one records adapter admission. Later observations
+release the reservation only on retirement, including fades and cancellation.
+Same-content output changes require unchanged registries and renewed readiness.
+Horo retains final output. The host must connect the bridge to frontend work
+and supply a compatible adapter and stem renderer.
+
 For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
 through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
 numeric observation. When the slot is occupied the newer observation is
