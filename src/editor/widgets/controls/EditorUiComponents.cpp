@@ -1570,11 +1570,70 @@ namespace Horo::Editor::Ui {
     // ── InputIntControl ──────────────────────────────────────────────────
 
     void InputIntControl(const char *id, int *value, const Theme::Fonts &fonts, const bool showSteppers) {
+        InputIntControl(nullptr, id, value, fonts, showSteppers);
+    }
+
+    /** @brief Composes native integer editing and repeating buttons so each real child can be observed before EndGroup. */
+    static void DrawIntegerInput(const char *label, const char *id, int *value, const bool showSteppers) {
+        const auto recordField = [&] {
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, UiAccessibilityStateFlag::Editable,
+                                  {.kind = UiAccessibilityValueKind::Integer, .integer = *value}, false,
+                                  label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
+        };
+        if (!showSteppers) {
+            ImGui::InputInt(id, value, 0, 0);
+            recordField();
+            return;
+        }
+
+        const float side = ImGui::GetFrameHeight();
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+        ImGui::BeginGroup();
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(std::max(1.0F, ImGui::CalcItemWidth() - 2 * (side + gap)));
+        ImGui::InputInt("", value, 0, 0);
+        const auto field = GImGui->LastItemData;
+        const float padding = ImGui::GetStyle().FramePadding.y;
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {padding, padding});
+        ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+        const auto step = [&](const char *symbol) {
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button(symbol, {side, side})) {
+                const int amount = ImGui::GetIO().KeyCtrl ? 4 : 1;
+                ImGui::DataTypeApplyOp(ImGuiDataType_S32, *symbol, value, value, &amount);
+                ImGui::MarkItemEdited(ImGui::GetItemID());
+            }
+            return GImGui->LastItemData;
+        };
+        const auto minus = step("-");
+        const auto plus = step("+");
+        ImGui::PopItemFlag();
+        ImGui::PopStyleVar();
+
+        // Observe in navigation order with the final model value even on the frame a step is applied.
+        GImGui->LastItemData = field;
+        recordField();
+        GImGui->LastItemData = minus;
+        RecordControlMetadata(UiAccessibilityRole::Button, "-");
+        GImGui->LastItemData = plus;
+        RecordControlMetadata(UiAccessibilityRole::Button, "+");
+        const auto *end = ImGui::FindRenderedTextEnd(id);
+        if (end != id) {
+            ImGui::SameLine(0, gap);
+            ImGui::TextUnformatted(id, end);
+        }
+        ImGui::PopID();
+        ImGui::EndGroup();
+    }
+
+    void InputIntControl(const char *label, const char *id, int *value, const Theme::Fonts &fonts, const bool showSteppers) {
+        if (ImGui::GetCurrentWindowRead()->SkipItems)
+            return;
         PushControlStyle();
         ImGui::PushItemWidth(-1.0F);
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Body(), Theme::FontPx::SansCompact);
-            ImGui::InputInt(id, value, showSteppers ? 1 : 0, showSteppers ? 4 : 0);
+            DrawIntegerInput(label, id, value, showSteppers);
         }
         ImGui::PopItemWidth();
         PopControlStyle();

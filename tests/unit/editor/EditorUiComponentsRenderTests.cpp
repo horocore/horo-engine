@@ -2238,3 +2238,64 @@ TEST_CASE("Color swatches open by keyboard with localized names and redacted dra
     CHECK_FALSE(changed);
     CHECK(draft == "#DA11A5");
 }
+
+TEST_CASE("Integer controls expose the editable field and real step buttons", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    int value = -8;
+    const bool steps = GENERATE(true, false);
+    std::array<ImGuiID, 3> ids{};
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Integer controls");
+        ids[0] = ImGui::GetID("##clients");
+        ImGui::PushID("##clients");
+        ids[1] = ImGui::GetID("-");
+        ids[2] = ImGui::GetID("+");
+        ImGui::PopID();
+        Ui::InputIntControl("##clients", &value, gui.fonts, steps);
+        ImGui::End();
+    };
+    RenderImGuiFrame(draw);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == (steps ? 3 : 1));
+    CHECK(frame.missingNames == 1);
+    const auto &field = frame.controls.front();
+    CHECK(field.item == ids[0]);
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    CHECK(field.value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(field.value.integer == value);
+    if (steps) {
+        for (std::size_t i = 1; i < ids.size(); ++i) {
+            CHECK(frame.controls[i].item == ids[i]);
+            CHECK(frame.controls[i].role == UiAccessibilityRole::Button);
+            CHECK(frame.Text(frame.controls[i].name) == (i == 1 ? "-" : "+"));
+            CHECK(frame.controls[i - 1].bounds[2] <= frame.controls[i].bounds[0]);
+        }
+        const auto bounds = frame.controls.back().bounds;
+        ClickImGuiItem(*gui.io, {(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2}, draw);
+        CHECK(value == -7);
+        REQUIRE(capture.Frame().controls.size() == 3);
+        CHECK(capture.Frame().controls.front().value.integer == value);
+    }
+    RenderMetadataFrame([&] {
+        const std::string label{"İstemci##sayısı"};
+        Ui::SettingRow(label.c_str(), "", gui.fonts, [&] {
+            ImGui::BeginDisabled();
+            Ui::InputIntControl(label.c_str(), "##clients", &value, gui.fonts, steps);
+            ImGui::EndDisabled();
+        });
+    });
+    const auto resolved = capture.Frame();
+    REQUIRE(resolved.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(resolved.controls.size() == (steps ? 3 : 1));
+    CHECK(resolved.missingNames == 0);
+    CHECK(resolved.Text(resolved.controls.front().name) == "İstemci##sayısı");
+    for (const auto &control : resolved.controls)
+        CHECK(control.state.Has(UiAccessibilityStateFlag::Disabled));
+}

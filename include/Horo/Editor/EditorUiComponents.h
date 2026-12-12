@@ -644,6 +644,9 @@ namespace Horo::Editor::Ui {
      */
     void InputIntControl(const char *id, int *value, const Theme::Fonts &fonts, bool showSteppers = true);
 
+    /** @brief Uses the resolved row label as the accessible name without changing the integer field identity. */
+    void InputIntControl(const char *label, const char *id, int *value, const Theme::Fonts &fonts, bool showSteppers = true);
+
     /** @brief Float input with shared frame styling. */
     void InputFloatControl(const char *id, float *value, const Theme::Fonts &fonts);
 

@@ -667,8 +667,8 @@ namespace Horo::Editor::SettingsModalInternal {
         const std::string clientsDescription = SettingsModal::kTextScope.Text(ctx.localization, "network.max_preview_clients.description");
         const std::string latencyLabel = SettingsModal::kTextScope.Text(ctx.localization, "network.simulate_latency");
         const std::string latencyDescription = SettingsModal::kTextScope.Text(ctx.localization, "network.simulate_latency.description");
-        SettingRow(clientsLabel.c_str(), clientsDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            InputIntControl("##max-clients", &st.network.maxPreviewClients, ctx.theme.fonts);
+        SettingRow(clientsLabel.c_str(), clientsDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &clientsLabel]() {
+            InputIntControl(clientsLabel.c_str(), "##max-clients", &st.network.maxPreviewClients, ctx.theme.fonts);
         });
         SettingRow(latencyLabel.c_str(), latencyDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &latencyLabel]() {
             SliderIntControl(latencyLabel.c_str(), "##latency", &st.network.simulatedLatencyMs, 0,
@@ -684,8 +684,8 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingGroup(downloadGroup.c_str(), ctx.theme.fonts, true);
         const std::string threadsLabel = SettingsModal::kTextScope.Text(ctx.localization, "packages.download_threads");
         const std::string threadsDescription = SettingsModal::kTextScope.Text(ctx.localization, "packages.download_threads.description");
-        SettingRow(threadsLabel.c_str(), threadsDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            InputIntControl("##download-threads", &st.packages.downloadThreads, ctx.theme.fonts);
+        SettingRow(threadsLabel.c_str(), threadsDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &threadsLabel]() {
+            InputIntControl(threadsLabel.c_str(), "##download-threads", &st.packages.downloadThreads, ctx.theme.fonts);
         });
     }
 
