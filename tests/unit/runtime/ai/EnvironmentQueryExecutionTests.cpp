@@ -1141,6 +1141,15 @@ namespace Horo::AI {
             SECTION("retained result claims more evaluations than generated items") {
                 incompatible.evaluated = incompatible.generated + 1;
             }
+            SECTION("retained winner refers to a candidate that was never evaluated") {
+                incompatible.winners.front().score.itemIndex = static_cast<std::uint32_t>(incompatible.evaluated);
+            }
+            SECTION("retained winner failed a mandatory test") {
+                incompatible.winners.front().score.status = QueryScoreStatus::Filtered;
+            }
+            SECTION("retained winner has an out-of-range normalized score") {
+                incompatible.winners.front().score.scoreKey = QueryScoringPlan::ScoreKeyScale + 1;
+            }
             // Version 1 key for a request with nine candidates and one winner.
             const std::array canonical{std::byte{1}, std::byte{0}, std::byte{9}, std::byte{0}, std::byte{1}};
             const QueryCacheKey key{plan.Id(), artifact, canonical, {}, true, true};

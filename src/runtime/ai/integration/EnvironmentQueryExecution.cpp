@@ -636,6 +636,12 @@ namespace Horo::AI {
             retained->generated > items_.size() || retained->evaluated > retained->generated ||
             retained->winners.size() > retained->evaluated || retained->winners.size() > settings_.bestCount)
             return false;
+        if (std::ranges::any_of(retained->winners, [&retained](const auto &winner) {
+            const auto &score = winner.score;
+            return score.itemIndex >= retained->evaluated || score.status != QueryScoreStatus::Eligible ||
+                   score.scoreKey > QueryScoringPlan::ScoreKeyScale;
+        }))
+            return false;
         // The lookup has revalidated source authority. Keep the new submission's provenance and publication tick.
         result_.generated = retained->generated;
         result_.evaluated = retained->evaluated;
