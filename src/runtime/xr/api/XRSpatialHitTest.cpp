@@ -17,21 +17,36 @@ namespace Horo::XR {
         /** @brief Restricts an infinite plane hit to the observation's finite local X/Z rectangle. */
         Result<std::optional<Math::RayHit>> Intersect(const Math::Ray &ray, const XRPlaneObservation &plane) {
             using Outcome = Result<std::optional<Math::RayHit>>;
-            const auto normal = plane.orientation.Rotate({0.0F, 1.0F, 0.0F});
-            const auto surface = Math::TryMakePlane(plane.centerMeters, normal);
-            if (surface.HasError())
+            const auto normalized = Math::TryNormalize(plane.orientation.Rotate({0.0F, 1.0F, 0.0F}));
+            if (normalized.HasError())
                 return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-            const auto intersection = Math::IntersectRayPlane(ray, surface.Value());
-            if (intersection.HasError() || !intersection.Value())
-                return intersection;
-            const auto offset = intersection.Value()->position - plane.centerMeters;
-            const auto localX = Math::Dot(offset, plane.orientation.Rotate({1.0F, 0.0F, 0.0F}));
-            const auto localZ = Math::Dot(offset, plane.orientation.Rotate({0.0F, 0.0F, 1.0F}));
-            if (!std::isfinite(localX) || !std::isfinite(localZ))
-                return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-            if (std::abs(localX) > plane.extentMeters.x * 0.5F || std::abs(localZ) > plane.extentMeters.y * 0.5F)
+            const auto normal = normalized.Value();
+            const auto denominator = Math::Dot(normal, ray.direction);
+            if (std::abs(denominator) <= Math::DefaultEpsilon)
                 return Outcome::Success(std::nullopt);
-            return intersection;
+
+            // Work in the observed plane's frame to avoid overflow in an absolute float plane equation.
+            const double x = static_cast<double>(ray.origin.x) - plane.centerMeters.x;
+            const double y = static_cast<double>(ray.origin.y) - plane.centerMeters.y;
+            const double z = static_cast<double>(ray.origin.z) - plane.centerMeters.z;
+            const auto projectOrigin = [&](const Math::Vec3 axis) {
+                return x * axis.x + y * axis.y + z * axis.z;
+            };
+            const auto distance = -projectOrigin(normal) / denominator;
+            if (distance < ray.minimumDistance || distance > ray.maximumDistance)
+                return Outcome::Success(std::nullopt);
+            const auto axisX = plane.orientation.Rotate({1.0F, 0.0F, 0.0F});
+            const auto axisZ = plane.orientation.Rotate({0.0F, 0.0F, 1.0F});
+            const auto localX = projectOrigin(axisX) + distance * Math::Dot(ray.direction, axisX);
+            const auto localZ = projectOrigin(axisZ) + distance * Math::Dot(ray.direction, axisZ);
+            if (std::abs(localX) > plane.extentMeters.x * 0.5 || std::abs(localZ) > plane.extentMeters.y * 0.5)
+                return Outcome::Success(std::nullopt);
+
+            const auto hitDistance = static_cast<float>(distance);
+            const auto position = ray.origin + ray.direction * hitDistance;
+            if (!Math::IsFinite(position))
+                return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+            return Outcome::Success(Math::RayHit{hitDistance, position, normal});
         }
     }  // namespace
 

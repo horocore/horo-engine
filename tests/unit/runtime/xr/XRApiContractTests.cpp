@@ -281,6 +281,31 @@ namespace Horo::XR {
             RequireFailureIdentity(publication.Read(scope, sampledAt), XRErrors::OperationUnavailable);
         }
 
+        TEST_CASE("XR plane hit testing stays finite at a distant world origin", "[unit][xr][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const auto sampleTime = XRRuntimeTime::Create(100).Value();
+            const Math::Vec3 center{3e38F, 3e38F, 0.0F};
+            const XRPlaneObservation plane{.id = {session, {1, 1}},
+                                           .centerMeters = center,
+                                           .orientation = Math::Quaternion::FromAxisAngle({0, 0, 1}, -0.7853981634F),
+                                           .extentMeters = {2, 2},
+                                           .confidence = XRTrackingConfidence::High};
+            XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)}).HasValue());
+            REQUIRE(publication.Publish(scope, sampleTime, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication.Read(scope, sampleTime);
+            REQUIRE(snapshot.HasValue());
+            const XRSpatialHitRequest request{scope, {center, {0, -1, 0}, 0, 1}, sampleTime, Duration::FromNanoseconds(30), 1};
+            const auto hits = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hits.HasValue());
+            REQUIRE(hits.Value().Hits().size() == 1);
+            CHECK(hits.Value().Hits().front().intersection.position == center);
+            CHECK(hits.Value().Hits().front().intersection.distance == 0.0F);
+        }
+
         TEST_CASE("Retained XR plane copies cannot outlive their observation policy or grant", "[unit][xr][planes][spatial]") {
             const auto session = MakeSession(MakeSystem());
             const XRPlaneScope scope{session,
