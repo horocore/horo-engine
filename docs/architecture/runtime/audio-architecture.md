@@ -1645,6 +1645,17 @@ public repository-wide include path is introduced.
 
 ### Occlusion Provider Interface
 
+`AudioAcousticMaterialTable` binds optional Audio contributions to the world
+material UUID and host-resolved generation. The 44-byte ACM record contains the
+three signature bytes, version byte 1, the 16-byte UUID and six little-endian
+uint16 absorption/transmission pairs at 125, 250, 500, 1000, 2000 and 4000 Hz.
+Each pair totals at most 10,000 basis points of incident energy. The remainder
+is reflected. An omitted contribution defaults to full transmission and zero
+absorption. Preparation validates the entry budget, payloads and unique UUIDs
+on control. The host resolves the material type and pins the table during
+queries. Providers copy bands off callback without allocation and discard
+invalid or stale generations. The record excludes Physics state and generations.
+
 Occlusion, obstruction, and diffraction are not computed by the audio runtime.
 Packages may provide an occlusion service that runs during scene extraction or a
 non-real-time audio update phase:
