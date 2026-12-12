@@ -19,18 +19,23 @@ namespace Horo::XR {
         const XRSessionSnapshot session = sessions_->Snapshot();
         if (configuration.session != session.session || capabilities.System() != session.session.system)
             return XRFrameStatus::StaleSession;
-        if (capabilities.Revision() != session.capabilityRevision)
+        const auto plan = sessions_->AcceptedPlan();
+        if (!plan)
+            return XRFrameStatus::Unavailable;
+        const auto validation = ValidateXRFeaturePlan(*plan, capabilities, session.session.system, session.capabilityRevision);
+        if (validation == XRFeatureNegotiationStatus::CapacityExceeded)
+            return XRFrameStatus::CapacityExceeded;
+        if (validation != XRFeatureNegotiationStatus::Ok)
             return XRFrameStatus::StalePlan;
         // A delayed configuration can carry the current capability revision even after its slot was replaced.
         if (configuration.session == configuration_.session && configuration.slot.index == configuration_.slot.index &&
             configuration.slot.generation < configuration_.slot.generation)
             return XRFrameStatus::StalePlan;
-        const auto plan = sessions_->AcceptedPlan();
-        if (limits.maximumViews > capabilities.Limits().maximumViews || (plan && limits.maximumViews > plan->Limits().maximumViews) ||
-            limits.maximumImages > XRFrameHardLimits::MaximumImages || limits.maximumLayers > XRFrameHardLimits::MaximumLayers)
+        if (limits.maximumViews > plan->Limits().maximumViews || limits.maximumImages > XRFrameHardLimits::MaximumImages ||
+            limits.maximumLayers > XRFrameHardLimits::MaximumLayers)
             return XRFrameStatus::CapacityExceeded;
 
-        const bool quad = plan && plan->Profile() == XRFeatureProfile::FoveatedInsetProjection;
+        const bool quad = plan->Profile() == XRFeatureProfile::FoveatedInsetProjection;
         if (quad && limits.maximumViews != plan->Limits().maximumViews)
             return XRFrameStatus::InvalidInput;
         if (const auto status = ValidateReprojectionPolicy(reprojection, limits); status != XRFrameStatus::Ok)

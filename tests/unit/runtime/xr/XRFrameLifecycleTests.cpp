@@ -445,7 +445,13 @@ namespace Horo::XR {
             REQUIRE(sessions.ApplyEvent(session, XRSessionEvent::Started).HasValue());
             CHECK(frames.BindConfiguration(Configuration(session), capabilities, StereoLimits) == XRFrameStatus::InvalidInput);
             REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, {4, 4, 1}) == XRFrameStatus::Ok);
+
+            // The replacement advertises the same revision and limits, but no longer supports quad views.
+            const auto withoutQuad = Capabilities();
+            REQUIRE(withoutQuad.Revision() == capabilities.Revision());
+            CHECK(frames.BindConfiguration(Configuration(session, 2), withoutQuad, {4, 4, 1}) == XRFrameStatus::StalePlan);
             const auto frame = Wait(frames, session);
+            CHECK(frame.configuration == Configuration(session));
             REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
             CHECK(frames.LocateViews(frame, 2) == XRFrameStatus::InvalidInput);
             CHECK(frames.LocateViews(frame, 3) == XRFrameStatus::InvalidInput);
