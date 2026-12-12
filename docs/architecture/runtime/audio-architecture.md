@@ -1600,6 +1600,18 @@ initial values on exit. The host retains the batch for atomic
 `AudioParameterAutomation::ApplyBatch` dispatch. Geometry queries and scene
 component authoring remain external.
 
+`CompileEnvironmentReverb` admits a post-fader send from a dedicated source mix
+ending in a unity-Q low pass to a wet-only `AlgorithmicReverbNode` return.
+Bind both controls to the plan and automation engine before publication.
+`EnvironmentReverb::Prepare` maps outdoor, indoor and underwater regions to
+0, 0.35 and 0.65 linear sends. Listener regions additionally restore the
+authored cutoff or cap it at 900 Hz underwater. A ledger-approved
+`EnvironmentSend` for the same source and listener slots and generations
+fills remaining send headroom. The host checks live identities, selects the
+sample duration and dispatches `ApplyBatch` at the exact boundary.
+`RenderAutomated` applies both lanes in the existing mixer and preserves the
+delayed tail on exit.
+
 `AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
 scalar contract or batch updates for a ledger's lifetime. Each control update
 settles results from the preceding update and releases expired requests before
