@@ -2347,6 +2347,7 @@ include(editor/screens/workspace/panels/game/Targets.cmake)
 include(editor/screens/workspace/panels/viewport/Targets.cmake)
 
 include(editor/renderer/ViewportSceneTargets.cmake)
+include(editor/physics/Targets.cmake)
 include(editor/document/ViewportSnapshotTargets.cmake)
 include(editor/document/ViewportPickingTargets.cmake)
 

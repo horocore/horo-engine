@@ -47,3 +47,7 @@ target_compile_features(HoroEditorPhysicsDebugTests PRIVATE cxx_std_20)
 target_include_directories(HoroEditorPhysicsDebugTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(HoroEditorPhysicsDebugTests PRIVATE HoroEditorPhysicsDebugInternal)
 horo_register_catch_test(HoroEditorPhysicsDebugTests LABELS "unit;editor;physics;headless")
+
+add_executable(HoroPhysicsMaterialEditSessionTests unit/editor/PhysicsMaterialEditSessionTests.cpp)
+target_link_libraries(HoroPhysicsMaterialEditSessionTests PRIVATE HoroEditorPhysicsMaterialInternal)
+horo_register_catch_test(HoroPhysicsMaterialEditSessionTests LABELS "unit;editor;physics;headless")
