@@ -181,6 +181,14 @@ namespace Horo::AI {
         [[nodiscard]] Result<PerceptionMemorySnapshot> Snapshot(std::uint64_t simulationTick, PerceptionSourceLiveness liveness);
 
         /**
+         * @brief Projects a read-only snapshot for inspection without advancing or pruning the simulation.
+         * @param simulationTick Committed tick at which to evaluate age and confidence.
+         * @param liveness Synchronous exact-generation scene residency adapter.
+         * @return The same filtered records or typed failure as Snapshot, leaving stored facts unchanged.
+         */
+        [[nodiscard]] Result<PerceptionMemorySnapshot> Inspect(std::uint64_t simulationTick, PerceptionSourceLiveness liveness) const;
+
+        /**
          * @brief Clears scene memory and sets a new clock origin for replay rewind or scene reset.
          * @param simulationTick New committed simulation tick, including a rewind to an earlier tick.
          * @return Success; every unsigned committed tick is a valid new clock origin.

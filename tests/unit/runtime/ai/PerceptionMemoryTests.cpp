@@ -45,6 +45,27 @@ namespace Horo::AI {
             return std::move(created).Value();
         }
 
+        TEST_CASE("Perception inspection filters stale sources without changing the next simulation update",
+                  "[unit][ai][perception][memory][inspection]") {
+            auto memory = Memory({.profileMaximumEntries = 2, .memoryDurationSeconds = 4});
+            REQUIRE(memory.Observe(Observation(Key(1)), 1).HasValue());
+            REQUIRE(memory.Observe(Observation(Key(2)), 2).HasValue());
+            auto control = memory;
+            const PerceptionSourceLiveness visible{.isAlive = [](auto *, const PerceptionSourceRef &source) {
+                return source.slot != 2;
+            }};
+            const auto view = memory.Inspect(3, visible);
+            REQUIRE(view.HasValue());
+            REQUIRE(view.Value().count == 1);
+            CHECK(view.Value().entries[0].key == Key(1));
+            CHECK(view.Value().entries[0].ageSeconds == 2.0);
+            CHECK(memory.Inspect(7, Live()).Value().count == 0);
+            CHECK(memory.StoredCount() == 2);
+            REQUIRE(control.Observe(Observation(Key(3)), 3).HasValue());
+            REQUIRE(memory.Observe(Observation(Key(3)), 3).HasValue());
+            CHECK_FALSE(memory.DecisionFactsChanged(control, Key(1).listener));
+        }
+
         TEST_CASE("perception memory obeys listener and profile caps and evicts weakest oldest facts", "[unit][ai][perception][memory]") {
             const PerceptionMemoryPolicy policy{.listenerMaximumEntries = 3, .profileMaximumEntries = 2};
             auto memory = Memory(policy);

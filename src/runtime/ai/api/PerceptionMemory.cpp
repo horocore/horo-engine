@@ -252,6 +252,13 @@ namespace Horo::AI {
         return Result<PerceptionMemorySnapshot>::Success(std::move(snapshot));
     }
 
+    /** @copydoc AIPerceptionMemory::Inspect */
+    Result<PerceptionMemorySnapshot> AIPerceptionMemory::Inspect(const std::uint64_t simulationTick,
+                                                                 const PerceptionSourceLiveness liveness) const {
+        auto detached = *this;
+        return detached.Snapshot(simulationTick, liveness);
+    }
+
     /** @copydoc AIPerceptionMemory::ResetAt */
     Result<void> AIPerceptionMemory::ResetAt(const std::uint64_t simulationTick) {
         count_ = 0;

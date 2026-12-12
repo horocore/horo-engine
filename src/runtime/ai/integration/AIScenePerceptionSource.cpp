@@ -798,7 +798,7 @@ namespace Horo::AI {
         if (sensing->suspension)
             return Snapshot::Failure(*sensing->suspension);
         auto current = scene;
-        const auto remembered = sensing->memory.Snapshot(active_->lastPerceptionTick, {&current, ViewSourceAlive});
+        const auto remembered = sensing->memory.Inspect(active_->lastPerceptionTick, {&current, ViewSourceAlive});
         if (remembered.HasError() || !filtering)
             return remembered;
         const auto &memory = remembered.Value();
@@ -832,7 +832,7 @@ namespace Horo::AI {
             return Captured::Failure(MakeError(AIErrors::PerceptionSpatialStale));
 
         auto view = scene;
-        auto memory = agent->sensing->memory.Snapshot(active_->lastPerceptionTick, {&view, ViewSourceAlive});
+        auto memory = agent->sensing->memory.Inspect(active_->lastPerceptionTick, {&view, ViewSourceAlive});
         if (memory.HasError())
             return Captured::Failure(std::move(memory).ErrorValue());
         PerceptionQueryInput input{.scene = scene,
