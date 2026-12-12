@@ -292,6 +292,30 @@ pushes and external Animation streams require their own histories and fall
 outside this profile. It does not install state, restore an arbitrary
 checkpoint or publish events into the live world.
 
+For an unchanged solver publication the Scene owner may capture a V1
+in-process continuation with `CharacterSceneFixedAccess::CaptureCheckpoint`.
+Capture and restore run at an idle owner fence with history enabled. Live
+checkpoints from that owner share its checkpoint count and payload byte
+limits. Each retains one Physics query grant and the original cancellation
+fences for queued movement. Releasing the final copy frees the grant and
+makes its budget reusable on the next capture.
+
+`RestoreCheckpoint` requires the original active Character owner and the
+same runtime, solver generation, query publication, filter and origin.
+Reset revokes the grant even when numeric IDs and revisions repeat.
+Every retained moving base must resolve to its sampled shape, motion type
+and pose. Predicted bases that have not been published are ineligible.
+
+The result owns a detached active world and a source-to-candidate handle
+table in source slot order. Committed pose, gravity and achieved velocity,
+effective capsule, stance, ground and platform evidence, command and root
+motion watermarks and still-authorized queued requests continue together.
+Cancellation, budget failure or an invalid member discards the candidate.
+The source stays live. New producer capabilities, diagnostics and event
+delivery start independently. The Scene owner retains responsibility for
+publication. This path supplies no disk or network encoding and grants no
+permission to replace the live Physics world independently.
+
 [ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md)
 uses this contract only for an explicitly admitted `RollbackResimulation` provider
 closure. `NonPredicted` and `LocalPrediction` do not construct Character checkpoint

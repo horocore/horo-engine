@@ -162,6 +162,7 @@ namespace Horo::Character {
         bool placementActive{};
         bool shutdownRequested{};
         Detail::CharacterCapabilityRegistry capabilities;
+        std::vector<std::weak_ptr<const Detail::CharacterCheckpoint>> checkpoints; /**< Owner-lane retained history accounting. */
     };
 
     namespace Detail {

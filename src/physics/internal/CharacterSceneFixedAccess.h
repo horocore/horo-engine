@@ -6,6 +6,7 @@
 #include "CharacterBodyPush.h"
 #include "Horo/Physics/CharacterWorld.h"
 
+#include <utility>
 #include <vector>
 
 namespace Horo::Character::Detail {
@@ -95,9 +96,39 @@ namespace Horo::Character::Detail {
         std::span<const CharacterPeerBinding> peers; /**< Optional full roster for the planar peer profile, including stationary members. */
     };
 
+    /** @brief Immutable, process-local continuation with private generation and producer fences. */
+    class CharacterCheckpoint;
+
+    /** @brief Maps source handles to a fresh generation in ascending source slot order. */
+    struct RestoredCharacterWorld final {
+        std::unique_ptr<CharacterWorld> world;
+        std::vector<std::pair<CharacterControllerHandle, CharacterControllerHandle>> controllers;
+    };
+
     /** @brief Splits the existing command solver from its publication for scheduler-owned composition. */
     class CharacterSceneFixedAccess final {
     public:
+        /** @brief Capture the complete resident roster and queued movement at a fixed Physics publication.
+         * @param world Active, spawned Character owner at a committed tick.
+         * @param physics Paired idle solver. The caller must fence both owners during capture.
+         * @param lifetime Cancellation sampled before retention.
+         * @return Immutable continuation within the history budget, or a typed rejection.
+         */
+        [[nodiscard]] static Result<std::shared_ptr<const CharacterCheckpoint>> CaptureCheckpoint(CharacterWorld &world,
+                                                                                                  Physics::PhysicsWorld &physics,
+                                                                                                  const CancellationToken &lifetime = {});
+
+        /** @brief Rebuild a detached candidate against the same live Physics publication.
+         * @param source Original owner, still active with the same roster.
+         * @param physics Exact solver from capture.
+         * @param checkpoint Complete in-process state. Retired command sources remain revoked.
+         * @param lifetime Cancellation sampled before returning ownership.
+         * @return All remapped controllers and the private world, or an error without altering either live owner.
+         */
+        [[nodiscard]] static Result<RestoredCharacterWorld> RestoreCheckpoint(const CharacterWorld &source, Physics::PhysicsWorld &physics,
+                                                                              const CharacterCheckpoint &checkpoint,
+                                                                              const CancellationToken &lifetime = {});
+
         /** @brief Applies the Character portion of a joined origin shift with no tick or query in flight.
          * @param world Active world with every controller spawned.
          * @param expected Exact pre-shift owner, origin, filter and Physics publication.
