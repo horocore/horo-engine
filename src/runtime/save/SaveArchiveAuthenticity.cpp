@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <new>
 #include <string_view>
 #include <utility>
 
@@ -88,6 +89,28 @@ namespace Horo::Runtime {
                 return SaveErrors::ProtectionUnavailable;
             return SaveErrors::ProtectionAuthenticationFailed;
         }
+
+        [[nodiscard]] Result<void> VerifySignature(SaveArchiveSignatureProvider &provider, const std::span<const std::byte> scope,
+                                                   const std::span<const std::byte> trailer) {
+            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+            if (!provider.SupportsEd25519())
+                return Result<void>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
+            std::array<std::uint8_t, 16> keyId{};
+            for (std::size_t i = 0; i < keyId.size(); ++i)
+                keyId[i] = std::to_integer<std::uint8_t>(trailer[34 + i]);
+            try {
+                const auto message = SignatureMessage(trailer);
+                const auto verified = provider.Verify(keyId, scope, message, trailer.subspan(52, 64));
+                if (verified.HasError())
+                    return Result<void>::Failure(MakeError(SafeVerifierError(verified.ErrorValue())));
+                return Result<void>::Success();
+            } catch (const std::bad_alloc &) {
+                return Result<void>::Failure(MakeError(SaveErrors::ArchiveAllocationFailed));
+            } catch (...) {
+                // A foreign verifier may throw private details instead of returning a typed result.
+                return Result<void>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
+            }
+        }
     }  // namespace
 
     /** @copydoc AdmitSignedSaveArchive */
@@ -95,8 +118,17 @@ namespace Horo::Runtime {
                                                         const std::span<const std::byte> trustedScope,
                                                         SaveArchiveSignatureProvider *provider, const SaveArchiveReader &reader,
                                                         const std::size_t maximumArchiveBytes) {
+        if (trustedScope.empty())
+            return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionInvalid));
+        return SaveSignatureAdmission{policy, trustedScope, provider}.Admit(std::move(archive), reader, maximumArchiveBytes);
+    }
+
+    /** @copydoc SaveSignatureAdmission::Admit */
+    Result<ValidatedSaveArchive> SaveSignatureAdmission::Admit(std::vector<std::byte> archive, const SaveArchiveReader &reader,
+                                                               const std::size_t maximumArchiveBytes) const {
         using enum SaveSignaturePolicy;
-        if (trustedScope.empty() || trustedScope.size() > 4'096 || (policy != Disabled && policy != Optional && policy != Required))
+        if ((policy != Disabled && trustedScope.empty()) || trustedScope.size() > 4'096 ||
+            (policy != Disabled && policy != Optional && policy != Required))
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionInvalid));
         auto trailer = Preflight(archive, maximumArchiveBytes);
         if (trailer.HasError())
@@ -107,20 +139,10 @@ namespace Horo::Runtime {
         } else {
             if (policy == Disabled)
                 return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::SignatureDisallowed));
-            if (provider == nullptr)
+            if (verifier == nullptr)
                 return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
-            if (!provider->SupportsEd25519())
-                return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
-            std::array<std::uint8_t, 16> keyId{};
-            for (std::size_t i = 0; i < keyId.size(); ++i)
-                keyId[i] = std::to_integer<std::uint8_t>(trailer.Value().bytes[34 + i]);
-            const auto message = SignatureMessage(trailer.Value().bytes);
-            const auto verified = [&] {
-                const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
-                return provider->Verify(keyId, trustedScope, message, trailer.Value().bytes.subspan(52, 64));
-            }();
-            if (verified.HasError())
-                return Result<ValidatedSaveArchive>::Failure(MakeError(SafeVerifierError(verified.ErrorValue())));
+            if (const auto verified = VerifySignature(*verifier, trustedScope, trailer.Value().bytes); verified.HasError())
+                return Result<ValidatedSaveArchive>::Failure(verified.ErrorValue());
         }
         // Reader checks the signed digest against exact archive bytes before metadata or payload decode.
         return reader.Read(std::make_shared<const std::vector<std::byte>>(std::move(archive)));

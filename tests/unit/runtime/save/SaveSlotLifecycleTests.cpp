@@ -1,6 +1,8 @@
 #include "Horo/Foundation/Logging/LogContext.h"
 #include "SaveSlotLifecycleTestSupport.h"
 
+#include <stdexcept>
+
 using namespace Horo::Runtime::SaveSlotLifecycleTest;
 
 TEST_CASE("Slot lifecycle import publishes new ownership and generation and survives reopen", "[runtime][save][lifecycle]") {
@@ -286,23 +288,6 @@ namespace {
         std::size_t calls{};
     };
 
-    std::vector<std::byte> Signed(std::vector<std::byte> bytes) {
-        const auto payloadBytes = GetLittleEndian<std::uint64_t>(bytes, 16);
-        PutLittleEndian(bytes, 24, std::uint32_t{SaveArchiveSignedTrailerByteLength});
-        bytes.resize(SaveArchivePreambleByteLength + payloadBytes + SaveArchiveSignedTrailerByteLength);
-        const auto preamble = std::span<const std::byte>{bytes}.first(SaveArchivePreambleByteLength);
-        const auto payload = std::span<const std::byte>{bytes}.subspan(SaveArchivePreambleByteLength, payloadBytes);
-        const auto hash = ComputeArchiveContentHash(preamble, payload);
-        const auto trailer = SaveArchivePreambleByteLength + payloadBytes;
-        PutBytes(bytes, trailer, hash.value.bytes);
-        PutLittleEndian(bytes, trailer + 32, std::uint16_t{1});
-        bytes.at(trailer + 34) = std::byte{7};
-        PutLittleEndian(bytes, trailer + 50, std::uint16_t{64});
-        PutBytes(bytes, trailer + 52, hash.value.bytes);
-        PutBytes(bytes, trailer + 84, hash.value.bytes);
-        return bytes;
-    }
-
     /** @brief Proves required-signature denial precedes semantics and any catalog mutation. */
     void RejectUnsigned(Fixture &fixture, const std::vector<std::byte> &bytes) {
         const auto unsignedSource = std::make_shared<const std::vector<std::byte>>(bytes);
@@ -339,6 +324,7 @@ TEST_CASE("Required signature policy verifies untrusted source then signs and re
     fixture.Import(10, signedSource);
     const auto sourceBytes = fixture.ExportBytes(10);
     CHECK(fixture.host.signCalls == 1);
+    CHECK(fixture.host.verifierLookupSuppressed);
     CHECK(ReadOwned(sourceBytes).Signature().algorithm == SaveArchiveSignatureAlgorithm::Ed25519);
     CHECK(sourceBytes != signedSource);
     const auto sourceEntry = fixture.Index().entries.front();
@@ -364,6 +350,17 @@ TEST_CASE("Required signature policy verifies untrusted source then signs and re
         REQUIRE(error.cause.Get());
         CHECK(error.cause.Get()->code.Value() == SaveErrors::DiagnosticUnsupported.code.Value());
         CHECK(error.cause.Get()->message == SaveErrors::DiagnosticUnsupported.summary);
+        CHECK(fixture.Index().entries == std::vector{sourceEntry});
+    }
+    SECTION("A throwing signer cannot publish or expose its diagnostic") {
+        fixture.host.signer = [](std::vector<std::byte>) -> Result<std::vector<std::byte>> {
+            CHECK(Log::DiagnosticsSuppressed());
+            throw std::runtime_error("private signer failure");
+        };
+        const auto failed = fixture.owner->Execute(fixture.Copy(10, 11));
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == SaveErrors::ProtectionUnavailable.code.Value());
+        CHECK(failed.ErrorValue().message == SaveErrors::ProtectionUnavailable.summary);
         CHECK(fixture.Index().entries == std::vector{sourceEntry});
     }
     SECTION("Signer cannot return unsigned output") {

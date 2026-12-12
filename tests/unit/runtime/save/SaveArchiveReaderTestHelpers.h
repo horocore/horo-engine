@@ -40,6 +40,24 @@ namespace Horo::Runtime::ArchiveReaderTest {
             bytes[offset + index] = static_cast<std::byte>(values[index]);
     }
 
+    /** @brief Builds a deterministic signed envelope for mock verifiers only. */
+    inline std::vector<std::byte> Signed(std::vector<std::byte> bytes) {
+        const auto payloadBytes = GetLittleEndian<std::uint64_t>(bytes, 16);
+        PutLittleEndian(bytes, 24, std::uint32_t{SaveArchiveSignedTrailerByteLength});
+        bytes.resize(SaveArchivePreambleByteLength + payloadBytes + SaveArchiveSignedTrailerByteLength);
+        const auto preamble = std::span<const std::byte>{bytes}.first(SaveArchivePreambleByteLength);
+        const auto payload = std::span<const std::byte>{bytes}.subspan(SaveArchivePreambleByteLength, payloadBytes);
+        const auto hash = ComputeArchiveContentHash(preamble, payload);
+        const auto trailer = SaveArchivePreambleByteLength + payloadBytes;
+        PutBytes(bytes, trailer, hash.value.bytes);
+        PutLittleEndian(bytes, trailer + 32, std::uint16_t{1});
+        bytes.at(trailer + 34) = std::byte{7};
+        PutLittleEndian(bytes, trailer + 50, std::uint16_t{64});
+        PutBytes(bytes, trailer + 52, hash.value.bytes);
+        PutBytes(bytes, trailer + 84, hash.value.bytes);
+        return bytes;
+    }
+
     inline void PutString(std::vector<std::byte> &bytes, const std::size_t offset, const std::string_view value) {
         for (std::size_t index = 0; index < value.size(); ++index)
             bytes[offset + index] = static_cast<std::byte>(static_cast<unsigned char>(value[index]));

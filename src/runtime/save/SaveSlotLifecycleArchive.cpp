@@ -2,6 +2,7 @@
 #include "SaveSlotLifecycleInternal.h"
 
 #include <algorithm>
+#include <new>
 
 namespace Horo::Runtime::SaveSlotLifecycleDetail {
     namespace {
@@ -71,7 +72,11 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
         const auto key = EncodeSaveNamespaceKey(scope.name);
         if (key.HasError())
             return Result<ValidatedSaveArchive>::Failure(key.ErrorValue());
-        auto admitted = AdmitSignedSaveArchive(std::move(bytes), policy.signature, key.Value().Bytes(), host.Verifier(),
+        auto *verifier = [&host] {
+            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+            return host.Verifier();
+        }();
+        auto admitted = AdmitSignedSaveArchive(std::move(bytes), policy.signature, key.Value().Bytes(), verifier,
                                                SaveArchiveReader{policy.archiveLimits}, policy.archiveLimits.maximumArchiveBytes);
         if (admitted.HasError())
             return admitted;
@@ -156,7 +161,14 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
         std::vector<std::byte> bytes(written.Value().Bytes().begin(), written.Value().Bytes().end());
         if (policy.signature == SaveSignaturePolicy::Required) {
             auto signedArchive = InvokeSaveSlotHost([&host, &bytes, &policy] {
-                return host.SignDestination(std::move(bytes), policy.destination);
+                try {
+                    return host.SignDestination(std::move(bytes), policy.destination);
+                } catch (const std::bad_alloc &) {
+                    return Result<std::vector<std::byte>>::Failure(MakeError(SaveErrors::StorageAllocationFailed));
+                } catch (...) {
+                    // Host signing failures cannot publish or expose foreign exception text.
+                    return Result<std::vector<std::byte>>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
+                }
             });
             if (signedArchive.HasError())
                 return Result<SaveStorageWrite>::Failure(signedArchive.ErrorValue());
