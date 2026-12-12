@@ -31,6 +31,11 @@ namespace Horo::Runtime {
     };
 
     namespace {
+        /** @brief Keeps child occurrences and ordinary dependencies consistent regardless of their admission order. */
+        [[nodiscard]] bool ConflictsWithChild(const SceneAssetDependency &dependency, const SceneChildDefinitionReference &child) noexcept {
+            return dependency.id == child.asset && dependency.expectedType.Value() != "core.scene";
+        }
+
         /** @brief Copies cold authored values before swapping a completed growth allocation.
          * Checked-library element moves can allocate inside noexcept; growth copies instead of relocating them. */
         template <class T> void AppendDetached(std::vector<T> &values, const T &value) {
@@ -53,6 +58,11 @@ namespace Horo::Runtime {
 
         [[nodiscard]] Result<void> Failure(const ErrorCodeDescriptor &code, std::string message) {
             return Result<void>::Failure(MakeError(code, std::move(message)));
+        }
+
+        /** @brief Uses the same typed conflict for ordinary and implicit child Scene dependencies. */
+        [[nodiscard]] Result<void> DependencyConflict() {
+            return Failure(SceneErrors::ConflictingAssetDependency, "Runtime scene requires one asset identity with conflicting types.");
         }
 
         [[nodiscard]] bool ValidPrimitive(const PrimitiveMeshDescriptor &primitive) noexcept {
@@ -480,7 +490,12 @@ namespace Horo::Runtime {
         if (!dependency.id.IsValid() || dependency.expectedType.Value().empty())
             return Failure(SceneErrors::InvalidAssetDependency,
                            "Runtime scene asset dependency must have a non-zero identity and valid type.");
-        auto &dependencies = MutableStorage().assetDependencies;
+        auto &data = MutableStorage();
+        if (data.childScenes && std::ranges::any_of(*data.childScenes, [&dependency](const auto &child) {
+            return ConflictsWithChild(dependency, child);
+        }))
+            return DependencyConflict();
+        auto &dependencies = data.assetDependencies;
         const auto found = std::ranges::find(dependencies, dependency.id, [](const SceneAssetDependency &value) {
             return value.id;
         });
@@ -489,7 +504,7 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         }
         if (found->expectedType != dependency.expectedType)
-            return Failure(SceneErrors::ConflictingAssetDependency, "Runtime scene requires one asset identity with conflicting types.");
+            return DependencyConflict();
         return Result<void>::Success();
     }
 
@@ -525,7 +540,12 @@ namespace Horo::Runtime {
         if (!child.occurrence.IsValid() || !child.asset.IsValid() || !child.definition.IsValid() || child.definition == id_ ||
             child.revision.value == 0 || child.payloadDigest == Sha256Digest{})
             return Failure(SceneErrors::InvalidDefinition, "Scene child requires exact nonzero identity, revision and digest.");
-        auto &storage = MutableStorage().childScenes;
+        auto &data = MutableStorage();
+        if (std::ranges::any_of(data.assetDependencies, [&child](const auto &dependency) {
+            return ConflictsWithChild(dependency, child);
+        }))
+            return DependencyConflict();
+        auto &storage = data.childScenes;
         if (!storage)
             storage.emplace(std::size_t{0});
         auto &children = *storage;
