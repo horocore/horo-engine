@@ -110,6 +110,34 @@ namespace Horo::Character::Detail {
             return std::min(1.0, c / (approach + std::sqrt(discriminant)));
         }
 
+        /** @brief Hold unresolved pairs and only those followers whose path intersects a newly held start.
+         * A member loses its remaining motion at most once. Each new hold needs a check against movers
+         * only, so no unordered pair is tested twice here. Unchanged paths already passed the last sweep.
+         */
+        inline void HoldBlockedChain(std::span<Member> members, std::span<const double> scale) noexcept {
+            std::array<std::size_t, MaximumMembers> pending{};
+            std::size_t count{};
+            const auto moving = [&](std::size_t i) {
+                return members[i].fraction > 0 && members[i].travel != Math::Vec3{};
+            };
+            const auto hold = [&](std::size_t i) {
+                members[i].fraction = 0;
+                members[i].blocked = true;
+                pending[count++] = i;
+            };
+            for (std::size_t i = 0; i < members.size(); ++i) {
+                if (scale[i] < 1 && moving(i))
+                    hold(i);
+            }
+            for (std::size_t next = 0; next < count; ++next) {
+                const auto &obstacle = members[pending[next]];
+                for (std::size_t i = 0; i < members.size(); ++i) {
+                    if (moving(i) && Impact(members[i], obstacle, false) < 1)
+                        hold(i);
+                }
+            }
+        }
+
         /** @brief Each pass reads one immutable set of trajectories, then shortens interacting paths simultaneously. */
         [[nodiscard]] inline Result<void> Solve(std::span<Member> members, bool verifyOnly = false) {
             for (unsigned pass = 0; pass <= MaximumPasses; ++pass) {
@@ -123,7 +151,7 @@ namespace Horo::Character::Detail {
                             return Result<void>::Failure(MakeError(CharacterErrors::PlacementInvalid, "Peer capsules already overlap."));
                         if (fraction >= 1)
                             continue;
-                        if (verifyOnly || pass == MaximumPasses)
+                        if (verifyOnly)
                             return Result<void>::Failure(MakeError(CharacterErrors::PlacementInvalid, "Unsafe peer trajectory."));
                         changed = true;
                         scale[i] = std::min(scale[i], fraction);
@@ -132,6 +160,10 @@ namespace Horo::Character::Detail {
                 }
                 if (!changed)
                     break;
+                if (pass == MaximumPasses) {
+                    HoldBlockedChain(members, scale);
+                    break;
+                }
                 for (std::size_t i = 0; i < members.size(); ++i) {
                     members[i].fraction *= scale[i];
                     members[i].blocked |= scale[i] < 1;

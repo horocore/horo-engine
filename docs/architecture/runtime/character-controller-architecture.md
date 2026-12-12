@@ -1055,7 +1055,15 @@ sweep. The earlier incoming root limits both travel fractions. The smaller
 skin provides stopping clearance. All members apply the minimum fractions
 simultaneously after a pass. At most eight shortening passes run, followed
 by an exact physical-radius check. This costs at most 2,016 pair checks per
-pass and requires fixed stack storage. No controller observes a partially
+pass and requires fixed stack storage.
+
+A long queue can propagate a stop by only one controller per pass. If the
+physical-radius check still finds incoming pairs, the solver holds the
+remaining movers in those pairs at their starts. It then holds any mover
+whose path would enter a newly stationary capsule. Each member can enter
+this queue once, with at most 2,016 extra pair checks in total. Other paths
+keep their solved travel. Holds expire with the attempt, so the queue can
+advance when its leader moves next tick. No controller observes a partially
 committed neighbor.
 
 The ordinary movement solver consumes the shortened velocity for this attempt
