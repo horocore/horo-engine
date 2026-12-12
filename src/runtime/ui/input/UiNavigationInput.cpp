@@ -401,7 +401,7 @@ namespace Horo::Runtime::Ui {
         output.presentation = presentation_;
         if (output.status != UiNavigationInputStatus::Active)
             return Result<UiNavigationInputFrame>::Success(output);
-        if (!router.IsContextActive(context)) {
+        if (router.Snapshot().focusLostThisFrame || !router.IsContextActive(context)) {
             Suspend();
             output.status = UiNavigationInputStatus::Blocked;
             return Result<UiNavigationInputFrame>::Success(output);

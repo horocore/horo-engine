@@ -311,6 +311,36 @@ namespace Horo::Runtime::Ui {
             CHECK_FALSE(fixture.Commit(900).focus);
         }
 
+        TEST_CASE("Same-frame focus recovery cancels a pending gamepad switch and requires neutral navigation",
+                  "[runtime_ui][navigation][lifecycle][glyph]") {
+            Fixture fixture;
+            fixture.Begin().SetKey(Input::Key::Enter, true);
+            REQUIRE(fixture.Commit(1).requests[0]);
+            fixture.Begin().SetKey(Input::Key::Enter, false);
+            REQUIRE(fixture.input.Collector().SetGamepadButton(fixture.pad, Input::GamepadButton::DPadDown, true));
+            const auto pending = fixture.Commit(2);
+            REQUIRE(pending.focus);
+            REQUIRE(pending.presentation.modality == Input::InputModality::KeyboardMouse);
+            const auto slot = fixture.FocusSlot();
+
+            fixture.Begin().SetWindowState({.focused = false});
+            fixture.input.Collector().SetWindowState({.focused = true});
+            CHECK(fixture.Commit(3).status == UiNavigationInputStatus::Blocked);
+            REQUIRE(fixture.Begin().SetGamepadButton(fixture.pad, Input::GamepadButton::DPadDown, true));
+            const auto held = fixture.Commit(800);
+            CHECK_FALSE(held.focus);
+            CHECK(fixture.FocusSlot() == slot);
+            CHECK(held.presentation.modality == Input::InputModality::KeyboardMouse);
+            CHECK(fixture.actions.QueuedCount() == 1);
+
+            REQUIRE(fixture.Begin().SetGamepadButton(fixture.pad, Input::GamepadButton::DPadDown, false));
+            fixture.Commit(801);
+            REQUIRE(fixture.Begin().SetGamepadButton(fixture.pad, Input::GamepadButton::DPadDown, true));
+            CHECK(fixture.Commit(802).focus.has_value());
+            fixture.Begin();
+            CHECK(fixture.Commit(902).presentation.device == fixture.pad);
+        }
+
         TEST_CASE("Top modal graph and Input preemption neutralize held actions and preserve restoration",
                   "[runtime_ui][navigation][modal]") {
             Fixture fixture;
