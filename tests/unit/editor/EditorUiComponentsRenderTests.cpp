@@ -2349,3 +2349,45 @@ TEST_CASE("Float settings capture exact model values and both native step sizes"
     CHECK(resolved.Text(resolved.controls.front().name) == "Eşik##ms");
     CHECK(resolved.controls.front().value.kind == UiAccessibilityValueKind::None);
 }
+
+TEST_CASE("Completed control metadata reports only the final focus after a pointer transfer",
+          "[unit][editor][gui][accessibility][metadata][focus]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const bool observedTarget = GENERATE(true, false);
+    ImVec2 target{};
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Focus transfer");
+        static_cast<void>(Ui::Button({.label = "First"}));
+        if (observedTarget)
+            static_cast<void>(Ui::Button({.label = "Next"}));
+        else
+            static_cast<void>(ImGui::Button("Next"));
+        target = GImGui->LastItemData.Rect.GetCenter();
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    REQUIRE(capture.Frame().controls.size() == (observedTarget ? 2 : 1));
+    REQUIRE(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+
+    gui.io->AddMousePosEvent(target.x, target.y);
+    RenderImGuiFrame(draw);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    RenderImGuiFrame(draw);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == (observedTarget ? 2 : 1));
+    REQUIRE(gui.context->NavId != frame.controls.front().item);
+    CHECK_FALSE(frame.controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+    if (observedTarget) {
+        REQUIRE(gui.context->NavId == frame.controls.back().item);
+        CHECK(frame.controls.back().state.Has(UiAccessibilityStateFlag::Focused));
+    }
+}

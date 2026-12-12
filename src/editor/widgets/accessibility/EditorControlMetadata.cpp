@@ -69,7 +69,7 @@ namespace Horo::Editor::Detail {
             });
         }
 
-        /** @brief Projects framework-owned focus and disablement without introducing another mutable focus store. */
+        /** @brief Projects per-item focusability and disablement, leaving final focus to the frame boundary. */
         UiAccessibilityState ObservedState(const UiAccessibilityState extra) noexcept {
             const auto ownedFlags =
                 UiAccessibilityStateFlag::Disabled | UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::Focused;
@@ -79,8 +79,6 @@ namespace Horo::Editor::Detail {
                 flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Disabled);
             if (!(itemFlags & (ImGuiItemFlags_NoNav | ImGuiItemFlags_Disabled)))
                 flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focusable);
-            if (ImGui::IsItemFocused())
-                flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focused);
             return UiAccessibilityState{flags};
         }
     }  // namespace
@@ -158,8 +156,19 @@ namespace Horo::Editor::Detail {
             writing = 1 - writing;
             hasCompleted = true;
             active = false;
+            auto &buffer = buffers[completed];
             if (context && context->Hooks.Size > MaximumContextHooks)
-                buffers[completed].status = EditorControlMetadataStatus::InvalidInput;
+                buffer.status = EditorControlMetadataStatus::InvalidInput;
+            if (buffer.status != EditorControlMetadataStatus::Complete || !context || !context->NavWindow || !context->NavId)
+                return;
+
+            // Later items can take focus after an earlier one was observed. Only the final window/item pair owns it.
+            for (auto &control : std::span{buffer.controls}.first(buffer.count)) {
+                if (control.window == context->NavWindow->ID && control.item == context->NavId) {
+                    control.state.flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focused);
+                    break;
+                }
+            }
         }
 
         /** @brief Validates and copies one real item; no partial inventory escapes a rejected frame. */
