@@ -45,6 +45,7 @@ namespace Horo::Prefab {
                                          &PrefabErrors::ComponentCountExceeded,
                                          &PrefabErrors::PayloadTooLarge,
                                          &PrefabErrors::ReferenceCountExceeded,
+                                         &PrefabErrors::DependencyClosureCapacityExceeded,
                                          &PrefabErrors::NestedPlacementCountExceeded,
                                          &PrefabErrors::HierarchyDepthExceeded,
                                          &PrefabErrors::CookPayloadTooLarge,

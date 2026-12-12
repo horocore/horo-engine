@@ -184,6 +184,25 @@ namespace Horo::Prefab::MetricTest {
         }
     }  // namespace
 
+    TEST_CASE("Prefab cook metrics distinguish dependency closure overflow from failure", "[prefab][prefab-metrics]") {
+        Recorder recorder;
+        Sources sources{recorder.handles};
+        const auto resolver = sources.Resolver(recorder.handles);
+        const auto registry = sources.registry.Snapshot();
+        const auto target = AssetCookTargetId::Parse("linux-x64").Value();
+        PrefabTemplateCookOptions options{};
+        options.resourceLimits.maximumAssets = 0;
+        const auto rejected = CookPrefabTemplate(resolver, registry, Test::Asset(2), {}, target, Limits(), options);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DependencyClosureCapacityExceeded.code.Value());
+        options.resourceLimits.maximumAssets = 1;
+        REQUIRE(CookPrefabTemplate(resolver, registry, Test::Asset(2), {}, target, Limits(), options).HasValue());
+        recorder.Flush();
+        CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Overflow) == 1);
+        CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Failed) == 0);
+        CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Success) == 1);
+    }
+
     TEST_CASE("Prefab metrics measure real canonical stages and external cache outcomes", "[prefab][prefab-metrics]") {
         Recorder recorder;
         Sources sources{recorder.handles};
