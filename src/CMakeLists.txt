@@ -868,6 +868,7 @@ target_compile_features(HoroNetworkStreamingInterest PUBLIC cxx_std_20)
 target_link_libraries(HoroNetworkStreamingInterest PUBLIC HoroEngine::NetworkRuntime HoroEngine::WorldStreaming)
 
 add_library(HoroPlayTopologyApplication STATIC
+        application/network/PlayPreviewWorkspace.cpp
         application/network/PlayTopology.cpp
         application/network/PlayTopologyCodec.cpp
         application/network/PlayTopologyStore.cpp)

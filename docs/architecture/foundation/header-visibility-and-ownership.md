@@ -1835,6 +1835,15 @@ hosts opt into complete capability preflight and revision/generation revalidatio
 as described in Networking Architecture. The generated staged header consumer and
 `HoroPlayTopologyPublicHeaderConsumer` verify this additive target boundary.
 
+## NET-008.5 Preview workspace ownership
+
+`HoroEngine::PlayTopologyApplication` owns `Horo/Application/PlayPreviewWorkspace.h`.
+The native publication implementation stays private to this target. Existing
+topology callers need no source changes. Hosts opt in by supplying a private
+machine-wide scratch root, a current plan and a fresh run identity. Release
+requires terminal evidence for every child. Retained diagnostics identify
+abandoned runs. `HoroPlayTopologyPublicHeaderConsumer` covers the new header.
+
 ## PKG-001.9 Package Activation Composition
 
 `HoroPackageLifecycle` alone owns `Horo/Packages/PackageLifecycle.h` and
