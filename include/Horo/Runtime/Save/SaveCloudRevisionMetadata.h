@@ -73,6 +73,12 @@ namespace Horo::Runtime {
     [[nodiscard]] SaveCloudHeadRelation CompareSaveCloudHeads(const SaveCloudHead &local, const SaveCloudHead &remote,
                                                               std::span<const SaveCloudPublicationHead> ancestors) noexcept;
 
+    /** @brief Verified presentation metadata. Never use device clocks to order publications. */
+    struct SaveCloudCopySummary final {
+        std::uint64_t savedAtUnixMilliseconds{};
+        std::uint64_t playTimeNanoseconds{};
+    };
+
     /** @brief Display-safe result for two verified saves at an exact catalog revision. */
     struct SaveCloudConflictSnapshot final {
         SaveGameSlotId slot;
@@ -82,6 +88,8 @@ namespace Horo::Runtime {
         std::uint64_t cloudRevision{};
         SaveCloudHeadRelation relation{SaveCloudHeadRelation::Unproven};
         bool equivalentGameplay{};
+        SaveCloudCopySummary local;
+        SaveCloudCopySummary remote;
     };
 
     struct SaveCloudProviderIdentityTag;

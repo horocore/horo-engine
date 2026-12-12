@@ -317,13 +317,16 @@ namespace Horo::Runtime {
             return Response::Failure(relation.ErrorValue());
         if (const auto pending = CheckCancellation(cancellation); pending.HasError())
             return Response::Failure(pending.ErrorValue());
-        return Response::Success({.slot = localHead.slot,
-                                  .localGeneration = localHead.generation,
-                                  .remoteGeneration = remoteHead.generation,
-                                  .catalogRevision = current.Index().revision,
-                                  .cloudRevision = current.Metadata().revision,
-                                  .relation = relation.Value(),
-                                  .equivalentGameplay = localHead.state == remoteHead.state});
+        return Response::Success(
+            {.slot = localHead.slot,
+             .localGeneration = localHead.generation,
+             .remoteGeneration = remoteHead.generation,
+             .catalogRevision = current.Index().revision,
+             .cloudRevision = current.Metadata().revision,
+             .relation = relation.Value(),
+             .equivalentGameplay = localHead.state == remoteHead.state,
+             .local = {entry->publication.savedAtUnixMilliseconds, entry->publication.playTimeNanoseconds},
+             .remote = {remote.Value().Header().capturedAtUnixMilliseconds, remote.Value().Header().playTimeNanoseconds}});
     }
 
     /** @copydoc SaveSlotLifecycle::ReadCloudPublication */

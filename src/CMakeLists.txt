@@ -366,6 +366,7 @@ target_link_libraries(HoroSaveReleaseVerification PUBLIC HoroEngine::Runtime Hor
 
 add_library(HoroSaveCloudTransport STATIC
         application/cloud_save/CloudSaveConflict.cpp
+        application/cloud_save/CloudSaveConflictPresentation.cpp
         application/cloud_save/CloudSaveMutationJournal.cpp
         application/cloud_save/CloudSaveReplayQueue.cpp
         application/cloud_save/CloudSaveTransport.cpp

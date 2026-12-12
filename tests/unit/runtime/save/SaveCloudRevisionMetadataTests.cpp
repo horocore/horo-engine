@@ -1,3 +1,4 @@
+#include "Horo/Application/CloudSaveConflictPresentation.h"
 #include "Horo/Application/CloudSaveMutationJournal.h"
 #include "Horo/Application/CloudSaveReplayQueue.h"
 #include "Horo/Application/CloudSaveTransport.h"
@@ -107,6 +108,42 @@ namespace Horo::Runtime {
             auto snapshot = backend.requests.Query(handle);
             REQUIRE(snapshot.HasValue());
             return std::move(snapshot).Value();
+        }
+
+        TEST_CASE("Cloud panel retry is an intent, never implicit resolution", "[unit][save][cloud-transport][panel]") {
+            using namespace Application;
+            using Status = CloudSavePanelStatus;
+            using Action = CloudSavePanelAction;
+            CloudSaveConflictPresenter presenter;
+            const CloudSavePanelPolicy rules{true, true, true, true};
+            for (const auto status :
+                 {Status::Unavailable, Status::SignedOut, Status::Offline, Status::Quota, Status::Synced, Status::Syncing}) {
+                const auto shown = presenter.Publish(status, rules);
+                REQUIRE(shown.HasValue());
+                const auto &view = shown.Value();
+                CHECK(view->status == status);
+                CHECK_FALSE(view->comparison);
+                CHECK_FALSE(view->Allows(Action::KeepBoth));
+                CHECK_FALSE(view->Allows(Action::KeepLocal));
+                CHECK_FALSE(view->Allows(Action::KeepRemote));
+                CHECK(view->initialFocus == Action::Defer);
+                const auto retry = presenter.Submit(view, Action::Retry);
+                if (status == Status::Offline || status == Status::Quota) {
+                    REQUIRE(retry.HasValue());
+                    CHECK(std::holds_alternative<CloudSaveRetry>(retry.Value()));
+                } else {
+                    CHECK(retry.HasError());
+                    const auto closed = presenter.Submit(view, Action::Defer);
+                    REQUIRE(closed.HasValue());
+                    CHECK(std::holds_alternative<CloudSaveDeferred>(closed.Value()));
+                }
+                CHECK(presenter.Submit(view, Action::Defer).HasError());
+            }
+            const auto view = presenter.Publish(Status::Offline, {}).Value();
+            CHECK_FALSE(view->Allows(Action::Retry));
+            CHECK(presenter.Publish(Status::Review, rules).HasError());
+            CHECK(presenter.Submit(view, Action::Defer).HasError());
+            CHECK(presenter.Publish(static_cast<Status>(255), rules).HasError());
         }
 
         TEST_CASE("Cloud head comparison separates publication history from gameplay equivalence", "[unit][save][cloud-conflict]") {
@@ -1613,6 +1650,44 @@ namespace Horo::Runtime {
                 REQUIRE(snapshot.HasValue());
                 return snapshot.Value();
             };
+            SECTION("Detached cloud status cannot retain or accidentally confirm a previous choice") {
+                using namespace Application;
+                using Status = CloudSavePanelStatus;
+                using Action = CloudSavePanelAction;
+                CloudSaveConflictPresenter presenter;
+                const auto initial = observe(candidate);
+                const auto review = transport.ReviewConflict(*fixture.owner, download.Value(), initial, target, expected.Value());
+                REQUIRE(review.HasValue());
+                const CloudSavePanelPolicy rules{.keepBoth = true, .keepRemote = true, .retry = true};
+                const auto shown = presenter.Publish(Status::Review, rules, &review.Value());
+                REQUIRE(shown.HasValue());
+                const auto &view = shown.Value();
+                REQUIRE(view->comparison);
+                CHECK(view->comparison->localGeneration == *target.generation);
+                CHECK(view->comparison->remoteGeneration == review.Value().Comparison().remoteGeneration);
+                CHECK(view->comparison->local.savedAtUnixMilliseconds ==
+                      expected.Value().Index().entries.front().publication.savedAtUnixMilliseconds);
+                CHECK(view->comparison->remote.savedAtUnixMilliseconds == header.capturedAtUnixMilliseconds);
+                CHECK(view->initialFocus == Action::Defer);
+                CHECK(view->Allows(Action::KeepBoth));
+                CHECK_FALSE(view->Allows(Action::KeepLocal));
+                CHECK(view->Allows(Action::KeepRemote));
+                CHECK(presenter.Submit(view, Action::KeepLocal).HasError());
+                CHECK(presenter.Submit(view, static_cast<Action>(255)).HasError());
+                const auto refreshed = presenter.Publish(Status::Review, rules, &review.Value());
+                REQUIRE(refreshed.HasValue());
+                CHECK(presenter.Submit(view, Action::KeepRemote).HasError());
+                const auto confirmed = presenter.Submit(refreshed.Value(), Action::KeepRemote);
+                REQUIRE(confirmed.HasValue());
+                REQUIRE(std::holds_alternative<CloudSaveManualConfirmation>(confirmed.Value()));
+                const auto &command = std::get<CloudSaveManualConfirmation>(confirmed.Value());
+                CHECK(command.choice == Choice::KeepRemote);
+                CHECK(presenter.Submit(refreshed.Value(), Action::KeepRemote).HasError());
+                const auto pending = transport.BeginResolution(34, command, candidate.size() + 128);
+                REQUIRE(pending.HasValue());
+                CHECK(pending.Value().Request().Handle().Id() != download.Value().Request().Handle().Id());
+                CHECK(fixture.ExportBytes(10) == original);
+            }
             SECTION("Resolution rechecks both heads after consent before publishing a causal successor") {
                 const Tests::OwnedTestDirectory directory{"save-cloud-resolution"};
                 auto storage = Platform::CreateNativeImmutableFileStorage(directory.Path(), "evidence");

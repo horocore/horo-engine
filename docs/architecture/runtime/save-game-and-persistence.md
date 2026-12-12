@@ -1725,6 +1725,21 @@ a fresh transaction, not a half-old/half-new binding.
 
 ## Host Environments, Account State And Cloud
 
+The host owns one `CloudSaveConflictPresenter` per review surface. Publish a new
+status whenever a binding, policy, provider observation or catalog changes. Only
+the immutable `CloudSavePanelView` goes to the panel. Local and remote generation,
+save time and play duration are display facts. Clock skew cannot select a winner.
+The host enables choices only after checking product permissions, provider
+capabilities and recovery storage.
+
+Focus starts on defer. Retry requests a new observation, with no inherited
+confirmation. The owner submits the exact displayed publication and an explicit
+action once. An accepted manual confirmation still goes through
+`CloudSaveTransport::BeginResolution` and `ResolveConflict` to recheck the remote
+revision, payload and local generation. On stale evidence refresh both summaries
+and ask for a new decision. Distinct but logically equal generations can remain
+unsynchronized without prompting for an automatic replacement.
+
 | Host | Required behavior |
 |---|---|
 | PIE | Unique `EnvironmentStorageId` sandbox or bounded virtual store; never writes production slots, account profile or canonical .horo documents |
