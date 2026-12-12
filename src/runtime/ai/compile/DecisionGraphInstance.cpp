@@ -8,7 +8,7 @@
 namespace Horo::AI {
     /** @copydoc DecisionGraphInstance::CopyActiveTasks */
     std::size_t DecisionGraphInstance::CopyActiveTasks(const std::span<DecisionActiveTask> output) const noexcept {
-        if (owner_ != std::this_thread::get_id() || evaluating_ || shutdown_)
+        if (!Available() || evaluating_)
             return 0;
         std::size_t count{};
         for (std::size_t index = 0; index < occurrences_.size(); ++index) {

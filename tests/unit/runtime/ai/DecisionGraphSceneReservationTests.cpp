@@ -238,9 +238,21 @@ namespace Horo::AI {
                 CHECK(child.execution == fixture.probe.tasks[index]);
             }
             CHECK(active.decisionTasks[0].execution != active.decisionTasks[2].execution);
-            CHECK(inspect(2).decisionTasks.empty());
-            CHECK(fixture.probe.starts == 2);
-            CHECK(fixture.probe.resumes == 2);
+            SECTION("the next decision finishes both branches") {
+                CHECK(inspect(2).decisionTasks.empty());
+                CHECK(fixture.probe.starts == 2);
+                CHECK(fixture.probe.resumes == 2);
+            }
+            SECTION("withdrawn providers cannot report live tasks between decision ticks") {
+                fixture.admission->store(false, std::memory_order_release);
+                const auto withdrawn = runtime.CaptureAgentInspectionAtSafePoint(live.Value()->View(), agent, {});
+                REQUIRE(withdrawn.HasValue());
+                CHECK(withdrawn.Value().decisionTasks.empty());
+                CHECK(withdrawn.Value().omittedDecisionTasks == 0);
+                CHECK(active.decisionTasks.size() == 4);
+                CHECK(fixture.probe.resumes == 0);
+                CHECK(fixture.probe.aborts == 0);
+            }
         }
 
         TEST_CASE("A suspended cooked decision resumes under the same Scene agent generation",
