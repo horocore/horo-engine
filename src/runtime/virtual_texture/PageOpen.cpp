@@ -227,7 +227,7 @@ namespace Horo::VirtualTexture {
                 return Generation::Failure(key.ErrorValue());
             if (root.artifact.cacheKeyDigest != key.Value().digest)
                 return Generation::Failure(MakeError(PageIntegrityFailed));
-            auto candidate = Detail::GenerationBuilder::Begin(encoding);
+            auto candidate = Detail::GenerationBuilder::Begin(plan.Value(), encoding);
             candidate->manifest = {request.asset, key.Value(), request.generation, std::move(root.envelope), root.artifact.payload.size()};
             const auto count = static_cast<std::size_t>(header.packs);
             candidate->packs.reserve(count);

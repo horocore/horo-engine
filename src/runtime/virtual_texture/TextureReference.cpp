@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/TextureReference.h"
 
+#include "TextureCompatibility.h"
+
 #include <algorithm>
 #include <string>
 
@@ -57,19 +59,28 @@ namespace Horo::VirtualTexture {
                                                const std::uint64_t currentSourceRevision, const TargetProfile &profile,
                                                const TextureTier admitted) {
         using Return = Result<ImportPlan>;
-        if (const auto valid = ValidateField(reference); valid.HasError())
-            return Return::Failure(valid.ErrorValue());
-        if (!source || source->asset != reference.asset)
+        if (!source)
             return Return::Failure(MakeError(ImportErrors::InvalidSource, reference.asset.ToString() + " No matching texture source."));
-        if (admitted != reference.required)
-            return Return::Failure(MakeError(ImportErrors::Unsupported, reference.asset.ToString() + " Required tier is not admitted."));
         auto plan = ValidateImport(*source, currentSourceRevision, profile);
         if (plan.HasError())
             return plan;
-        if (reference.semantic != source->settings.semantic || reference.address != source->settings.address ||
-            reference.mips != source->settings.mips)
-            return Return::Failure(MakeError(ImportErrors::Unsupported,
-                reference.asset.ToString() + " Sampling intent does not match the selected source settings."));
+        if (auto match = Detail::MatchTextureReference(reference, plan.Value(), admitted); match.HasError())
+            return Return::Failure(match.ErrorValue());
         return plan;
+    }
+
+    /** @copydoc Detail::MatchTextureReference */
+    Result<void> Detail::MatchTextureReference(const TextureReference &reference, const ImportPlan &image, const TextureTier admitted) {
+        if (auto valid = ValidateField(reference); valid.HasError())
+            return valid;
+        if (image.asset != reference.asset)
+            return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, reference.asset.ToString() + " No matching texture source."));
+        if (admitted != reference.required)
+            return Result<void>::Failure(MakeError(ImportErrors::Unsupported, reference.asset.ToString() + " Required tier is not admitted."));
+        if (reference.semantic != image.settings.semantic || reference.address != image.settings.address ||
+            reference.mips != image.settings.mips)
+            return Result<void>::Failure(MakeError(ImportErrors::Unsupported,
+                reference.asset.ToString() + " Sampling intent does not match the selected source settings."));
+        return Result<void>::Success();
     }
 }  // namespace Horo::VirtualTexture

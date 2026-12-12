@@ -380,4 +380,71 @@ namespace Horo::VirtualTexture {
         CHECK(delayed.loads == 2);
         CHECK(PageProvider::Open(delayed.published, fixture.Selection(), fixture.limits).HasValue());
     }
+
+    TEST_CASE("A texture descriptor retains only verified metadata across cook and cold activation", "[vtx][provider][descriptor]") {
+        ProviderFixture fixture;
+        std::array<std::byte, 12> rgba{};
+        auto &source = fixture.source;
+        source.width = 3;
+        source.format = PixelFormat::Rgba8;
+        source.settings.semantic = Semantic::SrgbColor;
+        source.settings.address = AddressMode::Repeat;
+        source.settings.border = 1;
+        source.pixels = rgba;
+        fixture.limits.maximumPageBytes = 66 * 66 * 4;
+        fixture.generation = CookPageGeneration(source, 3, fixture.profile, fixture.options, fixture.cache).Value();
+        std::weak_ptr<const PageGeneration> owner = fixture.generation;
+        std::shared_ptr<PageProvider> provider;
+        SECTION("sealed source") { provider = fixture.Create(); }
+        SECTION("reopened publication") {
+            Assets::MemoryAssetProvider selection;
+            fixture.Publish(selection);
+            auto opened = PageProvider::Open(selection, fixture.Selection(), fixture.limits);
+            REQUIRE(opened.HasValue());
+            provider = std::move(opened).Value();
+        }
+        const TextureReference slot{source.asset, Semantic::SrgbColor, AddressMode::Repeat, MipPolicy::FullChain, TextureTier::Atlas};
+        const auto description = provider->Describe(slot, TextureTier::Atlas);
+        REQUIRE(description.HasValue());
+        const auto &descriptor = description.Value();
+        CHECK(descriptor.generation == fixture.generation->manifest.digest);
+        fixture.generation.reset();
+        provider->Shutdown();
+        CHECK(provider->Describe(slot, TextureTier::Atlas).HasError());
+        provider.reset();
+        CHECK(owner.expired());
+        CHECK(descriptor.image.asset == source.asset);
+        CHECK(descriptor.image.sourceRevision == 3);
+        CHECK(descriptor.image.profile.target == fixture.profile.target);
+        CHECK(descriptor.image.profile.revision == fixture.profile.revision);
+        CHECK(descriptor.image.width == 3);
+        CHECK(descriptor.image.height == 1);
+        CHECK(descriptor.image.mipCount == 2);
+        CHECK(descriptor.image.pageCount == 2);
+        CHECK(descriptor.image.format == PixelFormat::Rgba8);
+        CHECK(descriptor.image.settings.border == 1);
+        CHECK(descriptor.image.settings.pageSize == 64);
+        CHECK(descriptor.image.settings.semantic == Semantic::SrgbColor);
+        CHECK(descriptor.image.settings.address == AddressMode::Repeat);
+        CHECK(descriptor.codec == PageCodec::Deflate);
+        CHECK(descriptor.pageBytes == 66 * 66 * 4);
+        CHECK(descriptor.tier == TextureTier::Atlas);
+        CHECK(descriptor.limits.maximumPageBytes == descriptor.pageBytes);
+    }
+
+    TEST_CASE("Incompatible slots cannot authorize a provider descriptor", "[vtx][provider][descriptor]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        TextureReference slot{fixture.source.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Sparse};
+        auto tier = TextureTier::Sparse;
+        SECTION("unknown asset") { slot.asset = Assets::AssetId::FromBytes({99}); }
+        SECTION("wrong semantic") { slot.semantic = Semantic::LinearColor; }
+        SECTION("different addressing") { slot.address = AddressMode::Repeat; }
+        SECTION("different mips") { slot.mips = MipPolicy::BaseOnly; }
+        SECTION("unavailable") { tier = TextureTier::Unavailable; }
+        SECTION("unqualified sparse binding") { tier = TextureTier::Atlas; }
+        SECTION("matching unknown tier") { slot.required = tier = static_cast<TextureTier>(99); }
+        REQUIRE(provider->Describe(slot, tier).HasError());
+        CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
 }  // namespace Horo::VirtualTexture

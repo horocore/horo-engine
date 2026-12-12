@@ -1,5 +1,7 @@
 #include "Horo/VirtualTexture/PageProvider.h"
 
+#include "TextureCompatibility.h"
+
 #include <algorithm>
 #include <map>
 #include <new>
@@ -143,6 +145,26 @@ namespace Horo::VirtualTexture {
             if (cancellation.IsCancellationRequested())
                 return Return::Failure(MakeError(ExtractionCancelled));
             return Return::Success(std::shared_ptr<PageProvider>(new PageProvider(std::move(state))));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    /** @copydoc PageProvider::Describe */
+    Result<TextureDescriptor> PageProvider::Describe(const TextureReference &reference, const TextureTier admitted) const {
+        using Return = Result<TextureDescriptor>;
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        const auto &generation = *state->generation;
+        try {
+            if (auto match = Detail::MatchTextureReference(reference, generation.image, admitted); match.HasError())
+                return Return::Failure(match.ErrorValue());
+            TextureDescriptor descriptor{generation.image, generation.manifest.digest, generation.encoding.Codec(),
+                                         generation.encoding.PageBytes(), admitted, state->limits};
+            if (state->closed.load())
+                return Return::Failure(MakeError(PageReadErrors::Closed));
+            return Return::Success(std::move(descriptor));
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(ImportErrors::Capacity));
         }

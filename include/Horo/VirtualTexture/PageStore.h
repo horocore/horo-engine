@@ -52,11 +52,12 @@ namespace Horo::VirtualTexture {
             Admission() {}
         };
 
-        /** @brief Begins a private cook candidate. Only the cook worker can supply admission. */
-        explicit PageGeneration(Admission, PageEncoding plan) : encoding(plan) {}
+        /** @brief Begins a private candidate from validated source or manifest geometry. */
+        explicit PageGeneration(Admission, const ImportPlan &source, PageEncoding plan) : image(source), encoding(plan) {}
         PageGeneration(const PageGeneration &) = delete;
         PageGeneration &operator=(const PageGeneration &) = delete;
 
+        ImportPlan image; /**< Verified metadata retained independently of the borrowed pixel span. */
         PageEncoding encoding;
         PageArtifact manifest;
         std::vector<PageArtifact> packs;

@@ -37,8 +37,8 @@ namespace Horo::VirtualTexture::Detail {
 
     /** @brief Keeps mutable candidates inside cook and verification workers. */
     struct GenerationBuilder final {
-        static std::shared_ptr<PageGeneration> Begin(PageEncoding encoding) {
-            return std::make_shared<PageGeneration>(PageGeneration::Admission{}, encoding);
+        static std::shared_ptr<PageGeneration> Begin(const ImportPlan &image, PageEncoding encoding) {
+            return std::make_shared<PageGeneration>(PageGeneration::Admission{}, image, encoding);
         }
 
         static PageEncoding Restore(const ImportRequest &source, const TargetProfile &profile, std::size_t bytes) {

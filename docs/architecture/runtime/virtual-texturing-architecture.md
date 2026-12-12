@@ -163,6 +163,13 @@ worker path reads the whole selected generation before admission.
 Cancellation or a missing, stale or invalid artifact discards the private
 candidate. The host rechecks selection before replacing the active provider.
 Only this texture's IDs are indexed. No provider lookup occurs after admission.
+During binding preparation, `Describe` checks a durable VTR1 slot and its
+host-qualified tier against the same settings used at source import. The
+returned snapshot contains the target profile, geometry, semantic, pixel
+layout, codec, page size in bytes, active limits and manifest digest. It
+retains no source pixels, provider or pack bytes. The owner must check
+freshness again before consuming a prepared binding.
+
 A worker completes a move-only reservation against its exact manifest digest,
 coordinate and operation ID. Full Assets loads and page reservations share
 one outstanding limit. Decoded pages and whole envelopes have separate byte

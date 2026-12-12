@@ -185,7 +185,9 @@ namespace Horo::VirtualTexture {
             if (plan.HasError())
                 return CookResult::Failure(plan.ErrorValue());
 
-            auto result = Detail::GenerationBuilder::Begin(plan.Value());
+            const ImportPlan image{request.asset, request.sourceRevision, profile, request.settings, request.width,
+                                   request.height, request.format, layout.mipCount, layout.pageCount};
+            auto result = Detail::GenerationBuilder::Begin(image, plan.Value());
             result->pages.reserve(pages);
             result->packs.reserve(packs);
             const Detail::ManifestInputs inputs{request, profile, options, result->encoding, ComputeSha256(request.pixels)};

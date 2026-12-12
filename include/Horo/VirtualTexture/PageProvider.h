@@ -7,6 +7,7 @@
 
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/VirtualTexture/PageStore.h"
+#include "Horo/VirtualTexture/TextureReference.h"
 
 #include <atomic>
 
@@ -30,6 +31,16 @@ namespace Horo::VirtualTexture {
         std::size_t maximumOutstanding{};
         std::size_t maximumPageBytes{};
         std::size_t maximumAssetBytes{};
+    };
+
+    /** @brief Detached sampling and storage description for a single verified publication. */
+    struct TextureDescriptor final {
+        ImportPlan image; /**< Geometry, channel layout, sampling settings and immutable target capabilities. */
+        Sha256Digest generation;
+        PageCodec codec;
+        std::size_t pageBytes{};
+        TextureTier tier;
+        PageProviderLimits limits;
     };
 
     /** @brief Trusted selection and bounded inventory supplied by a package or project publication owner. */
@@ -102,6 +113,15 @@ namespace Horo::VirtualTexture {
         Open(const Assets::IAssetProvider &published, const PageOpenRequest &request, PageProviderLimits limits,
              const CancellationToken &cancellation = {});
         ~PageProvider() override;
+
+        /**
+         * @brief Resolves a durable texture slot against the current sealed metadata without source pixels.
+         * @param reference Required asset, sampling intent and tier from the owning document.
+         * @param admitted Host-qualified tier for this composition.
+         * @return Owned descriptor or an identity, compatibility or lifecycle failure.
+         * @details Call during binding preparation. The result keeps no provider or page data alive.
+         */
+        [[nodiscard]] Result<TextureDescriptor> Describe(const TextureReference &reference, TextureTier admitted) const;
 
         /**
          * @brief Reserves one exact page without decoding or waiting for worker capacity.
