@@ -38,6 +38,7 @@ add_library(HoroAudioDsp STATIC
         audio/dsp/AmbisonicDecoder.cpp
         audio/dsp/DisjointAudioDSPStorage.h
         audio/dsp/SpatialVoiceProvider.cpp
+        audio/dsp/HrtfVoice.cpp
         audio/dsp/AlgorithmicReverbNode.cpp
         audio/dsp/SpeakerLayoutConverter.cpp
         audio/dsp/CoreStereoSpatialRenderer.cpp

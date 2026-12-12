@@ -1474,6 +1474,21 @@ Reference scenes verify attenuation, listener rotation, cone transitions, render
 spread/width, actual Doppler PCM, teleport limits, block partition invariance,
 malformed-input rejection, bounded EOF and callback allocation/free counts.
 
+### Binaural voice filtering
+
+`HrtfBank` copies a supplied, revisioned grid of causal ear responses on
+control. Measurements include arrival delays. Profile selection, personalization
+and conversion to the mix rate precede preparation. No catalog is bundled.
+`HrtfVoice` renders mono to stereo at this rate and uses bilinear angular
+interpolation with a periodic azimuth seam. Each movement ramps from the
+current filter over the admitted frame count, including mid-ramp changes.
+Compact and full tiers accept up to 32 and 128 taps respectively. Neither tier
+truncates filters. Coefficients, per-voice bytes and filter products have
+separate budgets. Drain with one fewer silent frame than the grid tap count.
+An unavailable optional provider can use the existing core stereo fallback
+only if stereo panning satisfies the requested capability. A hard binaural
+requirement fails admission in that case.
+
 ### First-order Ambisonic decoding
 
 `HoroAudioDsp` accepts explicit ACN/SN3D W,Y,Z,X fields through
