@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Runtime/Scene/SceneAnimationRuntime.h"
 
 #include <atomic>
@@ -52,6 +53,30 @@ namespace Horo::Runtime {
             SceneAnimationRuntimeConfig config_;
         };
     }  // namespace
+
+    TEST_CASE("Cancelled clip discovery stops before envelope work and leaves the next request independent",
+              "[animation][scene][binding][assets]") {
+        DeterministicClock clock;
+        auto scheduler = FrameScheduler::Create(clock).Value();
+        CancellationSource lifetime;
+        auto runtime = SceneAnimationRuntime::Create(Config(scheduler->DispatchSource(), lifetime.Token())).Value();
+        REQUIRE(runtime->Startup(lifetime.Token()).HasValue());
+        auto participant = runtime->MakeActivationParticipant();
+        const auto type = Assets::AssetTypeId::Parse("core.animation.clip").Value();
+        const RuntimeSceneAssetView truncated{Assets::AssetId::FromBytes({7}), &type, {}};
+        CancellationSource request;
+        request.RequestCancellation();
+        const auto cancelled = participant->DiscoverDependencies(truncated, request.Token(), 1);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == "animation.asset.cancelled");
+        const auto retry = participant->DiscoverDependencies(truncated, {}, 1);
+        REQUIRE(retry.HasError());
+        CHECK(retry.ErrorValue().code.Value() == "asset.cook.malformed_artifact");
+        runtime->Shutdown();
+        const auto retired = participant->DiscoverDependencies(truncated, request.Token(), 1);
+        REQUIRE(retired.HasError());
+        CHECK(retired.ErrorValue().code.Value() == "animation.asset.unavailable");
+    }
 
     TEST_CASE("Animation cold owner binds the actual already active GUI-style issuer without granting dispatch",
               "[animation][scene][binding]") {

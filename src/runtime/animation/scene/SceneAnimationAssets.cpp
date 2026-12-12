@@ -137,6 +137,10 @@ namespace Horo::Runtime::AnimationSceneInternal {
     Result<Artifact> ReadArtifact(const RuntimeSceneView &scene, std::span<const RuntimeGroupAssetLease> group,
                                   Assets::AssetDependency expected, const AssetCookTargetId &target, const A::AnimationCookedContext &codec,
                                   std::optional<Sha256Digest> expectedPayload) {
+        if (codec.cancellation.IsCancellationRequested())
+            return Result<Artifact>::Failure(MakeError(A::AnimationAssetErrors::Cancelled));
+        if (!codec.accepting)
+            return Result<Artifact>::Failure(MakeError(A::AnimationAssetErrors::Unavailable));
         Assets::AssetCookLimits envelopeLimits;
         envelopeLimits.maximumArtifactBytes = static_cast<std::size_t>(codec.limits.bytes) + 4096;
         if (const auto found = std::ranges::find(group, expected.id,
@@ -246,6 +250,8 @@ namespace Horo::Runtime::AnimationSceneInternal {
                 return Return::Failure(MakeError(A::AnimationAssetErrors::Unsupported));
             return Return::Success({});
         }
+        if (cancellation.IsCancellationRequested())
+            return Return::Failure(MakeError(A::AnimationAssetErrors::Cancelled));
         Assets::AssetCookLimits envelopeLimits;
         envelopeLimits.maximumArtifactBytes = 64U * 1024U * 1024U + 4096U;
         auto artifact = CheckArtifact(Assets::DecodeCookedArtifact(asset.bytes, envelopeLimits), {asset.id, *asset.type}, target, {});
