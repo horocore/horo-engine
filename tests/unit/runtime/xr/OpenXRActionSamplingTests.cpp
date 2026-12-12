@@ -92,6 +92,34 @@ namespace {
         CHECK(stale.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
     }
 
+    TEST_CASE("OpenXR hot-plug sampling rejects overlapping device slots before native queries", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        REQUIRE(fixture.Create().HasValue());
+        const auto session = fixture.session.Request().candidate;
+        const auto plan = fixture.Plan();
+        std::array devices{fixture.Device(), fixture.Device()};
+        devices[1].role = XRTrackedDeviceRole::RightController;
+        SECTION("both roles claim the same attachment") {}
+        SECTION("a disconnected generation overlaps its replacement") {
+            devices[1].state = XRTrackedDeviceState::Disconnected;
+            ++devices[0].id.slot.generation;
+        }
+        REQUIRE(fixture.owner.Sync(session).HasValue());
+        const auto calls = fixture.session.script.calls.size();
+        const auto conflict = fixture.owner.Sample(session, plan, devices);
+        REQUIRE(conflict.HasError());
+        CHECK(conflict.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
+        CHECK(fixture.session.script.calls.size() == calls);
+
+        ++devices[1].id.slot.index;
+        CHECK(fixture.owner.Sample(session, plan, devices).HasError());
+        REQUIRE(fixture.owner.Sync(session).HasValue());
+        const auto recovered = fixture.owner.Sample(session, plan, devices);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value().Actions().size() == 1);
+        CHECK(recovered.Value().Actions().front().device == devices[0].id);
+    }
+
     TEST_CASE("OpenXR continuity includes pose-only and haptic-only controllers", "[xr][openxr][actions]") {
         ActionFixture fixture{false};
         const auto role = XRTrackedDeviceRole::RightController;

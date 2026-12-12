@@ -54,11 +54,16 @@ namespace Horo::XR::OpenXRInternal {
             devices.size() > XRTrackingSnapshotHardLimits::MaximumDevices)
             return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
         for (std::size_t index = 0; index < devices.size(); ++index) {
-            if (auto identity = ValidateXRSessionObject(devices[index].id, owner_); identity.HasError())
+            const auto &device = devices[index];
+            if (auto identity = ValidateXRSessionObject(device.id, owner_); identity.HasError())
                 return Result<ScalarPlan>::Failure(identity.ErrorValue());
-            if (devices[index].role >= XRTrackedDeviceRole::Count || devices[index].state >= XRTrackedDeviceState::Count ||
-                (devices[index].role != XRTrackedDeviceRole::GenericTracker &&
-                 std::ranges::find(devices.first(index), devices[index].role, &XRTrackedDeviceRecord::role) != devices.first(index).end()))
+            // A hot-plug packet cannot bind two roles or generations to the same physical slot.
+            const auto conflicts = [&](const XRTrackedDeviceRecord &prior) {
+                return prior.id.slot.index == device.id.slot.index ||
+                       (device.role != XRTrackedDeviceRole::GenericTracker && prior.role == device.role);
+            };
+            if (device.role >= XRTrackedDeviceRole::Count || device.state >= XRTrackedDeviceState::Count ||
+                std::ranges::any_of(devices.first(index), conflicts))
                 return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
         }
         ScalarPlan result;
