@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 #include <span>
+#include <string>
 #include <thread>
 
 namespace Horo::XR {
@@ -94,6 +95,36 @@ namespace Horo::XR {
         REQUIRE(frame.Commit().HasValue());
         CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
+    }
+
+    TEST_CASE("XR projection rejects ambiguous action indices before registering the source", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        const Input::ActionDescriptor first{Input::ActionId{"accept"}, Input::ActionValueType::Digital, fixture.action.context};
+        const auto limit = XRActionBindingLimits::MaximumNameBytes;
+        const Input::ActionDescriptor last{Input::ActionId{std::string(limit, 'z')}, first.valueType, first.context};
+        const Input::ActionDescriptor oversized{Input::ActionId{std::string(limit + 1, 'z')}, first.valueType, first.context};
+        REQUIRE(fixture.router.SetActionMap({first, last, oversized}).HasValue());
+        const auto port = fixture.Port();
+        XRResolvedActionBindings plan{1, {{first.id, first.context, first.valueType, {1}}, {last.id, last.context, last.valueType, {1}}}};
+        auto invalid = plan;
+        SECTION("same-kind bindings in reverse order would route a press to a different action") {
+            std::swap(invalid.bindings.front(), invalid.bindings.back());
+        }
+        SECTION("duplicate semantic action") {
+            invalid.bindings.back().action = first.id;
+        }
+        SECTION("registered action name exceeds the XR schema limit") {
+            invalid.bindings.back().action = oversized.id;
+        }
+        const auto rejected = XRInputProjection::Prepare(port, invalid);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
+
+        const auto valid = XRInputProjection::Create(port, fixture.session, plan, 4);
+        REQUIRE(valid.HasValue());
+        fixture.CommitProjection(1, port, valid.Value());
+        CHECK(fixture.router.ReadAction(fixture.context, first.id).pressed);
+        CHECK_FALSE(fixture.router.ReadAction(fixture.context, last.id).down);
     }
 
     TEST_CASE("XR analog plans require a controller role before reserving an Input source", "[unit][xr][input]") {

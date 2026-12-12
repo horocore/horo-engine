@@ -1,6 +1,6 @@
 #include "Horo/XR/XRActionBindings.h"
 
-#include "XRControllerRole.h"
+#include "XRBindingValidation.h"
 
 #include <algorithm>
 #include <limits>
@@ -64,9 +64,8 @@ namespace Horo::XR {
                     std::ranges::count(schema.registeredActions, action.action, &Input::ActionDescriptor::id) != 1)
                     return Incompatible(
                         "XR action metadata must match one exact registered Input action; Input remains the semantic authority.");
-                if (!action.action.IsValid() || !action.context.IsValid() || action.set.value == 0 || !Controller(action.role) ||
-                    !ValueType(action.valueType) || action.action.Value().size() > XRActionBindingLimits::MaximumNameBytes ||
-                    action.context.Value().size() > XRActionBindingLimits::MaximumNameBytes)
+                if (!BindingInternal::ValidNames(action.action, action.context) || action.set.value == 0 || !Controller(action.role) ||
+                    !ValueType(action.valueType))
                     return Invalid(
                         "XR actions require registered bounded action/context identities, controller roles and supported value types.");
                 if (std::ranges::find(schema.actions.first(index), action.action, &XRActionDeclaration::action) !=

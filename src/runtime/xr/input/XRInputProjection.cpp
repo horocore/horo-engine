@@ -1,7 +1,7 @@
 #include "Horo/XR/XRInputProjection.h"
 
 #include "Horo/XR/XRErrors.h"
-#include "XRControllerRole.h"
+#include "XRBindingValidation.h"
 
 #include <algorithm>
 #include <bitset>
@@ -46,6 +46,11 @@ namespace Horo::XR {
         std::vector<Input::ActionDescriptor> schemas;
         schemas.reserve(plan.bindings.size());
         for (const auto &binding : plan.bindings) {
+            // The snapshot carries binding indices. Reordering here would silently change their meaning.
+            if (!BindingInternal::ValidNames(binding.action, binding.context) ||
+                (!schemas.empty() && schemas.back().id.Value() >= binding.action.Value()))
+                return Result<XRInputProjection>::Failure(
+                    MakeError(XRErrors::TrackingSnapshotInvalid, "XR bindings require bounded names and unique actions in canonical order."));
             if (binding.role >= XRTrackedDeviceRole::Count || ActionKind(binding.valueType) == XRTrackedActionKind::Count)
                 return Result<XRInputProjection>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             if (!BindingInternal::Controller(binding.role))
