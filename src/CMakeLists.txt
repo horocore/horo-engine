@@ -589,10 +589,10 @@ target_link_libraries(HoroRuntime PUBLIC HoroEngine::SceneIdentity HoroEngine::F
         HoroEngine::SaveCanonicalData HoroEngine::SaveCatalog
         PRIVATE nlohmann_json::nlohmann_json utf8proc miniz)
 
-add_library(HoroSaveInteraction STATIC runtime/save/SaveCommands.cpp)
+add_library(HoroSaveInteraction STATIC runtime/save/SaveCommands.cpp runtime/save/SaveGameBrowser.cpp)
 add_library(HoroEngine::SaveInteraction ALIAS HoroSaveInteraction)
 target_compile_features(HoroSaveInteraction PUBLIC cxx_std_20)
-target_link_libraries(HoroSaveInteraction PUBLIC HoroEngine::Runtime HoroEngine::SaveManagerProjection)
+target_link_libraries(HoroSaveInteraction PUBLIC HoroEngine::Runtime HoroEngine::SaveManagerProjection HoroEngine::UiAccessibilityTypes)
 
 add_library(HoroSaveAutomation STATIC
     runtime/save/SaveAutosaveScheduler.cpp

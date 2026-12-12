@@ -472,6 +472,7 @@ horo_configure_target_header_boundary(HoroSaveCatalog PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroSaveManagerProjection PUBLIC_HEADERS Horo/Runtime/Save/SaveManagerProjection.h)
 horo_configure_target_header_boundary(HoroSaveInteraction PUBLIC_HEADERS
     Horo/Runtime/Save/SaveCommands.h
+    Horo/Runtime/Save/SaveGameBrowser.h
 )
 horo_configure_target_header_boundary(HoroSaveAutomation PUBLIC_HEADERS
     Horo/Runtime/Save/SaveAutosaveScheduler.h

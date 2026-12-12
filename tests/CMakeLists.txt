@@ -5503,7 +5503,9 @@ add_executable(HoroRuntimeSaveStoragePolicyTests
 target_compile_features(HoroRuntimeSaveStoragePolicyTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveStoragePolicyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroRuntimeSaveStoragePolicyTests PRIVATE HoroEngine::Runtime)
-add_executable(HoroRuntimeSaveCommandsTests unit/runtime/save/SaveCommandsTests.cpp)
+add_executable(HoroRuntimeSaveCommandsTests
+        unit/runtime/save/SaveCommandsTests.cpp
+        unit/runtime/save/SaveGameBrowserTests.cpp)
 target_compile_features(HoroRuntimeSaveCommandsTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveCommandsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroRuntimeSaveCommandsTests PRIVATE HoroEngine::SaveInteraction)

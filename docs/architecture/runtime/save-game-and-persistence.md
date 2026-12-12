@@ -1538,7 +1538,18 @@ loses its delivery history.
 Runtime owns the command error descriptors shared by diagnostics and gameplay
 checkpoints. The catalog owns validation errors for its detached values.
 
-Queries use stable slot-identity order, bounded exact-byte filters and pages. A
+Games can open a `SaveGameBrowser` from the current projection and command host
+revision. Map directional controls to `Move` and draw each `Item` with its list
+role, focus state and localized status. Treat display names as user content.
+Pass a conflicted selection to the host for review. The browser never chooses a
+winner. Capture an intent on an explicit action and submit it through the host's
+`SaveCommands` authority. Confirm only the prompt currently on screen. Reject
+stale prompts and refresh the projection before trying again.
+
+Queries default to stable slot-identity order with bounded exact-byte filters and
+pages. Optional name, save-time and play-duration sorts use slot identity to
+break ties. On refresh use `RefreshSelection` to rediscover a slot. If its
+generation changed, present the new details before accepting a new action. A
 continuation cursor binds the exact namespace/binding/catalog/publication revisions
 and filter; a changed publication requires a fresh query. Load/delete intents carry
 those same revisions plus the selected slot's exact generation. The latest view
