@@ -3874,7 +3874,11 @@ worker leases and outstanding intent batches are transient and never serialized.
 
 The owner can opt an admitted EQS execution into a bounded preview. The preview
 samples stable generator indices across the generated list and reports completed
-test decisions, normalized contributions, and the ranked winner prefix. It omits
+test decisions, normalized contributions, and the ranked winner prefix. Live and
+authoring previews count each evaluated candidate once by final score status,
+including candidates outside the sample. Cache hits and read-authorized outputs
+omit this breakdown. Native snapshot consumers must rebuild for the added counters.
+The preview omits
 raw provider readings, context values, actor handles, and provider error text.
 An explicit owner grant allows generated world points to be drawn. Reads mark
 retired authority as stale and suppress point geometry in that state. The copied

@@ -11,6 +11,7 @@
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Foundation/Sha256.h"
 
+#include <array>
 #include <memory>
 
 namespace Horo::AI {
@@ -253,6 +254,19 @@ namespace Horo::AI {
         std::vector<QueryCandidateScore> winners;      /**< Ranking prefix up to the configured sample bound. */
         std::optional<QueryFailureDiagnostic> failure; /**< Representative terminal diagnostic, without provider data. */
         bool reusedCachedResult{}; /**< Counts and winners came from an exact cache hit. Stage rows come from evaluated runs. */
+        /** @brief Final score status totals over all evaluated candidates, including unsampled rows.
+         * @details Remains zero for cache hits and outputs requiring read authorization.
+         */
+        std::array<std::size_t, static_cast<std::size_t>(QueryScoreStatus::InvalidScore) + 1> outcomeCounts{};
+
+        /** @brief Adds one fully evaluated candidate to the preview totals.
+         * @param status Final scoring outcome, independent of how many tests ran.
+         */
+        void RecordOutcome(const QueryScoreStatus status) noexcept {
+            const auto index = static_cast<std::size_t>(status);
+            if (index < outcomeCounts.size())
+                ++outcomeCounts[index];
+        }
     };
 
     /** @brief Scene-owner execution of one admitted tactical query with at most one retained provider result.

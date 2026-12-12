@@ -761,6 +761,7 @@ TEST_CASE("Environment Query workspace previews the saved native lattice from an
     CHECK(preview.evaluated == preview.generated);
     CHECK(preview.invalidCoordinates == 0);
     CHECK(preview.winnerCount == 100);
+    CHECK(preview.outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Eligible)] == preview.generated);
     CHECK(preview.winners.size() == QueryDebugCaptureSettings::MaximumSamples);
     CHECK(preview.stages.empty());
     REQUIRE(preview.candidates.size() == QueryDebugCaptureSettings::MaximumSamples);
@@ -949,6 +950,8 @@ TEST_CASE("Authoring preview ranks mixed path, distance and visibility evidence 
     CHECK(project.runtime.ActiveScene()->StructuralRevision() == structureRevision);
     CHECK(snapshot.generated == expectedGenerated);
     CHECK(snapshot.evaluated == expectedEvaluated);
+    CHECK(snapshot.outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Filtered)] == 2);
+    CHECK(snapshot.outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Eligible)] == expectedEvaluated - 2);
     REQUIRE(snapshot.candidates.size() == expectedEvaluated);
     REQUIRE(pathPoints.size() == expectedEvaluated);
     CHECK(snapshot.candidates.back().index == expectedGenerated - 1);

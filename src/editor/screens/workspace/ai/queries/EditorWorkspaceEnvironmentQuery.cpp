@@ -337,6 +337,23 @@ namespace Horo::Editor {
             return "workspace.environment_query.preview_invalid_score";
         }
 
+        /** @brief Summarizes the evaluated population independently of the visible sample and ranked prefix. */
+        void DrawQueryOutcomeCounts(const AI::QueryDebugSnapshot &snapshot, const ILocalizationService &localization,
+                                    const Theme::Fonts &fonts) {
+            std::string summary;
+            for (std::size_t index = 0; index < snapshot.outcomeCounts.size(); ++index) {
+                const auto count = snapshot.outcomeCounts[index];
+                if (!count)
+                    continue;
+                if (!summary.empty())
+                    summary += " / ";
+                const auto key = QueryPreviewStatusKey(static_cast<AI::QueryScoreStatus>(index));
+                summary += std::format("{} {}", localization.Get("editor", key), count);
+            }
+            if (!summary.empty())
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, summary, Theme::Muted(), fonts);
+        }
+
         /** @brief Shows every retained test fact for a candidate, using disclosure for multi-stage results. */
         void DrawQueryPreviewCandidate(const AI::QueryDebugSnapshot &snapshot, const AI::QueryDebugCandidate &candidate,
                                        const ILocalizationService &localization, const Theme::Fonts &fonts) {
@@ -420,6 +437,7 @@ namespace Horo::Editor {
                               text("workspace.environment_query.preview_shown"), snapshot.candidates.size(),
                               text("workspace.environment_query.preview_ranked"), snapshot.winnerCount),
                   Theme::Text());
+            DrawQueryOutcomeCounts(snapshot, localization, fonts);
             if (snapshot.reusedCachedResult && !snapshot.stale)
                 label(text("workspace.environment_query.live_reused_summary"), Theme::Muted());
             for (const auto &winner : snapshot.winners) {
@@ -490,6 +508,7 @@ namespace Horo::Editor {
                 if (const auto tested = testPoint(index, point); tested.HasError())
                     return Preview::Failure(tested.ErrorValue());
                 scores.push_back(scoring.plan.Evaluate(static_cast<std::uint32_t>(candidate), 0, facts));
+                snapshot.RecordOutcome(scores.back().status);
                 const auto sampled = snapshot.candidates.size();
                 if (sampled < samples && index == PreviewCandidateIndex(sampled, evaluated, samples))
                     RecordLatticePreviewSample(snapshot, scoring, scores.back(), point, facts);
@@ -1203,6 +1222,7 @@ namespace Horo::Editor {
                           text("workspace.environment_query.preview_ranked"), snapshot.winnerCount,
                           text("workspace.environment_query.preview_invalid_coordinates"), snapshot.invalidCoordinates),
               Theme::Text());
+        DrawQueryOutcomeCounts(snapshot, m_context.localization, m_context.theme.fonts);
         for (const auto &candidate : snapshot.candidates) {
             DrawQueryPreviewCandidate(snapshot, candidate, m_context.localization, m_context.theme.fonts);
             if (!candidate.point || preview.status != Ready || snapshot.stale)

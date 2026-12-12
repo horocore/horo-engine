@@ -1113,6 +1113,7 @@ namespace Horo::AI {
             CHECK(reusedInspection->generated == published->generated);
             CHECK(reusedInspection->evaluated == published->evaluated);
             CHECK(reusedInspection->winnerCount == published->winners.size());
+            CHECK(reusedInspection->outcomeCounts == QueryDebugSnapshot{}.outcomeCounts);
             REQUIRE(reusedInspection->winners.size() == 1);
             CHECK(reusedInspection->winners.front().itemIndex == published->winners.front().score.itemIndex);
             CHECK(reusedInspection->winners.front().scoreKey == published->winners.front().score.scoreKey);
@@ -1976,6 +1977,8 @@ namespace Horo::AI {
             const auto debug = query.Value()->ReadDebugSnapshot(view);
             REQUIRE(debug);
             CHECK(debug->terminalStatus == QueryExecutionStatus::Completed);
+            CHECK(debug->outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::ProviderFailed)] == 1);
+            CHECK(debug->outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Eligible)] == 1);
             REQUIRE(debug->stages.size() == 4);
             CHECK(debug->stages[0].score.stage == firstStage);
             CHECK(debug->stages[0].score.status == QueryScoreStatus::ProviderFailed);
@@ -2003,6 +2006,7 @@ namespace Horo::AI {
             CHECK(captured->candidates[0].index == 0);
             REQUIRE(captured->candidates[0].point);
             CHECK(captured->candidates[0].point->Millimeters()[0] == 1);
+            CHECK(captured->outcomeCounts[static_cast<std::size_t>(QueryScoreStatus::Eligible)] == 2);
             REQUIRE(captured->stages.size() == 1);
             CHECK(captured->stages[0].candidateIndex == 0);
             CHECK(captured->stages[0].score.contribution == 0.5);
@@ -2075,6 +2079,7 @@ namespace Horo::AI {
             CHECK(captured->terminalStatus == QueryExecutionStatus::Completed);
             CHECK(captured->evaluated == 2);
             CHECK(captured->winnerCount == (filtered ? 0 : 2));
+            CHECK(captured->outcomeCounts == QueryDebugSnapshot{}.outcomeCounts);
             if (filtered) {
                 REQUIRE(captured->failure);
                 CHECK(captured->failure->reason == QueryScoreStatus::Filtered);

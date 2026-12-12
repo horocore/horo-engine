@@ -471,6 +471,8 @@ namespace Horo::AI {
     /** @brief Scores one completed candidate against its reserved work allowance. */
     void QueryExecution::ScoreCandidate() {
         const auto score = scoring_.Evaluate(static_cast<std::uint32_t>(scores_.size()), 0, samples_);
+        if (debug_ && !result_.requiresOutputAuthorization)
+            debug_->RecordOutcome(score.status);
         if (auto *candidate = CurrentDebugCandidate()) {
             candidate->score = score;
             ++debugSample_;
