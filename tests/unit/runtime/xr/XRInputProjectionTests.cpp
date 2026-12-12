@@ -355,6 +355,40 @@ namespace Horo::XR {
         CHECK(replacementCommands.Consume(43) == Input::GameplayInputFrame{.tick = 43});
     }
 
+    TEST_CASE("XR projection retirement before gameplay capture revokes held and queued actions", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        constexpr Input::PlayerId player = 7;
+        auto assigned = fixture.router.ActionCollectionForPlayer(fixture.context, player);
+        REQUIRE(assigned.HasValue());
+        const auto port = std::move(assigned).Value();
+        auto created = XRInputProjection::Create(port, fixture.session, fixture.bindings, 4);
+        REQUIRE(created.HasValue());
+        auto projection = std::move(created).Value();
+        Input::GameplayInputFrameBuilder commands{{}, {}, fixture.action.id, {}};
+
+        SECTION("new press") {
+            fixture.CommitProjection(1, port, projection);
+        }
+        SECTION("pending press from a frame with no simulation tick") {
+            fixture.CommitProjection(1, port, projection);
+            commands.Capture(fixture.router, fixture.context, player);
+            fixture.CommitProjection(2, port, projection);
+        }
+
+        REQUIRE(port.ReadCollectedButton(fixture.action.id) == true);
+        REQUIRE(projection.Reset().HasValue());
+        CHECK(port.ReadCollectedButton(fixture.action.id) == false);
+        commands.Capture(fixture.router, fixture.context, player);
+        CHECK(commands.Consume(41) == Input::GameplayInputFrame{.tick = 41});
+        const auto revoked = fixture.router.ReadAction(fixture.context, fixture.action.id, player);
+        CHECK_FALSE(revoked.down);
+        CHECK_FALSE(revoked.released);
+
+        fixture.collector.BeginFrame(3);
+        fixture.router.BeginFrame(fixture.collector.Commit());
+        CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id, player).released);
+    }
+
     TEST_CASE("XR suspension drops pending commands and recovery uses the same source", "[unit][xr][input]") {
         ProjectionFixture fixture;
         const auto port = fixture.Port();

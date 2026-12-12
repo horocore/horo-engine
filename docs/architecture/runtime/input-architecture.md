@@ -344,7 +344,7 @@ next tick exactly once. A second capture of the same committed snapshot is
 ignored. Losing focus or gameplay context ownership clears both held values and
 pending edges so input cannot leak through a modal or resume later. A replacement
 context or binding revision, a backwards sample clock, an assignment change in the
-captured player scope or a committed withdrawal of a collected source clears the previous
+captured player scope or withdrawal of a collected source clears the previous
 capture before sampling the new frame. An unrelated player's reassignment
 preserves pending edges when the captured scope and its sources stay valid.
 A cutoff with no samples from a previously contributing source withdraws its
@@ -932,8 +932,9 @@ through the existing raw-snapshot publication and consumption ledger. Atomic rej
 cancellation, late callbacks and stale map/assignment/source/frame tokens cannot publish
 partial values. A device-bound append checks the staged raw snapshot, so disconnect or
 slot reuse returns a stale-source error before commit. Cancellation withholds routing
-until the next actual commit. A revoked
-registration remains reserved until a real neutral commit; its release evidence remains
+until the next actual commit. Revocation immediately withdraws held values and
+invalidates pending commands at the next gameplay capture. The registration
+remains reserved until a real neutral commit. Its release evidence remains
 readable during that frame. Replacement cannot become eligible before this boundary.
 Map/profile replacement invalidates registrations and requires the same neutral commit.
 

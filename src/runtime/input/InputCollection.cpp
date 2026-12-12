@@ -161,7 +161,7 @@ namespace Horo::Input {
         std::array<std::uint64_t, MaximumCollectedInputSources> generations{};
         for (std::size_t slot = 0; slot < sources.size(); ++slot) {
             const auto &source = sources[slot];
-            if (source.committed && source.context == context && (!player.has_value() || source.player == player) &&
+            if (source.committed && !source.retiring && source.context == context && (!player.has_value() || source.player == player) &&
                 source.configuration == router->impl_->configurationRevision && AssignmentCurrent(source.assignment))
                 generations[slot] = source.generation;
         }
@@ -178,6 +178,9 @@ namespace Horo::Input {
                                                             !AssignmentCurrent(source.assignment))
                 continue;
             const bool down = entry.current.active && (entry.current.x != 0.0F || entry.current.y != 0.0F);
+            // Revocation withdraws held values immediately. Keep release edges tied to their actual committed cutoff.
+            if (down && sources[entry.source].retiring)
+                continue;
             const bool previous = entry.previous.active && (entry.previous.x != 0.0F || entry.previous.y != 0.0F);
             value.x += entry.current.x;
             value.y += entry.current.y;
