@@ -47,16 +47,12 @@ namespace Horo::XR::OpenXRInternal {
         }
     }  // namespace
 
-    /** @copydoc OpenXRActionBindings::PrepareScalarPlan */
-    Result<OpenXRActionBindings::ScalarPlan> OpenXRActionBindings::PrepareScalarPlan(
-        const XRResolvedActionBindings &plan, const std::span<const XRTrackedDeviceRecord> devices) const {
-        if (plan.schemaVersion != schemaVersion_ || plan.bindings.size() > XRActionBindingLimits::MaximumActions ||
-            devices.size() > XRTrackingSnapshotHardLimits::MaximumDevices)
-            return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+    /** @copydoc OpenXRActionBindings::ValidateSamplingDevices */
+    Result<void> OpenXRActionBindings::ValidateSamplingDevices(const std::span<const XRTrackedDeviceRecord> devices) const {
         for (std::size_t index = 0; index < devices.size(); ++index) {
             const auto &device = devices[index];
             if (auto identity = ValidateXRSessionObject(device.id, owner_); identity.HasError())
-                return Result<ScalarPlan>::Failure(identity.ErrorValue());
+                return Result<void>::Failure(identity.ErrorValue());
             // A hot-plug packet cannot bind two roles or generations to the same physical slot.
             const auto conflicts = [&](const XRTrackedDeviceRecord &prior) {
                 return prior.id.slot.index == device.id.slot.index ||
@@ -64,8 +60,19 @@ namespace Horo::XR::OpenXRInternal {
             };
             if (device.role >= XRTrackedDeviceRole::Count || device.state >= XRTrackedDeviceState::Count ||
                 std::ranges::any_of(devices.first(index), conflicts))
-                return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+                return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
         }
+        return Result<void>::Success();
+    }
+
+    /** @copydoc OpenXRActionBindings::PrepareScalarPlan */
+    Result<OpenXRActionBindings::ScalarPlan> OpenXRActionBindings::PrepareScalarPlan(
+        const XRResolvedActionBindings &plan, const std::span<const XRTrackedDeviceRecord> devices) const {
+        if (plan.schemaVersion != schemaVersion_ || plan.bindings.size() > XRActionBindingLimits::MaximumActions ||
+            devices.size() > XRTrackingSnapshotHardLimits::MaximumDevices)
+            return Result<ScalarPlan>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+        if (auto valid = ValidateSamplingDevices(devices); valid.HasError())
+            return Result<ScalarPlan>::Failure(valid.ErrorValue());
         ScalarPlan result;
         for (std::size_t index = 0; index < plan.bindings.size(); ++index) {
             const auto &binding = plan.bindings[index];

@@ -718,6 +718,9 @@ namespace Horo::XR::OpenXRInternal {
                                            std::span<const XRActionBindingOverride> overrides,
                                            std::span<const NativeInteractionProfilePath> profiles,
                                            std::span<const NativeActionControlPath> controls, std::span<const NativePoseActionPath> poses);
+        /** @brief Fences role and slot ownership before pose or scalar sampling.
+         * @param devices Bounded runtime-issued records. @return Success or the first invalid device identity. */
+        [[nodiscard]] Result<void> ValidateSamplingDevices(std::span<const XRTrackedDeviceRecord> devices) const;
         /** @brief Copies bounded scalar provenance before foreign callbacks. @param plan Existing resolved plan.
          * @param devices Current runtime-owned source generations. @return Immutable local candidate metadata or validation failure. */
         [[nodiscard]] Result<ScalarPlan> PrepareScalarPlan(const XRResolvedActionBindings &plan,

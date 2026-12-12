@@ -1128,6 +1128,42 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.actions.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR pose sampling rejects overlapping head and controller identities before locating either source",
+              "[xr][native][poses][hotplug]") {
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare().HasValue());
+        fixture.Activate();
+        auto &actions = fixture.actions;
+        const auto session = actions.session.Request().candidate;
+        std::array devices{actions.Device(), actions.Device()};
+        auto &head = devices.back();
+        head.role = XRTrackedDeviceRole::Head;
+        head.capabilities = {};
+        head.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::HeadPose)] = true;
+        SECTION("one attachment is claimed by two roles") {
+            head.state = XRTrackedDeviceState::Tracked;
+        }
+        SECTION("the retired headset still occupies the replacement controller slot") {
+            head.state = XRTrackedDeviceState::Disconnected;
+            ++devices.front().id.slot.generation;
+        }
+        fixture.Sync();
+        const auto calls = actions.session.script.calls.size();
+        const auto rejected = actions.owner.SamplePoses(session, fixture.Time(), fixture.origin, devices);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
+        CHECK(actions.session.script.calls.size() == calls);
+
+        const auto current = std::span{devices}.first(1);
+        CHECK(actions.owner.SamplePoses(session, fixture.Time(), fixture.origin, current).HasError());
+        fixture.Sync();
+        const auto recovered = actions.owner.SamplePoses(session, fixture.Time(), fixture.origin, current);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value().Poses().size() == 1);
+        CHECK(recovered.Value().Poses().front().device == devices.front().id);
+        REQUIRE(actions.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR pose sampling rejects contradictory native flags stale origin and presentation-only time", "[xr][native][poses]") {
         TrackingFixture fixture;
         REQUIRE(fixture.Prepare().HasValue());

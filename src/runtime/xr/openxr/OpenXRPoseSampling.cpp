@@ -4,21 +4,6 @@
 #include <format>
 
 namespace Horo::XR::OpenXRInternal {
-    namespace {
-        /** @brief Validates bounded runtime-issued source provenance before the first native callback. */
-        Result<void> ValidateDevices(const std::span<const XRTrackedDeviceRecord> devices, const XRSessionId &owner) {
-            for (std::size_t index = 0; index < devices.size(); ++index) {
-                if (auto valid = ValidateXRSessionObject(devices[index].id, owner); valid.HasError())
-                    return Result<void>::Failure(valid.ErrorValue());
-                if (devices[index].role >= XRTrackedDeviceRole::Count || devices[index].state >= XRTrackedDeviceState::Count ||
-                    std::ranges::find(devices.first(index), devices[index].role, &XRTrackedDeviceRecord::role) !=
-                        devices.first(index).end())
-                    return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-            }
-            return Result<void>::Success();
-        }
-    }  // namespace
-
     /** @copydoc OpenXRActionBindings::Tracking::PoseFailure */
     Error OpenXRActionBindings::Tracking::PoseFailure(const char *phase, const XrResult result) {
         const auto &descriptor = result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST
@@ -318,7 +303,7 @@ namespace Horo::XR::OpenXRInternal {
         if (devices)
             std::ranges::copy(*devices, retained.begin());
         const auto currentDevices = std::span{retained}.first(devices ? devices->size() : 0);
-        if (auto valid = ValidateDevices(currentDevices, owner_); valid.HasError())
+        if (auto valid = ValidateSamplingDevices(currentDevices); valid.HasError())
             return Outcome::Failure(valid.ErrorValue());
         const Operation operation{sampling_};
         if (const auto current = Current(session); current.HasError())
