@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace Horo::Network {
@@ -133,6 +134,39 @@ namespace Horo::Network {
         ++edited.throughTick;
         ++edited.sequence;
         REQUIRE_FALSE(edited.AcceptedFor(link.local, 0));
+    }
+
+    TEST_CASE("Accepted input receipts expire with the original client ledger", "[network][input][lifecycle]") {
+        Link link;
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        REQUIRE(link.server.Consume(link.remote, 41).Value().missing);
+        const auto ack = link.client.Acknowledge(link.local, link.Receipt()).Value();
+        REQUIRE(ack.AcceptedFor(link.local, 0));
+        auto active = std::move(link.client);
+        REQUIRE(link.client.Shutdown().HasValue());
+        REQUIRE(ack.AcceptedFor(link.local, 0));
+
+        SECTION("Disconnect explicitly retires the client") {
+            REQUIRE(active.Shutdown().HasValue());
+        }
+        SECTION("Overflow requires a fresh authoritative stream") {
+            for (auto tick : {42, 43, 44, 45})
+                REQUIRE(active.Record(link.local, Frame(tick)).Value() == NetworkInputRecordStatus::Queued);
+            REQUIRE(ack.AcceptedFor(link.local, 0));
+            REQUIRE(active.Record(link.local, Frame(46)).Value() == NetworkInputRecordStatus::ResyncRequired);
+        }
+        SECTION("Destruction retires the final owner") {
+            const auto finalOwner = std::move(active);
+            REQUIRE(ack.AcceptedFor(link.local, 0));
+        }
+        SECTION("Replacement destroys the prior ledger even if the caller still supplies its grant") {
+            auto replacement = link.local;
+            replacement.stream = Id<NetworkInputStreamId>(18);
+            active = NetworkInputHistory::Create(replacement, {4, 2}).Value();
+        }
+        CHECK_FALSE(ack.AcceptedFor(link.local, 0));
+        CHECK(ack.correctionRequired);
+        CHECK(ack.latestMissingTick == 41);
     }
 
     TEST_CASE("Network input history overflow terminally requires an authoritative resync", "[network][input]") {
@@ -367,6 +401,12 @@ namespace Horo::Network {
             REQUIRE(ack.AcceptedFor(link.local, 0));
             REQUIRE_FALSE(link.Send(42).empty());
             REQUIRE(role->CommitAtSafePoint(next.revision).HasValue());
+        }
+        SECTION("client shuts down before the role owner") {
+            REQUIRE(link.client.Shutdown().HasValue());
+            REQUIRE(role->IsCurrent(link.local.binding));
+            REQUIRE_FALSE(ack.AcceptedFor(link.local, 0));
+            return;
         }
         SECTION("state shuts down") {
             REQUIRE(role->Shutdown().HasValue());

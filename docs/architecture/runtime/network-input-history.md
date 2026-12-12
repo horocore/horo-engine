@@ -18,6 +18,16 @@ authenticated caller on packet receipt. It must revoke the ledger at disconnect,
 ownership change, object retirement, scene travel, resync or shutdown. A new
 activation needs a fresh grant even when the object and connection survive.
 
+An accepted receipt weakly observes the client ledger that retired its prefix.
+Moving the ledger preserves that evidence. Calling `Shutdown`, overflowing
+the pending window, replacing the ledger or destroying its final owner makes
+`AcceptedFor` return false even if the caller kept the old grant. This also
+applies while a bound role remains live. Copied tick and correction values
+remain readable for historical inspection. Weak references retain only the
+lifetime control block after teardown, so the frame array is released immediately.
+Rebuild consumers of `NetworkInputHistory` and `NetworkInputAcknowledgement`
+together. The wire format is unchanged.
+
 Hosts supporting ownership transfer can use `NetworkInputHistory::CreateBound`
 with the same shared role state used at the transfer safe point. A weak
 reference to the original role fences input and local ACK evidence after

@@ -184,17 +184,48 @@ namespace Horo::Network {
         REQUIRE(RunLossTrace() == first);
     }
 
-    TEST_CASE("Input history preparation reserves only its bounded frame array", "[network][prediction][qualification]") {
+    TEST_CASE("Client receipt evidence adds fixed setup cost and never pins retired frames", "[network][prediction][qualification]") {
+        namespace Probe = Tests::AllocationProbe;
         const auto local = PlayerGrant(true);
-        for (const auto window : {Limits.window, MaximumNetworkInputWindow}) {
-            Tests::AllocationProbe::Measurement allocation;
+        const auto remote = PlayerGrant(false);
+        std::optional<std::size_t> controlBytes;
+        for (const auto window : {std::size_t{1}, Limits.window, MaximumNetworkInputWindow}) {
+            auto server = NetworkInputHistory::Create(remote, {window, 1}).Value();
+            std::array<std::byte, MaximumNetworkInputPacketBytes> bytes{};
+            std::array<Probe::LiveAllocation, 4> storage{};
+            Probe::Measurement setup, total;
+            Probe::LiveMeasurement retired, released;
+            bool valid{};
             {
-                Tests::AllocationProbe::ScopedMeasurement probe;
-                auto history = NetworkInputHistory::Create(local, {window, Limits.batch}).Value();
-                allocation = probe.Snapshot();
+                Probe::ScopedLiveMeasurement live{storage};
+                Probe::ScopedMeasurement probe;
+                auto client = NetworkInputHistory::Create(local, {window, 1}).Value();
+                setup = probe.Snapshot();
+                {
+                    const auto recorded = client.Record(local, {41}).Value();
+                    const auto sent = client.EncodeBatch(local, 41, bytes).Value();
+                    const auto resent = client.EncodeBatch(local, 41, bytes).Value();
+                    const auto admitted = server.ReceiveBatch(remote, std::span{bytes}.first(resent)).Value();
+                    const auto decision = server.Consume(remote, 41).Value();
+                    const auto size = server.EncodeAcknowledgement(remote, bytes).Value();
+                    const auto ack = client.Acknowledge(local, std::span{bytes}.first(size)).Value();
+                    valid = recorded == NetworkInputRecordStatus::Queued && sent == resent && admitted == 1 && !decision.missing &&
+                            ack.AcceptedFor(local, 0) && client.Shutdown().HasValue() && !ack.AcceptedFor(local, 0);
+                    retired = live.Snapshot();
+                }
+                released = live.Snapshot();
+                total = probe.Snapshot();
             }
-            CHECK(allocation.requests == 1);
-            CHECK(allocation.requestedBytes == window * sizeof(Input::GameplayInputFrame));
+            REQUIRE(valid);
+            REQUIRE_FALSE(released.incomplete);
+            CHECK(setup.requests == 2);
+            CHECK(total.requests == setup.requests);
+            CHECK(retired.liveBytes > 0);
+            if (!controlBytes)
+                controlBytes = retired.liveBytes;
+            CHECK(retired.liveBytes == *controlBytes);
+            CHECK(setup.requestedBytes == window * sizeof(Input::GameplayInputFrame) + *controlBytes);
+            CHECK(released.liveBytes == 0);
         }
     }
 

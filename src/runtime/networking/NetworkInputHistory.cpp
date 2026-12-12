@@ -160,6 +160,7 @@ namespace Horo::Network {
         }
     }  // namespace
 
+    /** @brief Allocate frames separately from the control block so stale weak receipts cannot retain ring storage. */
     NetworkInputHistory::NetworkInputHistory(const NetworkInputGrant &grant, NetworkInputLimits limits)
         : owner_(std::this_thread::get_id()), grant_(grant), limits_(limits),
           frames_(std::make_unique<GameplayInputFrame[]>(limits.window)), retired_(grant.firstTick - 1), produced_(retired_) {}
@@ -336,7 +337,7 @@ namespace Horo::Network {
 
     /** @copydoc NetworkInputAcknowledgement::AcceptedFor */
     bool NetworkInputAcknowledgement::AcceptedFor(const NetworkInputGrant &grant, const std::uint64_t previousSequence) const noexcept {
-        if (!origin.grant_.firstTick || origin.grant_ != grant || !RoleCurrent(origin.role_, grant.binding))
+        if (origin.ring_.expired() || origin.grant_ != grant || !RoleCurrent(origin.role_, grant.binding))
             return false;
         const auto baseline = grant.firstTick - 1;
         return previousSequence == origin.previousTick_ - baseline && throughTick == origin.throughTick_ &&
@@ -368,6 +369,7 @@ namespace Horo::Network {
 
         ack.correctionRequired = ack.latestMissingTick > retired_;
         ack.origin.grant_ = grant_;
+        ack.origin.ring_ = frames_;
         ack.origin.role_ = role_;
         ack.origin.previousTick_ = retired_;
         ack.origin.throughTick_ = ack.throughTick;

@@ -62,6 +62,7 @@ namespace Horo::Network {
             friend struct NetworkInputAcknowledgement;
 
             NetworkInputGrant grant_{};
+            std::weak_ptr<const Input::GameplayInputFrame[]> ring_;
             std::optional<std::weak_ptr<const ReplicationRoleState>> role_;
             Input::SimulationTick previousTick_{};
             Input::SimulationTick throughTick_{};
@@ -74,7 +75,7 @@ namespace Horo::Network {
          * @brief Verifies an unmodified receipt without retaining its history.
          * @param grant Exact client grant at the comparison safe point.
          * @param previousSequence Cumulative sequence before the receipt, zero initially.
-         * @return True only for decisions accepted by the matching client ledger at this prefix.
+         * @return True only for decisions accepted by the matching live client ledger at this prefix.
          * A role-bound receipt additionally requires the original live publication on its owner thread.
          */
         [[nodiscard]] bool AcceptedFor(const NetworkInputGrant &grant, std::uint64_t previousSequence) const noexcept;
@@ -164,7 +165,8 @@ namespace Horo::Network {
          */
         [[nodiscard]] Result<NetworkInputAcknowledgement> Acknowledge(const NetworkInputGrant &current, std::span<const std::byte> payload);
 
-        /** @brief Permanently releases the ring. @return Success even on repeated shutdown, or typed affinity failure. */
+        /** @brief Releases the ring and invalidates prior receipts. @return Success even on repeated shutdown, or typed affinity failure.
+         */
         [[nodiscard]] Result<void> Shutdown();
 
     private:
@@ -178,8 +180,8 @@ namespace Horo::Network {
         NetworkInputGrant grant_;
         NetworkInputLimits limits_;
         std::optional<std::weak_ptr<const ReplicationRoleState>> role_;
-        /** @brief Even a const send attempt must release invalidated storage before reading a frame. */
-        mutable std::unique_ptr<Input::GameplayInputFrame[]> frames_;
+        /** @brief Sole strong owner. Reset on any terminal path also revokes all weak receipt evidence. */
+        mutable std::shared_ptr<Input::GameplayInputFrame[]> frames_;
         Input::SimulationTick retired_{};  /**< Last cumulative server decision on either end. */
         Input::SimulationTick produced_{}; /**< Last client tick recorded, including retired inputs. */
         Input::SimulationTick lastMissing_{};
