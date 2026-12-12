@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -21,6 +22,14 @@
 namespace Horo::Application {
     /** @brief Advisory estimate. Missing facts cannot be interpreted as available space. */
     enum class CloudSaveQuotaEstimate : std::uint8_t { Unknown, Insufficient, Fits };
+
+    /** @brief Sign-out summary for the old profile only. Unknown evidence requires review just like a known conflict. */
+    struct CloudSaveSessionExit final {
+        std::optional<std::size_t> unresolvedConflicts;
+
+        /** @brief Checks whether the host must revisit old state before any destructive choice. @return True if unresolved. */
+        [[nodiscard]] bool RequiresReview() const noexcept { return !unresolvedConflicts || *unresolvedConflicts != 0; }
+    };
 
     /** @brief Move-only admission keeping the frontend handle and its issuing Save context inseparable. */
     template <typename T> class CloudSaveRequest final {
@@ -33,15 +42,17 @@ namespace Horo::Application {
     private:
         friend class CloudSaveTransport;
         CloudSaveRequest(OperationId operation, PlatformServices::PlatformRequestHandle<T> handle, Sha256Digest partition,
-                         std::uint64_t bindingRevision, PlatformServices::PlatformSubjectHandle subject) noexcept
+                         std::uint64_t bindingRevision, PlatformServices::PlatformSubjectHandle subject,
+                         std::weak_ptr<const void> session) noexcept
             : operation_(operation), handle_(std::move(handle)), partition_(partition), bindingRevision_(bindingRevision),
-              subject_(subject) {}
+              subject_(subject), session_(std::move(session)) {}
 
         OperationId operation_;
         PlatformServices::PlatformRequestHandle<T> handle_;
         Sha256Digest partition_;
         std::uint64_t bindingRevision_;
         PlatformServices::PlatformSubjectHandle subject_;
+        std::weak_ptr<const void> session_;
     };
 
     /** @brief An exact cloud selection or an inspection-only read of the current remote head. */
@@ -226,6 +237,28 @@ namespace Horo::Application {
                                                                PlatformServices::PlatformSubjectHandle subject,
                                                                const Runtime::SaveNamespaceAccessRequest &access);
 
+        CloudSaveTransport(const CloudSaveTransport &) = delete;
+        CloudSaveTransport &operator=(const CloudSaveTransport &) = delete;
+        CloudSaveTransport(CloudSaveTransport &&) noexcept = default;
+        CloudSaveTransport &operator=(CloudSaveTransport &&) noexcept = default;
+
+        /** @brief Detaches this binding on the serialized owner lane before switching profiles or signing out.
+         * @param access Outgoing local binding captured with the catalog.
+         * @param current Latest paired catalog under that binding, if available.
+         * @return Conflict summary. Missing or foreign evidence never prevents detachment or asserts a clean exit.
+         * @details No storage is changed. The host retains responsibility for settling provider operations already issued.
+         */
+        [[nodiscard]] CloudSaveSessionExit CloseSession(const Runtime::SaveNamespaceAccessRequest &access,
+                                                        const Runtime::SaveCloudRevisionSnapshot *current = nullptr) noexcept;
+
+        /** @brief Validates an explicit host-approved offline partition after detachment without inheriting cloud access.
+         * @param approved Host-selected local-only profile and fresh revision.
+         * @param binding Newly published active local binding.
+         * @return Success only for a separate installation-local user in the same product and environment.
+         */
+        [[nodiscard]] Result<void> ValidateLocalContinuation(const Runtime::SaveNamespaceAccessRequest &approved,
+                                                             const Runtime::SaveNamespaceBindingSnapshot &binding) const;
+
         /** @brief Requests advisory usage for this exact writable account.
          * @param operation Owning operation. @return Quota handle or typed capability rejection.
          */
@@ -376,13 +409,16 @@ namespace Horo::Application {
          * @brief Routes a deferred terminal observation to its owning Save operation.
          * @tparam T Cloud list, complete read or mutation result.
          * @param request Original admission returned by this transport.
-         * @param observer Owner callback receiving operation correlation and the typed terminal snapshot.
+         * @param observer Owner callback receiving operation correlation and the typed terminal snapshot while bound.
+         * @param detached Optional original owner callback receiving only operation identity if the session has ended.
+         * @details On dispatch exactly one branch is selected. Keep the token and frontend alive through deferred delivery.
          * @return A suppression token retained by the owner or a typed registration failure.
          */
         template <typename T>
         [[nodiscard]] Result<PlatformServices::PlatformRequestSubscription> OnComplete(
             const CloudSaveRequest<T> &request,
-            std::type_identity_t<std::function<void(OperationId, const PlatformServices::PlatformRequestSnapshot<T> &)>> observer) const {
+            std::type_identity_t<std::function<void(OperationId, const PlatformServices::PlatformRequestSnapshot<T> &)>> observer,
+            std::function<void(OperationId)> detached = {}) const {
             using Response = Result<PlatformServices::PlatformRequestSubscription>;
             if (!observer)
                 return Response::Failure(MakeError(Runtime::SaveErrors::OperationInvalid));
@@ -390,7 +426,13 @@ namespace Horo::Application {
                 return Response::Failure(MakeError(*error));
             return frontend_->OnCloudComplete(
                 request.Handle(),
-                [operation = request.Operation(), observer = std::move(observer)](const auto &snapshot) { observer(operation, snapshot); });
+                [operation = request.Operation(), session = request.session_, observer = std::move(observer),
+                 detached = std::move(detached)](const auto &snapshot) {
+                    if (!session.expired())
+                        observer(operation, snapshot);
+                    else if (detached)
+                        detached(operation);
+                });
         }
 
         /** @brief Prepares a sidecar candidate from exact provider commit evidence.
@@ -449,7 +491,7 @@ namespace Horo::Application {
         [[nodiscard]] const ErrorCodeDescriptor *RequestBindingError(const CloudSaveRequest<T> &request) const noexcept {
             if (request.bindingRevision_ != bindingRevision_ || request.partition_ != journalPartition_)
                 return &Runtime::SaveErrors::NamespaceStale;
-            if (request.subject_ != subject_)
+            if (!session_ || request.session_.lock() != session_ || request.subject_ != subject_)
                 return &PlatformServices::RequestErrors::Stale;
             return nullptr;
         }
@@ -457,7 +499,7 @@ namespace Horo::Application {
         /** @brief Derives the versioned opaque key for one typed slot inside this authenticated partition. */
         [[nodiscard]] Result<PlatformServices::CloudSaveObjectKey> Key(Runtime::SaveGameSlotId slot) const;
         /** @brief Checks that a selected revision is still attributed to this exact account binding. */
-        [[nodiscard]] bool OwnsDownload(const CloudSaveDownload &download) const noexcept;
+        [[nodiscard]] const ErrorCodeDescriptor *DownloadBindingError(const CloudSaveDownload &download) const noexcept;
         /** @brief Admits a bounded read with optional exact-revision consent. */
         [[nodiscard]] Result<CloudSaveDownload> BeginDownload(
             OperationId operation, Runtime::SaveGameSlotId slot,
@@ -470,8 +512,9 @@ namespace Horo::Application {
             const Runtime::SaveCloudConflictSnapshot &conflict, const CloudSaveConflictPolicy &policy,
             const CancellationToken &cancellation) const;
         /** @brief Fences same-slot download work to the selected local profile and cloud scope. */
-        [[nodiscard]] bool OwnsDownloadTarget(const CloudSaveDownload &download, const Runtime::SaveSlotLifecycleTarget &target,
-                                              const Runtime::SaveCloudRevisionSnapshot &expected) const noexcept;
+        [[nodiscard]] const ErrorCodeDescriptor *DownloadTargetError(const CloudSaveDownload &download,
+                                                                     const Runtime::SaveSlotLifecycleTarget &target,
+                                                                     const Runtime::SaveCloudRevisionSnapshot &expected) const noexcept;
         /** @brief Checks the exact local profile binding captured by this transport. */
         [[nodiscard]] bool OwnsAccess(const Runtime::SaveNamespaceAccessRequest &access) const noexcept;
         /** @brief Requires an intent proof loaded or stored under the current local binding. */
@@ -496,8 +539,11 @@ namespace Horo::Application {
 
         CloudSaveTransport(const PlatformServices::PlatformServicesFrontend &frontend, PlatformServices::PlatformSubjectHandle subject,
                            PlatformServices::CloudSaveObjectPrefix prefix, Sha256Digest journalPartition,
-                           Runtime::SaveCloudMetadataScope scope, std::uint64_t bindingRevision) noexcept;
+                           Runtime::SaveCloudMetadataScope scope, std::uint64_t bindingRevision);
 
+        // Each live transport is the sole strong owner. Even identical account and revision tuples cannot revive old requests.
+        struct SessionLifetime final {};
+        std::shared_ptr<const SessionLifetime> session_{std::make_shared<SessionLifetime>()};
         const PlatformServices::PlatformServicesFrontend *frontend_;
         PlatformServices::PlatformSubjectHandle subject_;
         PlatformServices::CloudSaveObjectPrefix prefix_;

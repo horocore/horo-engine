@@ -218,7 +218,7 @@ namespace Horo::Application {
 
     CloudSaveTransport::CloudSaveTransport(const PlatformServicesFrontend &frontend, const PlatformSubjectHandle subject,
                                            CloudSaveObjectPrefix prefix, const Sha256Digest journalPartition,
-                                           const Runtime::SaveCloudMetadataScope scope, const std::uint64_t bindingRevision) noexcept
+                                           const Runtime::SaveCloudMetadataScope scope, const std::uint64_t bindingRevision)
         : frontend_(&frontend), subject_(subject), prefix_(std::move(prefix)), journalPartition_(journalPartition),
           scope_(scope), bindingRevision_(bindingRevision) {}
 
@@ -239,13 +239,49 @@ namespace Horo::Application {
         auto prefix = CloudSaveObjectPrefix::Copy(std::as_bytes(std::span{digest.bytes}));
         if (prefix.HasError())
             return Result<CloudSaveTransport>::Failure(prefix.ErrorValue());
-        return Result<CloudSaveTransport>::Success(
-            CloudSaveTransport{frontend, subject, std::move(prefix).Value(), HashJournalPartition(local.Value(), digest),
-                               scope, access.expectedRevision});
+        try {
+            return Result<CloudSaveTransport>::Success(
+                CloudSaveTransport{frontend, subject, std::move(prefix).Value(), HashJournalPartition(local.Value(), digest),
+                                   scope, access.expectedRevision});
+        } catch (const std::bad_alloc &) {
+            return Result<CloudSaveTransport>::Failure(MakeError(Runtime::SaveErrors::CloudMetadataAllocationFailed));
+        }
+    }
+
+    /** @copydoc CloudSaveTransport::CloseSession */
+    CloudSaveSessionExit CloudSaveTransport::CloseSession(const Runtime::SaveNamespaceAccessRequest &access,
+                                                          const Runtime::SaveCloudRevisionSnapshot *current) noexcept {
+        const bool matches = OwnsAccess(access);
+        session_.reset();
+        subject_ = {};
+        if (!matches || !current || current->Metadata().scope != scope_)
+            return {};
+        const auto &records = current->Metadata().records;
+        const auto &entries = current->Index().entries;
+        std::size_t conflicts{};
+        for (std::size_t i = 0; i < records.size(); ++i)
+            if (records[i].state == Runtime::SaveCloudGenerationState::Conflicted ||
+                entries[i].publication.cloudState == Runtime::SaveSlotCloudState::Conflict)
+                ++conflicts;
+        return {conflicts};
+    }
+
+    /** @copydoc CloudSaveTransport::ValidateLocalContinuation */
+    Result<void> CloudSaveTransport::ValidateLocalContinuation(const Runtime::SaveNamespaceAccessRequest &approved,
+                                                              const Runtime::SaveNamespaceBindingSnapshot &binding) const {
+        const auto &prior = scope_.localNamespace;
+        const auto *local = std::get_if<Runtime::UserProfileOwner>(&approved.expected.owner);
+        if (session_ || subject_.IsValid() || !local || approved.expectedRevision <= bindingRevision_ ||
+            approved.expected.product != prior.product || approved.expected.environment != prior.environment ||
+            local->user == std::get<Runtime::UserProfileOwner>(prior.owner).user)
+            return Result<void>::Failure(MakeError(Runtime::SaveErrors::NamespaceStale));
+        return Runtime::ValidateSaveNamespaceAccess(approved, binding);
     }
 
     /** @copydoc CloudSaveTransport::Key */
     Result<CloudSaveObjectKey> CloudSaveTransport::Key(const Runtime::SaveGameSlotId slot) const {
+        if (!session_)
+            return Result<CloudSaveObjectKey>::Failure(MakeError(RequestErrors::Stale));
         if (!slot.IsValid())
             return Result<CloudSaveObjectKey>::Failure(MakeError(Runtime::SaveErrors::CloudMetadataInvalid));
         const std::array<std::span<const std::byte>, 3> parts{
@@ -264,10 +300,12 @@ namespace Horo::Application {
         using Response = Result<CloudSaveRequest<T>>;
         if (operation == 0)
             return Response::Failure(MakeError(Runtime::SaveErrors::OperationInvalid));
+        if (!session_)
+            return Response::Failure(MakeError(RequestErrors::Stale));
         auto request = submit();
         if (request.HasError())
             return Response::Failure(request.ErrorValue());
-        return Response::Success({operation, std::move(request).Value(), journalPartition_, bindingRevision_, subject_});
+        return Response::Success({operation, std::move(request).Value(), journalPartition_, bindingRevision_, subject_, session_});
     }
 
     /** @copydoc CloudSaveTransport::QueryQuota */
@@ -391,26 +429,32 @@ namespace Horo::Application {
             CloudSaveDownload{slot, std::move(revision), std::move(read), std::move(admission).Value()});
     }
 
-    /** @copydoc CloudSaveTransport::OwnsDownload */
-    bool CloudSaveTransport::OwnsDownload(const CloudSaveDownload &download) const noexcept {
-        return frontend_->IsOpen() && RequestBindingError(download.Request()) == nullptr;
+    /** @copydoc CloudSaveTransport::DownloadBindingError */
+    const ErrorCodeDescriptor *CloudSaveTransport::DownloadBindingError(const CloudSaveDownload &download) const noexcept {
+        if (!session_ || !frontend_->IsOpen())
+            return &Runtime::SaveErrors::CloudMetadataStale;
+        const auto *error = RequestBindingError(download.Request());
+        return error == &Runtime::SaveErrors::NamespaceStale ? &Runtime::SaveErrors::CloudMetadataStale : error;
     }
 
-    /** @copydoc CloudSaveTransport::OwnsDownloadTarget */
-    bool CloudSaveTransport::OwnsDownloadTarget(const CloudSaveDownload &download, const Runtime::SaveSlotLifecycleTarget &target,
-                                                 const Runtime::SaveCloudRevisionSnapshot &expected) const noexcept {
-        return OwnsDownload(download) && OwnsAccess(target.address.namespaceAccess) && expected.Metadata().scope == scope_ &&
-               target.address.slot == download.slot_;
+    /** @copydoc CloudSaveTransport::DownloadTargetError */
+    const ErrorCodeDescriptor *CloudSaveTransport::DownloadTargetError(const CloudSaveDownload &download,
+                                                                       const Runtime::SaveSlotLifecycleTarget &target,
+                                                                       const Runtime::SaveCloudRevisionSnapshot &expected) const noexcept {
+        if (!OwnsAccess(target.address.namespaceAccess) || expected.Metadata().scope != scope_ || target.address.slot != download.slot_)
+            return &Runtime::SaveErrors::CloudMetadataStale;
+        return DownloadBindingError(download);
     }
 
     /** @copydoc CloudSaveTransport::OwnsAccess */
     bool CloudSaveTransport::OwnsAccess(const Runtime::SaveNamespaceAccessRequest &access) const noexcept {
-        return access.expected == scope_.localNamespace && access.expectedRevision == bindingRevision_;
+        return session_ && access.expected == scope_.localNamespace && access.expectedRevision == bindingRevision_;
     }
 
     /** @copydoc CloudSaveTransport::OwnsMutation */
     bool CloudSaveTransport::OwnsMutation(const CloudSaveDurableMutation &mutation) const noexcept {
-        return mutation.partition_ == journalPartition_ && mutation.bindingRevision_ == bindingRevision_ && mutation.subject_ == subject_;
+        return session_ && mutation.partition_ == journalPartition_ && mutation.bindingRevision_ == bindingRevision_ &&
+               mutation.subject_ == subject_;
     }
 
     /** @copydoc CloudSaveTransport::ImportDownload */
@@ -421,8 +465,10 @@ namespace Horo::Application {
         using Response = Result<Runtime::SaveSlotLifecycleResult>;
         const auto &destination = target.destination;
         const auto &access = destination.address.namespaceAccess;
-        if (!OwnsDownload(download) || !OwnsAccess(access))
+        if (!OwnsAccess(access))
             return Response::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
+        if (const auto *error = DownloadBindingError(download))
+            return Response::Failure(MakeError(*error));
         if (!download.revision_ || destination.generation || destination.address.slot == download.slot_)
             return Response::Failure(MakeError(Runtime::SaveErrors::StoragePermissionDenied));
         if (cancellation.IsCancellationRequested())
@@ -456,8 +502,8 @@ namespace Horo::Application {
         const Runtime::SaveCloudRevisionSnapshot &expected, const CancellationToken &cancellation,
         const CloudSaveQuarantinePolicy *quarantine, const std::span<const Runtime::ImmutableSaveArchive> ancestors) const {
         using Response = Result<Runtime::SaveSlotLifecycleResult>;
-        if (!OwnsDownloadTarget(download, target, expected))
-            return Response::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
+        if (const auto *error = DownloadTargetError(download, target, expected))
+            return Response::Failure(MakeError(*error));
         if (!download.revision_)
             return Response::Failure(MakeError(Runtime::SaveErrors::StoragePermissionDenied));
         if (cancellation.IsCancellationRequested())
@@ -489,8 +535,8 @@ namespace Horo::Application {
         const Runtime::SaveCloudRevisionSnapshot &expected, const CancellationToken &cancellation,
         const std::span<const Runtime::ImmutableSaveArchive> ancestors) const {
         using Response = Result<Runtime::SaveCloudConflictSnapshot>;
-        if (!OwnsDownloadTarget(download, target, expected))
-            return Response::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
+        if (const auto *error = DownloadTargetError(download, target, expected))
+            return Response::Failure(MakeError(*error));
         if (cancellation.IsCancellationRequested())
             return Response::Failure(MakeError(Runtime::SaveErrors::OperationCancelled));
         const auto read = CheckDownloadRead(*frontend_, download.Request(), completion, download.read_, download.revision_);
@@ -574,7 +620,7 @@ namespace Horo::Application {
         const CloudSaveDurableMutation &mutation, const Runtime::SaveCloudRevisionSnapshot &current) const {
         const auto &metadata = current.Metadata();
         const auto &intent = mutation.intent_;
-        if (!frontend_->IsOpen() || !OwnsMutation(mutation) || metadata.scope != scope_ || !intent.upload)
+        if (!OwnsMutation(mutation) || !frontend_->IsOpen() || metadata.scope != scope_ || !intent.upload)
             return nullptr;
         const auto selected = std::ranges::lower_bound(metadata.records, intent.slot, {}, &Runtime::SaveCloudGenerationRecord::slot);
         if (selected == metadata.records.end() || selected->slot != intent.slot || selected->generation != intent.generation ||
@@ -666,7 +712,7 @@ namespace Horo::Application {
         const CancellationToken &cancellation) const {
         using Response = Result<CloudSaveUploadRecovery>;
         const auto &mutation = probe.mutation_;
-        if (!frontend_->IsOpen() || !OwnsAccess(access) || !OwnsMutation(mutation))
+        if (!OwnsAccess(access) || !OwnsMutation(mutation) || !frontend_->IsOpen())
             return Response::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
         const auto observed = ObserveUpload(probe, completion);
         if (observed.HasError())

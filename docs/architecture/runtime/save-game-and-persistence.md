@@ -1457,6 +1457,16 @@ teardown; stale callbacks and journal work cannot publish/replay into the next u
 Raw provider identity and personal presentation never enter save catalogs, archives,
 paths or broad diagnostics.
 
+The host calls `CloudSaveTransport::CloseSession` on its serialized owner lane
+before replacing the active binding. Supply the outgoing paired catalog for a
+conflict count. If the evidence is unavailable or foreign, retain a review
+requirement. Closing the transport leaves local slots and pending durable
+receipts intact. Hold the completion subscription until the original owner has
+settled its work. The detached callback receives the original operation ID
+without an account payload. Reconcile uncertain commits under the original
+authority. Use `ValidateLocalContinuation` only with a fresh, explicitly
+approved installation-local binding.
+
 When multi-device/cloud persistence is advertised, the backend must provide a stable
 opaque authenticated-user scope so the same platform account maps consistently on
 each device. If it cannot, cloud persistence is unavailable and local fallback uses
