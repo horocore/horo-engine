@@ -454,8 +454,8 @@ Ground detection determines whether the character is standing on a surface.
 Rules:
 
 - a downward sweep within `skinWidth + smallEpsilon` must hit a surface
-- the hit normal's angle from world up must be less than or equal to
-  `slopeLimitDegrees`
+- the hit normal must point above the controller's horizontal plane and its
+  angle from the descriptor's `up` must satisfy the configured slope limit
 - the hit collider must be on the ground collision layer
 - dynamic bodies do not count as ground unless configured
 
@@ -471,9 +471,12 @@ and typed `CharacterSteepSlopePolicy::{Stop, Slide}` (default Stop). Walkable
 blocking normals lift remaining displacement along the descriptor's `up` axis,
 preserving its entire horizontal vector rather than normalizing an orthogonal
 projection. Golden ramp qualification allows 0.001 m/s error in each horizontal
-velocity component, including the exact slope-limit boundary. The normal cosine
-classification tolerance is 0.00001. Normals effectively perpendicular to `up`
-never enter the division used by ramp lifting.
+velocity component, including the exact slope-limit boundary. Ground selection,
+step admission, event classification and result validation share a 0.001 degree
+angular tolerance. The angle uses the cross product magnitude and dot product
+with `atan2`, preserving shallow slopes when the dot product rounds to one.
+The tolerance cannot turn a vertical wall into supporting ground. Normals with
+an up component of 0.00001 or less never enter the division used by ramp lifting.
 
 Non-walkable upward-facing normals remove horizontal motion into the steep face
 before resolving any downward component. This cannot create ascent from horizontal

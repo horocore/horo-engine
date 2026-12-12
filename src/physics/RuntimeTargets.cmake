@@ -23,6 +23,7 @@ add_library(HoroPhysics STATIC
         physics/character/runtime/CharacterWorldCommandPipeline.cpp
         physics/character/runtime/CharacterWorldCommandInternal.h
         physics/character/movement/CharacterWorldMovementInternal.h
+        physics/character/movement/CharacterSlopeInternal.h
         physics/character/movement/CharacterWorldSweepInternal.h
         physics/character/movement/CharacterWorldStepInternal.h
         physics/character/platform/CharacterWorldPlatformInternal.h

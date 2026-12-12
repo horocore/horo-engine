@@ -48,8 +48,7 @@ namespace Horo::Character::Detail {
             if (continuous.Value()) {
                 // Re-sweep the full slope-projected path before committing any travel.
                 ProjectSweepTravel(motion, [&continuous, &descriptor](Math::Vec3 value) {
-                    return ClipSlopeMotion(value, *continuous.Value(), descriptor,
-                                           std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F));
+                    return ClipSlopeMotion(value, *continuous.Value(), descriptor);
                 });
                 return Result<bool>::Success(true);
             }
@@ -97,8 +96,7 @@ namespace Horo::Character::Detail {
                                   const SweepMotionState &motion, const std::optional<CharacterSweepHit> &steepSupport) {
         result.gravityVelocityMetersPerSecond = result.grounded ? Math::Vec3{} : motion.gravityVelocity;
         if (steepSupport.has_value()) {
-            const float walkableCosine = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F);
-            const Math::Vec3 continuation = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor, walkableCosine);
+            const Math::Vec3 continuation = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor);
             if (Math::Dot(continuation, descriptor.up) <= GroundNormalTolerance)
                 result.gravityVelocityMetersPerSecond = continuation;
         }
@@ -150,8 +148,7 @@ namespace Horo::Character::Detail {
             if (descriptor.steepSlopePolicy == CharacterSteepSlopePolicy::Stop)
                 result.gravityVelocityMetersPerSecond = {};
             else
-                result.gravityVelocityMetersPerSecond = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor,
-                                                                        std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F));
+                result.gravityVelocityMetersPerSecond = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor);
         }
     }
 

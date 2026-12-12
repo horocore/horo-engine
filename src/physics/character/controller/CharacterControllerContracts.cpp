@@ -1,5 +1,6 @@
 #include "Horo/Physics/CharacterControllerContracts.h"
 
+#include "../movement/CharacterSlopeInternal.h"
 #include "../platform/CharacterPlatformAttachmentValidation.h"
 
 #include <algorithm>
@@ -10,7 +11,6 @@ namespace Horo::Character {
     namespace {
         constexpr auto KnownCollisionFlags = CharacterCollisionFlags::Sides | CharacterCollisionFlags::Ground |
                                              CharacterCollisionFlags::Ceiling | CharacterCollisionFlags::Step;
-        constexpr float GroundSlopeToleranceDegrees = 1.0e-3F;
         constexpr float GroundDistanceToleranceMeters = 1.0e-5F;
 
         /** @brief Checks a finite unit vector against the public Character tolerance. */
@@ -206,12 +206,6 @@ namespace Horo::Character {
             return Result<void>::Success();
         }
 
-        /** @brief Computes the angle between a validated surface normal and the controller up basis. */
-        [[nodiscard]] float GroundSlopeDegrees(const Math::Vec3 normal, const Math::Vec3 up) noexcept {
-            const float cosine = std::clamp(Math::Dot(normal, up), -1.0F, 1.0F);
-            return std::acos(cosine) * 180.0F / Math::Pi;
-        }
-
         /** @brief Checks copied support provenance before any material dereference. */
         [[nodiscard]] bool IsGroundSurfaceValid(const CharacterMovementResult &result,
                                                 const CharacterControllerDescriptor &descriptor) noexcept {
@@ -257,9 +251,10 @@ namespace Horo::Character {
             if (!hasGroundCollision)
                 return Result<void>::Failure(
                     MakeError(CharacterErrors::DescriptorInvalid, "Grounded result lacks ground collision evidence."));
-            if (const float expectedSlope = GroundSlopeDegrees(result.groundNormal, result.up);
-                !std::isfinite(expectedSlope) || expectedSlope > descriptor.maximumSlopeDegrees + GroundSlopeToleranceDegrees ||
-                std::abs(result.groundSlopeDegrees - expectedSlope) > GroundSlopeToleranceDegrees)
+            if (const float expectedSlope = Detail::GroundSlopeDegrees(result.groundNormal, result.up);
+                Math::Dot(result.groundNormal, result.up) <= 0.0F ||
+                expectedSlope > descriptor.maximumSlopeDegrees + Detail::GroundSlopeToleranceDegrees ||
+                std::abs(result.groundSlopeDegrees - expectedSlope) > Detail::GroundSlopeToleranceDegrees)
                 return Result<void>::Failure(
                     MakeError(CharacterErrors::DescriptorInvalid, "Ground slope metadata does not match the support normal."));
             return Result<void>::Success();

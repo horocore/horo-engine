@@ -1,6 +1,6 @@
+#include "../movement/CharacterSlopeInternal.h"
 #include "CharacterEventProjectionInternal.h"
 
-#include <cmath>
 #include <tuple>
 
 namespace Horo::Character::Detail {
@@ -41,14 +41,12 @@ namespace Horo::Character::Detail {
         /** @brief Select from canonical retained blocking contacts without another Physics query. */
         std::optional<CharacterSurfaceContact> BlockingContact(const CharacterMovementResult &movement,
                                                                const CharacterControllerDescriptor &descriptor, bool ceiling) noexcept {
-            const float limit = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.F);
             for (std::uint32_t index = 0; index < movement.contactCount; ++index) {
                 const auto &contact = movement.contacts[index];
-                const float up = Math::Dot(contact.normal, movement.up);
-                const bool isCeiling = up < 0 && -up >= limit - 1.0e-5F;
+                const bool isCeiling = IsWalkableGroundNormal(contact.normal, -movement.up, descriptor.maximumSlopeDegrees);
                 if (ceiling && isCeiling)
                     return contact;
-                if (!ceiling && !isCeiling && up < limit)
+                if (!ceiling && !isCeiling && !IsWalkableGroundNormal(contact.normal, movement.up, descriptor.maximumSlopeDegrees))
                     return contact;
             }
             return {};

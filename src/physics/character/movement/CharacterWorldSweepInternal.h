@@ -7,6 +7,7 @@
  */
 #include "../query/CharacterSweepPlanesInternal.h"
 #include "../runtime/CharacterWorldInternal.h"
+#include "CharacterSlopeInternal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -109,24 +110,12 @@ namespace Horo::Character::Detail {
         return CharacterFastPathContactPayloadLess(left, right);
     }
 
-    /** @brief Reports whether a surface normal is walkable against the controller's explicit up basis. */
-    [[nodiscard]] bool IsWalkableGroundNormal(const Math::Vec3 normal, const Math::Vec3 up, const float walkableCosine) noexcept {
-        return Math::Dot(normal, up) >= walkableCosine - GroundNormalTolerance;
-    }
-
-    /** @brief Computes the stable slope angle for a validated normal and up basis. */
-    [[nodiscard]] float GroundSlopeDegrees(const Math::Vec3 normal, const Math::Vec3 up) noexcept {
-        const float cosine = std::clamp(Math::Dot(normal, up), -1.0F, 1.0F);
-        return std::acos(cosine) * 180.0F / Math::Pi;
-    }
-
     /** @brief Classifies one blocking normal without changing the controller's up basis. */
-    [[nodiscard]] CharacterCollisionFlags CollisionFlagForNormal(const Math::Vec3 normal, const Math::Vec3 up, const float walkableCosine) {
+    [[nodiscard]] CharacterCollisionFlags CollisionFlagForNormal(const Math::Vec3 normal, const Math::Vec3 up, const float limitDegrees) {
         using enum CharacterCollisionFlags;
-        const float upDot = Math::Dot(normal, up);
-        if (upDot > 0.0F && IsWalkableGroundNormal(normal, up, walkableCosine))
+        if (IsWalkableGroundNormal(normal, up, limitDegrees))
             return Ground;
-        if (upDot < 0.0F && -upDot >= walkableCosine - GroundNormalTolerance)
+        if (IsWalkableGroundNormal(normal, -up, limitDegrees))
             return Ceiling;
         return Sides;
     }
@@ -228,17 +217,17 @@ namespace Horo::Character::Detail {
 
     /** @brief Clips a surface without manufacturing uphill travel on a non-walkable normal. */
     [[nodiscard]] Math::Vec3 ClipSlopeMotion(const Math::Vec3 motion, const Math::Vec3 normal,
-                                             const CharacterControllerDescriptor &descriptor, const float walkableCosine) noexcept {
+                                             const CharacterControllerDescriptor &descriptor) noexcept {
         const float intoSurface = Math::Dot(motion, normal);
         if (intoSurface >= 0.0F)
             return motion;
         const float upDot = Math::Dot(normal, descriptor.up);
         const float vertical = Math::Dot(motion, descriptor.up);
         Math::Vec3 horizontal = motion - descriptor.up * vertical;
-        if (upDot > GroundNormalTolerance && IsWalkableGroundNormal(normal, descriptor.up, walkableCosine) &&
-            descriptor.preserveHorizontalSpeedOnSlopes)
+        const bool walkable = IsWalkableGroundNormal(normal, descriptor.up, descriptor.maximumSlopeDegrees);
+        if (upDot > GroundNormalTolerance && walkable && descriptor.preserveHorizontalSpeedOnSlopes)
             return horizontal - descriptor.up * (Math::Dot(horizontal, normal) / upDot);
-        if (upDot > 0.0F && !IsWalkableGroundNormal(normal, descriptor.up, walkableCosine)) {
+        if (upDot > 0.0F && !walkable) {
             const Math::Vec3 horizontalNormal = normal - descriptor.up * upDot;
             const float lengthSquared = Math::LengthSquared(horizontalNormal);
             if (const float intoHorizontal = Math::Dot(horizontal, horizontalNormal);
@@ -270,8 +259,7 @@ namespace Horo::Character::Detail {
     /** @brief Retains every physically eligible nearest constraint before slope response or cone projection. */
     [[nodiscard]] SweepNormals RetainSweepConstraints(CharacterMovementResult &result, const CharacterSweepProbeResult &evidence,
                                                       const CharacterControllerDescriptor &descriptor, const Math::Vec3 direction,
-                                                      const float nearest, const float walkableCosine, const Math::Vec3 impactDisplacement,
-                                                      SweepMotionState &motion) {
+                                                      const float nearest, const Math::Vec3 impactDisplacement, SweepMotionState &motion) {
         constexpr float DistanceEpsilon = 1.0e-5F;
         SweepNormals normals;
         const auto impact = IncomingSweepVelocity(motion, impactDisplacement);
@@ -280,9 +268,9 @@ namespace Horo::Character::Detail {
             if (!IsBlockingSweepHit(hit, descriptor) || hit.distanceMeters > nearest + DistanceEpsilon ||
                 Math::Dot(hit.normal, direction) >= 0.0F)
                 continue;
-            normals.steep = normals.steep || (Math::Dot(hit.normal, descriptor.up) > 0.0F &&
-                                              !IsWalkableGroundNormal(hit.normal, descriptor.up, walkableCosine));
-            result.collisions = result.collisions | CollisionFlagForNormal(hit.normal, descriptor.up, walkableCosine);
+            const auto flag = CollisionFlagForNormal(hit.normal, descriptor.up, descriptor.maximumSlopeDegrees);
+            normals.steep = normals.steep || (flag == CharacterCollisionFlags::Sides && Math::Dot(hit.normal, descriptor.up) > 0.0F);
+            result.collisions = result.collisions | flag;
             RetainSweepContact(result, hit, descriptor, impact);
             if (normals.count < normals.active.size())
                 normals.active[normals.count++] = hit.normal;
@@ -308,14 +296,11 @@ namespace Horo::Character::Detail {
             ConsumeRootTravel(motion, travel / Math::Length(impactDisplacement));
         position += direction * travel;
         remaining -= direction * travel;
-        const float slopeRadians = descriptor.maximumSlopeDegrees * Math::Pi / 180.0F;
-        const float walkableCosine = std::cos(slopeRadians);
 
-        const auto normals =
-            RetainSweepConstraints(result, evidence, descriptor, direction, nearest, walkableCosine, impactDisplacement, motion);
+        const auto normals = RetainSweepConstraints(result, evidence, descriptor, direction, nearest, impactDisplacement, motion);
         for (std::uint32_t index{}; index < normals.count; ++index) {
-            ProjectSweepTravel(motion, [&normals, index, &descriptor, walkableCosine](Math::Vec3 value) {
-                return ClipSlopeMotion(value, normals.active[index], descriptor, walkableCosine);
+            ProjectSweepTravel(motion, [&normals, index, &descriptor](Math::Vec3 value) {
+                return ClipSlopeMotion(value, normals.active[index], descriptor);
             });
             if (motion.airbornePass) {
                 const float forbidden = Math::Dot(motion.gravityVelocity, normals.active[index]);
@@ -390,13 +375,11 @@ namespace Horo::Character::Detail {
     /** @brief Finds a stable walkable support hit from one sorted downward probe. */
     [[nodiscard]] std::optional<CharacterSweepHit> SelectGroundHit(const CharacterSweepProbeResult &evidence,
                                                                    const CharacterControllerDescriptor &descriptor) {
-        const float slopeRadians = descriptor.maximumSlopeDegrees * Math::Pi / 180.0F;
-        const float walkableCosine = std::cos(slopeRadians);
         const float snapDistance = descriptor.maximumStepHeightMeters + descriptor.skinWidthMeters;
         for (std::uint32_t index{}; index < evidence.hitCount; ++index) {
             const CharacterSweepHit &hit = evidence.hits[index];
             if (!IsBlockingSweepHit(hit, descriptor) || hit.distanceMeters > snapDistance + GroundDistanceTolerance ||
-                !IsWalkableGroundNormal(hit.normal, descriptor.up, walkableCosine))
+                !IsWalkableGroundNormal(hit.normal, descriptor.up, descriptor.maximumSlopeDegrees))
                 continue;
             return hit;
         }
@@ -433,9 +416,8 @@ namespace Horo::Character::Detail {
                                                        [&descriptor](const CharacterSweepHit &hit) {
             return IsBlockingSweepHit(hit, descriptor);
         });
-        if (const float walkableCosine = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F);
-            nearestBlock != evidence.hits.begin() + evidence.hitCount && Math::Dot(nearestBlock->normal, descriptor.up) > 0.0F &&
-            !IsWalkableGroundNormal(nearestBlock->normal, descriptor.up, walkableCosine)) {
+        if (nearestBlock != evidence.hits.begin() + evidence.hitCount && Math::Dot(nearestBlock->normal, descriptor.up) > 0.0F &&
+            !IsWalkableGroundNormal(nearestBlock->normal, descriptor.up, descriptor.maximumSlopeDegrees)) {
             if (nearestBlock->distanceMeters <= descriptor.skinWidthMeters + GroundDistanceTolerance) {
                 steepSupport = *nearestBlock;
                 result.collisions = result.collisions | CharacterCollisionFlags::Sides;

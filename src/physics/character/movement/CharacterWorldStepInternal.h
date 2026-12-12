@@ -296,10 +296,9 @@ namespace Horo::Character::Detail {
                                                                                const CharacterSweepProbeResult &evidence,
                                                                                const Math::Vec3 direction, const float nearest) {
         const auto &descriptor = query.descriptor;
-        if (const float walkableCosine = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F);
-            std::ranges::any_of(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount, [&](const CharacterSweepHit &hit) {
+        if (std::ranges::any_of(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount, [&](const CharacterSweepHit &hit) {
             return IsLowStepContact(hit, descriptor, motion, direction, nearest) &&
-                   !IsWalkableGroundNormal(hit.normal, descriptor.up, walkableCosine);
+                   !IsWalkableGroundNormal(hit.normal, descriptor.up, descriptor.maximumSlopeDegrees);
         }))
             return Result<std::optional<Math::Vec3>>::Success(std::nullopt);
         const float distance = descriptor.skinWidthMeters + GroundDistanceTolerance;

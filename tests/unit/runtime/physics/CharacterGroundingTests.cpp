@@ -196,6 +196,42 @@ namespace Horo::Character {
             REQUIRE_FALSE(steep.groundShape.IsValid());
         }
 
+        TEST_CASE("Near-flat slopes and vertical walls agree with the committed ground contract",
+                  "[physics][character][grounding][slope]") {
+            const auto resolve = [](const float limit, const Math::Vec3 normal) {
+                auto world = PreparedWorld(1);
+                auto descriptor = ControllerDescriptor(world->Descriptor());
+                descriptor.maximumSlopeDegrees = limit;
+                descriptor.gravity = {};
+                const auto handle = world->CreateController(descriptor).Value();
+                REQUIRE(world->Activate().HasValue());
+                OverlapProbe placement;
+                REQUIRE(world->SpawnController(handle, placement.Context(world->Descriptor())).HasValue());
+                GroundProbe probe;
+                probe.provideGround = true;
+                probe.ground = SweepHit(world->Descriptor(), 9, normal, 0.02F);
+                auto input = FixedTick(1);
+                input.query = probe.Context(world->Descriptor(), 1);
+                REQUIRE(world->QueueMovementCommand(Movement(handle, 1, 1)).HasValue());
+                REQUIRE(world->AdvanceFixedTick(input).HasValue());
+                const auto snapshot = world->ControllerLocomotionSnapshot(handle).Value();
+                REQUIRE(ValidateCharacterLocomotionSnapshot(snapshot, descriptor).HasValue());
+                return snapshot.movement;
+            };
+            const auto normalAt = [](const float degrees) {
+                const float radians = degrees * Math::Pi / 180.0F;
+                return Math::Vec3{std::sin(radians), std::cos(radians), 0};
+            };
+            REQUIRE(resolve(0, {0, 1, 0}).grounded);
+            REQUIRE_FALSE(resolve(0, normalAt(0.1F)).grounded);
+            REQUIRE_FALSE(resolve(0, normalAt(0.005F)).grounded);
+            const auto shallow = resolve(0.005F, normalAt(0.005F));
+            REQUIRE(shallow.grounded);
+            REQUIRE(shallow.groundSlopeDegrees == Catch::Approx(0.005F).margin(1.0e-6F));
+            REQUIRE_FALSE(resolve(90, {1, 0, 0}).grounded);
+            REQUIRE_FALSE(resolve(90, {1, -1.0e-6F, 0}).grounded);
+        }
+
         TEST_CASE("Character does not snap an upward-moving controller back to the floor",
                   "[physics][character][world][grounding][airborne]") {
             auto spawned = SpawnedActiveWorldWithController();
