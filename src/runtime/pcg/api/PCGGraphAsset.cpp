@@ -34,6 +34,12 @@ namespace Horo::PCG {
             return value < Enum::Count;
         }
 
+        [[nodiscard]] bool IsCompatibleProfile(const PCGOperationalTier tier, const PCGGenerationMode mode,
+                                               const PCGGraphSourceContext &context) noexcept {
+            return IsKnown(tier) && tier == context.tier && IsKnown(mode) &&
+                   (tier != PCGOperationalTier::Baseline || mode == PCGGenerationMode::Offline);
+        }
+
         [[nodiscard]] bool IsValidLimits(const PCGGraphSourceLimits &limits, const PCGTierLimits &tier) noexcept {
             return limits.maximumSourceBytes > 0 && limits.maximumSourceBytes <= PCGGraphSourceHardLimits::SourceBytes &&
                    limits.maximumSourceBytes <= tier.maximumPlanAndAuxiliaryBytes && limits.maximumNodes > 0 &&
@@ -293,6 +299,8 @@ namespace Horo::PCG {
             if (header.HasError())
                 return Result<PCGGraphAsset>::Failure(header.ErrorValue());
             const EncodedGraphHeader &decoded = header.Value();
+            if (!IsCompatibleProfile(decoded.tier, decoded.mode, context))
+                return Failed<PCGGraphAsset>(PCGErrors::GraphSourceMalformed);
             if (decoded.nodeCount > limits.maximumNodes || decoded.edgeCount > limits.maximumEdges ||
                 decoded.inputCount > limits.maximumExposedInputs)
                 return Failed<PCGGraphAsset>(PCGErrors::GraphSourceCapacityExceeded);
@@ -351,8 +359,7 @@ namespace Horo::PCG {
             return Failed<PCGGraphAsset>(PCGErrors::GraphSourceCapacityExceeded);
         if (ClassifyPCGGraphSchemaCompatibility(candidate.version) != PCGGraphSchemaCompatibility::Exact)
             return Failed<PCGGraphAsset>(PCGErrors::GraphSourceVersionUnsupported);
-        if (!candidate.generation.IsValid() || !IsKnown(candidate.tier) || candidate.tier != context.tier || !IsKnown(candidate.mode) ||
-            (candidate.tier == PCGOperationalTier::Baseline && candidate.mode != PCGGenerationMode::Offline))
+        if (!candidate.generation.IsValid() || !IsCompatibleProfile(candidate.tier, candidate.mode, context))
             return Failed<PCGGraphAsset>(PCGErrors::GraphSourceMalformed);
 
         auto validation = Detail::ValidateAndCanonicalizeGraph(candidate, context, limits.Value());
