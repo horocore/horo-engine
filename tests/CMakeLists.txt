@@ -5396,6 +5396,7 @@ target_compile_features(HoroRuntimeSaveArchiveFinalizationTests PRIVATE cxx_std_
 target_link_libraries(HoroRuntimeSaveArchiveFinalizationTests PRIVATE HoroEngine::Runtime)
 add_executable(HoroRuntimeSaveArchiveReaderTests
         unit/runtime/save/SaveArchiveReaderTests.cpp
+        unit/runtime/save/SaveArchiveCrossVersionTests.cpp
         unit/runtime/save/SaveArchiveContainerWriterTests.cpp
         unit/runtime/save/SaveArchiveRecordStagingTests.cpp
 )

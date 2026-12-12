@@ -58,6 +58,10 @@ namespace Horo::Application {
             for (const auto &participant : archive.Manifest().participants)
                 source.participants.push_back(
                     {.participant = participant.participant, .schemaVersion = participant.schemaVersion, .required = participant.required});
+            // The planner requires verified evidence for every opaque owner. Preserve it once per pinned
+            // read, before planning, without invoking transforms or decoding gameplay records for preview.
+            if (auto unknown = RetainUnknownSaveData(archive, policy, source, context.limits.maximumTotalPayloadBytes); unknown.HasError())
+                return Preparation::Failure(unknown.ErrorValue());
             auto planned = context.registry.Plan(source, context.support, context.limits);
             if (planned.HasError())
                 return Preparation::Failure(planned.ErrorValue());
@@ -91,9 +95,6 @@ namespace Horo::Application {
             auto &source = prepared.source;
             if (auto records = RetainVerifiedSaveRecords(prepared.archive, policy, source, context.limits); records.HasError())
                 return Result<SaveMigrationCandidate>::Failure(records.ErrorValue());
-            if (auto unknown = RetainUnknownSaveData(prepared.archive, policy, source, context.limits.maximumTotalPayloadBytes);
-                unknown.HasError())
-                return Result<SaveMigrationCandidate>::Failure(unknown.ErrorValue());
             source.archiveBytes = *prepared.original.bytes;
             return SaveMigrationExecutor::Migrate(source, prepared.plan, context.limits);
         }

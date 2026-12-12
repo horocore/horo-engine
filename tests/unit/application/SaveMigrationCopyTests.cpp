@@ -75,6 +75,57 @@ namespace {
         CHECK(copy.Manifest().canonicalState == ReadOwned(original).Manifest().canonicalState);
     }
 
+    TEST_CASE("Copy migration preserves unknown optional records across preview and confirmed repack", "[save][migration][copy]") {
+        Upgrade fixture;
+        fixture.native.Import(4, MakeArchiveWithUnknown().bytes);
+        const auto original = fixture.native.ExportBytes(4);
+        auto context = fixture.Context();
+        auto &policy = context.support.compatibility;
+        const bool installedWithOlderSchema = GENERATE(false, true);
+        if (installedWithOlderSchema) {
+            const auto one = V<ParticipantSchemaVersion>(1);
+            policy.participants.push_back({.participant = SaveParticipantId::Parse("project.future.dlc.v1").Value(),
+                                           .versions = {.direct = {one, one}},
+                                           .required = false});
+        }
+        const auto preview = PreviewSaveUpgrade(context, fixture.native.Target(4), Id<SaveGameSlotId>(5));
+        REQUIRE(preview.HasValue());
+        CHECK_FALSE(CommitSaveUpgrade(context, preview.Value(), false, fixture.Writer()).HasValue());
+        CHECK(fixture.transforms == 0);
+        CHECK(fixture.writes == 0);
+        CHECK_FALSE(fixture.native.Target(5).generation);
+        const auto result = CommitSaveUpgrade(context, preview.Value(), true, fixture.Writer());
+        REQUIRE(result.HasValue());
+        CHECK(fixture.transforms == 1);
+        CHECK(fixture.writes == 1);
+        fixture.native.Reopen();
+        CHECK(fixture.native.ExportBytes(4) == original);
+        const auto copy = ReadOwned(fixture.native.ExportBytes(5));
+        CHECK(copy.Preamble().archiveFormatVersion.Value() == 2);
+        CHECK(VerifyUnknownDataRoundTrip(ReadOwned(original), copy, policy, 1024).HasValue());
+    }
+
+    TEST_CASE("Copy preflight rejects incompatible required records and over-budget optional preservation", "[save][migration][copy]") {
+        Upgrade fixture;
+        fixture.native.Import(4, MakeArchiveWithUnknown().bytes);
+        const auto original = fixture.native.ExportBytes(4);
+        auto context = fixture.Context();
+        SECTION("unsupported required participant") {
+            const auto two = V<ParticipantSchemaVersion>(2);
+            context.support.compatibility.participants.front().versions.direct = {two, two};
+        }
+        SECTION("opaque bytes exceed preservation budget") {
+            context.limits.maximumParticipantPayloadBytes = 2;
+            context.limits.maximumTotalPayloadBytes = 2;
+        }
+        const auto preview = PreviewSaveUpgrade(context, fixture.native.Target(4), Id<SaveGameSlotId>(5));
+        REQUIRE(preview.HasError());
+        CHECK(fixture.transforms == 0);
+        CHECK(fixture.writes == 0);
+        CHECK(fixture.native.ExportBytes(4) == original);
+        CHECK_FALSE(fixture.native.Target(5).generation);
+    }
+
     TEST_CASE("Migration consent goes stale before any callback and failed staging never changes live slots", "[save][migration][copy]") {
         Upgrade fixture;
         fixture.native.Import(4);
