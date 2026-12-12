@@ -89,6 +89,11 @@ namespace Horo::Editor {
             if (change.desired) {
                 if (change.desired->id != change.object)
                     return Return::Failure(Rejected(SceneTransactionFailure::Invalid));
+                // An incoming child also edits the destination hierarchy. Check existing locks
+                // against the approved base, leaving new parent IDs to whole-scene validation.
+                const auto parent = change.desired->parent;
+                if (parent && (!captured.before || captured.before->object.parent != parent) && IsEffectivelyLocked(objects, *parent))
+                    return Return::Failure(LockedObjectError());
                 // Existing objects keep their index; ResolveReplacementIndices assigns final positions after removals.
                 captured.after = IndexedSceneObject{*change.desired, captured.before ? captured.before->index : objects.size()};
             }

@@ -108,6 +108,44 @@ namespace {
         }
     }
 
+    TEST_CASE("Reviewed Scene batches respect locks on the destination hierarchy", "[unit][editor][scene-review]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        const SceneSource::SceneObjectSnapshot root{.id = {1}, .name = "Root", .editorState = {.locked = true}};
+        const SceneSource::SceneObjectSnapshot group{.id = {2}, .parent = root.id, .name = "Group"};
+        const SceneSource::SceneObjectSnapshot prop{.id = {3}, .name = "Prop"};
+        const SceneSource::SceneObjectSnapshot other{.id = {4}, .name = "Other"};
+        auto owner = SceneDocumentTransactions::Create({Assets::AssetId::FromBytes({1}), 1}, {root, group, prop, other}).Value();
+        const auto base = owner.Snapshot().Value();
+        const SceneTransactionContext context{base.session, base.revision, base.state, true, {}};
+        const auto fingerprint = [](const auto &object) {
+            return FingerprintSceneObjectContent(object, MaximumSceneObjectFingerprintBytes).Value();
+        };
+        auto renamed = other;
+        renamed.name = "Renamed";
+        std::vector<SceneObjectReplacement> changes{{.object = other.id, .priorContent = fingerprint(other), .desired = renamed}};
+        SECTION("creating a child of a locked parent") {
+            const SceneSource::SceneObjectSnapshot child{.id = {5}, .parent = root.id, .name = "Child"};
+            changes.push_back({.object = child.id, .desired = child});
+        }
+        SECTION("moving an unlocked object under a group with an inherited lock") {
+            auto moved = prop;
+            moved.parent = group.id;
+            changes.push_back({.object = prop.id, .priorContent = fingerprint(prop), .desired = moved});
+        }
+
+        CHECK(owner.PreviewReplacements(context, changes).HasError());
+        CHECK(owner.Execute(context, changes).HasError());
+        const auto after = owner.Snapshot().Value();
+        CHECK(after.revision == base.revision);
+        CHECK(after.state == base.state);
+        REQUIRE(after.objects.size() == base.objects.size());
+        CHECK_FALSE(after.objects[2].parent);
+        CHECK(after.objects[3].name == other.name);
+        CHECK_FALSE(after.dirty);
+        CHECK(owner.Replay(context, false).HasError());
+    }
+
     TEST_CASE("Scene replacement review derives impact from effective edits", "[unit][editor][scene-review]") {
         using namespace Horo;
         using namespace Horo::Editor;
