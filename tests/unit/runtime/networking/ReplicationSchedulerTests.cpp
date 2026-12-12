@@ -199,4 +199,97 @@ namespace Horo::Network {
         auto other = Make();
         CHECK(other.Schedule(cut, items, output).Value().missedDeadlines == 0);
     }
+
+    TEST_CASE_METHOD(SchedulingFixture, "A selected recipient's budget evidence cannot affect the schedule",
+                     "[network][schedule][debugger]") {
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 3, 4};
+        REQUIRE(debugger.Begin(source, true));
+        limits.messages = 1;
+        auto measured = Make();
+        auto reference = Make();
+        std::array items{Item(1, ReplicationTraffic::Spawn), Item(2)};
+        items[1].priority = 11;
+        NetworkObjectProbe probe{debugger, source, cut.session, cut.recipient, items[1].object};
+        std::array<ReplicationDecision, 2> expected{};
+        for (cut.tick = 1; cut.tick <= 40; ++cut.tick) {
+            const auto observed = measured.Schedule(cut, items, output, &probe).Value();
+            const auto control = reference.Schedule(cut, items, expected).Value();
+            CHECK(observed.tokensRemaining == control.tokensRemaining);
+            CHECK(observed.selected == control.selected);
+            CHECK(output[0].object == expected[0].object);
+            CHECK(output[1].status == expected[1].status);
+        }
+        REQUIRE(debugger.Publish(source, 1));
+        const auto snapshot = debugger.Snapshot();
+        REQUIRE(snapshot.scheduling.size == 32);
+        CHECK(snapshot.scheduling.dropped == 8);
+        const auto &last = snapshot.scheduling.records.back();
+        CHECK(last.tick == 40);
+        CHECK(last.age == 39);
+        CHECK(last.priority == 11);
+        CHECK(last.object == items[1].object);
+        CHECK(last.recipient == cut.recipient);
+        CHECK(last.reason == NetworkBudgetOutcome::Messages);
+        CHECK(last.bytes == 5);
+        const NetworkDiagnosticSource next{1, 3, 3, 4};
+        REQUIRE(debugger.Begin(next, true));
+        REQUIRE(measured.Schedule(cut, items, output, &probe).HasValue());
+        REQUIRE(debugger.Publish(next, 2));
+        CHECK(debugger.Snapshot().scheduling.size == 0);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Budget diagnostics identify the first limiting resource", "[network][schedule][debugger]") {
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 3, 4};
+        REQUIRE(debugger.Begin(source, true));
+        std::array items{Item(1, ReplicationTraffic::Spawn), Item(2)};
+        NetworkObjectProbe probe{debugger, source, cut.session, cut.recipient, items[1].object};
+        auto expected = NetworkBudgetOutcome::Selected;
+        bool refill = false;
+        SECTION("selected") {}
+        SECTION("oversized") {
+            items[1].bytes = 11;
+            expected = NetworkBudgetOutcome::Oversized;
+        }
+        SECTION("bytes") {
+            limits.bytes = 9;
+            expected = NetworkBudgetOutcome::Bytes;
+        }
+        SECTION("fields") {
+            limits.fields = 1;
+            expected = NetworkBudgetOutcome::Fields;
+        }
+        SECTION("work") {
+            limits.workMicros = 5;
+            expected = NetworkBudgetOutcome::Work;
+        }
+        SECTION("fractional refill") {
+            input.profile.networkTickRate.value = 3;
+            input.profile.targetBytesPerConnection.value = 5;
+            input.profile.burstBytesPerConnection.value = 5;
+            refill = true;
+            SECTION("pending required record") {
+                expected = NetworkBudgetOutcome::Reserved;
+                items[1].bytes = 1;
+            }
+            SECTION("insufficient tokens") {
+                expected = NetworkBudgetOutcome::Tokens;
+                probe.object = items[0].object;
+            }
+        }
+        auto scheduler = Make();
+        if (refill) {
+            REQUIRE(scheduler.Schedule(cut, items, output).HasValue());
+            ++cut.tick;
+        }
+        REQUIRE(scheduler.Schedule(cut, items, output, &probe).HasValue());
+        REQUIRE(debugger.Publish(source, 1));
+        const auto snapshot = debugger.Snapshot();
+        REQUIRE(snapshot.scheduling.size == 1);
+        CHECK(snapshot.scheduling.records[0].reason == expected);
+        REQUIRE(debugger.Request(source, snapshot.revision, NetworkCaptureAction::Clear));
+        REQUIRE(debugger.Publish(source, 2));
+        CHECK(debugger.Snapshot().scheduling.size == 0);
+    }
 }  // namespace Horo::Network

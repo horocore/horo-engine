@@ -51,12 +51,15 @@ namespace Horo::Editor {
             Prediction,
             Interest,
             Capture,
+            Divergence,
+            Budget,
             Count
         };
         void DrawToolbar(float width, const EditorGuiContext &context);
         /** @brief Copied typed evidence retained independently of a producer ring slot. */
         using Record = std::variant<Network::NetworkConnectionRecord, Network::NetworkReplicationRecord, Network::NetworkRpcRecord,
-                                    Network::NetworkPredictionRecord, Network::NetworkInterestRecord, Network::NetworkCaptureRecord>;
+                                    Network::NetworkPredictionRecord, Network::NetworkInterestRecord, Network::NetworkCaptureRecord,
+                                    Network::NetworkPredictionDivergence, Network::NetworkScheduleRecord>;
 
         /** @brief Pins one record to its exact source and publication revision. */
         struct Selection {

@@ -38,9 +38,31 @@ namespace Horo::Network {
         }
 
         /** @brief Compare by subtraction so invalid or extreme costs can never wrap a ledger. */
-        bool Fits(const ReplicationCandidate &item, const ReplicationAllowance &limits, const ReplicationSchedule &used) noexcept {
-            return used.selected < limits.messages && item.bytes <= limits.bytes - used.bytes &&
-                   item.fields <= limits.fields - used.fields && item.workMicros <= limits.workMicros - used.workMicros;
+        NetworkBudgetOutcome Limit(const ReplicationCandidate &item, const ReplicationAllowance &limits,
+                                   const ReplicationSchedule &used) noexcept {
+            using enum NetworkBudgetOutcome;
+            if (used.selected >= limits.messages)
+                return Messages;
+            if (item.bytes > limits.bytes - used.bytes)
+                return Bytes;
+            if (item.fields > limits.fields - used.fields)
+                return Fields;
+            if (item.workMicros > limits.workMicros - used.workMicros)
+                return Work;
+            return Selected;
+        }
+
+        /** @brief Determine a single decision for both the ledger and the optional diagnostic projection. */
+        NetworkBudgetOutcome Decide(const ReplicationCandidate &item, const ReplicationAllowance &limits, const ReplicationSchedule &used,
+                                    bool reserve, std::uint64_t tokens) noexcept {
+            using enum NetworkBudgetOutcome;
+            if (Limit(item, limits, {}) != Selected)
+                return Oversized;
+            if (reserve)
+                return Reserved;
+            if (const auto outcome = Limit(item, limits, used); outcome != Selected)
+                return outcome;
+            return item.bytes > tokens ? Tokens : Selected;
         }
     }  // namespace
 
@@ -88,7 +110,7 @@ namespace Horo::Network {
 
     /** @copydoc ReplicationScheduler::Schedule */
     Result<ReplicationSchedule> ReplicationScheduler::Schedule(const InterestQuery cut, const std::span<const ReplicationCandidate> records,
-                                                               std::span<ReplicationDecision> output) {
+                                                               std::span<ReplicationDecision> output, const NetworkObjectProbe *probe) {
         using Outcome = Result<ReplicationSchedule>;
         auto expected = cut_;
         expected.tick = cut.tick;
@@ -115,10 +137,11 @@ namespace Horo::Network {
         bool reserve = false;
         for (auto &decision : output) {
             const auto &item = records[decision.sourceIndex];
-            if (!Fits(item, allowance_, {})) {
+            const auto reason = Decide(item, allowance_, used, reserve, tokens_);
+            if (reason == NetworkBudgetOutcome::Oversized) {
                 decision.status = ReplicationSelection::Oversized;
                 ++used.oversized;
-            } else if (reserve || !Fits(item, allowance_, used) || item.bytes > tokens_) {
+            } else if (reason != NetworkBudgetOutcome::Selected) {
                 ++used.deferred;
                 // Do not drain a partially replenished bucket ahead of the oldest required record.
                 if ((item.traffic <= ReplicationTraffic::Spawn || decision.age == deadline) && item.bytes > tokens_)
@@ -131,6 +154,10 @@ namespace Horo::Network {
                 used.workMicros += item.workMicros;
                 tokens_ -= item.bytes;
             }
+            if (probe && probe->session == cut.session && probe->recipient == cut.recipient && probe->object == item.object)
+                (void)probe->debugger.Observe(probe->source,
+                                              NetworkScheduleRecord{cut.session, cut.recipient, item.object, cut.tick, item.bytes,
+                                                                    decision.age, item.priority, item.relevance, reason});
             decision.recovery = Recovery(item, decision.status, cut.tick - item.eligibleSince, profile_);
             used.recovery = std::max(used.recovery, decision.recovery);
             if (decision.status != ReplicationSelection::Selected && decision.age == deadline)

@@ -32,13 +32,13 @@ namespace Horo::Network {
             }
 
             InterestPolicyResult Apply(const InterestResult &spatial, const std::uint32_t candidates = 6, const std::uint32_t relevant = 6,
-                                       const std::stop_token cancel = {}) {
+                                       const std::stop_token cancel = {}, const NetworkObjectProbe *probe = nullptr) {
                 auto input = DefaultNetworkProjectSettings(NetworkProjectSettingsId::Create(1).Value()).Value();
                 input.profile.maxCandidatesPerConnectionPerTick = {candidates};
                 input.profile.maxRelevantObjectsPerConnection = {relevant};
                 const auto settings = NetworkProjectSettings::Create(input);
                 REQUIRE(settings.HasValue());
-                return ApplyInterestPolicy(cut, spatial, policy, roles, settings.Value(), routes, cancel);
+                return ApplyInterestPolicy(cut, spatial, policy, roles, settings.Value(), routes, cancel, probe);
             }
 
             NetworkObjectId Object(std::uint64_t slot) const {
@@ -234,5 +234,36 @@ namespace Horo::Network {
         const auto result = fixture.Apply(spatial);
         CHECK(result.status == InterestStatus::Invalid);
         CHECK(result.routes.empty());
+    }
+
+    TEST_CASE("An interest probe reports only complete decisions for its pinned object", "[network][interest][debugger]") {
+        PolicyFixture f;
+        NetworkDebugger debugger;
+        const NetworkDiagnosticSource source{1, 2, 3, 4};
+        REQUIRE(debugger.Begin(source, true));
+        NetworkObjectProbe probe{debugger, source, f.cut.session, f.cut.recipient, f.Object(1)};
+        const auto spatial = f.Query();
+        auto collect = [&] {
+            return f.Apply(spatial, 6, 6, {}, &probe);
+        };
+        REQUIRE(collect().routes.empty());
+        f.facts[0].groups = {2};
+        REQUIRE(collect().routes.size() == 1);
+        f.facts[0].access = InterestAccess::Denied;
+        REQUIRE(collect().routes.empty());
+        f.facts[1].revision = {};
+        REQUIRE(collect().status != InterestStatus::Complete);
+        f.facts[1].revision = f.roles[1].revision;
+        probe.recipient = NetworkPeerId::Create(8).Value();
+        REQUIRE(collect().status == InterestStatus::Complete);
+        REQUIRE(debugger.Publish(source, 1));
+        const auto history = debugger.Snapshot().interest;
+        REQUIRE(history.size == 3);
+        CHECK(history.records[0].outcome == NetworkInterestOutcome::Outside);
+        CHECK(history.records[1].outcome == NetworkInterestOutcome::Group);
+        CHECK(history.records[1].relevant == 1);
+        CHECK(history.records[2].outcome == NetworkInterestOutcome::Denied);
+        CHECK(history.records[2].object == f.Object(1));
+        CHECK(history.records[2].tick == f.cut.tick);
     }
 }  // namespace Horo::Network

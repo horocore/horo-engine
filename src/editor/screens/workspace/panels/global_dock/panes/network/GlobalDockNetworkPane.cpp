@@ -15,7 +15,7 @@
 
 namespace Horo::Editor {
     namespace {
-        constexpr std::array ViewKeys{"connections", "replication", "rpc", "prediction", "interest", "trace"};
+        constexpr std::array ViewKeys{"connections", "replication", "rpc", "prediction", "interest", "trace", "divergence", "budget"};
 
         /** @brief Returns closed localizable transport states; connectivity never implies gameplay admission. */
         const char *EventKey(const Network::NetworkTransportEventKind event) {
@@ -35,6 +35,34 @@ namespace Horo::Editor {
                     return "event.failed";
             }
             return "unavailable";
+        }
+
+        /** @brief Identifies an exact occurrence across authority replacements and slot reuse. */
+        std::string Occurrence(Network::NetworkObjectId object) {
+            return std::format("{}:{}:{}", object.Epoch().Value(), object.Slot(), object.Generation());
+        }
+
+        /** @brief Maps only validated diagnostic reasons to localized display text. */
+        const std::string &BudgetReason(Network::NetworkBudgetOutcome reason, const EditorGuiContext &context) {
+            constexpr std::array keys{"unavailable",  "reason.selected", "reason.oversized", "reason.reserved", "reason.messages",
+                                      "reason.bytes", "reason.fields",   "reason.work",      "reason.tokens"};
+            static_assert(keys.size() == static_cast<std::size_t>(Network::NetworkBudgetOutcome::Count));
+            const auto index = static_cast<std::size_t>(reason);
+            return GlobalDockNetworkPane::kTextScope.Text(context.localization, index < keys.size() ? keys[index] : keys[0]);
+        }
+
+        /** @brief Searchable object, receipt interval and measured absolute error. */
+        std::string DescribeRecord(const Network::NetworkPredictionDivergence &record, const EditorGuiContext &context) {
+            return std::format("{} · {} {}–{} · {} {}", Occurrence(record.object),
+                               GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.ack"), record.firstSequence,
+                               record.lastSequence, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.correction"),
+                               record.comparison.correctionMicrounits);
+        }
+
+        /** @brief Searchable recipient and object without conflating peer and transport identity. */
+        std::string DescribeRecord(const Network::NetworkScheduleRecord &record, const EditorGuiContext &context) {
+            return std::format("{} {} · {} · {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
+                               record.recipient.Value(), Occurrence(record.object), BudgetReason(record.reason, context));
         }
 
         /** @brief Formats measured bytes without duplicating the event and connection columns. */
@@ -60,8 +88,20 @@ namespace Horo::Editor {
                        : GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
         }
 
+        /** @brief Localizes the selected authority decision independently of scoring and budget. */
+        const std::string &InterestReason(Network::NetworkInterestOutcome reason, const EditorGuiContext &context) {
+            constexpr std::array keys{"unavailable",    "route.denied", "route.outside", "route.owner",
+                                      "route.explicit", "route.always", "route.group",   "route.spatial"};
+            static_assert(keys.size() == static_cast<std::size_t>(Network::NetworkInterestOutcome::Count));
+            const auto index = static_cast<std::size_t>(reason);
+            return GlobalDockNetworkPane::kTextScope.Text(context.localization, index < keys.size() ? keys[index] : keys[0]);
+        }
+
         /** @brief Summarizes owner-provided relevant object counts. */
         std::string DescribeRecord(const Network::NetworkInterestRecord &record, const EditorGuiContext &context) {
+            if (record.outcome != Network::NetworkInterestOutcome::Aggregate)
+                return std::format("{} {} · {} · {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
+                                   record.recipient.Value(), Occurrence(record.object), InterestReason(record.outcome, context));
             return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.relevant"), record.relevant);
         }
 
@@ -209,7 +249,8 @@ namespace Horo::Editor {
             x += chipWidth + metrics.toolbarGap;
             return clicked;
         };
-        for (const View view : {View::Capture, View::Connections, View::Replication, View::Rpc, View::Prediction, View::Interest}) {
+        for (const View view : {View::Capture, View::Connections, View::Replication, View::Rpc, View::Prediction, View::Interest,
+                                View::Divergence, View::Budget}) {
             const auto i = static_cast<std::size_t>(view);
             if (chip({.id = ViewKeys[i],
                       .label = GlobalDockNetworkPane::kTextScope.Text(context.localization, ViewKeys[i]),
@@ -294,6 +335,12 @@ namespace Horo::Editor {
                 case View::Capture:
                     append(s.capture);
                     break;
+                case View::Divergence:
+                    append(s.divergence);
+                    break;
+                case View::Budget:
+                    append(s.scheduling);
+                    break;
                 case View::Count:
                     break;
             }
@@ -310,8 +357,14 @@ namespace Horo::Editor {
         for (std::size_t row = 0; row < rowsUsed_; ++row)
             for (auto &cell : rows_[row].cells)
                 cell.color = selection_ && selection_->ordinal == ordinals_[row] ? Theme::Accent() : Theme::Text();
-        const std::array losses{s.connections.dropped, s.replication.dropped, s.rpc.dropped,
-                                s.prediction.dropped,  s.interest.dropped,    s.capture.dropped};
+        if ((view_ == View::Interest && !s.interest.size) || (view_ == View::Divergence && !s.divergence.size) ||
+            (view_ == View::Budget && !s.scheduling.size)) {
+            DrawGlobalDockWrappedText(width, kTextScope.Text(context.localization, "unavailable"), GlobalDockTone::Neutral,
+                                      context.theme.fonts);
+            return false;
+        }
+        const std::array losses{s.connections.dropped, s.replication.dropped, s.rpc.dropped,        s.prediction.dropped,
+                                s.interest.dropped,    s.capture.dropped,     s.divergence.dropped, s.scheduling.dropped};
         DrawGlobalDockWrappedText(width,
                                   std::format("{}: {} · {}: {}", kTextScope.Text(context.localization, "field.records"), rowsUsed_,
                                               kTextScope.Text(context.localization,
@@ -380,7 +433,38 @@ namespace Horo::Editor {
             } else if constexpr (std::is_same_v<T, Network::NetworkInterestRecord>) {
                 field("field.considered", r.considered);
                 field("field.relevant", r.relevant);
-                field("field.deferred", r.deferred);
+                if (r.outcome == Network::NetworkInterestOutcome::Aggregate) {
+                    field("field.deferred", r.deferred);
+                } else {
+                    field("field.session", r.session.Value());
+                    field("field.recipient", r.recipient.Value());
+                    field("field.object", Occurrence(r.object));
+                    field("field.server_tick", r.tick);
+                    field("interest", InterestReason(r.outcome, context));
+                }
+            } else if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence> ||
+                                 std::is_same_v<T, Network::NetworkScheduleRecord>) {
+                field("field.session", r.session.Value());
+                field("field.object", Occurrence(r.object));
+                if constexpr (std::is_same_v<T, Network::NetworkPredictionDivergence>) {
+                    field("field.server_tick", r.comparison.tick);
+                    field("field.ownership", r.ownership.Value());
+                    field("field.schema", std::format("{}:{}.{}:{}", r.schema.Value(), r.schemaVersion.major, r.schemaVersion.minor,
+                                                      r.comparison.field.Value()));
+                    field("field.stream", r.inputStream);
+                    field("field.ack", std::format("{}–{}", r.firstSequence, r.lastSequence));
+                    field("field.correction", r.comparison.correctionMicrounits);
+                    if (r.latestMissingTick)
+                        field("field.missing", r.latestMissingTick);
+                } else {
+                    field("field.recipient", r.recipient.Value());
+                    field("field.server_tick", r.tick);
+                    field("field.bytes", r.bytes);
+                    field("field.age", r.age);
+                    field("field.priority", r.priority);
+                    field("field.relevance", r.relevance);
+                    field("field.decision", BudgetReason(r.reason, context));
+                }
             } else {
                 field("field.sequence", r.sequence);
                 field("field.amount", r.amount);

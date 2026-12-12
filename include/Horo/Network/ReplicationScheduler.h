@@ -5,6 +5,7 @@
  * @brief Deterministic authority scheduling for one recipient and profile generation.
  */
 
+#include "Horo/Network/NetworkDebugger.h"
 #include "Horo/Network/ReplicationInterest.h"
 
 namespace Horo::Network {
@@ -95,10 +96,12 @@ namespace Horo::Network {
          * @param cut Exact pinned peer, session, generation and committed tick.
          * @param records Authorized records in strictly increasing object order, one per object.
          * @param output Scratch with one slot per input. Only selected decisions may proceed to encoding.
+         * @param probe Optional owner-thread selection. Collection failure never changes the decision.
          * @return Aggregate charges, or a stale cut, malformed input or capacity failure.
          */
         [[nodiscard]] Result<ReplicationSchedule> Schedule(InterestQuery cut, std::span<const ReplicationCandidate> records,
-                                                           std::span<ReplicationDecision> output);
+                                                           std::span<ReplicationDecision> output,
+                                                           const NetworkObjectProbe *probe = nullptr);
 
     private:
         ReplicationScheduler(const NetworkProjectProfileV1 &profile, InterestQuery first, ReplicationAllowance allowance) noexcept;

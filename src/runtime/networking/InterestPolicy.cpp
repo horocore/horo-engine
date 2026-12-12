@@ -53,6 +53,26 @@ namespace Horo::Network {
                 return InterestReason::Spatial;
             return std::nullopt;
         }
+
+        /** @brief Translate the actual policy decision without re-evaluating the recipient's permissions. */
+        NetworkInterestOutcome Explain(InterestAccess access, std::optional<InterestReason> reason) noexcept {
+            using enum NetworkInterestOutcome;
+            if (!reason)
+                return access == InterestAccess::Denied ? Denied : Outside;
+            switch (*reason) {
+                case InterestReason::Owner:
+                    return Owner;
+                case InterestReason::Explicit:
+                    return Explicit;
+                case InterestReason::Always:
+                    return Always;
+                case InterestReason::Group:
+                    return Group;
+                case InterestReason::Spatial:
+                    return Spatial;
+            }
+            return Aggregate;
+        }
     }  // namespace
 
     /** @copydoc ApplyInterestPolicy */
@@ -60,13 +80,15 @@ namespace Horo::Network {
                                              const InterestPolicySnapshot &policy,
                                              const std::span<const ReplicationRoleBinding> authorities,
                                              const NetworkProjectSettings &settings, const std::span<InterestRoute> scratch,
-                                             const std::stop_token cancel) noexcept {
+                                             const std::stop_token cancel, const NetworkObjectProbe *probe) noexcept {
         const auto &profile = settings.Profile();
         if (const auto admission = Preflight(current, spatial, policy, authorities, profile, scratch);
             admission != InterestStatus::Complete)
             return {admission};
 
         auto remaining = spatial.objects;
+        const bool observing = probe && probe->session == current.session && probe->recipient == current.recipient;
+        auto outcome = NetworkInterestOutcome::Aggregate;
         std::uint64_t previousSlot{};
         std::size_t count{};
         for (std::size_t index = 0; index < policy.facts.size(); ++index) {
@@ -83,6 +105,8 @@ namespace Horo::Network {
             if (inside)
                 remaining = remaining.subspan(1);
             const auto reason = Match(policy, fact, authority, inside);
+            if (observing && probe->object == fact.object)
+                outcome = Explain(fact.access, reason);
             if (!reason)
                 continue;
             if (count == profile.maxRelevantObjectsPerConnection.value)
@@ -94,6 +118,9 @@ namespace Horo::Network {
         // Every spatial occurrence must match exactly once. Missing, reused or unsorted inputs cannot publish a route.
         if (!remaining.empty())
             return {InterestStatus::Stale};
+        if (outcome != NetworkInterestOutcome::Aggregate)
+            (void)probe->debugger.Observe(probe->source, NetworkInterestRecord{policy.facts.size(), count, 0, current.session,
+                                                                               current.recipient, probe->object, current.tick, outcome});
         return {InterestStatus::Complete, current, scratch.first(count)};
     }
 

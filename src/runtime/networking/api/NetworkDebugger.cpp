@@ -140,10 +140,22 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkInterestRecord &record) noexcept {
-        if (!Admits(source))
+        if (!Admits(source) || record.outcome >= NetworkInterestOutcome::Count)
+            return false;
+        if (record.outcome != NetworkInterestOutcome::Aggregate &&
+            (!record.session.IsValid() || !record.recipient.IsValid() || !record.object.IsValid()))
             return false;
         Recent(current_.interest, record);
         Capture(NetworkCaptureKind::Interest, {}, record.relevant);
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkScheduleRecord &record) noexcept {
+        if (!Admits(source) || !record.session.IsValid() || !record.recipient.IsValid() || !record.object.IsValid() || !record.bytes ||
+            record.reason == NetworkBudgetOutcome::Unavailable || record.reason >= NetworkBudgetOutcome::Count)
+            return false;
+        Recent(current_.scheduling, record);
         return true;
     }
 
@@ -172,6 +184,7 @@ namespace Horo::Network {
                     current_.rpc = {};
                     current_.prediction = {};
                     current_.divergence = {};
+                    current_.scheduling = {};
                     current_.interest = {};
                     current_.capture = {};
                     break;

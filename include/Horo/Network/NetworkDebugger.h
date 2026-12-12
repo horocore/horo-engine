@@ -97,9 +97,54 @@ namespace Horo::Network {
         bool operator==(const NetworkPredictionDivergence &) const noexcept = default;
     };
 
+    /** @brief Read-only outcome for a selected object. Aggregate records have no per-object outcome. */
+    enum class NetworkInterestOutcome : std::uint8_t {
+        Aggregate,
+        Denied,
+        Outside,
+        Owner,
+        Explicit,
+        Always,
+        Group,
+        Spatial,
+        Count
+    };
+
     /** @brief Owner-provided interest accounting; unavailable until an actual scheduler publishes evidence. */
     struct NetworkInterestRecord final {
         std::uint64_t considered{}, relevant{}, deferred{};
+        NetworkSessionGeneration session{};
+        NetworkPeerId recipient{};
+        NetworkObjectId object{};
+        std::uint64_t tick{};
+        NetworkInterestOutcome outcome{};
+    };
+
+    /** @brief First exhausted reservation in scheduler admission order. */
+    enum class NetworkBudgetOutcome : std::uint8_t {
+        Unavailable,
+        Selected,
+        Oversized,
+        Reserved,
+        Messages,
+        Bytes,
+        Fields,
+        Work,
+        Tokens,
+        Count
+    };
+
+    /** @brief Sanitized per-object decision. Bytes are an encoding reservation, not transport throughput. */
+    struct NetworkScheduleRecord final {
+        NetworkSessionGeneration session;
+        NetworkPeerId recipient;
+        NetworkObjectId object;
+        std::uint64_t tick{};
+        std::uint64_t bytes{};
+        std::uint32_t age{};
+        std::uint8_t priority{};
+        std::uint8_t relevance{};
+        NetworkBudgetOutcome reason{};
     };
 
     /** @brief Fixed metadata-only capture entry; no peer-controlled text or payload bytes. */
@@ -138,6 +183,7 @@ namespace Horo::Network {
         NetworkDiagnosticHistory<NetworkCaptureRecord, 256> capture;
         bool attached{}, enabled{}, capturePaused{};
         NetworkDiagnosticHistory<NetworkPredictionDivergence, 32> divergence;
+        NetworkDiagnosticHistory<NetworkScheduleRecord, 32> scheduling;
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {
@@ -185,6 +231,9 @@ namespace Horo::Network {
         /** @brief Records actual interest accounting. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkInterestRecord &record) noexcept;
+        /** @brief Record one selected object's scheduler outcome.
+         * @param source Exact producer lifetime. @param record One bounded decision. @return Whether admitted. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkScheduleRecord &record) noexcept;
         /** @brief Publishes at an owner safe point and consumes bounded typed commands.
          * @param source Exact producer lifetime. @param nowNanoseconds Monotonic host time.
          * @param metrics Optional already-published metric evidence. @return False on invalid/stale input. */
@@ -215,4 +264,14 @@ namespace Horo::Network {
         std::size_t commandCount_{};
         std::uint64_t sequence_{};
     };
+
+    /** @brief Optional borrowed observation for one pinned recipient and occurrence. Rebind on activation change. */
+    struct NetworkObjectProbe final {
+        NetworkDebugger &debugger;
+        NetworkDiagnosticSource source;
+        NetworkSessionGeneration session;
+        NetworkPeerId recipient;
+        NetworkObjectId object;
+    };
+
 }  // namespace Horo::Network

@@ -1305,13 +1305,25 @@ when bound, so callbacks from retired owners cannot relabel old data as current.
 Peer-session evidence additionally carries the actual admitted session generation;
 transport connectivity alone never means gameplay admission.
 
-The collector owns fixed histories of 32 connection, replication, RPC, timing and
-interest records plus 256 metadata-only capture entries. Histories evict the oldest
+The collector owns fixed histories of 32 connection, replication, RPC, timing,
+interest, divergence and scheduling records each plus 256 metadata-only capture entries. Histories evict the oldest
 entry with saturating eviction counts; capture overflow drops the incoming entry
 and increments a saturating dropped count. Recording allocates nothing and retains
 no payload, endpoint, credential, player name or native diagnostics. Explicit
 provider provenance distinguishes deterministic in-memory measurements from native
 transport evidence. The collector never discovers or constructs a backend.
+
+Hosts may pass a borrowed `NetworkObjectProbe` to `ApplyInterestPolicy` and `Schedule` on the producer
+thread for one exact session, recipient and object occurrence. The probe observes
+the existing decision after admission. Only the first limiting resource is
+reported, and eligibility age saturates at the starvation deadline. No observer
+can consume tokens or request a new simulation sample. Rebuild consumers of the
+snapshot and scheduler together. Existing callers omit the optional probe.
+The Network pane reads only published records. Budget and divergence remain
+unavailable without evidence. The latter shows the accepted input range, schema,
+field, ownership revision and absolute correction in millionths without retaining
+input values or exposing state hashes. A search can match the epoch, slot and
+generation together. A peer identifier is independent of the transport handle.
 
 `NetworkDebuggerService` in the dedicated `NetworkDebuggerApplication` target
 exposes narrow immutable query and typed capture-command capabilities. Only owner

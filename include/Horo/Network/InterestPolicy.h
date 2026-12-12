@@ -5,6 +5,7 @@
  * @brief Bounded read-only composition of spatial and session routing facts at a committed network tick.
  */
 
+#include "Horo/Network/NetworkDebugger.h"
 #include "Horo/Network/ReplicationInterest.h"
 
 namespace Horo::Network {
@@ -83,11 +84,12 @@ namespace Horo::Network {
      * @param settings Validated project profile pinned to the scheduling generation.
      * @param scratch Independent caller storage for the profile's maximum relevant count. Read only through a successful result.
      * @param cancel Owner cancellation for this selection.
+     * @param probe Optional owner-thread observation for a selected fact, published only after the entire cut succeeds.
      * @return Typed status and the complete read-only route set in stable object order.
      */
     [[nodiscard]] InterestPolicyResult ApplyInterestPolicy(InterestQuery current, const InterestResult &spatial,
                                                            const InterestPolicySnapshot &policy,
                                                            std::span<const ReplicationRoleBinding> authorities,
                                                            const NetworkProjectSettings &settings, std::span<InterestRoute> scratch,
-                                                           std::stop_token cancel = {}) noexcept;
+                                                           std::stop_token cancel = {}, const NetworkObjectProbe *probe = nullptr) noexcept;
 }  // namespace Horo::Network

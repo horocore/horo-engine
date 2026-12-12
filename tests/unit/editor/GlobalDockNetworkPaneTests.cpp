@@ -50,7 +50,10 @@ namespace {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({width + 24, 650});
             ImGui::Begin("Network test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
             pane.Draw(ImGui::GetCursorScreenPos(), width, context);
+            visibleText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
             ImGui::End();
             ImGui::Render();
         }
@@ -62,11 +65,13 @@ namespace {
             return nullptr;
         }
 
-        ImVec2 PausePosition() const {
+        ImVec2 ChipPosition(std::string_view target) const {
             const auto *toolbar = Toolbar();
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
-            for (const auto *key : {"connections", "replication", "rpc", "prediction", "interest", "trace"}) {
+            for (const auto *key : {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget"}) {
+                if (target == key)
+                    break;
                 const std::string full = std::string{"workspace.global_dock.network."} + key;
                 x += MeasureGlobalDockToolbarChip({.id = key, .label = localization.Get("editor", full)}, theme.fonts) +
                      ResolveGlobalDockPaneMetrics().toolbarGap;
@@ -74,8 +79,8 @@ namespace {
             return {x + 10, toolbar->DC.CursorStartPos.y + 10};
         }
 
-        void ClickPause(GlobalDockNetworkPane &pane) {
-            const auto position = PausePosition();
+        void Click(GlobalDockNetworkPane &pane, std::string_view target) {
+            const auto position = ChipPosition(target);
             auto &io = ImGui::GetIO();
             io.AddMousePosEvent(position.x, position.y);
             io.AddMouseButtonEvent(0, true);
@@ -84,6 +89,7 @@ namespace {
             Draw(pane);
         }
 
+        std::string visibleText;
         EngineDataBus engineEvents;
         EditorDataBus editorEvents;
         LocalizationService localization;
@@ -121,12 +127,12 @@ TEST_CASE("Net pane renders actual loopback evidence and acknowledged typed capt
     REQUIRE(pane.Projection().snapshot.source == source);
     REQUIRE(pane.Projection().snapshot.metrics.bytes[1][0] == 4);
     REQUIRE(pane.Projection().snapshot.connections.records[1].bytes == 4);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE_FALSE(pane.Projection().snapshot.capturePaused);
     REQUIRE(service.Publish(source));
     harness.Draw(pane);
     REQUIRE(pane.Projection().snapshot.capturePaused);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE(service.Publish(source));
     harness.Draw(pane);
     REQUIRE_FALSE(pane.Projection().snapshot.capturePaused);
@@ -146,7 +152,7 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     harness.Draw(pane);
     harness.Draw(pane);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE(disabled.Publish(disabled.Producer().Source()));
     REQUIRE_FALSE(disabled.Query().snapshot.capturePaused);
     Application::NetworkDebuggerService stale{std::chrono::nanoseconds{0}};
@@ -155,7 +161,7 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     pane.Attach(&stale, &stale);
     harness.Draw(pane);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Stale);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE(stale.Publish(stale.Producer().Source()));
     REQUIRE_FALSE(stale.Query().snapshot.capturePaused);
     REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
@@ -175,4 +181,56 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     stale.Producer().Detach();
     harness.Draw(pane, 180);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Detached);
+}
+
+TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(17, 6, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    const auto session = NetworkSessionGeneration::Create(6).Value();
+    const auto object = NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(55).Value(), 456, 2).Value();
+    REQUIRE(producer.Observe(source, NetworkScheduleRecord{session, NetworkPeerId::Create(9).Value(), object, 123, 45, 6, 2, 7,
+                                                           NetworkBudgetOutcome::Fields}));
+    REQUIRE(producer.Observe(source, NetworkPredictionDivergence{{123, FieldId::Create(4).Value(), NetworkPredictionCategory::Gameplay,
+                                                                  Sha256Digest{{1}}, Sha256Digest{{2}}, 73569},
+                                                                 session,
+                                                                 object,
+                                                                 ReplicationRoleRevision::Create(1).Value(),
+                                                                 ReplicationSchemaId::Create(3).Value(),
+                                                                 {1, 0},
+                                                                 7,
+                                                                 10,
+                                                                 12,
+                                                                 122}));
+    REQUIRE(producer.Observe(source, NetworkInterestRecord{3, 1, 0, session, NetworkPeerId::Create(9).Value(), object, 123,
+                                                           NetworkInterestOutcome::Group}));
+    REQUIRE(service.Publish(source));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "interest");
+    CHECK(harness.visibleText.find("Shared group") != std::string::npos);
+    harness.Click(pane, "budget");
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("55:456:2") != std::string::npos);
+    CHECK(harness.visibleText.find("Field limit") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Alan sınırı") != std::string::npos);
+    harness.Click(pane, "divergence");
+    CHECK(harness.visibleText.find("73569") != std::string::npos);
+    CHECK(harness.visibleText.find("10–12") != std::string::npos);
+    harness.Draw(pane, 180);
+    REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    producer.Detach();
+    REQUIRE(service.Begin(18, 7, true));
+    REQUIRE(service.Publish(producer.Source()));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("73569") == std::string::npos);
+    CHECK(harness.visibleText.find(harness.localization.Get("editor", "workspace.global_dock.network.unavailable")) != std::string::npos);
 }
