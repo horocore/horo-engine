@@ -1600,6 +1600,14 @@ terminal records are released. The generated standalone PCG public-header
 consumer covers the new header through
 its sole owning target.
 
+## NET-006.2 Relevance provider boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationInterest.h`.
+Existing consumers require no changes. The authority scheduler borrows fixed-tick
+projections and supplies per-connection visit and candidate limits. Consumers
+must use only the completed span, then apply permission and budget policy before
+routing. The mode header consumer and runtime tests cover this opt-in contract.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

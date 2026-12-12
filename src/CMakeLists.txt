@@ -776,6 +776,7 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/HandshakeNegotiation.cpp
         runtime/networking/NetworkObjectMapping.cpp
         runtime/networking/NetworkTickAlignment.cpp
+        runtime/networking/ReplicationInterest.cpp
         runtime/networking/PeerSessionLifecycle.cpp
         runtime/networking/ReplicationWorldLifecycle.cpp
         runtime/networking/ReplicationStateCapture.cpp
