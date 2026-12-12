@@ -133,7 +133,8 @@ namespace Horo::XR {
          * @brief Admit an exact configuration and finite per-frame bounds while no frame is open.
          * @param configuration Currently active configuration owned by the published session.
          * @param capabilities Exact accepted system capability publication; no reference is retained.
-         * @param limits Finite runtime/product limits, no greater than the publication or XRFrameHardLimits.
+         * @param limits Finite runtime/product limits. Views must fit the accepted plan and capability publication.
+         * Images and layers must fit XRFrameHardLimits.
          * @param reprojection Exact provider/Renderer format agreement, required only for negotiated SpaceWarp.
          * @return Ok or typed invalid, stale, capacity, order, or shutdown status without partial mutation.
          */

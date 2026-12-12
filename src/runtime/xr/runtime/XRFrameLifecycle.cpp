@@ -21,11 +21,11 @@ namespace Horo::XR {
             return XRFrameStatus::StaleSession;
         if (capabilities.Revision() != session.capabilityRevision)
             return XRFrameStatus::StalePlan;
-        if (limits.maximumViews > capabilities.Limits().maximumViews || limits.maximumImages > XRFrameHardLimits::MaximumImages ||
-            limits.maximumLayers > XRFrameHardLimits::MaximumLayers)
+        const auto plan = sessions_->AcceptedPlan();
+        if (limits.maximumViews > capabilities.Limits().maximumViews || (plan && limits.maximumViews > plan->Limits().maximumViews) ||
+            limits.maximumImages > XRFrameHardLimits::MaximumImages || limits.maximumLayers > XRFrameHardLimits::MaximumLayers)
             return XRFrameStatus::CapacityExceeded;
 
-        const auto plan = sessions_->AcceptedPlan();
         const bool quad = plan && plan->Profile() == XRFeatureProfile::FoveatedInsetProjection;
         if (quad && limits.maximumViews != plan->Limits().maximumViews)
             return XRFrameStatus::InvalidInput;

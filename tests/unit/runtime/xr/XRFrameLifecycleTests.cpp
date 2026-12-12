@@ -453,6 +453,27 @@ namespace Horo::XR {
             CHECK(frames.End(frame, 0) == XRFrameStatus::Ok);
         }
 
+        TEST_CASE("XR frame binding cannot widen the admitted stereo view limit", "[unit][xr][frame][quad]") {
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(sessions, capabilities);
+            XRFrameLifecycle frames{sessions};
+            REQUIRE(capabilities.Limits().maximumViews == 4);
+            REQUIRE(sessions.AcceptedPlan()->Limits().maximumViews == 2);
+            const auto stereo = Configuration(session);
+            REQUIRE(frames.BindConfiguration(stereo, capabilities, StereoLimits) == XRFrameStatus::Ok);
+
+            CHECK(frames.BindConfiguration(Configuration(session, 2), capabilities, {4, 4, 1}) == XRFrameStatus::CapacityExceeded);
+            const auto frame = Wait(frames, session);
+            CHECK(frame.configuration == stereo);
+            REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
+            CHECK(frames.LocateViews(frame, 4) == XRFrameStatus::CapacityExceeded);
+            CHECK(frames.LocateViews(frame, 2) == XRFrameStatus::Ok);
+            REQUIRE(frames.Abort(frame) == XRFrameStatus::Ok);
+            CHECK(frames.End(frame, 0) == XRFrameStatus::Ok);
+        }
+
         TEST_CASE("XR frame contract completes a bounded predicted rendering transaction", "[unit][xr][frame]") {
             NoopResources resources;
             XRSessionLifecycle sessions{resources};
