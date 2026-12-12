@@ -90,7 +90,10 @@ namespace Horo::AI {
         LocalPolicyProposal(LocalPolicyProposal &&other) noexcept;
         LocalPolicyProposal &operator=(LocalPolicyProposal &&) = delete;
 
+        /** @brief Reports late withdrawal of a successful inference until the owner consumes it. */
         [[nodiscard]] LocalPolicyStatus Status() const noexcept {
+            if (status_ == LocalPolicyStatus::Proposed && inferenceCancellation_.IsCancellationRequested())
+                return LocalPolicyStatus::Cancelled;
             return status_;
         }
 
@@ -102,6 +105,7 @@ namespace Horo::AI {
         Sha256Digest modelDigest_;
         std::uint64_t inferenceTick_{};
         TaskId task_;
+        CancellationToken inferenceCancellation_;
     };
 
     /** @brief One noncopyable reservation created by the decision owner for each submitted request. */
@@ -114,6 +118,7 @@ namespace Horo::AI {
 
         /** @brief Consumes exactly one matching result at the existing simulation safe point.
          * @details A task proposal is eligible from its inference tick through the request deadline.
+         * Both the original inference scope and the owner's cancellation scope must remain live.
          */
         [[nodiscard]] LocalPolicyOutcome Consume(LocalPolicyProposal &proposal, const LocalPolicyRequestIdentity &current,
                                                  const LocalLearnedPolicy &model, const AiCapabilityDescriptorSet &tasks,

@@ -264,6 +264,41 @@ namespace Horo::AI {
             CHECK(slot.Consume(moved, fixture.identity, model, tasks, 8).status == LocalPolicyStatus::Consumed);
         }
 
+        TEST_CASE("Late cancellation withdraws a detached local policy proposal before application", "[ai][local-policy]") {
+            const Fixture fixture;
+            const auto tasks = fixture.Tasks();
+            const auto cooked = LocalLearnedPolicy::Cook(fixture.source, fixture.cookTarget, tasks);
+            REQUIRE(cooked.HasValue());
+            const auto &model = cooked.Value();
+            CancellationSource parent;
+            CancellationSource worker{parent.Token()};
+            AiWorkBudget budget{model.RequiredWork()};
+            auto result = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, fixture.inputs, 8, budget, worker.Token());
+            REQUIRE(result.Status() == LocalPolicyStatus::Proposed);
+            auto proposal = std::move(result);
+            CancellationToken owner;
+            SECTION("the worker cancels and the owner supplies no token") {
+                worker.RequestCancellation();
+            }
+            SECTION("a parent cancels while the owner has a separate active scope") {
+                CancellationSource active;
+                owner = active.Token();
+                parent.RequestCancellation();
+            }
+            CHECK(result.Status() == LocalPolicyStatus::Consumed);
+            CHECK(proposal.Status() == LocalPolicyStatus::Cancelled);
+            LocalPolicyRequestSlot slot{fixture.identity};
+            const auto rejected = slot.Consume(proposal, fixture.identity, model, tasks, 9, owner);
+            CHECK(rejected.status == LocalPolicyStatus::Cancelled);
+            CHECK_FALSE(rejected.task.IsValid());
+            CHECK(proposal.Status() == LocalPolicyStatus::Consumed);
+
+            AiWorkBudget retryBudget{model.RequiredWork()};
+            auto retry = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, fixture.inputs, 9, retryBudget);
+            REQUIRE(retry.Status() == LocalPolicyStatus::Proposed);
+            CHECK(slot.Consume(retry, fixture.identity, model, tasks, 9).status == LocalPolicyStatus::Consumed);
+        }
+
         TEST_CASE("Local policy admits the largest tensor with exact budget and wide integer scores", "[ai][local-policy]") {
             constexpr auto featureCount = LocalLearnedPolicy::MaximumFeatures;
             constexpr auto rowCount = LocalLearnedPolicy::MaximumRows;

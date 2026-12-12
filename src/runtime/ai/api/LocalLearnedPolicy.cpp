@@ -240,13 +240,15 @@ namespace Horo::AI {
         if (cancellation.IsCancellationRequested())
             return fail(Cancelled);
         result.inferenceTick_ = tick;
+        result.inferenceCancellation_ = cancellation;
         result.status_ = Proposed;
         return result;
     }
 
     LocalPolicyProposal::LocalPolicyProposal(LocalPolicyProposal &&other) noexcept
         : status_(std::exchange(other.status_, LocalPolicyStatus::Consumed)), identity_(other.identity_), modelDigest_(other.modelDigest_),
-          inferenceTick_(other.inferenceTick_), task_(std::exchange(other.task_, {})) {}
+          inferenceTick_(other.inferenceTick_), task_(std::exchange(other.task_, {})),
+          inferenceCancellation_(std::move(other.inferenceCancellation_)) {}
 
     LocalPolicyOutcome LocalPolicyRequestSlot::Consume(LocalPolicyProposal &proposal, const LocalPolicyRequestIdentity &current,
                                                        const LocalLearnedPolicy &model, const AiCapabilityDescriptorSet &tasks,
@@ -258,25 +260,24 @@ namespace Horo::AI {
             retired_ = true;
             return {Stale, {}};
         }
-        if (proposal.Status() == Consumed)
+        if (proposal.status_ == Consumed)
             return {Consumed, {}};
         if (proposal.identity_ != identity_)
             return {Stale, {}};
         retired_ = true;
-        const auto status = std::exchange(proposal.status_, Consumed);
-        const auto task = std::exchange(proposal.task_, {});
+        const auto received = std::move(proposal);
         if (cancellation.IsCancellationRequested())
             return {Cancelled, {}};
-        if (model.Digest() != proposal.modelDigest_)
+        if (model.Digest() != received.modelDigest_)
             return {Stale, {}};
         if (tick == 0 || tick > identity_.deadlineTick)
             return {Expired, {}};
-        if (status != Proposed)
+        if (const auto status = received.Status(); status != Proposed)
             return {status, {}};
-        if (tick < proposal.inferenceTick_)
+        if (tick < received.inferenceTick_)
             return {Stale, {}};
-        if (!MatchesTask(tasks, task, model.blackboard_))
+        if (!MatchesTask(tasks, received.task_, model.blackboard_))
             return {MissingTask, {}};
-        return {Proposed, task};
+        return {Proposed, received.task_};
     }
 }  // namespace Horo::AI
