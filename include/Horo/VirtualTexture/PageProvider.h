@@ -176,6 +176,9 @@ namespace Horo::VirtualTexture {
 
     private:
         friend class PageReadHandle;
+        friend class PageProviderSlot;
+        /** @brief Exact retained envelope charge for overlap admission. */
+        [[nodiscard]] std::size_t RetainedEnvelopeBytes() const noexcept;
         struct State;
         /** @brief Indexes a sealed generation, optionally comparing an existing lease with a publication. */
         static Result<std::shared_ptr<PageProvider>> Admit(PageGenerationLease generation, PageProviderLimits limits,

@@ -3,6 +3,7 @@
 #include "TextureCompatibility.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <new>
 #include <tuple>
@@ -33,6 +34,7 @@ namespace Horo::VirtualTexture {
     struct PageProvider::State final {
         PageGenerationLease generation;
         PageProviderLimits limits;
+        std::size_t envelopeBytes{};
         std::map<Assets::AssetId, const PageArtifact *> artifacts;
         std::atomic<std::size_t> outstanding{};
         std::atomic<bool> closed{};
@@ -139,6 +141,9 @@ namespace Horo::VirtualTexture {
                     if (selected.Value() != artifact.envelope)
                         return Return::Failure(MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
                 }
+                if (artifact.envelope.size() > std::numeric_limits<std::size_t>::max() - state->envelopeBytes)
+                    return Return::Failure(MakeError(ImportErrors::Capacity));
+                state->envelopeBytes += artifact.envelope.size();
                 if (!state->artifacts.emplace(artifact.id, &artifact).second)
                     return Return::Failure(MakeError(PageIntegrityFailed));
             }
@@ -148,6 +153,12 @@ namespace Horo::VirtualTexture {
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(ImportErrors::Capacity));
         }
+    }
+
+    /** @copydoc PageProvider::RetainedEnvelopeBytes */
+    std::size_t PageProvider::RetainedEnvelopeBytes() const noexcept {
+        const auto state = state_.load();
+        return state ? state->envelopeBytes : 0;
     }
 
     /** @copydoc PageProvider::Identity */

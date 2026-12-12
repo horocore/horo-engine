@@ -184,6 +184,18 @@ new work and invalidates queued reads. Already returned bytes belong to the
 caller. The host chooses which published generation to install and schedules
 decoding off the frame thread.
 
+For CPU replacement the host serializes access to one `PageProviderSlot`
+per logical texture. `Begin` reserves the sole candidate under the remaining
+envelope budget. `Prepare` runs on a worker against one bounded publication.
+The host supplies a fresh selection to `Commit` at its safe point. A changed
+selection, cancelled update or failed load leaves the current provider
+unchanged. Successful commit revokes the old provider. Pending reads keep
+retired bytes charged until they finish or are dropped. While they drain,
+a third generation cannot start. Shutdown requests cancellation and closes
+admission. The host checks `Drained` after dropping detached updates and
+reads. This controls CPU page access only. Renderer readiness and device
+recovery remain separate owner responsibilities.
+
 The application adapter `PublishVirtualTexture` accepts a host-owned Assets
 writer lease and a final source/profile freshness guard. It compares all prior
 root and pack envelopes against the locked current inventory. Missing or changed

@@ -1,5 +1,6 @@
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/VirtualTexture/PageProvider.h"
+#include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "RecordingImmutableFiles.h"
 
 #include <array>
@@ -495,5 +496,182 @@ namespace Horo::VirtualTexture {
         SECTION("oversized result") { result.bytes.push_back(std::byte{}); }
         SECTION("retired") { provider->Shutdown(); }
         CHECK_FALSE(provider->Matches(expected, result));
+    }
+
+    TEST_CASE("Provider replacement preserves the previous root on failed, stale and cancelled updates", "[vtx][provider][slot]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider selected;
+        fixture.Publish(selected);
+        const auto initial = fixture.Selection();
+        PageProviderSlot slot{initial.asset, fixture.limits, 65536};
+        CHECK_FALSE(slot.Current());
+        auto first = slot.Begin(initial).Value();
+        CHECK(slot.Begin(initial).HasError());
+        REQUIRE(first.Prepare(selected).HasValue());
+        CHECK(first.Prepare(selected).HasError());
+        CHECK_FALSE(slot.Current());
+        const auto active = slot.Commit(std::move(first), initial);
+        REQUIRE(active.HasValue());
+        CHECK(slot.Current()->Identity() == active.Value());
+        fixture.pixels.back() = std::byte{23};
+        ++fixture.source.sourceRevision;
+        fixture.generation = CookPageGeneration(fixture.source, 4, fixture.profile, fixture.options, fixture.cache).Value();
+        const auto next = fixture.Selection();
+        CancellationSource stop;
+        auto update = slot.Begin(next, stop.Token()).Value();
+        SECTION("selected build is stale") {
+            REQUIRE(update.Prepare(selected).HasError());
+        }
+        SECTION("abandon unprepared") {
+            CHECK(slot.Commit(std::move(update), next).HasError());
+        }
+        SECTION("selection superseded after worker completion") {
+            fixture.Publish(selected);
+            REQUIRE(update.Prepare(selected).HasValue());
+            CHECK(slot.Commit(std::move(update), initial).HasError());
+        }
+        SECTION("same bytes but tighter policy") {
+            fixture.Publish(selected);
+            REQUIRE(update.Prepare(selected).HasValue());
+            auto current = next;
+            --current.limits.maximumAssets;
+            CHECK(slot.Commit(std::move(update), current).HasError());
+        }
+        SECTION("cancel after successful preparation") {
+            fixture.Publish(selected);
+            REQUIRE(update.Prepare(selected).HasValue());
+            stop.RequestCancellation();
+            const auto failed = slot.Commit(std::move(update), next);
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
+        }
+        SECTION("foreign owner") {
+            fixture.Publish(selected);
+            REQUIRE(update.Prepare(selected).HasValue());
+            PageProviderSlot other{initial.asset, fixture.limits, 65536};
+            CHECK(other.Commit(std::move(update), next).HasError());
+            CHECK_FALSE(other.Current());
+        }
+        REQUIRE(slot.Current()->Identity() == active.Value());
+        fixture.request.generation = active.Value();
+        CHECK(slot.Current()->BeginRead(fixture.request).Value().Complete().Value().bytes.front() == std::byte{127});
+        fixture.Publish(selected);
+        auto retry = slot.Begin(next).Value();
+        REQUIRE(retry.Prepare(selected).HasValue());
+        const auto replaced = slot.Commit(std::move(retry), next);
+        REQUIRE(replaced.HasValue());
+        CHECK(replaced.Value() != active.Value());
+        CHECK(slot.Current()->BeginRead(fixture.request).HasError());
+        fixture.request.generation = replaced.Value();
+        CHECK(slot.Current()->BeginRead(fixture.request).Value().Complete().Value().bytes.front() == std::byte{23});
+    }
+
+    TEST_CASE("Provider slots enforce exact overlap and drain both retiring generations", "[vtx][provider][slot]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider selected;
+        fixture.Publish(selected);
+        const auto request = fixture.Selection();
+        const auto charge = request.maximumGenerationBytes;
+        bool shortBudget{};
+        SECTION("exact peak") {}
+        SECTION("one byte short") { shortBudget = true; }
+        PageProviderSlot slot{request.asset, fixture.limits, 2 * charge - static_cast<std::size_t>(shortBudget)};
+        auto first = slot.Begin(request).Value();
+        REQUIRE(first.Prepare(selected).HasValue());
+        fixture.request.generation = slot.Commit(std::move(first), request).Value();
+        const auto old = slot.Current();
+        auto pending = old->BeginRead(fixture.request).Value();
+        auto replacement = slot.Begin(request).Value();
+        if (shortBudget) {
+            const auto failed = replacement.Prepare(selected);
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == ImportErrors::Capacity.code.Value());
+            CHECK(slot.Current() == old);
+            CHECK(pending.Complete().HasValue());
+            CHECK(slot.Begin(request).HasValue());
+            return;
+        }
+        REQUIRE(replacement.Prepare(selected).HasValue());
+        fixture.request.generation = slot.Commit(std::move(replacement), request).Value();
+        CHECK(old->Identity() == PageGenerationId{});
+        const auto pressure = slot.Begin(request);
+        REQUIRE(pressure.HasError());
+        CHECK(pressure.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+        auto current = slot.Current()->BeginRead(fixture.request).Value();
+        slot.Shutdown();
+        slot.Shutdown();
+        CHECK_FALSE(slot.Current());
+        CHECK(slot.Begin(request).HasError());
+        CHECK_FALSE(slot.Drained());
+        CHECK(current.Complete().HasError());
+        CHECK_FALSE(slot.Drained());
+        CHECK(pending.Complete().HasError());
+        CHECK(slot.Drained());
+    }
+
+    TEST_CASE("Provider updates cannot outlive owner authority or strand admission", "[vtx][provider][slot]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider selected;
+        fixture.Publish(selected);
+        const auto request = fixture.Selection();
+        PageProviderSlot slot{request.asset, fixture.limits, 65536};
+        auto invalid = request;
+        invalid.asset = Assets::AssetId::FromBytes({99});
+        CHECK(slot.Begin(invalid).HasError());
+        { auto abandoned = slot.Begin(request).Value(); }
+        auto update = slot.Begin(request).Value();
+        SECTION("shutdown before preparation") {
+            slot.Shutdown();
+            CHECK_FALSE(slot.Drained());
+            CHECK(update.Prepare(selected).HasError());
+        }
+        SECTION("shutdown after preparation") {
+            REQUIRE(update.Prepare(selected).HasValue());
+            slot.Shutdown();
+            CHECK_FALSE(slot.Drained());
+            CHECK(slot.Commit(std::move(update), request).HasError());
+        }
+        CHECK(slot.Drained());
+        CHECK_FALSE(slot.Current());
+    }
+
+    TEST_CASE("Shutdown cancels an in-flight provider update even when the underlying load returns success",
+              "[vtx][provider][slot]") {
+        struct Paused final : Assets::IAssetProvider {
+            Assets::MemoryAssetProvider source;
+            mutable std::barrier<> entered{2};
+            mutable std::barrier<> release{2};
+            mutable std::size_t reads{};
+            Result<bool> Exists(Assets::AssetId id, const CancellationToken &stop) const override {
+                return source.Exists(id, stop);
+            }
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &) const override {
+                auto bytes = source.Load(id, {});
+                if (++reads == 1) {
+                    entered.arrive_and_wait();
+                    release.arrive_and_wait();
+                }
+                return bytes;
+            }
+        } publication;
+        ProviderFixture fixture;
+        fixture.Publish(publication.source);
+        PageProviderSlot slot{fixture.source.asset, fixture.limits, 65536};
+        auto pending = slot.Begin(fixture.Selection()).Value();
+        bool cancelled{};
+        std::jthread worker([update = std::move(pending), &publication, &cancelled]() mutable {
+            const auto outcome = update.Prepare(publication);
+            cancelled = outcome.HasError() && outcome.ErrorValue().code.Value() == ExtractionCancelled.code.Value();
+        });
+        publication.entered.arrive_and_wait();
+        slot.Shutdown();
+        const auto early = slot.Drained();
+        publication.release.arrive_and_wait();
+        worker.join();
+        CHECK_FALSE(early);
+        CHECK(cancelled);
+        CHECK(publication.reads == 1);
+        CHECK(slot.Drained());
+        CHECK_FALSE(slot.Current());
     }
 }  // namespace Horo::VirtualTexture

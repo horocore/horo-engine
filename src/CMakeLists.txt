@@ -1791,6 +1791,7 @@ target_link_libraries(HoroVirtualTexturePublication PUBLIC HoroEngine::VirtualTe
 
 add_library(HoroVirtualTextureProvider STATIC
     runtime/virtual_texture/PageProvider.cpp
+    runtime/virtual_texture/PageProviderSlot.cpp
     runtime/virtual_texture/PageOpen.cpp
 )
 add_library(HoroEngine::VirtualTextureProvider ALIAS HoroVirtualTextureProvider)
