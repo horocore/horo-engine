@@ -193,6 +193,30 @@ namespace {
         CHECK(document->Snapshot().Value().source->rows == removed.source->rows);
     }
 
+    TEST_CASE("Retiring a Blackboard reference group invalidates its reserved replay without editing the schema", "[editor][blackboard]") {
+        auto document = Open();
+        const auto original = document->Snapshot().Value();
+        const auto key = original.source->rows.front().descriptor.key;
+        constexpr std::uint64_t group = 19;
+        const auto removal = document->PrepareReferenceChange(original.revision, RemoveBlackboardKey{key}, group);
+        REQUIRE(removal.HasValue());
+        REQUIRE(document->PublishReferenceChange(*removal.Value()));
+        const auto removed = document->Snapshot().Value();
+        const auto undo = document->PrepareReferenceReplay(removed.revision, group, false);
+        REQUIRE(undo.HasValue());
+        document->RetireReferenceGroup(group + 1);
+        REQUIRE(document->CanPublishReferenceChange(*undo.Value()));
+        document->RetireReferenceGroup(group);
+        CHECK_FALSE(document->CanPublishReferenceChange(*undo.Value()));
+        CHECK_FALSE(document->PublishReferenceChange(*undo.Value()));
+        const auto current = document->Snapshot().Value();
+        CHECK(current.revision == removed.revision);
+        CHECK(current.source == removed.source);
+        CHECK(current.schema == removed.schema);
+        CHECK_FALSE(document->NextReferenceGroup(false));
+        CHECK_FALSE(document->NextReferenceGroup(true));
+    }
+
     TEST_CASE("A stale Blackboard reference reservation cannot replace the latest authoring root", "[editor][blackboard]") {
         auto document = Open();
         auto other = Open();
