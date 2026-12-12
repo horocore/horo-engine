@@ -628,6 +628,36 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.destroys == 1);
     }
 
+    TEST_CASE("OpenXR drains a native acquisition revoked before image publication", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        const auto revokeSession = GENERATE(false, true);
+        fixture.script.afterCall = [&](const std::string_view operation) {
+            if (operation == "acquire") {
+                fixture.session.script.stale = revokeSession;
+                fixture.images.stale = !revokeSession;
+            }
+        };
+
+        const auto acquisition = fixture.owner.Acquire();
+        REQUIRE(acquisition.HasError());
+        CHECK(acquisition.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Acquired);
+        CHECK(fixture.script.releases == 0);
+
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        REQUIRE(fixture.owner.Wait(0).Value());
+        CHECK(fixture.owner.Import().HasError());
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.images.imports == 0);
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
+        REQUIRE(fixture.script.imageCalls.size() == 3);
+        CHECK(fixture.script.imageCalls[1].first == "wait");
+        CHECK(fixture.script.imageCalls.back().first == "release");
+    }
+
     TEST_CASE("OpenXR stale session device and wrong thread cannot publish imported images", "[unit][xr][native][swapchain]") {
         SwapchainFixture fixture;
         fixture.Create();

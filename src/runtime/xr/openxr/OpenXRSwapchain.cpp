@@ -646,6 +646,11 @@ namespace Horo::XR::OpenXRInternal {
         malformedAcquisition_ = index_ >= count_;
         if (malformedAcquisition_)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Runtime returned an out-of-bounds swapchain image."));
+        // The native acquisition remains owed even when the owner cannot publish its image generation.
+        if (auto current = CheckCurrent(); current.HasError()) {
+            closing_ = true;
+            return current;
+        }
         acquisition_.image = {request_.target, {.index = index_, .generation = generation_}};
         return Result<void>::Success();
     }
