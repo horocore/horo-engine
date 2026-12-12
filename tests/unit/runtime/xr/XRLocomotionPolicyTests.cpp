@@ -610,6 +610,38 @@ namespace {
         REQUIRE(owner->observed == 5);
     }
 
+    TEST_CASE("XR locomotion retires older tracking even if the current input must be retried", "[xr][locomotion]") {
+        auto owner = std::make_shared<DestinationOwner>();
+        auto policy = Policy({XRTeleportMove{}}, owner);
+        const auto initial = Tracking(1, Step);
+        REQUIRE(Motion(policy, Sample(*initial, 1), *initial).velocityMetersPerSecond == Math::Vec3{});
+
+        const auto current = Tracking(2, Step * 2);
+        auto edge = Sample(*current, 2);
+        edge.teleportPressed = true;
+        SECTION("the input value is malformed") {
+            edge.turn = std::numeric_limits<float>::infinity();
+            RequireError(policy.Evaluate(edge, *current), XRErrors::OperationInvalid);
+            edge.turn = 0;
+        }
+        SECTION("the destination owner is temporarily unavailable") {
+            owner->response = DestinationOwner::Response::Unavailable;
+            RequireError(policy.Evaluate(edge, *current), XRErrors::OperationUnavailable);
+            owner->response = DestinationOwner::Response::Valid;
+        }
+
+        const auto queryCount = owner->observed;
+        auto replay = Sample(*initial, 2);
+        replay.teleportPressed = true;
+        RequireError(policy.Evaluate(replay, *initial), XRErrors::TrackingSnapshotStale);
+        CHECK(owner->observed == queryCount);
+        const auto retried = policy.Evaluate(edge, *current);
+        REQUIRE(retried.HasValue());
+        REQUIRE(retried.Value());
+        CHECK(std::holds_alternative<XRLocomotionTeleport>(retried.Value()->operation));
+        CHECK(owner->observed == queryCount + 1);
+    }
+
     TEST_CASE("XR policy rejects invalid action and assignment before querying an expired teleport owner", "[xr][locomotion]") {
         auto policy = Policy({XRTeleportMove{}});
         const auto tracking = Tracking(1, Step);

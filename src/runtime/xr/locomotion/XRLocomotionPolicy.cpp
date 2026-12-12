@@ -249,8 +249,8 @@ namespace Horo::XR {
         auto result = owner->Resolve(sample);
         if (result.HasError()) {
             const auto code = result.ErrorValue().code.Value();
-            if (!explicitTeleport && (code == XRErrors::OperationUnavailable.code.Value() ||
-                                      code == XRErrors::OperationUnsupported.code.Value()))
+            if (!explicitTeleport &&
+                (code == XRErrors::OperationUnavailable.code.Value() || code == XRErrors::OperationUnsupported.code.Value()))
                 return Result<Destination>::Success({});
             return result;
         }
@@ -326,7 +326,7 @@ namespace Horo::XR {
             return RejectPolicy<void>(XRErrors::IdentityStale);
         const auto &cutoff = sample.scope.tracking;
         if (cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking) ||
-            !LocomotionInternal::CurrentOrNewer(cutoff, lastCutoff_))
+            !LocomotionInternal::CurrentOrNewer(cutoff, latestCutoff_))
             return RejectPolicy<void>(XRErrors::TrackingSnapshotStale);
         return Result<void>::Success();
     }
@@ -422,6 +422,7 @@ namespace Horo::XR {
         using Frame = Result<XRLocomotionFrame>;
         if (auto valid = ValidateScope(sample, tracking); valid.HasError())
             return Frame::Failure(valid.ErrorValue());
+        latestCutoff_ = sample.scope.tracking;
         if (!Available(tracking)) {
             history_ = {};
             RecordAcceptedSample(sample);

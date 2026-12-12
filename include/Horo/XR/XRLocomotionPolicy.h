@@ -55,9 +55,9 @@ namespace Horo::XR {
         XRLocomotionScope scope;
         std::uint64_t tick{};
         std::uint64_t sequence{};
-        std::int64_t fixedStepNanoseconds{}; /**< Duration of the destination Character tick. */
-        Math::Vec2 move;                     /**< Unit gameplay axis with positive Y forward. */
-        std::optional<float> turn{0.0F};     /**< Signed unit turn action. Empty withdraws the action. */
+        std::int64_t fixedStepNanoseconds{};                  /**< Duration of the destination Character tick. */
+        Math::Vec2 move;                                      /**< Unit gameplay axis with positive Y forward. */
+        std::optional<float> turn{0.0F};                      /**< Signed unit turn action. Empty withdraws the action. */
         std::optional<bool> teleportPressed{false};           /**< Empty withdraws the action without observing a release. */
         float gameplayYawRadians{};                           /**< Gameplay's current heading around World +Y. */
         std::optional<Math::Vec3> head;                       /**< Tracked head position before presentation-late sampling. */
@@ -121,9 +121,9 @@ namespace Horo::XR {
          * @param tracking Current immutable tracking publication.
          * @return Optional adapter-ready intent or typed failure. Errors preserve history and allow an exact retry.
          * @details Loss of focus or tracking clears history and emits no command. Recovery inserts a neutral tick before
-         * movement resumes. The last accepted tracking cutoff survives both recovery and profile replacement. A later tick
-         * may reuse the same cutoff or advance to a newer publication. The caller can retry a produced intent at the
-         * Character adapter while its dispatch is current.
+         * movement resumes. The latest verified tracking cutoff survives both recovery and profile replacement, even when
+         * the associated input or destination must be retried. A later tick may reuse that cutoff or advance to a newer
+         * publication. The caller can retry a produced intent at the Character adapter while its dispatch is current.
          */
         [[nodiscard]] Result<std::optional<XRLocomotionIntent>> Evaluate(const XRLocomotionSample &sample,
                                                                          const XRTrackingSnapshot &tracking);
@@ -171,6 +171,7 @@ namespace Horo::XR {
         Input::PlayerId player_{};
         std::uint64_t assignmentRevision_{};
         std::weak_ptr<const IXRLocomotionDestinationOwner> destination_;
+        XRInteractionCutoff latestCutoff_;
         XRInteractionCutoff lastCutoff_;
         History history_;
         std::uint64_t tick_{};
