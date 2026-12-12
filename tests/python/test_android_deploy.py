@@ -1946,6 +1946,8 @@ class AndroidDeployTests(unittest.TestCase):
             run.assert_not_called()
             for mutation, error in (({"javaDependencyLockSha256": "0" * 64}, "artifact_dependency_lock_stale"),
                                     ({"sourceRevision": "private local path"}, "artifact_source_revision_unavailable"),
+                                    ({"schema": True}, "artifact_contract_mismatch"),
+                                    ({"profile": profile | {"minimumApi": float(profile["minimumApi"])}}, "artifact_contract_mismatch"),
                                     ({"assets": declared["assets"][:-1]}, "artifact_contract_mismatch")):
                 with self.subTest(error=error):
                     (artifact / "provenance.json").write_bytes(project.canonical_json(declared | mutation))

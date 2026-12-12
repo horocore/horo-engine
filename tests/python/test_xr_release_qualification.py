@@ -1577,6 +1577,7 @@ def test_android_apk_is_rechecked_after_member_inspection(release, monkeypatch):
 @pytest.mark.parametrize(("field", "error"), [
     ("sourceRevision", "different source revision"),
     ("profile", "different diagnostic profile"),
+    ("profile-api-type", "different diagnostic profile"),
     ("abis", "different packaged ABI inventory"),
     ("loader", "different loader digest"),
 ])
@@ -1588,6 +1589,9 @@ def test_android_apk_provenance_must_match_the_receipt(release, field, error):
     def edit(provenance):
         if field == "loader":
             provenance["abis"]["arm64-v8a"][1]["sha256"] = "9" * 64
+        elif field == "profile-api-type":
+            profile = provenance["profile"]
+            profile["minimumApi"] = float(profile["minimumApi"])
         else:
             provenance[field] = {"sourceRevision": "9" * 40, "profile": {}, "abis": {}}[field]
 

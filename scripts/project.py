@@ -1337,8 +1337,9 @@ def deploy_artifact(artifact: Path, stage: Path, sdk: Path, profile_name: str,
     inspection = json.loads(bounded_bytes(input_path(artifact, "inspection.json"), 8 * 1024 * 1024))
     abis = frozenset(declared["abis"])
     tools, profile = load_contract(profile_name, sorted(abis))
-    if (declared["schema"] != 1 or declared["profile"] != profile or declared.get("toolchain") != tools
-            or inspection.get("signed") is not True):
+    if (type(declared["schema"]) is not int or declared["schema"] != 1
+            or canonical_json(declared["profile"]) != canonical_json(profile)
+            or declared.get("toolchain") != tools or inspection.get("signed") is not True):
         raise AndroidDeployError("artifact_contract_mismatch")
     names = sorted(profile["nativeLibraries"])
     assets = [*profile["assets"], *profile["generatedAssets"], JAVA_DEPENDENCIES_ASSET]

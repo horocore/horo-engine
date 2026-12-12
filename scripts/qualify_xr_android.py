@@ -385,7 +385,8 @@ def check_android_apk_provenance(data: bytes, profile: dict, artifact: dict, abi
             "Invalid Android APK provenance schema")
     require(provenance.get("sourceRevision") == artifact["sourceRevision"],
             "Android APK provenance uses a different source revision")
-    require(provenance.get("profile") == profile, "Android APK provenance uses a different diagnostic profile")
+    require(canonical_json(provenance.get("profile")) == canonical_json(profile),
+            "Android APK provenance uses a different diagnostic profile")
     abis = provenance.get("abis")
     require(isinstance(abis, dict) and abis.keys() == set(artifact["abis"]),
             "Android APK provenance uses a different packaged ABI inventory")
