@@ -755,7 +755,10 @@ namespace Horo::XR::OpenXRInternal {
                          : NativeError("end frame", result);
             return Result<void>::Failure(*fault_);
         }
-        const auto current = lossPending ? Result<void>::Success() : ValidateFrame(frame);
+        auto current = lossPending ? Result<void>::Success() : ValidateFrame(frame);
+        // A logical abort during native dispatch preserves the frame identity but withdraws its projection.
+        if (!lossPending && current.HasValue() && projection && frames_->ValidateProjectionEnd(frame, *projection) != XRFrameStatus::Ok)
+            current = Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         const bool accepted = !lossPending && current.HasValue();
         RecordProjectionInterval(projection && accepted);
         if (accepted)

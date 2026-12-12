@@ -418,6 +418,10 @@ namespace Horo::Tests::OpenXR {
     TEST_CASE("XR color coverage is sampled only after native projection acceptance", "[xr][native][telemetry][resolution]") {
         XrResult endResult = XR_SUCCESS;
         bool saturated{};
+        bool aborted{};
+        SECTION("logical abort during native end withdraws acceptance") {
+            aborted = true;
+        }
         SECTION("runtime accepts the scaled projection") {
             // The fixture defaults to a successful native submission and an available metrics queue.
         }
@@ -448,7 +452,15 @@ namespace Horo::Tests::OpenXR {
             fixture.script.endResult = endResult;
             const std::array targets{NativeProjectionTarget{&fixture.color, image}};
             const auto dropped = Telemetry::Runtime::GetStatistics().droppedRecords;
-            CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError() == rejected);
+            if (aborted)
+                fixture.script.onEnd = [&] {
+                    CHECK(fixture.frames.Abort(frame) == XRFrameStatus::Ok);
+                };
+            CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError() == (rejected || aborted));
+            if (aborted) {
+                CHECK(fixture.frames.Snapshot().phase == XRFramePhase::Idle);
+                CHECK(fixture.script.ends == 1);
+            }
             if (saturated)
                 CHECK(Telemetry::Runtime::GetStatistics().droppedRecords > dropped);
             if (rejected) {
@@ -469,7 +481,11 @@ namespace Horo::Tests::OpenXR {
             CHECK(descriptor.maxSeries == 1);
             CHECK(metrics.sink->records[index].value == Catch::Approx(0.85 * 0.85));
         }
-        CHECK(count == (rejected || saturated ? 0U : 1U));
+        CHECK(count == (rejected || saturated || aborted ? 0U : 1U));
+        if (aborted) {
+            CHECK(metrics.sink->Total(NativeFrameMetricOutcome::ProjectionAccepted) == 0);
+            CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EndRevoked) == 1);
+        }
     }
 
     TEST_CASE("XR fixed foveation metrics describe the published plan only", "[xr][native][telemetry]") {
