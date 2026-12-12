@@ -208,6 +208,60 @@ namespace Horo::Audio::StreamingTests {
         REQUIRE(service->Retire(previous).HasValue());
     }
 
+    TEST_CASE("Only one concurrent stream replacement can publish for an exact predecessor", "[unit][audio][streaming][reload]") {
+        JobSystem jobs({.workerCount = 2});
+        PackageFixture old;
+        auto service = Service(jobs, old, {5, 2, 1U << 20U});
+        const auto previous = service->Admit(Request()).Value();
+        const auto independent = service->Admit(Request()).Value();
+        auto port = std::move(service->RenderPort(previous)).Value();
+        REQUIRE(PumpUntil(*service, previous, 4));
+        REQUIRE(PumpUntil(*service, independent, 4));
+        auto first = std::make_shared<PackageFixture>();
+        auto next = std::make_shared<PackageFixture>();
+        const AudioStreamPackageSource binding{BorrowedCallbackContext{next.get()}, &Open, next};
+        const auto sibling = service->StageReplacement(previous, {BorrowedCallbackContext{first.get()}, &Open, first}, Request()).Value();
+        const auto winner = service->StageReplacement(previous, binding, Request()).Value();
+        const auto unrelated = service->StageReplacement(independent, binding, Request()).Value();
+        CHECK(service->CommitReplacement(previous, winner).HasError());
+        CHECK_FALSE(service->Snapshot(sibling).Value().stopped);
+
+        SECTION("A prefetched sibling loses publication rights but retains its media until retirement") {
+            REQUIRE(PumpUntil(*service, sibling, 4));
+        }
+        SECTION("A sibling still opening its package receives cancellation") {
+            first->holdOpen.store(true);
+            REQUIRE(Until([&] {
+                service->Pump();
+                return first->opening.load();
+            }));
+        }
+        REQUIRE(PumpUntil(*service, winner, 4));
+        REQUIRE(PumpUntil(*service, unrelated, 4));
+        REQUIRE(service->CommitReplacement(previous, winner).HasValue());
+        CHECK(service->Snapshot(sibling).Value().stopped);
+        const auto late = service->CommitReplacement(previous, sibling);
+        REQUIRE(late.HasError());
+        CHECK(late.ErrorValue().code.Value() == AudioErrors::HandleStale.code.Value());
+        CHECK(service->RetainedRenderPort(sibling).HasError());
+        CHECK(first->releases.load() == 0);
+        CHECK(service->Snapshot().activeStreams == 5);
+        REQUIRE(service->Retire(sibling).HasValue());
+        CHECK(first->releases.load() == first->opens.load());
+
+        REQUIRE(service->CommitReplacement(independent, unrelated).HasValue());
+        auto replacement = std::move(service->RenderPort(winner)).Value();
+        CallbackBlock output;
+        CHECK(output.Render(port, 2).availableFrames == 2);
+        CHECK(output.Render(replacement, 2).availableFrames == 2);
+        CHECK(old.releases.load() == 0);
+        REQUIRE(service->Retire(winner).HasValue());
+        REQUIRE(service->Retire(unrelated).HasValue());
+        REQUIRE(service->Retire(independent).HasValue());
+        REQUIRE(service->Retire(previous).HasValue());
+        CHECK(service->Snapshot().reservedBytes == 0);
+    }
+
     TEST_CASE("Stream replacement preserves active old media through prepare failure and publication", "[unit][audio][streaming][reload]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture old;

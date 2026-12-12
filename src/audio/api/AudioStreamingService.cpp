@@ -312,6 +312,14 @@ namespace Horo::Audio {
             (snapshot.bufferedFrames < state->request.lookaheadFrames && !snapshot.sourceEnded) || snapshot.bufferedFrames == 0)
             return Result<void>::Failure(MakeError(AudioErrors::RuntimeInactive));
         state->staged = false;
+        // A late sibling must never publish over the winner. Keep its storage pinned until explicit retirement.
+        for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
+            auto &slot = slots_[index];
+            if (!slot.state || !slot.state->staged || slot.state->replacementOf != previous)
+                continue;
+            slot.state->replacementOf = {};
+            (void)Stop({index + 1, slot.generation});
+        }
         return Result<void>::Success();
     }
 

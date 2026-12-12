@@ -310,7 +310,9 @@ namespace Horo::Audio {
          * @param previous Still-live, non-stopped exact predecessor identity; completed worker failures are reconciled before admission.
          * @param candidate Candidate returned by StageReplacement for this predecessor.
          * @return Success only after lookahead or a complete short stream is available; failures preserve the predecessor.
-         * @details Does not retarget any existing port or release media. The voice owner explicitly publishes a new port.
+         * @details The first successful commit cancels other staged candidates for this exact predecessor. The caller
+         * still retires each cancelled candidate to join its worker and release its lease. Failed attempts leave siblings
+         * eligible. Existing ports keep their media. The voice owner explicitly publishes a new port.
          */
         [[nodiscard]] Result<void> CommitReplacement(AudioStreamHandle previous, AudioStreamHandle candidate);
         /** @brief Borrows the sole callback endpoint. @param handle Live stream identity. @return Port or stale/duplicate error. */
