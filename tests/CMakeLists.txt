@@ -5048,6 +5048,7 @@ target_link_libraries(HoroRuntimeSaveCaptureSnapshotTests PRIVATE HoroEngine::Ru
 add_executable(HoroRuntimeSaveRestoreTransactionTests
         support/AllocationProbe.cpp
         unit/runtime/save/SaveRestoreTransactionTests.cpp
+        unit/runtime/save/SaveWorldRestoreQualificationTests.cpp
         unit/runtime/save/SaveGameplayCheckpointTests.cpp
 )
 target_compile_features(HoroRuntimeSaveRestoreTransactionTests PRIVATE cxx_std_20)
