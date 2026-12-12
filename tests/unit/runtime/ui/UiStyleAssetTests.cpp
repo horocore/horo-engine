@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"
 
 #include <algorithm>
@@ -241,4 +242,50 @@ TEST_CASE("Namespace cycles and undeclared qualified token dependencies fail bef
         UiStyleValueSource::Token({RuntimeStyleAssetId::Create(bytes).Value(), UiStyleTokenId::Create(bytes).Value()});
     const std::array undeclared{document};
     CHECK(PrepareUiStyleRegistry(undeclared, schema, RuntimeStyleGeneration::Create(1).Value()).HasError());
+}
+
+TEST_CASE("Style registry rejects required dependency cycles independent of inheritance", "[runtime_ui][style][asset]") {
+    const auto schema = CreateCoreUiStyleSchema({}).Value();
+    const auto generation = RuntimeStyleGeneration::Create(1).Value();
+    const auto type = Assets::AssetTypeId::Parse(UiStyleAssetTypeName).Value();
+    const auto second = Asset("02f55810-e86a-434a-9d31-b51c91967eb4");
+    const auto third = Asset("8e1249b8-d919-48e1-8339-4030859e3227");
+    std::array documents{Document(), Document(), Document()};
+    documents[1].style.id = RuntimeStyleAssetId::Create(second.Bytes()).Value();
+    documents[2].style.id = RuntimeStyleAssetId::Create(third.Bytes()).Value();
+    documents[0].dependencies = {{second, type, true}, {third, type, true}};
+    documents[1].dependencies = {{third, type, true}};
+    REQUIRE(PrepareUiStyleRegistry(documents, schema, generation).HasValue());
+
+    SECTION("self dependency") {
+        documents[2].dependencies = {{third, type, true}};
+    }
+    SECTION("indirect cycle") {
+        documents[2].dependencies = {{Asset(), type, true}};
+        std::ranges::reverse(documents);
+    }
+    const auto rejected = PrepareUiStyleRegistry(documents, schema, generation);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == UiErrors::StyleCycle.code.Value());
+}
+
+TEST_CASE("Style dependency admission supports the full namespace limit without following optional edges",
+          "[runtime_ui][style][asset]") {
+    const auto schema = CreateCoreUiStyleSchema({}).Value();
+    const auto generation = RuntimeStyleGeneration::Create(1).Value();
+    const auto type = Assets::AssetTypeId::Parse(UiStyleAssetTypeName).Value();
+    std::vector<UiStyleAssetDocument> documents(MaximumUiStyleAssets, Document());
+    auto bytes = Asset().Bytes();
+    for (std::size_t i = 0; i < documents.size(); ++i) {
+        bytes.back() = static_cast<std::uint8_t>(i);
+        documents[i].style.id = RuntimeStyleAssetId::Create(bytes).Value();
+        if (i > 0)
+            documents[i - 1].dependencies = {{Assets::AssetId::FromBytes(bytes), type, true}};
+    }
+    documents.back().dependencies = {{Assets::AssetId::FromBytes(documents.front().style.id.Bytes()), type, false}};
+    REQUIRE(PrepareUiStyleRegistry(documents, schema, generation).HasValue());
+    documents.back().dependencies.front().required = true;
+    const auto rejected = PrepareUiStyleRegistry(documents, schema, generation);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == UiErrors::StyleCycle.code.Value());
 }

@@ -4,6 +4,8 @@
 #include "UiStyleValueCodec.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <nlohmann/json.hpp>
 
 namespace Horo::Runtime::Ui {
@@ -66,13 +68,37 @@ namespace Horo::Runtime::Ui {
             return (!values.typography || values.typography == selected.typography) && (!values.image || values.image == selected.image);
         }
 
-        /** @brief Resolve declared namespace dependencies separately from resource-byte evidence. */
-        bool HasDependency(const UiAssetDependency &dependency, const std::span<const UiStyleAssetDocument> documents,
-                           const UiStyleSchema &schema) {
-            if (dependency.expectedType.Value() == UiStyleAssetTypeName)
-                return std::ranges::any_of(documents, [&](const auto &document) {
-                    return document.style.id.Bytes() == dependency.asset.Bytes();
+        using NamespaceSet = std::bitset<MaximumUiStyleAssets>;
+        using NamespaceDependencies = std::array<NamespaceSet, MaximumUiStyleAssets>;
+
+        /** @brief Drop resolved leaves until no required namespace edge remains or a cycle prevents progress. */
+        bool HasCycle(const NamespaceDependencies &dependencies, std::size_t count) {
+            NamespaceSet pending;
+            for (std::size_t i = 0; i < count; ++i)
+                pending.set(i);
+            while (pending.any()) {
+                const auto before = pending;
+                for (std::size_t i = 0; i < count; ++i)
+                    if ((dependencies[i] & pending).none())
+                        pending.reset(i);
+                if (pending == before)
+                    return true;
+            }
+            return false;
+        }
+
+        /** @brief Record required namespace edges while resolving typed dependencies against the complete candidate. */
+        bool ResolveDependency(const UiAssetDependency &dependency, const std::span<const UiStyleAssetDocument> documents,
+                               const UiStyleSchema &schema, NamespaceSet &required) {
+            if (dependency.expectedType.Value() == UiStyleAssetTypeName) {
+                const auto found = std::ranges::find(documents, dependency.asset.Bytes(), [](const auto &document) {
+                    return document.style.id.Bytes();
                 });
+                if (found == documents.end())
+                    return false;
+                required.set(static_cast<std::size_t>(found - documents.begin()));
+                return true;
+            }
             return std::ranges::any_of(schema.resources, [&](const auto &resource) {
                 return resource.dependency.asset == dependency.asset && resource.dependency.expectedType == dependency.expectedType;
             });
@@ -143,11 +169,13 @@ namespace Horo::Runtime::Ui {
         if (expected.Value().fingerprint != schema.fingerprint || Fingerprint(schema) != schema.fingerprint)
             return Failure<RuntimeStyleRegistry>(UiErrors::StyleSourceStale);
         UiStyleRegistryDefinition definition{schema.properties, {}};
-        for (const auto &document : documents) {
+        NamespaceDependencies dependencies{};
+        for (std::size_t i = 0; i < documents.size(); ++i) {
+            const auto &document = documents[i];
             if (!document.revision.IsValid() || !CompatibleDefaults(document.defaults, schema.defaults))
                 return Failure<RuntimeStyleRegistry>(UiErrors::StyleIdentityConflict);
             for (const auto &dependency : document.dependencies)
-                if (dependency.required && !HasDependency(dependency, documents, schema))
+                if (dependency.required && !ResolveDependency(dependency, documents, schema, dependencies[i]))
                     return Failure<RuntimeStyleRegistry>(UiErrors::AssetMissing);
             if (document.style.base && std::ranges::none_of(document.dependencies, [&](const auto &dependency) {
                 return dependency.asset.Bytes() == document.style.base->Bytes() &&
@@ -158,6 +186,8 @@ namespace Horo::Runtime::Ui {
                 return Result<RuntimeStyleRegistry>::Failure(references.ErrorValue());
             definition.assets.push_back(document.style);
         }
+        if (HasCycle(dependencies, documents.size()))
+            return Failure<RuntimeStyleRegistry>(UiErrors::StyleCycle);
         return RuntimeStyleRegistry::Create(std::move(definition), generation);
     }
 }  // namespace Horo::Runtime::Ui
