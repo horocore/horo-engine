@@ -203,16 +203,23 @@ namespace Horo::Editor {
             return;
         page_ = page;
         const auto *saved = SavedConditions();
-        const auto value = saved ? *saved : Application::PlayConditionPreset{};
-        conditions_ = {std::to_string(value.latencyTicks),          std::to_string(value.jitterTicks),
-                       std::to_string(value.lossPerTenThousand),    std::to_string(value.duplicatePerTenThousand),
-                       std::to_string(value.reorderPerTenThousand), std::to_string(value.bandwidthBytesPerTick)};
+        const Application::PlayConditionPreset empty{.id = draft_.simulationPreset};
+        const auto &value = saved ? *saved : empty;
+        conditions_ = {std::to_string(value.latencyTicks),
+                       std::to_string(value.jitterTicks),
+                       std::to_string(value.lossPerTenThousand),
+                       std::to_string(value.duplicatePerTenThousand),
+                       std::to_string(value.reorderPerTenThousand),
+                       std::to_string(value.bandwidthBytesPerTick),
+                       value};
+        for (std::size_t index = 0; index < value.timeline.size(); ++index)
+            conditions_.ticks[index] = std::to_string(value.timeline[index].tick);
         errorKey_.clear();
     }
 
     /** @brief Preserve unsigned transport ranges and reject empty, overflowing or partially parsed fields. */
-    std::optional<Application::PlayConditionPreset> PlayTopologyModal::Conditions() const {
-        Application::PlayConditionPreset value{.id = draft_.simulationPreset};
+    bool PlayTopologyModal::ReadInitialConditions() {
+        auto &value = conditions_.preset;
         const auto parse = []<typename Number>(const std::string &text, Number &field, const std::uint32_t limit) {
             const auto number = Identity(text);
             if (text.empty() || !number || *number > limit)
@@ -221,14 +228,12 @@ namespace Horo::Editor {
             return true;
         };
         constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
-        if (!parse(conditions_.latency, value.latencyTicks, maximum) ||
-            !parse(conditions_.jitter, value.jitterTicks, maximum - value.latencyTicks) ||
-            !parse(conditions_.loss, value.lossPerTenThousand, 10000) ||
-            !parse(conditions_.duplicate, value.duplicatePerTenThousand, 10000) ||
-            !parse(conditions_.reorder, value.reorderPerTenThousand, 10000) ||
-            !parse(conditions_.bandwidth, value.bandwidthBytesPerTick, maximum))
-            return std::nullopt;
-        return value;
+        return parse(conditions_.latency, value.latencyTicks, maximum) &&
+               parse(conditions_.jitter, value.jitterTicks, maximum - value.latencyTicks) &&
+               parse(conditions_.loss, value.lossPerTenThousand, 10000) &&
+               parse(conditions_.duplicate, value.duplicatePerTenThousand, 10000) &&
+               parse(conditions_.reorder, value.reorderPerTenThousand, 10000) &&
+               parse(conditions_.bandwidth, value.bandwidthBytesPerTick, maximum);
     }
 
     /** @brief Require an explicit save and reject unchanged records, stale retries and additions beyond the document limit. */
@@ -238,8 +243,61 @@ namespace Horo::Editor {
         const auto *saved = SavedConditions();
         if (conditions_.remove)
             return saved != nullptr;
-        const auto value = Conditions();
-        return value && (saved ? *saved != *value : Presets().size() < 16);
+        const auto &value = conditions_.preset;
+        return conditions_.initialValid && Application::ValidPlayConditionTimeline(value.timeline) &&
+               (saved ? *saved != value : Presets().size() < 16);
+    }
+
+    /** @brief Keep invalid decimal edits visible while the application validates the typed sequence before publication. */
+    void PlayTopologyModal::DrawTimeline() {
+        using Action = Application::PlayConditionAction;
+        const auto &fonts = context_.theme.fonts;
+        auto &steps = conditions_.preset.timeline;
+        auto &ticks = conditions_.ticks;
+        Ui::FieldLabel(Text("timeline").c_str(), fonts);
+        Ui::Hint(Text("timeline_hint").c_str(), fonts);
+        const std::array actions{Text("step_clear").c_str(),      Text("step_congested").c_str(), Text("step_blackout").c_str(),
+                                 Text("step_restore").c_str(),    Text("step_stall").c_str(),     Text("step_resume").c_str(),
+                                 Text("step_disconnect").c_str(), Text("step_restart").c_str()};
+        static_assert(actions.size() == static_cast<std::size_t>(Action::Count));
+        std::size_t removed = steps.size();
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            ImGui::PushID(static_cast<int>(index));
+            auto &step = steps[index];
+            FieldPair("##ConditionStep", [&] {
+                Ui::FieldLabel(Text("step_tick").c_str(), fonts);
+                (void)Ui::InputTextControl("##ConditionTick", ticks[index], 21, fonts);
+                step.tick = Identity(ticks[index]).value_or(0);
+            }, [&] {
+                Ui::FieldLabel(Text("step_action").c_str(), fonts);
+                int action = static_cast<int>(step.action);
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+                if (Ui::ComboControl("##ConditionAction", &action, actions.data(), static_cast<int>(actions.size()), fonts))
+                    step.action = static_cast<Action>(action);
+            });
+            if (Ui::Button({.label = Text("remove_step").c_str(), .variant = Ui::ButtonVariant::Secondary, .font = fonts.sans}))
+                removed = index;
+            ImGui::PopID();
+        }
+        if (removed < steps.size()) {
+            steps.erase(steps.begin() + static_cast<std::ptrdiff_t>(removed));
+            for (auto index = removed; index < steps.size(); ++index)
+                ticks[index] = std::move(ticks[index + 1]);
+        }
+        const auto last = steps.empty() ? 0 : steps.back().tick;
+        const bool canAppend = steps.size() < ticks.size() && last < std::numeric_limits<std::uint64_t>::max();
+        if (Ui::Button(
+                {.label = Text("add_step").c_str(), .variant = Ui::ButtonVariant::Secondary, .enabled = canAppend, .font = fonts.sans})) {
+            ticks[steps.size()] = std::to_string(last + 1);
+            steps.push_back({last + 1, Action::Congested});
+            conditions_.revealAppendedStep = true;
+        } else if (conditions_.revealAppendedStep) {
+            // The new row and trailing button acquire their final responsive positions one frame after insertion.
+            ImGui::SetScrollHereY(1.0F);
+            conditions_.revealAppendedStep = false;
+        }
+        if (!conditions_.remove && !Application::ValidPlayConditionTimeline(steps))
+            Ui::ErrorText(Text("invalid_timeline").c_str(), fonts);
     }
 
     /** @brief Edit only inert numeric conditions. The preview owner retains seed, revision, capabilities and activation. */
@@ -277,9 +335,11 @@ namespace Horo::Editor {
             field("bandwidth", "##ConditionBandwidth", conditions_.bandwidth);
         });
         Ui::Hint(Text("rates_hint").c_str(), fonts);
-        ImGui::EndDisabled();
-        if (!conditions_.remove && !Conditions())
+        conditions_.initialValid = ReadInitialConditions();
+        if (!conditions_.remove && !conditions_.initialValid)
             Ui::ErrorText(Text("invalid_conditions").c_str(), fonts);
+        DrawTimeline();
+        ImGui::EndDisabled();
     }
 
     /** @brief Publish only the selected ID and scope through the store. A failed write preserves the draft and projections. */
@@ -291,7 +351,7 @@ namespace Horo::Editor {
             return entry.id == draft_.simulationPreset;
         });
         if (!conditions_.remove)
-            list.push_back(Conditions().value());
+            list.push_back(conditions_.preset);
         if (page_ == Page::UserConditions) {
             auto saved = store_->SaveUserPresets(user_.revision, std::move(list));
             if (saved.HasError()) {

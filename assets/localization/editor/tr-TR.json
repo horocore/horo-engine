@@ -1964,6 +1964,51 @@
     "workspace.play_topology.rates_hint": {
       "text": "Tam sayı girin. Oranlar 0 ile 10.000 arasındadır. Sıfır bant genişliği sınırı kaldırır."
     },
+    "workspace.play_topology.timeline": {
+      "text": "Bağlantı zaman çizelgesi"
+    },
+    "workspace.play_topology.timeline_hint": {
+      "text": "Önce yukarıdaki koşullar uygulanır. 1 veya daha büyük bir ağ adımından başlayarak artan sırada en fazla 16 eylem ekleyin."
+    },
+    "workspace.play_topology.step_tick": {
+      "text": "Ağ adımı"
+    },
+    "workspace.play_topology.step_action": {
+      "text": "Eylem"
+    },
+    "workspace.play_topology.step_clear": {
+      "text": "Koşulları temizle"
+    },
+    "workspace.play_topology.step_congested": {
+      "text": "Yoğunluk oluştur"
+    },
+    "workspace.play_topology.step_blackout": {
+      "text": "Tüm paketleri düşür"
+    },
+    "workspace.play_topology.step_restore": {
+      "text": "Başlangıç koşullarını yükle"
+    },
+    "workspace.play_topology.step_stall": {
+      "text": "İletimi duraklat"
+    },
+    "workspace.play_topology.step_resume": {
+      "text": "İletimi sürdür"
+    },
+    "workspace.play_topology.step_disconnect": {
+      "text": "Bağlantıyı kes"
+    },
+    "workspace.play_topology.step_restart": {
+      "text": "Yeniden başlat"
+    },
+    "workspace.play_topology.remove_step": {
+      "text": "Adımı kaldır"
+    },
+    "workspace.play_topology.add_step": {
+      "text": "Adım ekle"
+    },
+    "workspace.play_topology.invalid_timeline": {
+      "text": "Adım sırasını ve bağlantı durumunu kontrol edin. Bağlantıyı kesmeden veya yeniden başlatmadan önce duraklatılan iletimi sürdürün."
+    },
     "workspace.play_topology.invalid_conditions": {
       "text": "Oranları kontrol edin ve negatif olmayan değerler girin. Bant genişliği ve gecikme ile sapma toplamı 32 biti aşamaz."
     },

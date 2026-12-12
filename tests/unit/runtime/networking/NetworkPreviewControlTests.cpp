@@ -89,6 +89,98 @@ namespace Horo::Application::Internal {
         CHECK(open().HasError());
     }
 
+    TEST_CASE_METHOD(PreviewFixture, "Authored conditions replay only on the selected preview link", "[network][preview][timeline]") {
+        using enum PlayConditionAction;
+        const auto provider = NetworkTransportProviderId::Create(17).Value();
+        PlayTopologyProfile profile{.id = 1,
+                                    .name = "Scheduled",
+                                    .kind = PlayTopologyKind::Listen,
+                                    .serverCount = 1,
+                                    .clientCount = 1,
+                                    .map = "assets/test.horo",
+                                    .transport = provider,
+                                    .port = 7777,
+                                    .simulationPreset = 21};
+        PlayTopologyCatalog project{.profiles = {profile},
+                                    .presets = {{.id = 21,
+                                                 .latencyTicks = 2,
+                                                 .timeline = {{1, Blackout},
+                                                              {2, Clear},
+                                                              {3, Stall},
+                                                              {4, Resume},
+                                                              {5, Congested},
+                                                              {6, Restore},
+                                                              {7, Disconnect},
+                                                              {9, Restart},
+                                                              {11, Restart}}}}};
+        PlayTopologyCapabilities caps{.generation = grant.scope.host.Value(),
+                                      .enabled = true,
+                                      .preview = true,
+                                      .roles = NetworkProjectRoleSet::ListenServer | NetworkProjectRoleSet::Client,
+                                      .transports = {provider},
+                                      .simulationPresets = {21},
+                                      .maps = {profile.map},
+                                      .customConditions = true,
+                                      .conditionTimeline = true};
+        const auto plan = PreflightPlayTopology(project, {}, 1, caps).Value();
+        const auto open = [&] {
+            return CreateCustomPreviewLink(plan, project, {}, caps, grant, descriptor);
+        };
+        SECTION("a host schedule or a shorter run cannot silently truncate authored events") {
+            descriptor.durationTicks = 10;
+            CHECK(open().HasError());
+            descriptor.durationTicks = 15;
+            const std::array host{NetworkChaosAction{1, NetworkChaosActionKind::Stall}};
+            descriptor.timeline = host;
+            CHECK(open().HasError());
+            descriptor.timeline = {};
+            caps.conditionTimeline = false;
+            CHECK(open().HasError());
+        }
+        SECTION("fixed seed, exact disconnects, active generation and subsequent owner command") {
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                auto result = open();
+                REQUIRE(result.HasValue());
+                auto scenario = std::move(result).Value();
+                const auto actions = scenario.Descriptor().timeline;
+                REQUIRE(actions.size() == 9);
+                CHECK(actions[5].impairment.latencyTicks == 2);
+                CHECK(actions[5].impairment.seed == descriptor.transport.scenario.seed);
+                const std::array payload{std::byte{1}};
+                const auto send = [&] {
+                    return scenario.Send(grant.scope, grant.connection, ChannelId{}, TransportTrafficClass::Reliable, 0, payload)
+                        .Value()
+                        .copyCount;
+                };
+                for (std::uint64_t tick = 1; tick <= 11; ++tick) {
+                    const auto step = scenario.Advance(grant.scope, tick, events);
+                    REQUIRE(step.HasValue());
+                    if (tick == 1)
+                        CHECK(send() == 0);
+                    if (tick == 2)
+                        CHECK(send() == 1);
+                    if (tick == 3)
+                        CHECK(step.Value() == 0);
+                    if (tick == 4)
+                        CHECK(step.Value() == 1);
+                    if (tick == 7)
+                        CHECK_FALSE(scenario.AcceptsPreviewGrant(grant));
+                }
+                CHECK(scenario.Evidence().actions == 9);
+                CHECK(scenario.Evidence().disconnects == 2);
+                const auto first = grant.connection.NextGeneration().Value();
+                const NetworkPreviewConditionGrant current{grant.scope, first.NextGeneration().Value()};
+                CHECK(scenario.AcceptsPreviewGrant(current));
+                CHECK_FALSE(scenario.AcceptsPreviewGrant(grant));
+                CHECK(scenario
+                          .AdvancePreview(current,
+                                          {grant.scope, current.connection, descriptor.revision, 12, NetworkConditionPresets::Clear},
+                                          events)
+                          .HasValue());
+            }
+        }
+    }
+
     TEST_CASE_METHOD(PreviewFixture, "Preview control follows the active generation without rewriting the replay origin",
                      "[network][preview]") {
         const std::array actions{NetworkChaosAction{1, NetworkChaosActionKind::Restart, grant.connection}};

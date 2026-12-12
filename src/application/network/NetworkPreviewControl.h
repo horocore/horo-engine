@@ -17,7 +17,7 @@ namespace Horo::Application::Internal {
      * @param user Current local overrides.
      * @param capabilities Current preview evidence. The generation identifies the host.
      * @param grant Exact owner authorization for this session and link.
-     * @param descriptor Owner-supplied scenario with seed, limits and optional timeline.
+     * @param descriptor Owner-supplied seed and limits. A host timeline is allowed only when the preset has none.
      * @return Isolated preview or typed stale, unauthorized or invalid scenario failure. */
     [[nodiscard]] Result<Network::NetworkChaosScenario> CreateCustomPreviewLink(const PlayTopologyPlan &plan,
                                                                                 const PlayTopologyCatalog &project,

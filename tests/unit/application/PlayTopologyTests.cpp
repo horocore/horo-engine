@@ -416,3 +416,70 @@ TEST_CASE("A machine preset cannot outlive the selected project publication duri
     REQUIRE(editor.Reload().HasValue());
     CHECK(editor.SaveUserPresets(1, {{.id = 42, .jitterTicks = 5}}).HasValue());
 }
+
+TEST_CASE("Condition timelines are portable, bounded and require separate launch permission", "[network][play_topology][timeline]") {
+    using enum PlayConditionAction;
+    PlayTopologyCatalog project{.profiles = {Profile()}};
+    project.profiles.front().simulationPreset = 21;
+    project.presets = {{.id = 21, .timeline = {{1, Blackout}, {2, Restore}, {3, Disconnect}, {5, Restart}}}, {.id = 22}};
+    PlayTopologyUserSettings user;
+    auto caps = Capabilities();
+    caps.customConditions = true;
+    CHECK(PreflightPlayTopology(project, user, 1, caps).HasError());
+    caps.conditionTimeline = true;
+    auto plan = PreflightPlayTopology(project, user, 1, caps);
+    REQUIRE(plan.HasValue());
+    auto altered = plan.Value();
+    altered.conditions->timeline[1].action = Clear;
+    CHECK(ValidatePlayTopologyPlan(altered, project, user, caps).HasError());
+    const auto encoded = SerializePlayTopologies(project);
+    REQUIRE(encoded.HasValue());
+    const auto root = nlohmann::json::parse(encoded.Value());
+    CHECK(root.at("version") == 3);
+    const auto parsed = ParsePlayTopologies(encoded.Value());
+    REQUIRE(parsed.HasValue());
+    CHECK(parsed.Value() == project);
+    user.presets = project.presets;
+    const auto local = SerializePlayTopologyOverrides(user);
+    REQUIRE(local.HasValue());
+    CHECK(ParsePlayTopologyOverrides(local.Value()).Value() == user);
+
+    SECTION("wire fields and action vocabulary are closed") {
+        auto wrong = root;
+        wrong["version"] = 2;
+        CHECK(ParsePlayTopologies(wrong.dump()).HasError());
+        for (const auto &field : {"seed", "connection", "revision"}) {
+            wrong = root;
+            wrong["presets"][0]["timeline"][0][field] = 4;
+            CHECK(ParsePlayTopologies(wrong.dump()).HasError());
+        }
+        wrong = root;
+        wrong["presets"][0]["timeline"][0]["action"] = 255;
+        CHECK(ParsePlayTopologies(wrong.dump()).HasError());
+        wrong = root;
+        wrong["presets"][0]["timeline"][0]["tick"] = -1;
+        CHECK(ParsePlayTopologies(wrong.dump()).HasError());
+    }
+    SECTION("rejected transitions do not persist or preflight") {
+        auto &steps = project.presets.front().timeline;
+        const auto invalid = [&](std::vector<PlayConditionStep> proposal) {
+            steps = std::move(proposal);
+            CHECK(SerializePlayTopologies(project).HasError());
+            CHECK(PreflightPlayTopology(project, {}, 1, caps).HasError());
+        };
+        invalid({{0, Clear}});
+        invalid({{2, Clear}, {2, Blackout}});
+        invalid({{2, Blackout}, {1, Restore}});
+        invalid({{1, Count}});
+        invalid({{1, Resume}});
+        invalid({{1, Stall}, {2, Stall}});
+        invalid({{1, Disconnect}, {2, Disconnect}});
+        invalid({{1, Stall}, {2, Restart}});
+        steps.clear();
+        for (std::size_t tick = 1; tick <= MaximumPlayConditionSteps; ++tick)
+            steps.push_back({tick, Clear});
+        CHECK(SerializePlayTopologies(project).HasValue());
+        steps.push_back({MaximumPlayConditionSteps + 1, Restart});
+        CHECK(SerializePlayTopologies(project).HasError());
+    }
+}

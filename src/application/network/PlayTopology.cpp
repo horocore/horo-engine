@@ -123,8 +123,8 @@ namespace Horo::Application {
             if (presets.size() > 16)
                 return false;
             for (const auto &value : presets) {
-                if (!value.id || value.lossPerTenThousand > 10'000 || value.duplicatePerTenThousand > 10'000 ||
-                    value.reorderPerTenThousand > 10'000 ||
+                if (!value.id || !ValidPlayConditionTimeline(value.timeline) || value.lossPerTenThousand > 10'000 ||
+                    value.duplicatePerTenThousand > 10'000 || value.reorderPerTenThousand > 10'000 ||
                     value.latencyTicks > std::numeric_limits<std::uint32_t>::max() - value.jitterTicks ||
                     std::ranges::count(presets, value.id, &PlayConditionPreset::id) != 1)
                     return false;
@@ -154,6 +154,38 @@ namespace Horo::Application {
             return Result<void>::Success();
         }
     }  // namespace
+
+    /** @copydoc ValidPlayConditionTimeline */
+    bool ValidPlayConditionTimeline(std::span<const PlayConditionStep> steps) noexcept {
+        if (steps.size() > MaximumPlayConditionSteps)
+            return false;
+        std::uint64_t prior{};
+        bool stalled{};
+        bool connected = true;
+        for (const auto &step : steps) {
+            if (step.tick <= prior || step.action >= PlayConditionAction::Count)
+                return false;
+            prior = step.tick;
+            using enum PlayConditionAction;
+            switch (step.action) {
+                case Stall:
+                case Resume:
+                    if (stalled == (step.action == Stall))
+                        return false;
+                    stalled = !stalled;
+                    break;
+                case Disconnect:
+                case Restart:
+                    if (stalled || (step.action == Disconnect && !connected))
+                        return false;
+                    connected = step.action == Restart;
+                    break;
+                default:
+                    break;
+            }
+        }
+        return true;
+    }
 
     namespace Detail {
         /** @brief Validates all finite catalog identities, including entries not selected for launch. */
@@ -214,7 +246,7 @@ namespace Horo::Application {
                               .userRevision = user.revision,
                               .generation = capabilities.generation};
         plan.conditions = Conditions(catalog, user, found->simulationPreset);
-        if (plan.conditions && !capabilities.customConditions)
+        if (plan.conditions && (!capabilities.customConditions || (!plan.conditions->timeline.empty() && !capabilities.conditionTimeline)))
             return Plan::Failure(MakeError(PlayTopologyErrors::Unsupported));
         if (const auto applied = ApplyOverride(plan.profile, user); applied.HasError())
             return Plan::Failure(applied.ErrorValue());

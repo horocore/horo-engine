@@ -1569,6 +1569,27 @@ same document lease and revision as the profile or port override. Clearing
 the list returns that document to version one. Older readers reject version
 two and must be upgraded before editing custom conditions.
 
+An authored timeline selects version three for its entire document. Each
+preset then includes a `timeline` array with zero to 16 steps. Emptying
+all timelines writes version two again. Each step contains only `tick`
+(a positive, strictly increasing network tick) and `action`. Action IDs
+0–7 mean clear, congested, blackout, restore this preset's initial values,
+stall delivery, resume delivery, disconnect and restart respectively.
+The editor rejects repeated stalls, unmatched resumes, duplicate disconnects
+and lifecycle transitions during delivery stalls. Restart advances the
+current link generation. A user-local preset replaces its project counterpart
+as a whole, including all steps.
+
+The preview owner must separately enable `conditionTimeline` for the
+resolved actions. Rebuild consumers of the changed preset and capability
+types. The internal adapter refuses to combine a host timeline with an
+authored one and checks every tick against the host duration before opening
+the link. The preview owner advances the timeline using `Advance`. A live
+command can extend the scenario only after its scheduled actions and
+checkpoints are exhausted. Reissue the exact active grant after restart.
+Authored documents never provide authority, endpoint handles, random seeds
+or transport revisions.
+
 For a listed preset ID the local entry takes precedence over a portable
 entry. Without either entry the ID stays a host reference. Custom entries
 also require the owner's `customConditions` capability. The internal testing

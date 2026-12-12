@@ -6,6 +6,8 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 
+#include <array>
+
 namespace Horo::Editor {
     /** @brief Owns only a transient draft; every persistence action passes through the application authority. */
     class PlayTopologyModal final : public EditorModal {
@@ -32,17 +34,22 @@ namespace Horo::Editor {
 
         struct ConditionFields {
             std::string latency, jitter, loss, duplicate, reorder, bandwidth;
+            Application::PlayConditionPreset preset{};
+            std::array<std::string, Application::MaximumPlayConditionSteps> ticks{};
+            bool initialValid{true};
             bool remove{};
+            bool revealAppendedStep{};
         };
 
         void Select(int index);
         void EditConditions(Page page);
         void DrawConditions();
+        void DrawTimeline();
         void SaveConditions();
         [[nodiscard]] bool HasPresetTarget() const;
         [[nodiscard]] const std::vector<Application::PlayConditionPreset> &Presets() const;
         [[nodiscard]] const Application::PlayConditionPreset *SavedConditions() const;
-        [[nodiscard]] std::optional<Application::PlayConditionPreset> Conditions() const;
+        [[nodiscard]] bool ReadInitialConditions();
         [[nodiscard]] bool CanSaveConditions() const;
         void DrawFields();
         void DrawProject();

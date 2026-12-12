@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +52,33 @@ namespace Horo::Application {
         bool operator==(const PlayTopologyOverride &) const = default;
     };
 
+    /** @brief Closed, portable actions for one owner-selected simulated link. */
+    enum class PlayConditionAction : std::uint8_t {
+        Clear = 0,
+        Congested = 1,
+        Blackout = 2,
+        Restore = 3,
+        Stall = 4,
+        Resume = 5,
+        Disconnect = 6,
+        Restart = 7,
+        Count
+    };
+
+    /** @brief One scenario-relative network tick and its effect before delivery. */
+    struct PlayConditionStep final {
+        std::uint64_t tick{};
+        PlayConditionAction action{PlayConditionAction::Count};
+        bool operator==(const PlayConditionStep &) const = default;
+    };
+
+    /** @brief Portable timeline bound independent of host queue storage. */
+    inline constexpr std::size_t MaximumPlayConditionSteps = 16;
+
+    /** @brief Checks tick order, lifecycle transitions and storage limits before saving or preflight.
+     * @param steps Inert single-link actions. @return Whether all transitions are valid from an active link. */
+    [[nodiscard]] bool ValidPlayConditionTimeline(std::span<const PlayConditionStep> steps) noexcept;
+
     /** @brief Inert link conditions keyed by a host-approved preview preset ID.
      * Seed, storage, revision and connection authority belong exclusively to the preview owner. */
     struct PlayConditionPreset final {
@@ -61,6 +89,7 @@ namespace Horo::Application {
         std::uint16_t duplicatePerTenThousand{};
         std::uint16_t reorderPerTenThousand{};
         std::uint32_t bandwidthBytesPerTick{};
+        std::vector<PlayConditionStep> timeline{}; /**< Optional ordered actions, no connection handles or seeds. */
         bool operator==(const PlayConditionPreset &) const = default;
     };
 
@@ -90,7 +119,8 @@ namespace Horo::Application {
         std::vector<Network::NetworkTransportProviderId> transports;
         std::vector<std::uint64_t> simulationPresets;
         std::vector<std::string> maps;
-        bool customConditions{}; /**< Explicit permission to resolve custom values for listed preset IDs. */
+        bool customConditions{};  /**< Explicit permission to resolve custom values for listed preset IDs. */
+        bool conditionTimeline{}; /**< Explicit permission to run authored link actions. */
     };
 
     /** @brief Backend-neutral child intent; no process is constructed by profile preflight. */

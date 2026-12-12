@@ -1964,6 +1964,51 @@
     "workspace.play_topology.rates_hint": {
       "text": "Use whole numbers. Rates range from 0 to 10,000. Zero bandwidth means unlimited."
     },
+    "workspace.play_topology.timeline": {
+      "text": "Link timeline"
+    },
+    "workspace.play_topology.timeline_hint": {
+      "text": "Start with the conditions above. Add up to 16 actions at increasing network ticks, starting at 1 or later."
+    },
+    "workspace.play_topology.step_tick": {
+      "text": "Network tick"
+    },
+    "workspace.play_topology.step_action": {
+      "text": "Action"
+    },
+    "workspace.play_topology.step_clear": {
+      "text": "Clear conditions"
+    },
+    "workspace.play_topology.step_congested": {
+      "text": "Simulate congestion"
+    },
+    "workspace.play_topology.step_blackout": {
+      "text": "Drop all packets"
+    },
+    "workspace.play_topology.step_restore": {
+      "text": "Restore initial conditions"
+    },
+    "workspace.play_topology.step_stall": {
+      "text": "Stall delivery"
+    },
+    "workspace.play_topology.step_resume": {
+      "text": "Resume delivery"
+    },
+    "workspace.play_topology.step_disconnect": {
+      "text": "Disconnect"
+    },
+    "workspace.play_topology.step_restart": {
+      "text": "Restart"
+    },
+    "workspace.play_topology.remove_step": {
+      "text": "Remove step"
+    },
+    "workspace.play_topology.add_step": {
+      "text": "Add step"
+    },
+    "workspace.play_topology.invalid_timeline": {
+      "text": "Check tick order and link state. Resume stalled delivery before disconnecting or restarting."
+    },
     "workspace.play_topology.invalid_conditions": {
       "text": "Check the rates and enter nonnegative values. Bandwidth and the sum of latency and jitter must each fit in 32 bits."
     },

@@ -52,11 +52,11 @@ namespace Horo::Application {
             return output <= maximum;
         }
 
-        /** @brief Version one has no custom conditions. Version two requires a separate bounded list. */
+        /** @brief Versions two and three require a bounded preset list. Only version three accepts timelines. */
         bool VersionAndRevision(const Json &root, const char *entries) {
             std::uint64_t version{};
             std::uint64_t revision{};
-            if (!root.is_object() || !root.contains("version") || !Number(root, "version", version, 2) || !version)
+            if (!root.is_object() || !root.contains("version") || !Number(root, "version", version, 3) || !version)
                 return false;
             if (version == 1) {
                 if (!Fields(root, {"version", "revision", entries}))
@@ -70,9 +70,23 @@ namespace Horo::Application {
         /** @brief Preserve the exact field width before application-level validation. */
         template <std::unsigned_integral T> bool Scalar(const Json &entry, const char *name, T &value) {
             std::uint64_t raw{};
-            if (!Number(entry, name, raw, std::numeric_limits<T>::max()))
+            if (!entry.contains(name) || !Number(entry, name, raw, std::numeric_limits<T>::max()))
                 return false;
             value = static_cast<T>(raw);
+            return true;
+        }
+
+        /** @brief Version three carries one exact action and positive relative tick per entry. */
+        bool DecodeTimeline(const Json &steps, std::vector<PlayConditionStep> &out) {
+            if (!steps.is_array() || steps.size() > MaximumPlayConditionSteps)
+                return false;
+            for (const auto &step : steps) {
+                std::uint64_t tick{};
+                std::uint8_t action{};
+                if (!Fields(step, {"tick", "action"}) || !Scalar(step, "tick", tick) || !Scalar(step, "action", action))
+                    return false;
+                out.push_back({tick, static_cast<PlayConditionAction>(action)});
+            }
             return true;
         }
 
@@ -80,17 +94,18 @@ namespace Horo::Application {
         bool DecodeConditions(const Json &root, std::vector<PlayConditionPreset> &presets) {
             if (!root.contains("presets"))
                 return true;
+            const bool timeline = root.at("version") == 3;
             for (const auto &entry : root.at("presets")) {
                 PlayConditionPreset value;
-                if (!Fields(entry, {"id", "latencyTicks", "jitterTicks", "lossPerTenThousand", "duplicatePerTenThousand",
-                                    "reorderPerTenThousand", "bandwidthBytesPerTick"}) ||
+                if (!entry.is_object() || entry.size() != (timeline ? 8U : 7U) ||
+                    (timeline && (!entry.contains("timeline") || !DecodeTimeline(entry.at("timeline"), value.timeline))) ||
                     !Scalar(entry, "id", value.id) || !Scalar(entry, "latencyTicks", value.latencyTicks) ||
                     !Scalar(entry, "jitterTicks", value.jitterTicks) || !Scalar(entry, "lossPerTenThousand", value.lossPerTenThousand) ||
                     !Scalar(entry, "duplicatePerTenThousand", value.duplicatePerTenThousand) ||
                     !Scalar(entry, "reorderPerTenThousand", value.reorderPerTenThousand) ||
                     !Scalar(entry, "bandwidthBytesPerTick", value.bandwidthBytesPerTick))
                     return false;
-                presets.push_back(value);
+                presets.push_back(std::move(value));
             }
             std::ranges::sort(presets, {}, &PlayConditionPreset::id);
             return true;
@@ -100,9 +115,12 @@ namespace Horo::Application {
         void EncodeConditions(Json &root, std::vector<PlayConditionPreset> presets) {
             if (presets.empty())
                 return;
-            root["version"] = 2;
+            const bool timeline = std::ranges::any_of(presets, [](const auto &preset) {
+                return !preset.timeline.empty();
+            });
+            root["version"] = timeline ? 3 : 2;
             std::ranges::sort(presets, {}, &PlayConditionPreset::id);
-            for (const auto &value : presets)
+            for (const auto &value : presets) {
                 root["presets"].push_back({{"id", value.id},
                                            {"latencyTicks", value.latencyTicks},
                                            {"jitterTicks", value.jitterTicks},
@@ -110,6 +128,13 @@ namespace Horo::Application {
                                            {"duplicatePerTenThousand", value.duplicatePerTenThousand},
                                            {"reorderPerTenThousand", value.reorderPerTenThousand},
                                            {"bandwidthBytesPerTick", value.bandwidthBytesPerTick}});
+                if (timeline) {
+                    auto &steps = root["presets"].back()["timeline"];
+                    steps = Json::array();
+                    for (const auto &step : value.timeline)
+                        steps.push_back({{"tick", step.tick}, {"action", static_cast<std::uint8_t>(step.action)}});
+                }
+            }
         }
 
         /** @brief Decode topology counts into the private candidate before semantic validation. */
