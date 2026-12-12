@@ -53,6 +53,18 @@ def test_missing_scenario_rejected_even_when_discovery_and_results_agree(evidenc
     assert area in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("required", [
+    "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
+    "HoroXRActionBindingTests::XR disconnect withdraws only the lost controller's queued press in a shared projection",
+    "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
+    "HoroEditorXrSetupModalTests::XR Setup queues and cancels only its exact session test",
+    "HoroEditorXrSetupModalTests::XR Setup retains the consent scope on retry and follows current eye tracking after rejection",
+])
+def test_input_matrix_cannot_omit_a_whole_failure_mode(required):
+    remaining = {area: name for area, name in dev.XR_INPUT_EVIDENCE.items() if name != required}
+    assert verify(*reports(remaining)) == 1
+
+
 @pytest.mark.parametrize("invalid", [
     {"name": "HoroUnexpected::Other"}, {"command": []}, {"properties": None},
     {"properties": [{"name": "DISABLED", "value": True}, {"name": "LABELS", "value": ["headless", "xr"]}]},

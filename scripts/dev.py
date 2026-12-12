@@ -1612,6 +1612,11 @@ def write_case_regex(path, cases):
 
 # Pin the behaviors in the qualification matrix, while including newly discovered tests in each suite.
 XR_INPUT_EVIDENCE = {
+    "binding conflicts": "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
+    "independent disconnect": "HoroXRActionBindingTests::XR disconnect withdraws only the lost controller's queued press in a shared projection",
+    "hand loss": "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
+    "haptic cancellation": "HoroEditorXrSetupModalTests::XR Setup queues and cancels only its exact session test",
+    "gaze rejection": "HoroEditorXrSetupModalTests::XR Setup retains the consent scope on retry and follows current eye tracking after rejection",
     "hand confidence": "HoroXRCoreTests::Gesture policies cannot turn a fully lost hand into a candidate",
     "controller identity": "HoroXRActionBindingTests::XR projection refuses stale plan and session provenance before any Input candidate escapes",
     "partial tracking": "HoroXRSimulatorTests::Simulator replay preserves independent grip and aim loss on the same controller",

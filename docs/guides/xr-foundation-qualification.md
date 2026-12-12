@@ -107,7 +107,10 @@ retain the revision, build flags, discovery manifest and CTest report together.
 The verifier checks that the matrix scenarios are registered, each selected
 case is enabled and labelled for headless XR, and every discovered case ran
 successfully exactly once. Update `XR_INPUT_EVIDENCE` in `scripts/dev.py` when
-renaming a required case or replacing it with equivalent coverage.
+renaming a required case or replacing it with equivalent coverage. The gate
+also requires explicit coverage for conflicting bindings, independent controller
+disconnects, lost hand evidence, session-specific haptic cancellation and gaze
+rejection. Dropping any of these from both reports invalidates the run.
 
 ```sh
 set -e
