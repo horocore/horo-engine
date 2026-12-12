@@ -92,6 +92,8 @@ namespace Horo::Network {
             return Failure<void>(NetworkErrors::TransportBackendCancelled);
         if (state_ == Active)
             return Result<void>::Success();
+        if (activating_)
+            return Failure<void>(NetworkErrors::TransportBackendConflict);
         if (state_ != Selected || !selected_.has_value())
             return Failure<void>(NetworkErrors::TransportBackendInvalid);
         const auto found = std::ranges::find_if(descriptors_, [this](const auto &entry) {
@@ -99,13 +101,25 @@ namespace Horo::Network {
         });
         if (found == descriptors_.end())
             return Failure<void>(NetworkErrors::TransportBackendUnavailable);
-        Result<TransportBackendInstance> created = [&found]() {
+        Result<TransportBackendInstance> created = [this, &found]() {
+            activating_ = true;
             try {
-                return found->factory();
+                auto result = found->factory();
+                activating_ = false;
+                return result;
             } catch (...) {  // NOSONAR: host/extension factories may throw non-standard types; keep this boundary fail-closed.
+                activating_ = false;
                 return Failure<TransportBackendInstance>(NetworkErrors::TransportBackendFactoryFailed);
             }
         }();
+        if (state_ == Cancelling || state_ == Closed) {
+            if (created.HasValue() && created.Value()) {
+                auto late = std::move(created).Value();
+                late->RequestCancellation();
+                late->Shutdown();
+            }
+            return Failure<void>(state_ == Closed ? NetworkErrors::TransportBackendShuttingDown : NetworkErrors::TransportBackendCancelled);
+        }
         if (created.HasError())
             return Result<void>::Failure(created.ErrorValue());
         if (!created.Value())
@@ -159,8 +173,14 @@ namespace Horo::Network {
         if (state_ == Cancelling || state_ == Closed)
             return;
         state_ = Cancelling;
-        if (active_)
-            active_->RequestCancellation();
+        // A nested Shutdown can close admission immediately, but the callback must retain its instance until it returns.
+        if (auto instance = std::move(active_)) {
+            instance->RequestCancellation();
+            if (state_ == Closed)
+                instance->Shutdown();
+            else
+                active_ = std::move(instance);
+        }
     }
 
     /** @copydoc TransportBackendComposition::Shutdown */
@@ -168,10 +188,8 @@ namespace Horo::Network {
         if (state_ == Closed)
             return;
         BeginCancellation();
-        if (active_) {
-            active_->Shutdown();
-            active_.reset();
-        }
+        if (auto instance = std::move(active_))
+            instance->Shutdown();
         selected_.reset();
         state_ = Closed;
     }

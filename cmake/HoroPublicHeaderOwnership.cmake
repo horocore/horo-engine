@@ -609,6 +609,10 @@ horo_configure_target_header_boundary(HoroPlayTopologyApplication PUBLIC_HEADERS
     Horo/Application/PlayPreviewSession.h
 )
 
+horo_configure_target_header_boundary(HoroNetworkTransportPackage PUBLIC_HEADERS
+    Horo/Application/NetworkTransportPackage.h
+)
+
 horo_configure_target_header_boundary(HoroNetworkSchemaRelease PUBLIC_HEADERS
     Horo/Application/NetworkSchemaRelease.h
 )

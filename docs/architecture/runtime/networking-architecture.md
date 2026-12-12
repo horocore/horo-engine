@@ -1709,3 +1709,34 @@ transport requirements and compares the full wire digests through their componen
 identities. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
 backend activation or execution of gameplay adapters is needed. The adapter is
 opt-in. Existing standalone release profiles do not acquire a network dependency.
+
+### Optional transport adapter package (NET-009.7)
+
+A product can inject `NetworkTransportPackageHost` as the sole BackendCapability
+owner in a dedicated module composition. Installation stores an inert archive.
+At startup or a quiescent boundary the existing package lifecycle verifies
+trust, engine and SDK compatibility, module selection, contribution-root
+membership and capability admission. The host then matches an independently
+approved package ID and version, archive SHA-256, descriptor, native artifact,
+module ID and version, target OS, architecture and SDK ABI. This adapter accepts
+desktop Linux, Windows and macOS package identities with x64 or arm64 architecture.
+
+The verified module declares the backend role, one required capability
+`network.transport` and one contribution of that type. Its ID is the host's
+stable backend ID. The module has no other roles or service dependencies.
+Legacy modules without the capability fail admission. The product binds its
+own adapter factory and numeric transport provider ID. Package bytes never
+select a factory, modify project settings or supply vendor options. This
+contract supports host-linked adapters and does not load a vendor library
+from an archive.
+
+Enabling publishes only a registration. Read `Facts()` for the current host
+revision and pass that exact revision with the selected target to `Start`.
+Both the packaged inventory and the project requirements must admit the
+provider. The factory runs under an activation-scoped use lease. A live role,
+build, protocol version or configuration change requires withdrawal and a new
+activation. Disable through an empty quiescent selection and drain retirements
+before replacing the registration. Revocation prevents new work, cancels and
+shuts down the instance, and retains the module through in-flight callbacks.
+A factory returning after cancellation cannot publish its late instance.
+The package removal owner still decides whether physical removal is admitted.

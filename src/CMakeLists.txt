@@ -3104,6 +3104,11 @@ target_link_libraries(HoroPackageLifecycle PUBLIC HoroEngine::Foundation HoroEng
     HoroEngine::Extensions HoroEngine::AssetImporterCatalog)
 target_link_libraries(HoroPackageLifecycle PRIVATE HoroPackageContentStagingInternal)
 
+add_library(HoroNetworkTransportPackage STATIC application/network/NetworkTransportPackage.cpp)
+add_library(HoroEngine::NetworkTransportPackage ALIAS HoroNetworkTransportPackage)
+target_compile_features(HoroNetworkTransportPackage PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkTransportPackage PUBLIC HoroEngine::NetworkTransportPolicy HoroEngine::PackageLifecycle)
+
 add_library(HoroPackageGameplayHost STATIC packages/gameplay/GameplayPackageModuleHost.cpp)
 add_library(HoroEngine::PackageGameplayHost ALIAS HoroPackageGameplayHost)
 target_compile_features(HoroPackageGameplayHost PUBLIC cxx_std_20)

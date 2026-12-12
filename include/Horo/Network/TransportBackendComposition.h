@@ -94,7 +94,9 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> Seal() noexcept;
         /** @brief Select exactly one installed, supported, configured backend. @return No fallback on an unavailable request. */
         [[nodiscard]] Result<void> Select(const TransportBackendId &id);
-        /** @brief Invoke only the selected factory and own its non-null result. @return Failure preserves selected but inactive state. */
+        /** @brief Invoke only the selected factory and own its non-null result.
+         * @return Recursive activation conflicts. Factory failure preserves selection unless cancellation or shutdown intervenes.
+         * @details A backend returned after cancellation or shutdown is cancelled and shut down without becoming active. */
         [[nodiscard]] Result<void> Activate();
         /** @brief Observe exact installed/support/configuration/selection/activation facts. @return Typed malformed-ID failure. */
         [[nodiscard]] Result<TransportBackendStatus> Status(const TransportBackendId &id) const;
@@ -102,7 +104,8 @@ namespace Horo::Network {
         [[nodiscard]] Result<TransportBackendEvidence> Evidence(const TransportBackendId &id) const;
         /** @brief Request cooperative cancellation and close new activation admission. Idempotent. */
         void BeginCancellation() noexcept;
-        /** @brief Shut down and release the active instance, then close the composition. Idempotent. */
+        /** @brief Close the composition and release its instance once. A nested request defers release until the callback returns.
+         * @details The host must keep the composition and factory code alive until the outermost call returns. */
         void Shutdown() noexcept;
 
         /** @brief Return the exact composition lifecycle. */
@@ -118,6 +121,7 @@ namespace Horo::Network {
         std::optional<TransportBackendId> selected_;
         TransportBackendInstance active_;
         TransportBackendCompositionState state_{TransportBackendCompositionState::Configuring};
+        bool activating_{};
     };
 
     /**

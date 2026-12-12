@@ -1904,3 +1904,12 @@ borrowed request with a connection-local window. The additive virtual callback
 defaults to the original capture method. Native hosts must recompile against
 the changed interface. The generated NetworkRuntime header consumer and
 headless product integration tests cover these contracts.
+
+## NET-009.7 Transport adapter packages
+
+`HoroEngine::NetworkTransportPackage` owns the host-only application header
+`Horo/Application/NetworkTransportPackage.h` and explicitly links PackageLifecycle
+and NetworkTransportPolicy. NetworkApi, gameplay and packet interfaces acquire
+no package dependency. The staged NetworkTransportPackage and NetworkTransportPolicy
+consumers cover the public boundaries. Recompile composition owners for the
+private activation guard in `TransportBackendComposition`.
