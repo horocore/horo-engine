@@ -539,6 +539,36 @@ namespace Horo::Character {
             CHECK(CharacterSceneFixedAccess::ReadRootMotion(world, attempt, spawned.controller).HasError());
         }
 
+        TEST_CASE("Character rechecks queued root motion after a Scene-only source advances",
+                  "[physics][character][root-motion]") {
+            using Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            auto future = Movement(spawned.controller, 2, 1);
+            future.rootMotion = CharacterRootMotionIntent{{8, 2}, {{0.2F, 0, 0}, {}}, CharacterRootTranslation::Override};
+            REQUIRE(world.QueueMovementCommand(future).HasValue());
+
+            const std::array roots{Detail::CharacterSceneRootMotion{spawned.controller, {{8, 1}, {{0.1F, 0, 0}, {}}}}};
+            REQUIRE(CharacterSceneFixedAccess::Stage(world, {1, 1}, {.delta = FixedTick(1).fixedDelta, .rootMotion = roots}).HasValue());
+            CharacterSceneFixedAccess::Commit(world, {1, 1});
+
+            const Detail::CharacterSceneFixedInput input{.delta = FixedTick(2).fixedDelta};
+            const auto stale = CharacterSceneFixedAccess::Stage(world, {2, 2}, input);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == CharacterErrors::CommandOrderInvalid.code.Value());
+            CHECK(world.PublishedTick().completedTick == 1);
+            CHECK(world.TickStatistics().pendingCommands == 1);
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.1F));
+
+            ++future.sequence;
+            future.rootMotion->source = {9, 3};
+            REQUIRE(world.QueueMovementCommand(future).HasValue());
+            REQUIRE(CharacterSceneFixedAccess::Stage(world, {2, 3}, input).HasValue());
+            CharacterSceneFixedAccess::Commit(world, {2, 3});
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.3F));
+            CHECK(world.TickStatistics().pendingCommands == 0);
+        }
+
         TEST_CASE("Scene root motion combines with the selected gameplay command and preserves its sequence",
                   "[physics][character][root-motion]") {
             using Detail::CharacterSceneFixedAccess;

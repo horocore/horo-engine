@@ -136,6 +136,11 @@ namespace Horo::Character::Detail {
         bool retained_{};
     };
 
+    /** @brief Identifies the final replacement for one controller in sorted command scratch. */
+    [[nodiscard]] bool IsFinalCommand(const auto &commands, const std::size_t index) noexcept {
+        return index + 1 == commands.size() || commands[index + 1].request.controller != commands[index].request.controller;
+    }
+
     /** @brief Validates a frozen frame completely before queue or controller publication changes. */
     [[nodiscard]] Result<void> ValidateFrozenCommands(auto &impl) {
         for (std::size_t index = 0; index < impl.fastPath.CommandScratch().size(); ++index) {
@@ -147,6 +152,11 @@ namespace Horo::Character::Detail {
             const auto record = impl.controllers.ResolveMutable(command.controller);
             if (record.HasError())
                 return Result<void>::Failure(record.ErrorValue());
+            // A Scene-only root packet can advance the source after a future command was queued.
+            if (IsFinalCommand(commands, index)) {
+                if (const auto current = ValidateCommandMutationState(*record.Value(), command); current.HasError())
+                    return current;
+            }
             if (command.sequence <= record.Value()->lastSequence)
                 return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
             if (index != 0 && commands[index - 1].request.controller == command.controller &&
@@ -489,11 +499,6 @@ namespace Horo::Character::Detail {
         else
             movement.groundTransition = CharacterGroundTransition::None;
         return FinalizeResolvedMovement(impl, std::move(movement), descriptor, previous.publication.position);
-    }
-
-    /** @brief Identifies the final replacement for one controller in sorted command scratch. */
-    [[nodiscard]] bool IsFinalCommand(const auto &commands, const std::size_t index) noexcept {
-        return index + 1 == commands.size() || commands[index + 1].request.controller != commands[index].request.controller;
     }
 
     /** @brief Builds and validates one immutable post-tick publication candidate. */
