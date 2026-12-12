@@ -120,6 +120,53 @@ namespace Horo::Audio {
             return signal;
         }
 
+        TEST_CASE("Eight-channel fractional conversion matches four isolated stereo pairs without callback allocations",
+                  "[audio][resampler][reference]") {
+            const auto rate = GENERATE(44'100U, 88'200U, 176'400U);
+            const auto mode = GENERATE(AudioResamplerExecution::Scalar, AudioResamplerExecution::Simd);
+            if (mode == AudioResamplerExecution::Simd && !AudioResampler::SupportsSimd())
+                SKIP("No compiled SIMD implementation");
+            CAPTURE(rate, mode);
+            constexpr auto quality = AudioResamplerQuality::Sinc64;
+            constexpr std::uint32_t Frames = 96;
+            constexpr std::size_t Channels = 8;  // 7.1 in the supplied plane order.
+            auto descriptor = Plan(quality, 1.0, rate).Descriptor();
+            descriptor.channels = Channels;
+            const auto prepared = AudioResamplerPlan::Prepare(descriptor, {1ULL << 32, 1ULL << 24, 4096});
+            REQUIRE(prepared.HasValue());
+            auto multichannel = Create(prepared.Value(), mode);
+            std::array<Block, Channels> source{}, output{};
+            std::array<std::span<const float>, Channels> inputs;
+            std::array<std::span<float>, Channels> outputs;
+            for (std::size_t channel = 0; channel < Channels; ++channel) {
+                for (std::size_t frame = 0; frame < source[channel].values.size(); ++frame)
+                    source[channel].values[frame] = static_cast<float>(std::sin((channel + 1) * 0.019 * frame));
+                inputs[channel] = source[channel].values;
+                outputs[channel] = output[channel].values;
+                output[channel].values[Frames] = -9.0F;
+            }
+            const auto before = allocations.load();
+            const auto progress = multichannel.Process({inputs, 512, false}, {outputs, Frames});
+            const auto allocated = allocations.load() - before;
+            CHECK(allocated == 0);
+            REQUIRE(progress.produced == Frames);
+            CHECK(progress.sanitizedSamples == 0);
+            for (std::size_t channel = 0; channel < Channels; channel += 2) {
+                auto stereo = Create(Plan(quality, 1.0, rate));
+                std::array<Block, 2> reference{};
+                const std::array<std::span<float>, 2> pair{reference[0].values, reference[1].values};
+                const auto expected = stereo.Process({std::span{inputs}.subspan(channel, 2), 512, false}, {pair, Frames});
+                REQUIRE(expected.produced == Frames);
+                CHECK(expected.consumed == progress.consumed);
+                for (std::size_t side = 0; side < pair.size(); ++side) {
+                    const auto &actual = output[channel + side].values;
+                    CHECK(actual[Frames] == -9.0F);
+                    for (std::size_t frame = 0; frame < Frames; ++frame)
+                        CHECK(std::abs(actual[frame] - pair[side][frame]) <= 3e-6F);
+                }
+            }
+        }
+
         TEST_CASE("Reference metrics reject incomplete and non-finite PCM and locate the largest error", "[unit][audio][reference]") {
             const std::array<float, 4> silence{};
             auto samples = silence;

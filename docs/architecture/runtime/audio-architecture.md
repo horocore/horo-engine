@@ -406,7 +406,13 @@ implementations follow the [Arm intrinsic reference](https://arm-software.github
 and [MSVC x64 ISA baseline](https://learn.microsoft.com/en-us/cpp/build/reference/arch-x64).
 At an exact table phase, both modes read only the matching row. Scalar processing
 uses four independent double sums indexed by logical tap modulo four, preserving
-rotation invariance. SIMD processes each ring half with bounded two-lane loads and a scalar odd tail,
+rotation invariance. Between phases, scalar conversion interpolates each
+coefficient in double precision. For four or more channels and sinc rows of
+up to 128 taps, a fixed 128-double scratch row shares that interpolation
+across the channels of one output frame. Wider filters use the same formula
+per channel. A fixed array holds at most 64 double results before the output
+sanitization step. Both buffers are local to the render call.
+SIMD processes each ring half with bounded two-lane loads and a scalar odd tail,
 never by loading across its end. Scalar/SIMD summation order differs; qualification
 allows 2e-12 absolute error for normalized kernel fixtures and 3e-6 absolute error
 for normalized streaming fixtures, while each mode is independently bitwise
@@ -417,7 +423,9 @@ partition-invariant. Scalar and SIMD are not promised bit-identical across CPUs.
 `HoroAudioResamplerBenchmark` is an explicit `EXCLUDE_FROM_ALL` target, not a noisy
 default CI timing test. Run it in a headless Release build without coverage or
 sanitizers. It preallocates and warms the state for 100 calls, then measures 1,000
-complete Process calls per mode/quality/profile with a steady clock. Input is
+complete Process calls per mode/quality/profile with a steady clock. The
+eight-channel 88.2 kHz case exercises fractional interpolation alongside
+the exact 96 kHz case and the 44.1 kHz stereo reference. Input is
 synthetic repeated finite blocks; preparation and reporting are outside timing.
 Each call produces 256 frames at 48 kHz (5,333.33 microseconds). The harness rejects
 a fixture whose measured P99 exceeds 10% of that period per instance. This envelope
@@ -428,7 +436,7 @@ require separate qualification and appropriately bounded plan reservations.
 
 Recorded on 2026-09-04: Apple M3, macOS 15.5, AppleClang 17.0.0, CMake Release
 (`-O3 -DNDEBUG`), headless, no coverage/sanitizers, scalar versus ARM64 NEON.
-All Linear/Sinc32/Sinc64 fixtures passed the 10% P99 envelope. Sinc64 results:
+The two profiles below passed the 10% P99 envelope at every quality level. Their Sinc64 results follow.
 
 | Profile | Scalar mean / P99 (µs) | SIMD mean / P99 (µs) | SIMD P99 / callback |
 |---|---:|---:|---:|

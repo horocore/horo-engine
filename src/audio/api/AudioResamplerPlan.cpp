@@ -1,6 +1,7 @@
 #include "Horo/Audio/AudioResamplerPlan.h"
 
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/AudioFormat.h"
 
 #include <array>
 #include <cmath>
@@ -25,7 +26,8 @@ namespace Horo::Audio {
         bool ValidShape(const AudioResamplerDescriptor &descriptor) {
             return descriptor.stage <= AudioResamplerStage::MixToDevice && descriptor.quality <= AudioResamplerQuality::Sinc64 &&
                    ValidRate(descriptor.inputRate) && ValidRate(descriptor.outputRate) && descriptor.channels > 0 &&
-                   descriptor.channels <= 64 && descriptor.maximumOutputFrames > 0 && descriptor.maximumOutputFrames <= 16'384;
+                   descriptor.channels <= MaximumAudioChannels && descriptor.maximumOutputFrames > 0 &&
+                   descriptor.maximumOutputFrames <= 16'384;
         }
     }  // namespace
 

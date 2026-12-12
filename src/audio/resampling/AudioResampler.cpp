@@ -1,5 +1,6 @@
 #include "Horo/Audio/AudioResampler.h"
 
+#include "Horo/Audio/AudioFormat.h"
 #include "Horo/Audio/Internal/AudioRatePhase.h"
 #include "ResamplerKernel.h"
 
@@ -172,11 +173,10 @@ namespace Horo::Audio {
 
         /** @brief Produce one shared-phase output frame and advance only the bounded relative input position. */
         void Emit(const AudioResamplerOutput output, AudioResamplerProgress &progress) {
-            std::ranges::for_each(std::views::iota(std::size_t{0}, output.planes.size()), [&](const std::size_t channel) {
-                const auto samples = std::span<const float>{history}.subspan(channel * plan.Taps(), plan.Taps());
-                output.planes[channel][progress.produced] =
-                    SafeSample(kernel.Evaluate(samples, oldest, fraction), progress.sanitizedSamples);
-            });
+            std::array<double, MaximumAudioChannels> samples{};
+            kernel.EvaluateFrame(history, oldest, fraction, std::span{samples}.first(output.planes.size()));
+            for (std::size_t channel = 0; channel < output.planes.size(); ++channel)
+                output.planes[channel][progress.produced] = SafeSample(samples[channel], progress.sanitizedSamples);
             ++progress.produced;
             if (exactRate) {
                 needed = ratePhase.Advance(plan.Descriptor(), fraction);

@@ -13,40 +13,37 @@ namespace Horo::Audio::Detail {
     namespace {
         constexpr std::uint32_t PhaseIntervals = 1024;
 
-        /** @brief A tabulated phase needs no interpolation. Fix each sum to its tap index across ring wraps. */
-        double ExactPhase(const std::span<const float> history, const std::uint32_t oldest, const float *weights) noexcept {
+        /** @brief Fix each sum to its logical tap index across ring wraps, including interpolated phases. */
+        template <typename Weight>
+        double Accumulate(const std::span<const float> history, const std::uint32_t oldest, const Weight &weight) noexcept {
             std::array<double, 4> lanes{};
             std::size_t tap{};
             for (const auto segment : {history.subspan(oldest), history.first(oldest)}) {
                 std::size_t index{};
                 while (index < segment.size() && tap % lanes.size() != 0) {
-                    lanes[tap % lanes.size()] += static_cast<double>(segment[index++]) * weights[tap];
+                    lanes[tap % lanes.size()] += static_cast<double>(segment[index++]) * weight(tap);
                     ++tap;
                 }
                 for (; index + lanes.size() <= segment.size(); index += lanes.size(), tap += lanes.size())
                     for (std::size_t lane = 0; lane < lanes.size(); ++lane)
-                        lanes[lane] += static_cast<double>(segment[index + lane]) * weights[tap + lane];
+                        lanes[lane] += static_cast<double>(segment[index + lane]) * weight(tap + lane);
                 for (; index < segment.size(); ++index, ++tap)
-                    lanes[tap % lanes.size()] += static_cast<double>(segment[index]) * weights[tap];
+                    lanes[tap % lanes.size()] += static_cast<double>(segment[index]) * weight(tap);
             }
             return (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
         }
 
-        /** @brief Scalar accumulation order depends only on the phase and logical taps, never on physical ring rotation. */
-        double EvaluateScalar(const std::span<const float> history, std::uint32_t oldest, const float *lower, const float *upper,
-                              const double blend) noexcept {
-            double value = 0.0;
+        /** @brief Interpolate finite normalized coefficients in double precision, matching the SIMD formula. */
+        double Interpolate(const double lower, const double upper, const double blend) noexcept {
+            return lower + (upper - lower) * blend;
+        }
+
+        /** @brief Use one row for an exact phase and interpolate only between rows. */
+        double EvaluateScalar(const std::span<const float> history, const std::uint32_t oldest, const float *lower,
+                              const float *upper, const double blend) noexcept {
             if (blend == 0.0)
-                return ExactPhase(history, oldest, lower);
-            std::ranges::for_each(std::views::iota(std::size_t{0}, history.size()), [&](const std::size_t tap) {
-                const double weight = std::lerp(static_cast<double>(lower[tap]), static_cast<double>(upper[tap]), blend);
-                value += history[oldest] * weight;
-                ++oldest;
-                if (oldest == history.size()) {
-                    oldest = 0;
-                }
-            });
-            return value;
+                return Accumulate(history, oldest, [lower](const std::size_t tap) { return lower[tap]; });
+            return Accumulate(history, oldest, [=](const std::size_t tap) { return Interpolate(lower[tap], upper[tap], blend); });
         }
 
         /** @brief Sample a finite Hann-windowed low-pass sinc; all transcendental work is control-thread-only. */
@@ -114,16 +111,37 @@ namespace Horo::Audio::Detail {
                 PreparePhase(row, fraction, cutoff);
             }
         });
-        return Result<ResamplerKernel>::Success(ResamplerKernel{std::move(coefficients), plan.Taps(), evaluator});
+        return Result<ResamplerKernel>::Success(ResamplerKernel{std::move(coefficients), plan.Taps(), evaluator, execution});
     }
 
     /** @copydoc ResamplerKernel::Evaluate */
     double ResamplerKernel::Evaluate(const std::span<const float> history, std::uint32_t oldest, const double fraction) const noexcept {
+        double result{};
+        EvaluateFrame(history, oldest, fraction, std::span{&result, 1});
+        return result;
+    }
+
+    /** @copydoc ResamplerKernel::EvaluateFrame */
+    void ResamplerKernel::EvaluateFrame(const std::span<const float> history, const std::uint32_t oldest, const double fraction,
+                                        const std::span<double> results) const noexcept {
         const double position = fraction * PhaseIntervals;
         const auto phase = static_cast<std::uint32_t>(position);
         const double blend = position - phase;
-        const auto offset = static_cast<std::size_t>(phase) * taps_;
-        return evaluator_(history, oldest, coefficients_.get() + offset, coefficients_.get() + offset + taps_, blend);
+        const auto *lower = coefficients_.get() + static_cast<std::size_t>(phase) * taps_;
+        const auto *upper = lower + taps_;
+        // Share one interpolated row for multichannel sinc at up to 2:1 downsampling.
+        constexpr std::size_t SharedTaps = 128;
+        if (execution_ == AudioResamplerExecution::Scalar && results.size() >= 4 && taps_ > 2 && taps_ <= SharedTaps && blend != 0.0) {
+            std::array<double, SharedTaps> weights{};
+            for (std::size_t tap = 0; tap < taps_; ++tap)
+                weights[tap] = Interpolate(lower[tap], upper[tap], blend);
+            const auto weight = [&weights](const std::size_t tap) { return weights[tap]; };
+            for (std::size_t channel = 0; channel < results.size(); ++channel)
+                results[channel] = Accumulate(history.subspan(channel * taps_, taps_), oldest, weight);
+            return;
+        }
+        for (std::size_t channel = 0; channel < results.size(); ++channel)
+            results[channel] = evaluator_(history.subspan(channel * taps_, taps_), oldest, lower, upper, blend);
     }
 
     /** @copydoc ResamplerKernel::StorageBytes */
@@ -132,6 +150,7 @@ namespace Horo::Audio::Detail {
     }
 
     /** @copydoc ResamplerKernel::ResamplerKernel */
-    ResamplerKernel::ResamplerKernel(std::unique_ptr<float[]> coefficients, const std::uint32_t taps, ResamplerEvaluator evaluator)
-        : coefficients_(std::move(coefficients)), taps_(taps), evaluator_(std::move(evaluator)) {}
+    ResamplerKernel::ResamplerKernel(std::unique_ptr<float[]> coefficients, const std::uint32_t taps, ResamplerEvaluator evaluator,
+                                     const AudioResamplerExecution execution)
+        : coefficients_(std::move(coefficients)), taps_(taps), execution_(execution), evaluator_(std::move(evaluator)) {}
 }  // namespace Horo::Audio::Detail
