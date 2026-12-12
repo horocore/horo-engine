@@ -1,22 +1,25 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
 #include "../../support/GatedFailedReviewBuild.h"
+#include "../../support/NativePublicationFiles.h"
 #include "../../support/SourceReviewTestWorkspace.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -28,6 +31,22 @@ namespace {
     using namespace Horo::Editor::Proposals;
     using Horo::TestSupport::GatedFailedReviewBuild;
     using Horo::TestSupport::SourceReviewTestWorkspace;
+
+    /** @brief Cancels the replacement after durable staging, before publication of the new decisions. */
+    struct CancelStagedCheckpoint final : TestSupport::NativePublicationFiles {
+        CancellationSource stop;
+        std::filesystem::path staged;
+
+        Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
+                                         std::filesystem::perms permissions) override {
+            auto result = native.WritePrivateDurable(path, bytes, created, permissions);
+            if (result.HasValue()) {
+                staged = path;
+                stop.RequestCancellation();
+            }
+            return result;
+        }
+    };
 
     TEST_CASE("Recovered multi-file reviews apply only the approved text", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
@@ -47,12 +66,31 @@ namespace {
         REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
                     .HasValue());
 
+        const bool cancelReplacement = GENERATE(false, true);
+        CAPTURE(cancelReplacement);
+        if (cancelReplacement) {
+            CancelStagedCheckpoint interrupted;
+            ReviewDecisions replacement{review.proposal};
+            REQUIRE(replacement.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+            const auto saved =
+                SaveEditorPatchCheckpoint(interrupted, root, {review.proposal, replacement, review.offeredPaths}, interrupted.stop.Token());
+            REQUIRE(saved.HasError());
+            CHECK(saved.ErrorValue().code.Value() == Assets::AssetSourceErrors::Cancelled.code.Value());
+            REQUIRE_FALSE(interrupted.staged.empty());
+            CHECK_FALSE(std::filesystem::exists(interrupted.staged));
+            const auto current = workspace.Snapshots();
+            CHECK(current[0].SharesStateWith(original[0]));
+            CHECK(current[1].SharesStateWith(original[1]));
+        }
+
         const auto edited = workspace.documents.Edit(workspace.b.instance, {original[1].Revision(), 0, 4, "user"});
         REQUIRE(edited.HasValue());
-        auto recovered = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime);
+        auto recovered = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime, &workspace.files);
         REQUIRE(recovered.HasValue());
         REQUIRE(recovered.Value());
         const auto &restored = *recovered.Value();
+        REQUIRE(ValidateRestoredEditorPatchCheckpoint(restored).HasValue());
+        CHECK(restored.decisions.Encode() == review.decisions.Encode());
         SourceReviewCommand apply;
         REQUIRE(QueueSourceReview(workspace.policy.Project(), restored.decisions, workspace.policy, restored.plan, lifetime, apply));
         REQUIRE(workspace.Process(apply));
