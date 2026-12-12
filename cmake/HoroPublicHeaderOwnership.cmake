@@ -937,6 +937,7 @@ horo_configure_target_header_boundary(HoroAudioPlayback PUBLIC_HEADERS
 # Voice retirement facts stay with the render owner; frontend snapshots copy them after detachment.
 horo_configure_target_header_boundary(HoroAudioVoiceRender PUBLIC_HEADERS
     Horo/Audio/AudioVoiceRenderRuntime.h
+    Horo/Audio/AudioDialogue.h
 )
 
 horo_configure_target_header_boundary(HoroAudioFrontend PUBLIC_HEADERS

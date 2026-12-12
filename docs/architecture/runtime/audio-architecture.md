@@ -1123,6 +1123,21 @@ is transferred during unload. Missing host opt-in rejects the request. See the
 [voice qualification and migration ledger](audio-voice-qualification.md) for the
 additive configuration contract and validation status.
 
+### Dialogue playback and interruption
+
+`AudioDialogueLane` in HoroAudioVoiceRender uses one active line and one
+explicitly queued successor. The host resolves the clip, locale and catalog
+revisions, prepares its Ready voice and retains ownership through retirement.
+Start decisions provide the route for normal voice publication and a start
+command. The configured Voice bus can drive the existing post-fader ducking
+sidechain. An interrupt requires strictly higher priority and an interruptible,
+stealable active voice. A stop never transfers its reservation. Promotion
+requires terminal evidence and a fresh successful physical admission. The host
+retries returned commands on queue pressure and cancels abandoned work.
+Actual starts, ordered phonemes and terminal observations carry the producer's
+cue ID and sample clock. Semantic caption delivery stays independent. No
+serialized format or existing command layout changes.
+
 ### AUD-003.8 immutable callback voice state
 
 `HoroEngine::AudioVoiceRender` owns the host-composed `AudioVoiceRenderRuntime`

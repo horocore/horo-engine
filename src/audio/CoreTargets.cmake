@@ -106,6 +106,7 @@ target_link_libraries(HoroAudioMixer PUBLIC HoroEngine::AudioDsp HoroEngine::Aud
 
 add_library(HoroAudioVoiceRender STATIC
         audio/playback/AudioVoiceRenderRuntime.cpp
+        audio/playback/AudioDialogue.cpp
         audio/playback/AudioVoiceVirtualStream.cpp
         audio/playback/AudioVoiceRenderState.h)
 add_library(HoroEngine::AudioVoiceRender ALIAS HoroAudioVoiceRender)
