@@ -1339,6 +1339,39 @@ namespace Horo::Tests::OpenXR {
             f.Empty(frame);
         }
 
+        TEST_CASE("Native XR malformed frame state keeps cleanup and suppresses rendering", "[unit][xr][compositor][lifecycle]") {
+            CompositorFixture f;
+            f.Bind();
+            SECTION("unexpected structure type") {
+                f.script.onWait = [](XrFrameState &state) {
+                    state.type = XR_TYPE_UNKNOWN;
+                };
+            }
+            SECTION("unexpected extension chain") {
+                f.script.onWait = [](XrFrameState &state) {
+                    state.next = &state;
+                };
+            }
+            SECTION("invalid render flag") {
+                f.script.onWait = [](XrFrameState &state) {
+                    state.shouldRender = XR_TRUE + 1;
+                };
+            }
+
+            const auto waited = f.compositor.Wait();
+            REQUIRE(waited.HasValue());
+            const auto frame = waited.Value().frame;
+            REQUIRE(frame.IsValid());
+            CHECK(waited.Value().status == XRFrameStatus::InvalidInput);
+            CHECK_FALSE(f.frames.Snapshot().renderAdmitted);
+            CHECK_FALSE(f.compositor.ObservePacing(frame, IdentityValue<XRRenderPredictionTime>(1)).HasValue());
+            REQUIRE(f.compositor.Begin(frame).HasValue());
+            f.Empty(frame);
+            CHECK(f.script.begins == 1);
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.layers == 0);
+        }
+
         TEST_CASE("Native XR begin and end failure require explicit quiescent recovery", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();

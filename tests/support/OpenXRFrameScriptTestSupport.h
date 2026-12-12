@@ -21,6 +21,7 @@ namespace Horo::Tests::OpenXR {
         bool render{true};
         bool missingEnd{};
         NativeFramePacingPolicy *mutatePacing{};
+        std::function<void(XrFrameState &)> onWait;
         std::function<void()> onEnd;
         std::uint32_t waits{};
         std::uint32_t begins{};
@@ -48,6 +49,8 @@ namespace Horo::Tests::OpenXR {
             state->predictedDisplayTime = active->prediction;
             state->predictedDisplayPeriod = active->period;
             state->shouldRender = active->render ? XR_TRUE : XR_FALSE;
+            if (active->onWait)
+                active->onWait(*state);
             return active->waitResult;
         }
 
