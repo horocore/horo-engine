@@ -2005,6 +2005,7 @@ target_link_libraries(HoroTerrainRenderIntegrationTests PRIVATE HoroEngine::Terr
 horo_register_catch_test(HoroTerrainRenderIntegrationTests LABELS "unit;terrain;renderer;headless;lifecycle")
 target_sources(HoroTerrainRenderIntegrationPublicHeaderConsumer PRIVATE support/TerrainRenderIntegrationPublicHeaderConsumer.cpp)
 
+include(cmake/HoroVirtualTextureTests.cmake)
 include(cmake/HoroTerrainCookTests.cmake)
 
 add_executable(HoroTerrainProducerSnapshotTests

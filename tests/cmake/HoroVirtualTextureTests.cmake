@@ -1,0 +1,4 @@
+add_executable(HoroVirtualTextureImportTests unit/runtime/virtual_texture/SourceImportTests.cpp)
+target_compile_features(HoroVirtualTextureImportTests PRIVATE cxx_std_20)
+target_link_libraries(HoroVirtualTextureImportTests PRIVATE HoroEngine::VirtualTextureImport)
+horo_register_catch_test(HoroVirtualTextureImportTests LABELS "unit;assets;headless")

@@ -63,6 +63,20 @@ generic cook scheduling/cache/staging, atomic generation publication, packages a
 runtime byte leases. VTX import/cook owns page geometry, mip/tail, border, color,
 encoding and deterministic aggregation semantics.
 
+The CPU-only `HoroEngine::VirtualTextureImport` contract accepts one tightly packed,
+decoded level-zero image. Schema 1 uses R8 for masks and RGBA8 for linear color,
+sRGB color or tangent-space normals. The caller supplies immutable pixels for the
+duration of validation and retains ownership. The resulting plan contains geometry,
+source identity, settings and a copy of the exact target profile. The host must
+recheck both revisions before publication.
+
+A page has a power-of-two interior edge from 64 through 512 texels and a border
+from zero through half the edge. Partial pages use clamp or repeat addressing.
+A full chain halves both dimensions with integer division, clamping each to one.
+The importer counts every partial page and level against the supplied profile.
+Lossless encoding requires explicit profile support. Validation does not decode
+files, register codecs, write cache entries or publish assets.
+
 One immutable cooked generation contains a root manifest and canonically ordered,
 bounded page-pack artifacts. A logical page is the independently requested and
 verified content unit; a pack is the range-addressable Assets storage unit. Pages are
