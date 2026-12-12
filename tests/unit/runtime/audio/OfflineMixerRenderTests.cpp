@@ -7,6 +7,7 @@
 #include "OwnedTestDirectory.h"
 
 #include <bit>
+#include <limits>
 #include <numbers>
 
 using namespace Horo::Audio::Backend;
@@ -181,6 +182,102 @@ namespace {
         REQUIRE(foreign.HasError());
         CHECK(foreign.ErrorValue().code.Value() == AudioErrors::CallbackFault.code.Value());
         CHECK(offline.voice->Cursor().frame == 0);
+    }
+
+    TEST_CASE("An in-flight offline mixer rejects duplicate or discontinuous sample time before playback",
+              "[audio][offline][mixer][cursor]") {
+        OfflineMixer offline;
+        const auto request = offline.Request(16);
+        auto source = offline.Source();
+        source.automation = nullptr;
+        auto session = OfflineMixerSession::Prepare(request, source).Value();
+        const auto port = session.Port();
+        MF::Block block;
+        RenderInvocation call{request.epoch, RenderPhase::Priming, {request.clockDomain, 0}, 0, block.View()};
+        REQUIRE(port.process(port.context, call).disposition == RenderDisposition::Ready);
+        call.phase = RenderPhase::Rendering;
+        REQUIRE(port.process(port.context, call).disposition == RenderDisposition::Rendered);
+        REQUIRE(offline.voice->Cursor().frame == 16);
+        SECTION("Replayed accepted block") {
+            call.sampleFrame = 0;
+            call.startedAt.nanoseconds = 0;
+        }
+        SECTION("Skipped block") {
+            call.sampleFrame = 32;
+            call.startedAt.nanoseconds = 666'666;
+        }
+        SECTION("Clock disagrees with cursor") { call.sampleFrame = 16; }
+        SECTION("Wrapped clock") {
+            call.sampleFrame = std::numeric_limits<std::uint64_t>::max();
+            call.startedAt.nanoseconds = 0;
+        }
+        const auto result = port.process(port.context, call);
+        CHECK(result.disposition == RenderDisposition::Fault);
+        CHECK(result.fault == AudioCallbackFaultCode::InvalidEpoch);
+        CHECK(offline.voice->Cursor().frame == 16);
+    }
+
+    TEST_CASE("A mismatched offline driver cannot truncate the prepared mixer tail", "[audio][offline][mixer][cursor]") {
+        OfflineMixer offline;
+        const auto request = offline.Request(7);
+        auto session = OfflineMixerSession::Prepare(request, offline.Source()).Value();
+        auto shortened = request;
+        REQUIRE(request.tailFrames > 14);
+        shortened.tailFrames = 14;
+        const auto output = RenderOfflineAudio(shortened, session.Port());
+        REQUIRE(output.HasError());
+        CHECK(output.ErrorValue().code.Value() == AudioErrors::CallbackFault.code.Value());
+    }
+
+    TEST_CASE("A cancelled multi-block DSP tail quiesces once without publishing or replaying PCM", "[audio][offline][mixer][cursor]") {
+        struct CancelTail final {
+            RenderPort target;
+            std::stop_source stop;
+            std::uint32_t tailBlocks{};
+            std::uint32_t quiesced{};
+            std::uint64_t cursor{};
+
+            static RenderResult Forward(void *context, const RenderInvocation &invocation) noexcept {
+                auto &self = *static_cast<CancelTail *>(context);
+                const auto result = self.target.process(self.target.context, invocation);
+                if (invocation.phase == RenderPhase::Rendering && invocation.sampleFrame >= ContentFrames && ++self.tailBlocks == 2)
+                    self.stop.request_stop();
+                if (result.disposition == RenderDisposition::Quiesced) {
+                    ++self.quiesced;
+                    self.cursor = invocation.sampleFrame;
+                }
+                return result;
+            }
+        };
+        OfflineMixer offline;
+        CancelTail driver{};
+        auto request = offline.Request(7);
+        REQUIRE(request.tailFrames > 14);
+        request.cancellation = driver.stop.get_token();
+        auto session = OfflineMixerSession::Prepare(request, offline.Source()).Value();
+        driver.target = session.Port();
+        const auto result = RenderOfflineAudio(request, {&driver, CancelTail::Forward});
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == AudioErrors::OperationCancelled.code.Value());
+        CHECK(driver.tailBlocks == 2);
+        CHECK(driver.quiesced == 1);
+        CHECK(driver.cursor == ContentFrames + 14);
+        CHECK(offline.voice->Cursor().frame == ContentFrames);
+        request.cancellation = {};
+        const auto replay = RenderOfflineAudio(request, driver.target);
+        REQUIRE(replay.HasError());
+        CHECK(replay.ErrorValue().code.Value() == AudioErrors::CallbackFault.code.Value());
+    }
+
+    TEST_CASE("Overflowed mixer plans fail before a port can be issued", "[audio][offline][mixer][cursor]") {
+        OfflineMixer offline;
+        auto request = offline.Request(16);
+        request.contentFrames = std::numeric_limits<std::uint64_t>::max();
+        const auto rejected = OfflineMixerSession::Prepare(request, offline.Source());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == AudioErrors::DeviceFormatUnsupported.code.Value());
+        CHECK(offline.voice->Cursor().frame == 0);
+        CHECK(RenderOfflineAudio(offline.Request(16), offline.Source()).HasValue());
     }
 
     TEST_CASE("Moving an offline mixer retires the original port and preserves the fresh session", "[audio][offline][mixer]") {

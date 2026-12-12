@@ -38,7 +38,9 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] static Result<OfflineMixerSession> Prepare(const OfflineAudioRenderRequest &request,
                                                                  const OfflineMixerSource &source);
 
-        /** @brief Borrow the adapter for one matching synchronous driver call. @return Port valid while this adapter stays in place. */
+        /** @brief Borrow the adapter for one matching synchronous driver call, including the prepared cancellation token.
+         * @return Port valid while this adapter stays in place. Replayed or discontinuous blocks fault before consuming voices.
+         */
         [[nodiscard]] RenderPort Port() & noexcept;
 
     private:
@@ -54,8 +56,8 @@ namespace Horo::Audio::Backend {
 
         OfflineMixerSource source_;
         std::vector<MixerVoiceInput> inputs_;
-        AudioDeviceEpoch epoch_;
-        std::uint64_t contentFrames_;
+        OfflineAudioRenderRequest request_;
+        std::uint64_t nextFrame_{};
         const AudioCommandRecord *pendingGraph_;
         State state_{State::Prepared};
     };

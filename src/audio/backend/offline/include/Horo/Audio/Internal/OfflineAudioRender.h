@@ -22,6 +22,24 @@ namespace Horo::Audio::Backend {
         std::uint64_t maximumOutputBytes{64 * 1'024 * 1'024};
         std::uint64_t clockDomain{};  /**< Dedicated deterministic clock domain; frame zero has timestamp zero. */
         std::stop_token cancellation; /**< Caller-owned job cancellation, checked between whole process calls. */
+
+        /** @brief Check the entire export before preparing or driving an offline core.
+         * @return True when format, origin, storage, duration and timestamp arithmetic are bounded.
+         */
+        [[nodiscard]] bool IsValid() const noexcept;
+
+        /** @brief Map an admitted frame cursor to the exact offline clock without accumulating rounding error.
+         * @param frame Cursor within the admitted export, including its endpoint.
+         * @return Start timestamp in the dedicated clock domain.
+         * @pre IsValid() and frame no greater than contentFrames plus tailFrames.
+         */
+        [[nodiscard]] AudioMonotonicTimestamp Timestamp(std::uint64_t frame) const noexcept;
+
+        /** @brief Split a render block at the content cutoff or the declared tail endpoint.
+         * @param frame Current cursor. @return Exact valid frame count or zero at and beyond the endpoint.
+         * @pre IsValid().
+         */
+        [[nodiscard]] std::uint32_t FramesAt(std::uint64_t frame) const noexcept;
     };
 
     /** @brief Complete owned interleaved float PCM, retaining finite mixer headroom without device clipping. */
