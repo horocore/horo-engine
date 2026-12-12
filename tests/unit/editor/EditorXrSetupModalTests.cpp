@@ -198,7 +198,7 @@ namespace {
             return gui.localization.Get("editor", std::string{"workspace.xr_setup."}.append(key));
         }
 
-        void PressControl(const std::string_view child, const std::string_view label) {
+        void QueueControl(const std::string_view child, const std::string_view label) {
             const auto *modal = ImGui::FindWindowByName("XrSetup");
             REQUIRE(modal);
             const auto &windows = ImGui::GetCurrentContext()->Windows;
@@ -206,7 +206,14 @@ namespace {
                 return candidate->ParentWindow == modal && std::string_view{candidate->Name}.find(child) != std::string_view::npos;
             });
             REQUIRE(window != windows.end());
-            ImGui::ActivateItemByID((*window)->GetID(Label(label).c_str()));
+            const auto &text = Label(label);
+            const auto id = label.starts_with("gaze_") ? ImHashStr(text.c_str(), 0, (*window)->GetID(setup.gaze))
+                                                       : (*window)->GetID(text.c_str());
+            ImGui::ActivateItemByID(id);
+        }
+
+        void PressControl(const std::string_view child, const std::string_view label) {
+            QueueControl(child, label);
             static_cast<void>(Draw());
         }
 
@@ -252,6 +259,34 @@ namespace {
             CHECK(tracking.find(fixture.Label("gaze_rejected")) == std::string::npos);
             revoke();
         }
+    }
+
+    TEST_CASE("XR Setup cannot transfer pending gaze approval or rejection to another preview", "[editor][xr][gaze]") {
+        GazePort first;
+        GazePort replacement;
+        first.offerRendering = replacement.offerRendering = true;
+        replacement.reject = false;
+        SetupFixture fixture;
+        fixture.setup.gaze = &first;
+        static_cast<void>(fixture.Draw());
+        fixture.PressControl("##XrSetupBody", "gaze_allow");
+        REQUIRE(fixture.Draw().find(fixture.Label("gaze_rejected")) != std::string::npos);
+
+        SECTION("a pending eye pointing request") {
+            fixture.QueueControl("##XrSetupBody", "gaze_allow");
+        }
+        SECTION("a pending combined rendering request") {
+            fixture.QueueControl("##XrSetupBody", "gaze_render_allow");
+        }
+        fixture.setup.gaze = &replacement;
+        const auto text = fixture.Draw();
+        CHECK(text.find(fixture.Label("gaze_rejected")) == std::string::npos);
+        CHECK(replacement.state == EditorXrEyeGazeState::Ready);
+        CHECK_FALSE(replacement.renderingArmed);
+
+        fixture.PressControl("##XrSetupBody", "gaze_allow");
+        CHECK(replacement.state == EditorXrEyeGazeState::Armed);
+        CHECK_FALSE(replacement.renderingArmed);
     }
 
     TEST_CASE("XR Setup offers separate gaze rendering consent and withdraws both uses together", "[editor][xr][gaze]") {

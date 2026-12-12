@@ -137,6 +137,7 @@ namespace Horo::Editor {
 
     Result<void> XrSetupModal::OnOpen(EditorModalContext &) {
         previewOwner_ = nullptr;
+        gazeOwner_ = nullptr;
         previewRequest_ = {};
         previewRequestIssue_ = EditorXrSetupIssue::None;
         gazeRejected_ = false;
@@ -396,10 +397,17 @@ namespace Horo::Editor {
             DrawSpatialAnchorPreview(*preview);
         if (auto *consent = setup_ ? setup_->AnchorStorageConsent() : nullptr)
             DrawAnchorStorageConsent(*consent);
-        if (auto *preview = setup_ ? setup_->EyeGazePreview() : nullptr)
-            DrawEyeGazePreview(*preview);
-        else
+        auto *gaze = setup_ ? setup_->EyeGazePreview() : nullptr;
+        if (gazeOwner_ != gaze) {
+            gazeOwner_ = gaze;
             gazeRejected_ = false;
+        }
+        if (gaze) {
+            // A queued activation belongs to the preview that displayed the consent control.
+            ImGui::PushID(gaze);
+            DrawEyeGazePreview(*gaze);
+            ImGui::PopID();
+        }
         if (auto *preview = setup_ ? setup_->PassthroughPreview() : nullptr)
             DrawPassthroughPreview(*preview);
         ImGui::EndChild();
