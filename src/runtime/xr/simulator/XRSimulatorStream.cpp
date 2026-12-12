@@ -140,8 +140,10 @@ namespace Horo::XR {
 
     Result<void> XRSimulatorRuntime::Impl::Publish(const XRSimulatorStep &step, const XRFakeOutcome &outcome) {
         if (!outcome.session.admitsActions) {
+            // Retire disconnected devices while this sample is still admitted, without publishing unfocused input.
+            auto disconnected = Disconnect(step);
             host.RevokeTracking();
-            return Result<void>::Success();
+            return disconnected;
         }
         const auto session = outcome.session.session;
         std::array<RuntimeInternal::TrackingSourceEvidence, XRSimulatorHardLimits::MaximumSources> sources;

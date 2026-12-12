@@ -215,6 +215,60 @@ namespace {
         CHECK(recordedLoss.actions[0].x == lost.actions[0].x);
     }
 
+    TEST_CASE("Simulator preserves controller disconnects while input is unfocused", "[xr][simulator][bindings][loss]") {
+        BoundHost host;
+        const bool replay = GENERATE(false, true);
+        const bool disconnect = GENERATE(false, true);
+        const auto tracked = host.Controls();
+        auto unfocused = tracked;
+        unfocused.event = XRSessionEvent::FocusLost;
+        if (disconnect) {
+            auto &left = unfocused.sources[1];
+            left.state = XRTrackedDeviceState::Disconnected;
+            left.pose.positionValid = false;
+            left.pose.orientationValid = false;
+            unfocused.actions[0] = {0, XRTrackedDeviceRole::LeftController, XRTrackedActionKind::Vector2, false, 0, 0};
+        }
+        auto resumed = tracked;
+        resumed.event = XRSessionEvent::BecameFocused;
+        const std::array steps{tracked, unfocused, resumed};
+        if (replay) {
+            const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
+            REQUIRE(scenario.HasValue());
+            REQUIRE(host.runtime->LoadScenario(scenario.Value()).HasValue());
+            REQUIRE(host.runtime->Replay().HasValue());
+        }
+        XRDeviceId original;
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            if (!replay)
+                REQUIRE(host.runtime->SetControls(steps[index]).HasValue());
+            const auto cutoff = Cutoff(index + 1);
+            const auto advanced = replay ? host.runtime->Tick(cutoff) : host.runtime->Step(cutoff);
+            REQUIRE(advanced.HasValue());
+            REQUIRE(advanced.Value().frame.status == XRFrameStatus::Ok);
+            REQUIRE(advanced.Value().frame.actionCount == 1);
+            const auto *snapshot = host.runtime->Tracking();
+            if (index == 1) {
+                CHECK_FALSE(advanced.Value().frame.actions[0].active);
+                CHECK(snapshot == nullptr);
+                continue;
+            }
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->Actions().size() == 1);
+            const auto &action = snapshot->Actions().front();
+            CHECK(action.active);
+            if (index == 0) {
+                original = action.device;
+                continue;
+            }
+            CHECK(action.device.slot.index == original.slot.index);
+            CHECK(action.device.slot.generation == original.slot.generation + (disconnect ? 1U : 0U));
+            const auto grip = QueryXRTrackedPose(*snapshot, original, XRTrackedPoseKind::Grip, snapshot->Session(), snapshot->Revision(),
+                                                 snapshot->WorldOriginRevision());
+            CHECK(grip.HasError() == disconnect);
+        }
+    }
+
     TEST_CASE("Simulator replay preserves independent grip and aim loss on the same controller", "[xr][simulator][bindings][loss]") {
         BoundHost host;
         auto tracked = host.Controls();
