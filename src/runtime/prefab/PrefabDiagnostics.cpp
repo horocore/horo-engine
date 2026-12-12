@@ -1,6 +1,7 @@
 #include "Horo/Prefab/PrefabDiagnostics.h"
 
 #include "Horo/Prefab/PrefabErrors.h"
+#include "PrefabValueJsonInternal.h"
 
 #include <algorithm>
 #include <array>
@@ -60,13 +61,15 @@ namespace Horo::Prefab {
             return HasExpectedForeignPrefix(origin, code);
         }
 
-        [[nodiscard]] bool IsValidSourceRevision(const PrefabSourceRevision &revision) noexcept {
+        [[nodiscard]] bool IsValidSourceRevision(const PrefabSourceRevision &revision) {
             const bool hasVersion = revision.projectVersion.major != 0 || revision.projectVersion.minor != 0 ||
                                     revision.projectVersion.patch != 0 || !revision.projectVersion.prerelease.empty();
             const bool hasDigest = std::ranges::any_of(revision.contentDigest.bytes, [](const std::uint8_t byte) {
                 return byte != 0;
             });
-            return hasVersion && hasDigest;
+            // Bound caller-owned prerelease text before canonical formatting or retaining navigation evidence.
+            return hasVersion && hasDigest && revision.projectVersion.prerelease.size() <= MaximumPrefabDiagnosticIdentityBytes &&
+                   Detail::IsCanonicalProjectVersion(revision.projectVersion);
         }
 
         [[nodiscard]] bool IsValidSourceLocation(const std::optional<DiagnosticSourceLocation> &source) noexcept {
@@ -84,7 +87,7 @@ namespace Horo::Prefab {
             });
         }
 
-        [[nodiscard]] bool IsValidContext(const PrefabDiagnosticContext &context) noexcept {
+        [[nodiscard]] bool IsValidContext(const PrefabDiagnosticContext &context) {
             if (!context.prefabAsset.IsValid() || !IsValidSourceRevision(context.revision))
                 return false;
             if (context.instance.has_value() && !context.instance->IsValid())
@@ -112,7 +115,7 @@ namespace Horo::Prefab {
             return false;
         }
 
-        [[nodiscard]] bool IsValidDependencyChain(const std::span<const PrefabDiagnosticDependency> chain) noexcept {
+        [[nodiscard]] bool IsValidDependencyChain(const std::span<const PrefabDiagnosticDependency> chain) {
             return chain.size() <= MaximumPrefabDiagnosticDependencyDepth &&
                    std::ranges::all_of(chain, [](const PrefabDiagnosticDependency &dependency) {
                 return dependency.asset.IsValid() && IsValidDependencyKind(dependency.kind) &&
@@ -169,32 +172,6 @@ namespace Horo::Prefab {
                 current = current->cause.Get();
             }
             return Result<PrefabDiagnosticRecord>::Success(std::move(record));
-        }
-
-        [[nodiscard]] Result<PrefabDiagnosticRecord> MakeRecord(const PrefabDiagnosticRecordInput &input, const Error &error) {
-            if (PrefabDiagnosticCategoryName(input.category).empty() || PrefabDiagnosticOperationName(input.operation).empty())
-                return InvalidDiagnostic(PrefabErrors::DiagnosticUnsupported, "Prefab diagnostic category or operation is unknown.");
-            if (!IsValidContext(input.context))
-                return InvalidDiagnostic(PrefabErrors::DiagnosticInvalid, "Prefab diagnostic context is malformed.");
-            if (input.dependencyChain.size() > MaximumPrefabDiagnosticDependencyDepth)
-                return InvalidDiagnostic(PrefabErrors::DiagnosticBudgetExceeded, "Prefab diagnostic dependency chain exceeds its bound.");
-            if (!IsValidDependencyChain(input.dependencyChain))
-                return InvalidDiagnostic(PrefabErrors::DiagnosticInvalid, "Prefab diagnostic dependency chain is malformed.");
-
-            PrefabDiagnosticRecord record;
-            record.category = input.category;
-            record.operation = input.operation;
-            record.prefabAsset = input.context.prefabAsset;
-            record.revision = input.context.revision;
-            record.registryRevision = input.context.registryRevision;
-            record.instance = input.context.instance;
-            record.localMember = input.context.localMember;
-            record.property = input.context.property;
-            record.operationId = input.context.operationId;
-            record.source = input.context.source;
-            record.dependencyCount = static_cast<std::uint8_t>(input.dependencyChain.size());
-            std::ranges::copy(input.dependencyChain, record.dependencyChain.begin());
-            return ValidateErrorAndFillRecord(error, record);
         }
     }  // namespace
 
@@ -263,7 +240,7 @@ namespace Horo::Prefab {
 
     /** @copydoc MakePrefabDiagnosticRecord */
     Result<PrefabDiagnosticRecord> MakePrefabDiagnosticRecord(const PrefabDiagnosticRecordInput &input, const Error &error) {
-        return MakeRecord(input, error);
+        return MakePrefabDiagnosticRecord(input.category, error, input.context, input.operation, input.dependencyChain);
     }
 
     /** @copydoc MakePrefabDiagnosticRecord */
@@ -271,14 +248,29 @@ namespace Horo::Prefab {
                                                               const PrefabDiagnosticContext &context,
                                                               const PrefabDiagnosticOperation operation,
                                                               const std::span<const PrefabDiagnosticDependency> dependencyChain) {
-        return MakePrefabDiagnosticRecord(
-            PrefabDiagnosticRecordInput{
-                .category = category,
-                .operation = operation,
-                .context = context,
-                .dependencyChain = dependencyChain,
-            },
-            error);
+        if (PrefabDiagnosticCategoryName(category).empty() || PrefabDiagnosticOperationName(operation).empty())
+            return InvalidDiagnostic(PrefabErrors::DiagnosticUnsupported, "Prefab diagnostic category or operation is unknown.");
+        if (!IsValidContext(context))
+            return InvalidDiagnostic(PrefabErrors::DiagnosticInvalid, "Prefab diagnostic context is malformed.");
+        if (dependencyChain.size() > MaximumPrefabDiagnosticDependencyDepth)
+            return InvalidDiagnostic(PrefabErrors::DiagnosticBudgetExceeded, "Prefab diagnostic dependency chain exceeds its bound.");
+        if (!IsValidDependencyChain(dependencyChain))
+            return InvalidDiagnostic(PrefabErrors::DiagnosticInvalid, "Prefab diagnostic dependency chain is malformed.");
+
+        PrefabDiagnosticRecord record;
+        record.category = category;
+        record.operation = operation;
+        record.prefabAsset = context.prefabAsset;
+        record.revision = context.revision;
+        record.registryRevision = context.registryRevision;
+        record.instance = context.instance;
+        record.localMember = context.localMember;
+        record.property = context.property;
+        record.operationId = context.operationId;
+        record.source = context.source;
+        record.dependencyCount = static_cast<std::uint8_t>(dependencyChain.size());
+        std::ranges::copy(dependencyChain, record.dependencyChain.begin());
+        return ValidateErrorAndFillRecord(error, record);
     }
 
     /** @copydoc MakePrefabDiagnosticRecord */
