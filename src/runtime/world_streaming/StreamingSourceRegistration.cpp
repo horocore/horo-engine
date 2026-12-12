@@ -342,6 +342,7 @@ namespace Horo::WorldStreaming {
             std::vector<StreamingSourcePlannerState::Lookup> lookup(partition.Cells().size());
             state->lookup.swap(lookup);
             state->partition = std::move(partition);
+            state->latestResidencyRevision = 0;
             state->enabledLayers.swap(layers);
             state->environment = environment;
             state->environment.enabledLayers = state->enabledLayers;

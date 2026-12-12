@@ -174,6 +174,38 @@ namespace Horo::WorldStreaming {
             RequireError(planner->PollTravel(owner, request.revision, empty, 1'000, 10), WorldStreamingErrors::SourceOwnerStale);
         }
 
+        TEST_CASE("Late resident evidence cannot undo a newer load failure within the same partition",
+                  "[world_streaming][source_planner][travel][replacement]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload, 0, 99);
+            auto owner = planner->Register(request).Value();
+            const auto cell = Finish(*planner).contributions.front().cell.cell;
+            const auto &world = partition.Binding().owner;
+            const std::array resident{StreamingTravelResidencyFact{
+                {world.partition, world.epoch, cell, Id<StreamingGeneration>(1)}, StreamingCellState::Resident}};
+            const std::array failed{StreamingTravelResidencyFact{
+                {world.partition, world.epoch, cell, Id<StreamingGeneration>(2)}, StreamingCellState::Failed}};
+            const StreamingTravelResidencyEvidence late{partition.Binding(), 1, 1'000, resident};
+            const StreamingTravelResidencyEvidence current{partition.Binding(), 2, 1'000, failed};
+            REQUIRE(planner->PollTravel(owner, request.revision, current, 1'000, 10).Value() == StreamingTravelReadiness::Failed);
+            RequireError(planner->PollTravel(owner, request.revision, late, 1'000, 10), WorldStreamingErrors::PartitionRegistryStale);
+
+            // A rejected future sample cannot invalidate a repeat poll against the current publication.
+            RequireError(planner->PollTravel(owner, request.revision, {partition.Binding(), 4, 1'001, resident}, 1'000, 10),
+                         WorldStreamingErrors::PartitionRegistryStale);
+            REQUIRE(planner->PollTravel(owner, request.revision, current, 1'000, 10).Value() == StreamingTravelReadiness::Failed);
+
+            const auto successor = Partition(16, 1, 2);
+            REQUIRE(planner->ReplacePartition(successor, Environment()).HasValue());
+            auto replacement = planner->Register(request).Value();
+            REQUIRE(Finish(*planner).contributions.front().cell.cell == cell);
+            auto currentResident = resident;
+            currentResident.front().fence.epoch = successor.Binding().owner.epoch;
+            const StreamingTravelResidencyEvidence fresh{successor.Binding(), 1, 1'000, currentResident};
+            REQUIRE(planner->PollTravel(replacement, request.revision, fresh, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
+        }
+
         TEST_CASE("Invalid replacement and exhausted source capacity preserve admitted state and publication",
                   "[world_streaming][source_planner][admission]") {
             auto config = Config();
