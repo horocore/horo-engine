@@ -4,6 +4,15 @@
 #include <numbers>
 
 namespace Horo::Network {
+    namespace {
+        /** @brief Avoid a rounding residual from multiplying equivalent unit rotations at a zero-angle threshold. */
+        [[nodiscard]] Math::Quaternion VisualDelta(const Math::Quaternion before, const Math::Quaternion after) noexcept {
+            if (before == after || before == Math::Quaternion{-after.x, -after.y, -after.z, -after.w})
+                return Math::Quaternion::Identity();
+            return before * after.Inverse();
+        }
+    }  // namespace
+
     /** @copydoc LocalCorrectionPresentation::Create */
     Result<LocalCorrectionPresentation> LocalCorrectionPresentation::Create(const LocalPresentationScope &scope,
                                                                             const LocalCorrectionPolicy policy) {
@@ -38,8 +47,8 @@ namespace Horo::Network {
         blending_ = false;
         const auto &before = correction.displayed;
         const auto &after = correction.corrected;
-        if (correction.discontinuity || before.scale != after.scale || !Math::IsFinite(before.translation) ||
-            !Math::IsFinite(after.translation))
+        if (correction.discontinuity || !Math::IsFinite(before.scale) || before.scale != after.scale ||
+            !Math::IsFinite(before.translation) || !Math::IsFinite(after.translation))
             return Snapped;
         const double x = double{before.translation.x} - after.translation.x;
         const double y = double{before.translation.y} - after.translation.y;
@@ -50,7 +59,7 @@ namespace Horo::Network {
         const auto to = after.rotation.TryNormalized();
         if (from.HasError() || to.HasError())
             return Snapped;
-        const auto delta = from.Value() * to.Value().Inverse();
+        const auto delta = VisualDelta(from.Value(), to.Value());
         const auto angle = 2.0F * std::atan2(std::hypot(delta.x, delta.y, delta.z), std::abs(delta.w));
         if (angle > policy_.maximumAngle)
             return Snapped;

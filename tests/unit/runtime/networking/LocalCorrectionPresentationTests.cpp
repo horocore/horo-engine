@@ -96,6 +96,32 @@ namespace Horo::Network {
         CHECK(view.Present(scope, 0, 0, pose) == pose);
     }
 
+    TEST_CASE_METHOD(LocalFixture, "Equal non-finite scales clear a previous visual correction", "[network][smoothing]") {
+        REQUIRE(view.Correct(scope, {1, 1, displayed, pose}) == LocalCorrectionResult::Blending);
+        const auto valid = pose;
+        displayed.scale.x = std::numeric_limits<float>::infinity();
+        pose.scale.x = displayed.scale.x;
+        CHECK(view.Correct(scope, {2, 2, displayed, pose}) == LocalCorrectionResult::Snapped);
+        CHECK(view.Present(scope, 3, 0, valid) == valid);
+    }
+
+    TEST_CASE_METHOD(LocalFixture, "A zero angular threshold still admits translation across equivalent rotations",
+                     "[network][smoothing]") {
+        auto translationOnly = LocalCorrectionPresentation::Create(scope, {4, 2.0F, 0.0F}).Value();
+        pose.rotation = {1, 2, 3, 4};
+        SECTION("same quaternion") {
+            displayed.rotation = pose.rotation;
+        }
+        SECTION("antipodal quaternion") {
+            displayed.rotation = {-1, -2, -3, -4};
+        }
+        REQUIRE(translationOnly.Correct(scope, {1, 1, displayed, pose}) == LocalCorrectionResult::Blending);
+        CHECK(translationOnly.Present(scope, 3, 0, pose).translation.x == 8.5F);
+        displayed.rotation.x += 0.0001F;
+        CHECK(translationOnly.Correct(scope, {2, 3, displayed, pose}) == LocalCorrectionResult::Snapped);
+        CHECK(translationOnly.Present(scope, 4, 0, pose) == pose);
+    }
+
     TEST_CASE_METHOD(LocalFixture, "Invalid correction evidence never enters the visual offset", "[network][smoothing]") {
         CHECK(LocalCorrectionPresentation::Create(scope, {0, 1, 1}).HasError());
         CHECK(LocalCorrectionPresentation::Create(scope, {4, std::numeric_limits<float>::infinity(), 1}).HasError());
