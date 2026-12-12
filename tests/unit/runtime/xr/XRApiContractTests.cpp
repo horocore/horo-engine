@@ -551,11 +551,19 @@ namespace Horo::XR {
         TEST_CASE("XR capability admission preserves every actionable availability category", "[unit][xr][capability]") {
             const auto revision = MakeGeneration<XRCapabilityRevision>(7);
             const XRCapabilityRequirement request{.capability = XRCapability::Projection, .views = 2};
-            for (const auto state : {XRCapabilityState::Unavailable, XRCapabilityState::PermissionRequired, XRCapabilityState::Denied,
-                                     XRCapabilityState::DependencyMissing, XRCapabilityState::TemporarilyUnavailable,
-                                     XRCapabilityState::Lost, XRCapabilityState::DisabledByPolicy}) {
-                RequireFailureIdentity(AdmitXRCapability(MakeSnapshot(state), MakeSystem(), revision, request),
-                                       XRErrors::OperationUnavailable);
+            const std::array reasons{
+                std::pair{XRCapabilityState::Unavailable, "not currently available"},
+                std::pair{XRCapabilityState::PermissionRequired, "permission is required"},
+                std::pair{XRCapabilityState::Denied, "permission was denied"},
+                std::pair{XRCapabilityState::DependencyMissing, "dependency is missing"},
+                std::pair{XRCapabilityState::TemporarilyUnavailable, "temporarily unavailable"},
+                std::pair{XRCapabilityState::Lost, "capability was lost"},
+                std::pair{XRCapabilityState::DisabledByPolicy, "disabled by policy"},
+            };
+            for (const auto &[state, reason] : reasons) {
+                const auto admitted = AdmitXRCapability(MakeSnapshot(state), MakeSystem(), revision, request);
+                RequireFailureIdentity(admitted, XRErrors::OperationUnavailable);
+                CHECK(admitted.ErrorValue().message.find(reason) != std::string::npos);
             }
             RequireFailureIdentity(AdmitXRCapability(MakeSnapshot(XRCapabilityState::Unsupported), MakeSystem(), revision, request),
                                    XRErrors::OperationUnsupported);
