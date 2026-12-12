@@ -428,8 +428,18 @@ namespace Horo::Editor {
         if (!ValidHypothesis(hypothesis))
             return {CloseWith(InvalidTranscript), {}};
         release_.request_stop();
+        // Recognition ends before teardown even when confidence prevents publishing the final text.
+        const auto closeFinal = [&](const SpeechTranscriptionStatus outcome) {
+            status_ = Closed;
+            if (onFinalRecognized)
+                onFinalRecognized();
+            RetireProvider();
+            if (CheckLive() == Closed)
+                status_ = outcome;
+            return status_;
+        };
         if (hypothesis.confidence < minimumConfidence_)
-            return {isFinal ? CloseWith(LowConfidence) : DraftWithdrawn, {}};
+            return {isFinal ? closeFinal(LowConfidence) : DraftWithdrawn, {}};
 
         try {
             release_ = std::stop_source{};
@@ -447,16 +457,8 @@ namespace Horo::Editor {
         std::ranges::copy(hypothesis.text, owned.text_.begin());
         if (!isFinal)
             owned.draftProvider_ = providerWindow_->providerStop.get_token();
-        if (isFinal) {
-            // Close polling before notifying the worker or invoking teardown callbacks. Neither may issue a second final.
-            status_ = Closed;
-            if (onFinalRecognized)
-                onFinalRecognized();
-            RetireProvider();
-            if (const auto live = CheckLive(); live != Closed)
-                return {live, {}};
-            status_ = Finished;
-        }
+        else if (const auto live = closeFinal(Finished); live != Finished)
+            return {live, {}};
         return {status_, std::move(owned)};
     }
 

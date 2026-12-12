@@ -1,6 +1,7 @@
 #include "../../../apps/HoroEditor/app/ImmersiveSpeechWorker.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <future>
 #include <new>
 #include <semaphore>
@@ -335,7 +336,9 @@ namespace Horo::Editor {
         TEST_CASE("Speech recognition timing freezes while its final stream is closing", "[agent][immersive][speech]") {
             RetirementGate gate;
             SpeechWorkerFixture fixture;
-            fixture.Start(0.9F, false, false, "Both blocks", nullptr, &gate);
+            const bool lowConfidence = GENERATE(false, true);
+            const bool withdrawConsent = GENERATE(false, true);
+            fixture.Start(lowConfidence ? 0.2F : 0.9F, false, false, "Both blocks", nullptr, &gate);
             auto native = Capture::AudioCaptureBuffer::Create(fixture.source);
             REQUIRE(native.HasValue());
             auto tail = std::move(native).Value();
@@ -365,9 +368,8 @@ namespace Horo::Editor {
             CHECK(during->finalRecognition == before->finalRecognition);
             REQUIRE(during->closingProvider);
             CHECK(*during->closingProvider >= *before->closingProvider + std::chrono::milliseconds{3});
-            auto expected = Finished;
-            SECTION("the current capture remains authorized") {}
-            SECTION("capture consent is withdrawn before the provider closes") {
+            auto expected = lowConfidence ? LowConfidence : Finished;
+            if (withdrawConsent) {
                 expected = Cancelled;
                 fixture.capture.request_stop();
                 CHECK_FALSE(fixture.worker.ReadProgress());
@@ -376,7 +378,7 @@ namespace Horo::Editor {
             gate.release.release();
             const auto result = WaitForUpdate(fixture.worker);
             REQUIRE(result.status == expected);
-            if (expected == Cancelled) {
+            if (expected != Finished) {
                 CHECK_FALSE(result.evidence);
                 CHECK_FALSE(fixture.worker.ReadProgress());
                 return;
