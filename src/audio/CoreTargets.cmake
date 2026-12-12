@@ -71,6 +71,8 @@ add_library(HoroAudioCommands STATIC
         audio/commands/AudioClock.cpp
         audio/commands/AudioParameterAutomation.cpp
         audio/commands/AudioMusicTransition.cpp
+        audio/commands/AudioMusicClock.cpp
+        audio/commands/AudioMusicValidation.h
         audio/commands/AudioCommands.cpp
         audio/commands/AudioCommandBuffer.cpp
         audio/commands/AudioCommandStaging.cpp

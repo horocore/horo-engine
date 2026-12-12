@@ -1,5 +1,7 @@
 #include "Horo/Audio/AudioMusicTransition.h"
 
+#include "AudioMusicValidation.h"
+
 #include <algorithm>
 #include <ranges>
 
@@ -7,34 +9,28 @@ namespace Horo::Audio {
     namespace {
         using Status = AudioMusicTransitionStatus;
 
-        /** @brief Match the complete transport identity before interpreting any frame number. */
+        /** @brief Translate the mapper's clock checks into scheduling outcomes. */
         Status CheckClock(const AudioMusicTimeline &timeline, const AudioSampleClock &clock, const std::uint64_t lastFrame) noexcept {
-            const auto &scope = timeline.scope;
-            if (!timeline.transport.IsValid() || timeline.transport.owner != scope.owner || !scope.scene.IsValid() ||
-                scope.scene.owner != scope.owner || !timeline.definitionRevision || !scope.epoch || !timeline.clockGeneration ||
-                !timeline.discontinuityRevision || !timeline.sampleRate || timeline.sampleRate > MaximumAudioSampleRate ||
-                !clock.observedAt.clockDomain || clock.state > AudioSampleClockState::Paused)
-                return Status::Invalid;
-            if (clock.owner != scope.owner || clock.epoch != scope.epoch || clock.generation != timeline.clockGeneration ||
-                clock.discontinuityRevision != timeline.discontinuityRevision || clock.sampleRate != timeline.sampleRate ||
-                clock.sampleFrame < lastFrame)
-                return Status::Stale;
-            return clock.state == AudioSampleClockState::Paused ? Status::Paused : Status::Scheduled;
-        }
-
-        /** @brief Unknown targets or ambiguous marker identities cannot enter a prepared window. */
-        bool ValidTarget(const AudioMusicTarget &target) noexcept {
-            return target.quantization <= AudioMusicQuantization::Marker && target.segment <= AudioMusicSegment::Transition &&
-                   (target.quantization == AudioMusicQuantization::Marker) == (target.marker != 0);
+            using enum AudioMusicClockStatus;
+            switch (Detail::CheckMusicClock(timeline, clock, lastFrame)) {
+                case Mapped:
+                    return Status::Scheduled;
+                case Paused:
+                    return Status::Paused;
+                case StaleClock:
+                    return Status::Stale;
+                default:
+                    return Status::Invalid;
+            }
         }
 
         /** @brief Choose the first eligible point, measuring lead by subtraction even at the last representable sample. */
         AudioMusicTransitionResult Resolve(const std::uint64_t now, const AudioMusicTransitionRequest &request,
                                            const std::span<const AudioMusicBoundary> boundaries) noexcept {
-            if (!ValidTarget(request.target) || request.fallback > AudioMusicFallback::NextBoundary ||
+            if (!Detail::ValidMusicTarget(request.target) || request.fallback > AudioMusicFallback::NextBoundary ||
                 boundaries.size() > MaximumAudioMusicBoundaries ||
                 !std::ranges::is_sorted(boundaries, {}, &AudioMusicBoundary::sampleFrame) ||
-                !std::ranges::all_of(boundaries, ValidTarget, &AudioMusicBoundary::target))
+                !std::ranges::all_of(boundaries, Detail::ValidMusicTarget, &AudioMusicBoundary::target))
                 return {};
             auto miss = Status::NoBoundary;
             for (const auto &point : boundaries) {

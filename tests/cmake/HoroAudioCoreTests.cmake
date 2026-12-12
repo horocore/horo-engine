@@ -177,6 +177,7 @@ add_executable(HoroAudioCommandTests
     unit/runtime/audio/AudioClockTests.cpp
     unit/runtime/audio/AudioParameterAutomationTests.cpp
     unit/runtime/audio/AudioMusicTransitionTests.cpp
+    unit/runtime/audio/AudioMusicClockTests.cpp
     unit/runtime/audio/AudioCommandTests.cpp
     unit/runtime/audio/AudioCommandBufferTests.cpp
     unit/runtime/audio/AudioCommandStagingTests.cpp

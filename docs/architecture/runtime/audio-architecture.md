@@ -1677,6 +1677,18 @@ real-time path.
 
 ## Music Transport And Cross-System Ownership
 
+`MapAudioMusicBoundaries` in HoroAudioCommands converts a sorted score window for
+the transition scheduler. Bars, beats and ticks are zero-based. The score starts at
+a fixed sample anchor with 960 ticks per quarter note. Each tempo point gives
+positive 24-bit microseconds per quarter and a meter with 1–255 beats and a
+power-of-two denominator through 128. Tempo steps start on a beat and meter changes
+start on a bar. A marker may occupy any tick inside its beat. Conversion carries
+fractional samples across steps and rounds each absolute boundary down once.
+The current render frame does not move the anchor. Pause rejects scheduling and a
+discontinuity requires a new timeline and anchor. The mapper admits up to 256
+tempo points and 1024 requested boundaries without changing existing command or
+serialized formats.
+
 `AudioMusicTransitionScheduler` in HoroAudioCommands adds one control-owned pending
 transition per transport timeline. Existing command and persisted formats are unchanged.
 The Audio owner supplies a nondecreasing window of at most 1024 mapped sample points
