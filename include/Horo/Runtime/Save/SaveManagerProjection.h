@@ -198,7 +198,35 @@ namespace Horo::Runtime {
         SaveManagerFeedbackMessage message{SaveManagerFeedbackMessage::ReviewDiagnostics};
     };
 
-    /** @brief Bounded filter applied in stable slot-identity order. */
+    /** @brief Detached selection follows a slot across refreshes but never authorizes an operation. */
+    struct SaveManagerSelection final {
+        SaveManagerSnapshotId snapshot;
+        SaveGameSlotId slot;
+        SlotGenerationId generation;
+    };
+
+    /** @brief Fresh details and an explicit signal when an overwrite changed the selected generation. */
+    struct SaveManagerSelectionResult final {
+        SaveManagerSelection selection;
+        SaveManagerSlotRow detail;
+        bool generationChanged{};
+    };
+
+    /** @brief Sort by slot identity, timestamp, duration or exact UTF-8 bytes. Ties use ascending slot identity. */
+    enum class SaveManagerSlotSort : std::uint8_t {
+        Slot,
+        SavedAt,
+        PlayTime,
+        DisplayName
+    };
+
+    /** @brief Ordering of the primary slot sort key. */
+    enum class SaveManagerSortDirection : std::uint8_t {
+        Ascending,
+        Descending
+    };
+
+    /** @brief Bounded filter applied to the selected ordering. */
     struct SaveManagerSlotFilter final {
         std::optional<SaveSlotKind> kind;
         std::optional<SaveSlotCloudState> cloud;
@@ -208,11 +236,13 @@ namespace Horo::Runtime {
         [[nodiscard]] bool operator==(const SaveManagerSlotFilter &) const noexcept = default;
     };
 
-    /** @brief Cursor bound to both immutable publication and exact filter. */
+    /** @brief Cursor bound to immutable publication, exact filter and ordering. */
     struct SaveManagerPageCursor final {
         SaveManagerSnapshotId snapshot;
         SaveManagerSlotFilter filter;
         std::size_t nextMatch{};
+        SaveManagerSlotSort sort{SaveManagerSlotSort::Slot};
+        SaveManagerSortDirection direction{SaveManagerSortDirection::Ascending};
     };
 
     /** @brief One bounded query, optionally continuing an exact prior filter/publication. */
@@ -220,6 +250,8 @@ namespace Horo::Runtime {
         SaveManagerSlotFilter filter;
         std::size_t maximumRows{50};
         std::optional<SaveManagerPageCursor> cursor;
+        SaveManagerSlotSort sort{SaveManagerSlotSort::Slot};
+        SaveManagerSortDirection direction{SaveManagerSortDirection::Ascending};
     };
 
     /** @brief Owned page safe to retain after the source or snapshot is released. */
@@ -268,7 +300,17 @@ namespace Horo::Runtime {
         [[nodiscard]] std::span<const SaveManagerDiagnostic> Diagnostics() const noexcept;
         /** @brief Finds one exact slot row without I/O. @param slot Stable slot identity. @return Owned row or empty. */
         [[nodiscard]] std::optional<SaveManagerSlotRow> Detail(SaveGameSlotId slot) const;
-        /** @brief Filters and pages a bounded catalog without I/O.
+        /** @brief Captures a selection by slot identity independently of page position.
+         * @param slot Stable slot identity in this publication.
+         * @return Detached selection or an invalid/missing identity error.
+         */
+        [[nodiscard]] Result<SaveManagerSelection> Select(SaveGameSlotId slot) const;
+        /** @brief Refreshes selection within a single active profile binding without renewing command preconditions.
+         * @param previous Selection captured in this or an earlier publication.
+         * @return Current detail and generation change, or stale if the slot disappeared or the binding changed.
+         */
+        [[nodiscard]] Result<SaveManagerSelectionResult> RefreshSelection(const SaveManagerSelection &previous) const;
+        /** @brief Filters, sorts and pages a bounded catalog without I/O.
          * @param request Exact filter, page bound and optional continuation cursor.
          * @return Owned page or invalid/limit/stale error.
          */

@@ -300,6 +300,169 @@ namespace Horo::Runtime {
             REQUIRE(projection.Page(request).ErrorValue().code.Value() == SaveErrors::ManagerProjectionInvalid.code.Value());
         }
 
+        TEST_CASE("Manager sorting binds cursors and preserves deterministic ties across filtered pages",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            source.catalog.entries[0].display.displayName = "Slot Z";
+            source.catalog.entries[1].display.displayName = "Slot A";
+            source.catalog.entries[2].display.displayName = "Slot A";
+            source.catalog.entries[1].publication.playTimeNanoseconds = 81;
+            const auto view = SaveManagerProjection::Create(source.Input()).Value();
+            using enum SaveManagerSlotSort;
+            using enum SaveManagerSortDirection;
+            SaveManagerPageRequest query{.maximumRows = 1};
+            const auto checkOrder = [&](SaveManagerSlotSort sort, SaveManagerSortDirection direction,
+                                        const std::array<std::uint8_t, 3> &expected) {
+                query.sort = sort;
+                query.direction = direction;
+                query.cursor.reset();
+                for (auto slot : expected) {
+                    const auto page = view.Page(query).Value();
+                    REQUIRE(page.rows.size() == 1);
+                    REQUIRE(page.totalMatches == 3);
+                    CHECK(page.rows.front().slot == Id<SaveGameSlotId>(slot));
+                    query.cursor = page.next;
+                }
+                CHECK_FALSE(query.cursor);
+            };
+            checkOrder(Slot, Descending, {3, 2, 1});
+            checkOrder(SavedAt, Descending, {3, 2, 1});
+            checkOrder(PlayTime, Descending, {2, 1, 3});
+            checkOrder(PlayTime, Ascending, {1, 3, 2});
+            checkOrder(DisplayName, Ascending, {2, 3, 1});
+            checkOrder(DisplayName, Descending, {1, 2, 3});
+            query.filter.nameContains = "Slot A";
+            const auto first = view.Page(query).Value();
+            REQUIRE(first.totalMatches == 2);
+            REQUIRE(first.next);
+            query.cursor = first.next;
+            CHECK(view.Page(query).Value().rows.front().slot == Id<SaveGameSlotId>(3));
+            query.direction = Ascending;
+            const auto reordered = view.Page(query);
+            REQUIRE(reordered.HasError());
+            CHECK(reordered.ErrorValue().code.Value() == SaveErrors::ManagerProjectionStale.code.Value());
+            query.direction = Descending;
+            query.sort = SavedAt;
+            const auto resorted = view.Page(query);
+            REQUIRE(resorted.HasError());
+            CHECK(resorted.ErrorValue().code.Value() == SaveErrors::ManagerProjectionStale.code.Value());
+            query.cursor.reset();
+            query.sort = static_cast<SaveManagerSlotSort>(255);
+            CHECK(view.Page(query).HasError());
+            query.sort = Slot;
+            query.direction = static_cast<SaveManagerSortDirection>(255);
+            CHECK(view.Page(query).HasError());
+        }
+
+        TEST_CASE("Manager pages a full catalog of equal sort keys without losing slot identities",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            source.catalog.entries.clear();
+            source.assessments.clear();
+            constexpr SaveManagerProjectionLimits limits;
+            for (std::size_t n = 1; n <= limits.maximumSlots; ++n) {
+                std::array<std::uint8_t, 16> bytes{};
+                bytes[14] = static_cast<std::uint8_t>(n >> 8);
+                bytes[15] = static_cast<std::uint8_t>(n);
+                auto &entry = source.catalog.entries.emplace_back(Entry(1, 10));
+                entry.publication.slot = SaveGameSlotId::FromBytes(bytes).Value();
+            }
+            const auto view = SaveManagerProjection::Create(source.Input()).Value();
+            SaveManagerPageRequest query{.maximumRows = limits.maximumPageSize,
+                                         .sort = SaveManagerSlotSort::DisplayName,
+                                         .direction = SaveManagerSortDirection::Descending};
+            std::size_t index = 0;
+            do {
+                const auto page = view.Page(query).Value();
+                REQUIRE(page.totalMatches == limits.maximumSlots);
+                REQUIRE(page.rows.size() == limits.maximumPageSize);
+                for (const auto &row : page.rows) {
+                    REQUIRE(row.slot == source.catalog.entries.at(index).publication.slot);
+                    ++index;
+                }
+                query.cursor = page.next;
+            } while (query.cursor);
+            CHECK(index == limits.maximumSlots);
+        }
+
+        TEST_CASE("Manager selection follows identity across reordered rows without renewing delete consent",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            const auto original = SaveManagerProjection::Create(source.Input()).Value();
+            const auto slot = Id<SaveGameSlotId>(2);
+            const auto selected = original.Select(slot).Value();
+            REQUIRE_FALSE(original.RefreshSelection(selected).Value().generationChanged);
+            CHECK(original.Select({}).HasError());
+            CHECK(original.Select(Id<SaveGameSlotId>(9)).HasError());
+            const auto intent = original.Command(SaveManagerCommandKind::Delete, slot).Value();
+            ++source.catalog.revision;
+            ++source.publicationRevision;
+            source.catalog.entries[1] = Entry(2, 41);
+            auto &updated = source.catalog.entries[1];
+            updated.display.displayName = "Updated";
+            updated.display.summary = "Chapter 2";
+            updated.publication.checkpoint = Id<SaveCheckpointId>(4);
+            updated.publication.thumbnail = Id<SaveThumbnailId>(5);
+            updated.publication.cloudState = SaveSlotCloudState::Conflict;
+            const auto view = SaveManagerProjection::Create(source.Input()).Value();
+            const auto result = view.RefreshSelection(selected).Value();
+            CHECK(result.generationChanged);
+            CHECK(result.selection.snapshot == view.Id());
+            CHECK(result.selection.slot == slot);
+            CHECK(result.selection.generation == Id<SlotGenerationId>(41));
+            CHECK(result.detail.displayName == "Updated");
+            CHECK(result.detail.summary == "Chapter 2");
+            CHECK(result.detail.checkpoint == updated.publication.checkpoint);
+            CHECK(result.detail.thumbnail == updated.publication.thumbnail);
+            CHECK(result.detail.cloud == SaveSlotCloudState::Conflict);
+            CHECK(result.detail.slot == view.Page({.sort = SaveManagerSlotSort::SavedAt}).Value().rows.back().slot);
+            CHECK(view.ValidateCommand(intent).HasError());
+            ++source.publicationRevision;
+            source.assessments.insert(source.assessments.begin() + 1,
+                                      {slot, result.selection.generation, SaveManagerCompatibility::Unsupported,
+                                       SaveManagerIntegrity::Failed});
+            const auto refreshed = SaveManagerProjection::Create(source.Input()).Value().RefreshSelection(result.selection).Value();
+            CHECK_FALSE(refreshed.generationChanged);
+            CHECK(refreshed.detail.integrity == SaveManagerIntegrity::Failed);
+            CHECK(refreshed.detail.compatibility == SaveManagerCompatibility::Unsupported);
+        }
+
+        TEST_CASE("Manager selection cannot follow an unrelated profile, removed row or inconsistent publication",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            const auto original = SaveManagerProjection::Create(source.Input()).Value();
+            const auto selected = original.Select(Id<SaveGameSlotId>(2)).Value();
+            ++source.publicationRevision;
+            SECTION("same slot in another namespace") {
+                source.binding.active->owner = ServerWorldOwner{Id<ServerStorageOwnerId>(4)};
+                source.profiles.front().namespaceId = *source.binding.active;
+            }
+            SECTION("same identity after a rebind") {
+                ++source.binding.revision;
+            }
+            SECTION("missing slot does not fall back to the row at the same offset") {
+                ++source.catalog.revision;
+                source.catalog.entries.erase(source.catalog.entries.begin() + 1);
+            }
+            SECTION("generation changed without a catalog advance") {
+                source.catalog.entries[1] = Entry(2, 41);
+            }
+            SECTION("changed catalog reused a publication") {
+                ++source.catalog.revision;
+                --source.publicationRevision;
+            }
+            SECTION("older catalog") {
+                --source.catalog.revision;
+            }
+            SECTION("older publication") {
+                source.publicationRevision -= 2;
+            }
+            const auto view = SaveManagerProjection::Create(source.Input()).Value();
+            const auto result = view.RefreshSelection(selected);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == SaveErrors::ManagerProjectionStale.code.Value());
+        }
+
         TEST_CASE("Manager commands carry catalog and generation preconditions", "[unit][save][manager-projection]") {
             ProjectionFixture source;
             const auto oldView = SaveManagerProjection::Create(source.Input()).Value();
