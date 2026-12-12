@@ -2122,11 +2122,27 @@ namespace {
         fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
         fixture.Enter("##Model", "local-test");
         fixture.Enter("##Prompt", "Count the objects");
+        SECTION("a destination that cannot be disclosed cannot receive approval") {
+            fixture.Enter("##Endpoint", "http://localhost:11434/review?example-query");
+            fixture.Activate("###scene_query_review");
+            fixture.Activate("###ask_with_scene_count");
+            const auto blocked = fixture.DrawnText();
+            const auto tool = blocked.find("scene.inspect");
+            REQUIRE(tool != std::string::npos);
+            CHECK(blocked.find("Cannot show the local model address", tool) != std::string::npos);
+            CHECK(blocked.find("example-query", tool) == std::string::npos);
+            fixture.Activate("###scene_query_deny");
+            CHECK(fixture.DrawnText().find("Scene object count query was denied.") != std::string::npos);
+            return;
+        }
         fixture.Activate("###ask_with_scene_count");
         CHECK(fixture.DrawnText().find("Stop") == std::string::npos);
         fixture.Activate("###scene_query_review");
         const auto review = fixture.DrawnText();
-        CHECK(review.find("scene.inspect") != std::string::npos);
+        const auto tool = review.find("scene.inspect");
+        REQUIRE(tool != std::string::npos);
+        CHECK(review.find("http://127.0.0.1:11434", tool) != std::string::npos);
+        CHECK(review.find("local-test", tool) != std::string::npos);
         CHECK(review.find("Arguments: none") != std::string::npos);
         CHECK(review.find("layout-test") != std::string::npos);
         CHECK(review.find("Only the displayed count can be sent to the local model.") != std::string::npos);

@@ -2113,13 +2113,23 @@ namespace Horo::Editor {
                 }
                 const auto width = ImGui::GetContentRegionAvail().x;
                 Ui::WrappedText(width, LocalSceneCountTool, Theme::Text(), fonts);
+                const bool destinationVisible = IsReviewableOllamaEndpoint(endpoint_);
+                if (destinationVisible) {
+                    Ui::WrappedText(width, LocalizedText(locale, "endpoint"), Theme::Muted(), fonts);
+                    Ui::WrappedText(width, endpoint_, Theme::Text(), fonts);
+                } else {
+                    Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_invalid_destination"), Theme::Text(), fonts);
+                }
+                Ui::WrappedText(width, LocalizedText(locale, "model"), Theme::Muted(), fonts);
+                Ui::WrappedText(width, model_, Theme::Text(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_arguments"), Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_scope") + " " + contextProject_, Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_query_impact"), Theme::Muted(), fonts);
                 Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(),
                                 fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                if (ReviewButton(locale, "ask_with_scene_count", sendSceneCountButton_, CanSendPrompt() && !exhausted)) {
+                if (ReviewButton(locale, "ask_with_scene_count", sendSceneCountButton_,
+                                 destinationVisible && CanSendPrompt() && !exhausted)) {
                     sceneQueryReview_.reset();
                     Send(prompt_, review.scene.count);
                     return;
