@@ -180,18 +180,18 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         if (decisionDebug_ && agent == decisionDebug_->agent)
             return;
         decisionDebug_.reset();
-        if (agent && SelectedDecisionAgent() == agent)
+        if (agent && SelectedDecisionAgent() == agent) {
             decisionDebug_.emplace(Editor::EditorPlayDecisionDebugState{.agent = *agent});
+            if (committedDecisionTrace_ && committedDecisionTrace_->Header().blackboard.agent == *agent)
+                decisionDebug_->trace = committedDecisionTrace_;
+        }
     }
 
     /** @copydoc Editor::EditorPlaySceneHost::ReadDecisionDebugState */
     std::optional<Editor::EditorPlayDecisionDebugState> ProjectPlaySceneHost::ReadDecisionDebugState() const noexcept {
         if (AgentInspectionTick() == 0 || !decisionDebug_)
             return std::nullopt;
-        auto snapshot = *decisionDebug_;
-        if (committedDecisionTrace_ && committedDecisionTrace_->Header().blackboard.agent == snapshot.agent)
-            snapshot.trace = committedDecisionTrace_;
-        return snapshot;
+        return decisionDebug_;
     }
 
     /** @copydoc ProjectPlaySceneHost::HasDecisionBreakpoint */
@@ -207,8 +207,9 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
 
     /** @copydoc ProjectPlaySceneHost::SetDecisionBreakpoint */
     bool ProjectPlaySceneHost::SetDecisionBreakpoint(const Editor::EditorPlayDecisionDebugCommand &command) {
-        if (!command.breakpoint || !committedDecisionTrace_ || committedDecisionTrace_->Header().blackboard.agent != command.agent ||
-            !HasDecisionBreakpoint(*committedDecisionTrace_, *command.breakpoint))
+        const auto &trace = decisionDebug_->trace;
+        if (!command.breakpoint || !trace || trace->Header().blackboard.agent != command.agent ||
+            !HasDecisionBreakpoint(*trace, *command.breakpoint))
             return false;
         decisionDebug_->breakpoint = command.breakpoint;
         return true;
@@ -247,7 +248,12 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         auto &state = *decisionDebug_;
         if (steppedAgent == state.agent)
             state.stepPending = false;
-        if (!state.breakpoint || !committedDecisionTrace_ || committedDecisionTrace_->Header().tick != committedDecisionTick_)
+        // Keep the last displayed step through quiet ticks, but only a new observation can trigger a breakpoint.
+        if (!committedDecisionTrace_ || committedDecisionTrace_->Header().tick != committedDecisionTick_ ||
+            committedDecisionTrace_->Header().blackboard.agent != state.agent)
+            return;
+        state.trace = committedDecisionTrace_;
+        if (!state.breakpoint)
             return;
         if (committedDecisionTrace_->Header().planDigest != state.breakpoint->planDigest) {
             state.breakpoint.reset();
@@ -438,6 +444,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             if (inspected.HasValue() && inspected.Value().components && inspected.Value().components->aiController &&
                 inspected.Value().components->aiController->controller == request.controller) {
                 committedDecisionTrace_.reset();
+                if (decisionDebug_)
+                    decisionDebug_->trace.reset();
                 if (decisionDebug_ && decisionDebug_->breakpoint && decisionDebug_->breakpoint->planDigest == previous->Digest() &&
                     IsAgentInspectionCurrent(*decisionTraceOwner_, decisionDebug_->agent))
                     decisionDebug_->breakpoint.reset();

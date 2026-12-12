@@ -1671,6 +1671,8 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         const auto reloadedDebug = play.ReadDecisionDebugState();
         REQUIRE(reloadedDebug);
         CHECK_FALSE(reloadedDebug->breakpoint);
+        CHECK_FALSE(reloadedDebug->trace);
+        CHECK_FALSE(play.ApplyDecisionDebugCommand({debugAgent, SetBreakpoint, breakpoint}));
         CHECK(reloadedDebug->paused);
         CHECK(reloadedDebug->stepPending);
         REQUIRE(play.ApplyDecisionDebugCommand({debugAgent, Resume}));
@@ -1745,6 +1747,10 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         REQUIRE(deferred);
         REQUIRE(deferred->paused);
         REQUIRE(deferred->stepPending);
+        REQUIRE(deferred->trace == inspection.decisionTrace);
+        const Editor::EditorPlayDecisionBreakpoint breakpoint{graph.asset, Decisions::MakeIdentity<AI::DecisionNodeId>(3), 0,
+                                                              deferred->trace->Header().planDigest};
+        REQUIRE(play.ApplyDecisionDebugCommand({selectedAgent, SetBreakpoint, breakpoint}));
 
         REQUIRE(providerState->firstContinuation.NotifyEvent() == AI::AiTaskPublicationDisposition::Accepted);
         REQUIRE(tick().HasValue());
@@ -1754,6 +1760,9 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         REQUIRE(completed);
         CHECK(completed->paused);
         CHECK_FALSE(completed->stepPending);
+        REQUIRE(completed->trace);
+        CHECK(completed->trace->Header().tick == 3);
+        CHECK(completed->breakpoint == breakpoint);
 
         REQUIRE(providerState->firstContinuation.NotifyEvent() == AI::AiTaskPublicationDisposition::Accepted);
         REQUIRE(tick().HasValue());
