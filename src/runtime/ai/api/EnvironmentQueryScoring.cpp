@@ -27,9 +27,9 @@ namespace Horo::AI {
         /** @brief Converts a finite metric using only plan-declared coefficients. */
         [[nodiscard]] double WeightedScore(const QueryScoreRange &range, const double metric) noexcept {
             const double bounded = std::clamp(metric, range.minimum, range.maximum);
-            double score = (bounded - range.minimum) / (range.maximum - range.minimum);
-            if (range.direction == QueryScoreDirection::Lower)
-                score = 1 - score;
+            // Subtract before dividing so a lower-is-better score at the inclusive threshold stays on it.
+            const double distance = range.direction == QueryScoreDirection::Lower ? range.maximum - bounded : bounded - range.minimum;
+            double score = distance / (range.maximum - range.minimum);
             if (range.curve == QueryScoreCurve::SmoothStep)
                 score = score * score * (3 - 2 * score);
             else if (range.curve == QueryScoreCurve::Threshold)

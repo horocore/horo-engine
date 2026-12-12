@@ -232,6 +232,39 @@ namespace Horo::AI {
             CHECK(repeated.Value()[1].itemIndex == 2);
         }
 
+        TEST_CASE("EQS ranks lower-is-better distances at the inclusive threshold", "[unit][ai][eqs][scoring]") {
+            const Fixture fixture;
+            const auto registry = fixture.Registry();
+            const auto asset = EnvironmentQueryAsset::Capture(fixture.Asset());
+            REQUIRE(registry.HasValue());
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto stage = plan.Value().Stages()[1].id;
+            const QueryScoreRule rule{.stage = stage,
+                                      .score = QueryScoreRange{.maximum = 10,
+                                                               .curve = QueryScoreCurve::Threshold,
+                                                               .direction = QueryScoreDirection::Lower,
+                                                               .threshold = 0.2}};
+            const auto scoring =
+                QueryScoringPlan::Capture(plan.Value(), registry.Value(), std::span{&rule, 1}, QueryScoreTieBreak::StableIndex);
+            REQUIRE(scoring.HasValue());
+
+            const QueryTestSample atLimit{.stage = stage, .metric = 8.0};
+            const QueryTestSample beyond{.stage = stage, .metric = std::nextafter(8.0, 10.0)};
+            std::array candidates{scoring.Value().Evaluate(0, 0, std::span{&beyond, 1}),
+                                  scoring.Value().Evaluate(1, 0, std::span{&atLimit, 1})};
+            CHECK(candidates[0].scoreKey == 0);
+            CHECK(candidates[1].scoreKey == QueryScoringPlan::ScoreKeyScale);
+            const auto described = scoring.Value().DescribeSample(atLimit);
+            REQUIRE(described);
+            CHECK(described->contribution == 1.0);
+            const auto best = scoring.Value().SelectBest(candidates, 1);
+            REQUIRE(best.HasValue());
+            REQUIRE(best.Value().size() == 1);
+            CHECK(best.Value().front().itemIndex == 1);
+        }
+
         TEST_CASE("EQS normalizes scores and stage contributions for subnormal weights", "[unit][ai][eqs][scoring]") {
             const Fixture fixture;
             const auto registry = fixture.Registry();
