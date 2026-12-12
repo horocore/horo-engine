@@ -2,6 +2,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/PrefabSceneCookHost.h"
+#include "Horo/Application/ProjectSourceDocument.h"
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/UiCanvasDocument.h"
@@ -651,8 +652,13 @@ TEST_CASE("Release cook handoff pins the actual generation and rejects changed f
 
 TEST_CASE("Release content cooking rejects invalid AI policy without replacing a valid generation",
           "[native][prefab-cook][host][release][ai]") {
-    const bool unusableCache = GENERATE(false, true);
-    CAPTURE(unusableCache);
+    enum class InvalidPolicy {
+        Scheduler,
+        Cache,
+        SharedModel
+    };
+    const auto policy = GENERATE(InvalidPolicy::Scheduler, InvalidPolicy::Cache, InvalidPolicy::SharedModel);
+    CAPTURE(policy);
     HostFixture fixture;
     auto host = fixture.MakeHost();
     std::optional<AssetCookGeneration> prior;
@@ -673,19 +679,34 @@ TEST_CASE("Release content cooking rejects invalid AI policy without replacing a
         prior = baseline.Value();
     }
 
-    if (unusableCache)
+    if (policy == InvalidPolicy::Cache)
         fixture.WriteProjectMetadata(R"({
             "schemaVersion":1,
             "scheduler":{"mode":"bestEffort"},
             "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":1}}
         })");
+    else if (policy == InvalidPolicy::SharedModel)
+        fixture.WriteProjectMetadata(R"({
+            "schemaVersion":1,
+            "localPolicy":{"packageTarget":"headless-null","interpreter":"int16-linear-v1","interpreterTarget":7,
+                "maximumModelBytes":4096,"maximumWorkUnits":128,"tasks":[20],
+                "controllers":[{"controller":3,"artifact":"00000000-0000-0000-0000-000000000042","featureKeys":[18,12]},
+                               {"controller":4,"artifact":"00000000-0000-0000-0000-000000000042","featureKeys":[18]}]}
+        })");
     else
         fixture.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"maximumAgents":4,"evaluationsPerTick":8}})");
+    const auto before = LoadProjectSourceDocument(fixture.project.dir.path);
+    REQUIRE(before.HasValue());
+    REQUIRE(before.Value().sourceFingerprint);
     const auto release = PrepareHostRelease(fixture);
     ReleaseTestFixtures::FixedReleaseFacts current{release.facts};
     const auto denied = host.CookForRelease(*release.preflight.plan, current, fixture.request, {});
     REQUIRE(denied.HasError());
-    const auto &expected = unusableCache ? AI::AIErrors::EnvironmentQueryLimitExceeded : AI::AIErrors::SchedulerPolicyInvalid;
+    const auto after = LoadProjectSourceDocument(fixture.project.dir.path);
+    REQUIRE(after.HasValue());
+    CHECK(after.Value().sourceFingerprint == before.Value().sourceFingerprint);
+    const auto &expected =
+        policy == InvalidPolicy::Cache ? AI::AIErrors::EnvironmentQueryLimitExceeded : AI::AIErrors::SchedulerPolicyInvalid;
     CHECK(denied.ErrorValue().domain.Value() == expected.domain.Value());
     CHECK(denied.ErrorValue().code.Value() == expected.code.Value());
     if (prior)
