@@ -139,7 +139,18 @@ namespace Horo::Network {
         if (auto checked = impl_->CheckOwner(); checked.HasError())
             return checked;
         const Impl::BusyScope busy{impl_->busy};
-        return impl_->worlds.UnbindClient(generation);
+        if (auto unbound = impl_->worlds.UnbindClient(generation); unbound.HasError())
+            return unbound;
+
+        // Admission owns the native session. Release only this projection, including any unsent initial receipt.
+        for (auto &peer : impl_->peers) {
+            if (!peer.lifecycle || peer.sendsWorld || peer.generation != generation)
+                continue;
+            if (impl_->dispatcher)
+                impl_->dispatcher->RevokeSession(peer.connection);
+            peer = {};
+        }
+        return Result<void>::Success();
     }
 
     /** @copydoc NetworkWorldBindingController::Handle */

@@ -198,4 +198,66 @@ namespace Horo::Network {
         CHECK(product.Command(2, deadline).rejectedPackets == 0);
         CHECK(product.command->accepted == 2);
     }
+
+    TEST_CASE("An interrupted initial publication releases the exact client route and its receipt", "[integration][network][initial]") {
+        auto fields = std::make_shared<EmptyInitialStateOwner>();
+        auto setup = InitialProductTestSupport::InitialSetup(fields);
+        setup.maximumPeers = 2;
+        ModeBindingTests::BindingFixture wire{setup};
+        NetworkModePlan plan;
+        plan.mode = NetworkProjectRole::ListenServer;
+        plan.protocolVersion = {1, 0};
+        plan.worlds = {NetworkModeWorld{NetworkModeWorldKind::AuthorityServer, Runtime::SceneRuntimeId{1}},
+                       NetworkModeWorld{NetworkModeWorldKind::Client, Runtime::SceneRuntimeId{2}}};
+        plan.worldCount = 2;
+        const auto binding = NetworkWorldBindingController::Create(plan, setup).Value();
+        wire.AttachOwner(binding);
+        REQUIRE(binding->Prepare().HasValue());
+        const auto admit = [&](AdmissionEndpoint endpoint, ConnectionHandle connection, NetworkOperationGeneration generation) {
+            auto session = ModeBindingTests::Negotiating(connection, generation);
+            ModeBindingTests::CompleteAdmission(session, generation, setup.policy.initialState->feature);
+            REQUIRE(binding->BindPeer(endpoint, session, generation, 22).HasValue());
+            return session;
+        };
+        const auto server = admit(AdmissionEndpoint::Server, ConnectionHandle::Create(3, 1).Value(), TestSupport::Session(8));
+        auto client = admit(AdmissionEndpoint::Client, TestSupport::Connection(), TestSupport::Session());
+        wire.RegisterClient(client);
+        REQUIRE(binding->Commit(CommitPhase).HasValue());
+        wire.Deliver();  // Initial world.
+        wire.Deliver();  // Authored inventory.
+        REQUIRE(binding->Commit(CommitPhase).HasValue());
+        wire.Deliver();  // Complete manifest. The receipt is still gated on local publication.
+        REQUIRE(fields->captures == 1);
+        REQUIRE(fields->prepared == 0);
+        const std::weak_ptr<PeerSessionLifecycle> retired = client;
+        SECTION("disconnect drops the staged inbox before publication") {
+            REQUIRE(binding->UnbindClient(TestSupport::Session()).HasValue());
+            REQUIRE(binding->Commit(CommitPhase).HasValue());
+            CHECK(fields->prepared == 0);
+        }
+        SECTION("disconnect drops a backpressured receipt without terminating the server") {
+            REQUIRE(binding->Commit(CommitPhase).HasValue());
+            REQUIRE(fields->prepared == 1);
+            wire.transport.backpressure = true;
+            REQUIRE(binding->Flush(22).HasValue());
+            REQUIRE(binding->UnbindClient(TestSupport::Session()).HasValue());
+            wire.transport.size = 0;
+            wire.transport.backpressure = false;
+            REQUIRE(binding->Flush(23).HasValue());
+            CHECK(wire.transport.size == 0);
+            CHECK(server->State() == PeerSessionState::Active);
+        }
+        SECTION("a vacant earlier server slot does not hide the old client during replacement") {
+            REQUIRE(server->Shutdown(22));
+            REQUIRE(binding->Reconcile(22).HasValue());
+            const auto next = admit(AdmissionEndpoint::Client, TestSupport::Connection(4), TestSupport::Session(9));
+            REQUIRE(binding->UnbindClient(TestSupport::Session()).HasError());
+            const auto joining = admit(AdmissionEndpoint::Server, ConnectionHandle::Create(4, 1).Value(), TestSupport::Session(10));
+            CHECK(joining->State() == PeerSessionState::Active);
+            CHECK(next->State() == PeerSessionState::Active);
+        }
+        CHECK(client->State() == PeerSessionState::Active);  // Admission alone owns the native session.
+        client.reset();
+        CHECK(retired.expired());
+    }
 }  // namespace Horo::Network

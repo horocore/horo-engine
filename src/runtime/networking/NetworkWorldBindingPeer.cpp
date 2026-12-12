@@ -47,19 +47,26 @@ namespace Horo::Network {
             return existing->lifecycle == peer && existing->generation == generation && existing->sendsWorld == server
                        ? Result<void>::Success()
                        : Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-        auto vacant = std::find_if(impl_->peers.begin(), end, [server](const Impl::Peer &slot) {
-            return !slot.lifecycle || (!server && !slot.sendsWorld);
-        });
-        if (vacant == end)
+        // A reconnect must replace the unique client route even when an earlier server slot became vacant.
+        auto target = end;
+        if (!server)
+            target = std::find_if(impl_->peers.begin(), end, [](const Impl::Peer &slot) {
+                return slot.lifecycle && !slot.sendsWorld;
+            });
+        if (target == end)
+            target = std::find_if(impl_->peers.begin(), end, [](const Impl::Peer &slot) {
+                return !slot.lifecycle;
+            });
+        if (target == end)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldCapacityExceeded));
         if (!server) {
             if (auto bound = impl_->worlds.BindClient(peer, peer->Connection(), generation, nowTick); bound.HasError())
                 return bound;
         }
-        if (vacant->lifecycle && impl_->dispatcher)
-            impl_->dispatcher->RevokeSession(vacant->connection);
+        if (target->lifecycle && impl_->dispatcher)
+            impl_->dispatcher->RevokeSession(target->connection);
         impl_->nowTick = nowTick;
-        *vacant = {.lifecycle = peer, .connection = peer->Connection(), .generation = generation, .sendsWorld = server};
+        *target = {.lifecycle = peer, .connection = peer->Connection(), .generation = generation, .sendsWorld = server};
         return Result<void>::Success();
     }
 
