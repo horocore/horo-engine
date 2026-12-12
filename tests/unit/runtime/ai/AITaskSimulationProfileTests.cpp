@@ -123,6 +123,37 @@ namespace Horo::AI {
             CHECK(EvaluateTick(scheduler, 6) == 0);
         }
 
+        TEST_CASE("Demotion to event-only preserves unfinished work waiting for the next periodic tick", "[unit][ai][simulation-tier]") {
+            Harness fixture(Settings());
+            auto &scheduler = *fixture.scheduler;
+            const auto agent = fixture.Handle(0);
+            const auto probe = fixture.Register(0, {.intervalTicks = 5, .workUnitsPerTick = 1});
+            probe->remaining = 2;
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 25'000}).HasValue());
+            const auto first = scheduler.EvaluateAtDecision(1);
+            REQUIRE(first.HasValue());
+            REQUIRE(first.Value().exhausted == 1);
+            REQUIRE(probe->remaining == 1);
+            SECTION("the slice resumes once when polling is removed") {
+                REQUIRE(scheduler.CommitAtIntentDispatch(1).HasValue());
+                CHECK(EvaluateTick(scheduler, 2) == 0);
+                CHECK(EvaluateTick(scheduler, 3) == 1);
+                CHECK(probe->reasons.explicitRequest);
+                CHECK_FALSE(probe->reasons.polling);
+                CHECK(probe->remaining == 0);
+                CHECK(probe->committed == 2);
+            }
+            SECTION("a delayed dispatch failure discards the old slice even after demotion") {
+                probe->failCommit = true;
+                CHECK(EvaluateTick(scheduler, 3) == 0);
+                CHECK(probe->cancelled == 1);
+                CHECK(probe->committed == 0);
+            }
+            REQUIRE(Tier(scheduler, agent) == AiSimulationTier::EventOnly);
+            CHECK(EvaluateTick(scheduler, 4) == 0);
+            CHECK(EvaluateTick(scheduler, 6) == 0);
+        }
+
         TEST_CASE("AI delivers only trusted wakes when the relevance suspension dwell expires", "[unit][ai][simulation-tier]") {
             enum class Wake {
                 Perception,
