@@ -208,8 +208,20 @@ namespace Horo::Prefab {
         });
         fixture.provider.Shutdown();
         CHECK(pending.State() == PrefabTemplateLoadState::Cancelled);
-        CHECK(fixture.provider.TakeResult(pending).HasError());
+        const auto cancelled = fixture.provider.TakeResult(pending);
         fixture.bytes.Release();
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+
+        // The shared loader remains usable while the cancelled template handle is still observed.
+        auto independent = fixture.loads.LoadAsync(fixture.registry.Snapshot(), Test::Asset(2));
+        REQUIRE(independent.HasValue());
+        auto load = std::move(independent).Value();
+        REQUIRE(load.Wait().HasValue());
+        const auto loaded = load.TakeResult();
+        REQUIRE(loaded.HasValue());
+        CHECK(loaded.Value().bytes == fixture.dependency);
+        CHECK(pending.State() == PrefabTemplateLoadState::Cancelled);
     }
 
     TEST_CASE("Move assignment cancels the replaced request without abandoning worker accounting", "[prefab][provider]") {

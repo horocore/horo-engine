@@ -176,6 +176,9 @@ namespace Horo::Prefab {
             return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::AdmissionRejected));
         if (request->error)
             return Result<PrefabTemplateLease>::Failure(*request->error);
+        // Shutdown is noexcept and defers construction of the cancellation diagnostic until observation.
+        if (request->status == PrefabTemplateLoadState::Cancelled)
+            return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::Cancelled));
         if (request->status != PrefabTemplateLoadState::Succeeded)
             return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::AssetNotLoaded));
         // A terminal rejection leaves the handle observable without pinning a generation it can never deliver.
@@ -326,6 +329,7 @@ namespace Horo::Prefab {
         for (const auto &request : state_->requests) {
             request->cancellation.RequestCancellation();
             request->status = PrefabTemplateLoadState::Cancelled;
+            request->pending.reset();
             state_->ReleasePins(*request);
         }
         state_->requests.clear();
