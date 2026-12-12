@@ -1217,6 +1217,16 @@ codecs, resolve assets, establish causality or participate in logical-state iden
 The header also records the producing `ProductSaveCompatibilityVersion` as policy
 provenance, never as a participant codec selector.
 
+### Detached delta reconstruction
+
+`SaveDeltaSnapshot` is an opt-in background model for schema 2. A caller pins
+committed catalog publications and reader-validated archives, then builds direct
+parent edges. A newly admitted full baseline is required after migration or a
+change in participant composition. Materialization checks the exact requested
+head and canonical digest. A consolidation request signals the host to obtain
+a verified full snapshot, never to persist partial replay. The model introduces
+no new disk representation or change to recovery of existing full saves.
+
 ### Content-aware semantic schema 2
 
 The content reconciliation writer emits semantic `SaveSchemaVersion` 2 while

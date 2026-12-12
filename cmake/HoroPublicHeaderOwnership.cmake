@@ -442,6 +442,7 @@ horo_configure_target_header_boundary(HoroRuntime PUBLIC_HEADERS
     Horo/Runtime/Save/SaveArchiveFinalization.h
     Horo/Runtime/Save/SaveArchiveContainerWriter.h
     Horo/Runtime/Save/SaveSceneCanonicalState.h
+    Horo/Runtime/Save/SaveDeltaSnapshot.h
     Horo/Runtime/Save/SaveArchiveReader.h
     Horo/Runtime/Save/SaveArchiveProtection.h
     Horo/Runtime/Save/SaveArchiveAuthenticity.h

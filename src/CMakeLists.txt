@@ -533,6 +533,7 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveArchiveFinalization.cpp
         runtime/save/SaveArchiveContainerWriter.cpp
         runtime/save/SaveSceneCanonicalState.cpp
+        runtime/save/SaveDeltaSnapshot.cpp
         runtime/save/SaveSceneCanonicalPreservation.cpp
         runtime/save/SaveArchiveFraming.cpp
         runtime/save/SaveArchiveReader.cpp
