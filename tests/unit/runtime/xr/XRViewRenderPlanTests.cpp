@@ -522,8 +522,7 @@ namespace Horo::XR {
             fixture.views[3].projection = {-0.4F, 0.3F, -0.2F, 0.2F};
             auto active = MultiviewOwner(fixture);
             active.capabilities.instancedTargetRouting = true;
-            const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1), OriginSample(fixture, 2),
-                                     OriginSample(fixture, 3)};
+            std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1), OriginSample(fixture, 2), OriginSample(fixture, 3)};
             const auto extract = [&](const Render::MultiviewExecutionPolicy policy) {
                 const auto plan = fixture.Create(admission);
                 return XRMultiviewScene::Create({.plan = plan,
@@ -534,6 +533,32 @@ namespace Horo::XR {
                                                 active);
             };
 
+            SECTION("Reordered insets match their own peripheral eye and may touch its boundary") {
+                fixture.views[0].projection = {-0.3F, 0.4F, -0.5F, 0.5F};
+                fixture.views[1].pose.components.positionMeters.value = Math::Vec3{0.064F, 1.7F, 0};
+                fixture.views[3].pose = fixture.views[1].pose;
+                std::swap(fixture.views[0].role, fixture.views[2].role);
+                std::swap(fixture.views[0].projection, fixture.views[2].projection);
+                const auto scene = extract(RequireInstanced);
+                REQUIRE(scene.HasValue());
+                CHECK(scene.Value().Plan().Views().front().role == XRViewRole::FoveatedInsetLeft);
+            }
+            SECTION("An inset may not extend past any edge of its own eye") {
+                const auto index = GENERATE(2U, 3U);
+                fixture.views[index].projection =
+                    GENERATE(XRViewProjection{-1.1F, 0.3F, -0.3F, 0.3F}, XRViewProjection{-0.3F, 1.1F, -0.3F, 0.3F},
+                             XRViewProjection{-0.3F, 0.3F, -1.1F, 0.3F}, XRViewProjection{-0.3F, 0.3F, -0.3F, 1.1F});
+                RequireFailureIdentity(extract(PreferInstanced), XRErrors::ViewPlanInvalid);
+            }
+            SECTION("A displaced inset cannot share its eye's projection layer") {
+                fixture.views[2].pose.components.positionMeters.value = Math::Vec3{0.064F, 1.7F, 0};
+                RequireFailureIdentity(extract(RequireInstanced), XRErrors::ViewPlanInvalid);
+            }
+            SECTION("An independent origin offset cannot move an inset away from its eye in multipass") {
+                origins[3] = OriginSample(fixture, 3, 3.5F);
+                active.capabilities.instancedTargetRouting = false;
+                RequireFailureIdentity(extract(PreferInstanced), XRErrors::ViewPlanInvalid);
+            }
             SECTION("Canonical layers admit indexed instancing") {
                 const auto scene = extract(RequireInstanced);
                 REQUIRE(scene.HasValue());

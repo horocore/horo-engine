@@ -104,6 +104,19 @@ namespace Horo::XR {
             return Math::TryInverseAffine(transform.Value());
         }
 
+        /** @brief Match by semantic eye, including when an inset precedes its peripheral view in runtime order. */
+        [[nodiscard]] bool ContainsInset(const std::span<const XRViewDescriptor> views, const std::span<const Math::Mat4> worldToView,
+                                         const XRViewRole peripheralRole, const XRViewRole insetRole) noexcept {
+            const auto eye = std::ranges::find(views, peripheralRole, &XRViewDescriptor::role);
+            const auto inset = std::ranges::find(views, insetRole, &XRViewDescriptor::role);
+            if (eye == views.end() || inset == views.end() || worldToView[eye->order] != worldToView[inset->order])
+                return false;
+            const auto &outer = eye->projection;
+            const auto &inner = inset->projection;
+            return inner.leftTangent >= outer.leftTangent && inner.rightTangent <= outer.rightTangent &&
+                   inner.downTangent >= outer.downTangent && inner.upTangent <= outer.upTangent;
+        }
+
         /** @brief Requires the renderer's origin/configuration fences to name the exact admitted XR publication. */
         [[nodiscard]] Result<void> ValidateOwner(const XRViewRenderPlan &plan, const Render::MultiviewPublication &publication,
                                                  const XRMultiviewOwnerState &active) {
@@ -251,6 +264,8 @@ namespace Horo::XR {
         const auto source = input.plan.Views();
         if (input.referenceToWorld.size() != source.size())
             return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+        const bool quad = input.plan.Configuration().type == XRViewConfigurationType::QuadView;
+        std::array<Math::Mat4, 4> quadTransforms;
         std::array<Render::MultiviewSceneView, XRHardLimits::MaximumViews> views;
         for (std::size_t index = 0; index < source.size(); ++index) {
             const auto projection = Projection(source[index].projection, input.nearPlane, input.farPlane, input.depthRange);
@@ -262,10 +277,15 @@ namespace Horo::XR {
                 return Result<XRMultiviewScene>::Failure(worldToView.ErrorValue());
             if (reference.Target() != input.referenceToWorld.front().Target())
                 return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            if (quad)
+                quadTransforms[index] = worldToView.Value();
             views[index] = {.index = static_cast<std::uint32_t>(index),
                             .worldToClip = Math::Multiply(projection.Value(), worldToView.Value()),
                             .depthRange = input.depthRange};
         }
+        if (quad && (!ContainsInset(source, quadTransforms, XRViewRole::PrimaryLeft, XRViewRole::FoveatedInsetLeft) ||
+                     !ContainsInset(source, quadTransforms, XRViewRole::PrimaryRight, XRViewRole::FoveatedInsetRight)))
+            return Result<XRMultiviewScene>::Failure(MakeError(XRErrors::ViewPlanInvalid));
         auto scene =
             Render::MultiviewSceneSnapshot::Extract(input.publication, active.renderer, std::span{views}.first(source.size()),
                                                     input.instances, EffectiveCapabilities(input.plan, active), input.policy, input.limits);
