@@ -1,0 +1,121 @@
+#include "Horo/Network/ReplicationScheduler.h"
+
+#include <algorithm>
+#include <tuple>
+#include <utility>
+
+namespace Horo::Network {
+    namespace {
+        /** @brief Reject foreign occurrences and ambiguous multiple records before sorting. */
+        bool Valid(const InterestQuery &cut, const std::span<const ReplicationCandidate> records) noexcept {
+            NetworkObjectId previous;
+            for (const auto &item : records) {
+                if (!item.object.IsValid() || item.object.Epoch() != cut.authority || item.object <= previous ||
+                    item.traffic > ReplicationTraffic::Cosmetic || item.eligibleSince > cut.tick || !item.bytes || !item.workMicros)
+                    return false;
+                previous = item.object;
+            }
+            return true;
+        }
+
+        /** @brief Required classes precede ordinary state. Age breaks persistent competition within each class. */
+        auto Rank(const ReplicationCandidate &item) noexcept {
+            return std::tuple{item.traffic, item.eligibleSince, -item.priority, -item.relevance, item.bytes, item.workMicros, item.object};
+        }
+
+        /** @brief Compare by subtraction so invalid or extreme costs can never wrap a ledger. */
+        bool Fits(const ReplicationCandidate &item, const ReplicationAllowance &limits, const ReplicationSchedule &used) noexcept {
+            return used.selected < limits.messages && item.bytes <= limits.bytes - used.bytes &&
+                   item.fields <= limits.fields - used.fields && item.workMicros <= limits.workMicros - used.workMicros;
+        }
+    }  // namespace
+
+    /** @copydoc ReplicationScheduler::Create */
+    Result<ReplicationScheduler> ReplicationScheduler::Create(const NetworkProjectSettings &settings, const InterestQuery first,
+                                                              ReplicationAllowance allowance) {
+        if (!first.session.IsValid() || !first.authority.IsValid() || !first.recipient.IsValid() || !first.generation ||
+            !allowance.messages || !allowance.bytes || !allowance.fields || !allowance.workMicros)
+            return Result<ReplicationScheduler>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+        const auto &profile = settings.Profile();
+        allowance.messages =
+            std::min({allowance.messages, profile.maxMessagesPerConnectionPerTick.value, profile.maxRelevantObjectsPerConnection.value});
+        allowance.bytes = std::min(allowance.bytes, profile.burstBytesPerConnection.value);
+        allowance.fields = std::min(allowance.fields, profile.maxSerializedFieldsPerConnectionPerTick.value);
+        allowance.workMicros = std::min(allowance.workMicros, profile.maxGlobalSchedulingWorkPerTick.value);
+        return Result<ReplicationScheduler>::Success(ReplicationScheduler(profile, first, allowance));
+    }
+
+    /** @copydoc ReplicationScheduler::ReplicationScheduler */
+    ReplicationScheduler::ReplicationScheduler(const NetworkProjectProfileV1 &profile, InterestQuery first,
+                                               ReplicationAllowance allowance) noexcept
+        : profile_(profile), cut_(first), allowance_(allowance), tokens_(profile.burstBytesPerConnection.value) {}
+
+    /** @copydoc ReplicationScheduler::ReplicationScheduler */
+    ReplicationScheduler::ReplicationScheduler(ReplicationScheduler &&other) noexcept
+        : profile_(other.profile_), cut_(std::exchange(other.cut_, {})), allowance_(other.allowance_), tokens_(other.tokens_),
+          remainder_(other.remainder_), started_(other.started_) {}
+
+    /** @copydoc ReplicationScheduler::Accrue */
+    void ReplicationScheduler::Accrue(const std::uint64_t elapsed) noexcept {
+        const auto rate = profile_.targetBytesPerConnection.value;
+        const auto hz = profile_.networkTickRate.value;
+        const auto burst = profile_.burstBytesPerConnection.value;
+        // Project bounds guarantee burst * hz <= 10^12. Saturate before multiplying by an arbitrary tick gap.
+        const auto missing = (burst - tokens_) * hz;
+        if (elapsed > missing / rate || elapsed * rate + remainder_ >= missing) {
+            tokens_ = burst;
+            remainder_ = 0;
+            return;
+        }
+        const auto credit = elapsed * rate + remainder_;
+        tokens_ += credit / hz;
+        remainder_ = credit % hz;
+    }
+
+    /** @copydoc ReplicationScheduler::Schedule */
+    Result<ReplicationSchedule> ReplicationScheduler::Schedule(const InterestQuery cut, const std::span<const ReplicationCandidate> records,
+                                                               std::span<ReplicationDecision> output) {
+        using Outcome = Result<ReplicationSchedule>;
+        auto expected = cut_;
+        expected.tick = cut.tick;
+        if (!cut.generation || cut != expected || cut.tick < cut_.tick || (started_ && cut.tick == cut_.tick))
+            return Outcome::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        if (records.size() > profile_.maxRelevantObjectsPerConnection.value || output.size() < records.size())
+            return Outcome::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
+        if (!Valid(cut, records))
+            return Outcome::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
+        output = output.first(records.size());
+        for (std::size_t i = 0; i < records.size(); ++i)
+            output[i] = {records[i].object, i};
+        std::ranges::sort(output, {}, [&](const ReplicationDecision &item) {
+            return Rank(records[item.sourceIndex]);
+        });
+
+        Accrue(cut.tick - cut_.tick);
+        started_ = true;
+        cut_ = cut;
+        ReplicationSchedule used{};
+        bool reserve = false;
+        for (auto &decision : output) {
+            const auto &item = records[decision.sourceIndex];
+            if (!Fits(item, allowance_, {})) {
+                decision.status = ReplicationSelection::Oversized;
+                ++used.oversized;
+            } else if (reserve || !Fits(item, allowance_, used) || item.bytes > tokens_) {
+                ++used.deferred;
+                // Do not drain a partially replenished bucket ahead of the oldest required record.
+                if (item.traffic <= ReplicationTraffic::Spawn && item.bytes > tokens_)
+                    reserve = true;
+            } else {
+                decision.status = ReplicationSelection::Selected;
+                ++used.selected;
+                used.bytes += item.bytes;
+                used.fields += item.fields;
+                used.workMicros += item.workMicros;
+                tokens_ -= item.bytes;
+            }
+        }
+        used.tokensRemaining = tokens_;
+        return Outcome::Success(used);
+    }
+}  // namespace Horo::Network

@@ -1,0 +1,101 @@
+#pragma once
+
+/**
+ * @file ReplicationScheduler.h
+ * @brief Deterministic authority scheduling for one recipient and profile generation.
+ */
+
+#include "Horo/Network/ReplicationInterest.h"
+
+namespace Horo::Network {
+    /** @brief Required replication lifecycle always precedes replaceable state. Transport control remains separately reserved. */
+    enum class ReplicationTraffic : std::uint8_t {
+        Control,
+        Spawn,
+        State,
+        Cosmetic
+    };
+
+    /** @brief Host reservation for one recipient, after subtracting other traffic and sharing the world work budget. */
+    struct ReplicationAllowance final {
+        std::uint32_t messages{};
+        std::uint64_t bytes{};
+        std::uint32_t fields{};
+        std::uint64_t workMicros{};
+    };
+
+    /** @brief One authorized, relevant, coalesced object record. Costs are hard upper bounds for the encoder. */
+    struct ReplicationCandidate final {
+        NetworkObjectId object;
+        ReplicationTraffic traffic{};
+        std::uint64_t eligibleSince{}; /**< First continuous eligible tick, reset on delivery or revocation. */
+        std::uint8_t priority{};       /**< Larger values win among equally aged records. */
+        std::uint8_t relevance{};
+        std::uint64_t bytes{};
+        std::uint32_t fields{};
+        std::uint64_t workMicros{};
+    };
+
+    /** @brief Oversized records require resync or different packaging. Deferred records remain pending at the source. */
+    enum class ReplicationSelection : std::uint8_t {
+        Deferred,
+        Selected,
+        Oversized
+    };
+
+    /** @brief One decision in deterministic dispatch order. */
+    struct ReplicationDecision final {
+        NetworkObjectId object;
+        std::size_t sourceIndex{};
+        ReplicationSelection status{};
+    };
+
+    /** @brief Accepted cost and bounded overload evidence for one committed cut. */
+    struct ReplicationSchedule final {
+        std::uint32_t selected{};
+        std::uint32_t deferred{};
+        std::uint32_t oversized{};
+        std::uint64_t bytes{};
+        std::uint32_t fields{};
+        std::uint64_t workMicros{};
+        std::uint64_t tokensRemaining{};
+    };
+
+    /** @brief Owner-lane ledger. Recreate on reconnect, scene replacement or profile revision. No payloads are retained. */
+    class ReplicationScheduler final {
+    public:
+        /**
+         * @brief Open one recipient ledger, initially funded up to the project burst limit.
+         * @param settings Validated immutable settings.
+         * @param first First admitted world and recipient cut.
+         * @param allowance Negotiated per-tick caps, clamped to project limits.
+         * @return Fresh ledger or a typed invalid budget error.
+         */
+        [[nodiscard]] static Result<ReplicationScheduler> Create(const NetworkProjectSettings &settings, InterestQuery first,
+                                                                 ReplicationAllowance allowance);
+        ReplicationScheduler(const ReplicationScheduler &) = delete;
+        ReplicationScheduler &operator=(const ReplicationScheduler &) = delete;
+        ReplicationScheduler(ReplicationScheduler &&other) noexcept;
+        ReplicationScheduler &operator=(ReplicationScheduler &&) = delete;
+
+        /**
+         * @brief Reserve once per increasing tick. Input validation precedes any debit or output mutation.
+         * @param cut Exact pinned peer, session, generation and committed tick.
+         * @param records Authorized records in strictly increasing object order, one per object.
+         * @param output Scratch with one slot per input. Only selected decisions may proceed to encoding.
+         * @return Aggregate charges, or a stale cut, malformed input or capacity failure.
+         */
+        [[nodiscard]] Result<ReplicationSchedule> Schedule(InterestQuery cut, std::span<const ReplicationCandidate> records,
+                                                           std::span<ReplicationDecision> output);
+
+    private:
+        ReplicationScheduler(const NetworkProjectProfileV1 &profile, InterestQuery first, ReplicationAllowance allowance) noexcept;
+        void Accrue(std::uint64_t elapsed) noexcept;
+        NetworkProjectProfileV1 profile_;
+        InterestQuery cut_;
+        ReplicationAllowance allowance_;
+        std::uint64_t tokens_{};
+        std::uint64_t remainder_{};
+        bool started_{};
+    };
+}  // namespace Horo::Network

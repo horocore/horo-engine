@@ -1637,6 +1637,13 @@ Input-aware producers opt in to submit bounded diagnostic evidence. The neutral
 debugger retains no Input dependency. Existing hosts can omit prediction capture.
 The debugger tests and standalone consumers verify both sides.
 
+## NET-006.5 Scheduler boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationScheduler.h`.
+Hosts opt in per connection after validating the project profile and reserving
+work. No existing transport budget changes. The mode header consumer and
+runtime tests cover scheduling and malformed inputs.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public
