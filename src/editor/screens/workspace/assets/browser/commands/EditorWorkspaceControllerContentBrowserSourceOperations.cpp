@@ -10,6 +10,8 @@
 #include "Horo/Foundation/Utf8.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
@@ -374,12 +376,21 @@ namespace Horo::Editor {
             return std::nullopt;
         }
         ContentBrowserDeletePlan plan{.projectRoot = NormalizeAbsolute(ProjectRoot()), .source = source};
+        const auto entry = WorkspacePortablePathText(source.lexically_relative(plan.projectRoot));
+        // The browser may still display the previous path after another transaction moved a referenced source.
+        const auto current = m_mutableAssetRegistry->Snapshot();
+        if (PrefabAssetMutation::HasSourceOwner(entry, current, m_prefabDocuments) ||
+            PrefabAssetMutation::HasLiveReference(entry, current, m_assetRegistry, SceneState().document.PrefabInstances(),
+                                                  m_prefabDocuments)) {
+            m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.delete_failed";
+            return std::nullopt;
+        }
         if (directory) {
             plan.sources.push_back(source);
             return plan;
         }
 
-        plan.deletedAssetProjectPath = WorkspacePortablePathText(source.lexically_relative(plan.projectRoot));
+        plan.deletedAssetProjectPath = entry;
         const Assets::AssetRecord *record = m_assetRegistry.FindByPath(plan.deletedAssetProjectPath);
         if (record != nullptr)
             plan.deletedAssetId = record->id;

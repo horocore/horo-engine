@@ -10,6 +10,7 @@
 #include "Horo/Foundation/Paths.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
@@ -310,6 +311,11 @@ namespace Horo::Editor {
     std::optional<EditorWorkspaceController::ContentBrowserPathMoves> EditorWorkspaceController::MoveContentBrowserCompanions(
         const std::filesystem::path &source, const std::filesystem::path &destination, const std::vector<std::filesystem::path> &companions,
         const std::string_view failureKey) {
+        const auto entry = WorkspacePortablePathText(source.lexically_relative(NormalizeAbsolute(ProjectRoot())));
+        if (PrefabAssetMutation::HasSourceOwner(entry, m_mutableAssetRegistry->Snapshot(), m_prefabDocuments)) {
+            m_viewModel->contentBrowserOperationError = failureKey;
+            return std::nullopt;
+        }
         ContentBrowserPathMoves moved;
         moved.reserve(companions.size());
         for (const std::filesystem::path &item : companions) {
