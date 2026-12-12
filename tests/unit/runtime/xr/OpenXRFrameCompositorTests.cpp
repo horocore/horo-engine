@@ -1294,6 +1294,46 @@ namespace Horo::Tests::OpenXR {
             f.Empty(frame);
         }
 
+        TEST_CASE("Native XR compositor requires live confirmed color-space setup", "[unit][xr][compositor]") {
+            Fixture native;
+            FrameScript script;
+            Resources resources;
+            XRSessionLifecycle sessions{resources};
+            XRFrameLifecycle frames{sessions};
+            Spaces spaces;
+            OpenXRFrameCompositor compositor{native.owner, frames, spaces};
+            constexpr std::array names{std::string_view{XR_FB_COLOR_SPACE_EXTENSION_NAME}};
+            const std::array extensions{NativeExtensionRequest{names.front()}};
+            native.script.extraExtensions = names;
+            ++native.script.extensionCount;
+            auto request = native.Request();
+            request.extensions = extensions;
+            REQUIRE(native.owner.Create(request).HasValue());
+
+            SECTION("successful selection binds the exact primaries") {
+                REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec2020).HasValue());
+                CHECK(script.colorSpace == XR_COLOR_SPACE_REC2020_FB);
+            }
+            SECTION("a pending loss or undocumented status cannot bind frames") {
+                script.colorSpaceResult = GENERATE(XR_SESSION_LOSS_PENDING, XR_TIMEOUT_EXPIRED);
+                RequireFailureIdentity(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709),
+                                       XRErrors::OperationUnavailable);
+                CHECK(script.colorSpace == XR_COLOR_SPACE_REC709_FB);
+                CHECK(compositor.Wait().HasError());
+            }
+            SECTION("a stale session cannot bind after native selection") {
+                script.onSetColorSpace = [&] {
+                    native.script.stale = true;
+                };
+                REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709).HasError());
+                native.script.stale = false;
+                CHECK(compositor.Wait().HasError());
+            }
+            CHECK(script.waits == 0);
+            REQUIRE(compositor.ResetAfterQuiescence().HasValue());
+            REQUIRE(native.owner.Close().HasValue());
+        }
+
         TEST_CASE("Native XR logical replacement after wait fences native begin before dispatch", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();

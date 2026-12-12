@@ -110,12 +110,16 @@ namespace Horo::XR::OpenXRInternal {
             const auto set = Resolve<PFN_xrSetColorSpaceFB>(dispatch.getProc, native.Value().instance, "xrSetColorSpaceFB");
             if (set.HasError())
                 return Result<void>::Failure(set.ErrorValue());
+            if (const auto current = session_->Validate(owner); current.HasError())
+                return current;
             const XrColorSpaceFB selected =
                 colorSpace == NativeCompositorColorSpace::Rec709 ? XR_COLOR_SPACE_REC709_FB : XR_COLOR_SPACE_REC2020_FB;
             const XrResult result = set.Value()(native.Value().session, selected);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeError("set color space", result));
         }
+        if (const auto current = session_->Validate(owner); current.HasError())
+            return current;
         owner_ = owner;
         policy_ = admittedPacing;
         wait_ = wait.Value();
