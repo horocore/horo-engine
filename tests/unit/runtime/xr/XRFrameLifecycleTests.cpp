@@ -762,6 +762,45 @@ namespace Horo::XR {
             REQUIRE(frames.End(frame, 0) == XRFrameStatus::Ok);
         }
 
+        TEST_CASE("XR loss between image releases fences late completion until quiescent recovery", "[unit][xr][frame][loss]") {
+            const auto loss = GENERATE(XRSessionEvent::SessionLost, XRSessionEvent::InstanceLost);
+            CAPTURE(loss);
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(sessions, capabilities);
+            XRFrameLifecycle frames{sessions};
+            REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, StereoLimits) == XRFrameStatus::Ok);
+            const auto frame = Wait(frames, session);
+            REQUIRE(frames.Begin(frame) == XRFrameStatus::Ok);
+            REQUIRE(frames.LocateViews(frame, 2) == XRFrameStatus::Ok);
+            const std::array images{Image(session, 1), Image(session, 2)};
+            for (const auto &image : images)
+                REQUIRE(frames.Acquire(frame, image) == XRFrameStatus::Ok);
+            REQUIRE(frames.Submit(frame, images) == XRFrameStatus::Ok);
+            REQUIRE(frames.Release(frame, images[0]) == XRFrameStatus::Ok);
+
+            REQUIRE(sessions.ApplyEvent(session, loss).HasValue());
+            CHECK(frames.ValidateReleasedImage(frame, images[0]) == XRFrameStatus::StaleSession);
+            CHECK(frames.Release(frame, images[1]) == XRFrameStatus::StaleSession);
+            CHECK(frames.Abort(frame) == XRFrameStatus::StaleSession);
+            CHECK(frames.End(frame, 1) == XRFrameStatus::StaleSession);
+            CHECK(frames.Snapshot().phase == XRFramePhase::RendererSubmitted);
+            CHECK(frames.Snapshot().releasedImages == 1);
+
+            const auto nextCapabilities = Capabilities(2);
+            const auto next = Activate(sessions, nextCapabilities);
+            XRFrameLifecycle replacement{sessions};
+            REQUIRE(replacement.BindConfiguration(Configuration(next), nextCapabilities, StereoLimits) == XRFrameStatus::Ok);
+            CHECK(replacement.ReserveWait(next).status == XRFrameStatus::Duplicate);
+            // The fake owns no external image leases. Only the original gate may retire its outstanding frame.
+            frames.ResetAfterQuiescence();
+            const auto fresh = Wait(replacement, next, false);
+            CHECK(fresh.sequence > frame.sequence);
+            REQUIRE(replacement.Begin(fresh) == XRFrameStatus::Ok);
+            REQUIRE(replacement.End(fresh, 0) == XRFrameStatus::Ok);
+        }
+
         TEST_CASE("XR session replacement retains completed wait debt until explicit quiescent reset", "[unit][xr][frame]") {
             NoopResources resources;
             XRSessionLifecycle sessions{resources};
