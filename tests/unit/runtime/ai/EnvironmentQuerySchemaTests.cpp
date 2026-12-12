@@ -382,6 +382,28 @@ namespace Horo::AI {
             CHECK(secondAsset.Value().Stages()[0].id == revised.stages[0].id);
         }
 
+        TEST_CASE("EQS direct and cooked plans agree on authored property order", "[unit][ai][eqs][cook]") {
+            Fixture fixture;
+            const auto enabled = Identity<QueryPropertyId>(39);
+            fixture.generators.front().properties.push_back({enabled, QueryPropertyKind::Boolean, false, 1});
+            auto source = fixture.Asset();
+            source.stages.front().properties.push_back({enabled, true});
+            const auto asset = EnvironmentQueryAsset::Capture(source);
+            const auto registry = fixture.Registry();
+            REQUIRE(asset.HasValue());
+            REQUIRE(registry.HasValue());
+            CHECK(asset.Value().Stages().front().properties.back().id == enabled);
+
+            const auto direct = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            const auto bytes = EnvironmentQueryCookedCodec::Encode(asset.Value(), registry.Value());
+            REQUIRE(direct.HasValue());
+            REQUIRE(bytes.HasValue());
+            const auto decoded = EnvironmentQueryCookedCodec::Decode(bytes.Value(), registry.Value());
+            REQUIRE(decoded.HasValue());
+            CHECK(direct.Value().Stages().front().properties.front().id == enabled);
+            CHECK(std::ranges::equal(direct.Value().Stages(), decoded.Value().Stages()));
+        }
+
         TEST_CASE("EQS rejects duplicate descriptor, stage, order and property identities", "[unit][ai][eqs]") {
             Fixture fixture;
             const std::array duplicateItems{fixture.items[0], fixture.items[0]};
