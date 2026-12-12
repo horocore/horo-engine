@@ -30,7 +30,9 @@ namespace Horo::Application::Internal {
         AudioRecording &operator=(AudioRecording &&) = delete;
         ~AudioRecording();
 
-        /** @brief Copies one complete ordered block. A gap, wrong generation or exhausted budget discards the recording. */
+        /** @brief Copies one complete ordered block. The first block establishes the source frame origin.
+         * A gap, wrong generation or exhausted budget discards the recording.
+         */
         [[nodiscard]] Result<void> Append(const Audio::Backend::AudioCaptureBufferDescriptor &source,
                                           const Audio::Backend::AudioCapturedBlock &block, std::span<const Audio::AudioSample> samples);
 
@@ -63,6 +65,7 @@ namespace Horo::Application::Internal {
         Audio::Backend::AudioCaptureBufferDescriptor source_;
         std::vector<Audio::AudioSample> samples_;
         std::uint64_t frames_{};
+        std::uint64_t nextSourceFrame_{};
         std::uint64_t sequence_{};
         std::uint64_t latestStart_{};
     };

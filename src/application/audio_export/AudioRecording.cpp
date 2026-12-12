@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <new>
 
 namespace Horo::Application::Internal {
@@ -115,7 +116,8 @@ namespace Horo::Application::Internal {
     /** @brief Rejects gaps, reordered samples and clock or frame evidence from a different take. */
     bool AudioRecording::Continues(const Audio::Backend::AudioCapturedBlock &block) const noexcept {
         return block.start.clockDomain == source_.clockDomain && block.start.nanoseconds >= latestStart_ &&
-               block.sequence == sequence_ + 1 && block.firstFrame == frames_ && block.droppedFramesBefore == 0 &&
+               block.sequence == sequence_ + 1 && (sequence_ == 0 || block.firstFrame == nextSourceFrame_) &&
+               block.firstFrame <= std::numeric_limits<std::uint64_t>::max() - block.frames && block.droppedFramesBefore == 0 &&
                block.missingSourceFramesBefore == 0 && block.frames != 0 && block.frames <= source_.maximumFrames;
     }
 
@@ -139,6 +141,7 @@ namespace Horo::Application::Internal {
         }
         std::ranges::copy(samples, available.begin());
         frames_ += block.frames;
+        nextSourceFrame_ = block.firstFrame + block.frames;
         sequence_ = block.sequence;
         latestStart_ = block.start.nanoseconds;
         return Result<void>::Success();
