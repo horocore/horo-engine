@@ -54,6 +54,12 @@ namespace Horo::AI {
         NpcDialogueRoute route;
         std::uint64_t providerGeneration{};
         std::span<const NpcDialogueFactId> fields; /**< Explicitly permitted fields in increasing ID order. */
+        CancellationToken lifetime{};              /**< Optional revocation of this field grant independently of endpoint approval. */
+
+        /** @brief A replacement grant cannot renew an earlier disclosure, even with identical fields. */
+        [[nodiscard]] bool HasLiveLifetime(const CancellationToken &captured) const noexcept {
+            return lifetime == captured && !lifetime.IsCancellationRequested();
+        }
 
         /** @brief Checks the bounded disclosure list before it authorizes a request or cue.
          * @return Whether all field IDs are valid, strictly increasing, and within the turn capacity.
@@ -132,6 +138,7 @@ namespace Horo::AI {
         [[nodiscard]] bool AllowsProjection(const NpcDialogueGrant &grant) const noexcept;
         NpcDialogueRequestIdentity identity_;
         NpcDialogueRoute route_;
+        CancellationToken grantLifetime_;
         std::uint64_t deadlineTick_{};
         std::array<NpcDialogueFact, MaximumFacts> facts_{};
         std::array<NpcDialogueCueId, MaximumCues> cues_{};

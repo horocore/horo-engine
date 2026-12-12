@@ -65,10 +65,14 @@ namespace Horo::AI {
         NpcDialogueTurn turn;
         turn.identity_ = identity;
         turn.route_ = route;
+        turn.grantLifetime_ = grant.lifetime;
         turn.deadlineTick_ = deadlineTick;
         turn.fallback_ = fallback;
         turn.cueCount_ = cues.size();
         std::ranges::copy(cues, turn.cues_.begin());
+        // Keep the authored offline option available without retaining any withdrawn context.
+        if (grant.lifetime.IsCancellationRequested())
+            return Turn::Success(std::move(turn));
         for (const auto &fact : facts) {
             if (!std::ranges::binary_search(grant.fields, fact.field))
                 continue;
@@ -81,13 +85,13 @@ namespace Horo::AI {
 
     /** @copydoc NpcDialogueTurn::NpcDialogueTurn */
     NpcDialogueTurn::NpcDialogueTurn(NpcDialogueTurn &&other) noexcept
-        : identity_(other.identity_), route_(other.route_), deadlineTick_(other.deadlineTick_), facts_(other.facts_), cues_(other.cues_),
-          factCount_(other.factCount_), cueCount_(other.cueCount_), fallback_(other.fallback_),
-          consumed_(std::exchange(other.consumed_, true)) {}
+        : identity_(other.identity_), route_(other.route_), grantLifetime_(std::move(other.grantLifetime_)),
+          deadlineTick_(other.deadlineTick_), facts_(other.facts_), cues_(other.cues_), factCount_(other.factCount_),
+          cueCount_(other.cueCount_), fallback_(other.fallback_), consumed_(std::exchange(other.consumed_, true)) {}
 
     /** @copydoc NpcDialogueTurn::AllowsProjection */
     bool NpcDialogueTurn::AllowsProjection(const NpcDialogueGrant &grant) const noexcept {
-        return Grants(grant, route_, identity_.providerGeneration) &&
+        return grant.HasLiveLifetime(grantLifetime_) && Grants(grant, route_, identity_.providerGeneration) &&
                std::ranges::all_of(std::span{facts_}.first(factCount_), [&grant](const NpcDialogueFact &fact) {
             return std::ranges::binary_search(grant.fields, fact.field);
         });
@@ -163,7 +167,8 @@ namespace Horo::AI {
             return Accepted::Failure(MakeError(AIErrors::TaskContextInvalid));
         try {
             auto work = std::make_shared<Work>(binding, *context, deadline, cancellation);
-            auto job = jobs.Submit({.parentCancellation = CancellationToken::AnyOf(work->cancellation.Token(), binding.approval),
+            const auto disclosure = CancellationToken::AnyOf(binding.approval, grant.lifetime);
+            auto job = jobs.Submit({.parentCancellation = CancellationToken::AnyOf(work->cancellation.Token(), disclosure),
                                     .requirement = JobRequirement::Optional,
                                     .resource = JobResource::Io},
                                    [work, current](const CancellationToken &token) {

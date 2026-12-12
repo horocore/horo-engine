@@ -53,6 +53,31 @@ namespace Horo::AI {
         CHECK_FALSE(result.Value().Context(scenario.request, denied, 1, {}));
     }
 
+    TEST_CASE("A withdrawn NPC field grant cannot be restored by an identical replacement", "[ai][npc-dialogue]") {
+        const Scenario scenario;
+        CancellationSource disclosure;
+        auto grant = scenario.grant;
+        grant.lifetime = disclosure.Token();
+        SECTION("withdrawn at capture") {
+            disclosure.RequestCancellation();
+        }
+        SECTION("withdrawn after capture") {}
+        auto result = NpcDialogueTurn::Capture(scenario.request, scenario.route, grant, scenario.facts, scenario.cues, scenario.fallback,
+                                               Scenario::Deadline);
+        REQUIRE(result.HasValue());
+        auto turn = std::move(result).Value();
+        CHECK(turn.Context(scenario.request, grant, 1, {}).has_value() == !disclosure.Token().IsCancellationRequested());
+        disclosure.RequestCancellation();
+        CHECK_FALSE(turn.Context(scenario.request, grant, 1, {}));
+
+        CancellationSource replacement;
+        grant.lifetime = replacement.Token();
+        CHECK_FALSE(turn.Context(scenario.request, grant, 1, {}));
+        const auto outcome = turn.Resolve(scenario.request, grant, 1, {}, NpcDialogueReply{scenario.request, scenario.selected, true});
+        CHECK(outcome.status == NpcDialogueStatus::Fallback);
+        CHECK(outcome.cue == scenario.fallback);
+    }
+
     TEST_CASE("NPC dialogue admits an authored cue exactly once", "[ai][npc-dialogue]") {
         const Scenario scenario;
         auto result = scenario.Capture();
@@ -240,15 +265,19 @@ namespace Horo::AI {
         CancellationSource approval;
         const NpcDialogueProviderBinding binding{scenario.route, scenario.request.providerGeneration, std::make_shared<int>(1), provider,
                                                  approval.Token()};
-        auto captured = scenario.Capture();
+        CancellationSource disclosure;
+        auto grant = scenario.grant;
+        grant.lifetime = disclosure.Token();
+        auto captured = NpcDialogueTurn::Capture(scenario.request, scenario.route, grant, scenario.facts, scenario.cues, scenario.fallback,
+                                                 Scenario::Deadline);
         REQUIRE(captured.HasValue());
-        auto queued = NpcDialogueJob::Start(jobs, std::move(captured).Value(), scenario.request, scenario.grant, binding, 1,
+        auto queued = NpcDialogueJob::Start(jobs, std::move(captured).Value(), scenario.request, grant, binding, 1,
                                             std::chrono::steady_clock::now() + 5s, {});
         REQUIRE(queued.HasValue());
         auto job = std::move(queued).Value();
         std::optional<NpcDialogueOutcome> outcome;
         SECTION("the owner polls with fewer disclosed fields") {
-            auto revoked = scenario.grant;
+            auto revoked = grant;
             revoked.fields = {};
             outcome = job.Poll(scenario.request, revoked, 1);
             release.set_value();
@@ -258,10 +287,17 @@ namespace Horo::AI {
             approval.RequestCancellation();
             release.set_value();
             jobs.Shutdown(ShutdownPolicy::Drain);
-            outcome = job.Poll(scenario.request, scenario.grant, 1);
+            outcome = job.Poll(scenario.request, grant, 1);
+        }
+        SECTION("field disclosure ends before dispatch while the endpoint stays approved") {
+            disclosure.RequestCancellation();
+            release.set_value();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            CHECK_FALSE(approval.Token().IsCancellationRequested());
+            outcome = job.Poll(scenario.request, grant, 1);
         }
         SECTION("the owner reaches the exclusive deadline before dispatch") {
-            outcome = job.Poll(scenario.request, scenario.grant, Scenario::Deadline);
+            outcome = job.Poll(scenario.request, grant, Scenario::Deadline);
             release.set_value();
             jobs.Shutdown(ShutdownPolicy::Drain);
         }

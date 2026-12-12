@@ -96,6 +96,7 @@ namespace Horo::App {
             std::array<AI::NpcDialogueFactId, AI::NpcDialogueTurn::MaximumFacts> fields;
             std::size_t count;
             CancellationToken approval;
+            CancellationToken grantLifetime;
 
             /** @brief Captures field identities only from the already admitted, bounded projection. */
             ProviderDisclosure(const AI::NpcDialogueGrant &grant, std::span<const AI::NpcDialogueFact> projection,
