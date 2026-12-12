@@ -130,6 +130,41 @@ namespace Horo::Editor {
         CHECK(fixture.document.Snapshot().revision == initial.revision);
     }
 
+    TEST_CASE("Prefab creation rejects portable registry collisions before writing either file", "[prefab][creation][native]") {
+        Creation fixture;
+        const auto existing = ScenePrefabRecord(PrefabAsset(91).Asset(), "Tree");
+        REQUIRE(fixture.registry.Publish({existing}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const auto pinned = fixture.registry.Snapshot();
+        const auto before = fixture.document.Snapshot();
+        REQUIRE(std::filesystem::create_directory(fixture.root / "assets/prefabs"));
+        const bool fork = GENERATE(false, true);
+        const auto draft = ScenePrefabDocument(existing.id, {{.localId = {0}, .name = "Tree"}});
+        const auto create = [&] {
+            if (fork)
+                return CreatePrefabFork(draft, fixture.root, fixture.destination, fixture.asset, pinned, fixture.mutations, fixture.files);
+            return fixture.Run();
+        };
+
+        // Keep the registered path absent on disk so the check is independent of native filesystem case rules.
+        fixture.destination = fixture.root / "assets/prefabs" / GENERATE("tree.prefab", "Tree.prefab");
+        const auto rejected = create();
+        fixture.CheckUncommitted(rejected);
+        CHECK(rejected.error->code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+        CHECK(fixture.files.writes == 0);
+        CHECK_FALSE(std::filesystem::exists(fixture.destination));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::path{fixture.destination}.concat(".horo")));
+        CHECK(fixture.document.State() == before.state);
+        CHECK(fixture.document.Revision() == before.revision);
+        CHECK_FALSE(fixture.document.IsDirty());
+        CHECK_FALSE(fixture.history.CanUndo());
+        CHECK_FALSE(fixture.history.CanRedo());
+        CHECK(fixture.registry.Snapshot().Revision() == pinned.Revision());
+
+        fixture.destination = fixture.root / "assets/prefabs/tree-copy.prefab";
+        REQUIRE(create().committed);
+        CHECK(fixture.files.writes == 2);
+    }
+
     TEST_CASE("Prefab exclusive publication failures preserve original dirty state history and authored subtree",
               "[prefab][creation][native]") {
         const auto failAt = GENERATE(1U, 2U);

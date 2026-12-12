@@ -24,6 +24,12 @@ namespace Horo::Assets {
      */
     [[nodiscard]] Result<AssetRecord> DecodeAssetIdentitySidecar(std::string_view sourcePath, std::string_view contents);
 
+    /** @brief Checks whether a new source would collide under the registry's portable path rules.
+     * @param registry Pinned registry to inspect. @param sourcePath Normalized project-relative UTF-8 path.
+     * @return True for an exact or case-equivalent registered path, independent of native file existence.
+     */
+    [[nodiscard]] bool HasPortableSourcePathConflict(const AssetRegistrySnapshot &registry, std::string_view sourcePath) noexcept;
+
     /** @brief Outcome of a complete registry candidate build. */
     enum class AssetRegistryBuildStatus : std::uint8_t {
         Complete,
