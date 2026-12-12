@@ -1079,6 +1079,18 @@ per call with optional full loop. Plans may share a mono cell across outputs
 or instantiate independent nodes. Each kernel declares state, scratch and
 per-sample work. No callback view is retained.
 
+`CompiledSoundGenerator::Compile` accepts a schema 1 audio-domain snapshot
+and returns a detached plan with canonical little-endian HSNG bytes for
+host fingerprinting. An input pin is a stable node ID and ordinal. A node
+has one output. Tone consumes a frequency scalar at pin zero. Scale consumes
+an audio signal then a scalar. Sum and product require two audio signals.
+Control values are finite and frequency intervals stay within Nyquist.
+All terminals must reach the ordered mono or stereo outputs. A shared
+output cell explicitly duplicates one signal. The lowest ready node ID
+wins ties. Each sample dependency pins a clip, digest and same-rate length.
+The host supplies resolved resources and owns publication. Unknown revisions
+fail admission until explicitly migrated. No earlier authored schema exists.
+
 The baseline graph is an acyclic typed signal/control plan. Its compiler uses
 canonical node and link IDs for order, resolves dependencies, constants, layout/
 rate adapters and fixed instance/scratch storage, and rejects hidden/unbounded
