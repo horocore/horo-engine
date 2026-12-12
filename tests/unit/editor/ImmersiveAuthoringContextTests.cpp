@@ -591,6 +591,7 @@ namespace Horo::Editor {
                 RepublishedEdit,
                 RepublishedDuringInspection,
                 RepublishedDuringStaging,
+                DetachedDuringStaging,
                 Revoked,
                 Implicit
             };
@@ -615,6 +616,9 @@ namespace Horo::Editor {
             }
             SECTION("viewport staging can retire the transfer without changing the Edit generation") {
                 transfer = Transfer::RepublishedDuringStaging;
+            }
+            SECTION("dropping the last workspace owner during Simulate handoff withholds the preview ID") {
+                transfer = Transfer::DetachedDuringStaging;
             }
             SECTION("revocation cannot be followed by a Simulate handoff") {
                 transfer = Transfer::Revoked;
@@ -840,6 +844,18 @@ namespace Horo::Editor {
                     CHECK(staged == 0);
                     return;
                 }
+                if (transfer == Transfer::DetachedDuringStaging) {
+                    afterStaging = [&] {
+                        endpoint.reset();
+                    };
+                    const auto rejected = owner.StageSceneCandidate(*current, *editCatalog, *candidate);
+                    REQUIRE(rejected.HasError());
+                    CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::OwnerUnavailable.code.Value());
+                    CHECK(staged == 1);
+                    REQUIRE(viewportAuthority);
+                    CHECK_FALSE(viewportAuthority());
+                    return;
+                }
                 if (transfer == Transfer::RepublishedDuringStaging) {
                     beforeStaging = [&] {
                         const auto observed = owner.Publish(edit, {});
@@ -916,6 +932,20 @@ namespace Horo::Editor {
                 CHECK(review.Status() == ContextDenied);
                 return;
             }
+            SECTION("dropping the last workspace owner during publication withholds the preview ID") {
+                afterStaging = [&] {
+                    endpoint.reset();
+                };
+                const auto rejected = review.StageScenePreview(*context);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::OwnerUnavailable.code.Value());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK_FALSE(viewportAuthority());
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 0);
+                return;
+            }
             SECTION("a retired workspace endpoint cannot return a pending review ID") {
                 afterStaging = [&] {
                     endpoint->retire();
@@ -951,6 +981,16 @@ namespace Horo::Editor {
 
             REQUIRE(review.IsScenePreviewPending());
             CHECK(pendingReads == 1);
+            SECTION("a pending read cannot keep a detached workspace alive") {
+                duringPendingRead = [&] {
+                    endpoint.reset();
+                };
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK_FALSE(viewportAuthority());
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 2);
+                return;
+            }
             SECTION("disconnect while the workspace confirms a pending ID withdraws the review") {
                 duringPendingRead = [&] {
                     CHECK(session.Close().HasValue());

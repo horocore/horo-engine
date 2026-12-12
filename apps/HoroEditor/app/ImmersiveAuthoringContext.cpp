@@ -196,7 +196,7 @@ namespace Horo::Editor {
         using Output = Result<std::uint64_t>;
         if (current.Identity().mode != ImmersiveAuthoringMode::Edit)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
-        const auto scene = scene_.lock();
+        auto scene = scene_.lock();
         if (!scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
         if (stagedPreview_ || staging_)
@@ -216,6 +216,10 @@ namespace Horo::Editor {
             StageEditorScenePlan(*scene, intent.name, nlohmann::json::parse(intent.argumentsJson, nullptr, false), std::move(authorized));
         if (preview.HasError())
             return preview;
+        // The staging callback can drop the workspace's last endpoint reference while our borrow keeps it alive.
+        scene.reset();
+        if (scene_.expired())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
         stagedPreview_ = preview.Value();
         staging.Commit();
         return preview;
@@ -224,15 +228,17 @@ namespace Horo::Editor {
     /** @copydoc ImmersivePlanReview::IsScenePreviewPending */
     bool ImmersivePlanReview::IsScenePreviewPending() const noexcept {
         const auto id = stagedPreview_;
-        const auto scene = scene_.lock();
+        auto scene = scene_.lock();
         if (!id || !scene || scene->owner != std::this_thread::get_id() || !scene->isSceneReviewPending ||
             scene->lifetime.IsCancellationRequested() || Status() != Agent::AgentTurnStatus::Completed)
             return false;
         try {
             const auto pending = scene->isSceneReviewPending(*id);
             // The workspace can still hold its review ID while the participant disconnects.
-            return pending.HasValue() && pending.Value() && !scene->lifetime.IsCancellationRequested() &&
-                   Status() == Agent::AgentTurnStatus::Completed;
+            if (!pending.HasValue() || !pending.Value() || scene->lifetime.IsCancellationRequested())
+                return false;
+            scene.reset();
+            return !scene_.expired() && Status() == Agent::AgentTurnStatus::Completed;
         } catch (...) {
             return false;
         }
@@ -548,7 +554,7 @@ namespace Horo::Editor {
             !catalog.context_.SharesGeneration(current) || !catalog.catalog_ || !candidate.sourceAuthority_ ||
             !candidate.sourceAuthority_())
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
-        const auto scene = catalog.scene_.lock();
+        auto scene = catalog.scene_.lock();
         if (!scene || candidate.scene_.lock() != scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
         const auto inspected = catalog.catalog_->Inspect(candidate.intent_);
@@ -569,6 +575,9 @@ namespace Horo::Editor {
                                           std::move(authorized));
         if (staged.HasError())
             return staged;
+        scene.reset();
+        if (catalog.scene_.expired())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
         if (transfer.IsCancellationRequested())
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         editTransferSource_ = 0;
