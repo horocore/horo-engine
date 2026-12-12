@@ -266,6 +266,25 @@ The journal holds no producer callbacks or borrowed requests. It grants no
 permission to revive revoked clients, reconstruct a different world or
 restore a standalone Character checkpoint.
 
+For a fixed Physics query publication, the host may instead reserve
+`PrepareSpawnReplay` at tick zero with history explicitly enabled. The
+reservation includes the authored descriptors, initial poses, frame table
+and command storage in the retained byte limit. Frame count also obeys
+the checkpoint count limit. `ReplayFromSpawn` accepts a complete prefix up
+to the configured resimulation tick limit and the source's completed tick.
+It spawns a fresh private Character generation, checks initial placement,
+remaps every source handle and executes the ordinary fixed-step solver.
+The temporary world uses the captured world capacities and per-tick work
+limits. Cancellation or an invalid frame discards all candidate output.
+Only terminal observations keyed to the source roster leave the operation.
+
+This profile evaluates recorded movement against one unchanged Physics view.
+The host supplies all motion through those commands. External teleports,
+changing Physics publications, independent platform targets, peer clipping,
+pushes and external Animation streams require their own histories and fall
+outside this profile. It does not install state, restore an arbitrary
+checkpoint or publish events into the live world.
+
 [ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md)
 uses this contract only for an explicitly admitted `RollbackResimulation` provider
 closure. `NonPredicted` and `LocalPrediction` do not construct Character checkpoint

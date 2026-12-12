@@ -40,6 +40,16 @@ namespace Horo::Character::Detail {
             commands_.resize(commands);
         }
 
+        /** @brief Exact authored spawn recipe for the optional fixed-view replay profile. */
+        struct Spawn final {
+            CharacterControllerHandle source;
+            CharacterControllerDescriptor descriptor;
+            Math::Vec3 position;
+            Math::Quaternion heading;
+        };
+
+        CharacterWorldDescriptor initial_;
+        std::vector<Spawn> roster_;
         const std::uint32_t frameLimit_;
         const std::uint32_t commandLimit_;
         std::vector<Frame> frames_;
@@ -53,6 +63,16 @@ namespace Horo::Character::Detail {
         [[nodiscard]] std::size_t Size() const noexcept {
             return frames_.size();
         }
+    };
+
+    /** @brief Detached replay observations keyed to the original roster. No state installation authority. */
+    struct CharacterReplayEndpoint final {
+        CharacterControllerHandle source;
+        Math::Vec3 position;
+        Math::Quaternion heading;
+        Math::Vec3 velocity;
+        CharacterStance stance{};
+        bool grounded{};
     };
 
     /** @brief Scene-authored ordering key bound to one exact controller generation for this attempt. */
@@ -91,6 +111,27 @@ namespace Horo::Character::Detail {
         [[nodiscard]] static Result<void> Rebase(CharacterWorld &world, CharacterWorldDescriptor expected,
                                                  CharacterPublishedTick publication, Math::Vec3 delta, std::uint64_t origin,
                                                  std::uint64_t revision);
+
+        /** @brief Reserve a movement journal with a replayable authored spawn recipe on a fixed Physics view.
+         * @param world Active, fully spawned owner before tick one.
+         * @param frames Maximum recorded ticks. @param commands Total retained commands.
+         * @return Journal including the original roster, or a typed lifecycle, profile or budget rejection.
+         */
+        [[nodiscard]] static Result<std::unique_ptr<CharacterMovementJournal>> PrepareSpawnReplay(const CharacterWorld &world,
+                                                                                                  std::uint32_t frames,
+                                                                                                  std::uint32_t commands);
+
+        /** @brief Rerun a recorded prefix from authored spawn without changing either owner.
+         * @param world Live source. @param physics Unchanged paired query publication.
+         * @param history Complete movement frames beginning at tick one.
+         * @param through Last included tick. @param lifetime Checked between spawn and tick operations.
+         * @return All terminal observations in source slot order or a typed error with no partial output.
+         */
+        [[nodiscard]] static Result<std::vector<CharacterReplayEndpoint>> ReplayFromSpawn(const CharacterWorld &world,
+                                                                                          Physics::PhysicsWorld &physics,
+                                                                                          const CharacterMovementJournal &history,
+                                                                                          std::uint64_t through,
+                                                                                          const CancellationToken &lifetime = {});
 
         /** @brief Reserves a finite coordinator-owned journal within the world's command capacity.
          * @param world Active owner. @param frames Maximum ticks. @param commands Total movement records.

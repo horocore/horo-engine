@@ -270,6 +270,12 @@ namespace Horo::Character {
         const CharacterFixedTickInput input{.tick = tick, .sceneGeneration = impl.descriptor.sceneGeneration, .fixedDelta = delta};
         if (auto valid = ValidateTickAdmission(impl, input); valid.HasError())
             return valid;
+        if (!history.roster_.empty()) {
+            if (history.initial_ != impl.descriptor)
+                return Result<void>::Failure(MakeError(CharacterErrors::CapabilityStale));
+            if (history.frames_.empty() && tick != 1)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+        }
         if (!history.frames_.empty()) {
             const auto &last = history.frames_.back();
             if (last.owner.identity != impl.descriptor.identity)

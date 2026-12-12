@@ -76,7 +76,9 @@ namespace Horo::Character {
             Physics::CollisionProfileId profile;
             Physics::PhysicsQueryChannelId channel;
 
-            NativeScene(const Recipe &source, const bool reverse, std::uint32_t impulseCapacity = 0) : recipe(source) {
+            NativeScene(const Recipe &source, const bool reverse, std::uint32_t impulseCapacity = 0,
+                        CharacterWorldHistoryBudgets history = {})
+                : recipe(source) {
                 auto settings = Physics::Test::SmallWorldSettings().Values();
                 settings.world.gravity = {};
                 const auto policy = ControllerDescriptor({61, WorldId(), PhysicsWorldId(), 1, 101, 1});
@@ -118,6 +120,7 @@ namespace Horo::Character {
                 owner.physicsSnapshotRevision = physics->PublishedTick().publicationRevision;
                 CharacterWorldSettingsDescriptor configuration;
                 configuration.capacities.maximumControllers = recipe.controllers;
+                configuration.history = history;
                 if (impulseCapacity)
                     configuration.capacities.maximumStagedImpulses = impulseCapacity;
                 configuration.work.maximumQueriesPerTick = 512;
@@ -410,6 +413,98 @@ namespace Horo::Character {
                 return query;
             }
         };
+
+        TEST_CASE("Replay from spawn restores a command prefix against a pinned native floor without publishing live effects",
+                  "[physics][native][character][spawn-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, true, 0, {4, 65536, 3});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto physicsTick = physics.PublishedTick();
+            const auto delta = Duration::FromNanoseconds(100'000'000);
+            auto history = Access::PrepareSpawnReplay(world, 4, 8).Value();
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 1), CharacterErrors::CommandOrderInvalid);
+            std::array<std::array<CharacterLocomotionSnapshot, 2>, 3> samples{};
+            for (std::uint64_t tick = 1; tick <= 4; ++tick) {
+                std::array<CharacterMovementRequest, 2> commands{};
+                for (std::size_t i = 0; i < commands.size(); ++i) {
+                    commands[i] = Movement(scene.controllers[i], tick, tick == 1 ? 1 : tick - 1);
+                    commands[i].desiredVelocityMetersPerSecond = Math::Vec3{i == 0 ? 1.F : -1.F, 0, 0};
+                }
+                const auto frame = std::span{commands}.first(tick == 2 ? 0 : commands.size());
+                REQUIRE(Access::Record(world, *history, tick, delta, frame).HasValue());
+                for (const auto &command : frame)
+                    REQUIRE(world.QueueMovementCommand(command).HasValue());
+                auto input = FixedTick(tick);
+                input.fixedDelta = delta;
+                input.query = scene.Query(tick);
+                REQUIRE(world.AdvanceFixedTick(input).HasValue());
+                if (tick <= samples.size()) {
+                    for (std::size_t i = 0; i < samples.front().size(); ++i)
+                        samples[tick - 1][i] = world.ControllerLocomotionSnapshot(scene.controllers[i]).Value();
+                }
+            }
+            const auto current = world.PublishedTick();
+            const auto live = world.ControllerLocomotionSnapshot(scene.controllers[0]).Value();
+            RequireError(Access::PrepareSpawnReplay(world, 1, 1), CharacterErrors::InvalidState);
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 4), CharacterErrors::CapacityExceeded);
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 0), CharacterErrors::CommandOrderInvalid);
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 3, cancelled.Token()), Physics::PhysicsErrors::QueryCancelled);
+            for (std::uint64_t tick = 1; tick <= 3; ++tick) {
+                const auto result = Access::ReplayFromSpawn(world, physics, *history, tick);
+                if (result.HasError())
+                    UNSCOPED_INFO(result.ErrorValue().message);
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().size() == 2);
+                for (std::size_t i = 0; i < 2; ++i) {
+                    const auto &endpoint = result.Value()[1 - i];
+                    CHECK(endpoint.source == scene.controllers[i]);
+                    CHECK(endpoint.grounded);
+                    CHECK(endpoint.stance == samples[tick - 1][i].stance);
+                    CHECK(endpoint.velocity == samples[tick - 1][i].movement.achievedVelocityMetersPerSecond);
+                    CHECK(endpoint.heading == samples[tick - 1][i].transform.heading);
+                    CHECK(endpoint.position == samples[tick - 1][i].transform.position);
+                    if (tick == 3)
+                        CHECK(endpoint.position.x == Catch::Approx(i == 0 ? -0.05F : 0.05F).margin(0.00001F));
+                }
+            }
+            CHECK(physics.PublishedTick().publicationRevision == physicsTick.publicationRevision);
+            REQUIRE(
+                physics.AdvanceFixedTick({.simulationTick = 2, .sceneGeneration = 61, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 1), CharacterErrors::QuerySnapshotStale);
+            CHECK(world.PublishedTick() == current);
+            const auto after = world.ControllerLocomotionSnapshot(scene.controllers[0]).Value();
+            CHECK(after.transform.position == live.transform.position);
+            CHECK(after.stateRevision == live.stateRevision);
+            CHECK(history->Size() == 4);
+        }
+
+        TEST_CASE("Spawn replay honors explicit enablement, retained bytes and frame limits before reserving storage",
+                  "[physics][native][character][spawn-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const auto &recipe = *Find(ReferenceScene::Flat);
+            SECTION("History is disabled by default") {
+                NativeScene disabled(recipe, false);
+                RequireError(Access::PrepareSpawnReplay(*disabled.character, 1, 1), CharacterErrors::OperationUnsupported);
+            }
+            SECTION("Retained bytes include roster storage") {
+                NativeScene small(recipe, false, 0, {2, 2, 1});
+                RequireError(Access::PrepareSpawnReplay(*small.character, 1, 0), CharacterErrors::CapacityExceeded);
+            }
+            SECTION("Frame capacity is independent of the requested replay horizon") {
+                NativeScene limited(recipe, false, 0, {2, 65536, 1});
+                RequireError(Access::PrepareSpawnReplay(*limited.character, 3, 0), CharacterErrors::CapacityExceeded);
+                auto history = Access::PrepareSpawnReplay(*limited.character, 2, 0).Value();
+                RequireError(Access::ReplayFromSpawn(*limited.character, *limited.physics, *history, 1),
+                             CharacterErrors::CommandOrderInvalid);
+                CHECK(limited.character->PublishedTick().completedTick == 0);
+            }
+        }
 
         TEST_CASE("Character reference query cancellation retains the complete prior multi-tick publication",
                   "[physics][native][character-reference][cancellation]") {
