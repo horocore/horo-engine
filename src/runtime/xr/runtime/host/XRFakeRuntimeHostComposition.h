@@ -43,7 +43,7 @@ namespace Horo::XR::RuntimeInternal {
          */
         [[nodiscard]] Result<XRDeviceId> ObserveDevice(const XRSessionId &session, XRTrackedDeviceRole role, XRTrackedDeviceState state,
                                                        XRTrackedDeviceCapabilities capabilities);
-        /** @brief Revoke the current publication on a failed host sampling/binding opportunity; no other owner changes. */
+        /** @brief Withdraw tracking and reject observations and publication until a new frame supplies a sample time. */
         void RevokeTracking() noexcept;
         [[nodiscard]] std::span<const XRTrackedDeviceRecord> Devices() const noexcept;
         /** @brief Borrow current immutable evidence until the next owner operation; never grants capture consent. */

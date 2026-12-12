@@ -175,6 +175,34 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(host.Current()->HandJoints().empty());
     }
 
+    TEST_CASE("Revoking fake tracking closes the sample until a new frame arrives", "[xr][fake][hands]") {
+        XRFakeRuntimeHostComposition host;
+        const auto session = Activate(host);
+        Focus(host, session);
+        PublishHand(host, session);
+        REQUIRE(host.Current());
+        const auto previous = host.Devices().front();
+        const auto time = Pose(session, 100).time;
+
+        host.RevokeTracking();
+        CHECK_FALSE(host.Current());
+        const auto disconnect = host.ObserveDevice(session, previous.role, XRTrackedDeviceState::Disconnected, previous.capabilities);
+        CHECK(ErrorIs(disconnect, XRErrors::OperationUnavailable));
+        CHECK(ErrorIs(host.ObserveSources(session, time, {}), XRErrors::OperationUnavailable));
+        const TrackingPublicationRequest
+            request{time, Origin(), XRTrackingFocusState::Focused, XRTrackingVisibilityState::Visible, XRTrackingState::TrackingLost, 0,
+                    {},   {}};
+        CHECK(ErrorIs(host.Publish(session, request), XRErrors::OperationUnavailable));
+        CHECK_FALSE(host.Current());
+        REQUIRE(host.Devices().size() == 1);
+        CHECK(host.Devices().front() == previous);
+
+        PublishHand(host, session, 200);
+        REQUIRE(host.Current());
+        CHECK(host.Current()->SampledAt() == Pose(session, 200).time.runtimeSample);
+        CHECK(host.Devices().front().id == previous.id);
+    }
+
     TEST_CASE("Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence", "[xr][fake][hands]") {
         XRFakeRuntimeHostComposition host;
         const auto session = Activate(host);

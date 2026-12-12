@@ -146,8 +146,10 @@ namespace Horo::XR::RuntimeInternal {
     }
 
     void XRFakeRuntimeHostComposition::RevokeTracking() noexcept {
-        if (std::this_thread::get_id() == lane_ && !busy_ && active_.tracking)
+        if (std::this_thread::get_id() == lane_ && !busy_ && active_.tracking) {
+            sampledAt_ = {};
             active_.tracking->Revoke();
+        }
     }
 
     std::span<const XRTrackedDeviceRecord> XRFakeRuntimeHostComposition::Devices() const noexcept {
