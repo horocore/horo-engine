@@ -64,20 +64,25 @@ namespace Horo::Runtime::Ui {
                    (active.cue.kind == CaptionCueKind::Dialogue || appearance.showSoundDescriptions);
         }
 
-        /** @brief Rejects duplicate, foreign or independently re-created catalog input before any paint extraction. */
-        bool ValidPreparedSources(const CaptionTimeline &timeline, const std::span<const CaptionPaintCue> prepared) noexcept {
+        /** @brief Validate all supplied sources before visibility filtering or safe-area placement can skip them. */
+        Result<void> ValidatePreparedSources(const UiElementTree &tree, const CaptionTimeline &timeline,
+                                             const CaptionAppearance &appearance, const Sha256Digest &localization,
+                                             const std::span<const CaptionPaintCue> prepared) {
             for (std::size_t i = 0; i < prepared.size(); ++i) {
                 const auto &entry = prepared[i];
                 const auto active = std::ranges::find_if(timeline.Cues(), [&](const auto &value) {
                     return value.cue.id == entry.measured.cue;
                 });
-                if (active == timeline.Cues().end() || !entry.catalog || entry.catalog != active->catalog)
-                    return false;
+                if (active == timeline.Cues().end() || !entry.catalog || entry.catalog != active->catalog ||
+                    entry.appearance != appearance || entry.localization != localization)
+                    return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
                 for (std::size_t j = 0; j < i; ++j)
                     if (prepared[j].measured.cue == entry.measured.cue)
-                        return false;
+                        return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
+                if (tree.Get(entry.element).HasError())
+                    return Result<void>::Failure(MakeError(UiErrors::RenderCommandInvalid));
             }
-            return true;
+            return Result<void>::Success();
         }
     }  // namespace
 
@@ -160,19 +165,16 @@ namespace Horo::Runtime::Ui {
         std::array<CaptionMeasuredCue, MaximumCaptionCues> measured{};
         std::size_t visibleCount = 0;
         if (appearance.enabled) {
-            if (!ValidPreparedSources(timeline, prepared))
-                return Output::Failure(MakeError(UiErrors::CaptionInvalid));
+            if (const auto sources = ValidatePreparedSources(tree, timeline, appearance, localization, prepared); sources.HasError())
+                return Output::Failure(sources.ErrorValue());
             for (const auto &active : timeline.Cues()) {
                 if (!Visible(active, timeline, appearance))
                     continue;
                 const auto text = std::ranges::find_if(prepared, [&](const auto &entry) {
                     return entry.measured.cue == active.cue.id;
                 });
-                if (text == prepared.end() || text->appearance != appearance || text->localization != localization)
+                if (text == prepared.end())
                     return Output::Failure(MakeError(UiErrors::CaptionInvalid));
-                // Unplaced cues emit no draw commands, so extraction cannot validate their retained elements.
-                if (tree.Get(text->element).HasError())
-                    return Output::Failure(MakeError(UiErrors::RenderCommandInvalid));
                 measured[visibleCount++] = text->measured;
             }
         }

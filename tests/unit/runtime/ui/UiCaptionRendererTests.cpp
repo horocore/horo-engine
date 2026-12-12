@@ -137,6 +137,61 @@ namespace Horo::Runtime::Ui {
         REQUIRE(disabled.Value().snapshot.Commands().empty());
     }
 
+    TEST_CASE("Re-enabled captions reject stale prepared sources even when the affected cue does not paint",
+              "[runtime_ui][captions][render]") {
+        CaptionPaintFixture fixture;
+        fixture.appearance.showSoundDescriptions = true;
+        fixture.Enqueue();
+        fixture.Enqueue({1, 2}, CaptionCueKind::Sound);
+        fixture.Enqueue({1, 3}, CaptionCueKind::Dialogue, 20);
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        const UiLogicalRect viewport{{}, {1280 * 64, 720 * 64}};
+        const auto render = [&](const std::uint64_t revision, const std::span<const CaptionPaintCue> prepared) {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(revision), viewport, fixture.timeline, fixture.appearance,
+                                   fixture.localization, prepared);
+        };
+        std::array prepared{fixture.Prepare(), fixture.Prepare({1, 2})};
+        REQUIRE(render(1, prepared).Value().layout.count == 2);
+        fixture.appearance.enabled = false;
+        const auto disabled = render(2, prepared);
+        REQUIRE(disabled.HasValue());
+        CHECK(disabled.Value().snapshot.Commands().empty());
+
+        fixture.appearance.enabled = true;
+        fixture.appearance.showSoundDescriptions = false;
+        const auto *error = &UiErrors::CaptionInvalid;
+        SECTION("the filtered sound still has the old preferences") {
+            CHECK(prepared[1].appearance.showSoundDescriptions);
+        }
+        SECTION("a pending line was prepared for the old locale") {
+            prepared[1] = fixture.Prepare({1, 3});
+            fixture.localization.bytes[0] = 2;
+        }
+        SECTION("a pending line refers to a recycled element") {
+            prepared[1] = fixture.Prepare({1, 3});
+            ++prepared[1].element.generation;
+            error = &UiErrors::RenderCommandInvalid;
+        }
+        SECTION("a new playback session reused the same sequence numbers") {
+            REQUIRE(fixture.timeline.Reset(2).HasValue());
+            fixture.queue = CaptionCueQueue::Create(2, *fixture.queue->Catalog()).Value();
+            fixture.Enqueue({2, 1});
+            fixture.Enqueue({2, 2}, CaptionCueKind::Sound);
+            fixture.timeline.BeginFrame(10);
+            REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+            prepared[1] = fixture.Prepare({1, 2});
+        }
+        prepared[0] = fixture.Prepare(fixture.timeline.Cues().front().cue.id);
+        RequireError(render(3, prepared), *error);
+        const auto retried = render(3, std::span{prepared}.first(1));
+        REQUIRE(retried.HasValue());
+        CHECK(retried.Value().layout.count == 1);
+        CHECK(retried.Value().snapshot.Commands().size() == 2);
+        CHECK(disabled.Value().snapshot.Commands().empty());
+    }
+
     TEST_CASE("Caption presenter rejects foreign catalog leases duplicates and invalid glyphs", "[runtime_ui][captions][render]") {
         CaptionPaintFixture fixture;
         fixture.Enqueue();
