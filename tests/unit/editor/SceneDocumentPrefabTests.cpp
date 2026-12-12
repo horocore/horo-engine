@@ -445,7 +445,7 @@ namespace {
 
         const auto converted = ConvertSceneDocumentToRuntime(document, Runtime::SceneDefinitionId{8}, resolver, ScenePrefabLimits());
         REQUIRE(converted.HasError());
-        REQUIRE(converted.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyGraphInvalid.code.Value());
+        REQUIRE(converted.ErrorValue().code.Value() == Prefab::PrefabErrors::CyclicComposition.code.Value());
     }
 
     TEST_CASE("Broken prefab projection retains repairable authored identity and complete failure context",

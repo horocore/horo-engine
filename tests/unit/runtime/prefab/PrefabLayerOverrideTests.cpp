@@ -235,6 +235,29 @@ TEST_CASE("Variant preflight admits the exact eight-edge boundary and rejects th
     CHECK(Speed(accepted, Object()) == 10.0);
 }
 
+TEST_CASE("A variant cycle below the root retains the full path in either source order", "[prefab][override][cycle]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    graph.AddParent(92, 93, Revision(93));
+    graph.AddParent(93, 94, Revision(94));
+    graph.AddParent(94, 93, Revision(93));
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto rejected = graph.Snapshot().ResolveOverrides(Id(92), instance, Limits());
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
+    const auto &edges = rejected.ErrorValue().diagnostics;
+    REQUIRE(edges.size() == 3);
+    CHECK(edges[0].message == "VariantParent " + Id(92).ToString() + " -> " + Id(93).ToString());
+    CHECK(edges[1].message == "VariantParent " + Id(93).ToString() + " -> " + Id(94).ToString());
+    CHECK(edges[2].message == "VariantParent " + Id(94).ToString() + " -> " + Id(93).ToString());
+
+    std::ranges::reverse(graph.sources);
+    const auto reordered = graph.Snapshot().Resolve(Id(92), instance, Limits());
+    REQUIRE(reordered.HasError());
+    CheckSameError(rejected.ErrorValue(), reordered.ErrorValue());
+}
+
 TEST_CASE("Mixed dependency cycles are rejected before any source expansion and cancellation leaves accepted values intact",
           "[prefab][override][lifecycle]") {
     using namespace Horo::Prefab;
@@ -246,7 +269,7 @@ TEST_CASE("Mixed dependency cycles are rejected before any source expansion and 
         graph.AddNested(93, 92, Revision(92));
         const auto rejected = graph.Snapshot().Resolve(Id(92), PrefabInstanceId::Create(9).Value(), Limits());
         REQUIRE(rejected.HasError());
-        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DependencyGraphInvalid.code.Value());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
         const auto &edges = rejected.ErrorValue().diagnostics;
         REQUIRE(edges.size() == 2);
         CHECK(edges[0].message == "VariantParent " + Id(92).ToString() + " -> " + Id(93).ToString());

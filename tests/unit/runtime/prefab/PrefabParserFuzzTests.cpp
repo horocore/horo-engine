@@ -340,7 +340,7 @@ namespace Horo::Prefab {
         REQUIRE(cyclic.HasValue());
         const auto rejected = cyclic.Value().Resolve(Test::Asset(4), PrefabInstanceId::Create(41).Value(), Profile());
         REQUIRE(rejected.HasError());
-        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DependencyGraphInvalid.code.Value());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
         const auto repeated = retained.Resolve(Test::Asset(4), PrefabInstanceId::Create(41).Value(), Profile());
         REQUIRE(repeated.HasValue());
         CHECK(std::ranges::equal(repeated.Value().Objects(), before.Objects()));

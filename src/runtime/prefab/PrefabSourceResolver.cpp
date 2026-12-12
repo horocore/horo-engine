@@ -208,7 +208,7 @@ namespace Horo::Prefab {
             if (state.cancellation.IsCancellationRequested())
                 return FailSourceExpansion(state, MakeError(PrefabErrors::Cancelled), sourceAsset);
             if (std::ranges::find(state.active, sourceAsset) != state.active.end())
-                return FailSourceExpansion(state, MakeError(PrefabErrors::DependencyGraphInvalid), sourceAsset);
+                return FailSourceExpansion(state, MakeError(PrefabErrors::CyclicComposition), sourceAsset);
             state.active.push_back(sourceAsset);
             const PopBackGuard activeGuard{state.active};
 
