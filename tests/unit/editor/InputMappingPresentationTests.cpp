@@ -117,6 +117,17 @@ namespace {
             return nullptr;
         }
 
+        /** @brief Routes a secondary press to the same content surface in both ImGui and the raw snapshot. */
+        void PressPointerOverContent() {
+            const auto center = ContentWindow()->InnerClipRect.GetCenter();
+            ImGui::GetIO().AddMousePosEvent(center.x, center.y);
+            Draw(900);
+            REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == ContentWindow());
+            collector.SetPointerPosition(center.x, center.y);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            collector.SetPointerButton(Input::PointerButton::Secondary, true);
+        }
+
         void ActivateButton(std::string_view labelKey, const std::optional<int> binding = {}) {
             const auto &label = kInputMappingTextScope.Text(gui.localization, labelKey);
             auto *window = ContentWindow();
@@ -412,13 +423,7 @@ namespace {
             captured = {.kind = Input::BindingControlKind::GamepadButton, .gamepadButton = Input::GamepadButton::South};
         }
         SECTION("Pointer button") {
-            const auto center = fixture.ContentWindow()->InnerClipRect.GetCenter();
-            ImGui::GetIO().AddMousePosEvent(center.x, center.y);
-            fixture.Draw(900);
-            REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == fixture.ContentWindow());
-            fixture.collector.SetPointerPosition(center.x, center.y);
-            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
-            fixture.collector.SetPointerButton(Input::PointerButton::Secondary, true);
+            fixture.PressPointerOverContent();
             captured = {.kind = Input::BindingControlKind::PointerButton, .pointerButton = Input::PointerButton::Secondary};
         }
         fixture.gui.input.BeginFrame(fixture.collector.Commit());
@@ -437,6 +442,38 @@ namespace {
         REQUIRE(reopened.SetActionMap(actions).HasValue());
         REQUIRE(reopened.ReloadProfile(paths.Value()).HasValue());
         CHECK(reopened.Profile().overrides == saved.Value().overrides);
+    }
+
+    TEST_CASE("Disabled Input Mapping withdraws a pending rebind without saving or resuming it", "[editor][input][gui]") {
+        MappingFixture fixture;
+        fixture.Draw(900);
+        fixture.ActivateRebind(0);
+        fixture.Draw(900);
+        REQUIRE_FALSE(fixture.gui.input.IsContextActive(fixture.workspace));
+        const auto profile = fixture.gui.input.Profile();
+        fixture.collector.BeginFrame(2);
+        SECTION("Keyboard") {
+            fixture.collector.SetKey(Input::Key::D, true);
+        }
+        SECTION("Gamepad") {
+            REQUIRE(fixture.collector.SetGamepadButton(fixture.pad, Input::GamepadButton::South, true));
+        }
+        SECTION("Pointer over the panel") {
+            fixture.PressPointerOverContent();
+        }
+        SECTION("No input while disabled") {}
+        fixture.gui.input.BeginFrame(fixture.collector.Commit());
+        fixture.Draw(900, true);
+        CHECK(fixture.gui.input.Profile() == profile);
+        fixture.collector.BeginFrame(3);
+        fixture.collector.SetKey(Input::Key::B, true);
+        fixture.gui.input.BeginFrame(fixture.collector.Commit());
+        fixture.Draw(900);
+        CHECK(fixture.gui.input.IsContextActive(fixture.workspace));
+        CHECK(fixture.gui.input.Profile() == profile);
+        const auto paths = fixture.resolvePaths({});
+        REQUIRE(paths.HasValue());
+        CHECK_FALSE(std::filesystem::exists(paths.Value().editorUser));
     }
 
     TEST_CASE("Hidden Input Mapping releases its capture without retiring another modal owner", "[editor][input][gui]") {

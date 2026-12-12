@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <concepts>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <utility>
 
 namespace Horo::Editor {
@@ -117,8 +118,9 @@ namespace Horo::Editor {
                                                const ILocalizationService &localization) {
         if (!capture_)
             return;
-        // A gesture belonging to another surface cannot also author a pointer binding here.
-        if (IsPointerGesture(input.Snapshot().pointer) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+        // Raw capture bypasses ImGui buttons. Respect the host's disabled scope and other surfaces' pointer gestures.
+        if ((ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) ||
+            (IsPointerGesture(input.Snapshot().pointer) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))) {
             capture_.reset();
             status_.clear();
             return;
