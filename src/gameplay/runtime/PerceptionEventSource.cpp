@@ -213,7 +213,7 @@ namespace Horo::Gameplay {
     /** @copydoc PerceptionEventSource::ValidateRecipient */
     Result<void> PerceptionEventSource::ValidateRecipient(const AI::PerceptionEventDelivery &delivery,
                                                           const AI::AIPerceptionMemory &memory) const {
-        if (delivery.recipient != memory.Agent() || memory.SceneIncarnation() != binding_.scene.value)
+        if (delivery.simulationTick == 0 || delivery.recipient != memory.Agent() || memory.SceneIncarnation() != binding_.scene.value)
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventInvalid));
         const auto recipient = ai_->Find(delivery.recipient);
         if (recipient.HasError())

@@ -956,6 +956,30 @@ namespace Horo::AI {
             ExpectError(wrongListener.Deliver(0, memory), AIErrors::PerceptionDependencyMissing);
         }
 
+        TEST_CASE("Gameplay cannot publish perception events before the first sensing tick", "[unit][ai][perception][events]") {
+            Fixture fixture;
+            auto memory = fixture.Memory(fixture.recipient);
+            auto record = fixture.Team();
+            SECTION("team message") {}
+            SECTION("damage") {
+                record.delivery.listener = MakeIdentity<PerceptionListenerTypeId>(10);
+                record.delivery.event = DamagePerceptionEvent{fixture.Source(2), {}, 1};
+            }
+            SECTION("proximity contact") {
+                record.delivery.listener = MakeIdentity<PerceptionListenerTypeId>(11);
+                record.delivery.event = ProximityPerceptionEvent{fixture.Source(3), {}};
+            }
+            record.delivery.simulationTick = 0;
+            auto beforeSensing = fixture.Capture(std::span{&record, 1});
+            ExpectError(beforeSensing.Deliver(0, memory), AIErrors::PerceptionEventInvalid);
+            CHECK(memory.StoredCount() == 0);
+
+            record.delivery.simulationTick = 1;
+            auto current = fixture.Capture(std::span{&record, 1});
+            REQUIRE(current.Deliver(0, memory).HasValue());
+            CHECK(memory.StoredCount() == 1);
+        }
+
         TEST_CASE("team memory accepts only captured Gameplay deliveries and cannot forward itself", "[unit][ai][perception][events]") {
             Fixture fixture;
             auto memory = fixture.Memory(fixture.recipient);
