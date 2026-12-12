@@ -53,11 +53,20 @@ namespace Horo::Audio {
             return Result<float>::Success(std::fpclassify(gain) == FP_SUBNORMAL ? 0.0F : gain);
         }
 
+        /** @brief The fixed block and its separately owned metadata share one profile reservation. */
+        std::optional<Error> StorageFailure(const MixerRenderPlan::State &s, const std::size_t bytes) {
+            const auto available = s.profile.maximumStorageBytes - s.storageBytes;
+            if (bytes > available)
+                return AudioErrors::BudgetFailure(AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.mixer_bytes"}, bytes,
+                                                  available);
+            return std::nullopt;
+        }
+
         /** @brief Checked aligned byte charging before any allocation or pointer construction. */
         Result<std::size_t> Reserve(MixerRenderPlan::State &s, const std::size_t bytes) {
             const std::size_t padded = MixerDetail::Align(bytes);
-            if (padded > s.profile.maximumStorageBytes || s.storageBytes > s.profile.maximumStorageBytes - padded)
-                return Result<std::size_t>::Failure(MakeError(AudioErrors::GraphBuildFailed, "Mixer storage budget exceeded."));
+            if (auto failure = StorageFailure(s, padded))
+                return Result<std::size_t>::Failure(std::move(*failure));
             const std::size_t offset = s.storageBytes;
             s.storageBytes += padded;
             return Result<std::size_t>::Success(offset);
@@ -65,8 +74,10 @@ namespace Horo::Audio {
 
         /** @brief Charge a conservative operation bound without overflow. */
         Result<void> ChargeWork(std::uint64_t &operations, const std::uint64_t amount, const MixerCompileProfile &p) {
-            if (amount > p.maximumSampleOperations || operations > p.maximumSampleOperations - amount)
-                return Invalid("Mixer callback-work budget exceeded.");
+            const auto available = p.maximumSampleOperations - operations;
+            if (amount > available)
+                return Result<void>::Failure(AudioErrors::BudgetFailure(
+                    AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.mixer_operations"}, amount, available));
             operations += amount;
             return Result<void>::Success();
         }
@@ -203,9 +214,13 @@ namespace Horo::Audio {
         /** @brief Construct one owned node and plan its fixed state before any callback publication. */
         Result<void> BuildInsert(MixerRenderPlan::State &s, MixerDetail::BusState &bus, const MixerEffectDescriptor &effect,
                                  MixerDSPStrategy strategy, std::uint64_t &work) {
-            if (!strategy.node || strategy.maximumOperationsPerFrame == 0 ||
-                strategy.maximumOperationsPerFrame > s.profile.maximumSampleOperations / s.profile.maximumFrames)
+            if (!strategy.node || strategy.maximumOperationsPerFrame == 0)
                 return Invalid("Mixer factory returned no strategy or no bounded work declaration.");
+            const auto perFrame = s.profile.maximumSampleOperations / s.profile.maximumFrames;
+            if (strategy.maximumOperationsPerFrame > perFrame)
+                return Result<void>::Failure(
+                    AudioErrors::BudgetFailure(AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.dsp_operations_per_frame"},
+                                               strategy.maximumOperationsPerFrame, perFrame));
             MixerDetail::Insert insert;
             insert.descriptor = strategy.node->Descriptor();
             insert.node = std::move(strategy.node);
@@ -300,7 +315,9 @@ namespace Horo::Audio {
         /** @brief Bind pointer arrays to fixed aligned storage and prepare nodes without publishing partial state. */
         Result<void> PrepareStorage(MixerRenderPlan::State &s) {
             if (s.scratchBytes > s.profile.maximumScratchBytes)
-                return Invalid("Mixer DSP scratch budget exceeded.");
+                return Result<void>::Failure(AudioErrors::BudgetFailure(
+                    AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.dsp_scratch_bytes"}, s.scratchBytes,
+                    s.profile.maximumScratchBytes));
             auto scratch = Reserve(s, s.scratchBytes);
             if (scratch.HasError())
                 return Result<void>::Failure(scratch.ErrorValue());
@@ -343,8 +360,8 @@ namespace Horo::Audio {
             if (const auto charged = ChargeWork(work, 768ULL * s.profile.maximumFrames, s.profile); charged.HasError())
                 return charged;
             s.metadataBytes += sizeof(MixerDetail::BusMeter);
-            if (s.metadataBytes > s.profile.maximumStorageBytes - s.storageBytes)
-                return Invalid("Mixer analysis storage budget exceeded.");
+            if (auto failure = StorageFailure(s, s.metadataBytes))
+                return Result<void>::Failure(std::move(*failure));
             s.meteredBus = static_cast<std::size_t>(bus - s.buses.begin());
             s.meter = std::make_unique<MixerDetail::BusMeter>();
             return Result<void>::Success();
@@ -363,11 +380,12 @@ namespace Horo::Audio {
             auto order = Order(asset, s.profile, factory, strategies);
             if (order.HasError())
                 return Result<void>::Failure(order.ErrorValue());
-            std::uint64_t work =
+            const std::uint64_t voiceWork =
                 static_cast<std::uint64_t>(s.profile.maximumVoices) *
                 (s.profile.outputLayout.orderedChannels.size() * s.profile.maximumFrames * 2 +
                  s.profile.outputLayout.orderedChannels.size() * s.profile.outputLayout.orderedChannels.size() + asset.buses.size());
-            if (const Result<void> bound = ChargeWork(work, 0, s.profile); bound.HasError())
+            std::uint64_t work{};
+            if (const Result<void> bound = ChargeWork(work, voiceWork, s.profile); bound.HasError())
                 return bound;
             for (const auto *bus : order.Value()) {
                 if (const Result<void> built = BuildBus(s, *bus, strategies, work); built.HasError())
@@ -383,8 +401,8 @@ namespace Horo::Audio {
             s.sampleOperations = work;
             if (const auto prepared = PrepareStorage(s); prepared.HasError())
                 return prepared;
-            if (s.metadataBytes > s.profile.maximumStorageBytes - s.storageBytes)
-                return Invalid("Mixer mutable routing storage budget exceeded.");
+            if (auto failure = StorageFailure(s, s.metadataBytes))
+                return Result<void>::Failure(std::move(*failure));
             return Result<void>::Success();
         }
     }  // namespace

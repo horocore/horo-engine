@@ -38,6 +38,8 @@ namespace Horo::Audio::Detail {
             const auto shortBudget = ResamplerKernel::Prepare(plan, bytes - 1);
             REQUIRE(shortBudget.HasError());
             REQUIRE(shortBudget.ErrorValue().code.Value() == AudioErrors::ResamplerBudgetExceeded.code.Value());
+            REQUIRE(shortBudget.ErrorValue().diagnostics.size() == 1);
+            CHECK(shortBudget.ErrorValue().diagnostics.front().code.Value() == "audio.budget.resampler_coefficient_bytes");
         }
 
         TEST_CASE("SIMD kernels match the scalar reference at ring and phase boundaries", "[unit][audio][resampler]") {

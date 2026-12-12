@@ -149,6 +149,33 @@ namespace Horo::Audio {
             CheckDecision(request, AudioVoiceAdmissionAction::AdmitVirtual, AudioVoiceAdmissionReason::Virtualized);
         }
 
+        TEST_CASE("Virtual fallback consumes a separate bounded reservation through pause", "[audio][admission][budget]") {
+            using enum AudioVoiceAdmissionReason;
+            using enum AudioVoiceAdmissionAction;
+            std::array voices{Candidate(1), Candidate(2)};
+            voices[1].physical = false;
+            voices[1].snapshot.state = AudioVoiceState::Virtual;
+            auto request = Request(voices, AudioConcurrencyMode::Virtualize);
+            request.maximumPhysicalVoices = 1;
+            request.maximumVirtualVoices = 2;
+            CheckDecision(request, AdmitVirtual, Virtualized);
+            request.maximumVirtualVoices = 1;
+            CheckDecision(request, Reject, VirtualCapacity);
+            voices[1].snapshot.state = AudioVoiceState::Paused;
+            CheckDecision(request, Reject, VirtualCapacity);
+            request.maximumPhysicalVoices = 2;
+            CheckDecision(request, AdmitPhysical, CapacityAvailable);
+            request.maximumVirtualVoices = 0;
+            CheckDecision(request, Reject, VirtualCapacity);
+            voices[1].snapshot.state = AudioVoiceState::Finished;
+            voices[1].snapshot.terminalReason = AudioVoiceTerminalReason::Finished;
+            CheckDecision(request, AdmitPhysical, CapacityAvailable);
+            request.maximumPhysicalVoices = 1;
+            CheckDecision(request, Reject, VirtualCapacity);
+            request.maximumVirtualVoices = MaximumAudioVoiceSlots + 1U;
+            REQUIRE(EvaluateAudioVoiceAdmission(request).HasError());
+        }
+
         TEST_CASE("Voice replacement intersects saturated physical and authored buckets", "[unit][audio][admission]") {
             std::array voices{Candidate(1), Candidate(2), Candidate(3)};
             std::array bucket{voices[1].snapshot, voices[2].snapshot};

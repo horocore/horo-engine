@@ -41,6 +41,7 @@ namespace Horo::Audio {
         AudioConcurrencyTime time;
         std::span<const AudioVoiceAdmissionCandidate> voices;       /**< Strictly handle-ordered complete runtime projection. */
         std::span<const AudioVoiceAdmissionConstraint> constraints; /**< Includes every applicable authored/source-local limit. */
+        std::uint32_t maximumVirtualVoices{MaximumAudioVoiceSlots}; /**< Non-terminal voices without a physical reservation. */
     };
 
     /** @brief Mutually exclusive next action; replacement retires exactly the selected victim. */
@@ -65,7 +66,8 @@ namespace Horo::Audio {
         StopLowestPriority,
         StopFurthest,
         ReplaceOldest,
-        Virtualized
+        Virtualized,
+        VirtualCapacity
     };
 
     /** @brief Immutable decision; only Replace carries an exact generation-safe victim. */
@@ -86,7 +88,8 @@ namespace Horo::Audio {
      * Replacement must free every saturated bucket and, when full, a physical reservation. Terminal,
      * Stopping and protected candidates cannot be stolen. A cooldown always rejects, including when a
      * bucket is also full. An already over-budget projection rejects until the owner reconciles it.
-     * Virtualize only bypasses a physical ceiling; it cannot bypass an instance ceiling or cooldown.
+     * Virtualize can bypass only the physical ceiling. Count every non-terminal nonphysical reservation,
+     * including queued starts and paused virtual playback, against the virtual limit until release or realization.
      * Allow never bypasses a configured ceiling. The caller commits the decision before reevaluating,
      * schedules the victim's stop, and waits for retained render work to retire before reusing storage.
      * No slot is freed, no cursor advances, and no backend or middleware is invoked by evaluation.

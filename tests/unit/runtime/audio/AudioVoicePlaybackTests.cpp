@@ -26,6 +26,19 @@ namespace Horo::Audio {
         using PlaybackTest::Registry;
         using PlaybackTest::Samples;
 
+        TEST_CASE("A rejected resident PCM charge leaves the voice registry available", "[audio][voice_playback][budget]") {
+            auto registry = Registry();
+            Samples samples;
+            auto config = AudioVoicePlaybackConfig{Plan(), {}, 4, 1, 40'000'000};
+            const auto denied = AudioVoicePlayback::Create(registry, samples.Source(), config);
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
+            REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+            CHECK(denied.ErrorValue().diagnostics.front().code.Value() == "audio.budget.resident_bytes");
+            config.maximumStorageBytes = 1'000'000;
+            REQUIRE(AudioVoicePlayback::Create(registry, samples.Source(), config).HasValue());
+        }
+
         TEST_CASE("Resident gain overflow cannot poison a held stop ramp", "[audio][voice_playback][gain]") {
             auto registry = Registry();
             Samples samples;

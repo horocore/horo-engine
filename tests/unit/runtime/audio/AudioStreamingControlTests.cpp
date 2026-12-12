@@ -155,6 +155,24 @@ namespace Horo::Audio::StreamingTests {
         REQUIRE(service->Retire(handle).HasValue());
     }
 
+    TEST_CASE("Streaming slot exhaustion reports a distinct budget and allows reuse after retirement", "[audio][streaming][budget]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto service = Service(jobs, fixture, {1, 1, 4'096});
+        const auto first = service->Admit(Request());
+        REQUIRE(first.HasValue());
+        const auto denied = service->Admit(Request());
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == AudioErrors::StreamCapacityExceeded.code.Value());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().code.Value() == "audio.budget.stream_slots");
+        REQUIRE(service->Retire(first.Value()).HasValue());
+        const auto replacement = service->Admit(Request());
+        REQUIRE(replacement.HasValue());
+        REQUIRE(service->Retire(replacement.Value()).HasValue());
+        CHECK(service->Snapshot().reservedBytes == 0);
+    }
+
     TEST_CASE("Streaming telemetry separates reservation rejection from callback starvation", "[unit][audio][streaming]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;
@@ -162,7 +180,11 @@ namespace Horo::Audio::StreamingTests {
         const auto handle = service->Admit(Request()).Value();
         CHECK(service->Snapshot().activeStreams == 1);
         CHECK(service->Snapshot().reservedBytes == 1'088);
-        CHECK(service->Admit(Request()).HasError());
+        const auto exhausted = service->Admit(Request());
+        REQUIRE(exhausted.HasError());
+        REQUIRE(exhausted.ErrorValue().diagnostics.size() == 1);
+        CHECK(exhausted.ErrorValue().diagnostics.front().code.Value() == "audio.budget.stream_bytes");
+        CHECK(exhausted.ErrorValue().diagnostics.front().message == "Required 1088, available 960.");
         CHECK(service->Snapshot().budgetRejections == 1);
         auto invalid = Request();
         invalid.lookaheadFrames = 0;

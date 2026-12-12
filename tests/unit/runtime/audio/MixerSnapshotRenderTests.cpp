@@ -251,14 +251,20 @@ TEST_CASE("Mixer automation bind and render reject stale identities and mismatch
         profile.maximumSampleOperations = 16'000;
         auto candidate = MF::Plan(MF::Asset(), 1, nullptr, profile);
         const auto binding = std::span{fixture.bindings}.first(1);
-        CHECK(candidate->BindAutomation(binding).HasError());
+        const auto rejected = candidate->BindAutomation(binding);
+        REQUIRE(rejected.HasError());
+        REQUIRE(rejected.ErrorValue().diagnostics.size() == 1);
+        CHECK(rejected.ErrorValue().diagnostics.front().code.Value() == "audio.budget.automation_operations");
     }
     SECTION("memory budget") {
         auto profile = MF::Profile();
         auto candidate = MF::Plan(MF::Asset(), 1, nullptr, profile);
         profile.maximumStorageBytes = candidate->StorageBytes();
         candidate = MF::Plan(MF::Asset(), 1, nullptr, profile);
-        CHECK(candidate->BindAutomation(std::span{fixture.bindings}.first(1)).HasError());
+        const auto rejected = candidate->BindAutomation(std::span{fixture.bindings}.first(1));
+        REQUIRE(rejected.HasError());
+        REQUIRE(rejected.ErrorValue().diagnostics.size() == 1);
+        CHECK(rejected.ErrorValue().diagnostics.front().code.Value() == "audio.budget.automation_bytes");
     }
 }
 

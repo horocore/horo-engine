@@ -1,5 +1,7 @@
 #include "MixerTestFixture.h"
 
+#include <string_view>
+
 using namespace Horo::Tests::MixerFixture;
 
 namespace {
@@ -123,6 +125,36 @@ TEST_CASE("Mixer compiler charges complete fixed storage scratch fan and work bo
 
 TEST_CASE("Mixer compiler requires an explicit factory for persisted DSP inserts", "[audio][mixer]") {
     REQUIRE(CompileMixerGraph(Asset(true), Identity(), Profile()).HasError());
+}
+
+TEST_CASE("Mixer rejects the first exhausted callback or memory dimension before graph adoption", "[audio][mixer][budget]") {
+    Probe probe;
+    Factory factory(probe);
+    auto profile = Profile();
+    std::string_view dimension;
+    SECTION("Voice and route work") {
+        profile.maximumSampleOperations = 1;
+        dimension = "audio.budget.mixer_operations";
+    }
+    SECTION("Aligned sample storage") {
+        profile.maximumStorageBytes = 64;
+        dimension = "audio.budget.mixer_bytes";
+    }
+    SECTION("Insert scratch") {
+        profile.maximumScratchBytes = 0;
+        dimension = "audio.budget.dsp_scratch_bytes";
+    }
+    SECTION("Overlarge declared insert cost") {
+        factory.operations = std::numeric_limits<std::uint64_t>::max();
+        dimension = "audio.budget.dsp_operations_per_frame";
+    }
+    const auto rejected = CompileMixerGraph(Asset(true), Identity(), profile, &factory);
+    REQUIRE(rejected.HasError());
+    const auto *cause = rejected.ErrorValue().cause.Get();
+    REQUIRE(cause != nullptr);
+    REQUIRE(cause->diagnostics.size() == 1);
+    CHECK(cause->diagnostics.front().code.Value() == dimension);
+    CHECK(probe.destroyed.load() == 1);
 }
 
 TEST_CASE("Mixer compiler prepares complete owned insert state and scratch", "[audio][mixer]") {

@@ -437,7 +437,9 @@ namespace Horo::Audio {
         if (const auto bytes =
                 static_cast<std::uint64_t>(source.frames) * config.plan.Descriptor().channels * sizeof(float) + sizeof(State);
             bytes > config.maximumStorageBytes || bytes > std::numeric_limits<std::size_t>::max())
-            return Result<AudioVoicePlayback>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+            return Result<AudioVoicePlayback>::Failure(AudioErrors::BudgetFailure(
+                AudioErrors::MemoryBudgetExceeded, DiagnosticCode{"audio.budget.resident_bytes"}, bytes,
+                std::min<std::uint64_t>(config.maximumStorageBytes, std::numeric_limits<std::size_t>::max())));
         try {
             auto prepared = AudioResampler::Create(config.plan, config.maximumCoefficientBytes);
             if (prepared.HasError())

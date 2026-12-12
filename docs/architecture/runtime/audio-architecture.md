@@ -3311,6 +3311,25 @@ virtual cursor advancement and realization; AUD-016.6 owns middleware state and
 full-replacement exceptions. Neither provider may silently exceed this shared
 budget. No middleware exception is implicit in the evaluator.
 
+The control profile can lower `AudioVoiceAdmissionRequest::maximumVirtualVoices`
+independently of the physical limit. Each nonterminal voice with no physical
+reservation consumes one virtual slot, including pending starts and paused
+virtual voices. A full virtual pool rejects a fallback with `VirtualCapacity`.
+Physical admission still works at exact virtual capacity. Lowering the limit
+below current usage rejects further admissions until reconciliation. The field
+defaults to `MaximumAudioVoiceSlots` and the reason appends to the enum. Rebuild
+native consumers for the request layout change.
+
+Control-side resource rejections retain their existing error identities.
+The diagnostic code under `audio.budget.*` names the first exhausted dimension,
+and its message reports the requested charge and remaining capacity. Stream
+admission checks combined ring, decode, worker and package bytes before slots.
+Resampler plans check sample products, history bytes and look-ahead frames in
+that order. Mixer compilation retains profile and asset context on the outer
+error and attaches the budget diagnostic to the underlying cause. These work
+bounds are admission estimates. Measured callback deadlines remain the
+watchdog's responsibility.
+
 Migration: concurrency enum values 0 through 4 retain their meanings. The old
 `StealLowestPriority` alias incorrectly serialized as quietest; existing persisted
 `steal_quietest` continues to mean quietest. Recompiled callers using the priority

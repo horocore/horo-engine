@@ -74,7 +74,8 @@ namespace Horo::Audio::Detail {
         }
         const auto bytes = CoefficientBytes(plan.Taps());
         if (bytes > maximumBytes) {
-            return Result<ResamplerKernel>::Failure(MakeError(AudioErrors::ResamplerBudgetExceeded));
+            return Result<ResamplerKernel>::Failure(AudioErrors::BudgetFailure(
+                AudioErrors::ResamplerBudgetExceeded, DiagnosticCode{"audio.budget.resampler_coefficient_bytes"}, bytes, maximumBytes));
         }
         const auto count = bytes / sizeof(float);
         auto coefficients = std::make_unique<float[]>(static_cast<std::size_t>(count));

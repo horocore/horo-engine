@@ -7,6 +7,8 @@
 
 #include "Horo/Foundation/ErrorCode.h"
 
+#include <cstdint>
+
 namespace Horo::Audio::AudioErrors {
     /** @brief An audio event queue, completion token or callback outcome is malformed. */
     extern const ErrorCodeDescriptor EventQueueInvalid;
@@ -79,4 +81,15 @@ namespace Horo::Audio::AudioErrors {
     extern const ErrorCodeDescriptor DeviceFormatUnsupported;   /**< Candidate output tuple is not admitted. */
     extern const ErrorCodeDescriptor DeviceLost;                /**< Active output device was lost. */
     extern const ErrorCodeDescriptor CallbackFault;             /**< Callback invariant or deadline fault was drained. */
+
+    /**
+     * @brief Attach a deterministic resource diagnostic to an existing admission error off-callback.
+     * @param descriptor Stable error identity of the rejecting owner.
+     * @param dimension Machine-readable identity of the first exhausted budget.
+     * @param required Work, slots or bytes requested by this charge.
+     * @param available Remaining capacity in the same units.
+     * @return Original error category with one dimension-specific diagnostic.
+     */
+    [[nodiscard]] Error BudgetFailure(const ErrorCodeDescriptor &descriptor, DiagnosticCode dimension, std::uint64_t required,
+                                      std::uint64_t available);
 }  // namespace Horo::Audio::AudioErrors
