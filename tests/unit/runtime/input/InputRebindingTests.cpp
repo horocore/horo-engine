@@ -199,6 +199,70 @@ namespace {
         }
     }
 
+    TEST_CASE("Rebinding remembers interruptions across unobserved frames", "[input][rebinding]") {
+        CaptureFixture fixture{InputContextKind::FocusedGuiWidget};
+        auto &router = fixture.input.Router();
+        auto &collector = fixture.Begin();
+        std::optional<GamepadDeviceId> temporary;
+        bool interrupted = true;
+        SECTION("Focus lost and restored") {
+            collector.SetWindowState({.focused = false});
+            collector.SetWindowState({.focused = true});
+        }
+        SECTION("Escape pressed and released") {
+            collector.SetKey(Key::Escape, true);
+            collector.SetKey(Key::Escape, false);
+        }
+        SECTION("Pointer reconnected") {
+            collector.SetWindowState({.pointerDeviceAvailable = false});
+            collector.SetWindowState({.pointerDeviceAvailable = true});
+        }
+        SECTION("Temporary gamepad") {
+            temporary = collector.ConnectGamepad("temporary");
+        }
+        SECTION("Peer takes focus then leaves before polling") {
+            auto peer = router.PushContext(InputContextId{"other.widget"}, InputContextKind::FocusedGuiWidget);
+            REQUIRE(router.IsContextActive(peer));
+        }
+        SECTION("Unrelated lower context and ordinary input do not interrupt") {
+            auto lower = router.PushContext(InputContextId{"play"}, InputContextKind::Gameplay);
+            REQUIRE_FALSE(router.IsContextActive(lower));
+            REQUIRE(collector.SetGamepadAxis(fixture.pad, GamepadAxis::LeftX, 0.1F));
+            interrupted = false;
+        }
+        (void)fixture.input.CommitFrame();
+        auto &next = fixture.Begin();
+        if (temporary)
+            REQUIRE(next.DisconnectGamepad(*temporary));
+        next.SetKey(Key::J, true);
+        (void)fixture.input.CommitFrame();
+        REQUIRE(router.IsContextActive(fixture.owner));
+        auto moved = std::move(*fixture.capture);
+        const auto before = Horo::Tests::AllocationProbe::Count();
+        const auto result = moved.Poll(router, fixture.owner);
+        const auto after = Horo::Tests::AllocationProbe::Count();
+        CHECK(before == after);
+        CHECK(result.status == (interrupted ? BindingCaptureStatus::Cancelled : BindingCaptureStatus::Captured));
+        CHECK(result.binding.has_value() == !interrupted);
+        CHECK(moved.Poll(router, fixture.owner).status == BindingCaptureStatus::Cancelled);
+    }
+
+    TEST_CASE("A fresh keyboard rebind survives a continuously absent pointer", "[input][rebinding]") {
+        CaptureFixture fixture;
+        fixture.Begin().SetWindowState({.pointerDeviceAvailable = false});
+        (void)fixture.input.CommitFrame();
+        auto &router = fixture.input.Router();
+        auto fresh = InputBindingCapture::Create(router, fixture.owner, ActionId{"jump"});
+        REQUIRE(fresh.HasValue());
+        *fixture.capture = std::move(fresh).Value();
+        CHECK(fixture.capture->Poll(router, fixture.owner).status == BindingCaptureStatus::Pending);
+        fixture.Begin().SetKey(Key::K, true);
+        const auto result = fixture.Poll();
+        REQUIRE(result.status == BindingCaptureStatus::Captured);
+        REQUIRE(result.binding);
+        CHECK(result.binding->key == Key::K);
+    }
+
     TEST_CASE("A newer focused widget preempts binding capture without losing its own context", "[input][rebinding]") {
         CaptureFixture fixture{InputContextKind::FocusedGuiWidget};
         auto peer = fixture.input.Router().PushContext(InputContextId{"other.widget"}, InputContextKind::FocusedGuiWidget);

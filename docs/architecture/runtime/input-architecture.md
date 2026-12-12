@@ -726,7 +726,13 @@ gamepad baselines on the owner thread. Polling uses committed frames, exact
 context/configuration/assignment/device generations and the router's existing
 weak lifecycle anchor. It retains no snapshot references and allocates no normal
 poll storage. Focus loss, preemption, Escape, retired owners and changed device
-generations cancel capture. Resting raw trigger axes require deliberate motion.
+generations cancel capture. A per-context revision preserves these interruptions
+across skipped polls, including a pointer disconnect followed by a reconnect,
+an intervening gamepad topology change, or a temporarily preempting widget.
+Fresh captures start from the current revision. A continuously absent pointer
+does not block keyboard capture. Rebuild consumers of the changed private
+capture storage before exchanging capture objects across modules.
+Resting raw trigger axes require deliberate motion.
 The host declares `RawAxisCaptureRange`: centered stick, trigger resting at -1,
 or trigger resting at +1. The initial sample alone cannot distinguish a held
 stick from a resting trigger. Moving a raw axis that did not start near neutral

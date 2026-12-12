@@ -840,6 +840,7 @@ namespace Horo::Input {
          * loss, or NeedsAxisCalibration for a moved raw axis with a non-neutral starting sample.
          * @details Canonical held axes must move from their captured baseline. Raw axes use the host's declared neutral range;
          * a non-neutral raw starting sample requires a fresh capture after release or range selection.
+         * Interruption is tracked at commit and context preemption even when the host skips polling a frame.
          * Terminal captures remain cancelled on later polls. Polling a different router only compares the stored identity.
          * Terminal delivery neutralizes routing for that frame and blocks lower contexts through the following close frame.
          */
@@ -854,7 +855,12 @@ namespace Horo::Input {
         RawAxisCaptureRange rawAxisRange_{RawAxisCaptureRange::Centered};
         FrameNumber frame_{};
         bool terminal_{};
-        std::unique_ptr<std::vector<GamepadState>> baselines_; /**< Owned separately so capture moves never allocate. */
+        /** @brief Captured together so moving a pending operation preserves the original interruption boundary. */
+        struct Baseline final {
+            std::vector<GamepadState> gamepads;
+            std::uint64_t continuity{};
+        };
+        std::unique_ptr<Baseline> baseline_;
     };
 
     /** @brief Headless-capable composition that owns collection, immutable frame commit, and semantic routing. */

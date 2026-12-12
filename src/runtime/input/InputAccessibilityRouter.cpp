@@ -44,10 +44,6 @@ namespace Horo::Input::Detail {
                                               const std::optional<PlayerId> keyboardMousePlayer) noexcept {
         EndFrame();
         clockReversed_ = previousTime_ && raw.sampleTime && *raw.sampleTime < *previousTime_;
-        const bool deviceBoundary = previous && (raw.gamepads.size() != previous->gamepads.size() ||
-                                                 std::ranges::any_of(previous->gamepads, [&](const GamepadState &pad) {
-            return !raw.FindGamepad(pad.id);
-        }));
         exhausted_ = exhausted_ || serial_ == std::numeric_limits<std::uint64_t>::max();
         serial_ = exhausted_ ? 0 : serial_ + 1;
         if (clockReversed_ || serial_ == 0)
@@ -81,7 +77,7 @@ namespace Horo::Input::Detail {
             }
             cell.physicalHeld = physical.down;
         }
-        return clockReversed_ || deviceBoundary || serial_ == 0;
+        return clockReversed_ || serial_ == 0;
     }
 
     /** @copydoc InputAccessibilityRouter::CancelAll */

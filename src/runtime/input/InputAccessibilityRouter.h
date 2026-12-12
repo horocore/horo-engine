@@ -128,7 +128,7 @@ namespace Horo::Input::Detail {
         /** @brief Starts a new committed raw sample and cancels stale device/time incarnations.
          * @param raw Exact immutable sample. @param previous Previous committed sample, if available.
          * @param assignments Current gamepad authority. @param keyboardMousePlayer Current keyboard/pointer owner.
-         * @return Whether clock or device discontinuity also requires context modifier baselines to reset.
+         * @return Whether a clock or serial discontinuity requires context modifier baselines to reset.
          */
         [[nodiscard]] bool BeginFrame(const RawInputSnapshot &raw, const RawInputSnapshot *previous,
                                       const InputDeviceAssignments &assignments, std::optional<PlayerId> keyboardMousePlayer) noexcept;

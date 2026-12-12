@@ -1142,9 +1142,27 @@ namespace Horo::Input {
     void InputRouter::Impl::CancelIneligibleAccessibility() noexcept {
         for (auto &context : contexts) {
             if (!ContextEligible(context.token, false)) {
+                AdvanceRevision(context.bindingContinuity);
                 accessibility.CancelContext(context.token);
                 context.sticky.Reset();
             }
+        }
+    }
+
+    /** @copydoc InputRouter::Impl::ObserveCaptureContinuity */
+    void InputRouter::Impl::ObserveCaptureContinuity(const bool focusLost, const bool resetModifiers) noexcept {
+        const bool padsChanged = previousSnapshot && !SameGamepadLayout(*snapshot, previousSnapshot->gamepads);
+        const bool hadPointer = previousSnapshot && previousSnapshot->window.pointerDeviceAvailable;
+        const bool pointerLost = snapshot->pointer.deviceLostThisFrame || (hadPointer && !snapshot->window.pointerDeviceAvailable);
+        const bool interrupted = focusLost || padsChanged || pointerLost || snapshot->State(Key::Escape).pressed;
+        const bool clearModifiers = focusLost || padsChanged || resetModifiers;
+        if (!interrupted && !clearModifiers)
+            return;
+        for (auto &context : contexts) {
+            if (interrupted)
+                AdvanceRevision(context.bindingContinuity);
+            if (clearModifiers)
+                context.sticky.Reset();
         }
     }
 
@@ -1201,9 +1219,7 @@ namespace Horo::Input {
         impl_->assignments.RetainConnected(snapshot.gamepads);
         const bool resetModifiers =
             impl_->accessibility.BeginFrame(snapshot, impl_->previousSnapshot, impl_->assignments, impl_->keyboardMousePlayer);
-        if (focusLost || resetModifiers)
-            for (auto &context : impl_->contexts)
-                context.sticky.Reset();
+        impl_->ObserveCaptureContinuity(focusLost, resetModifiers);
         // Final context eligibility cannot detect a focus loss followed by recovery in this sample.
         if (focusLost)
             impl_->accessibility.CancelAll();
