@@ -26,10 +26,37 @@ namespace Horo::Network {
         bool operator==(const NetworkPhysicsScope &) const noexcept = default;
     };
 
+    /** @brief Work admitted for a single joined reconciliation per frame. Only state-independent input mappings qualify. */
+    struct NetworkPhysicsReplayLimits final {
+        static constexpr std::size_t MaximumCommandsPerTick = 256;
+        Duration fixedDelta;
+        std::uint32_t ticks{};         /**< Maximum correction age and maximum fixed steps per operation. */
+        std::size_t commandsPerTick{}; /**< Preallocated per retained frame. Zero admits only autonomous solver steps. */
+        std::size_t totalCommands{};   /**< Cumulative command work across the unacknowledged suffix. */
+    };
+
+    /** @brief Successful replay or a terminal recovery decision. Neither outcome grants simulation authority. */
+    enum class NetworkPhysicsRecovery : std::uint8_t {
+        Unavailable,
+        Published,
+        HistoryExpired,
+        TickLimit,
+        CommandLimit
+    };
+
+    /** @brief Replay bounds and work charged. On recovery no live tick was executed or published. */
+    struct NetworkPhysicsReplayReport final {
+        NetworkPhysicsRecovery outcome{};
+        Input::SimulationTick authoritative{};
+        Input::SimulationTick target{};
+        std::size_t commands{};
+    };
+
     /** @brief Owner-approved storage limits. The Physics snapshot pool must also admit scratch captures and decode. */
     struct NetworkPhysicsLimits final {
         std::size_t checkpoints{}; /**< One to MaximumNetworkInputWindow full post-commit ticks. */
-        std::size_t bytes{};       /**< Aggregate retained snapshot payload capacity, excluding the separately bounded owner pool. */
+        std::size_t bytes{};       /**< Aggregate retained snapshot payload capacity, including reserved replay commands. */
+        std::optional<NetworkPhysicsReplayLimits> replay; /**< Omit to disable historical correction. */
     };
 
     /** @brief Exact output of the canonical state owner. Contains no checkpoint lease or mutable state. */
@@ -68,9 +95,11 @@ namespace Horo::Network {
         /** @brief Capture the latest produced input tick after the corresponding world commit.
          * @param current Live scope.
          * @param world Joined local prediction world.
+         * @param commands With replay enabled, the canonical commands derived from this input in owner order, copied by value.
          * @return Digest and byte charge, or failure without evicting the previous checkpoint.
          */
-        [[nodiscard]] Result<NetworkPhysicsEvidence> Capture(const NetworkPhysicsScope &current, const Physics::PhysicsWorld &world);
+        [[nodiscard]] Result<NetworkPhysicsEvidence> Capture(const NetworkPhysicsScope &current, const Physics::PhysicsWorld &world,
+                                                             std::span<const Physics::PhysicsStructuralCommand> commands = {});
 
         /** @brief Read bounded comparison evidence without extending snapshot retention.
          * @param current Live scope.
@@ -90,6 +119,19 @@ namespace Horo::Network {
                                                                     const NetworkPhysicsCorrection &correction,
                                                                     const CancellationToken &cancellation = {});
 
+        /** @brief Stage an authoritative cut plus exactly the unacknowledged commands and publish only the final tick.
+         * @pre No external effects or state-dependent command mapping may participate.
+         * @param current Exact qualified host scope.
+         * @param world Unchanged live publication.
+         * @param frame Positive monotonic host frame ordinal. At most one replay attempt is charged per frame.
+         * @param correction Authenticated owner bytes and latest matching receipt.
+         * @param cancellation Owner cancellation gate.
+         * @return Published work or a terminal recovery reason requiring a fresh full resync. Errors never publish partial state.
+         */
+        [[nodiscard]] Result<NetworkPhysicsReplayReport> Reconcile(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
+                                                                   std::uint64_t frame, const NetworkPhysicsCorrection &correction,
+                                                                   const CancellationToken &cancellation = {});
+
         /** @brief Release every retained lease at the owner safe point. The input owner remains independent. */
         void Shutdown() noexcept;
 
@@ -97,7 +139,7 @@ namespace Horo::Network {
         struct Slot final {
             Physics::PhysicsStateSnapshotLease snapshot;
             NetworkPhysicsEvidence evidence;
-            std::uint64_t publication{};
+            std::size_t commands{};
         };
 
         NetworkPhysicsPrediction(const NetworkPhysicsScope &scope, const std::shared_ptr<const NetworkInputHistory> &inputs,
@@ -106,7 +148,9 @@ namespace Horo::Network {
                                                                  const NetworkInputAcknowledgement *receipt = nullptr) const;
         [[nodiscard]] Result<Physics::PhysicsStateSnapshotLease> Decode(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                                                         const NetworkPhysicsCorrection &correction,
-                                                                        const CancellationToken &cancellation) const;
+                                                                        const CancellationToken &cancellation,
+                                                                        std::optional<std::uint64_t> frame = {});
+        [[nodiscard]] std::span<Physics::PhysicsStructuralCommand> Commands(Input::SimulationTick tick) const noexcept;
         void Clear() noexcept;
 
         NetworkPhysicsScope scope_;
@@ -114,6 +158,10 @@ namespace Horo::Network {
         NetworkPhysicsLimits limits_;
         NetworkPredictionPosition activation_;
         std::unique_ptr<Slot[]> slots_;
+        std::unique_ptr<Physics::PhysicsStructuralCommand[]> commands_;
+        std::uint64_t publication_{};
+        std::uint64_t lastAttempt_{};
+        Input::SimulationTick superseded_{};
         std::size_t bytes_{};
         Input::SimulationTick latest_{};
         Input::SimulationTick corrected_{};

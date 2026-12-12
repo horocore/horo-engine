@@ -157,4 +157,131 @@ namespace Horo::Network {
         RequireError(link.history->Inspect(link.scope, 6), NetworkErrors::ReplicationWorldStale);
         CHECK(old.PredictionPosition(link.local).HasValue());
     }
+
+    namespace {
+        NetworkPhysicsLimits ReplayLimits() {
+            return {3, Budget, NetworkPhysicsReplayLimits{Duration::FromNanoseconds(16'666'667), 2, 1, 2}};
+        }
+
+        /** @brief This qualified test projection depends only on the immutable command, never previous solver state. */
+        Physics::PhysicsStructuralCommand Movement(const PredictionWorld &link, const Input::GameplayInputFrame &input) {
+            const auto body = link.fixture.bodies[1].body;
+            return {.order = {.simulationTick = input.tick,
+                              .worldGeneration = body.world.Value(),
+                              .sceneGeneration = link.scope.sceneGeneration,
+                              .targetKind = Physics::PhysicsCommandTargetKind::Body,
+                              .targetIdentity = body.slot.index + 1ULL,
+                              .commandKind = Physics::PhysicsStructuralCommandKind::Change,
+                              .source = Take(Physics::PhysicsCommandSourceId::Create(3)),
+                              .sourceSequence = 1},
+                    .bodyMutation = Physics::PhysicsBodyMutation{.body = body, .linearVelocity = Math::Vec3{input.moveX, input.moveY, 0}}};
+        }
+
+        void PredictMovement(PredictionWorld &link, Input::SimulationTick tick) {
+            const auto input = InputTest::Frame(tick);
+            const std::array commands{Movement(link, input)};
+            Take(link.client->Record(link.local, input));
+            auto &world = *link.fixture.world;
+            REQUIRE(Take(world.QueueStructuralCommand(commands.front())).status == Physics::PhysicsCommandAdmissionStatus::Deferred);
+            link.fixture.Advance();
+            RequireError(link.history->Capture(link.scope, world), NetworkErrors::MessageDeliveryOutOfOrder);
+            Take(link.history->Capture(link.scope, world, commands));
+        }
+    }  // namespace
+
+    TEST_CASE("Delayed corrections replay the complete copied input suffix once and keep later receipts usable", "[network][prediction]") {
+        PredictionWorld link(ReplayLimits());
+        auto &world = *link.fixture.world;
+        link.Predict(6);
+        const auto first = link.Bytes();
+        PredictMovement(link, 7);
+        const auto second = link.Bytes();
+        PredictMovement(link, 8);
+        const auto expected = link.Bytes();
+        const auto before = world.PublishedTick();
+        NetworkPhysicsCorrection correction{link.scope, link.Missing(6), ComputeSha256(first), first};
+        CancellationSource stop;
+        stop.RequestCancellation();
+        RequireError(link.history->Reconcile(link.scope, world, 1, correction, stop.Token()), NetworkErrors::ReplicationWorldCancelled);
+        CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
+        RequireError(link.history->Reconcile(link.scope, world, 1, correction), NetworkErrors::TransportBudgetCapacityExceeded);
+        auto report = Take(link.history->Reconcile(link.scope, world, 2, correction));
+        CHECK(report.outcome == NetworkPhysicsRecovery::Published);
+        CHECK(report.authoritative == 6);
+        CHECK(report.target == 8);
+        CHECK(report.commands == 2);
+        CHECK(world.PublishedTick().publicationRevision == before.publicationRevision + 1);
+        CHECK(link.Bytes() == expected);
+        RequireError(link.history->Inspect(link.scope, 7), NetworkErrors::MessageDeliveryExpired);
+        RequireError(link.history->Reconcile(link.scope, world, 3, correction), NetworkErrors::MessageDeliveryDuplicate);
+        correction = {link.scope, link.Missing(7), ComputeSha256(second), second};
+        report = Take(link.history->Reconcile(link.scope, world, 4, correction));
+        CHECK(report.commands == 1);
+        CHECK(link.Bytes() == expected);
+        correction = {link.scope, link.Missing(8), ComputeSha256(expected), expected};
+        report = Take(link.history->Reconcile(link.scope, world, 5, correction));
+        CHECK(report.commands == 0);
+        CHECK(link.Bytes() == expected);
+        CHECK(link.Predict(9).tick == 9);
+    }
+
+    TEST_CASE("Prediction recovery discards stale work without publishing a partial rewind", "[network][prediction]") {
+        auto limits = ReplayLimits();
+        auto reason = NetworkPhysicsRecovery::HistoryExpired;
+        SECTION("An evicted authoritative tick needs a full resynchronization") {
+            limits.checkpoints = 2;
+            limits.replay->ticks = 1;
+            limits.replay->totalCommands = 1;
+        }
+        SECTION("The complete suffix exceeds the presentation frame step allowance") {
+            limits.replay->ticks = 1;
+            limits.replay->totalCommands = 1;
+            reason = NetworkPhysicsRecovery::TickLimit;
+        }
+        SECTION("Aggregate work admission precedes the first solver tick") {
+            limits.replay->totalCommands = 1;
+            reason = NetworkPhysicsRecovery::CommandLimit;
+        }
+        PredictionWorld link(limits);
+        auto &world = *link.fixture.world;
+        link.Predict(6);
+        const auto first = link.Bytes();
+        PredictMovement(link, 7);
+        PredictMovement(link, 8);
+        const auto before = world.PublishedTick();
+        const auto expected = link.Bytes();
+        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), ComputeSha256(first), first};
+        const auto report = Take(link.history->Reconcile(link.scope, world, 1, correction));
+        REQUIRE(report.outcome == reason);
+        CHECK(report.commands == 0);
+        CHECK(link.Bytes() == expected);
+        CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
+        CHECK(link.history->Reconcile(link.scope, world, 2, correction).HasError());
+        CHECK(link.history->Inspect(link.scope, 8).HasError());
+    }
+
+    TEST_CASE("Replay admission bounds command storage and rejects a different fixed quantum", "[network][prediction]") {
+        auto limits = ReplayLimits();
+        limits.replay->fixedDelta = Duration::FromNanoseconds(16'666'668);
+        PredictionWorld link(limits);
+        auto &world = *link.fixture.world;
+        auto invalid = ReplayLimits();
+        invalid.replay->ticks = 3;
+        RequireError(NetworkPhysicsPrediction::Create(link.scope, link.client, invalid), NetworkErrors::TransportBudgetInvalid);
+        invalid = ReplayLimits();
+        invalid.bytes = 3 * sizeof(Physics::PhysicsStructuralCommand);
+        RequireError(NetworkPhysicsPrediction::Create(link.scope, link.client, invalid), NetworkErrors::TransportBudgetInvalid);
+        invalid = ReplayLimits();
+        invalid.replay->commandsPerTick = NetworkPhysicsReplayLimits::MaximumCommandsPerTick + 1;
+        RequireError(NetworkPhysicsPrediction::Create(link.scope, link.client, invalid), NetworkErrors::TransportBudgetInvalid);
+        link.Predict(6);
+        const auto first = link.Bytes();
+        PredictMovement(link, 7);
+        const auto before = world.PublishedTick();
+        const auto expected = link.Bytes();
+        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), ComputeSha256(first), first};
+        REQUIRE(link.history->Reconcile(link.scope, world, 1, correction).HasError());
+        CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
+        CHECK(link.Bytes() == expected);
+    }
 }  // namespace Horo::Network

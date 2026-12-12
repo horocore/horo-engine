@@ -132,3 +132,34 @@ A missing checkpoint or exhausted capture budget requires the host to leave
 prediction, discard the ledger and request authoritative resynchronization.
 Shut down this timeline before retiring its world, changing scenes or
 replacing the stream. A fresh activation needs a fresh grant.
+
+## Bounded authoritative replay
+
+[NET-005.5](https://github.com/horocore/horo-engine/issues/1146) supports
+same-topology worlds whose complete input mapping produces only the canonical
+velocity and wake commands accepted by the Physics replay owner. It must be
+a pure projection of the recorded input, independent of speculative state.
+The host supplies the exact local command batch in canonical order at
+`Capture`. Network checks the publication count and tick, scene and world
+keys, then copies the commands into preallocated slots. Command storage costs
+`checkpoints * commandsPerTick * sizeof(PhysicsStructuralCommand)` bytes
+against the aggregate payload limit. The world independently bounds its
+solver, snapshot and staging workspace. A composite game, state-dependent
+mapping or replayable external effects need additional owner hooks.
+
+Enable replay only with a qualified fixed quantum, a positive tick bound below
+the checkpoint count and an aggregate command allowance. The host supplies a
+positive increasing frame ordinal to `Reconcile`. One admitted attempt consumes
+that frame, including a cancelled attempt. No wall clock advances the ledger.
+A receipt through N replays the saved commands from N+1 through the latest
+captured M in a private owner candidate. The owner uses its ordinary fixed
+steps. One successful publication exposes only M. A subsequent receipt can
+reuse remaining command batches and compatibility evidence. Hashes from the
+superseded prediction are no longer available for comparison.
+
+A `Published` report identifies the two ticks and actual command count.
+`HistoryExpired`, `TickLimit` and `CommandLimit` retire the timeline with zero
+replayed commands. The host must discard pending inputs, request full state
+and run without prediction until a newly granted stream is ready. A rejected
+scope, incompatible state, invalid command or cancellation cannot publish a
+partial correction. Persistent incompatibility requires the same downgrade.
