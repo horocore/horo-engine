@@ -51,6 +51,19 @@ namespace Horo::Editor {
         return Selection(source) && std::ranges::find(inputs_, input) != inputs_.end();
     }
 
+    /** @copydoc MixerPanelSession::ReadMeter */
+    bool MixerPanelSession::ReadMeter(const MixerDocumentSnapshot &source, const Audio::AudioFrontend &frontend,
+                                      const Audio::MixerPlanIdentity &identity, Audio::MixerMeterReading &output) const noexcept {
+        const auto *selected = Selection(source);
+        if (!selected || !selected->metersVisible || source.Revision() != identity.assetRevision)
+            return false;
+        Audio::MixerMeterReading reading;
+        if (!frontend.ReadMixerMeter(identity, reading) || reading.tap.bus != selected->selected)
+            return false;
+        output = reading;
+        return true;
+    }
+
     /** @copydoc MixerPanelSession::Publish */
     Result<Audio::AudioCommandAdmission> MixerPanelSession::Publish(const MixerAssetDocument &document, Audio::AudioFrontend &frontend,
                                                                     const Audio::MixerPlanIdentity &identity,

@@ -28,6 +28,16 @@ namespace Horo::Editor {
         /** @brief Check an editor preview source before starting it. No solo state enters the game mixer. */
         [[nodiscard]] bool Audition(const MixerDocumentSnapshot &source, Audio::AudioBusId input) const noexcept;
 
+        /** @brief Copy only a visible, selected meter from the same document revision and acknowledged graph.
+         * @param source Current document capture for the displayed selection.
+         * @param frontend Audio owner associated with this preview.
+         * @param identity Exact graph identity supplied during publication.
+         * @param output Unchanged for unavailable, hidden or stale readings.
+         * @return True when the selected bus has a completed measurement.
+         */
+        [[nodiscard]] bool ReadMeter(const MixerDocumentSnapshot &source, const Audio::AudioFrontend &frontend,
+                                     const Audio::MixerPlanIdentity &identity, Audio::MixerMeterReading &output) const noexcept;
+
         /** @brief Compile the current document and stage a compatible edit through the ordinary frontend.
          * @param document Live document. A closed, reopened or stale revision cannot publish.
          * @param frontend Active output owner.

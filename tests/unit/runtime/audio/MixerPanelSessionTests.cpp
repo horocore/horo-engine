@@ -11,6 +11,43 @@ namespace Horo::Tests::VoiceRenderFixture {
             return std::move(document).Value();
         }
 
+        TEST_CASE("Mixer panel never displays a hidden, foreign or stale meter", "[audio][editor][mixer][meter]") {
+            auto document = MixerDocument(1, Asset());
+            const auto source = document.Snapshot().Value();
+            const auto music = source.Asset().buses[1].id;
+            const auto effects = source.Asset().buses[2].id;
+            Editor::MixerPanelSession panel(source);
+            const MixerMeterTap tap{music, MixerSendTap::PostFader};
+            PreviewRig rig(16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::NullAudio, tap);
+            rig.Activate();
+            rig.Control(AudioVoiceControl::Start);
+            REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+            bool rendered = true;
+            for (unsigned block = 1; block < 300; ++block)
+                rendered &= rig.output->null->AdvanceCallback().HasValue();
+            REQUIRE(rendered);
+            MixerMeterReading reading;
+            reading.endFrame = 42;
+            REQUIRE(panel.Select(source, {music, std::nullopt, false}));
+            CHECK_FALSE(panel.ReadMeter(source, *rig.frontend, Identity(1), reading));
+            REQUIRE(panel.Select(source, {effects, std::nullopt, true}));
+            CHECK_FALSE(panel.ReadMeter(source, *rig.frontend, Identity(1), reading));
+            REQUIRE(panel.Select(source, {music, std::nullopt, true}));
+            const auto foreign = MixerDocument(2, Asset()).Snapshot().Value();
+            CHECK_FALSE(panel.ReadMeter(foreign, *rig.frontend, Identity(1), reading));
+            auto stale = Identity(1);
+            ++stale.assetRevision;
+            CHECK_FALSE(panel.ReadMeter(source, *rig.frontend, stale, reading));
+            CHECK(reading.endFrame == 42);
+            REQUIRE(panel.ReadMeter(source, *rig.frontend, Identity(1), reading));
+            CHECK(reading.endFrame == 4800);
+            CHECK(reading.tap == tap);
+            CHECK(reading.samplePeak > 0);
+            CHECK_FALSE(document.IsDirty());
+            rig.frontend->Close();
+            CHECK_FALSE(panel.ReadMeter(source, *rig.frontend, Identity(1), reading));
+        }
+
         TEST_CASE("Mixer panel auditions only upstream sources without editing authored mutes", "[audio][editor][mixer]") {
             auto asset = Asset();
             const auto group = asset.buses[1].id;
