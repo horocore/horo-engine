@@ -101,6 +101,12 @@ modules; restart the development host. Component props, the versioned Runtime UI
 semantic schema and the gameplay module C ABI are unchanged. Public-header
 ownership remains with the existing `HoroGui` owner.
 
+Both buffer-backed and string-backed `InputTextControl` fields accept a
+resolved label before the stable ID. Pass the same localized label used by
+the surrounding row. Keep it independent of the editable storage. The
+original overloads still use framework label syntax, and all overloads omit
+editable content and placeholder text from metadata.
+
 The original slider signature remains available. A new overload accepts
 the resolved label followed by the stable ID. Code that takes the function
 address should select its signature explicitly. Rebuild consumers of

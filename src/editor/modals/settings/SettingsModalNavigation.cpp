@@ -165,8 +165,8 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingRow(restoreLabel.c_str(), restoreDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &restoreLabel]() {
             (void)ToggleControl(restoreLabel.c_str(), "restore-workspace", &st.general.restoreWorkspace, ctx.theme.fonts);
         });
-        SettingRow(defaultSceneLabel.c_str(), defaultSceneDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            (void)InputTextControl("##default-scene", st.general.defaultScene, 64, ctx.theme.fonts);
+        SettingRow(defaultSceneLabel.c_str(), defaultSceneDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &defaultSceneLabel]() {
+            (void)InputTextControl(defaultSceneLabel.c_str(), "##default-scene", st.general.defaultScene, 64, ctx.theme.fonts);
         });
         const std::string english = SettingsModal::kTextScope.Text(ctx.localization, "language.english");
         const std::string turkish = SettingsModal::kTextScope.Text(ctx.localization, "language.turkish");
@@ -213,8 +213,8 @@ namespace Horo::Editor::SettingsModalInternal {
                 st.dirty = true;
             }
         });
-        SettingRow(customThemeLabel.c_str(), customThemeDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            (void)InputTextControl("##custom-theme", st.appearance.customThemePath, 128, ctx.theme.fonts);
+        SettingRow(customThemeLabel.c_str(), customThemeDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &customThemeLabel]() {
+            (void)InputTextControl(customThemeLabel.c_str(), "##custom-theme", st.appearance.customThemePath, 128, ctx.theme.fonts);
         });
         SettingRow(accentLabel.c_str(), accentDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &accentLabel]() {
             (void)ColorHexControl(accentLabel.c_str(), "accent-color", st.appearance.accentHex, 16, ctx.theme.fonts);
@@ -244,8 +244,8 @@ namespace Horo::Editor::SettingsModalInternal {
                                                   static_cast<int>(families.size()), source, ctx.theme.fonts))
                 st.appearance.codeFontFamily = families[static_cast<std::size_t>(selected)].name;
         });
-        SettingRow(fontSizeLabel.c_str(), fontSizeDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            (void)InputTextControl("##font-size", st.appearance.editorFontSize, 8, ctx.theme.fonts);
+        SettingRow(fontSizeLabel.c_str(), fontSizeDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &fontSizeLabel]() {
+            (void)InputTextControl(fontSizeLabel.c_str(), "##font-size", st.appearance.editorFontSize, 8, ctx.theme.fonts);
         });
         const auto &behavior = SettingsModal::kTextScope.Text(ctx.localization, "code_editor.behavior");
         SettingGroup(behavior.c_str(), ctx.theme.fonts);
@@ -406,8 +406,8 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingRow(tierLabel.c_str(), tierDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kTier, &tierLabel]() {
             (void)ComboControl(tierLabel.c_str(), "##tier", &st.rendering.renderingTier, kTier.data(), kTier.size(), ctx.theme.fonts);
         });
-        SettingRow(budgetLabel.c_str(), budgetDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            (void)InputTextControl("##texture-budget", st.rendering.textureBudget, 32, ctx.theme.fonts);
+        SettingRow(budgetLabel.c_str(), budgetDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &budgetLabel]() {
+            (void)InputTextControl(budgetLabel.c_str(), "##texture-budget", st.rendering.textureBudget, 32, ctx.theme.fonts);
         });
     }
 
@@ -612,7 +612,7 @@ namespace Horo::Editor::SettingsModalInternal {
             if (!busy && granted) {
                 const auto &path = SettingsModal::kTextScope.Text(ctx.localization, "audio.microphone.recording.path");
                 SettingRow(path.c_str(), "", ctx.theme.fonts, [&] {
-                    (void)InputTextControl("##microphone-recording-path", audio.recordingPath, 201, ctx.theme.fonts);
+                    (void)InputTextControl(path.c_str(), "##microphone-recording-path", audio.recordingPath, 201, ctx.theme.fonts);
                 }, "microphone-recording-path", SettingRowLayout::Stacked);
             }
             SettingRow(label.c_str(), description.c_str(), ctx.theme.fonts, [&] {

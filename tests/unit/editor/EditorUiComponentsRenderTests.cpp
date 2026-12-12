@@ -1610,6 +1610,62 @@ TEST_CASE("Settings rows name dropdowns and toggles without changing their ident
     CHECK(frame.controls[2].value.boolean == enabled);
 }
 
+TEST_CASE("Settings text fields copy visible names while keeping hidden identities and private values",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const auto layout = GENERATE(Ui::SettingRowLayout::Columns, Ui::SettingRowLayout::Stacked);
+    std::string path{"private/theme.json"};
+    char scene[64]{"private/main.scene"};
+    const auto draw = [&](const bool resolved) {
+        RenderMetadataFrame([&] {
+            const std::string themeLabel{"Özel##tema"}, sceneLabel{"Sahne###adı"};
+            Ui::SettingRow(themeLabel.c_str(), "", gui.fonts, [&] {
+                const Ui::InputTextOptions options{.error = true, .hint = "placeholder"};
+                if (resolved)
+                    static_cast<void>(Ui::InputTextControl(themeLabel.c_str(), "##custom-theme", path, 128, gui.fonts, options));
+                else
+                    static_cast<void>(Ui::InputTextControl("##custom-theme", path, 128, gui.fonts, options));
+            }, "theme-row", layout);
+            Ui::SettingRow(sceneLabel.c_str(), "", gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::InputTextControl(sceneLabel.c_str(), "##default-scene", scene, sizeof(scene), gui.fonts));
+                else
+                    static_cast<void>(Ui::InputTextControl("##default-scene", scene, sizeof(scene), gui.fonts));
+            }, "scene-row", layout);
+        });
+    };
+    draw(false);
+    const auto raw = capture.Frame();
+    REQUIRE(raw.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(raw.controls.size() == 2);
+    CHECK(raw.missingNames == 2);
+    const std::array ids{raw.controls[0].item, raw.controls[1].item};
+    draw(true);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == ids.size());
+    CHECK(frame.missingNames == 0);
+    CHECK(frame.Text(frame.controls[0].name) == "Özel##tema");
+    CHECK(frame.Text(frame.controls[1].name) == "Sahne###adı");
+    CHECK(frame.controls[0].state.Has(UiAccessibilityStateFlag::Invalid));
+    CHECK_FALSE(frame.controls[1].state.Has(UiAccessibilityStateFlag::Invalid));
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto &field = frame.controls[i];
+        CHECK(field.item == ids[i]);
+        CHECK(field.role == UiAccessibilityRole::TextField);
+        CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+        CHECK(field.valueRedacted);
+        CHECK(field.value.kind == UiAccessibilityValueKind::None);
+    }
+    const std::string_view text{frame.text.data(), frame.text.size()};
+    CHECK(text.find("private/") == std::string_view::npos);
+    CHECK(text.find("placeholder") == std::string_view::npos);
+}
+
 TEST_CASE("Shared controls require meaningful accessible names after framework suffix removal",
           "[unit][editor][gui][accessibility][metadata]") {
     using namespace Horo::Editor;

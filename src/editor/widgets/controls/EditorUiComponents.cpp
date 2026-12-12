@@ -1307,6 +1307,11 @@ namespace Horo::Editor::Ui {
     /** @copydoc InputTextControl(const char *, char *, size_t, const Theme::Fonts &, const InputTextOptions &) */
     bool InputTextControl(const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts,
                           const InputTextOptions &options) {
+        return InputTextControl(nullptr, id, buffer, bufferSize, fonts, options);
+    }
+
+    bool InputTextControl(const char *label, const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts,
+                          const InputTextOptions &options) {
         const auto &tokens = Theme::GetActiveTokens();
         const auto &metrics = DesignSystem::MetricsFor(tokens, options.componentSize);
         const float renderedTextHeight = metrics.fontSize;
@@ -1340,7 +1345,8 @@ namespace Horo::Editor::Ui {
             auto metadataFlags = static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Editable);
             if (options.error)
                 metadataFlags |= static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Invalid);
-            RecordControlMetadata(UiAccessibilityRole::TextField, id, UiAccessibilityState{metadataFlags}, {}, true);
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, UiAccessibilityState{metadataFlags}, {}, true,
+                                  label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
         }
         ImGui::PopItemWidth();
 
@@ -1364,11 +1370,16 @@ namespace Horo::Editor::Ui {
     /** @copydoc InputTextControl(const char *, std::string &, size_t, const Theme::Fonts &, const InputTextOptions &) */
     bool InputTextControl(const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts,
                           const InputTextOptions &options) {
+        return InputTextControl(nullptr, id, value, maxSize, fonts, options);
+    }
+
+    bool InputTextControl(const char *label, const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts,
+                          const InputTextOptions &options) {
         if (maxSize == 0)
             return false;
         value.resize(std::min(value.size(), maxSize - 1));
         value.resize(maxSize - 1, '\0');
-        const bool changed = InputTextControl(id, value.data(), value.size() + 1, fonts, options);
+        const bool changed = InputTextControl(label, id, value.data(), value.size() + 1, fonts, options);
         const auto nullPos = value.find('\0');
         value.resize(nullPos == std::string::npos ? value.size() : nullPos);
         return changed;

@@ -572,6 +572,20 @@ namespace Horo::Editor::Ui {
     [[nodiscard]] bool InputTextControl(const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts,
                                         const InputTextOptions &options = {});
 
+    /** @brief Renders the shared buffer-backed text field with an independently drawn accessible label.
+     * @param label Resolved visible text, including literal hashes. Borrowed for this call and independent of the editable buffer.
+     * @return True on edit or, with submitOnEnter, on submission. The value is always redacted from metadata.
+     */
+    [[nodiscard]] bool InputTextControl(const char *label, const char *id, char *buffer, size_t bufferSize, const Theme::Fonts &fonts,
+                                        const InputTextOptions &options = {});
+
+    /** @brief Renders the shared string-backed text field with an independently drawn accessible label.
+     * @param label Resolved visible text, including literal hashes. Borrowed for this call and independent of the editable string.
+     * @return True on edit or, with submitOnEnter, on submission. The value is always redacted from metadata.
+     */
+    [[nodiscard]] bool InputTextControl(const char *label, const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts,
+                                        const InputTextOptions &options = {});
+
     /**
      * @brief Presentation metadata for one line in a selectable text block.
      */
