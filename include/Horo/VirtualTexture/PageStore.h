@@ -68,6 +68,28 @@ namespace Horo::VirtualTexture {
     /** @brief Immutable ownership retained across asynchronous readers and replacement. */
     using PageGenerationLease = std::shared_ptr<const PageGeneration>;
 
+    /** @brief First observed difference from a sealed generation, in manifest then pack order. */
+    enum class PageCacheCondition { Verified, Missing, IncompatibleManifest, Corrupt };
+
+    /** @brief Verified selects the original cache. Any other successful outcome selects the complete replacement. */
+    struct PageCacheRecovery final {
+        PageCacheCondition condition{PageCacheCondition::Verified};
+        Assets::AssetId affected{}; /**< First damaged or absent artifact, invalid when already verified. */
+    };
+
+    /**
+     * @brief Audits derived data on a worker and rebuilds a damaged inventory without modifying it in place.
+     * @param expected Trusted generation from the tracked source cook. Its complete envelopes are authoritative.
+     * @param current Read-only cache to check, never a source of bytes for the replacement.
+     * @param replacement Independent host-owned staging cache. Partial writes are never selected on failure.
+     * @param cancellation Stop signal checked between artifact operations.
+     * @return Original condition after successful verification or rebuild. Storage failures propagate unchanged.
+     * @details The host checks freshness before switching cache authorities. No publication occurs here.
+     */
+    [[nodiscard]] Result<PageCacheRecovery> RecoverPageCache(const PageGeneration &expected, const Assets::AssetCookCache &current,
+                                                             const Assets::AssetCookCache &replacement,
+                                                             const CancellationToken &cancellation = {});
+
     /** @brief Limits and host-captured identity for one synchronous cook. */
     struct PageCookOptions final {
         std::uint32_t pagesPerPack{};       /**< Fixed number of pages except in the final pack. */

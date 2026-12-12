@@ -48,6 +48,20 @@ namespace Horo::VirtualTexture::Detail {
         }
     }  // namespace
 
+    /** @copydoc ClassifyManifest */
+    PageCacheCondition ClassifyManifest(const std::span<const std::uint8_t> envelope, const PageArtifact &expected) {
+        const auto decoded = Assets::DecodeCookedArtifact(envelope, {.maximumArtifactBytes = expected.envelope.size()});
+        if (decoded.HasError() || decoded.Value().id != expected.id || decoded.Value().type.Value() != "core.vtx" ||
+            decoded.Value().cacheKeyDigest != expected.key.digest)
+            return PageCacheCondition::Corrupt;
+        const auto payload = std::span{decoded.Value().payload};
+        constexpr auto version = LittleEndian(PageManifestVersion);
+        if (payload.size() < Magic.size() + version.size() || !std::ranges::equal(payload.first(Magic.size()), Magic))
+            return PageCacheCondition::Corrupt;
+        return std::ranges::equal(payload.subspan(Magic.size(), version.size()), version) ? PageCacheCondition::Corrupt
+                                                                                        : PageCacheCondition::IncompatibleManifest;
+    }
+
     /** @copydoc ManifestBytes */
     Result<std::size_t> ManifestBytes(const std::size_t pages, const std::size_t packs, const std::size_t maximum) {
         if (maximum < HeaderBytes || packs > (maximum - HeaderBytes) / PackBytes ||

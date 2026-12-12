@@ -17,6 +17,9 @@ namespace Horo::VirtualTexture::Detail {
         Sha256Digest sourceDigest;
     };
 
+    /** @brief Classifies a differing root without interpreting untrusted pack counts or page ranges. */
+    [[nodiscard]] PageCacheCondition ClassifyManifest(std::span<const std::uint8_t> envelope, const PageArtifact &expected);
+
     /** @brief Calculates the exact manifest payload length before allocating the page inventory. */
     [[nodiscard]] Result<std::size_t> ManifestBytes(std::size_t pages, std::size_t packs, std::size_t maximum);
 

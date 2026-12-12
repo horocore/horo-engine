@@ -134,6 +134,16 @@ single cook share encoding work. All ranges remain disjoint. The worker decodes
 each reused stream, compares every raw byte and writes the new settings digest
 before sealing fresh envelopes. Warm and cold cooks produce identical artifacts.
 
+`RecoverPageCache` compares the root and every referenced pack against a
+sealed source cook. It never uses cached counts or offsets to allocate or
+read page data. An absent entry, mismatched envelope or incompatible manifest
+version triggers a complete rebuild into a separate host-provided cache.
+The worker writes the root last and verifies the entire replacement by reading
+it back. Storage errors and cancellation leave selection with the host.
+The host must supply distinct storage authorities and recheck source freshness
+before adopting the replacement. Without a trusted generation, recook from
+tracked pixels into a fresh cache. Unknown schemas are never edited in place.
+
 The runtime `PageProvider` pins a single validated generation in memory.
 A worker completes a move-only reservation against its exact manifest digest,
 coordinate and operation ID. Full Assets loads and page reservations share

@@ -13,11 +13,15 @@ namespace Horo::VirtualTexture {
             mutable std::size_t stores{};
             mutable std::size_t loads{};
             std::size_t failAt{};
+            bool failRead{};
+            bool damageWrite{};
             CancellationSource *stop{};
 
             Result<std::optional<std::vector<std::uint8_t>>> Load(std::string_view path, std::size_t,
                                                                   const CancellationToken &) const override {
                 ++loads;
+                if (failRead)
+                    return Result<std::optional<std::vector<std::uint8_t>>>::Failure(MakeError(PageEncodingFailed));
                 const auto found = entries.find(std::string(path));
                 return Result<std::optional<std::vector<std::uint8_t>>>::Success(
                     found == entries.end() ? std::nullopt : std::optional{found->second});
@@ -28,6 +32,8 @@ namespace Horo::VirtualTexture {
                     return Result<void>::Failure(MakeError(PageEncodingFailed));
                 if (!entries.try_emplace(std::string(path), bytes.begin(), bytes.end()).second)
                     return Result<void>::Failure(MakeError(PageIntegrityFailed));
+                if (damageWrite)
+                    entries.at(std::string(path)).back() ^= 1;
                 if (stop)
                     stop->RequestCancellation();
                 return Result<void>::Success();
@@ -154,5 +160,111 @@ namespace Horo::VirtualTexture {
         fixture.files.failAt = 0;
         REQUIRE(fixture.Cook().HasValue());
         CHECK(fixture.files.entries.size() == 4);
+    }
+
+    TEST_CASE("Healthy page cache recovery reads the complete inventory without touching staging", "[vtx][recovery]") {
+        CookFixture fixture;
+        const auto expected = fixture.Cook().Value();
+        Files staging;
+        const Assets::AssetCookCache replacement{staging};
+        const auto before = fixture.files.loads;
+        const auto result = RecoverPageCache(*expected, fixture.cache, replacement);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().condition == PageCacheCondition::Verified);
+        CHECK_FALSE(result.Value().affected.IsValid());
+        CHECK(fixture.files.loads == before + expected->packs.size() + 1);
+        CHECK(staging.loads == 0);
+        CHECK(staging.stores == 0);
+    }
+
+    TEST_CASE("Page recovery never follows damaged manifest offsets or copies compromised cache bytes", "[vtx][recovery]") {
+        CookFixture fixture;
+        const auto expected = fixture.Cook().Value();
+        const auto canonical = fixture.files.entries;
+        auto &files = fixture.files.entries;
+        const auto root = std::ranges::find(files, expected->manifest.envelope, &decltype(fixture.files.entries)::value_type::second);
+        REQUIRE(root != files.end());
+        auto reason = PageCacheCondition::Corrupt;
+        auto id = expected->manifest.id;
+        SECTION("truncated root") { root->second.resize(1); }
+        SECTION("unrecognized manifest version with valid outer digest") {
+            auto artifact = Assets::DecodeCookedArtifact(root->second).Value();
+            ++artifact.payload[8];
+            artifact.payloadDigest = ComputeSha256(std::as_bytes(std::span{artifact.payload}));
+            root->second = Assets::EncodeCookedArtifact(artifact).Value();
+            reason = PageCacheCondition::IncompatibleManifest;
+        }
+        SECTION("out of range page offset in a valid outer envelope") {
+            auto artifact = Assets::DecodeCookedArtifact(root->second).Value();
+            const auto offset = artifact.payload.size() - 100 + 12 + 8;
+            std::fill_n(artifact.payload.begin() + offset, 8, 0xff);
+            artifact.payloadDigest = ComputeSha256(std::as_bytes(std::span{artifact.payload}));
+            root->second = Assets::EncodeCookedArtifact(artifact).Value();
+        }
+        SECTION("missing root") {
+            files.erase(root);
+            reason = PageCacheCondition::Missing;
+        }
+        SECTION("missing pack") {
+            const auto &pack = expected->packs.back();
+            id = pack.id;
+            const auto it = std::ranges::find(files, pack.envelope, &decltype(fixture.files.entries)::value_type::second);
+            REQUIRE(it != files.end());
+            files.erase(it);
+            reason = PageCacheCondition::Missing;
+        }
+        SECTION("pack hash mismatch") {
+            const auto &pack = expected->packs.front();
+            id = pack.id;
+            const auto it = std::ranges::find(files, pack.envelope, &decltype(fixture.files.entries)::value_type::second);
+            REQUIRE(it != files.end());
+            it->second.back() ^= 1;
+        }
+        const auto damaged = files;
+        Files staging;
+        const Assets::AssetCookCache replacement{staging};
+        const auto recovered = RecoverPageCache(*expected, fixture.cache, replacement);
+        REQUIRE(recovered.HasValue());
+        CHECK(recovered.Value().condition == reason);
+        CHECK(recovered.Value().affected == id);
+        CHECK(files == damaged);
+        CHECK(staging.entries == canonical);
+        CHECK(staging.loads == canonical.size() * 2);
+    }
+
+    TEST_CASE("Page cache recovery propagates storage failures and verifies staging before selection", "[vtx][recovery]") {
+        CookFixture fixture;
+        const auto expected = fixture.Cook().Value();
+        const auto canonical = fixture.files.entries;
+        fixture.files.entries.clear();
+        Files staging;
+        const Assets::AssetCookCache replacement{staging};
+        CancellationSource stop;
+        SECTION("read error is not corruption") { fixture.files.failRead = true; }
+        SECTION("interrupted rebuild") { staging.stop = &stop; }
+        SECTION("failed root after all packs") { staging.failAt = canonical.size(); }
+        SECTION("silent write corruption") { staging.damageWrite = true; }
+        SECTION("same cache") {
+            CHECK(RecoverPageCache(*expected, fixture.cache, fixture.cache).HasError());
+            CHECK(fixture.files.entries.empty());
+            return;
+        }
+        const auto failed = RecoverPageCache(*expected, fixture.cache, replacement, stop.Token());
+        REQUIRE(failed.HasError());
+        CHECK(fixture.files.entries.empty());
+        if (fixture.files.failRead) {
+            CHECK(failed.ErrorValue().code.Value() == PageEncodingFailed.code.Value());
+            CHECK(staging.stores == 0);
+        }
+        if (staging.damageWrite) {
+            CHECK(failed.ErrorValue().code.Value() == PageIntegrityFailed.code.Value());
+            CHECK(staging.entries != canonical);
+            return;
+        }
+        fixture.files.failRead = false;
+        staging.stop = nullptr;
+        staging.failAt = 0;
+        REQUIRE(RecoverPageCache(*expected, fixture.cache, replacement).HasValue());
+        CHECK(staging.entries == canonical);
     }
 }  // namespace Horo::VirtualTexture

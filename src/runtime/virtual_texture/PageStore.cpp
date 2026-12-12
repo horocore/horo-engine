@@ -146,6 +146,38 @@ namespace Horo::VirtualTexture {
             return Result<void>::Success();
         }
 
+        /** @brief Writes complete immutable packs before the manifest, for both normal and recovery cooks. */
+        Result<void> StoreGeneration(const Assets::AssetCookCache &cache, const PageGeneration &generation,
+                                     const CancellationToken &cancellation) {
+            for (const auto &pack : generation.packs)
+                if (auto stored = Store(cache, pack, cancellation); stored.HasError())
+                    return stored;
+            return Store(cache, generation.manifest, cancellation);
+        }
+
+        /** @brief Compares against canonical bytes before consulting any untrusted manifest fields. */
+        Result<PageCacheRecovery> Inspect(const PageGeneration &expected, const Assets::AssetCookCache &cache,
+                                          const CancellationToken &cancellation) {
+            using Return = Result<PageCacheRecovery>;
+            for (std::size_t index = 0; index <= expected.packs.size(); ++index) {
+                if (cancellation.IsCancellationRequested())
+                    return Return::Failure(MakeError(ExtractionCancelled));
+                const auto &artifact = index ? expected.packs[index - 1] : expected.manifest;
+                const auto bytes = cache.Load(artifact.key, cancellation);
+                if (bytes.HasError())
+                    return Return::Failure(bytes.ErrorValue());
+                if (cancellation.IsCancellationRequested())
+                    return Return::Failure(MakeError(ExtractionCancelled));
+                if (!bytes.Value())
+                    return Return::Success({PageCacheCondition::Missing, artifact.id});
+                if (*bytes.Value() != artifact.envelope) {
+                    const auto reason = index ? PageCacheCondition::Corrupt : Detail::ClassifyManifest(*bytes.Value(), artifact);
+                    return Return::Success({reason, artifact.id});
+                }
+            }
+            return Return::Success(PageCacheRecovery{});
+        }
+
         /** @brief Bounds all inventories before reserving host staging or calling a cache authority. */
         CookResult Cook(const ImportRequest &request, const std::uint64_t currentSourceRevision, const TargetProfile &profile,
                         const PageCookOptions &options, const Assets::AssetCookCache &cache, const CancellationToken &cancellation) {
@@ -192,16 +224,38 @@ namespace Horo::VirtualTexture {
                 result->manifest = std::move(root).Value();
             }
 
-            for (const auto &pack : result->packs)
-                if (auto stored = Store(cache, pack, cancellation); stored.HasError())
-                    return CookResult::Failure(stored.ErrorValue());
-            if (auto stored = Store(cache, result->manifest, cancellation); stored.HasError())
+            if (auto stored = StoreGeneration(cache, *result, cancellation); stored.HasError())
                 return CookResult::Failure(stored.ErrorValue());
             if (cancellation.IsCancellationRequested())
                 return CookResult::Failure(MakeError(ExtractionCancelled));
             return CookResult::Success(std::move(result));
         }
     }  // namespace
+
+    /** @copydoc RecoverPageCache */
+    Result<PageCacheRecovery> RecoverPageCache(const PageGeneration &expected, const Assets::AssetCookCache &current,
+                                               const Assets::AssetCookCache &replacement, const CancellationToken &cancellation) {
+        using Return = Result<PageCacheRecovery>;
+        if (&current == &replacement)
+            return Return::Failure(MakeError(ImportErrors::InvalidSource, "Supply a separate staging cache for recovery."));
+        try {
+            auto original = Inspect(expected, current, cancellation);
+            if (original.HasError() || original.Value().condition == PageCacheCondition::Verified)
+                return original;
+            if (auto stored = StoreGeneration(replacement, expected, cancellation); stored.HasError())
+                return Return::Failure(stored.ErrorValue());
+            auto staged = Inspect(expected, replacement, cancellation);
+            if (staged.HasError())
+                return Return::Failure(staged.ErrorValue());
+            if (staged.Value().condition != PageCacheCondition::Verified)
+                return Return::Failure(MakeError(PageIntegrityFailed, "Staging cache failed read-back. Keep the prior selection."));
+            return original;
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        } catch (const std::length_error &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
 
     /** @copydoc CookPageGeneration */
     Result<PageGenerationLease> CookPageGeneration(const ImportRequest &request, const std::uint64_t currentSourceRevision,
