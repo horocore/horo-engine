@@ -7,6 +7,11 @@ namespace Horo::Agent {
     namespace {
         using enum ModelErrorCode;
 
+        /** @brief Apply the same identifier bound to a tool intent and its result before provider serialization. */
+        bool ValidToolCallId(const std::string_view id) noexcept {
+            return !id.empty() && id.size() <= 256;
+        }
+
         /** @brief Validate bounded conversation content and tool-result identity. */
         ModelOutcome AdmitMessages(const ModelRequest &request, ModelFeatures supported) {
             constexpr std::size_t kMaximumTools = 64;
@@ -16,12 +21,12 @@ namespace Horo::Agent {
                 if (message.text.size() > kMaximumTextBytes - textBytes || message.toolIntents.size() > kMaximumTools)
                     return {ModelError{InvalidRequest, "Model conversation exceeds limits", std::nullopt}};
                 textBytes += message.text.size();
-                if (message.role == ModelRole::Tool ? message.toolCallId.empty() : !message.toolCallId.empty())
+                if (message.role == ModelRole::Tool ? !ValidToolCallId(message.toolCallId) : !message.toolCallId.empty())
                     return {ModelError{InvalidRequest, "Invalid tool result identity", std::nullopt}};
                 if (!message.toolIntents.empty() && (message.role != ModelRole::Assistant || !supported.Has(ModelFeature::Tools)))
                     return {ModelError{UnsupportedCapability, "Assistant tool history requires tool support", std::nullopt}};
                 for (const auto &intent : message.toolIntents) {
-                    if (intent.callId.empty() || intent.callId.size() > 256 || intent.name.empty() || intent.name.size() > 256 ||
+                    if (!ValidToolCallId(intent.callId) || intent.name.empty() || intent.name.size() > 256 ||
                         intent.argumentsJson.empty() || intent.argumentsJson.size() > ModelToolIntent::MaximumArgumentBytes)
                         return {ModelError{InvalidRequest, "Incomplete assistant tool intent", std::nullopt}};
                 }

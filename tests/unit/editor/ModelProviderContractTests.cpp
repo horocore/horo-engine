@@ -86,6 +86,20 @@ TEST_CASE("Model provider registry is inert and feature admission is explicit", 
     REQUIRE(outcome.error->code == ModelErrorCode::UnsupportedCapability);
 }
 
+TEST_CASE("Provider admission bounds tool result IDs before serialization", "[agent][model][provider-budget]") {
+    auto request = Request("normal");
+    request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+    const std::string callId(256, 'a');
+    request.messages.push_back({ModelRole::Assistant, "", "", {{callId, "inspect", "{}"}}});
+    request.messages.push_back({ModelRole::Tool, "result", callId});
+    REQUIRE(AdmitModelRequest(request, request.requiredFeatures).Succeeded());
+
+    request.messages.back().toolCallId.push_back('b');
+    const auto rejected = AdmitModelRequest(request, request.requiredFeatures);
+    REQUIRE(rejected.error);
+    CHECK(rejected.error->code == ModelErrorCode::InvalidRequest);
+}
+
 TEST_CASE("Real local and cloud HTTP adapters satisfy one streaming contract", "[agent][model][http]") {
     for (const bool cloud : {false, true}) {
         DYNAMIC_SECTION((cloud ? "cloud" : "local")) {
