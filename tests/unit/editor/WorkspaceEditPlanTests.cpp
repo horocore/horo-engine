@@ -1,3 +1,4 @@
+#include "../../support/NativePublicationFiles.h"
 #include "../../support/SourceDocumentTestProject.h"
 #include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Foundation/Platform.h"
@@ -7,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <nlohmann/json.hpp>
 #include <span>
@@ -381,6 +383,62 @@ TEST_CASE("Workspace review rejects a split CRLF before admitting a multi-file a
     REQUIRE(undone.HasValue());
     CHECK(undone.Value()[0].Text() == first.Text());
     CHECK(undone.Value()[1].Text() == second.Text());
+}
+
+TEST_CASE("Accepted edits exclude nested buffer mutations until the entire batch settles", "[editor][proposal][apply]") {
+    struct Files final : TestSupport::NativePublicationFiles {
+        std::function<void(const std::filesystem::path &)> onInspect;
+
+        Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+            if (onInspect)
+                onInspect(path);
+            return native.InspectEntry(path);
+        }
+    } files;
+
+    Workspace workspace;
+    const auto batch = OpenReviewBatch(workspace, {.maximumFiles = 2, .maximumHunksPerFile = 1});
+    const auto proposal = workspace.Build(batch.edits);
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, batch.observations).Value();
+    ReviewDecisions decisions{proposal};
+    REQUIRE(decisions.Decide(plan, {}, ReviewChoice::Accept).HasValue());
+    auto candidate = decisions.PrepareAccepted(workspace.policy, plan).Value();
+    REQUIRE(candidate.ObserveDisk(workspace.project.directory, files).HasValue());
+
+    CancellationSource cancellation;
+    bool cancel{};
+    SECTION("only the two reviewed edits publish") {}
+    SECTION("cancellation during the final callback leaves both buffers untouched") {
+        cancel = true;
+    }
+    const auto &first = batch.originals.front();
+    bool inspected{};
+    files.onInspect = [&](const std::filesystem::path &path) {
+        if (path.filename() != std::filesystem::path{batch.originals.back().Identity().key.source.Value()}.filename())
+            return;
+        inspected = true;
+        const auto nested = workspace.documents.Edit(first.Identity().instance, {first.Revision(), 0, 3, "manual"});
+        REQUIRE(nested.HasError());
+        CHECK(nested.ErrorValue().code.Value() == SourceDocumentErrors::Busy.code.Value());
+        if (cancel)
+            cancellation.RequestCancellation();
+    };
+    const auto applied = candidate.CommitObserved(workspace.documents, files, cancellation.Token());
+    REQUIRE(inspected);
+    if (cancel) {
+        REQUIRE(applied.HasError());
+        CHECK(applied.ErrorValue().code.Value() == SourceDocumentErrors::Cancelled.code.Value());
+    } else {
+        REQUIRE(applied.HasValue());
+        CHECK(applied.Value().batch.Items().size() == batch.originals.size());
+    }
+    for (const auto &original : batch.originals) {
+        const auto current = workspace.documents.Snapshot(original.Identity().instance).Value();
+        CHECK(current.Revision() == original.Revision() + (cancel ? 0U : 1U));
+        CHECK(current.Text() == (cancel ? batch.before : batch.after));
+        CHECK(current.Dirty() == !cancel);
+    }
+    CheckReviewDisk(workspace, batch);
 }
 
 TEST_CASE("Reviewed source batches stay atomic at the file and hunk limits", "[editor][proposal][scale]") {

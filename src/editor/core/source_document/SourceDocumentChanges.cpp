@@ -297,6 +297,8 @@ namespace Horo::Editor {
         try {
             if (const auto access = CheckAccess(); access.HasError())
                 return Output::Failure(access.ErrorValue());
+            // The staged edits borrow live records through the final filesystem callbacks and publication.
+            Detail::SourcePublicationGuard guard{storage_->saving};
             auto stage = storage_->StageEdits(edits, cancellation);
             if (stage.HasError())
                 return Output::Failure(stage.ErrorValue());
