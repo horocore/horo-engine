@@ -389,8 +389,11 @@ namespace Horo::Editor {
             previewRequest_ = {};
             previewRequestIssue_ = EditorXrSetupIssue::None;
         }
-        if (haptics)
+        if (haptics) {
+            ImGui::PushID(haptics);
             DrawHapticPreview(*haptics);
+            ImGui::PopID();
+        }
         if (auto *preview = setup_ ? setup_->PlaneCapturePreview() : nullptr)
             DrawPlaneCapturePreview(*preview);
         if (auto *preview = setup_ ? setup_->SpatialAnchorPreview() : nullptr)

@@ -206,9 +206,13 @@ namespace {
                 return candidate->ParentWindow == modal && std::string_view{candidate->Name}.find(child) != std::string_view::npos;
             });
             REQUIRE(window != windows.end());
+            const void *preview{};
+            if (label.starts_with("gaze_"))
+                preview = setup.gaze;
+            else if (label.starts_with("haptic_"))
+                preview = setup.haptics;
             const auto &text = Label(label);
-            const auto id = label.starts_with("gaze_") ? ImHashStr(text.c_str(), 0, (*window)->GetID(setup.gaze))
-                                                       : (*window)->GetID(text.c_str());
+            const auto id = preview ? ImHashStr(text.c_str(), 0, (*window)->GetID(preview)) : (*window)->GetID(text.c_str());
             ImGui::ActivateItemByID(id);
         }
 
@@ -310,6 +314,28 @@ namespace {
         fixture.PressControl("##XrSetupBody", "gaze_revoke");
         CHECK_FALSE(preview.renderingArmed);
         CHECK(preview.state == EditorXrEyeGazeState::Ready);
+    }
+
+    TEST_CASE("XR Setup ignores a pending vibration activation after a preview port change", "[editor][xr][setup][haptics]") {
+        HapticPort first;
+        HapticPort replacement;
+        SetupFixture fixture;
+        fixture.setup.haptics = &first;
+        static_cast<void>(fixture.Draw());
+        fixture.QueueControl("##XrSetupBody", "haptic_right");
+
+        fixture.setup.haptics = &replacement;
+        const auto text = fixture.Draw();
+        CHECK(first.requests == 0);
+        CHECK(replacement.requests == 0);
+        CHECK(text.find(fixture.Label("haptic_queued")) == std::string::npos);
+
+        fixture.PressControl("##XrSetupBody", "haptic_right");
+        CHECK(replacement.requests == 1);
+        REQUIRE(fixture.host.RequestClose(fixture.modalId, ModalCloseReason::Completed).HasValue());
+        fixture.host.OnUpdate(0.0F);
+        CHECK_FALSE(first.cancelled);
+        CHECK(replacement.cancelled == EditorXrHapticPreviewId{1});
     }
 
     TEST_CASE("XR Setup never reads or cancels an equal vibration receipt from another port", "[editor][xr][setup][haptics]") {
