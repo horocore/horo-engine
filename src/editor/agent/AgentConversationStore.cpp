@@ -184,7 +184,7 @@ namespace Horo::Agent {
         }
 
         /** @brief Checks the exact bounded snapshot and all lifetime identities before publication. */
-        History DecodeHistory(const std::string_view text, const AgentHistoryLimits &limits) {
+        History DecodeHistory(const std::string_view text, const AgentHistoryLimits &limits, const int version) {
             bool nestingExceeded{};
             const auto node = Json::parse(text, [&](const int depth, Json::parse_event_t, const Json &) {
                 nestingExceeded |= depth > 8;
@@ -206,6 +206,11 @@ namespace Horo::Agent {
                 for (const auto &message : conversation.messages) {
                     if (message.id.value == 0 || message.id.value >= history.nextMessage)
                         throw std::invalid_argument{"Invalid history message ID"};
+                    // Version one ended at ToolCall. Never migrate an inconsistent image during crash recovery.
+                    if (version == 1 && std::ranges::any_of(message.references, [](const auto &reference) {
+                        return reference.kind > AgentHistoryReferenceKind::ToolCall;
+                    }))
+                        throw std::invalid_argument{"History reference exceeds the declared schema version"};
                     messageIds.push_back(message.id);
                 }
                 history.conversations.push_back(std::move(conversation));
@@ -296,7 +301,7 @@ namespace Horo::Agent {
                 return StoreAvailability::Corrupt;
             if (*storedProject != project)
                 return StoreAvailability::ForeignProject;
-            history = DecodeHistory(*text, limits);
+            history = DecodeHistory(*text, limits, *version);
             return sqlite3_step(statement.get()) == SQLITE_DONE ? StoreAvailability::Ready : StoreAvailability::Corrupt;
         }
 

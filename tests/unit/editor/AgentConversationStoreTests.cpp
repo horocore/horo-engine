@@ -366,6 +366,44 @@ namespace Horo::Agent {
         CHECK(project.Image() == image);
     }
 
+    TEST_CASE("Agent history checks the declared reference format before recovering an interrupted turn",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        auto kind = AgentHistoryReferenceKind::BuildOutput;
+        SECTION("version one cannot carry a version two build reference") {}
+        SECTION("version one permits a tool call reference") {
+            kind = AgentHistoryReferenceKind::ToolCall;
+        }
+        {
+            auto store = project.Open();
+            const auto created = store.Create("Prior conversation", 1);
+            REQUIRE(created.HasValue());
+            const std::array references{AgentHistoryReference{kind, 41, 12}};
+            REQUIRE(store.BeginTurn(created.Value(), "Pending question", references, 2).HasValue());
+        }
+        auto image = project.Image();
+        REQUIRE(image.size() >= 64);
+        image[63] = 1;
+        REQUIRE(project.files.WriteDurable(project.Path(), std::as_bytes(std::span{image})).HasValue());
+
+        auto reopened = project.Open();
+        if (kind == AgentHistoryReferenceKind::BuildOutput) {
+            CHECK(reopened.Availability() == Availability::Corrupt);
+            CHECK(reopened.Conversations().empty());
+            RequireError(reopened.Create("New", 3), AgentHistoryErrors::Unavailable);
+            CHECK(project.Image() == image);
+        } else {
+            REQUIRE(reopened.Availability() == Availability::Recovered);
+            REQUIRE(reopened.Conversations().size() == 1);
+            const auto &messages = reopened.Conversations().front().messages;
+            REQUIRE(messages.size() == 2);
+            REQUIRE(messages.front().references.size() == 1);
+            CHECK(messages.front().references.front().kind == kind);
+            CHECK(messages.back().state == MessageState::Incomplete);
+            CHECK(project.Image()[63] == 2);
+        }
+    }
+
     TEST_CASE("Editor history upgrades a version one image when saving an approved opaque reference",
               "[unit][agent][conversation_history]") {
         Project project;
