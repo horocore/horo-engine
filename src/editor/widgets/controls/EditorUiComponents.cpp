@@ -20,7 +20,9 @@
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Horo::Editor::Ui {
@@ -2458,6 +2460,27 @@ namespace Horo::Editor::Ui {
         return changed;
     }
 
+    /** @brief Records the model value of a scalar property, never the transient editable text buffer. */
+    static void RecordScalarProperty(const char *label, const bool error, const UiAccessibilityValueInput value) noexcept {
+        const auto state = error ? UiAccessibilityStateFlag::Editable | UiAccessibilityStateFlag::Invalid
+                                 : static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Editable);
+        RecordControlMetadata(UiAccessibilityRole::TextField, label, UiAccessibilityState{state}, value, false,
+                              Detail::EditorControlLabelKind::ResolvedText);
+    }
+
+    /** @brief Preserves unsigned identities beyond the semantic schema's signed integer range as exact decimal digits. */
+    template <typename Integer> static void RecordIntegerProperty(const char *label, const bool error, const Integer value) noexcept {
+        if (std::in_range<std::int64_t>(value)) {
+            RecordScalarProperty(label, error, {.kind = UiAccessibilityValueKind::Integer, .integer = static_cast<std::int64_t>(value)});
+            return;
+        }
+        std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> digits{};
+        const auto converted = std::to_chars(digits.data(), digits.data() + digits.size(), value);
+        const std::string_view decimal{digits.data(), converted.ptr};
+        RecordScalarProperty(label, error, {.kind = UiAccessibilityValueKind::Text,
+                                            .text = {decimal, Runtime::Ui::UiAccessibilityTextSource::UserContent}});
+    }
+
     /** @brief Draws one exact integer representation in the existing property-row surface. */
     template <typename Integer>
     static PropertyEditResult DrawIntegerProperty(const char *label, const char *id, Integer &value, const ImGuiDataType type,
@@ -2474,6 +2497,7 @@ namespace Horo::Editor::Ui {
             Theme::ScopedTextStyle text(fonts.sans, InspectorTypography::Field(), Theme::FontPx::Sans);
             result.changed = ImGui::InputScalar("##value", type, &value);
             result.committed = ImGui::IsItemDeactivatedAfterEdit();
+            RecordIntegerProperty(label, error, value);
         }
         if (error)
             ImGui::PopStyleColor(4);
@@ -2495,6 +2519,13 @@ namespace Horo::Editor::Ui {
         return DrawIntegerProperty(label, id, value, ImGuiDataType_S32, fonts, false);
     }
 
+    /** @brief Avoid exposing a representative number for mixed selections or a nonfinite model value. */
+    static UiAccessibilityValueInput FloatPropertyValue(const float value, const bool mixed = false) noexcept {
+        if (mixed || !std::isfinite(value))
+            return {};
+        return {.kind = UiAccessibilityValueKind::Number, .number = value};
+    }
+
     /** @copydoc DrawFloatPropRow */
     PropertyEditResult DrawFloatPropRow(const char *label, const char *id, float &value, const Theme::Fonts &fonts,
                                         const FloatPropertyOptions options) {
@@ -2510,13 +2541,7 @@ namespace Horo::Editor::Ui {
             Theme::ScopedTextStyle ts(fonts.sans, InspectorTypography::Field(), Theme::FontPx::Sans);
             result.changed = ImGui::DragFloat("##value", &value, options.speed, options.minimum, options.maximum, options.format);
             result.committed = ImGui::IsItemDeactivatedAfterEdit();
-            const auto state = options.error ? UiAccessibilityStateFlag::Editable | UiAccessibilityStateFlag::Invalid
-                                             : static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Editable);
-            const auto metadata = std::isfinite(value)
-                                      ? UiAccessibilityValueInput{.kind = UiAccessibilityValueKind::Number, .number = value}
-                                      : UiAccessibilityValueInput{};
-            RecordControlMetadata(UiAccessibilityRole::TextField, label, UiAccessibilityState{state}, metadata, false,
-                                  Detail::EditorControlLabelKind::ResolvedText);
+            RecordScalarProperty(label, options.error, FloatPropertyValue(value));
         }
         if (options.error)
             ImGui::PopStyleColor(4);
@@ -2567,6 +2592,17 @@ namespace Horo::Editor::Ui {
             const float axisFontSize = InspectorTypography::Axis();
             Theme::ScopedTextStyle ts(fonts.sans, valueFontSize, Theme::FontPx::Sans);
             constexpr std::array<const char *, 3> axisLabels{"X", "Y", "Z"};
+            // Keep the suffix beyond the admission limit so an oversized name rejects the frame instead of truncating.
+            constexpr auto limit = Detail::EditorControlMetadataCapture::MaximumFieldBytes;
+            std::array<char, limit + 3> axisName;
+            std::size_t suffix{};
+            while (label && suffix < limit && label[suffix]) {
+                axisName[suffix] = label[suffix];
+                ++suffix;
+            }
+            if (suffix)
+                axisName[suffix++] = ' ';
+            axisName[suffix + 1] = '\0';
             const std::array axisColors{Theme::Err(), Theme::Ok(), ImVec4{0.30F, 0.65F, 1.0F, 1.0F}};
             constexpr float axisGap = 5.0F;
             constexpr float axisLabelWidth = 12.0F;
@@ -2587,7 +2623,10 @@ namespace Horo::Editor::Ui {
                 result.changedAxes[axis] = ImGui::DragFloat("##value", &value[axis], speed, 0.0F, 0.0F, "%.2f");
                 result.changed = result.changed || result.changedAxes[axis];
                 result.committed = result.committed || ImGui::IsItemDeactivatedAfterEdit();
-                if (mixed[axis] && !result.changedAxes[axis] && !ImGui::IsItemActive()) {
+                const bool showMixed = mixed[axis] && !result.changedAxes[axis] && !ImGui::IsItemActive();
+                axisName[suffix] = axisLabels[axis][0];
+                RecordScalarProperty(axisName.data(), false, FloatPropertyValue(value[axis], showMixed));
+                if (showMixed) {
                     const ImVec2 minimum = ImGui::GetItemRectMin();
                     const ImVec2 maximum = ImGui::GetItemRectMax();
                     ImDrawList *drawList = ImGui::GetWindowDrawList();

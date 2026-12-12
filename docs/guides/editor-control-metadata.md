@@ -48,9 +48,14 @@ remain actual window/item observations and cannot authorize native callbacks.
 Framework label identity suffixes are excluded from names. Resolved tooltip and
 content text preserves literal hash characters. Missing visible names are counted;
 hidden widget IDs and text-input placeholders are not substituted as names.
-Resolved labels are copied before return. Editable input values are redacted, and
-the capture enforces redaction even if a caller supplies a text value. Framework
-focus/disablement override conflicting supplied state bits.
+Resolved labels are copied before return. Free-text inputs are redacted, and the
+capture enforces redaction even if a caller supplies a text value. Scalar inspector
+rows expose their numeric model values without reading the editable text buffer.
+The semantic integer is signed 64-bit. Larger unsigned values use the exact decimal
+digits of the model value with user-content provenance to avoid rounding.
+Vector rows append the visible axis to the property name. Each axis is a separate
+field. An axis displaying a mixed selection omits the numeric value.
+Framework focus and disablement override conflicting supplied state bits.
 
 Frame views are synchronous borrows, valid until the next completed frame or
 capture retirement. An asynchronous consumer must use the existing Runtime UI

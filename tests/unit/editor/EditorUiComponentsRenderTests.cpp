@@ -19,6 +19,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1571,6 +1572,92 @@ TEST_CASE("Inspector property metadata uses visible names and typed values", "[u
     CHECK(field.state.Has(UiAccessibilityStateFlag::Invalid));
     CHECK(field.value.kind == UiAccessibilityValueKind::Number);
     CHECK(field.value.number == 0.5);
+}
+
+TEST_CASE("Vector inspector metadata distinguishes axes and omits mixed numbers", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    std::array values{1.25F, 2.0F, -3.0F};
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawFloat3PropRow("Position##literal", "##position", values, gui.fonts, 0.1F, {false, true, false}));
+        static_cast<void>(Ui::DrawFloat3PropRow("", "##rotation", values, gui.fonts));
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 6);
+    const auto fields = frame.controls;
+    CHECK(frame.Text(fields[0].name) == "Position##literal X");
+    CHECK(frame.Text(fields[1].name) == "Position##literal Y");
+    CHECK(frame.Text(fields[2].name) == "Position##literal Z");
+    CHECK(fields[0].value.kind == UiAccessibilityValueKind::Number);
+    CHECK(fields[0].value.number == 1.25);
+    CHECK(fields[1].value.kind == UiAccessibilityValueKind::None);
+    CHECK(fields[2].value.number == -3.0);
+    CHECK(frame.Text(fields[3].name) == "X");
+    CHECK(frame.Text(fields[4].name) == "Y");
+    CHECK(fields[4].value.number == 2.0);
+    CHECK(frame.Text(fields[5].name) == "Z");
+    for (const auto &field : fields) {
+        CHECK(field.role == UiAccessibilityRole::TextField);
+        CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    }
+
+    const std::string fullLabel(Metadata::EditorControlMetadataCapture::MaximumFieldBytes, 'x');
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawFloat3PropRow(fullLabel.c_str(), "##oversized", values, gui.fonts));
+    });
+    CHECK(capture.Frame().status == Metadata::EditorControlMetadataStatus::CapacityExceeded);
+    CHECK(capture.Frame().controls.empty());
+}
+
+TEST_CASE("Integer property metadata preserves exact signed and unsigned boundaries", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    auto density = std::numeric_limits<std::int32_t>::min();
+    std::uint64_t limit = std::numeric_limits<std::int64_t>::max();
+    auto maximum = std::numeric_limits<std::uint64_t>::max();
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawIntegerPropRow("Density##literal", "##density", density, gui.fonts));
+        static_cast<void>(Ui::DrawUnsignedPropRow("Limit", "##limit", limit, gui.fonts));
+        ImGui::BeginDisabled();
+        static_cast<void>(Ui::DrawUnsignedPropRow("Maximum", "##maximum", maximum, gui.fonts, true));
+        ImGui::EndDisabled();
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 3);
+    const auto &field = frame.controls[0];
+    CHECK(frame.Text(field.name) == "Density##literal");
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    CHECK_FALSE(field.state.Has(UiAccessibilityStateFlag::Invalid));
+    CHECK(field.value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(field.value.integer == density);
+    CHECK(frame.controls[1].value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(frame.controls[1].value.integer == std::numeric_limits<std::int64_t>::max());
+    const auto &wide = frame.controls[2];
+    CHECK(frame.Text(wide.name) == "Maximum");
+    CHECK(wide.state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK(wide.state.Has(UiAccessibilityStateFlag::Invalid));
+    CHECK(wide.value.kind == UiAccessibilityValueKind::Text);
+    CHECK(wide.value.text.source == UiAccessibilityTextSource::UserContent);
+    CHECK(frame.Text(wide.value.text) == "18446744073709551615");
+
+    maximum = 42;
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawUnsignedPropRow("Maximum", "##maximum", maximum, gui.fonts));
+    });
+    const auto updated = capture.Frame();
+    REQUIRE(updated.controls.size() == 1);
+    CHECK(updated.controls.front().value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(updated.controls.front().value.integer == 42);
+    CHECK_FALSE(updated.controls.front().state.Has(UiAccessibilityStateFlag::Invalid));
 }
 
 TEST_CASE("Disabled shared links and selected theme chips retain actual metadata without enabling activation",
