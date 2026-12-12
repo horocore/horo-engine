@@ -355,6 +355,10 @@ namespace {
         REQUIRE(paths.HasValue());
         Input::InputBindingProfile global;
         global.overrides.push_back({action, {{.kind = Input::BindingControlKind::Key, .key = Input::Key::B}}});
+        const bool assisted = GENERATE(false, true);
+        auto &policy = global.overrides.front().bindings.front().accessibility;
+        if (assisted)
+            policy = {{.toggle = true, .holdMicroseconds = 250125}, true};
         REQUIRE(Input::SaveBindingProfileAtomically(paths.Value().editorUser, global).HasValue());
         REQUIRE(fixture.gui.input.ReloadProfile(paths.Value()).HasValue());
 
@@ -388,6 +392,7 @@ namespace {
         INFO((saved.HasError() ? saved.ErrorValue().message : ""));
         REQUIRE(saved.HasValue());
         REQUIRE(saved.Value().overrides.size() == 1);
+        captured.accessibility = policy;
         CHECK(saved.Value().overrides.front().bindings == std::vector{captured});
         const auto savedGlobal = Input::LoadBindingProfile(paths.Value().editorUser);
         REQUIRE(savedGlobal.HasValue());

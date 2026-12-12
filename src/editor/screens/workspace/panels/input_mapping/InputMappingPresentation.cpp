@@ -16,13 +16,14 @@ namespace Horo::Editor {
             return std::ranges::any_of(pointer.buttons, &Input::ButtonState::pressed) || pointer.wheelX != 0.0F || pointer.wheelY != 0.0F;
         }
 
-        /** @brief Preserves the replaced control's component and direction in a composite action. */
+        /** @brief Preserves accessibility settings, component and direction when replacing a binding. */
         InputMappingBindingChange CapturedBindingChange(const Input::ActionDescriptor &action, const Input::InputBindingProfile &profile,
                                                         const std::optional<std::size_t> index, Input::InputBinding captured) {
             Input::BindingOverride change{action.id, EffectiveInputBindings(action, profile)};
             if (index && *index < change.bindings.size()) {
                 const auto &previous = change.bindings[*index];
                 captured.component = previous.component;
+                captured.accessibility = previous.accessibility;
                 captured.scale *= previous.scale;
                 change.bindings[*index] = captured;
             } else {
