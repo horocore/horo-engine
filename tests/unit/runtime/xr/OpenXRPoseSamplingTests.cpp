@@ -1,3 +1,4 @@
+#include "OpenXRHandTracking.h"
 #include "OpenXRSessionEvents.h"
 #include "support/OpenXRApplicationNativeScriptTestSupport.h"
 #include "support/OpenXREventScriptTestSupport.h"
@@ -420,6 +421,64 @@ namespace Horo::Tests::OpenXRAction {
             CHECK(view.maxImageRectWidth == 2048);
             CHECK(view.maxImageRectHeight == 2048);
         }
+    }
+
+    TEST_CASE("OpenXR hand sampling preserves native session loss when provider authority also expires", "[xr][native][hands]") {
+        OpenXRApplication::ApplicationNativeScript script;
+        script.native.legacyVulkan = false;
+        script.native.clockExtension = false;
+        script.native.handExtension = true;
+        script.native.resolveExtra = &OpenXRApplication::ApplicationHandScript::Resolve;
+        Graphics graphics;
+        Fence fence;
+        OpenXRNativeSession native{std::make_shared<Library>(), graphics, fence};
+        OpenXRHandTracking hands{native};
+        const auto preflight = Preflight();
+        const std::array extensions{NativeExtensionRequest{XR_EXT_HAND_TRACKING_EXTENSION_NAME}};
+        const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+        REQUIRE(native
+                    .PrepareDiscovery({.selection = {.contractVersion = preflight.ContractVersion(),
+                                                     .attempt = preflight.Attempt(),
+                                                     .backend = preflight.Backend(),
+                                                     .installRecord = preflight.InstallRecord(),
+                                                     .productProfile = preflight.ProductProfile(),
+                                                     .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
+                                       .requestedApi = preflight.LoaderApiVersion(),
+                                       .extensions = extensions})
+                    .HasValue());
+        REQUIRE(native.PrepareSession(preparation).HasValue());
+        REQUIRE(hands.Prepare(preparation).HasValue());
+        const auto capabilities = Capabilities();
+        const auto plan = Plan(capabilities);
+        const XRSessionId session{capabilities.System(), {.index = 1, .generation = 1}};
+        REQUIRE(native
+                    .Activate({.candidate = session,
+                               .preflight = preflight,
+                               .capabilities = capabilities,
+                               .plan = plan,
+                               .activeAttempt = preflight.Attempt(),
+                               .productMode = preflight.ProductMode()})
+                    .HasValue());
+        REQUIRE(hands.Bind(session).HasValue());
+
+        const auto result =
+            GENERATE(XR_SUCCESS, XR_ERROR_PERMISSION_INSUFFICIENT, XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
+        script.hands.rightLocateResult = result;
+        script.hands.onLocateRight = [&] {
+            script.native.stale = true;
+        };
+        const XRCoordinateSpace space{{session, {1, 1}}, XRSpaceKind::World, IdentityValue<XRWorldOriginRevision>(1)};
+        const XRTimeEvidence time{IdentityValue<XRRuntimeTime>(100), IdentityValue<XRSimulationTime>(80), {}};
+        const auto sample = hands.Sample(NativeHandle<XrSpace>(2), space, time);
+        script.native.stale = false;
+        REQUIRE(hands.Close().HasValue());
+        REQUIRE(native.Close().HasValue());
+        CHECK(script.hands.locates == 2);
+        REQUIRE(sample.HasError());
+        const bool loss = result != XR_SUCCESS && result != XR_ERROR_PERMISSION_INSUFFICIENT;
+        CHECK(sample.ErrorValue().code.Value() == (loss ? XRErrors::RuntimeUnavailable : XRErrors::CapabilityStale).code.Value());
+        if (loss)
+            CHECK(sample.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(result)) + ")"));
     }
 
     TEST_CASE("OpenXR native pose observation discovers actual sources before runtime device identity admission", "[xr][native][poses]") {

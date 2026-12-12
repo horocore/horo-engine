@@ -1,6 +1,7 @@
 #include "host/OpenXRHandTracking.h"
 
 #include "Horo/Foundation/Assertions.h"
+#include "host/OpenXROwnerLoss.h"
 
 #include <bit>
 #include <cmath>
@@ -204,6 +205,9 @@ namespace Horo::XR::OpenXRInternal {
             XrHandJointLocationsEXT locations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT, nullptr, XR_FALSE,
                                               static_cast<std::uint32_t>(nativeJoints.size()), nativeJoints.data()};
             const auto result = locate(trackers_[hand], &info, &locations);
+            // Session loss remains actionable even if the same call also revokes the provider's authority.
+            if (result == XR_SESSION_LOSS_PENDING || ClassifyOwnerLoss(result) != NativeOwnerLoss::None)
+                return Outcome::Failure(HandSampleError(result));
             provider = native_->BorrowFeatureProvider(*provider_);
             if (provider.HasError())
                 return Outcome::Failure(provider.ErrorValue());

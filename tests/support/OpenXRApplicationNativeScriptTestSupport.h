@@ -11,6 +11,8 @@
 #include "support/OpenXRPresentationTestSupport.h"
 #include "support/OpenXRSwapchainTestSupport.h"
 
+#include <functional>
+
 namespace Horo::Tests::OpenXRApplication {
     /** @brief Fills the native pair from fixed scripted anatomical joint locations. */
     struct ApplicationHandScript final {
@@ -25,6 +27,7 @@ namespace Horo::Tests::OpenXRApplication {
         bool leftActive{true};
         std::uint32_t leftJointMask{AllJoints};
         XrResult rightLocateResult{XR_SUCCESS};
+        std::function<void()> onLocateRight;
 
         static XRAPI_ATTR XrResult XRAPI_CALL Create(XrSession session, const XrHandTrackerCreateInfoEXT *info, XrHandTrackerEXT *tracker) {
             REQUIRE(session != XR_NULL_HANDLE);
@@ -52,6 +55,8 @@ namespace Horo::Tests::OpenXRApplication {
             REQUIRE(info->time > 0);
             REQUIRE(locations->jointCount == XR_HAND_JOINT_COUNT_EXT);
             const bool left = tracker == OpenXR::NativeHandle<XrHandTrackerEXT>(1);
+            if (!left && active->onLocateRight)
+                active->onLocateRight();
             if (!left && active->rightLocateResult != XR_SUCCESS)
                 return active->rightLocateResult;
             if (!left && active->malformed) {
