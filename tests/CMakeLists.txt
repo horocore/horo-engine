@@ -5011,6 +5011,7 @@ add_executable(HoroRuntimeSaveCaptureSnapshotTests
         unit/runtime/save/SaveCaptureSnapshotEdgeTests.cpp
         unit/runtime/save/SaveGameplayPersistenceTests.cpp
         unit/runtime/save/SaveGameplayPersistenceLifetimeTests.cpp
+        unit/runtime/save/SaveReleaseWorkflowTests.cpp
 )
 target_compile_features(HoroRuntimeSaveCaptureSnapshotTests PRIVATE cxx_std_20)
 target_include_directories(HoroRuntimeSaveCaptureSnapshotTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
