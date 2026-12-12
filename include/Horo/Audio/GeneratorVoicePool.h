@@ -1,0 +1,72 @@
+#pragma once
+
+/** @file GeneratorVoicePool.h
+ * @brief Fixed generator slots with deterministic advancement into borrowed mixer voice blocks.
+ */
+
+#include "Horo/Audio/MixerGraphCompiler.h"
+#include "Horo/Audio/SoundGeneratorCompiler.h"
+
+namespace Horo::Audio {
+    /** @brief Host-resolved, digest-verified mono dependency copied during control preparation. */
+    struct GeneratorResource final {
+        AudioClipId clip;
+        std::array<std::uint8_t, 32> digest{};
+        std::uint32_t sampleRate{};
+        std::span<const AudioSample> samples;
+    };
+
+    /** @brief One pool maps a contiguous window of slots from an existing voice registry. */
+    struct GeneratorPoolLimits final {
+        AudioRuntimeId owner;
+        std::uint32_t firstSlot{1};
+        std::uint32_t slots{};
+        std::uint64_t maximumBytes{}; /**< Slot records, state, sample cells and shared PCM. Excludes plan and allocator overhead. */
+        std::uint64_t maximumBlockOperations{}; /**< All slots, including virtual voices. */
+    };
+
+    /** @brief Fixed voice execution dispositions. Rejected calls do not advance a slot. */
+    enum class GeneratorVoiceStatus : std::uint8_t { Ready, Rendered, Virtual, Stale, Occupied, InvalidBlock, Fault };
+
+    /** @brief Prepare and destroy on control. Start, restart, retire and render belong to one non-reentrant render owner.
+     * The host admits live voices and resolves mixer routes before dispatch. It must detach the callback before destruction.
+     */
+    class GeneratorVoicePool final {
+    public:
+        struct State;
+        /** @brief Validate the complete resource set and allocate all slot state before activation.
+         * @param plan Compiled program. @param resources Pinned PCM at the program rate.
+         * @param limits Exact voice slot window and combined budgets.
+         * @return Complete detached pool or typed failure.
+         */
+        [[nodiscard]] static Result<GeneratorVoicePool> Prepare(const CompiledSoundGenerator &plan,
+                                                                std::span<const GeneratorResource> resources,
+                                                                const GeneratorPoolLimits &limits);
+        /** @brief Transfer a detached pool. @param other Inactive owner. */
+        GeneratorVoicePool(GeneratorVoicePool &&other) noexcept;
+        /** @brief Release resources on detached control. */
+        ~GeneratorVoicePool();
+        /** @brief Accept a strictly newer generation on a free slot.
+         * @param voice Pre-admitted exact handle. @param seed Explicit per-voice seed. @return Slot admission.
+         */
+        [[nodiscard]] GeneratorVoiceStatus Start(AudioVoiceHandle voice, std::uint64_t seed) noexcept;
+        /** @brief Reset a live voice to its original seed and timeline origin.
+         * @param voice Exact handle. @return Ready or stale.
+         */
+        [[nodiscard]] GeneratorVoiceStatus Restart(AudioVoiceHandle voice) noexcept;
+        /** @brief Retire a live generation without freeing storage.
+         * @param voice Exact handle. @return Ready or stale.
+         */
+        [[nodiscard]] GeneratorVoiceStatus Retire(AudioVoiceHandle voice) noexcept;
+        /** @brief Advance a complete borrowed output block. Virtual voices advance identically and write silence.
+         * @param output Voice and pre-resolved mixer route, with requested validFrames.
+         * @param gain Finite linear trim in [0,16]. @param virtualized Suppress signal but keep state current.
+         * @return Only Rendered results may enter the mixer. A numeric fault silences and retires the voice.
+         */
+        [[nodiscard]] GeneratorVoiceStatus Render(const MixerVoiceInput &output, float gain, bool virtualized) noexcept;
+
+    private:
+        explicit GeneratorVoicePool(std::unique_ptr<State> state);
+        std::unique_ptr<State> state_;
+    };
+}  // namespace Horo::Audio

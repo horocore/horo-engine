@@ -112,6 +112,7 @@ add_executable(HoroAudioVoiceRenderTests
     support/AllocationProbe.cpp
     unit/runtime/audio/AudioVoiceRenderRuntimeTests.cpp
     unit/runtime/audio/AudioDialogueTests.cpp
+    unit/runtime/audio/GeneratorVoicePoolTests.cpp
     unit/runtime/audio/AudioLocalizedVoiceTimingTests.cpp
     unit/runtime/audio/AudioVoiceRenderStreamTests.cpp
     unit/runtime/audio/AudioVoiceRenderNullTests.cpp

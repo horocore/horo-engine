@@ -1099,6 +1099,17 @@ ambient entropy, wall time, thread ID and global random state are forbidden. The
 same artifact, format/block schedule, parameters/triggers, seed and resources must
 produce the profile's declared deterministic numerical result.
 
+`GeneratorVoicePool` reserves a contiguous window of host voice slots for a
+single compiled program. Preparation checks combined work, slot storage,
+sample cells and pinned same-rate resource costs before copying PCM and
+allocating all instance state. The host resolves current mixer generation
+and route and supplies a borrowed `MixerVoiceInput` in the admitted layout.
+Start requires a free slot and strictly newer voice generation. Virtual
+blocks advance kernel state and emit silence. Restart reuses the initial
+seed. Numeric overflow silences the entire block and retires only that
+voice. Only rendered blocks enter the mixer. The host detaches callbacks
+before destroying the pool on control.
+
 Audio control prepares each generator instance outside the callback, pins its
 asset/provider generation, admits declared state/scratch/work/latency/tail/event
 and voice costs, then publishes it through the ordinary voice boundary. The
