@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -321,6 +322,40 @@ namespace Horo::Network {
         REQUIRE(polled.HasValue());
         CHECK(polled.Value().rejectedPackets == 1);
         CHECK_FALSE(stable->Ready(NetworkModeWorldKind::Client, worlds[1].scene));
+    }
+
+    TEST_CASE("An authored inventory expires before client publication even when its final page arrived",
+              "[unit][network][mode][binding][authored]") {
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        constexpr auto replica = NetworkModeWorldKind::Client;
+        const std::array worlds{World(NetworkModeWorldKind::AuthorityServer, 2), World(replica, 4)};
+        auto setup = ModeBindingTests::Setup(128);
+        setup.maximumPendingTicks = 2;
+        setup.policy.authoredScene = NetworkAuthoredScenePolicy{{setup.policy.control.protocol,
+                                                                 WireIdentity<MessageTypeId>(12),
+                                                                 WireIdentity<MessageSchemaId>(13),
+                                                                 {1, 0},
+                                                                 false},
+                                                                setup.policy.feature};
+        auto calls = std::make_shared<Calls>();
+        calls->binding = std::make_shared<ModeBindingTests::BindingFixture>(setup);
+        const auto plan = Fixture(NetworkProjectRole::ListenServer).Plan(worlds, {.localPlayer = true});
+        REQUIRE(plan.HasValue());
+        auto created = Compose(plan.Value(), Factories(calls), calls);
+        REQUIRE(created.HasValue());
+        auto mode = std::move(created).Value();
+        REQUIRE(mode.Start().HasValue());
+        auto client = ActiveSession();
+        REQUIRE(mode.AdmitClientSession(replica, client, Connection(), Session(), 22).HasValue());
+        calls->binding->StageInitial(mode, client);
+        calls->binding->Deliver();  // Complete empty inventory still waits for the structural commit.
+        auto owner = calls->binding->binding.lock();
+        REQUIRE(owner);
+        const auto now = GENERATE(23u, 24u, 25u);
+        REQUIRE(owner->Reconcile(now).HasValue());
+        REQUIRE(mode.RunPhase(phase).HasValue());
+        CHECK(mode.Role(replica, worlds[1].scene).HasValue() == (now == 23));
+        CHECK(mode.Role(worlds[0].kind, worlds[0].scene).HasValue() == (now == 23));
     }
 
     TEST_CASE("Listen travel rechecks cancellation and client lifetime before publishing a replacement",

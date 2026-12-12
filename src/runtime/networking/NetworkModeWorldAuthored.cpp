@@ -87,8 +87,11 @@ namespace Horo::Network::Detail {
         if (travelPending_ || index == plan_.worldCount)
             return;
         auto &candidate = candidate_[index];
-        if (candidate && candidate->authoredAssembly &&
-            (nowTick >= candidate->authoredDeadline || candidate->authoredDelivery.IsCancellationRequested()))
+        if (!candidate || candidate->authoredDeadline == 0)
+            return;
+        // The last page releases the assembler, but publication still belongs to this acquisition window.
+        if (nowTick >= candidate->authoredDeadline ||
+            (candidate->authoredAssembly && candidate->authoredDelivery.IsCancellationRequested()))
             candidate.reset();
     }
 }  // namespace Horo::Network::Detail
