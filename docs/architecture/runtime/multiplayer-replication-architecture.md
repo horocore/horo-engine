@@ -942,6 +942,19 @@ Interest is a read-only routing input. It cannot grant authority, mutate Scene,
 mark values dirty or change schema compatibility. Despawn and permission revocation
 use the reserved lifecycle class rather than ordinary relevance deferral.
 
+### Optional class weights
+
+Pass two positive `ReplicationClassWeights` values at recipient activation
+to share replaceable state and cosmetic traffic by selected bytes. Control
+and spawn retain their priority. The ledger merges the two ranked queues
+using a signed balance of state bytes times cosmetic weight minus cosmetic
+bytes times state weight. A positive balance favors cosmetic work. Each side
+is capped at one byte allowance times the opposite weight. Absence of either
+class resets the balance. An older overdue record takes precedence and a
+token-starved deadline record reserves the refill. A weight is a relative
+share under contention. Infeasible requests retain their explicit recovery
+outcomes. Omitting weights preserves the original strict class ordering.
+
 ## Runtime Mode Projection
 
 [ADR-102](../../adr/102-runtime-network-modes-and-authority-exposure.md) maps host

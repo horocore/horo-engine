@@ -17,6 +17,10 @@ namespace Horo::Network {
                 return ReplicationScheduler::Create(NetworkProjectSettings::Create(input).Value(), cut, limits).Value();
             }
 
+            ReplicationScheduler Weighted(ReplicationClassWeights weights) const {
+                return ReplicationScheduler::Create(NetworkProjectSettings::Create(input).Value(), cut, limits, weights).Value();
+            }
+
             ReplicationCandidate Item(std::uint64_t id, ReplicationTraffic traffic = ReplicationTraffic::State) const {
                 return {NetworkObjectId::Create(cut.authority, id, 1).Value(), traffic, 1, 1, 1, 5, 1, 3};
             }
@@ -163,6 +167,152 @@ namespace Horo::Network {
         items[1] = Item(2);
         items[1].workMicros = 5;
         CHECK(active.Schedule(cut, items, output).Value().selected == 1);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Weighted contention divides bytes across differently priced replaceable records",
+                     "[network][schedule][fairness]") {
+        limits.messages = 1;
+        auto scheduler = Weighted({2, 1});
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic)};
+        items[0].bytes = 2;
+        items[1].bytes = 3;
+        std::array<std::uint64_t, 2> bytes{};
+        for (cut.tick = 1; cut.tick <= 80; ++cut.tick) {
+            const auto report = scheduler.Schedule(cut, items, output).Value();
+            REQUIRE(report.selected == 1);
+            REQUIRE(report.missedDeadlines == 0);
+            const auto selected = output.front().sourceIndex;
+            bytes[selected] += report.bytes;
+            items[selected].eligibleSince = cut.tick + 1;
+        }
+        CHECK(bytes[0] == 120);
+        CHECK(bytes[1] == 60);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Weighted scheduling validates both shares and preserves strict lifecycle priority",
+                     "[network][schedule][fairness]") {
+        const auto settings = NetworkProjectSettings::Create(input).Value();
+        for (const auto weights : {ReplicationClassWeights{0, 1}, ReplicationClassWeights{1, 0}})
+            CHECK(ReplicationScheduler::Create(settings, cut, limits, weights).HasError());
+
+        auto scheduler = Weighted({1, 1});
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic), Item(3), Item(4, ReplicationTraffic::Cosmetic)};
+        items[2].priority = 2;
+        items[3].relevance = 3;
+        const auto report = scheduler.Schedule(cut, items, output).Value();
+        CHECK(report.selected == 2);
+        CHECK(report.cosmeticDeficit == 0);
+        const std::array<std::size_t, 4> expected{2, 3, 0, 1};
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            CHECK(output[i].sourceIndex == expected[i]);
+            CHECK(output[i].dispatchOrder == i);
+            CHECK(output[i].object == items[expected[i]].object);
+            CHECK(output[i].cut == cut);
+        }
+        cut.tick = std::numeric_limits<std::uint64_t>::max();
+        items[2] = Item(3, ReplicationTraffic::Spawn);
+        items[3] = Item(4, ReplicationTraffic::Control);
+        const auto saturated = scheduler.Schedule(cut, items, output).Value();
+        CHECK(output[0].sourceIndex == 3);
+        CHECK(output[1].sourceIndex == 2);
+        CHECK(saturated.cosmeticDeficit == 0);
+        CHECK(saturated.missedDeadlines == 2);
+        CHECK(saturated.recovery == ReplicationRecovery::Resync);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Extreme weighted charges cap independently of oversized work and tick gaps",
+                     "[network][schedule][fairness]") {
+        constexpr auto maxWeight = std::numeric_limits<std::uint16_t>::max();
+        constexpr auto maxBytes = NetworkByteCount::MaximumValue;
+        constexpr auto bound = static_cast<std::int64_t>(maxBytes) * maxWeight;
+        input.profile.networkTickRate.value = 1;
+        input.profile.targetBytesPerConnection.value = maxBytes;
+        input.profile.burstBytesPerConnection.value = maxBytes;
+        limits.bytes = maxBytes;
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic)};
+        for (const bool blockedState : {false, true}) {
+            cut.tick = 1;
+            auto ledger = Weighted(blockedState ? ReplicationClassWeights{maxWeight, 1} : ReplicationClassWeights{1, maxWeight});
+            items[0].bytes = blockedState ? std::numeric_limits<std::uint64_t>::max() : maxBytes;
+            items[1].bytes = blockedState ? maxBytes : std::numeric_limits<std::uint64_t>::max();
+            for (const auto tick : std::array<std::uint64_t, 3>{1, 2, std::numeric_limits<std::uint64_t>::max()}) {
+                cut.tick = tick;
+                const auto report = ledger.Schedule(cut, items, output).Value();
+                CHECK(report.selected == 1);
+                CHECK(report.oversized == 1);
+                CHECK(report.bytes == maxBytes);
+                CHECK(report.cosmeticDeficit == (blockedState ? -bound : bound));
+            }
+        }
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Weight debt survives rejected cuts and moves but clears on idle or generation replacement",
+                     "[network][schedule][fairness]") {
+        limits.messages = 1;
+        auto initial = Weighted({1, 1});
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic)};
+        REQUIRE(initial.Schedule(cut, items, output).Value().cosmeticDeficit == 5);
+        auto active = std::move(initial);
+        ++cut.tick;
+        CHECK(initial.Schedule(cut, items, output).HasError());
+        auto stale = cut;
+        ++stale.generation;
+        CHECK(active.Schedule(stale, {}, output).HasError());
+        SECTION("move preserves service debt") {
+            CHECK(active.Schedule(cut, items, output).Value().cosmeticDeficit == 0);
+            CHECK(output[0].sourceIndex == 1);
+        }
+        SECTION("an absent class cannot bank credit") {
+            CHECK(active.Schedule(cut, std::span(items).first(1), output).Value().cosmeticDeficit == 0);
+            ++cut.tick;
+            CHECK(active.Schedule(cut, items, output).Value().cosmeticDeficit == 5);
+            CHECK(output[0].sourceIndex == 0);
+            ++cut.tick;
+            CHECK(active.Schedule(cut, {}, {}).Value().cosmeticDeficit == 0);
+        }
+        SECTION("a new generation starts at a neutral balance") {
+            ++cut.generation;
+            auto replacement = Weighted({1, 1});
+            CHECK(replacement.Schedule(cut, items, output).Value().cosmeticDeficit == 5);
+            CHECK(output[0].sourceIndex == 0);
+        }
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "Deadline promotion overrides class debt and reserves tokens until recovery",
+                     "[network][schedule][fairness]") {
+        input.profile.maxEligibleStarvationTicks.value = 2;
+        input.profile.networkTickRate.value = 5;
+        input.profile.targetBytesPerConnection.value = 5;
+        input.profile.burstBytesPerConnection.value = 5;
+        auto scheduler = Weighted({100, 1});
+        std::array items{Item(1), Item(2, ReplicationTraffic::Cosmetic)};
+        items[1].bytes = 1;
+        // A cheap cosmetic wins the second cut and leaves state well behind its weighted share.
+        REQUIRE(scheduler.Schedule(cut, items, output).Value().selected == 1);
+        ++cut.tick;
+        REQUIRE(scheduler.Schedule(cut, items, output).Value().cosmeticDeficit < 0);
+        REQUIRE(output[0].sourceIndex == 1);
+        items[0].bytes = 1;
+        items[1].bytes = 5;
+        items[1].eligibleSince = 3;
+        for (cut.tick = 3; cut.tick <= 9; ++cut.tick) {
+            items[0].eligibleSince = cut.tick;
+            const auto report = scheduler.Schedule(cut, items, output).Value();
+            if (cut.tick < 5) {
+                CHECK(output[0].sourceIndex == 0);
+                CHECK(report.selected == 1);
+            } else if (cut.tick < 9) {
+                CHECK(output[0].sourceIndex == 1);
+                CHECK(report.selected == 0);
+                CHECK(report.missedDeadlines == 1);
+                CHECK(report.recovery == ReplicationRecovery::Resync);
+            } else {
+                CHECK(report.selected == 1);
+                CHECK(output[0].sourceIndex == 1);
+                CHECK(report.bytes == 5);
+                CHECK(report.missedDeadlines == 0);
+            }
+        }
     }
 
     TEST_CASE_METHOD(SchedulingFixture, "A continuously eligible cosmetic overtakes fresh state at its service deadline",

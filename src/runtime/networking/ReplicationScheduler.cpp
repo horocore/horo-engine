@@ -24,6 +24,72 @@ namespace Horo::Network {
             return std::tuple{group, item.eligibleSince, -item.priority, -item.relevance, item.bytes, item.workMicros, item.object};
         }
 
+        /** @brief Merge two sorted class queues after strict lifecycle priority, using caller storage only. */
+        struct DispatchQueues {
+            std::span<ReplicationDecision> required;
+            std::span<ReplicationDecision> state;
+            std::span<ReplicationDecision> cosmetic;
+
+            /** @brief Split at class boundaries once. Without an explicit policy consume the legacy rank order verbatim. */
+            DispatchQueues(std::span<ReplicationDecision> output, std::span<const ReplicationCandidate> records, bool weighted)
+                : required(output) {
+                if (!weighted)
+                    return;
+                const auto traffic = [&](const ReplicationDecision &decision) {
+                    return records[decision.sourceIndex].traffic;
+                };
+                const auto first = std::ranges::lower_bound(output, ReplicationTraffic::State, {}, traffic);
+                const auto second = std::ranges::lower_bound(output, ReplicationTraffic::Cosmetic, {}, traffic);
+                required = {output.begin(), first};
+                state = {first, second};
+                cosmetic = {second, output.end()};
+            }
+
+            /** @brief The oldest overdue record takes precedence over the byte balance. */
+            ReplicationDecision &Next(std::span<const ReplicationCandidate> records, std::uint32_t deadline, std::int64_t deficit) {
+                if (!required.empty())
+                    return Pop(required);
+                if (state.empty())
+                    return Pop(cosmetic);
+                if (cosmetic.empty())
+                    return Pop(state);
+                if (state.front().age == deadline || cosmetic.front().age == deadline) {
+                    const auto a = records[state.front().sourceIndex].eligibleSince;
+                    const auto b = records[cosmetic.front().sourceIndex].eligibleSince;
+                    if (a != b)
+                        return Pop(a < b ? state : cosmetic);
+                }
+                return Pop(deficit > 0 ? cosmetic : state);
+            }
+
+            /** @brief Advance one nonempty queue without invalidating the borrowed decision. */
+            static ReplicationDecision &Pop(std::span<ReplicationDecision> &queue) {
+                auto &front = queue.front();
+                queue = queue.subspan(1);
+                return front;
+            }
+        };
+
+        /** @brief Only selected replaceable bytes affect debt. The two class deficits are equal and opposite. */
+        std::int64_t Charge(std::int64_t deficit, const ReplicationCandidate &item, const ReplicationClassWeights weights,
+                            std::uint64_t allowance) noexcept {
+            // Selected bytes <= allowance <= 10^9, and weights are 16-bit. Even two full charges fit in int64_t.
+            const auto bytes = static_cast<std::int64_t>(item.bytes);
+            const auto cap = static_cast<std::int64_t>(allowance);
+            if (item.traffic == ReplicationTraffic::State)
+                return std::min(deficit + bytes * weights.cosmetic, cap * weights.cosmetic);
+            if (item.traffic == ReplicationTraffic::Cosmetic)
+                return std::max(deficit - bytes * weights.state, -cap * weights.state);
+            return deficit;
+        }
+
+        /** @brief Restore the merged dispatch order in place. Each swap places at least one decision in its final slot. */
+        void RestoreOrder(std::span<ReplicationDecision> output) noexcept {
+            for (std::size_t i = 0; i < output.size(); ++i)
+                while (output[i].dispatchOrder != i)
+                    std::swap(output[i], output[output[i].dispatchOrder]);
+        }
+
         /** @brief A required record cannot be coalesced away. Escalate from repair to closure only after a continuous miss. */
         ReplicationRecovery Recovery(const ReplicationCandidate &item, const ReplicationSelection status, const std::uint64_t age,
                                      const NetworkProjectProfileV1 &profile) noexcept {
@@ -68,9 +134,11 @@ namespace Horo::Network {
 
     /** @copydoc ReplicationScheduler::Create */
     Result<ReplicationScheduler> ReplicationScheduler::Create(const NetworkProjectSettings &settings, const InterestQuery first,
-                                                              ReplicationAllowance allowance) {
+                                                              ReplicationAllowance allowance,
+                                                              std::optional<ReplicationClassWeights> weights) {
         if (!first.session.IsValid() || !first.authority.IsValid() || !first.recipient.IsValid() || !first.generation ||
-            !allowance.messages || !allowance.bytes || !allowance.fields || !allowance.workMicros)
+            !allowance.messages || !allowance.bytes || !allowance.fields || !allowance.workMicros ||
+            (weights && (!weights->state || !weights->cosmetic)))
             return Result<ReplicationScheduler>::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
         const auto &profile = settings.Profile();
         allowance.messages =
@@ -78,7 +146,9 @@ namespace Horo::Network {
         allowance.bytes = std::min(allowance.bytes, profile.burstBytesPerConnection.value);
         allowance.fields = std::min(allowance.fields, profile.maxSerializedFieldsPerConnectionPerTick.value);
         allowance.workMicros = std::min(allowance.workMicros, profile.maxGlobalSchedulingWorkPerTick.value);
-        return Result<ReplicationScheduler>::Success(ReplicationScheduler(profile, first, allowance));
+        ReplicationScheduler ledger(profile, first, allowance);
+        ledger.weights_ = weights;
+        return Result<ReplicationScheduler>::Success(std::move(ledger));
     }
 
     /** @copydoc ReplicationScheduler::ReplicationScheduler */
@@ -88,8 +158,9 @@ namespace Horo::Network {
 
     /** @copydoc ReplicationScheduler::ReplicationScheduler */
     ReplicationScheduler::ReplicationScheduler(ReplicationScheduler &&other) noexcept
-        : profile_(other.profile_), cut_(std::exchange(other.cut_, {})), allowance_(other.allowance_), tokens_(other.tokens_),
-          remainder_(other.remainder_), started_(other.started_), retired_(other.retired_) {}
+        : profile_(other.profile_), cut_(std::exchange(other.cut_, {})), allowance_(other.allowance_), weights_(other.weights_),
+          cosmeticDeficit_(other.cosmeticDeficit_), tokens_(other.tokens_), remainder_(other.remainder_), started_(other.started_),
+          retired_(other.retired_) {}
 
     /** @copydoc ReplicationScheduler::Accrue */
     void ReplicationScheduler::Accrue(const std::uint64_t elapsed) noexcept {
@@ -127,7 +198,7 @@ namespace Horo::Network {
             output[i].age = static_cast<std::uint32_t>(std::min<std::uint64_t>(deadline, cut.tick - records[i].eligibleSince));
         }
         std::ranges::sort(output, {}, [&](const ReplicationDecision &item) {
-            return Rank(records[item.sourceIndex], item.age == deadline);
+            return Rank(records[item.sourceIndex], !weights_ && item.age == deadline);
         });
 
         Accrue(cut.tick - cut_.tick);
@@ -135,7 +206,13 @@ namespace Horo::Network {
         cut_ = cut;
         ReplicationSchedule used{};
         bool reserve = false;
-        for (auto &decision : output) {
+        DispatchQueues queues(output, records, weights_.has_value());
+        const bool competing = !queues.state.empty() && !queues.cosmetic.empty();
+        if (!competing)
+            cosmeticDeficit_ = 0;
+        for (std::uint32_t i = 0; i < output.size(); ++i) {
+            auto &decision = queues.Next(records, deadline, cosmeticDeficit_);
+            decision.dispatchOrder = i;
             const auto &item = records[decision.sourceIndex];
             const auto reason = Decide(item, allowance_, used, reserve, tokens_);
             if (reason == NetworkBudgetOutcome::Oversized) {
@@ -153,6 +230,8 @@ namespace Horo::Network {
                 used.fields += item.fields;
                 used.workMicros += item.workMicros;
                 tokens_ -= item.bytes;
+                if (competing)
+                    cosmeticDeficit_ = Charge(cosmeticDeficit_, item, *weights_, allowance_.bytes);
             }
             if (probe && probe->session == cut.session && probe->recipient == cut.recipient && probe->object == item.object)
                 (void)probe->debugger.Observe(probe->source,
@@ -163,6 +242,9 @@ namespace Horo::Network {
             if (decision.status != ReplicationSelection::Selected && decision.age == deadline)
                 ++used.missedDeadlines;
         }
+        if (competing)
+            RestoreOrder(output);
+        used.cosmeticDeficit = cosmeticDeficit_;
         retired_ = used.recovery == ReplicationRecovery::Disconnect;
         used.tokensRemaining = tokens_;
         return Outcome::Success(used);

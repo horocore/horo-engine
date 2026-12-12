@@ -8,6 +8,8 @@
 #include "Horo/Network/NetworkDebugger.h"
 #include "Horo/Network/ReplicationInterest.h"
 
+#include <optional>
+
 namespace Horo::Network {
     /** @brief Required replication lifecycle always precedes replaceable state. Transport control remains separately reserved. */
     enum class ReplicationTraffic : std::uint8_t {
@@ -23,6 +25,12 @@ namespace Horo::Network {
         std::uint64_t bytes{};
         std::uint32_t fields{};
         std::uint64_t workMicros{};
+    };
+
+    /** @brief Positive relative byte shares for two competing replaceable classes on a single recipient. */
+    struct ReplicationClassWeights final {
+        std::uint16_t state{};
+        std::uint16_t cosmetic{};
     };
 
     /** @brief One authorized, relevant, coalesced object record. Costs are hard upper bounds for the encoder. */
@@ -59,7 +67,8 @@ namespace Horo::Network {
         ReplicationSelection status{};
         std::uint32_t age{}; /**< Continuous eligibility in ticks, capped at the configured service deadline. */
         ReplicationRecovery recovery{};
-        InterestQuery cut{}; /**< Exact scheduling scope and tick. A selection cannot be reused across cuts. */
+        InterestQuery cut{};           /**< Exact scheduling scope and tick. A selection cannot be reused across cuts. */
+        std::uint32_t dispatchOrder{}; /**< Zero-based decision order within this cut, including deferrals. */
     };
 
     /** @brief Accepted cost and bounded overload evidence for one committed cut. */
@@ -73,6 +82,7 @@ namespace Horo::Network {
         std::uint64_t tokensRemaining{};
         std::uint32_t missedDeadlines{}; /**< Still unserved at the deadline, including unserviceable records. */
         ReplicationRecovery recovery{};
+        std::int64_t cosmeticDeficit{}; /**< Positive favors cosmetic, negative favors state. Zero outside weighted contention. */
     };
 
     /** @brief Owner-lane ledger. Recreate on reconnect, scene replacement or profile revision. No payloads are retained. */
@@ -83,10 +93,16 @@ namespace Horo::Network {
          * @param settings Validated immutable settings.
          * @param first First admitted world and recipient cut.
          * @param allowance Negotiated per-tick caps, clamped to project limits.
+         * @param weights Optional host policy. Both shares must be positive. Absent selects strict class priority with age promotion.
+         * Required records precede both classes. Overdue heads precede younger work. Otherwise the class behind its weighted
+         * byte share goes first, with state winning exact ties. The signed balance is state bytes times cosmetic weight
+         * minus cosmetic bytes times state weight. Each side caps at one byte allowance times the opposite weight.
+         * No credit accrues over skipped ticks. A cut without both replaceable classes clears the balance.
          * @return Fresh ledger or a typed invalid budget error.
          */
         [[nodiscard]] static Result<ReplicationScheduler> Create(const NetworkProjectSettings &settings, InterestQuery first,
-                                                                 ReplicationAllowance allowance);
+                                                                 ReplicationAllowance allowance,
+                                                                 std::optional<ReplicationClassWeights> weights = std::nullopt);
         ReplicationScheduler(const ReplicationScheduler &) = delete;
         ReplicationScheduler &operator=(const ReplicationScheduler &) = delete;
         ReplicationScheduler(ReplicationScheduler &&other) noexcept;
@@ -110,6 +126,8 @@ namespace Horo::Network {
         NetworkProjectProfileV1 profile_;
         InterestQuery cut_;
         ReplicationAllowance allowance_;
+        std::optional<ReplicationClassWeights> weights_;
+        std::int64_t cosmeticDeficit_{};
         std::uint64_t tokens_{};
         std::uint64_t remainder_{};
         bool started_{};
