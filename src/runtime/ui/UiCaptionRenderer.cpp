@@ -67,7 +67,7 @@ namespace Horo::Runtime::Ui {
         /** @brief Validate all supplied sources before visibility filtering or safe-area placement can skip them. */
         Result<void> ValidatePreparedSources(const UiElementTree &tree, const CaptionTimeline &timeline,
                                              const CaptionAppearance &appearance, const Sha256Digest &localization,
-                                             const std::span<const CaptionPaintCue> prepared) {
+                                             const std::span<const CaptionPaintCue> prepared, const std::uint32_t resourceLimit) {
             for (std::size_t i = 0; i < prepared.size(); ++i) {
                 const auto &entry = prepared[i];
                 const auto active = std::ranges::find_if(timeline.Cues(), [&](const auto &value) {
@@ -81,6 +81,11 @@ namespace Horo::Runtime::Ui {
                         return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
                 if (tree.Get(entry.element).HasError())
                     return Result<void>::Failure(MakeError(UiErrors::RenderCommandInvalid));
+                if (entry.resources.size() > resourceLimit)
+                    return Result<void>::Failure(MakeError(UiErrors::CapacityExceeded));
+                for (const auto &font : entry.resources)
+                    if (font.role != UiRenderResourceRole::FontFace || !font.asset.IsValid() || !font.revision.IsValid())
+                        return Result<void>::Failure(MakeError(UiErrors::RenderResourceReferenceInvalid));
             }
             return Result<void>::Success();
         }
@@ -114,8 +119,6 @@ namespace Horo::Runtime::Ui {
     /** @copydoc CaptionRenderer::RegisterFonts */
     Result<void> CaptionRenderer::RegisterFonts(const std::span<const UiRenderResourceReference> fonts) {
         for (const auto &font : fonts) {
-            if (font.role != UiRenderResourceRole::FontFace)
-                return Result<void>::Failure(MakeError(UiErrors::RenderResourceReferenceInvalid));
             if (FindFont(resources_, font) < resources_.size())
                 continue;
             if (resources_.size() == limits_.resources)
@@ -129,7 +132,7 @@ namespace Horo::Runtime::Ui {
     Result<void> CaptionRenderer::AppendCue(const CaptionPaintCue &cue, const CaptionPlacement &placement, const UiLinearColor text,
                                             const UiLinearColor background) {
         if (cue.runs.size() >= limits_.commands - commands_.size() || cue.runs.size() > limits_.textRuns - runs_.size() ||
-            cue.glyphs.size() > limits_.glyphs - glyphs_.size() || cue.resources.size() > limits_.resources)
+            cue.glyphs.size() > limits_.glyphs - glyphs_.size())
             return Result<void>::Failure(MakeError(UiErrors::CapacityExceeded));
         if (!HasValidText(cue, placement.bounds.extent, drawablePrefix_))
             return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
@@ -165,7 +168,8 @@ namespace Horo::Runtime::Ui {
         std::array<CaptionMeasuredCue, MaximumCaptionCues> measured{};
         std::size_t visibleCount = 0;
         if (appearance.enabled) {
-            if (const auto sources = ValidatePreparedSources(tree, timeline, appearance, localization, prepared); sources.HasError())
+            const auto sources = ValidatePreparedSources(tree, timeline, appearance, localization, prepared, limits_.resources);
+            if (sources.HasError())
                 return Output::Failure(sources.ErrorValue());
             for (const auto &active : timeline.Cues()) {
                 if (!Visible(active, timeline, appearance))

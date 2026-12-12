@@ -2,6 +2,7 @@
 #include "UiAccessibilityTestUtils.h"
 
 #include <catch2/catch_approx.hpp>
+#include <vector>
 
 namespace Horo::Runtime::Ui {
     namespace {
@@ -161,6 +162,7 @@ namespace Horo::Runtime::Ui {
 
         fixture.appearance.enabled = true;
         fixture.appearance.showSoundDescriptions = false;
+        std::vector<UiRenderResourceReference> fonts{fixture.resources.front()};
         const auto *error = &UiErrors::CaptionInvalid;
         SECTION("the filtered sound still has the old preferences") {
             CHECK(prepared[1].appearance.showSoundDescriptions);
@@ -173,6 +175,24 @@ namespace Horo::Runtime::Ui {
             prepared[1] = fixture.Prepare({1, 3});
             ++prepared[1].element.generation;
             error = &UiErrors::RenderCommandInvalid;
+        }
+        SECTION("a filtered sound refers to an invalid font generation") {
+            prepared[1] = fixture.Prepare({1, 2});
+            fonts[0].revision = {};
+            prepared[1].resources = fonts;
+            error = &UiErrors::RenderResourceReferenceInvalid;
+        }
+        SECTION("a pending line no longer has a valid font asset") {
+            prepared[1] = fixture.Prepare({1, 3});
+            fonts[0].asset = {};
+            prepared[1].resources = fonts;
+            error = &UiErrors::RenderResourceReferenceInvalid;
+        }
+        SECTION("a pending line exceeds the per-cue font table limit") {
+            prepared[1] = fixture.Prepare({1, 3});
+            fonts.resize(fixture.limits.resources + 1, fixture.resources.front());
+            prepared[1].resources = fonts;
+            error = &UiErrors::CapacityExceeded;
         }
         SECTION("a new playback session reused the same sequence numbers") {
             REQUIRE(fixture.timeline.Reset(2).HasValue());
