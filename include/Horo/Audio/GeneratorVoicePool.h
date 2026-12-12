@@ -7,6 +7,8 @@
 #include "Horo/Audio/MixerGraphCompiler.h"
 #include "Horo/Audio/SoundGeneratorCompiler.h"
 
+#include <optional>
+
 namespace Horo::Audio {
     /** @brief Host-resolved, digest-verified mono dependency copied during control preparation. */
     struct GeneratorResource final {
@@ -37,6 +39,26 @@ namespace Horo::Audio {
         std::uint64_t maximumBlockOperations{}; /**< All slots, including virtual voices. */
     };
 
+    /** @brief Offline replay of one instruction including its input gathers. CPU seconds may be unavailable. */
+    struct GeneratorNodeMeasurement final {
+        GeneratorNodeId node;
+        std::uint32_t stateBytes{}, scratchBytes{};
+        std::optional<double> cpuSeconds;
+    };
+
+    /** @brief One detached, event-free voice block. Process CPU and elapsed seconds have different clock domains. */
+    struct GeneratorMeasurement final {
+        GeneratorAssetId asset;
+        std::uint64_t revision{};
+        GeneratorProfile profile;
+        GeneratorCosts perVoice;
+        std::uint32_t preparedVoices{}, activeVoices{}, frames{};
+        std::optional<double> cpuSeconds;
+        double elapsedSeconds{};
+        bool overrun{};
+        std::vector<GeneratorNodeMeasurement> nodes;
+    };
+
     /** @brief Fixed voice execution dispositions. Rejected calls do not advance a slot. */
     enum class GeneratorVoiceStatus : std::uint8_t { Ready, Rendered, Virtual, Stale, Occupied, InvalidBlock, Fault };
 
@@ -56,11 +78,18 @@ namespace Horo::Audio {
         /** @brief Validate the complete resource set and allocate all slot state before activation.
          * @param plan Compiled program. @param resources Pinned PCM at the program rate.
          * @param limits Exact voice slot window and combined budgets.
+         * @param rejection Optional diagnostic cleared on entry and populated on a budget failure.
          * @return Complete detached pool or typed failure.
          */
         [[nodiscard]] static Result<GeneratorVoicePool> Prepare(const CompiledSoundGenerator &plan,
                                                                 std::span<const GeneratorResource> resources,
-                                                                const GeneratorPoolLimits &limits);
+                                                                const GeneratorPoolLimits &limits,
+                                                                GeneratorBudgetRejection *rejection = nullptr);
+        /** @brief Profile a scratch voice on detached control only. Allocates and reads clocks outside playback.
+         * @param frames Nonzero block length within the compiled profile. @param seed Initial seed of both probes.
+         * @return Whole-graph timing and separate node-major measurements or a typed failure.
+         */
+        [[nodiscard]] Result<GeneratorMeasurement> ProfileOffline(std::uint32_t frames, std::uint64_t seed) const;
         /** @brief Transfer a detached pool. @param other Inactive owner. */
         GeneratorVoicePool(GeneratorVoicePool &&other) noexcept;
         /** @brief Release resources on detached control. */

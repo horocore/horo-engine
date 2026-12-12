@@ -152,8 +152,13 @@ namespace Horo::Audio {
         }
 
         /** @brief Resolve state offsets and charge the fixed sample cells and bounded event scan. */
-        bool Charge(std::vector<GeneratorInstruction> &instructions, GeneratorCosts &costs, const GeneratorProfile &profile) {
+        bool Charge(std::vector<GeneratorInstruction> &instructions, GeneratorCosts &costs, const GeneratorProfile &profile,
+                    GeneratorBudgetRejection &denial) {
             costs.operationsPerBlock = 48ULL * profile.maximumEvents;
+            if (costs.operationsPerBlock > profile.maximumOperations) {
+                denial = {{}, 0, {}, GeneratorBudget::Work, costs.operationsPerBlock, profile.maximumOperations};
+                return false;
+            }
             for (auto &step : instructions) {
                 const auto cost = Cost(step.node.payload);
                 step.stateOffset = costs.stateBytes;
@@ -162,9 +167,18 @@ namespace Horo::Audio {
                 costs.operationsPerBlock += (cost.operationsPerSample + 16ULL) * profile.maximumFrames;
                 if (const auto *shape = std::get_if<GeneratorShape>(&step.node.payload))
                     costs.tailFrames = std::max(costs.tailFrames, shape->envelope.releaseFrames);
+                const auto check = [&](GeneratorBudget axis, std::uint64_t need, std::uint64_t limit) {
+                    if (need <= limit)
+                        return true;
+                    denial = {{}, 0, step.node.id, axis, need, limit};
+                    return false;
+                };
+                if (!check(GeneratorBudget::State, costs.stateBytes, profile.maximumStateBytes) ||
+                    !check(GeneratorBudget::Scratch, costs.scratchBytes, profile.maximumScratchBytes) ||
+                    !check(GeneratorBudget::Work, costs.operationsPerBlock, profile.maximumOperations))
+                    return false;
             }
-            return costs.stateBytes <= profile.maximumStateBytes && costs.scratchBytes <= profile.maximumScratchBytes &&
-                   costs.operationsPerBlock <= profile.maximumOperations;
+            return true;
         }
 
         /** @brief Schema v1 uses fixed-width little-endian fields. Never serialize C++ padding or addresses. */
@@ -249,16 +263,28 @@ namespace Horo::Audio {
     }  // namespace
 
     /** @copydoc CompiledSoundGenerator::Compile */
-    Result<CompiledSoundGenerator> CompiledSoundGenerator::Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile) {
+    Result<CompiledSoundGenerator> CompiledSoundGenerator::Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile,
+                                                                       GeneratorBudgetRejection *rejection) {
         using Plan = Result<CompiledSoundGenerator>;
+        if (rejection)
+            *rejection = {};
+        const auto denied = [&](GeneratorBudgetRejection failure) {
+            failure.asset = source.asset;
+            failure.revision = source.revision;
+            if (rejection)
+                *rejection = failure;
+            return Plan::Failure(MakeError(AudioErrors::CookBudgetExceeded));
+        };
         const auto invalid = [] { return Plan::Failure(MakeError(AudioErrors::GraphBuildFailed)); };
         if (!ValidProfile(profile))
             return Plan::Failure(MakeError(AudioErrors::CookProfileInvalid));
         if (!source.asset.IsValid() || !source.revision || source.schema != 1 || source.nodes.empty() ||
             source.outputs.size() != (profile.layout == AudioSpeakerPreset::Mono ? 1U : 2U))
             return invalid();
-        if (source.nodes.size() > profile.maximumNodes || source.links.size() > profile.maximumLinks)
-            return Plan::Failure(MakeError(AudioErrors::CookBudgetExceeded));
+        if (source.nodes.size() > profile.maximumNodes)
+            return denied({{}, 0, {}, GeneratorBudget::Nodes, source.nodes.size(), profile.maximumNodes});
+        if (source.links.size() > profile.maximumLinks)
+            return denied({{}, 0, {}, GeneratorBudget::Links, source.links.size(), profile.maximumLinks});
         try {
             CompiledSoundGenerator plan;
             plan.asset_ = source.asset;
@@ -286,8 +312,9 @@ namespace Horo::Audio {
             plan.costs_.parameters = static_cast<std::uint32_t>(bindings.parameters.size());
             plan.costs_.triggers = static_cast<std::uint32_t>(bindings.triggers.size());
             plan.costs_.resources = static_cast<std::uint32_t>(bindings.resources.size());
-            if (!Charge(plan.instructions_, plan.costs_, profile))
-                return Plan::Failure(MakeError(AudioErrors::CookBudgetExceeded));
+            GeneratorBudgetRejection denial;
+            if (!Charge(plan.instructions_, plan.costs_, profile, denial))
+                return denied(denial);
             Encoder{plan.bytes_}.Write(source, plan);
             return Plan::Success(std::move(plan));
         } catch (const std::bad_alloc &) {

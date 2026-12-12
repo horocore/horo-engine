@@ -103,6 +103,18 @@ namespace Horo::Audio {
         std::uint64_t maximumOperations{1ULL << 30};
     };
 
+    /** @brief The budget axis that denied a complete program or voice pool. */
+    enum class GeneratorBudget : std::uint8_t { None, Nodes, Links, State, Scratch, Work, PoolBytes, PoolWork };
+
+    /** @brief Optional control-side failure detail. An empty node denotes a whole-graph limit. */
+    struct GeneratorBudgetRejection final {
+        GeneratorAssetId asset;
+        std::uint64_t revision{};
+        GeneratorNodeId node;
+        GeneratorBudget dimension{};
+        std::uint64_t required{}, available{};
+    };
+
     /** @brief One immutable instruction, with source indices resolved on control. */
     struct GeneratorInstruction final {
         GeneratorNode node;
@@ -122,9 +134,11 @@ namespace Horo::Audio {
     public:
         /** @brief Cook the current schema into stable execution order and canonical little-endian bytes.
          * @param source Borrowed graph snapshot. @param profile Pinned output constraints and resource ceilings.
+         * @param rejection Optional diagnostic cleared on entry and populated on a budget failure.
          * @return Complete plan or typed failure. Unsupported schema revisions require explicit upstream migration.
          */
-        [[nodiscard]] static Result<CompiledSoundGenerator> Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile);
+        [[nodiscard]] static Result<CompiledSoundGenerator> Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile,
+                                                                   GeneratorBudgetRejection *rejection = nullptr);
         /** @brief Read authored identity. @return Pinned procedural asset. */
         [[nodiscard]] GeneratorAssetId Asset() const noexcept { return asset_; }
         /** @brief Read exact semantic version. @return Pinned asset revision. */

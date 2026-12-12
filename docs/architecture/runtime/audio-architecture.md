@@ -1143,6 +1143,21 @@ and the participating callback allocation and lock hooks stay clear across measu
 These checks qualify the scalar runtime and detached pool handoff. They do not measure hardware CPU
 time or exercise editor publication.
 
+For AUD-013.8 the control owner detaches playback before calling
+`GeneratorVoicePool::ProfileOffline`. One reset scratch voice replays a bounded
+block at unity gain without events. Wall time determines whether this block ran
+longer than its sample duration. Process CPU seconds can include other threads,
+can round to zero and are absent if the clock fails or wraps. A second replay
+stores each node's signal in topological order to measure that node including
+input gathers. These measurements do not sum to the render time. Temporary
+history holds at most 256 × 16,384 floats on control. Neither pass advances live
+voices. The report includes active and prepared slot counts and per-voice
+charges. Admission still uses deterministic work and memory limits. Optional
+failure details identify the asset and revision, the limiting dimension, the
+charge and the ceiling. Node-level failures also identify the first instruction
+to exceed that ceiling. Event reserves and aggregate pool limits apply to the
+whole graph.
+
 Audio control prepares each generator instance outside the callback, pins its
 asset/provider generation, admits declared state/scratch/work/latency/tail/event
 and voice costs, then publishes it through the ordinary voice boundary. The

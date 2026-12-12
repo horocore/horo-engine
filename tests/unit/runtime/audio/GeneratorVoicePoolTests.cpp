@@ -194,3 +194,92 @@ TEST_CASE("Generator rejects a whole invalid event block before mutating state o
     REQUIRE(pool.RenderScheduled(voice, 1, false, parameter) == Status::Rendered);
     REQUIRE(block.left[0] == 0);
 }
+
+TEST_CASE("Generator rejection identifies the first unaffordable node and clears old details", "[generator][profile]") {
+    const auto id = IdOf<GeneratorNodeId>(4);
+    const std::array nodes{GeneratorNode{id, GeneratorWhiteNoise{}}};
+    const std::array outputs{id, id};
+    const SoundGeneratorSource source{GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, {}, outputs};
+    auto profile = Program().Profile();
+    GeneratorBudgetRejection failure;
+    const auto reject = [&](GeneratorBudget axis) {
+        REQUIRE(CompiledSoundGenerator::Compile(source, profile, &failure).HasError());
+        REQUIRE(failure.dimension == axis);
+        REQUIRE(failure.asset == source.asset);
+        REQUIRE(failure.revision == 9);
+        REQUIRE(failure.required > failure.available);
+    };
+    profile.maximumStateBytes = 0;
+    reject(GeneratorBudget::State);
+    REQUIRE(failure.node == id);
+    profile.maximumStateBytes = static_cast<std::uint32_t>(failure.required);
+    profile.maximumScratchBytes = 3;
+    reject(GeneratorBudget::Scratch);
+    REQUIRE(failure.node == id);
+    profile.maximumScratchBytes = 4;
+    profile.maximumOperations = Program().Costs().operationsPerBlock - 1;
+    reject(GeneratorBudget::Work);
+    REQUIRE(failure.node == id);
+    profile.maximumOperations = 0;
+    reject(GeneratorBudget::Work);
+    REQUIRE_FALSE(failure.node.IsValid());
+    profile = Program().Profile();
+    const auto plan = CompiledSoundGenerator::Compile(source, profile, &failure).Value();
+    REQUIRE(failure.dimension == GeneratorBudget::None);
+    auto limits = Limits();
+    limits.maximumBlockOperations = 2 * plan.Costs().operationsPerBlock - 1;
+    REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
+    REQUIRE(failure.dimension == GeneratorBudget::PoolWork);
+    REQUIRE(failure.required == limits.maximumBlockOperations + 1);
+    ++limits.maximumBlockOperations;
+    limits.maximumBytes = 0;
+    REQUIRE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
+    REQUIRE(failure.dimension == GeneratorBudget::PoolBytes);
+    REQUIRE(failure.asset == plan.Asset());
+    REQUIRE_FALSE(failure.node.IsValid());
+    limits.maximumBytes = failure.required;
+    REQUIRE_FALSE(GeneratorVoicePool::Prepare(plan, {}, limits, &failure).HasError());
+    REQUIRE(failure.dimension == GeneratorBudget::None);
+}
+
+TEST_CASE("Generator profiling replays a separate voice without consuming live state", "[generator][profile]") {
+    const auto a = IdOf<GeneratorNodeId>(1), b = IdOf<GeneratorNodeId>(2), c = IdOf<GeneratorNodeId>(3);
+    const std::array nodes{GeneratorNode{a, GeneratorWhiteNoise{}}, GeneratorNode{b, GeneratorWhiteNoise{}},
+                           GeneratorNode{c, GeneratorSum{}}};
+    const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), a, c, 0}, GeneratorLink{IdOf<GeneratorLinkId>(2), b, c, 1}};
+    const std::array outputs{c, c};
+    const auto plan = CompiledSoundGenerator::Compile({GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, links, outputs},
+                                                       Program().Profile()).Value();
+    auto pool = GeneratorVoicePool::Prepare(plan, {}, Limits()).Value();
+    auto mixer = Plan(Asset());
+    Block first, second;
+    const auto input = Voice(*mixer, first, 2, 1);
+    const auto reference = Voice(*mixer, second, 2, 2);
+    REQUIRE(pool.Start(input.voice, 42) == Status::Ready);
+    REQUIRE(pool.ProfileOffline(0, 7).HasError());
+    REQUIRE(pool.ProfileOffline(17, 7).HasError());
+    const auto report = pool.ProfileOffline(16, 7).Value();
+    REQUIRE(report.asset == plan.Asset());
+    REQUIRE(report.revision == plan.Revision());
+    REQUIRE(report.profile.revision == plan.Profile().revision);
+    REQUIRE(report.preparedVoices == 2);
+    REQUIRE(report.activeVoices == 1);
+    REQUIRE(report.nodes.size() == 3);
+    REQUIRE(report.nodes.back().node == c);
+    REQUIRE(report.elapsedSeconds >= 0);
+    REQUIRE(report.overrun == (report.elapsedSeconds * report.profile.sampleRate > report.frames));
+    REQUIRE(report.cpuSeconds.value_or(0) >= 0);
+    std::uint32_t state{}, scratch{};
+    for (const auto &node : report.nodes) {
+        state += node.stateBytes;
+        scratch += node.scratchBytes;
+        REQUIRE(node.cpuSeconds.value_or(0) >= 0);
+    }
+    REQUIRE(state == plan.Costs().stateBytes);
+    REQUIRE(scratch == plan.Costs().scratchBytes);
+    REQUIRE(pool.Start(reference.voice, 42) == Status::Ready);
+    REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+    REQUIRE(pool.Render(reference, 1, false) == Status::Rendered);
+    REQUIRE(first.left == second.left);
+    REQUIRE(first.right == second.right);
+}

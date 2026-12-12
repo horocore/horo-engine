@@ -3,7 +3,9 @@
 #include "Horo/Audio/ScheduledAudioCommandBatch.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <ctime>
 #include <limits>
 
 namespace Horo::Audio {
@@ -120,20 +122,34 @@ namespace Horo::Audio {
             return true;
         }
 
-        /** @brief Subtraction-first budget checks avoid wrapping combined per-slot and resource charges. */
-        bool Fits(const CompiledSoundGenerator &plan, std::span<const GeneratorResource> resources, const GeneratorPoolLimits &limits) {
+        /** @brief Compiler and handle limits bound totals to 256 nodes and 1,048,576 slots. */
+        bool Fits(const CompiledSoundGenerator &plan, std::span<const GeneratorResource> resources,
+                  const GeneratorPoolLimits &limits, GeneratorBudgetRejection *rejection) noexcept {
             const auto &cost = plan.Costs();
-            const auto perSlot = sizeof(Slot) + cost.stateBytes + cost.scratchBytes;
-            const auto maxBytes = std::min<std::uint64_t>(limits.maximumBytes, MaximumAudioMemoryBytes);
-            if (cost.operationsPerBlock > limits.maximumBlockOperations / limits.slots || perSlot > maxBytes / limits.slots)
+            const auto denied = [&](GeneratorBudget axis, std::uint64_t need, std::uint64_t limit) {
+                if (rejection)
+                    *rejection = {plan.Asset(), plan.Revision(), {}, axis, need, limit};
                 return false;
-            auto remaining = maxBytes - limits.slots * perSlot;
-            for (const auto &resource : resources) {
-                if (resource.samples.size() > remaining / sizeof(float))
-                    return false;
-                remaining -= resource.samples.size_bytes();
-            }
-            return true;
+            };
+            const auto work = cost.operationsPerBlock * limits.slots;
+            if (work > limits.maximumBlockOperations)
+                return denied(GeneratorBudget::PoolWork, work, limits.maximumBlockOperations);
+            const auto maxBytes = std::min<std::uint64_t>(limits.maximumBytes, MaximumAudioMemoryBytes);
+            auto bytes = (std::uint64_t{sizeof(Slot)} + cost.stateBytes + cost.scratchBytes) * limits.slots;
+            for (const auto &resource : resources)
+                bytes += resource.samples.size_bytes();
+            return bytes <= maxBytes || denied(GeneratorBudget::PoolBytes, bytes, maxBytes);
+        }
+
+        std::optional<double> CpuSeconds(std::clock_t start, std::clock_t stop) noexcept {
+            if (start == std::clock_t(-1) || stop == std::clock_t(-1) || stop < start)
+                return std::nullopt;
+            return (static_cast<double>(stop) - static_cast<double>(start)) / CLOCKS_PER_SEC;
+        }
+
+        void AllocateSlot(Slot &slot, const CompiledSoundGenerator &plan) {
+            slot.state = std::make_unique<std::byte[]>(plan.Costs().stateBytes);
+            slot.cells.resize(plan.Instructions().size());
         }
 
         /** @brief Execute a pre-resolved scalar cell. No dependency or address lookup occurs in the sample loop. */
@@ -205,20 +221,20 @@ namespace Horo::Audio {
     /** @copydoc GeneratorVoicePool::Prepare */
     Result<GeneratorVoicePool> GeneratorVoicePool::Prepare(const CompiledSoundGenerator &plan,
                                                            const std::span<const GeneratorResource> resources,
-                                                           const GeneratorPoolLimits &limits) {
+                                                           const GeneratorPoolLimits &limits, GeneratorBudgetRejection *rejection) {
+        if (rejection)
+            *rejection = {};
         using Output = Result<GeneratorVoicePool>;
         if (!limits.owner.IsValid() || !limits.firstSlot || !limits.slots || limits.firstSlot > MaximumAudioHandleSlots ||
             limits.slots > MaximumAudioHandleSlots - limits.firstSlot + 1 || plan.Instructions().empty() || plan.Outputs().empty() ||
             !MatchResources(plan, resources))
             return Output::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
-        if (!Fits(plan, resources, limits))
+        if (!Fits(plan, resources, limits, rejection))
             return Output::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
         try {
             auto state = std::make_unique<State>(plan, limits);
-            for (auto &slot : state->slots) {
-                slot.state = std::make_unique<std::byte[]>(plan.Costs().stateBytes);
-                slot.cells.resize(plan.Instructions().size());
-            }
+            for (auto &slot : state->slots)
+                AllocateSlot(slot, plan);
             for (std::size_t i = 0; i < resources.size(); ++i) {
                 const auto &source = resources[i];
                 state->resources[i].assign(source.samples.begin(), source.samples.end());
@@ -240,6 +256,63 @@ namespace Horo::Audio {
     GeneratorVoicePool::GeneratorVoicePool(GeneratorVoicePool &&other) noexcept = default;
     /** @copydoc GeneratorVoicePool::~GeneratorVoicePool */
     GeneratorVoicePool::~GeneratorVoicePool() = default;
+
+    /** @copydoc GeneratorVoicePool::ProfileOffline */
+    Result<GeneratorMeasurement> GeneratorVoicePool::ProfileOffline(std::uint32_t frames, std::uint64_t seed) const {
+        using Report = Result<GeneratorMeasurement>;
+        if (!state_ || !frames || frames > state_->plan.Profile().maximumFrames)
+            return Report::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        const auto &plan = state_->plan;
+        const auto steps = plan.Instructions();
+        GeneratorMeasurement result;
+        result.asset = plan.Asset();
+        result.revision = plan.Revision();
+        result.profile = plan.Profile();
+        result.perVoice = plan.Costs();
+        result.frames = frames;
+        result.preparedVoices = state_->limits.slots;
+        result.activeVoices = static_cast<std::uint32_t>(std::ranges::count(state_->slots, true, &Slot::active));
+        try {
+            Slot probe;
+            probe.seed = seed;
+            AllocateSlot(probe, plan);
+            Reset(probe, plan);
+            std::vector<float> samples(plan.Outputs().size() * frames);
+            const std::array planes{samples.data(), samples.data() + frames};
+            const AudioPlanarBlockView output{ViewAudioChannelLayout(state_->format.layout), result.profile.sampleRate,
+                                              std::span(planes).first(plan.Outputs().size()), frames, frames};
+            const auto start = std::clock();
+            const auto begin = std::chrono::steady_clock::now();
+            for (std::uint32_t f = 0; f < frames; ++f)
+                if (!state_->Frame(probe, output, f, 1, false))
+                    return Report::Failure(MakeError(AudioErrors::GraphBuildFailed));
+            result.elapsedSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+            result.cpuSeconds = CpuSeconds(start, std::clock());
+            result.overrun = result.elapsedSeconds * result.profile.sampleRate > frames;
+
+            // Replay in topological order so each clock pair covers a whole block of one node.
+            Reset(probe, plan);
+            std::vector<float> history(steps.size() * frames);
+            result.nodes.reserve(steps.size());
+            for (std::size_t i = 0; i < steps.size(); ++i) {
+                const auto &step = steps[i];
+                const auto end = i + 1 < steps.size() ? steps[i + 1].stateOffset : result.perVoice.stateBytes;
+                const auto tick = std::clock();
+                for (std::uint32_t f = 0; f < frames; ++f) {
+                    for (std::size_t pin = 0; pin < step.links.size(); ++pin) {
+                        const auto source = step.inputs[pin];
+                        if (step.links[pin].IsValid())
+                            probe.cells[source] = history[source * frames + f];
+                    }
+                    history[i * frames + f] = Evaluate(probe, step, result.profile.sampleRate, state_->bindings[i]);
+                }
+                result.nodes.push_back({step.node.id, end - step.stateOffset, sizeof(float), CpuSeconds(tick, std::clock())});
+            }
+            return Report::Success(std::move(result));
+        } catch (const std::bad_alloc &) {
+            return Report::Failure(MakeError(AudioErrors::MemoryAllocationFailed));
+        }
+    }
 
     /** @copydoc GeneratorVoicePool::Start */
     GeneratorVoiceStatus GeneratorVoicePool::Start(const AudioVoiceHandle voice, const std::uint64_t seed) noexcept {
