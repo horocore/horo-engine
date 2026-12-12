@@ -1973,6 +1973,18 @@ Priority interruption retires the outgoing localized markers at the next 16-fram
 leaves the incoming track untouched. The checks cover queue targets, rendered blocks and control
 observations. They do not measure device latency or exercise a cinematic host.
 
+Before Start, `BindCinematic` pins one resolved resident cue, dialogue or stem
+and its expected device and producer clocks. `ScheduleCinematic` accepts
+increasing occurrence IDs within the supplied correlation horizon and orders
+equal block-boundary targets through existing staging. Seek and Scrub advance
+the producer generation and cancel obsolete queued or deferred records even
+under admission pressure. Retry an unadmitted hold, then drain its applied
+receipt and an applied Preroll before Play. Position and loop offsets use
+source time. The bound lane rejects raw Transport, streaming and live
+intra-block targets. `PrepareCinematicEvent` returns a value-owned offline
+handoff with separate output and media frame rates. Offline rendering, media
+resolution and host orchestration remain with their current owners.
+
 For AUD-008.7, the host drains committed, eligible animation or gameplay occurrences after evaluation.
 `AudioPlaybackEventBridge` binds one original player or gameplay producer incarnation to one scene,
 mapping revision and clock expectation. It maps producer timestamps to sample frames and stages owned

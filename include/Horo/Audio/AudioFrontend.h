@@ -4,6 +4,7 @@
  * @brief Audio-owned bounded playback and output lifecycle shared by runtime and editor preview.
  */
 
+#include "Horo/Audio/AudioCinematic.h"
 #include "Horo/Audio/AudioCommandStaging.h"
 #include "Horo/Audio/AudioDeviceNegotiation.h"
 #include "Horo/Audio/AudioDeviceTiming.h"
@@ -112,6 +113,31 @@ namespace Horo::Audio {
          * @return Success or original output/stream error; cleanup remains queryable and retryable.
          */
         [[nodiscard]] Result<void> Pump(AudioMonotonicTimestamp deadline);
+        /** @brief Reserve this prepared resident lane for cinematic commands before Start.
+         * @param lane Host-verified media and sequence identity of the prepared voice.
+         * @param clock Initial expected device clock and producer generation.
+         * @return Success, stale identity or unsupported source. Raw Transport is then disabled for this lane.
+         */
+        [[nodiscard]] Result<void> BindCinematic(const AudioCinematicLane &lane, const AudioClockExpectation &clock);
+        /** @brief Map one resolved key for an Audio-owned offline plan without changing live playback.
+         * @param request Authored sequence time and media offsets.
+         * @param correlation Bounded sequence-to-output mapping owned by the Audio adapter.
+         * @param expected Exact admitted clock identities.
+         * @param sourceRate Prepared resident media sample rate, independent of the output rate.
+         * @return Owned event or a typed rejection. The offline owner retains media and validates the export generation.
+         */
+        [[nodiscard]] static Result<AudioCinematicEvent> PrepareCinematicEvent(const AudioCinematicRequest &request,
+                                                                              const AudioClockCorrelationSnapshot &correlation,
+                                                                              const AudioClockExpectation &expected,
+                                                                              std::uint32_t sourceRate);
+        /** @brief Schedule one stable-ordered key through ordinary frontend staging and receipts.
+         * @param request Resolved lane intent. A Seek or Scrub advances the producer generation and holds at the next boundary.
+         * @param correlation Exact current epoch. Regular events require a callback boundary within this horizon.
+         * @return Admission only. A validated hold invalidates the old generation even on saturation. Retry it before
+         * continuing. Drain an applied hold, then an applied preroll, before Play. Late regular commands never run.
+         */
+        [[nodiscard]] Result<AudioCommandAdmission> ScheduleCinematic(const AudioCinematicRequest &request,
+                                                                      const AudioClockCorrelationSnapshot &correlation);
         /** @brief Admits one typed control for this lane's exact voice.
          * @param control Typed operation copied at admission; foreign voices and inactive output fail.
          * @return Exact admission or explicit retry/rejection. Application occurs on the callback.

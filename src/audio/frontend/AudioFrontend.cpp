@@ -71,11 +71,20 @@ namespace Horo::Audio {
         std::optional<AudioCommandRecord> swap;
         std::array<std::pair<std::uint64_t, const ErrorCodeDescriptor *>, MaximumAudioFrontendOperations> completed;
         std::size_t completedCount = 0;
-        for (std::uint32_t count = 0; count < 64 && owned.staging.TryConsume(record); ++count) {
+        for (std::uint32_t count = 0; count < MaximumAudioFrontendOperations; ++count) {
+            if (playback.deferred) {
+                record = *playback.deferred;
+                playback.deferred.reset();
+            } else if (!owned.staging.TryConsume(record)) {
+                break;
+            }
             if (std::holds_alternative<AudioSwapGraphCommand>(record.command.payload)) {
                 swap = record;
             } else {
-                completed[completedCount++] = {record.sequence, owned.voice->Apply(record)};
+                const ErrorCodeDescriptor *error{};
+                if (!Dispatch(record, invocation.sampleFrame, error))
+                    break;
+                completed[completedCount++] = {record.sequence, error};
             }
         }
         const auto voice = owned.voice->Render(invocation.output.validFrames);
@@ -100,6 +109,10 @@ namespace Horo::Audio {
         for (auto &receipt : receipts) {
             if (receipt.sequence.load(std::memory_order_acquire) != sequence)  // NOSONAR - Acquires initialized receipt input.
                 continue;
+            if (error == &AudioErrors::OperationCancelled && receipt.timing.generation != 0) {
+                receipt.status.store(OperationStatus::Cancelled, std::memory_order_release);  // NOSONAR - Releases the cancelled slot.
+                return;
+            }
             receipt.error = error;
             receipt.status.store(error == nullptr ? OperationStatus::Applied : OperationStatus::Rejected,
                                  std::memory_order_release);  // NOSONAR - Publishes the error after final mixed-input use to the drain
@@ -206,12 +219,20 @@ namespace Horo::Audio {
             return Result<AudioCommandAdmission>::Failure(MakeError(AudioErrors::RuntimeInactive));
         if (control.voice != state_->resources->voice->Voice() || !ValidateAudioVoiceControlRequest(control))
             return Result<AudioCommandAdmission>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
-        for (auto &receipt : state_->receipts) {
+        if (state_->cinematic.lane.session != 0)
+            return Result<AudioCommandAdmission>::Failure(MakeError(AudioErrors::OperationUnsupported));
+        return state_->Stage(control, {});
+    }
+
+    /** @copydoc AudioFrontend::State::Stage */
+    Result<AudioCommandAdmission> AudioFrontend::State::Stage(const AudioVoiceControlRequest &control, const Timing timing) {
+        for (auto &receipt : receipts) {
             if (receipt.sequence.load(std::memory_order_acquire) != 0)  // NOSONAR - Owner alone observes/recycles released slots.
                 continue;
-            const auto admitted = state_->resources->staging.Submit({state_->resources->scope, control});
+            const auto admitted = resources->staging.Submit({resources->scope, control});
             if (admitted.status == AudioCommandStagingStatus::Ok) {
                 receipt.error = nullptr;
+                receipt.timing = timing;
                 receipt.status.store(State::OperationStatus::Pending,
                                      std::memory_order_relaxed);  // NOSONAR - Owner resets status before sequence release; the callback
                                                                   // cannot consume this record yet.
@@ -240,6 +261,7 @@ namespace Horo::Audio {
                 disposition = AudioFrontendOperationDisposition::Applied;
             else if (status == State::OperationStatus::Rejected)
                 disposition = AudioFrontendOperationDisposition::Rejected;
+            state_->ReconcileCinematic(sequence, receipt.timing.intent, status);
             output[count++] = {state_->resources->scope.owner, sequence, disposition, receipt.error};
             receipt.sequence.store(0, std::memory_order_release);  // NOSONAR - Releases reuse only after terminal acquire proves the
                                                                    // callback has finished this receipt.

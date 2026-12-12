@@ -46,15 +46,51 @@ namespace Horo::Audio {
         };
         static_assert(std::atomic<OperationStatus>::is_always_lock_free);
 
+        /** @brief Nonzero generation identifies cinematic receipts, with exact block-aligned targets. */
+        struct Timing final {
+            std::uint64_t generation{};
+            std::uint64_t target{};
+            AudioCinematicIntent intent{AudioCinematicIntent::Play};
+        };
+
+        /** @brief Control-only scheduling facts, apart from the generation acquired at callback dispatch. */
+        struct Cinematic final {
+            AudioCinematicLane lane;
+            AudioClockExpectation clock;
+            std::atomic<std::uint64_t> generation{};
+            std::uint64_t occurrence{};
+            std::uint64_t target{};
+            std::uint64_t barrier{}; /**< Pending hold or preroll receipt. */
+            bool needsHold{}; /**< Generation advanced but the hold has not been admitted or applied. */
+            bool needsPreroll{};
+            bool cut{};
+        } cinematic;
+
+        /** @brief Only the callback touches a future FIFO head and the applied cinematic playback state. */
+        struct Playback final {
+            std::optional<AudioCommandRecord> deferred;
+            bool started{};
+            bool paused{};
+        } playback;
+
         /** @brief Sequence release publishes immutable slot input; terminal release publishes its error after last block use. */
         struct Receipt final {
             std::atomic<std::uint64_t> sequence{};
             std::atomic<OperationStatus> status{OperationStatus::Pending};
             const ErrorCodeDescriptor *error{};
+            Timing timing;
         };
 
         std::array<Receipt, MaximumAudioFrontendOperations> receipts;
 
+        /** @brief Submit one operation and retain its timing before publication by Pump. */
+        Result<AudioCommandAdmission> Stage(const AudioVoiceControlRequest &control, Timing timing);
+        /** @brief Defer future heads, cancel replaced generations and dispatch due work on the callback. */
+        bool Dispatch(AudioCommandRecord &record, std::uint64_t frame, const ErrorCodeDescriptor *&error) noexcept;
+        /** @brief Apply one admitted cinematic operation while preserving the original FIFO sequence. */
+        const ErrorCodeDescriptor *ApplyCinematic(AudioCommandRecord &record, AudioCinematicIntent intent) noexcept;
+        /** @brief Advance the owner-side hold/preroll protocol only on a matching drained receipt. */
+        void ReconcileCinematic(std::uint64_t sequence, AudioCinematicIntent intent, OperationStatus status) noexcept;
         /** @brief Fixed callback entry; resource owners and format are pinned before Start. */
         static Backend::RenderResult Process(void *context, const Backend::RenderInvocation &invocation) noexcept;
         /** @brief Executes bounded production command dispatch and mixing for an admitted rendering block. */
