@@ -180,9 +180,12 @@ namespace Horo::Gameplay {
     Result<Extensions::ScriptCallResult> GameplayAiScriptBridge::ReleaseResource(const Extensions::ScriptCapabilityBinding &binding,
                                                                                  const Resource &record) {
         using Extensions::ScriptCallResult;
-        if (record.task.IsValid()) {
-            if (auto released = context_->ReleaseTask(record.agent, record.task); released.HasError())
-                return Result<ScriptCallResult>::Failure(released.ErrorValue());
+        auto taskRelease = record.task.IsValid() ? context_->ReleaseTask(record.agent, record.task) : Result<void>::Success();
+        if (taskRelease.HasError()) {
+            const auto &stale = AI::AIErrors::HandleInvalid;
+            const auto &error = taskRelease.ErrorValue();
+            if (error.domain.Value() != stale.domain.Value() || error.code.Value() != stale.code.Value())
+                return Result<ScriptCallResult>::Failure(std::move(taskRelease).ErrorValue());
         }
         if (auto released = binding.ReleaseHandle(record.script); released.HasError())
             return Result<ScriptCallResult>::Failure(released.ErrorValue());
@@ -191,6 +194,8 @@ namespace Horo::Gameplay {
                 slot.reset();
                 break;
             }
+        if (taskRelease.HasError())
+            return Result<ScriptCallResult>::Failure(std::move(taskRelease).ErrorValue());
         return Result<ScriptCallResult>::Success(ScriptCallResult::Success());
     }
 
