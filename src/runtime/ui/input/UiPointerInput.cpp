@@ -31,6 +31,12 @@ namespace Horo::Runtime::Ui {
             bool &active_;
         };
 
+        /** @brief Requires continuous window ownership for contacts and their accessible keyboard alternatives. */
+        bool HasPointerContinuity(const Input::RawInputSnapshot &snapshot) noexcept {
+            return snapshot.window.focused && !snapshot.focusLostThisFrame && snapshot.window.pointerDeviceAvailable &&
+                   !snapshot.touchOverflow;
+        }
+
         /** @brief Caps every effective replacement before any action resolution scans its bindings. */
         bool BoundedProfile(const Input::InputRouter &router) noexcept {
             return router.Actions().size() <= 512 && router.Profile().overrides.size() <= 512 &&
@@ -85,7 +91,7 @@ namespace Horo::Runtime::Ui {
                        routing.contextIdentity == fence_.generation.contextIdentity &&
                        routing.configurationRevision == fence_.generation.configurationRevision &&
                        routing.assignmentRevision == fence_.generation.assignmentRevision && snapshot.frame == fence_.frame &&
-                       snapshot.window.focused && snapshot.window.pointerDeviceAvailable && !snapshot.touchOverflow;
+                       HasPointerContinuity(snapshot);
             }
 
             UiEventHandler &observer_;
@@ -368,7 +374,7 @@ namespace Horo::Runtime::Ui {
             assignmentRevision_ = routing.assignmentRevision;
             return Result<UiPointerInputStatus>::Success(UiPointerInputStatus::Blocked);
         }
-        if (cleanupPending_ || !router.IsContextActive(context) || snapshot.touchOverflow || !snapshot.window.pointerDeviceAvailable) {
+        if (cleanupPending_ || !router.IsContextActive(context) || !HasPointerContinuity(snapshot)) {
             if (const auto cancelled = Suspend(surface.owner, surface.nextSequence); cancelled.HasError())
                 return Result<UiPointerInputStatus>::Failure(cancelled.ErrorValue());
             return Result<UiPointerInputStatus>::Success(UiPointerInputStatus::Blocked);

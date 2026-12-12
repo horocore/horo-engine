@@ -498,6 +498,39 @@ namespace Horo::Runtime::Ui::AnimationTests {
             CHECK(std::get<UiTextInputControlState>(freshControl.Controls().front().state).editing);
         }
 
+        TEST_CASE("Same-frame window focus recovery cannot complete a prior keyboard drag",
+                  "[runtime_ui][pointer][integration][accessibility][cancellation]") {
+            PointerHostFixture fixture;
+            fixture.Begin(1);
+            fixture.input.Collector().SetKey(Input::Key::Space, true);
+            REQUIRE(fixture.Pump(1).HasValue());
+            REQUIRE(fixture.observer.counts[static_cast<std::size_t>(UiGestureKind::DragBegin)] == 1);
+
+            fixture.Begin(2);
+            auto &collector = fixture.input.Collector();
+            collector.SetWindowState({.focused = false});
+            collector.SetWindowState({.focused = true});
+            const bool immediate = GENERATE(false, true);
+            collector.SetKey(Input::Key::Enter, immediate);
+            const auto interrupted = fixture.Pump(2);
+            REQUIRE(interrupted.HasValue());
+            CHECK(interrupted.Value().status == UiPointerInputStatus::Blocked);
+            CHECK(fixture.adapter->Defaults().empty());
+            CHECK(fixture.observer.counts[static_cast<std::size_t>(UiGestureKind::Drop)] == 0);
+            CHECK(fixture.observer.counts[static_cast<std::size_t>(UiGestureKind::Tap)] == 0);
+
+            fixture.Begin(3);
+            collector.SetKey(Input::Key::Enter, false);
+            REQUIRE(fixture.Pump(3).HasValue());
+            fixture.Begin(4);
+            collector.SetKey(Input::Key::Enter, true);
+            const auto fresh = fixture.Pump(4);
+            REQUIRE(fresh.HasValue());
+            CHECK(fresh.Value().status == UiPointerInputStatus::Active);
+            CHECK(fixture.observer.counts[static_cast<std::size_t>(UiGestureKind::Drop)] == 0);
+            CHECK(fixture.observer.counts[static_cast<std::size_t>(UiGestureKind::Tap)] == 1);
+        }
+
         TEST_CASE("Keyboard cancellation neutralizes the real held control after focus is cleared",
                   "[runtime_ui][pointer][integration][accessibility][cancellation]") {
             PointerHostFixture fixture;

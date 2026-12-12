@@ -77,6 +77,7 @@ struct RawInputSnapshot {
     TextInput text;
     ModifierState modifiers;
     WindowInputState window;
+    bool focusLostThisFrame;
 };
 ```
 
@@ -88,6 +89,14 @@ It includes held state and transitions:
 - repeated text/navigation events where applicable
 
 Scroll, pointer delta, and text input are frame-local values.
+
+`window.focused` records the final state. The collector latches
+`focusLostThisFrame` on loss and clears it at the next collection boundary.
+A host that supplies snapshots directly must also retain that interruption
+when focus returns in the same frame. Rebuild consumers of `RawInputSnapshot`.
+Runtime UI cancels pending pointer gestures and keyboard drag alternatives
+before interpreting another activation. A fresh action in a subsequent
+frame starts with no pending drop.
 
 ## Event Collection
 
