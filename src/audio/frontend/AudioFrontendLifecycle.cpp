@@ -188,17 +188,21 @@ namespace Horo::Audio {
 
     /** @copydoc AudioFrontend::State::ObservePlaybackLatency */
     void AudioFrontend::State::ObservePlaybackLatency() noexcept {
-        if (!rendering || closing || !outputTiming ||
-            outputTiming->observations.endToEndLatency.quality != AudioObservationQuality::Unknown)
+        if (!rendering || closing || !outputTiming || output->backend->Kind() == AudioBackendKind::NullAudio)
             return;
         auto &report = outputTiming->observations;
+        const auto &current = report.endToEndLatency;
+        using enum AudioObservationQuality;
+        const bool backendEstimate = current.quality == Estimated && current.source == AudioObservationSource::BackendApi;
+        if (current.quality != Unknown && current.quality != Unavailable && !backendEstimate)
+            return;
         const auto estimate = output->backend->ReadPlaybackLatency(report.epoch);
         if (!estimate || !MatchesAudioDeviceEpoch(report.epoch, estimate->epoch) ||
-            estimate->latency.quality != AudioObservationQuality::Estimated ||
+            estimate->latency.quality != Estimated ||
             estimate->latency.source != AudioObservationSource::BackendApi || !ValidateAudioDurationObservation(estimate->latency) ||
             estimate->latency.observedAt->clockDomain != report.capturedAt.clockDomain ||
             estimate->latency.observedAt->nanoseconds < report.capturedAt.nanoseconds ||
-            output->backend->Kind() == AudioBackendKind::NullAudio)
+            (current.observedAt && estimate->latency.observedAt->nanoseconds <= current.observedAt->nanoseconds))
             return;
         report.capturedAt = *estimate->latency.observedAt;
         report.endToEndLatency = estimate->latency;

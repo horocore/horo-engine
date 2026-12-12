@@ -2456,6 +2456,10 @@ estimate after the exact output epoch begins rendering. Its timing API accounts 
 stream-queued frames, converter buffering and graph delay in their respective domains.
 The snapshot preserves Estimated and BackendApi provenance. This excludes earlier
 engine processing and decoder buffering and carries no physical measurement claim.
+Each control pump may refresh the estimate using newer backend evidence from
+the same committed epoch and clock. Missing or stale readings preserve the last
+valid timestamp. Temporarily unavailable timing can recover. Reported, measured
+and hardware facts stay independent.
 Closing the output withdraws the observation. Audio frontend snapshot consumers
 rebuild for the appended fields. No persisted format or backend ownership changes.
 

@@ -19,6 +19,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             std::array<float, 16> left{};
             Audio::Backend::RenderPort port;
             AudioBackendKind reportedKind{AudioBackendKind::NullAudio}; /**< Permits non-Null estimate protocol tests. */
+            AudioDurationObservation openedPlaybackLatency;
             std::optional<Audio::Backend::PlaybackLatencyEstimate> playbackLatency;
             std::optional<Audio::Backend::Event> delayedDeviceFact;
             bool primingSilent{};
@@ -73,7 +74,7 @@ namespace Horo::Tests::VoiceRenderFixture {
                             opened->timing.adapterLatency = {AudioObservationQuality::Estimated, AudioObservationSource::Adapter, 1000,
                                                              opened->timing.capturedAt};
                         if (reportedKind != AudioBackendKind::NullAudio)
-                            opened->timing.endToEndLatency = {};
+                            opened->timing.endToEndLatency = openedPlaybackLatency;
                     }
                 return Result<std::optional<Audio::Backend::Completion>>::Success(std::move(captured));
             }

@@ -153,6 +153,72 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(report.capturedAt.nanoseconds == observed.nanoseconds);
         }
 
+        TEST_CASE("AudioFrontend refreshes live estimates without relabeling or backdating evidence", "[audio][frontend][timing]") {
+            constexpr AudioMonotonicTimestamp deadline{1, 1'000'000'000};
+            PreviewRig rig{8, AudioLatencyProfile::Interactive, 2, AudioBackendKind::SDL3Audio};
+            SECTION("timing starts unknown") {
+                rig.output->openedPlaybackLatency.quality = AudioObservationQuality::Unknown;
+            }
+            SECTION("timing is temporarily unavailable at open") {
+                rig.output->openedPlaybackLatency.quality = AudioObservationQuality::Unavailable;
+            }
+            rig.Activate();
+            const auto epoch = rig.frontend->Snapshot().device;
+            Audio::Backend::PlaybackLatencyEstimate estimate{
+                epoch, {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 2'000, AudioMonotonicTimestamp{1, 10}}};
+            rig.output->playbackLatency = estimate;
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            const auto initial = rig.frontend->Snapshot().outputTiming.opened->observations;
+            REQUIRE(initial.endToEndLatency.nanoseconds == 2'000);
+            estimate.latency.nanoseconds = 0;
+            estimate.latency.observedAt->nanoseconds = 20;
+            rig.output->playbackLatency = estimate;
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            const auto refreshed = rig.frontend->Snapshot().outputTiming.opened->observations;
+            CHECK(refreshed.endToEndLatency.nanoseconds == 0);
+            CHECK(refreshed.endToEndLatency.quality == AudioObservationQuality::Estimated);
+            CHECK(refreshed.endToEndLatency.source == AudioObservationSource::BackendApi);
+            CHECK(refreshed.capturedAt.nanoseconds == 20);
+            CHECK(refreshed.hardwareLatency.quality == AudioObservationQuality::Unsupported);
+            CHECK_FALSE(refreshed.hardwareLatency.nanoseconds.has_value());
+            CHECK(initial.endToEndLatency.nanoseconds == 2'000);
+            CHECK(ValidateAudioDeviceTimingReport(refreshed, epoch, AudioBackendKind::SDL3Audio));
+
+            estimate.latency.nanoseconds = 7'000;
+            for (const auto time : {20U, 19U}) {
+                estimate.latency.observedAt->nanoseconds = time;
+                rig.output->playbackLatency = estimate;
+                REQUIRE(rig.frontend->Pump(deadline).HasValue());
+                CHECK(rig.frontend->Snapshot().outputTiming.opened->observations.endToEndLatency.nanoseconds == 0);
+            }
+            estimate.latency.observedAt->nanoseconds = 30;
+            estimate.latency.quality = AudioObservationQuality::Reported;
+            rig.output->playbackLatency = estimate;
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            rig.output->playbackLatency.reset();
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            const auto retained = rig.frontend->Snapshot().outputTiming.opened->observations;
+            CHECK(retained.endToEndLatency.nanoseconds == 0);
+            CHECK(retained.capturedAt.nanoseconds == 20);
+            rig.frontend->Close();
+            CHECK_FALSE(rig.frontend->Snapshot().outputTiming.opened.has_value());
+        }
+
+        TEST_CASE("AudioFrontend keeps reported output evidence when an estimate is available", "[audio][frontend][timing]") {
+            PreviewRig rig{16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::SDL3Audio};
+            rig.output->openedPlaybackLatency = {AudioObservationQuality::Reported, AudioObservationSource::BackendApi, 4'000,
+                                                 AudioMonotonicTimestamp{1, 0}};
+            rig.Activate();
+            rig.output->playbackLatency = Audio::Backend::PlaybackLatencyEstimate{
+                rig.frontend->Snapshot().device,
+                {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 3'000, AudioMonotonicTimestamp{1, 10}}};
+            REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+            const auto report = rig.frontend->Snapshot().outputTiming.opened->observations;
+            CHECK(report.endToEndLatency.quality == AudioObservationQuality::Reported);
+            CHECK(report.endToEndLatency.nanoseconds == 4'000);
+            CHECK(report.capturedAt.nanoseconds == 0);
+        }
+
         TEST_CASE("AudioFrontend preserves callback allocation safety and explicit transport retry", "[audio][frontend][realtime-safety]") {
             PreviewRig rig;
             rig.Activate();
