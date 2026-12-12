@@ -2012,6 +2012,44 @@ namespace {
         CHECK(workspace.AgentSceneReferencesCurrent(*refreshed));
     }
 
+    /** @brief An old selection cannot silently resolve against a replacement bearing the same authored ID. */
+    void VerifyRecycledPlaySelection(EditorWorkspaceController &workspace, Runtime::RuntimeSceneService &scenes,
+                                     const SceneObjectId selected) {
+        const auto play = scenes.ActiveScene();
+        REQUIRE(play);
+        const auto entity = play->Find({selected.value});
+        REQUIRE(entity);
+        const auto captured = workspace.CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
+        REQUIRE(captured);
+        const AgentSceneReferenceRequest request{.documentEpoch = captured->documentEpoch,
+                                                 .documentRevision = captured->documentRevision,
+                                                 .worldGeneration = play->RuntimeId().value,
+                                                 .objects = std::span{captured->objects}.first(captured->objectCount),
+                                                 .lifetime = captured->lifetime};
+        REQUIRE(workspace.ReviewAgentSceneReferences(request));
+
+        Runtime::SceneCommandBuffer replacement;
+        replacement.Destroy(*entity);
+        (void)replacement.Create({.authoredObject = Runtime::SceneObjectId{selected.value}});
+        REQUIRE(scenes.QueueStructuralCommands(std::move(replacement)).HasValue());
+        const CancellationToken cancellation;
+        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = 101, .cancellation = cancellation})
+                    .HasValue());
+        const auto updated = scenes.ActiveScene();
+        REQUIRE(updated);
+        const auto recycled = updated->Find({selected.value});
+        REQUIRE(recycled);
+        REQUIRE(*recycled != *entity);
+        CHECK_FALSE(workspace.ReviewAgentSceneReferences(request));
+        const auto fresh = workspace.ReadSelectedPlayReferences();
+        REQUIRE(fresh);
+        REQUIRE(fresh->Candidates().size() == 1);
+        CHECK(fresh->Candidates().front().state == AgentSceneReferenceState::Available);
+        CHECK(workspace.AgentSceneReferencesCurrent(*fresh));
+        CHECK(captured->lifetime.IsCancellationRequested());
+        CHECK_FALSE(workspace.ReviewAgentSceneReferences(request));
+    }
+
     /** @brief Keeps a selected authored row outside current reference scope after its Play entity is destroyed. */
     void VerifyDestroyedLockedPlaySelection(EditorWorkspaceController &workspace, Runtime::RuntimeSceneService &scenes) {
         constexpr SceneObjectId locked{4};
@@ -2247,6 +2285,7 @@ namespace {
         const auto contactReview = VerifyPlayReviewAfterPause(workspace, VerifyPlayContactReview(workspace, *activeHost, original));
         VerifyPlayPointingAfterStructuralCommit(workspace, activeHost->Scenes(), original);
         CHECK_FALSE(workspace.AgentSceneContactsCurrent(contactReview));
+        VerifyRecycledPlaySelection(workspace, activeHost->Scenes(), original);
 
         workspace.ProcessCommand(SceneCommand(EditorWorkspaceViewCommand::StopPlay));
         CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*selectionReview));

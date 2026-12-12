@@ -1164,6 +1164,8 @@ namespace Horo::Editor {
         std::unique_ptr<EditorWorkspaceViewModel> m_viewModel;
         std::unique_ptr<WorkspacePanelHost> m_workspacePanelHost;
         std::optional<CancellationSource> m_agentSceneSelectionLifetime;
+        std::uint64_t m_agentSelectionWorld{};
+        std::uint64_t m_agentSelectionTopology{};
         std::optional<CancellationSource> m_agentViewportLifetime;
         std::uint64_t m_agentViewportRevision{};
 
@@ -1378,7 +1380,7 @@ namespace Horo::Editor {
         /** @brief Revokes agent evidence before publishing a changed scene or selection projection. */
         void InvalidateAgentSceneSelection() noexcept;
         /** @brief Issues or reuses the current workspace evidence lifetime on the owner lane. */
-        [[nodiscard]] const CancellationSource &AgentSceneSelectionLifetime();
+        [[nodiscard]] const CancellationSource &AgentSceneSelectionLifetime(const Runtime::RuntimeSceneView *play);
         /** @brief Checks exact ownership and rejects expired evidence even after returning to an earlier source. */
         [[nodiscard]] bool AgentSceneSelectionLifetimeCurrent(const CancellationToken &token) const noexcept;
         /** @brief Revokes only viewport-specific reviews after camera or tool changes. */

@@ -635,10 +635,11 @@ namespace Horo::Editor {
         const auto &selection = m_selection.Current();
         if (m_viewModel->projectRoot.empty() || !SceneState().document.State().IsValid())
             return std::nullopt;
+        const auto play = ReadAgentReferenceScene();
         using enum AgentSceneSelectionPurpose;
         switch (purpose) {
             case ImmersivePlay:
-                if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !ReadAgentReferenceScene())
+                if ((m_viewModel->HasWorldDocument() && !m_mountedWorldPlaySelected) || !play)
                     return std::nullopt;
                 break;
             case ImmersiveEdit:
@@ -653,7 +654,7 @@ namespace Horo::Editor {
             default:
                 return std::nullopt;
         }
-        auto captured = CaptureAgentSelectionValues(AgentSceneSelectionLifetime());
+        auto captured = CaptureAgentSelectionValues(AgentSceneSelectionLifetime(play ? &*play : nullptr));
         if (purpose == ImmersivePlay && m_mountedWorldPlaySelected) {
             captured.objectCount = 0;
             captured.truncated = false;
@@ -828,6 +829,10 @@ namespace Horo::Editor {
             request.documentRevision != SceneState().document.Revision().value)
             return std::nullopt;
 
+        // Selection has no press-time revision. Its lifetime must still name the captured Play topology.
+        if (request.source == AgentSceneReferenceSource::Selection &&
+            (m_agentSelectionWorld != request.worldGeneration || m_agentSelectionTopology != play->StructuralRevision()))
+            return std::nullopt;
         if (!MatchesAgentReferenceSource(request, m_mountedWorldPlaySelected, play->StructuralRevision()))
             return std::nullopt;
         const auto objects = SceneState().document.Objects();
@@ -914,7 +919,7 @@ namespace Horo::Editor {
                                              .documentEpoch = SceneState().document.ReplacementEpoch(),
                                              .documentRevision = SceneState().document.Revision().value,
                                              .selectionRevision = selection.revision.value,
-                                             .lifetime = AgentSceneSelectionLifetime().Token()};
+                                             .lifetime = AgentSceneSelectionLifetime(&*play).Token()};
         const auto contacts = m_playSession->ReadAgentSceneContacts(*entity);
         if (!contacts || contacts->anchor != *entity || !AgentSceneContactsCurrent(review))
             return std::nullopt;
@@ -1332,9 +1337,16 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::AgentSceneSelectionLifetime */
-    const CancellationSource &EditorWorkspaceController::AgentSceneSelectionLifetime() {
-        if (!m_agentSceneSelectionLifetime)
+    const CancellationSource &EditorWorkspaceController::AgentSceneSelectionLifetime(const Runtime::RuntimeSceneView *play) {
+        const auto world = play ? play->RuntimeId().value : 0;
+        const auto topology = play ? play->StructuralRevision() : 0;
+        if (!m_agentSceneSelectionLifetime || m_agentSelectionWorld != world || m_agentSelectionTopology != topology) {
+            if (m_agentSceneSelectionLifetime)
+                m_agentSceneSelectionLifetime->RequestCancellation();
             m_agentSceneSelectionLifetime.emplace();
+            m_agentSelectionWorld = world;
+            m_agentSelectionTopology = topology;
+        }
         return *m_agentSceneSelectionLifetime;
     }
 
