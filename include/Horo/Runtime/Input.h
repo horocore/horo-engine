@@ -918,6 +918,7 @@ namespace Horo::Input {
          *          A new context, binding configuration or player scope clears pending edges before
          *          sampling the new snapshot. Reversed sample time, changes to that scope's keyboard or
          *          gamepad assignment and withdrawal of a collected source also clear pending edges.
+         *          A transfer and restoration between captures still interrupt the affected player's ownership.
          *          Pointer device loss withdraws queued pointer activations while preserving independent
          *          activations of the same or other actions.
          *          A missing timed sample clock or mapping capacity failure clears the complete pending
@@ -954,7 +955,7 @@ namespace Horo::Input {
             std::uint64_t configuration{};
             std::optional<PlayerId> player;
             std::optional<GamepadDeviceId> gamepad;
-            bool ownsKeyboardMouse{};
+            std::uint64_t playerAssignment{};
             [[nodiscard]] friend bool operator==(const RoutingOwnership &, const RoutingOwnership &) noexcept = default;
         };
 

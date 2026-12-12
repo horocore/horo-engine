@@ -65,6 +65,77 @@ namespace {
         CHECK(builder.Consume(3) == GameplayInputFrame{.tick = 3});
     }
 
+    TEST_CASE("Pending sticky holds cannot cross a temporary reassignment before the next tick",
+              "[unit][runtime][input][accessibility][assignment]") {
+        const bool keyboard = GENERATE(false, true);
+        CAPTURE(keyboard);
+        InputService input;
+        auto &router = input.Router();
+        VirtualGamepad pad{input.Collector()}, peer{input.Collector()};
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        InputBinding binding = keyboard ? KeyBinding(Key::K) : InputBinding{.kind = BindingControlKind::GamepadButton};
+        binding.requiredModifiers.control = true;
+        binding.accessibility = {.digital = {.holdMicroseconds = 10}, .stickyModifiers = true};
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, true, {binding}}}).HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{{}, {}, jump, {}};
+        input.BeginFrame(1, InputSampleTime{0});
+        const auto device = pad.Connect();
+        const auto other = peer.Connect();
+        static_cast<void>(input.CommitFrame());
+        REQUIRE(router.AssignGamepad(0, device));
+        REQUIRE(router.AssignGamepad(1, other));
+        const auto sample = [&](const FrameNumber frame, const bool control, const bool down) {
+            input.BeginFrame(frame, InputSampleTime{frame * 10});
+            input.Collector().SetModifiers({.control = control});
+            if (keyboard)
+                input.Collector().SetKey(Key::K, down);
+            else
+                REQUIRE((down ? pad.Press(GamepadButton::South) : pad.Release(GamepadButton::South)));
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(router, context, 0);
+            REQUIRE(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+            router.EndFrame();
+        };
+        sample(2, false, false);
+        sample(3, true, false);
+        sample(4, false, true);
+        CHECK_FALSE(builder.Consume(1).jumpPressed);
+        sample(5, false, true);  // Hold threshold reached, no fixed tick yet.
+        bool retained = false;
+        SECTION("Ownership moves away and back") {
+            if (keyboard) {
+                router.AssignKeyboardMouse(2);
+                router.AssignKeyboardMouse(0);
+            } else {
+                REQUIRE(router.AssignGamepad(2, device));
+                REQUIRE(router.AssignGamepad(0, device));
+            }
+        }
+        SECTION("Ownership is temporarily removed") {
+            if (keyboard) {
+                router.AssignKeyboardMouse(std::nullopt);
+                router.AssignKeyboardMouse(0);
+            } else {
+                router.UnassignGamepad(device);
+                REQUIRE(router.AssignGamepad(0, device));
+            }
+        }
+        SECTION("Other players exchange a device") {
+            REQUIRE(router.AssignGamepad(2, other));
+            retained = true;
+        }
+        SECTION("The host confirms unchanged assignments") {
+            REQUIRE(router.AssignGamepad(0, device));
+            router.AssignKeyboardMouse(0);
+            retained = true;
+        }
+        sample(6, false, false);
+        CHECK(builder.Consume(2).jumpPressed == retained);
+        CHECK_FALSE(builder.Consume(3).jumpPressed);
+    }
+
     TEST_CASE("Assigned gyro look rates reach fixed tick commands and recording without presentation integration",
               "[unit][runtime][input][gyroscope]") {
         RawInputCollector collector;

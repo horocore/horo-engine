@@ -149,6 +149,10 @@ namespace Horo::Input {
         bool blockNextFrame{false};
         bool bindingCaptureTerminal{false};
         TextFocusState textFocus;
+        // Last explicit ownership change per player. Unrelated transfers do not invalidate pending commands.
+        std::array<std::uint64_t, 256> playerAssignmentRevisions{};
+        /** @brief Advances the shared routing revision and records both ends of a device transfer. */
+        void RecordAssignmentChange(std::optional<PlayerId> previous, std::optional<PlayerId> next) noexcept;
     };
 
 }  // namespace Horo::Input

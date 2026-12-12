@@ -345,7 +345,9 @@ ignored. Losing focus or gameplay context ownership clears both held values and
 pending edges so input cannot leak through a modal or resume later. A replacement
 context or binding revision, a backwards sample clock, an assignment change in the
 captured player scope or withdrawal of a collected source clears the previous
-capture before sampling the new frame. An unrelated player's reassignment
+capture before sampling the new frame. A per-player revision records both ends
+of an explicit transfer, even when ownership returns before the next capture.
+Confirming the same assignment or changing an unrelated player's devices
 preserves pending edges when the captured scope and its sources stay valid.
 Pointer loss, including removal and reconnection within one frame, withdraws
 queued pointer presses and repeats. Independent edges survive even when a

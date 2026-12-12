@@ -1789,15 +1789,25 @@ namespace Horo::Input {
         return true;
     }
 
+    /** @copydoc InputRouter::Impl::RecordAssignmentChange */
+    void InputRouter::Impl::RecordAssignmentChange(const std::optional<PlayerId> previous, const std::optional<PlayerId> next) noexcept {
+        AdvanceRevision(assignmentRevision);
+        if (previous)
+            playerAssignmentRevisions[*previous] = assignmentRevision;
+        if (next)
+            playerAssignmentRevisions[*next] = assignmentRevision;
+    }
+
     bool InputRouter::AssignGamepad(const PlayerId player, const GamepadDeviceId gamepad) {
         if (Snapshot().FindGamepad(gamepad) == nullptr)
             return false;
         const auto displaced = impl_->assignments.GamepadFor(player);
         if (displaced == gamepad)
             return true;
+        const auto previous = impl_->assignments.PlayerFor(gamepad);
         if (!impl_->assignments.Assign(player, gamepad))
             return false;
-        AdvanceRevision(impl_->assignmentRevision);
+        impl_->RecordAssignmentChange(previous, player);
         impl_->accessibility.CancelDevices(gamepad, displaced);
         for (auto &context : impl_->contexts)
             context.sticky.Reset();
@@ -1805,13 +1815,14 @@ namespace Horo::Input {
     }
 
     void InputRouter::UnassignGamepad(const GamepadDeviceId gamepad) noexcept {
-        if (!impl_->assignments.PlayerFor(gamepad))
+        const auto previous = impl_->assignments.PlayerFor(gamepad);
+        if (!previous)
             return;
         impl_->assignments.Unassign(gamepad);
         impl_->accessibility.CancelDevices(gamepad);
         for (auto &context : impl_->contexts)
             context.sticky.Reset();
-        AdvanceRevision(impl_->assignmentRevision);
+        impl_->RecordAssignmentChange(previous, std::nullopt);
     }
 
     std::optional<PlayerId> InputRouter::PlayerForGamepad(const GamepadDeviceId gamepad) const noexcept {
@@ -1821,11 +1832,11 @@ namespace Horo::Input {
     /** @copydoc InputRouter::AssignKeyboardMouse */
     void InputRouter::AssignKeyboardMouse(const std::optional<PlayerId> player) noexcept {
         if (impl_->keyboardMousePlayer != player) {
+            impl_->RecordAssignmentChange(impl_->keyboardMousePlayer, player);
             impl_->keyboardMousePlayer = player;
             impl_->accessibility.CancelAssignedKeyboardMouse();
             for (auto &context : impl_->contexts)
                 context.sticky.assigned.Reset();
-            AdvanceRevision(impl_->assignmentRevision);
         }
     }
 
@@ -1978,13 +1989,14 @@ namespace Horo::Input {
                                        .configuration = router.impl_->configurationRevision,
                                        .player = player,
                                        .gamepad = player.has_value() ? router.impl_->assignments.GamepadFor(*player) : std::nullopt,
-                                       .ownsKeyboardMouse = !player.has_value() || router.PlayerForKeyboardMouse() == player};
+                                       .playerAssignment = player ? router.impl_->playerAssignmentRevisions[*player] : 0};
         const auto sources = router.impl_->collection->CommittedGenerations(context.token_, player);
         if (const auto retained = std::ranges::equal(capturedSources_, sources,
                                                      [](const auto previous, const auto current) {
             return previous == 0 || previous == current;
         });
-            capturedRouting_ != routing || !retained || router.impl_->accessibility.ClockReversed())
+            capturedRouting_ != routing || !retained || (player && router.impl_->assignmentRevision == 0) ||
+            router.impl_->accessibility.ClockReversed())
             ClearCapturedInput();
         capturedRouting_ = routing;
         capturedSources_ = sources;
