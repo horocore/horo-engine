@@ -109,6 +109,9 @@ namespace Horo::Application::Internal {
             return lane;
         Impl::Operation operation{*impl_};
         impl_->committedInputFrame = 0;
+        // The editor window can lose focus independently of the simulated session, including while playback is paused.
+        if (!raw.window.focused && raw.frame == context.frameNumber && impl_->activeInput)
+            impl_->activeInput->lastUnfocusedInputFrame = raw.frame;
         if (impl_->input) {
             const auto refreshed = impl_->composition.router.RefreshPlayerActionCollection(*impl_->input);
             if (refreshed.HasError()) {
@@ -153,7 +156,7 @@ namespace Horo::Application::Internal {
             impl_->Revoke();
             return committed;
         }
-        if (sampled.HasValue() && raw.frame == context.frameNumber) {
+        if (sampled.HasValue() && raw.window.focused && raw.frame == context.frameNumber) {
             const auto *published = impl_->runtime->Tracking();
             auto *active = impl_->activeInput.get();
             if (!published && active && priorSession.IsValid() && active->session == priorSession) {

@@ -32,18 +32,21 @@ namespace {
     class InputAndScene final : public Runtime::RuntimeLifecycleParticipant {
     public:
         SimulatorPlayHost &simulator;
+        const Input::WindowInputState &window;
         Input::RawInputCollector raw;
         Runtime::RuntimeSceneService scenes;
 
-        explicit InputAndScene(SimulatorPlayHost &value) : simulator(value) {}
+        InputAndScene(SimulatorPlayHost &value, const Input::WindowInputState &state) : simulator(value), window(state) {}
 
         Result<void> Startup(const CancellationToken &cancellation) override {
             return scenes.Startup(cancellation);
         }
 
         Result<void> OnPhase(Runtime::RuntimePhase phase, const Runtime::FrameContext &context) override {
-            if (phase == Runtime::RuntimePhase::BeginFrame)
+            if (phase == Runtime::RuntimePhase::BeginFrame) {
                 raw.BeginFrame(context.frameNumber);
+                raw.SetWindowState(window);
+            }
             if (phase == Runtime::RuntimePhase::BuildInputSnapshot) {
                 if (auto built = simulator.BuildInputSnapshot(context, raw.Commit()); built.HasError())
                     return built;
@@ -63,6 +66,7 @@ namespace {
 
     struct Fixture final {
         HostClock clock;
+        Input::WindowInputState window;
         Input::InputRouter router;
         Input::InputContextToken context;
         std::unique_ptr<EditorSimulatorSceneSource> source;
@@ -96,7 +100,7 @@ namespace {
             auto port = player ? router.ActionCollectionForPlayer(context, *player) : router.ActionCollection(context);
             Require(port);
             Require(simulator->AttachInput(port.Value(), source->Port()));
-            auto participant = std::make_unique<InputAndScene>(*simulator);
+            auto participant = std::make_unique<InputAndScene>(*simulator, window);
             scenes = &participant->scenes;
             Require(participant->scenes.AddActivationParticipant(simulator->MakeSceneParticipant()));
             Require(participant->scenes.QueuePreparation(source->Definition()));
@@ -222,7 +226,7 @@ namespace {
         }
     }
 
-    TEST_CASE("Shared simulator retires both Aim reviews after a focused Wait gap", "[xr][simulator][lifecycle][pointing][aim-gap]") {
+    TEST_CASE("Shared simulator retires both Aim reviews across input gaps", "[xr][simulator][lifecycle][pointing][aim-gap]") {
         using enum XRTrackedDeviceRole;
         Fixture fixture{5.0F, std::nullopt, true};
         const auto initial = fixture.model->Snapshot();
@@ -260,24 +264,49 @@ namespace {
             CHECK(resumed->SharesSource(*prior));
         }
 
-        auto missed = controls;
-        missed.shouldRender = false;
-        missed.failure = XRFakeFailure::Wait;
-        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, missed}));
-        fixture.Frame();
-        const auto gapFrame = fixture.router.Snapshot().frame;
-        CHECK(fixture.model->Snapshot().state.session.admitsActions);
-        CHECK(fixture.model->Snapshot().state.cursor == cursorBeforePause + 2);
+        SECTION("window focus loss retires both reviews even when the Agent dock misses the gap") {
+            SECTION("the simulator keeps tracking") {}
+            SECTION("the simulator is paused") {
+                Require(fixture.simulator->SetPlayState(EditorPlayState::Paused));
+            }
+            fixture.window.focused = false;
+            fixture.Frame();
+            const auto gapFrame = fixture.router.Snapshot().frame;
+            CHECK(fixture.model->Snapshot().state.session.admitsActions);
+            fixture.window.focused = true;
+            Require(fixture.simulator->SetPlayState(EditorPlayState::Playing));
+            fixture.Frame();
+            for (const auto &prior : reviewed) {
+                const auto recovered = fixture.simulator->ReadSimulatorAim(prior->role);
+                REQUIRE(recovered);
+                CHECK(recovered->device == prior->device);
+                CHECK(recovered->lastUnfocusedInputFrame == gapFrame);
+                CHECK_FALSE(recovered->SharesSource(*prior));
+                std::array<Runtime::SceneObjectId, 1> hits{};
+                Require(fixture.simulator->QuerySimulatorAim(*recovered, hits));
+                CHECK(hits.front().value == 2);
+            }
+        }
+        SECTION("a focused Wait gap invalidates both tracked sources") {
+            auto missed = controls;
+            missed.shouldRender = false;
+            missed.failure = XRFakeFailure::Wait;
+            Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, missed}));
+            fixture.Frame();
+            const auto gapFrame = fixture.router.Snapshot().frame;
+            CHECK(fixture.model->Snapshot().state.session.admitsActions);
+            CHECK(fixture.model->Snapshot().state.cursor == cursorBeforePause + 2);
 
-        Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
-        fixture.Frame();
-        for (const auto &prior : reviewed) {
-            const auto recovered = fixture.simulator->ReadSimulatorAim(prior->role);
-            REQUIRE(recovered);
-            CHECK(recovered->device == prior->device);
-            CHECK(recovered->inputFrame > gapFrame);
-            CHECK(recovered->lastUnavailableAimInputFrame == gapFrame);
-            CHECK_FALSE(recovered->SharesSource(*prior));
+            Require(fixture.model->Apply({session, XRSimulatorCommandKind::Controls, controls}));
+            fixture.Frame();
+            for (const auto &prior : reviewed) {
+                const auto recovered = fixture.simulator->ReadSimulatorAim(prior->role);
+                REQUIRE(recovered);
+                CHECK(recovered->device == prior->device);
+                CHECK(recovered->inputFrame > gapFrame);
+                CHECK(recovered->lastUnavailableAimInputFrame == gapFrame);
+                CHECK_FALSE(recovered->SharesSource(*prior));
+            }
         }
     }
 
