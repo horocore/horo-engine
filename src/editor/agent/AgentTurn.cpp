@@ -544,7 +544,8 @@ namespace Horo::Agent {
             }
             return {BudgetExceeded, {}};
         } catch (const std::bad_alloc &) {
-            return {BudgetExceeded, {}};
+            // Provider and observer allocation failures bypass ordinary round settlement during unwinding.
+            return {cancellation.stop_requested() ? Cancelled : BudgetExceeded, {}};
         } catch (const std::system_error &) {
             return {ProviderFailed, {}};
         }

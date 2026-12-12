@@ -346,6 +346,63 @@ namespace Horo::Agent {
         CHECK(result.messages.empty());
     }
 
+    TEST_CASE("Editor Agent preserves cancellation when a provider or callback runs out of memory", "[agent][turn]") {
+        using enum AgentTurnStatus;
+        AgentTurnRuntime runtime;
+        std::stop_source stop;
+        Model model;
+        model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Draft"}, {.kind = ModelEventKind::Completed}});
+        };
+        SECTION("provider failure after cancellation") {
+            model.action = [&](std::size_t, const ModelEventSink &, std::stop_token) -> ModelOutcome {
+                stop.request_stop();
+                throw std::bad_alloc{};
+            };
+            const auto result = runtime.Run(model, nullptr, 1, Request(), {}, stop.get_token());
+            CHECK(result.status == Cancelled);
+            CHECK(result.messages.empty());
+            CHECK_FALSE(result.providerError);
+        }
+        SECTION("text observer failure with or without cancellation") {
+            bool cancel{};
+            SECTION("the owner already cancelled") {
+                cancel = true;
+            }
+            SECTION("ordinary allocation failure remains a budget outcome") {}
+            const auto result = runtime.Run(model, nullptr, 1, Request(), {}, stop.get_token(), nullptr, [&](std::string_view) {
+                if (cancel)
+                    stop.request_stop();
+                throw std::bad_alloc{};
+            });
+            CHECK(result.status == (cancel ? Cancelled : BudgetExceeded));
+            CHECK(result.messages.empty());
+        }
+        SECTION("tool inspection fails after cancellation") {
+            model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+                return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
+            };
+            unsigned inspected{};
+            const auto result = runtime.Plan(model, 1, Request(true), {}, [&](const ModelToolIntent &) -> AgentPlanToolInspection {
+                ++inspected;
+                stop.request_stop();
+                throw std::bad_alloc{};
+            }, stop.get_token());
+            CHECK(result.status == Cancelled);
+            CHECK(inspected == 1);
+            CHECK_FALSE(result.draft);
+            CHECK(result.tools.empty());
+        }
+        REQUIRE(model.requests.size() == 1);
+        model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Fresh"}, {.kind = ModelEventKind::Completed}});
+        };
+        const auto retry = runtime.Run(model, nullptr, 2, Request(), {});
+        REQUIRE(retry.status == Completed);
+        REQUIRE_FALSE(retry.messages.empty());
+        CHECK(retry.messages.back().text == "Fresh");
+    }
+
     TEST_CASE("Editor Agent reports cancellation from the final context check", "[agent][turn]") {
         using enum AgentTurnStatus;
         std::stop_source stop;
