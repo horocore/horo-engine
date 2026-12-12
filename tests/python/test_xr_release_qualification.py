@@ -277,6 +277,52 @@ def test_physical_observation_cannot_be_rewrapped_for_another_connection(release
     assert f"Tethered (xr-platform): {expected}" in result.stderr
 
 
+@pytest.mark.parametrize("level", ["DeterministicFake", "SimulatorReplay"])
+@pytest.mark.parametrize("planning_first", [False, True])
+def test_planning_checks_cannot_supply_physical_observations(release, level, planning_first):
+    matrix, evidence = release
+    desktop = matrix["tuples"][1]
+    planned = make_claim(evidence, "WirelessStreaming", category="Future")
+    planned["releaseClaim"] = False
+    simulation = json.loads((evidence / planned["recordSha256"]).read_bytes())
+    simulation["evidenceLevel"] = level
+    observation = store(evidence, b"redacted tracking-loss observations")
+    simulation["checks"]["recovery"]["evidenceSha256"] = observation
+    planned["recordSha256"] = store(evidence, json.dumps(simulation).encode())
+    matrix["tuples"].insert(0 if planning_first else len(matrix["tuples"]), planned)
+
+    physical = json.loads((evidence / desktop["recordSha256"]).read_bytes())
+    check = physical["checks"]["input"]
+    receipt = json.loads((evidence / check["evidenceSha256"]).read_bytes())
+    receipt["artifactSha256"] = observation
+    check["evidenceSha256"] = store(evidence, json.dumps(receipt).encode())
+    desktop["recordSha256"] = store(evidence, json.dumps(physical).encode())
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Tethered (xr-platform): Physical observation refers to nonphysical planning evidence" in result.stderr
+    assert "Tethered (xr-platform): Passed" not in result.stdout
+    assert f"WirelessStreaming (xr-platform): Future planning ({level}, PassedWithLimitations)" in result.stdout
+
+
+def test_android_host_scenario_cannot_reuse_simulator_planning_evidence(release):
+    matrix, evidence = release
+    android = matrix["tuples"][0]
+    host = json.loads((evidence / android["androidHostQualificationSha256"]).read_bytes())
+    planned = make_claim(evidence, "WirelessStreaming", category="Conditional")
+    planned["releaseClaim"] = False
+    simulation = json.loads((evidence / planned["recordSha256"]).read_bytes())
+    simulation["evidenceLevel"] = "SimulatorReplay"
+    simulation["checks"]["recovery"]["evidenceSha256"] = host["checks"]["pressureRecovery"]
+    planned["recordSha256"] = store(evidence, json.dumps(simulation).encode())
+    matrix["tuples"].append(planned)
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "Standalone (xr-platform): Physical observation refers to nonphysical planning evidence" in result.stderr
+    assert "Standalone (xr-platform): Passed" not in result.stdout
+
+
 def test_one_physical_observation_can_support_multiple_checks_in_the_same_run(release):
     matrix, evidence = release
     row = matrix["tuples"][0]

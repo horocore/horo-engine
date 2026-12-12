@@ -12,7 +12,8 @@ from qualify_xr_android import (
     check_android_product_artifact, validate_android_preflight,
 )
 from qualify_xr_device import (
-    CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES, OPTIONAL_CHECKS, STATUSES,
+    CATEGORIES, DESKTOP_HOSTS, DESKTOP_RENDERER, LEVELS, MAX_DESKTOP_PREFLIGHT_BYTES, MAX_RECORD_BYTES,
+    OBSERVED_STATUSES, OPTIONAL_CHECKS, STATUSES,
     artifact_path, check_desktop_preflight, check_display_capture, check_physical_gate, check_render_timing_file, decode_record,
     desktop_receipt_digest, fields, in_set, is_digest, is_json_integer, is_source_revision, is_standalone_android, is_token, load_record,
     physical_check_evidence, reported_mixed_reality, require,
@@ -28,6 +29,11 @@ INTERACTION_SCENARIOS = {
 }
 MAX_TUPLES = 64
 PRIMARY_STEREO_VIEW_COUNT = 2
+
+
+class PlanningEvidence(NamedTuple):
+    description: str
+    nonphysical_observations: set[str]
 
 
 class VerifiedClaim(NamedTuple):
@@ -313,18 +319,21 @@ def reference_tuple_failures(claims: list[dict]) -> list[str]:
     return failures
 
 
-def describe_planning_row(row: dict, evidence: Evidence) -> str:
+def describe_planning_row(row: dict, evidence: Evidence) -> PlanningEvidence:
     """Report an attached observation at its original evidence level without qualifying the tuple."""
     description = f"{row['category']} planning"
     if row["recordSha256"] is None:
-        return description
+        return PlanningEvidence(description, set())
 
     record = evidence.smoke_record(row["recordSha256"])
     require(record["category"] == row["category"], "Evidence category does not match the matrix row")
     if (declaration := row["declaration"]) is not None:
         require(record["tuple"] == declaration["tuple"], "Evidence does not match the declared product tuple")
         require(record["provenance"]["testPlan"] == declaration["testPlan"], "Evidence uses a different test plan")
-    return f"{description} ({record['evidenceLevel']}, {record['status']})"
+    nonphysical = set()
+    if record["evidenceLevel"] != "PhysicalDeviceQualification":
+        nonphysical = {check["evidenceSha256"] for check in record["checks"].values() if check["status"] in OBSERVED_STATUSES}
+    return PlanningEvidence(f"{description} ({record['evidenceLevel']}, {record['status']})", nonphysical)
 
 
 def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
@@ -349,13 +358,16 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             "Desktop component identity cannot identify an XR setup artifact")
     messages: dict[str, str] = {}
     failures = reference_tuple_failures(claims)
+    nonphysical_observations: set[str] = set()
     claimed_observations: set[str] = set()
     verified_claims: dict[str, VerifiedClaim] = {}
     for row in rows:
         label = f"{row['id']} ({row['owner']})"
         try:
             if not row["releaseClaim"]:
-                messages[label] = f"{label}: {describe_planning_row(row, evidence)}"
+                planning = describe_planning_row(row, evidence)
+                nonphysical_observations.update(planning.nonphysical_observations)
+                messages[label] = f"{label}: {planning.description}"
                 continue
             check_product_artifact_roles(row, android_diagnostics, desktop_receipts, desktop_components)
             claim = verify_claim(row, evidence, revision, product_artifacts=product_artifacts,
@@ -368,7 +380,10 @@ def assess(value: object, evidence: Evidence) -> tuple[list[str], list[str]]:
             failures.append(f"{label}: {error}")
     host_artifacts = {artifact for claim in verified_claims.values() for artifact in claim.android_host_artifacts}
     for label, claim in verified_claims.items():
-        if not host_artifacts.isdisjoint(claim.observations):
+        if not nonphysical_observations.isdisjoint(claim.observations | claim.android_host_artifacts):
+            failures.append(f"{label}: Physical observation refers to nonphysical planning evidence")
+            del messages[label]
+        elif not host_artifacts.isdisjoint(claim.observations):
             failures.append(f"{label}: Physical observation refers to Android host qualification evidence")
             del messages[label]
     reserved_review_artifacts = product_artifacts | preflight_artifacts | desktop_receipts
