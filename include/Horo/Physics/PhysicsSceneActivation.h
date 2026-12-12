@@ -5,6 +5,7 @@
  */
 
 #include "Horo/Physics/CharacterControllerContracts.h"
+#include "Horo/Physics/CharacterDebugSnapshot.h"
 #include "Horo/Physics/CharacterWorldSettings.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "Horo/Runtime/RuntimeDispatchEvidence.h"
@@ -148,6 +149,15 @@ namespace Horo::Physics {
         [[nodiscard]] std::span<const PhysicsSceneCharacterBinding> CharacterBindings() const noexcept {
             return characterBindings_;
         }
+
+        /** @brief Copies debug evidence for a single exact selection without exposing live world storage.
+         * @param selection Owned copy of the selected authored binding, including entity and controller generations.
+         * @param maximumAgeTicks Maximum accepted age of the last committed controller pose.
+         * @return Typed scene rejection or the Character capture with its own availability and truncation status.
+         * @pre Call on the owner thread after aggregate publication and outside a fixed step.
+         */
+        [[nodiscard]] Result<Character::CharacterDebugCapture> CaptureCharacterInspection(PhysicsSceneCharacterBinding selection,
+                                                                                          std::uint64_t maximumAgeTicks) const;
 
         /** @copydoc Runtime::SceneActivationCandidate::Publish */
         void Publish() noexcept override;

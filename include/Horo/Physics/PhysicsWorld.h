@@ -847,8 +847,8 @@ namespace Horo::Physics {
             ~QuarantineSink() = default;
         };
 
-        /** @brief Allows owner-thread shutdown outside a fixed step, including failed worlds and rollback. */
-        [[nodiscard]] bool CanShutdown() const noexcept;
+        /** @brief Checks the owner lane and fixed-step fence independently of world state, including shutdown after failure. */
+        [[nodiscard]] bool IsIdleOnOwnerThread() const noexcept;
 
         /** @brief Binds aggregate scene tables to native quarantine retirement on the
          * owner thread. */

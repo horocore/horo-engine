@@ -424,14 +424,14 @@ namespace Horo::Physics {
         return Result<void>::Success();
     }
 
-    /** @copydoc PhysicsWorld::CanShutdown */
-    bool PhysicsWorld::CanShutdown() const noexcept {
+    /** @copydoc PhysicsWorld::IsIdleOnOwnerThread */
+    bool PhysicsWorld::IsIdleOnOwnerThread() const noexcept {
         return impl_->runtime->ownerThread == std::this_thread::get_id() && !impl_->stepping;
     }
 
     /** @copydoc PhysicsWorld::Shutdown */
     void PhysicsWorld::Shutdown() noexcept {
-        if (!CanShutdown())
+        if (!IsIdleOnOwnerThread())
             return;
         impl_->Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
     }

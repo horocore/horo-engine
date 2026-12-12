@@ -1243,6 +1243,17 @@ explicit maximum age rejects stale evidence without replacing it. Public header
 ownership remains with `HoroPhysics`; existing callers need no migration because
 capture is an additive contract, not a replacement for locomotion publication.
 
+An owner-thread inspector can retain a copy of a selected
+`PhysicsSceneCharacterBinding` and pass it to
+`PhysicsSceneActivationCandidate::CaptureCharacterInspection`. The current
+publication must match the Scene object, component, entity incarnation and
+controller generation before any snapshot is read. An old selection cannot
+follow a newly spawned controller through a Play reset. Closing the inspector
+drops only its detached copy. Reopening captures fresh evidence and leaves the
+simulation and retained diagnostic history untouched. Consumers adopting this
+additive API rebuild against `PhysicsSceneActivation.h`; no serialized data or
+live capability is transferred.
+
 Debug visualization:
 
 - capsule shape

@@ -6,6 +6,8 @@
 
 #include <fstream>
 #include <iterator>
+#include <thread>
+#include <utility>
 
 namespace Horo::Physics {
     namespace {
@@ -94,6 +96,72 @@ namespace Horo::Physics {
             Test::RequireError(participant.Prepare(definition, scene), PhysicsErrors::CapabilityUnavailable);
 #endif
         }
+
+#if HORO_TEST_PHYSICS_NATIVE
+        TEST_CASE("Character inspection follows an exact published selection and keeps no live reader after close",
+                  "[physics][character][inspection][journey]") {
+            AssetSceneFixture assets;
+            Editor::SceneDocument document;
+            const auto authored = AuthorController(document, assets.material);
+            auto definition = Editor::ConvertSceneDocumentToRuntime(document.Snapshot(), Runtime::SceneDefinitionId{19});
+            REQUIRE(definition.HasValue());
+            const auto scene = assets.Prepare(definition.Value());
+            PhysicsSceneActivationAuthority authority;
+            auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+            PhysicsSceneActivationParticipant participant{*runtime, authority, Settings()};
+            PhysicsSceneCharacterBinding prior;
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                auto prepared = participant.Prepare(definition.Value(), scene);
+                REQUIRE(prepared.HasValue());
+                auto owner = std::move(prepared).Value();
+                auto *candidate = dynamic_cast<PhysicsSceneActivationCandidate *>(owner.get());
+                REQUIRE(candidate);
+                REQUIRE(candidate->CharacterBindings().size() == 1);
+                const auto selection = candidate->CharacterBindings().front();
+                REQUIRE(selection.component == authored.id);
+                Test::RequireError(candidate->CaptureCharacterInspection(selection, 0), PhysicsErrors::InvalidState);
+                REQUIRE(candidate->ValidatePublication().HasValue());
+                candidate->Publish();
+                bool rejected{};
+                std::thread foreign([&] {
+                    rejected = candidate->CaptureCharacterInspection(selection, 0).HasError();
+                });
+                foreign.join();
+                REQUIRE(rejected);
+                if (attempt)
+                    Test::RequireError(candidate->CaptureCharacterInspection(prior, 0), PhysicsErrors::HandleStale);
+                for (int field = 0; field < 4; ++field) {
+                    auto stale = selection;
+                    if (field == 0)
+                        ++stale.object.value;
+                    else if (field == 1)
+                        ++stale.component.value;
+                    else if (field == 2)
+                        ++stale.owner.entity.generation;
+                    else
+                        ++stale.handle.slot.generation;
+                    Test::RequireError(candidate->CaptureCharacterInspection(stale, 0), PhysicsErrors::HandleStale);
+                }
+                const auto capture = candidate->CaptureCharacterInspection(selection, 0);
+                REQUIRE(capture.HasValue());
+                REQUIRE(capture.Value().snapshot);
+                const auto &snapshot = *capture.Value().snapshot;
+                CHECK(snapshot.Identity().controller == selection.handle);
+                CHECK(snapshot.Identity().physicsWorld == candidate->WorldIdentity());
+                CHECK_FALSE(snapshot.Locomotion());
+                const auto reopened = candidate->CaptureCharacterInspection(selection, 0);
+                REQUIRE(reopened.HasValue());
+                REQUIRE(reopened.Value().snapshot);
+                CHECK(reopened.Value().snapshot->Identity().controllerStateRevision == snapshot.Identity().controllerStateRevision);
+                prior = selection;
+                candidate->Shutdown();
+                CHECK(candidate->CaptureCharacterInspection(selection, 0).HasError());
+                owner.reset();
+                CHECK(snapshot.Transform().controller == selection.handle);
+                CHECK(snapshot.Identity().sourceTick == 0);
+            }
+        }
+#endif
 
         TEST_CASE("Character setup survives failed edits, disk reload, cook and repeated Play activation",
                   "[physics][character][authoring][journey]") {

@@ -127,10 +127,27 @@ namespace Horo::Physics {
         return Result<void>::Success();
     }
 
+    /** @copydoc PhysicsSceneActivationCandidate::CaptureCharacterInspection */
+    Result<Character::CharacterDebugCapture> PhysicsSceneActivationCandidate::CaptureCharacterInspection(
+        PhysicsSceneCharacterBinding selection, std::uint64_t maximumAgeTicks) const {
+        using Output = Result<Character::CharacterDebugCapture>;
+        if (auto valid = ValidatePublication(); valid.HasError())
+            return Output::Failure(valid.ErrorValue());
+        if (!published_ || !physics_->IsIdleOnOwnerThread())
+            return Output::Failure(MakeError(PhysicsErrors::InvalidState));
+        const auto match = std::ranges::find(characterBindings_, selection.object, &PhysicsSceneCharacterBinding::object);
+        if (match == characterBindings_.end() || match->component != selection.component || match->owner != selection.owner ||
+            match->handle != selection.handle)
+            return Output::Failure(MakeError(PhysicsErrors::HandleStale));
+        const auto &owner = character_->Descriptor();
+        return Output::Success(character_->CaptureDebugSnapshot(
+            {selection.handle, owner.physicsWorld, owner.collisionFilterGeneration, owner.originGeneration, maximumAgeTicks}));
+    }
+
     /** @copydoc PhysicsSceneActivationCandidate::Shutdown */
     void PhysicsSceneActivationCandidate::Shutdown() noexcept {
         // Keep both worlds and their binding tables intact if Physics cannot retire at this boundary.
-        if (physics_ && !physics_->CanShutdown())
+        if (physics_ && !physics_->IsIdleOnOwnerThread())
             return;
         published_ = false;
         if (structuralState_)
