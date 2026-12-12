@@ -158,6 +158,10 @@ namespace Horo::XR {
         RequireFailureIdentity(fixture.anchors.Publish(original, id, Localized(62)), XRErrors::IdentityStale);
         RequireFailureIdentity(fixture.anchors.Read(replacement, id, At(62)), XRErrors::IdentityStale);
         const auto current = Value(fixture.anchors.Create(replacement, At(62)));
+        REQUIRE(fixture.anchors.Publish(replacement, current, Localized(63)).HasValue());
+        const auto staleOrigin = fixture.Scope(3, 1, 2);
+        RequireFailureIdentity(fixture.anchors.Activate(staleOrigin, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+        CHECK(Value(fixture.anchors.Read(replacement, current, At(64))).Observation().state == XRAnchorLocalization::Localized);
         REQUIRE(fixture.anchors.Withdraw(replacement, XRAnchorWithdrawal::AccessRevoked).HasValue());
         REQUIRE(fixture.anchors.Withdraw(replacement, XRAnchorWithdrawal::ProviderStopped).HasValue());
         RequireFailureIdentity(fixture.anchors.Read(replacement, current, At(65)), XRErrors::PermissionDenied);

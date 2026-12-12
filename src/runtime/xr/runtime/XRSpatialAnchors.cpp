@@ -87,7 +87,8 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         if (limits.maximumAnchors > MaximumAnchors || lifecycle.trackingContinuity_ == 0)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        if (scope.grant <= scope_.grant)
+        if (scope.grant <= scope_.grant ||
+            (scope.space.id.session == scope_.space.id.session && scope.space.worldOriginRevision < scope_.space.worldOriginRevision))
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (const auto available = CheckSupport(support); available.HasError())
             return available;
