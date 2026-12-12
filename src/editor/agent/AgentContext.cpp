@@ -74,12 +74,16 @@ namespace Horo::Agent {
 
         /** @brief Reads only the caller-selected existing snapshot, or a file through the explicit rooted capability. */
         Result<Platform::ProjectReadTextSnapshot> ReadText(const AgentContextTextRequest &request, const AgentContextReaders &readers,
-                                                           const Platform::ProjectReadContext &context) {
+                                                           const CaptureOwner &owner) {
+            const auto &context = owner.context;
             using Reading = Result<Platform::ProjectReadTextSnapshot>;
             if (readers.existingText) {
                 auto existing = readers.existingText(request.path, context);
                 if (existing.HasError())
                     return Reading::Failure(existing.ErrorValue());
+                // The editor lookup may switch projects before an unopened file falls back to disk.
+                if (const auto active = owner.Check(); active.HasError())
+                    return Reading::Failure(active.ErrorValue());
                 if (existing.Value())
                     return Reading::Success(std::move(*std::move(existing).Value()));
             }
@@ -89,15 +93,15 @@ namespace Horo::Agent {
         }
 
         /** @brief Validates the exact snapshot before selecting a complete UTF-8 byte range or complete file. */
-        CaptureResult CaptureItem(const AgentContextTextRequest &request, const AgentContextReaders &readers,
-                                  const Platform::ProjectReadContext &context) {
+        CaptureResult CaptureItem(const AgentContextTextRequest &request, const AgentContextReaders &readers, const CaptureOwner &owner) {
+            const auto &context = owner.context;
             using enum AgentContextKind;
             const bool range = request.kind == SourceRange;
             if (!IsLabel(request.path) || !Platform::IsSafeProjectReadPath(request.path))
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::UnsafePath));
             if (!IsLabel(request.revision) || (range ? request.length == 0 : request.kind != File || request.offset || request.length))
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
-            const auto snapshot = ReadText(request, readers, context);
+            const auto snapshot = ReadText(request, readers, owner);
             if (snapshot.HasError())
                 return CaptureResult::Failure(snapshot.ErrorValue());
             const auto &source = snapshot.Value();
@@ -121,8 +125,8 @@ namespace Horo::Agent {
         }
 
         /** @brief Reads one explicitly requested bounded MCP diagnostic/build page and preserves its omission evidence. */
-        CaptureResult CaptureItem(const AgentContextQueryRequest &request, const AgentContextReaders &readers,
-                                  const Platform::ProjectReadContext &context) {
+        CaptureResult CaptureItem(const AgentContextQueryRequest &request, const AgentContextReaders &readers, const CaptureOwner &owner) {
+            const auto &context = owner.context;
             const auto &query = request.query;
             const bool diagnostic = query.kind == CodeQueryKind::Diagnostics;
             if ((!diagnostic && query.kind != CodeQueryKind::BuildStatus) || !query.pattern.empty() || !IsLabel(request.revision) ||
@@ -187,8 +191,7 @@ namespace Horo::Agent {
         }
 
         /** @brief Admits owned typed text attachments without acquiring any additional editor or file data. */
-        CaptureResult CaptureItem(const AgentContextAttachment &attachment, const AgentContextReaders &,
-                                  const Platform::ProjectReadContext &) {
+        CaptureResult CaptureItem(const AgentContextAttachment &attachment, const AgentContextReaders &, const CaptureOwner &) {
             const auto kind = AttachmentKind(attachment.kind);
             if (!kind || !IsLabel(attachment.origin) || !IsLabel(attachment.revision))
                 return CaptureResult::Failure(MakeError(CodeQueryErrors::Invalid));
@@ -232,7 +235,7 @@ namespace Horo::Agent {
             if (const auto active = owner.Check(); active.HasError())
                 return CaptureResult::Failure(active.ErrorValue());
             auto captured = std::visit([&](const auto &item) {
-                return CaptureItem(item, readers, owner.context);
+                return CaptureItem(item, readers, owner);
             }, selected);
             if (captured.HasError())
                 return captured;

@@ -148,6 +148,50 @@ namespace Horo::Agent {
         CHECK(preview.ErrorValue().code.Value() == CodeQueryErrors::Stale.code.Value());
     }
 
+    TEST_CASE("Agent file fallback stays bound to the project selected before the editor lookup", "[agent][context]") {
+        struct FileProbe final : Platform::IProjectReadFiles {
+            mutable unsigned reads{};
+
+            Result<Platform::ProjectReadManifest> Files(std::string_view, const Platform::ProjectReadContext &,
+                                                        const Platform::ProjectReadLimits &) const override {
+                return Result<Platform::ProjectReadManifest>::Failure(MakeError(CodeQueryErrors::Unavailable));
+            }
+
+            Result<Platform::ProjectReadTextSnapshot> Text(std::string_view path, const Platform::ProjectReadContext &context,
+                                                           const Platform::ProjectReadLimits &) const override {
+                ++reads;
+                return Result<Platform::ProjectReadTextSnapshot>::Success({context.projectIdentity, context.projectGeneration,
+                                                                           std::string{path}, "r1",
+                                                                           std::make_shared<const std::string>("saved")});
+            }
+        } files;
+
+        auto project = Project();
+        auto readers = Readers();
+        readers.files = &files;
+        bool reopen{};
+        SECTION("the unopened file is read once in the original project") {}
+        SECTION("the editor reopens the project before reporting no buffer") {
+            reopen = true;
+        }
+        readers.existingText = [&](std::string_view, const Platform::ProjectReadContext &) {
+            if (reopen)
+                ++project.projectGeneration;
+            return Result<std::optional<Platform::ProjectReadTextSnapshot>>::Success(std::nullopt);
+        };
+        const std::array<AgentContextSelection, 1> selected{AgentContextTextRequest{AgentContextKind::File, "src/test.cpp", "r1"}};
+        const auto preview = AgentContextPreview::Capture(selected, readers, project, AgentProviderResidence::Local, 42, 2);
+        if (reopen) {
+            REQUIRE(preview.HasError());
+            CHECK(preview.ErrorValue().code.Value() == CodeQueryErrors::Stale.code.Value());
+            CHECK(files.reads == 0);
+        } else {
+            REQUIRE(preview.HasValue());
+            CHECK(files.reads == 1);
+            CHECK(preview.Value().Items().front().candidate.text.ends_with("saved"));
+        }
+    }
+
     TEST_CASE("Agent context captures only safe current textual selections", "[agent][context]") {
         using enum AgentProviderResidence;
         using enum AgentContextKind;
