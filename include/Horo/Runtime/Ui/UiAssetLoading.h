@@ -25,7 +25,7 @@ namespace Horo::Runtime::Ui {
 
     /** @brief Bounded limits for one asynchronous Runtime UI document and dependency preparation. */
     struct UiRuntimeAssetLoadLimits final {
-        std::size_t maximumOutstanding{64};
+        std::size_t maximumOutstanding{64}; /**< Includes cancelled requests with unfinished provider reads. */
         std::size_t maximumConcurrentLoads{8};
         std::size_t maximumResidentBytes{256ULL * 1024ULL * 1024ULL};
         std::size_t maximumArtifactBytes{MaximumUiRuntimeArtifactBytes};
@@ -88,7 +88,7 @@ namespace Horo::Runtime::Ui {
         /** @brief Requests cancellation of the root and every admitted dependency load. @return Typed shutdown/error state. */
         [[nodiscard]] Result<void> RequestCancel();
         /**
-         * @brief Waits for terminal preparation while advancing only this request.
+         * @brief Waits for terminal preparation and joins remaining reads for this request, including after cancellation.
          * @details This is an explicit load-time operation and must not be called from a frame-hot path.
          * @return Success once the operation is terminal, or a typed shutdown/wait failure.
          */

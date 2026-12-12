@@ -71,6 +71,7 @@ namespace Horo::Runtime::Ui {
                 std::this_thread::yield();
             }
         }
+        UiAssetLoadingDetail::DrainRequest(request_);
         return Result<void>::Success();
     }
 
@@ -133,9 +134,7 @@ namespace Horo::Runtime::Ui {
         std::scoped_lock lock{state_->mutex};
         if (!state_->accepting)
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetLoadShutdown);
-        std::erase_if(state_->requests, [](const auto &request) {
-            return UiAssetLoadingDetail::IsTerminal(request->state.load());
-        });
+        std::erase_if(state_->requests, UiAssetLoadingDetail::CanRetire);
         if (state_->requests.size() >= state_->limits.maximumOutstanding)
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetLoadQueueFull);
         auto submitted = state_->loads.LoadAsync(snapshot, request.canvas.asset, parentCancellation);
@@ -178,9 +177,7 @@ namespace Horo::Runtime::Ui {
             UiAssetLoadingDetail::AdvanceRequest(request, *state_);
         {
             std::scoped_lock lock{state_->mutex};
-            std::erase_if(state_->requests, [](const auto &request) {
-                return UiAssetLoadingDetail::IsTerminal(request->state.load());
-            });
+            std::erase_if(state_->requests, UiAssetLoadingDetail::CanRetire);
         }
         return Result<void>::Success();
     }

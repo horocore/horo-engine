@@ -364,7 +364,7 @@ namespace Horo::Runtime::Ui {
         }
 
         void DrainRequestInternal(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
-            std::scoped_lock lock{request->mutex};
+            // The terminal state publishes the last child handle set. Never hold the request lock across a join.
             if (request->rootLoad)
                 static_cast<void>(request->rootLoad->Wait());
             for (const auto &entry : request->dependencies)
@@ -405,6 +405,18 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        /** @copydoc CanRetire */
+        bool CanRetire(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
+            if (!IsTerminal(request->state.load()))
+                return false;
+            if (request->rootLoad && !IsAssetTerminal(request->rootLoad->State()))
+                return false;
+            return std::ranges::all_of(request->dependencies, [](const auto &entry) {
+                return !entry.load || IsAssetTerminal(entry.load->State());
+            });
+        }
+
+        /** @copydoc DrainRequest */
         void DrainRequest(const std::shared_ptr<UiRuntimeAssetLoadHandle::Request> &request) noexcept {
             DrainRequestInternal(request);
         }

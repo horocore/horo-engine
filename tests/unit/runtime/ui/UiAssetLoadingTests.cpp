@@ -82,15 +82,19 @@ namespace Horo::Runtime::Ui {
                 return Result<bool>::Success(true);
             }
 
-            Result<std::vector<std::uint8_t>> Load(Assets::AssetId, const CancellationToken &cancellation) const override {
+            Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &cancellation) const override {
+                if (blocked.IsValid() && blocked != id)
+                    return Result<std::vector<std::uint8_t>>::Success(bytes_);
                 entered.store(true, std::memory_order_release);
-                while (!release.load(std::memory_order_acquire) && !cancellation.IsCancellationRequested())
+                while (!release.load(std::memory_order_acquire) && (holdUntilReleased || !cancellation.IsCancellationRequested()))
                     std::this_thread::yield();
                 if (cancellation.IsCancellationRequested())
                     return Result<std::vector<std::uint8_t>>::Failure(MakeError(UiErrors::AssetLoadCancelled));
                 return Result<std::vector<std::uint8_t>>::Success(bytes_);
             }
 
+            Assets::AssetId blocked{};
+            bool holdUntilReleased{};
             mutable std::atomic<bool> entered{};
             mutable std::atomic<bool> release{};
 
@@ -325,6 +329,7 @@ namespace Horo::Runtime::Ui {
             REQUIRE(rejected.ErrorValue().code.Value() == UiErrors::AssetLoadQueueFull.code.Value());
 
             REQUIRE(first.RequestCancel().HasValue());
+            REQUIRE(first.Wait().HasValue());
             REQUIRE(loader.Advance().HasValue());
 
             auto admitted = loader.LoadAsync(Request(root, rootType));
@@ -333,6 +338,48 @@ namespace Horo::Runtime::Ui {
             REQUIRE(second.RequestCancel().HasValue());
             REQUIRE(loader.Advance().HasValue());
 
+            loader.Shutdown();
+            assetLoads.Shutdown();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+        }
+
+        TEST_CASE("Cancelled UI loads retain their slot until the provider returns", "[runtime_ui][asset_loading][shutdown]") {
+            const auto root = Asset(1);
+            const auto dependency = Asset(7);
+            const auto type = Type("runtime.ui.document");
+            const auto cooked = CookedUiDocument::Cook(MakeDocument(dependency));
+            REQUIRE(cooked.HasValue());
+            Assets::AssetRegistry registry;
+            REQUIRE(registry.Publish({Record(root, type), Record(dependency, Type("core.texture"))}).status ==
+                    Assets::AssetRegistryBuildStatus::Complete);
+            BlockingProvider provider{Artifact(root, type, {cooked.Value().Payload().begin(), cooked.Value().Payload().end()})};
+            provider.holdUntilReleased = true;
+            SECTION("root read") { provider.blocked = root; }
+            SECTION("dependency read") { provider.blocked = dependency; }
+            JobSystem jobs{JobSystemConfig{1, 8}};
+            Assets::AssetLoadService assetLoads{jobs, provider};
+            UiRuntimeAssetLoadService loader{registry, assetLoads, {.maximumOutstanding = 1}};
+            struct ReleaseOnExit {
+                BlockingProvider &provider;
+                ~ReleaseOnExit() { provider.release.store(true); }
+            } guard{provider};
+            auto first = loader.LoadAsync(Request(root, type)).Value();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!provider.entered.load() && std::chrono::steady_clock::now() < deadline) {
+                if (loader.Advance().HasError())
+                    FAIL("Could not advance the UI load to the blocked provider read");
+                std::this_thread::yield();
+            }
+            REQUIRE(provider.entered.load());
+            REQUIRE(first.RequestCancel().HasValue());
+            REQUIRE(first.TakeResult().ErrorValue().code.Value() == UiErrors::AssetLoadCancelled.code.Value());
+            REQUIRE(loader.Advance().HasValue());
+            const auto early = loader.LoadAsync(Request(root, type));
+            REQUIRE(early.HasError());
+            CHECK(early.ErrorValue().code.Value() == UiErrors::AssetLoadQueueFull.code.Value());
+            provider.release.store(true);
+            REQUIRE(first.Wait().HasValue());
+            REQUIRE(loader.LoadAsync(Request(root, type)).HasValue());
             loader.Shutdown();
             assetLoads.Shutdown();
             jobs.Shutdown(ShutdownPolicy::Drain);
