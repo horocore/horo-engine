@@ -1069,6 +1069,16 @@ semantics; AudioCook validates an immutable source snapshot and emits a versione
 `CompiledSoundGenerator`. Editor node position, selection, undo state, preview
 history and widget IDs are excluded from runtime semantics and cook identity.
 
+`GeneratorKernels.h` provides independent, one-sample voice-local state.
+Analytic sine, triangle, saw and square read normalized phase before advancing
+by up to half a cycle per frame. Shapes are unfiltered. PCG RXS-M-XS 64/64
+takes an explicit seed and stream ID and maps the upper 24 bits to [-1,1).
+ADSR advances before emission, skips zero-duration stages and retriggers from
+the current level. The sampler consumes one frame from a leased same-rate plane
+per call with optional full loop. Plans may share a mono cell across outputs
+or instantiate independent nodes. Each kernel declares state, scratch and
+per-sample work. No callback view is retained.
+
 The baseline graph is an acyclic typed signal/control plan. Its compiler uses
 canonical node and link IDs for order, resolves dependencies, constants, layout/
 rate adapters and fixed instance/scratch storage, and rejects hidden/unbounded
