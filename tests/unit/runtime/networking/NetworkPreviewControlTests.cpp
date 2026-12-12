@@ -3,6 +3,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <thread>
 #include <utility>
 
@@ -369,5 +370,51 @@ namespace Horo::Application::Internal {
         CHECK(control.Status().audit.size == 16);
         CHECK(control.Status().audit.dropped == 16);
         CHECK(scenario.Descriptor().timeline.empty());
+    }
+
+    TEST_CASE_METHOD(PreviewFixture, "Lag spike applies only with two reserved transitions on the authorized link", "[network][preview]") {
+        descriptor.transport.scenario.latencyTicks = 2;
+        descriptor.transport.scenario.jitterTicks = 1;
+        descriptor.transport.scenario.lossPerTenThousand = 10000;
+        descriptor.transport.scenario.bandwidthBytesPerTick = 15;
+        bool accepted = false;
+        SECTION("A blackout stays active and the owner records one complete spike") {
+            accepted = true;
+        }
+        SECTION("The run has no usable send tick after the requested recovery") {
+            descriptor.durationTicks = 4;
+        }
+        SECTION("The transport cannot represent both revisions") {
+            descriptor.transport.scenario.revision = std::numeric_limits<std::uint64_t>::max() - 1;
+        }
+        SECTION("The delay with jitter cannot be represented") {
+            descriptor.transport.scenario.latencyTicks = std::numeric_limits<std::uint32_t>::max() - 4;
+        }
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        NetworkPreviewControl control{service, scenario, grant};
+        REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::LagSpike));
+        const auto applied = control.ApplyPending(grant, 1, events);
+        const auto status = control.Status();
+        REQUIRE_FALSE(status.pending);
+        REQUIRE(status.audit.size == 2);
+        CHECK(status.audit.records[1].action == NetworkPreviewAction::LagSpike);
+        CHECK(status.audit.records[1].tick == 1);
+        CHECK(status.audit.records[1].outcome == (accepted ? NetworkPreviewOutcome::Applied : NetworkPreviewOutcome::Failed));
+        REQUIRE(applied.HasValue() == accepted);
+        if (!accepted) {
+            REQUIRE(scenario.Descriptor().timeline.empty());
+            CHECK(scenario.Descriptor().revision == 1);
+            CHECK(scenario.Evidence().tick == 0);
+            CHECK(scenario.Advance(grant.scope, 1, events).HasValue());
+            return;
+        }
+        REQUIRE(scenario.Descriptor().timeline.size() == 2);
+        auto expected = descriptor.transport.scenario;
+        ++expected.revision;
+        expected.latencyTicks += 4;
+        CHECK(scenario.Descriptor().timeline.front().impairment == expected);
+        ++expected.revision;
+        expected.latencyTicks -= 4;
+        CHECK(scenario.Descriptor().timeline.back().impairment == expected);
     }
 }  // namespace Horo::Application::Internal

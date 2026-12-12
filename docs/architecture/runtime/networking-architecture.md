@@ -1377,11 +1377,21 @@ default catalog or product launch path opts in.
 
 Use `net.debug_status` to obtain the exact process, session, scene, generation
 and revision. The command accepts those five positive Int64 arguments in that
-order, followed by `clear`, `congested` or `blackout`. For example,
+order, followed by `clear`, `congested`, `blackout` or `lag_spike`. For example,
 `net.preview_link 7 3 12 4 91 congested` requests congestion for that publication
 alone. Only Editor and Development registries with developer permission and
 audit admission accept it. Successful submission means queued. The owner
 revalidates the grant and the publication before applying the preset.
+
+The **Trigger lag spike** button and `lag_spike` command add four latency
+ticks for sends during three consecutive network ticks. The owner journals
+both transitions together, retaining jitter, loss, reordering, duplication,
+bandwidth and seed. The original policy resumes before sends at the fourth
+tick. Packets already in flight keep their scheduled times. The request
+requires an empty pending schedule, two free journal entries and two
+available impairment revisions. A run too short to resume rejects the
+request without advancing its tick. A single audited request covers both
+transitions. Rebuild consumers of the extended preview action and command.
 
 `HoroNetworkPreviewControlInternal` exists only in testing builds. A host pins
 one isolated simulated Preview link, maps its scope to the debugger's process

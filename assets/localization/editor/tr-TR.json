@@ -4421,6 +4421,7 @@
     "workspace.global_dock.network.preview.clear": {"text": "Bağlantıyı düzelt"},
     "workspace.global_dock.network.preview.congested": {"text": "Yoğunluk benzetimi"},
     "workspace.global_dock.network.preview.blackout": {"text": "Tam paket kaybı benzetimi"},
+    "workspace.global_dock.network.preview.lag_spike": {"text": "Geçici gecikme uygula"},
     "workspace.global_dock.network.objects": {"text": "Nesneler"},
     "workspace.global_dock.network.objects.next": {"text": "Sonraki sayfa"},
     "workspace.global_dock.network.objects.previous": {"text": "Önceki sayfa"},

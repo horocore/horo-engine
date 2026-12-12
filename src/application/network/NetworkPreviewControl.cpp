@@ -11,7 +11,8 @@ namespace Horo::Application::Internal {
     namespace {
         using namespace Network;
         constexpr std::array Presets{NetworkConditionPresets::Clear, NetworkConditionPresets::Congested, NetworkConditionPresets::Blackout};
-        static_assert(Presets.size() == static_cast<std::size_t>(NetworkPreviewAction::Count));
+        static_assert(Presets.size() == static_cast<std::size_t>(NetworkPreviewAction::LagSpike));
+        static_assert(Presets.size() + 1 == static_cast<std::size_t>(NetworkPreviewAction::Count));
 
         static_assert(static_cast<std::size_t>(PlayConditionAction::Restore) == Presets.size());
 
@@ -169,10 +170,12 @@ namespace Horo::Application::Internal {
             Record(command);
             return ResultType::Failure(MakeError(Network::NetworkChaosErrors::StaleScope));
         }
-        auto result = scenario_.AdvancePreview(grant,
-                                               {grant.scope, grant.connection, scenarioRevision_, tick,
-                                                Presets[static_cast<std::size_t>(command.action)]},
-                                               output);
+        Network::NetworkPreviewConditionCommand change{grant.scope, grant.connection, scenarioRevision_, tick};
+        if (command.action == NetworkPreviewAction::LagSpike)
+            change.lagSpike = true;
+        else
+            change.preset = Presets[static_cast<std::size_t>(command.action)];
+        auto result = scenario_.AdvancePreview(grant, change, output);
         if (result.HasValue())
             scenarioRevision_ = scenario_.Descriptor().revision;
         command.outcome = result.HasValue() ? NetworkPreviewOutcome::Applied : NetworkPreviewOutcome::Failed;

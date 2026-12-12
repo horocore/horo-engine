@@ -69,9 +69,10 @@ namespace {
             const auto *toolbar = Toolbar();
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
-            for (const auto *key :
-                 {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget", "rpc_log", "objects"}) {
-                if (target == "next_source" || target == key)
+            for (const auto *key : {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget",
+                                    "rpc_log", "objects", "preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike"}) {
+                if (target == "next_source" || target == key ||
+                    (std::string_view{key}.starts_with("preview.") && !target.starts_with("preview.")))
                     break;
                 const std::string full = std::string{"workspace.global_dock.network."} + key;
                 x += MeasureGlobalDockToolbarChip({.id = key, .label = localization.Get("editor", full)}, theme.fonts) +
@@ -404,7 +405,7 @@ TEST_CASE("Preview chips submit only against the authorized live application sou
 
         bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t stamp, Application::NetworkPreviewAction action) override {
             CHECK(source == status.source);
-            CHECK(action == Application::NetworkPreviewAction::Clear);
+            CHECK(action == (submissions == 0 ? Application::NetworkPreviewAction::Clear : Application::NetworkPreviewAction::LagSpike));
             status.pending = true;
             status.audit.records[0] = {stamp, action, Application::NetworkPreviewOutcome::Queued};
             status.audit.size = 1;
@@ -440,12 +441,18 @@ TEST_CASE("Preview chips submit only against the authorized live application sou
     REQUIRE(harness.localization.ActivatePrepared());
     harness.Draw(pane, 180);
     CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.localization.Get("editor", "workspace.global_dock.network.preview.lag_spike") == "Geçici gecikme uygula");
+    harness.Click(pane, "preview.lag_spike");
+    REQUIRE(preview.submissions == 2);
+    preview.status.pending = false;
     REQUIRE(service.Begin(7, 9, true, Network::NetworkDiagnosticProvider::Deterministic));
     REQUIRE(service.Publish(service.Producer().Source()));
     harness.Draw(pane);
     harness.Draw(pane);
-    harness.Click(pane, "preview.clear");
-    CHECK(preview.submissions == 1);
+    harness.Click(pane, "preview.lag_spike");
+    CHECK(preview.submissions == 2);
     pane.Detach();
 }
 

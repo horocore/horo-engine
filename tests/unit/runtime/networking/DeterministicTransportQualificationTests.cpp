@@ -1029,4 +1029,85 @@ namespace Horo::Network::Qualification {
             REQUIRE(preview.Advance(grant.scope, tick, events).HasValue());
         CHECK(preview.Evidence().actions == descriptor.timeline.size());
     }
+
+    TEST_CASE("An admitted lag spike preserves link policy and restores exactly once", "[network][qualification][conditions]") {
+        const std::array topology{ConnectionHandle::Create(0, 1).Value()};
+        auto descriptor = ChaosDescriptor(topology);
+        descriptor.profile = NetworkChaosProfile::Preview;
+        descriptor.transport.scenario.bandwidthBytesPerTick = 4;
+        const NetworkPreviewConditionGrant grant{descriptor.scope, topology.front()};
+        const NetworkPreviewConditionCommand command{grant.scope, grant.connection, 1, 1, {}, true};
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        std::array<DeterministicTransportEvent, 16> events{};
+        const auto before = Tests::AllocationProbe::Count();
+        const auto step = scenario.AdvancePreview(grant, command, events);
+        const auto allocated = Tests::AllocationProbe::Count() - before;
+        REQUIRE(step.HasValue());
+        REQUIRE(allocated == 0);
+        const auto journal = scenario.Descriptor();
+        REQUIRE(journal.timeline.size() == 2);
+        CHECK(journal.revision == 2);
+        auto expected = descriptor.transport.scenario;
+        ++expected.revision;
+        expected.latencyTicks += 4;
+        CHECK(journal.timeline[0].impairment == expected);
+        ++expected.revision;
+        expected.latencyTicks -= 4;
+        CHECK(journal.timeline[1].tick == 4);
+        CHECK(journal.timeline[1].impairment == expected);
+        auto replay = NetworkChaosScenario::Create(journal).Value();
+        REQUIRE(replay.Advance(grant.scope, 1, events).HasValue());
+        const auto run = [&](NetworkChaosScenario &owner) {
+            const std::array payload{std::byte{1}};
+            for (std::uint64_t tick = 1; tick <= 7; ++tick) {
+                if (tick > 1) {
+                    const auto advanced = owner.Advance(grant.scope, tick, events);
+                    REQUIRE(advanced.HasValue());
+                    CHECK(advanced.Value() == (tick == 5 || tick == 6 ? 1 : 0));
+                }
+                if (tick == 1 || tick == 4)
+                    REQUIRE(owner.Send(grant.scope, grant.connection, ChannelId{}, TransportTrafficClass::Reliable, 0, payload).HasValue());
+            }
+        };
+        run(scenario);
+        run(replay);
+        CHECK(scenario.Evidence() == replay.Evidence());
+        CHECK(scenario.Evidence().actions == 2);
+    }
+
+    TEST_CASE("Lag spikes cannot leave an unpaired change or displace authored actions", "[network][qualification][conditions]") {
+        const std::array topology{ConnectionHandle::Create(0, 1).Value()};
+        auto descriptor = ChaosDescriptor(topology);
+        descriptor.profile = NetworkChaosProfile::Preview;
+        descriptor.allowPreviewOverrides = true;
+        const NetworkPreviewConditionGrant grant{descriptor.scope, topology.front()};
+        NetworkPreviewConditionCommand command{grant.scope, grant.connection, 1, 2, {}, true};
+        std::array<NetworkChaosAction, 127> actions{};
+        SECTION("Only one journal slot remains") {
+            auto current = descriptor.transport.scenario;
+            for (auto &step : actions) {
+                ++current.revision;
+                step = {1, NetworkChaosActionKind::Impairment, {}, current};
+            }
+            descriptor.timeline = actions;
+        }
+        SECTION("Even a temporary preset grant cannot replace a scheduled action") {
+            actions[0] = {3,
+                          NetworkChaosActionKind::Impairment,
+                          {},
+                          NetworkConditionPresets::Clear.Replacement(descriptor.transport.scenario).Value()};
+            descriptor.timeline = std::span{actions}.first(1);
+        }
+        SECTION("A spike cannot also specify a replacement preset") {
+            command.preset = NetworkConditionPresets::Congested;
+        }
+        auto scenario = NetworkChaosScenario::Create(descriptor).Value();
+        std::array<DeterministicTransportEvent, 16> events{};
+        REQUIRE(scenario.Advance(grant.scope, 1, events).HasValue());
+        REQUIRE(scenario.AdvancePreview(grant, command, events).HasError());
+        CHECK(scenario.Descriptor().revision == 1);
+        CHECK(scenario.Descriptor().timeline.size() == descriptor.timeline.size());
+        CHECK(scenario.Evidence().tick == 1);
+        CHECK(scenario.Advance(grant.scope, 2, events).HasValue());
+    }
 }  // namespace Horo::Network::Qualification

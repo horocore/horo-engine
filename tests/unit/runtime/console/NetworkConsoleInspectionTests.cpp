@@ -276,7 +276,8 @@ TEST_CASE("Network preview console enforces audit and preserves the submitted ac
 
         bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t revision, NetworkPreviewAction action) override {
             ++attempts;
-            if (source != status.source || revision != 5 || action != NetworkPreviewAction::Congested)
+            if (source != status.source || revision != 5 ||
+                (action != NetworkPreviewAction::Congested && action != NetworkPreviewAction::LagSpike))
                 return false;
             ++accepted;
             return true;
@@ -323,4 +324,9 @@ TEST_CASE("Network preview console enforces audit and preserves the submitted ac
     CHECK(preview->accepted == 1);
     CHECK(preview->attempts == 2);
     CHECK(audit->records == 3);
+    REQUIRE(executor->Submit("net.preview_link 1 3 3 4 5 lag_spike", {3}).HasValue());
+    CHECK(preview->attempts == 2);
+    REQUIRE(executor->DrainOwner(1).HasValue());
+    CHECK(preview->accepted == 2);
+    CHECK(audit->records == 4);
 }

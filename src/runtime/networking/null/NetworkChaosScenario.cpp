@@ -375,6 +375,33 @@ namespace Horo::Network {
         return !terminal_ && previewConnection_.IsValid() && grant.scope == descriptor_.scope && grant.connection == previewConnection_;
     }
 
+    /** @brief Reserve both journal entries before changing latency. No preset, lifecycle or checkpoint can be overwritten. */
+    Result<void> NetworkChaosScenario::ScheduleLagSpike(const NetworkPreviewConditionCommand &command) {
+        constexpr std::uint64_t duration = 3;
+        constexpr std::uint32_t delay = 4;
+        if (command.preset != NetworkConditionPreset{} || descriptor_.timeline.size() != nextAction_ ||
+            descriptor_.durationTicks - command.tick <= duration)
+            return Fail<void>(NetworkChaosErrors::Invalid);
+        const auto &current = transport_.Descriptor().scenario;
+        if (timeline_.size() - nextAction_ < 2)
+            return Fail<void>(NetworkErrors::TransportBudgetCapacityExceeded);
+        if (current.revision > std::numeric_limits<std::uint64_t>::max() - 2)
+            return Fail<void>(NetworkErrors::TransportGenerationExhausted);
+        if (current.latencyTicks > std::numeric_limits<std::uint32_t>::max() - delay)
+            return Fail<void>(NetworkChaosErrors::Invalid);
+        auto spike = current;
+        spike.latencyTicks += delay;
+        ++spike.revision;
+        if (!ValidReplacement(current, spike))
+            return Fail<void>(NetworkChaosErrors::Invalid);
+        auto restore = current;
+        restore.revision += 2;
+        timeline_[nextAction_] = {command.tick, NetworkChaosActionKind::Impairment, {}, spike};
+        timeline_[nextAction_ + 1] = {command.tick + duration, NetworkChaosActionKind::Impairment, {}, restore};
+        descriptor_.timeline = std::span{timeline_}.first(nextAction_ + 2);
+        return Result<void>::Success();
+    }
+
     /** @copydoc NetworkChaosScenario::AdvancePreview */
     Result<std::size_t> NetworkChaosScenario::AdvancePreview(const NetworkPreviewConditionGrant &grant,
                                                              const NetworkPreviewConditionCommand &command,
@@ -397,6 +424,14 @@ namespace Horo::Network {
             return Fail<std::size_t>(NetworkChaosErrors::Invalid);
         if (size == timeline_.size() || descriptor_.revision == lastRevision)
             return Fail<std::size_t>(NetworkErrors::TransportBudgetCapacityExceeded);
+
+        if (command.lagSpike) {
+            const auto planned = ScheduleLagSpike(command);
+            if (planned.HasError())
+                return Result<std::size_t>::Failure(planned.ErrorValue());
+            ++descriptor_.revision;
+            return Advance(command.scope, command.tick, output);
+        }
 
         const auto next = command.preset.Replacement(current);
         if (next.HasError())

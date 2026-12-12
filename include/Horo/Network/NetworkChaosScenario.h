@@ -45,6 +45,7 @@ namespace Horo::Network {
         std::uint16_t duplicatePerTenThousand{};
         std::uint16_t reorderPerTenThousand{};
         std::uint32_t bandwidthBytesPerTick{};
+        bool operator==(const NetworkConditionPreset &) const noexcept = default;
 
         /** @brief Resolve these conditions into the next complete impairment for a planned or live change.
          * @param current Active scenario with host-pinned seed and fragment storage.
@@ -79,6 +80,7 @@ namespace Horo::Network {
         std::uint64_t expectedRevision{}; /**< Current replay descriptor revision, independent of the impairment revision. */
         std::uint64_t tick{};
         NetworkConditionPreset preset{};
+        bool lagSpike{}; /**< Add four latency ticks for three send ticks, then restore. Requires an empty preset. */
     };
 
     /** @brief Closed timeline actions; no scripts, callbacks or native backend controls. */
@@ -221,6 +223,7 @@ namespace Horo::Network {
 
         NetworkChaosScenario(const NetworkChaosScenarioDescriptor &descriptor, DeterministicTransport transport) noexcept;
         void RebindViews() noexcept;
+        [[nodiscard]] Result<void> ScheduleLagSpike(const NetworkPreviewConditionCommand &command);
         [[nodiscard]] std::size_t TopologyIndex(ConnectionHandle connection) const noexcept;
         [[nodiscard]] Result<void> Apply(const NetworkChaosAction &action);
         [[nodiscard]] Result<void> ApplyLifecycleAction(const NetworkChaosAction &action);

@@ -4421,6 +4421,7 @@
     "workspace.global_dock.network.preview.clear": {"text": "Restore link"},
     "workspace.global_dock.network.preview.congested": {"text": "Simulate congestion"},
     "workspace.global_dock.network.preview.blackout": {"text": "Simulate packet blackout"},
+    "workspace.global_dock.network.preview.lag_spike": {"text": "Trigger lag spike"},
     "workspace.global_dock.network.objects": {"text": "Objects"},
     "workspace.global_dock.network.objects.next": {"text": "Next page"},
     "workspace.global_dock.network.objects.previous": {"text": "Previous page"},
