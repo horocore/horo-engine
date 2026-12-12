@@ -126,6 +126,7 @@ add_executable(HoroCoreAudioDspTests
     unit/runtime/audio/CoreAudioDSPNodeTests.cpp
     unit/runtime/audio/SidechainDuckNodeTests.cpp
     unit/runtime/audio/AdvancedAudioDSPNodeTests.cpp
+    unit/runtime/audio/AmbisonicDecoderTests.cpp
     unit/runtime/audio/SpatialVoiceProviderTests.cpp
     unit/runtime/audio/SpatialVoiceDebugTests.cpp
     unit/runtime/audio/SpeakerLayoutConverterTests.cpp

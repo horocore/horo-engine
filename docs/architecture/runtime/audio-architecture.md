@@ -1427,6 +1427,16 @@ Reference scenes verify attenuation, listener rotation, cone transitions, render
 spread/width, actual Doppler PCM, teleport limits, block partition invariance,
 malformed-input rejection, bounded EOF and callback allocation/free counts.
 
+### First-order Ambisonic decoding
+
+`HoroAudioDsp` accepts explicit ACN/SN3D W,Y,Z,X fields through
+`AmbisonicDecoder.h`. Front, left and up map to scene −Z, −X and +Y.
+Update orientation on the quiescent owner. Mono carries W. Stereo, 5.1 and
+7.1 use horizontal cardioids by speaker role and silent LFE. Binaural output
+requires copied ear coefficients at the processing rate, with 1–128 causal
+taps per channel and ear. Drain with one fewer silent frame than the tap
+count. Other orders, FuMa and N3D require explicit upstream conversion.
+
 ### Spatial scene extraction and listener policy
 
 `HoroAudioSceneModel` owns `AudioSpatialModel.h`, sound references and their
