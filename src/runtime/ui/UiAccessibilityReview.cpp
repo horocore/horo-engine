@@ -31,8 +31,17 @@ namespace Horo::Runtime::Ui {
                                              .announcement = change.announcement,
                                              .policy = change.policy};
             std::string_view text;
-            if (change.kind != UiAccessibilityChangeKind::Removed && change.node.IsValid()) {
-                const auto node = snapshot.Get(change.node).Value();
+            if (change.kind == UiAccessibilityChangeKind::Resynchronize) {
+                // Overflow discarded the delta. Record current focus on the marker without inventing a transition.
+                const auto nodes = snapshot.Nodes();
+                const auto focused = std::ranges::find_if(nodes, [](const UiAccessibilityNode &node) {
+                    return node.state.Has(UiAccessibilityStateFlag::Focused);
+                });
+                if (focused != nodes.end())
+                    entry.node = focused->id;
+            }
+            if (change.kind != UiAccessibilityChangeKind::Removed && entry.node.IsValid()) {
+                const auto node = snapshot.Get(entry.node).Value();
                 entry.role = node.role;
                 entry.valueKind = node.value.kind;
                 if (captureText) {

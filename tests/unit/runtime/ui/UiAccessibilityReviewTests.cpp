@@ -179,6 +179,46 @@ namespace Horo::Runtime::Ui {
         CHECK(log.Record(second, publisher).Value() == 1);
     }
 
+    TEST_CASE("Accessibility QA resync retains the adopted focus before pending announcement evidence",
+              "[runtime_ui][accessibility][review]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        auto publisher = MakePublisher(tree, {.changes = 1});
+        ProjectionFixture fixture;
+        fixture.nodes[2].state = UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::Focused;
+        const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        const std::array events{
+            UiAccessibilityAnnouncementInput{{11}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}},
+            UiAccessibilityAnnouncementInput{{12}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Assertive, {"Busy", {}}}};
+        REQUIRE(publisher.Publish(first, events).HasValue());
+        REQUIRE(publisher.Status() == UiAccessibilityChangeStatus::Resynchronize);
+        REQUIRE(publisher.Acknowledge(publisher.Announcements().front().cursor).HasValue());
+        UiAccessibilityReviewLog log;
+        for (const bool capture : {false, true}) {
+            log.SetEnabled(true, capture);
+            const auto before = accessibilityAllocations.load();
+            const auto recorded = log.Record(first, publisher);
+            CHECK(before == accessibilityAllocations.load());
+            REQUIRE(recorded.Value() == 2);
+            const auto &resync = *log.Entry(0);
+            CHECK(resync.kind == UiAccessibilityChangeKind::Resynchronize);
+            CHECK(resync.node == first.Nodes()[2].id);
+            CHECK(resync.role == UiAccessibilityRole::Slider);
+            CHECK(resync.Name() == (capture ? "Volume" : ""));
+            CHECK(resync.number == (capture ? 0.5 : 0.0));
+            CHECK(log.Entry(1)->announcement == events[1].id);
+            CHECK(log.Record(first, publisher).Value() == 0);
+        }
+        fixture.nodes[2].state = UiAccessibilityState{UiAccessibilityStateFlag::Focusable};
+        const auto second = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+        REQUIRE(publisher.Publish(second).HasValue());
+        REQUIRE(publisher.Status() == UiAccessibilityChangeStatus::Resynchronize);
+        REQUIRE(log.Record(second, publisher).Value() == 1);
+        CHECK_FALSE(log.Entry(2)->node.IsValid());
+        CHECK(log.Entry(2)->Name().empty());
+        CHECK(log.Entry(0)->Name() == "Volume");
+    }
+
     TEST_CASE("Accessibility QA journal overwrites only diagnostics within its fixed capacity", "[runtime_ui][accessibility][review]") {
         auto tree = MakeTree();
         auto extractor = MakeExtractor(tree, 3);
