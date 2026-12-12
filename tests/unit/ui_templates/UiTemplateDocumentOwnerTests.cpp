@@ -322,6 +322,23 @@ namespace Horo::UiTemplates {
         CHECK(prepared.Value().Preview().Source().ordinary.Elements().size() == 2);
     }
 
+    TEST_CASE("Template source admission consumes the complete linked document", "[runtime_ui][template][source-boundary]") {
+        const auto catalog = Catalog(Source(1));
+        const std::array leases{UiTemplateCatalogLease{Reference(1), catalog}};
+        const auto encoded = SerializeTemplateDocument(Owner()->Capture());
+        REQUIRE(encoded.HasValue());
+        const auto read = [&](std::string_view input) {
+            return DeserializeTemplateDocument(input, leases, catalog, UiTemplateLimits{});
+        };
+        REQUIRE(read(encoded.Value() + " \n\t").HasValue());
+        auto truncated = encoded.Value();
+        truncated.push_back('\0');
+        CHECK(read(truncated).HasError());
+        truncated += encoded.Value();
+        CHECK(read(truncated).HasError());
+        CHECK(read(encoded.Value()).HasValue());
+    }
+
     TEST_CASE("Linked source persists canonical authority and reopens exact mixed accepted revisions", "[runtime_ui][template][headless]") {
         auto first = Catalog(Source(1));
         auto second = Catalog(Source(2));
