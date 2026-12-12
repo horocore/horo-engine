@@ -5,9 +5,99 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace Horo::Physics {
 #if HORO_TEST_PHYSICS_NATIVE
+    namespace {
+        /** @brief Exercises cancellation and replacement at one occupied joint slot without an intermediate solver step. */
+        void RebuildDrivenJoint(PhysicsWorld &world, const PhysicsConstraintDescriptor &joint, ConstraintHandle &resident,
+                                const bool publish) {
+            CAPTURE(publish);
+            auto prepared = world.PrepareSceneGroup({}, {});
+            REQUIRE(prepared.HasValue());
+            auto batch = std::move(prepared).Value();
+            REQUIRE(batch->PrepareRetirement({}, {}, std::array{resident}).HasValue());
+            REQUIRE(batch->PrepareConstraints(std::array{joint}).HasValue());
+            REQUIRE(batch->ValidatePublication().HasValue());
+            REQUIRE(batch->Constraints().size() == 1);
+            const auto candidate = batch->Constraints().front();
+            REQUIRE(candidate != resident);
+            const auto retired = publish ? resident : candidate;
+            if (publish) {
+                batch->Publish();
+                resident = candidate;
+            }
+            batch.reset();
+            Test::RequireError(world.DestroySceneConstraint(retired), PhysicsErrors::HandleStale);
+            Test::RequireError(world.CreateSceneConstraint(joint), PhysicsErrors::CapacityExceeded);
+        }
+
+        /** @brief Records one driven trajectory under gravity, checking the two anchor frames after every fixed step. */
+        auto DrivenJointTrajectory(PhysicsRuntime &runtime, const std::uint64_t identity, const bool rebuild) {
+            CAPTURE(identity, rebuild);
+            auto settings = Test::SmallWorldSettings().Values();
+            settings.world.capacity.maximumConstraints = 1;
+            auto world = runtime.PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+            REQUIRE(world->Activate(PhysicsWorldId::Create(identity).Value()).HasValue());
+            PhysicsBodyDescriptor body;
+            body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+            body.motion = PhysicsMotionType::Kinematic;
+            body.linearVelocity = {1, 0, 0};
+            body.angularVelocity = {0, 0.5F, 0};
+            const auto driver = world->CreateSceneBody({body}).Value();
+            const Math::Vec3 offset{2, 0, 0};
+            body.motion = PhysicsMotionType::Dynamic;
+            body.mass = PhysicsMass{1.0F};
+            body.pose.translation = offset;
+            body.linearVelocity = {};
+            body.angularVelocity = {};
+            const auto follower = world->CreateSceneBody({body}).Value();
+            PhysicsConstraintDescriptor joint;
+            joint.first = {driver, {offset, {}}};
+            joint.second = PhysicsBodyAnchor{follower, {}};
+            joint.parameters = PhysicsFixedConstraint{};
+            auto resident = world->CreateSceneConstraint(joint).Value();
+            std::array<Math::Vec3, 600> trajectory{};
+            for (std::uint64_t tick = 1; tick <= trajectory.size(); ++tick) {
+                CAPTURE(tick);
+                if (rebuild && tick % 30 == 0)
+                    RebuildDrivenJoint(*world, joint, resident, tick % 60 == 0);
+                CAPTURE(resident.slot.index);
+                REQUIRE(world
+                            ->AdvanceFixedTick(
+                                {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                            .HasValue());
+                const auto driverState = world->ReadSceneBodyReconciliation(driver);
+                const auto followerState = world->ReadSceneBodyReconciliation(follower);
+                REQUIRE(driverState.HasValue());
+                REQUIRE(followerState.HasValue());
+                const auto &drive = driverState.Value().state.pose;
+                const auto &follow = followerState.Value().state.pose;
+                const auto anchor = drive.translation + drive.rotation.Rotate(offset);
+                REQUIRE(Math::Length(follow.translation - anchor) < 0.005F);
+                REQUIRE(Math::Length(follow.rotation.Rotate({1, 0, 0}) - drive.rotation.Rotate({1, 0, 0})) < 0.005F);
+                REQUIRE(Math::Length(follow.rotation.Rotate({0, 1, 0}) - drive.rotation.Rotate({0, 1, 0})) < 0.005F);
+                trajectory[tick - 1] = follow.translation;
+            }
+            REQUIRE(trajectory.back().x > 9.0F);
+            REQUIRE(trajectory.back().z > 1.0F);
+            REQUIRE(world->DestroySceneConstraint(resident).HasValue());
+            return trajectory;
+        }
+    }  // namespace
+
+    TEST_CASE("Driven fixed joint tracks the same loaded path through repeated rebuilds and cancellations",
+              "[physics][native][constraint][driven]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        const auto uninterrupted = DrivenJointTrajectory(*runtime, 8860, false);
+        const auto rebuilt = DrivenJointTrajectory(*runtime, 8861, true);
+        for (std::size_t index{}; index < uninterrupted.size(); ++index) {
+            CAPTURE(index);
+            REQUIRE(Math::Length(uninterrupted[index] - rebuilt[index]) < 0.001F);
+        }
+    }
+
     TEST_CASE("Multi-axis joints constrain actual motion and retire exact handles", "[physics][native][constraint][multi-axis]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
