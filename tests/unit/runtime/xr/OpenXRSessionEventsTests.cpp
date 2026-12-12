@@ -301,6 +301,34 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
         }
 
+        TEST_CASE("OpenXR unexpected IDLE revokes admission while preserving a running epoch's debt", "[xr][native][events]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+
+            SECTION("the runtime skips STOPPING") {}
+            SECTION("the runtime leaves STOPPING before the host can end") {
+                f.script.Push(XR_SESSION_STATE_STOPPING);
+                REQUIRE(f.events.Poll(true).HasValue());
+                REQUIRE(f.sessions.Snapshot().state == XRSessionState::Stopping);
+            }
+            f.script.Push(XR_SESSION_STATE_IDLE);
+            const auto observed = f.events.Poll(true);
+            REQUIRE(observed.HasValue());
+            CHECK(observed.Value().loss == NativeSessionEventLoss::EventHistory);
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Lost);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            CHECK(f.events.Running());
+            CHECK(f.script.ends == 0);
+            CHECK(f.frames.Snapshot().phase != XRFramePhase::Idle);
+            REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+        }
+
         TEST_CASE("OpenXR focus and visibility remain independent of running frame admission", "[xr][native][events]") {
             EventFixture f;
             f.script.Push(XR_SESSION_STATE_READY);

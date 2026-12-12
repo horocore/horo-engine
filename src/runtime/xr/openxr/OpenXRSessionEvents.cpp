@@ -130,7 +130,10 @@ namespace Horo::XR::OpenXRInternal {
         switch (next) {
             using enum Horo::XR::XRSessionEvent;
             case XR_SESSION_STATE_IDLE:
-                if (!running_ && previous == XRSessionState::Stopping)
+                // IDLE cannot substitute for retiring the native running epoch and its frame obligations.
+                if (running_)
+                    return RecordLoss(NativeSessionEventLoss::EventHistory);
+                if (previous == XRSessionState::Stopping)
                     return sessions_->ApplyEvent(session_, Idle);
                 return Result<void>::Success();
             case XR_SESSION_STATE_READY:
