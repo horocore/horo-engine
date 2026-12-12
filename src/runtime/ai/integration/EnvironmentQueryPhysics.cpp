@@ -124,22 +124,18 @@ namespace Horo::AI {
                 const auto *point = std::get_if<Math::WorldCoordinate64>(&item);
                 if (stage != plan_.test || !point || sample_ || next_ >= count_ || *point != points_[next_])
                     return Started::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
-                if (!batch_) {
-                    auto captured = owner_.CaptureVisibility({querier_, stage, eye_, std::span{points_}.first(count_),
-                                                              Physics::PhysicsQueryChannelId::FromBytes(plan_.channel)});
-                    if (captured.HasError())
-                        return Started::Failure(std::move(captured).ErrorValue());
-                    if (!captured.Value())
-                        return Started::Success(false);
-                    batch_ = std::move(captured).Value();
-                    if (batch_->stage != stage || batch_->count != count_ || !batch_->publication.identity.world.IsValid() ||
-                        batch_->publication.identity.capabilityGeneration == 0 ||
-                        batch_->publication.sceneGeneration != scene_.RuntimeId().value || batch_->publication.completedTick == 0 ||
-                        batch_->publication.revision == 0)
-                        return Started::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
+                if (!batch_ && !batchFailure_) {
+                    auto captured = CaptureBatch(stage);
+                    if (captured.HasError() || !captured.Value())
+                        return captured;
                 }
-                const bool visible = batch_->clear[next_++];
-                sample_.emplace(QueryTestSample{.stage = stage, .filter = visible, .metric = visible ? 1.0 : 0.0});
+                if (batchFailure_) {
+                    sample_.emplace(QueryTestSample{.stage = stage, .availability = *batchFailure_});
+                } else {
+                    const bool visible = batch_->clear[next_];
+                    sample_.emplace(QueryTestSample{.stage = stage, .filter = visible, .metric = visible ? 1.0 : 0.0});
+                }
+                ++next_;
                 return Started::Success(true);
             }
 
@@ -152,6 +148,34 @@ namespace Horo::AI {
             }
 
         private:
+            /** @brief Keeps a single batch outcome for all candidates. Backpressure alone permits another capture. */
+            Result<bool> CaptureBatch(const QueryStageId stage) {
+                auto captured = owner_.CaptureVisibility(
+                    {querier_, stage, eye_, std::span{points_}.first(count_), Physics::PhysicsQueryChannelId::FromBytes(plan_.channel)});
+                if (captured.HasError()) {
+                    const auto &error = captured.ErrorValue();
+                    const auto matches = [&](const ErrorCodeDescriptor &descriptor) {
+                        return error.domain.Value() == descriptor.domain.Value() && error.code.Value() == descriptor.code.Value();
+                    };
+                    if (matches(Physics::PhysicsErrors::CapabilityUnavailable) || matches(Physics::PhysicsErrors::OperationUnsupported))
+                        batchFailure_ = QueryTestAvailability::Unavailable;
+                    else if (matches(Physics::PhysicsErrors::CapacityExceeded))
+                        batchFailure_ = QueryTestAvailability::Incomparable;
+                    else
+                        return Result<bool>::Failure(std::move(captured).ErrorValue());
+                    return Result<bool>::Success(true);
+                }
+                if (!captured.Value())
+                    return Result<bool>::Success(false);
+                const auto &batch = *captured.Value();
+                if (batch.stage != stage || batch.count != count_ || !batch.publication.identity.world.IsValid() ||
+                    batch.publication.identity.capabilityGeneration == 0 || batch.publication.sceneGeneration != scene_.RuntimeId().value ||
+                    batch.publication.completedTick == 0 || batch.publication.revision == 0)
+                    return Result<bool>::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
+                batch_ = std::move(captured).Value();
+                return Result<bool>::Success(true);
+            }
+
             BuiltinPointVisibilityPlan plan_;
             Runtime::RuntimeSceneView scene_;
             Runtime::EntityRef querier_;
@@ -161,6 +185,7 @@ namespace Horo::AI {
             std::size_t count_{};
             std::size_t next_{};
             std::optional<QueryPhysicsVisibilityResult> batch_;
+            std::optional<QueryTestAvailability> batchFailure_;
             std::optional<QueryTestSample> sample_;
         };
 

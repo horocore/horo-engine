@@ -2072,6 +2072,12 @@ snapshot and implement its own pathfinder, step physics or mutate sensory memory
 | Perception domain | Agent-specific sensed state and memory | Immutable authorized snapshot/query; not equivalent to geometric line of sight |
 | Behavior trees / decision graphs | Tactical intent consumption | Generation-checked query handles and immutable results; never blocking waits |
 
+The runtime visibility adapter records one outcome for the whole candidate batch.
+Missing Physics capabilities and unsupported operations produce unavailable samples.
+A hard capacity refusal makes the batch incomparable. Independent stages still
+run, and none of these outcomes grants visibility. Empty admission retries under
+the remaining budget. Stale or revoked access remains a terminal error.
+
 Gameplay's `TacticalCoverRegistry` binds to the exact Scene owner on its first
 successful publication. It accepts fresh views from that owner after structural
 changes and checks live anchors and occupants on each query or reservation. A
