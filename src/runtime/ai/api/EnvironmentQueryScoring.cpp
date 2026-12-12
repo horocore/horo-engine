@@ -195,8 +195,12 @@ namespace Horo::AI {
         if (weight.HasError())
             return CaptureResult::Failure(weight.ErrorValue());
         captured.totalWeight_ = weight.Value();
-        // Normalize subnormal weights before multiplying by scores, which could round away the contribution.
-        if (std::fpclassify(captured.totalWeight_) == FP_SUBNORMAL) {
+        // A sole positive weight cancels exactly. Multiplying and dividing by it can round a half-step down.
+        // Normalize subnormal totals here too, before multiplication can erase a contribution.
+        const auto contributors = std::ranges::count_if(captured.stages_, [](const Stage &stage) {
+            return stage.rule.score && stage.rule.score->weight > 0;
+        });
+        if (contributors == 1 || std::fpclassify(captured.totalWeight_) == FP_SUBNORMAL) {
             for (auto &stage : captured.stages_)
                 if (stage.rule.score)
                     stage.rule.score->weight /= captured.totalWeight_;

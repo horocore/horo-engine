@@ -265,6 +265,36 @@ namespace Horo::AI {
             CHECK(best.Value().front().itemIndex == 1);
         }
 
+        TEST_CASE("EQS rounds a single weighted contribution up at an exact half step", "[unit][ai][eqs][scoring]") {
+            const Fixture fixture;
+            const auto registry = fixture.Registry();
+            const auto asset = EnvironmentQueryAsset::Capture(fixture.Asset());
+            REQUIRE(registry.HasValue());
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto stage = plan.Value().Stages()[1].id;
+            const QueryScoreRule rule{.stage = stage, .score = QueryScoreRange{.weight = 0.1}};
+            const auto scoring =
+                QueryScoringPlan::Capture(plan.Value(), registry.Value(), std::span{&rule, 1}, QueryScoreTieBreak::StableIndex);
+            REQUIRE(scoring.HasValue());
+
+            constexpr double halfStep = 43.0 / 128.0;
+            const QueryTestSample atLimit{.stage = stage, .metric = halfStep};
+            const QueryTestSample below{.stage = stage, .metric = std::nextafter(halfStep, 0.0)};
+            std::array candidates{scoring.Value().Evaluate(0, 0, std::span{&below, 1}),
+                                  scoring.Value().Evaluate(1, 0, std::span{&atLimit, 1})};
+            CHECK(candidates[0].scoreKey == 335'937);
+            CHECK(candidates[1].scoreKey == 335'938);
+            const auto described = scoring.Value().DescribeSample(atLimit);
+            REQUIRE(described);
+            CHECK(described->contribution == halfStep);
+            const auto best = scoring.Value().SelectBest(candidates, 1);
+            REQUIRE(best.HasValue());
+            REQUIRE(best.Value().size() == 1);
+            CHECK(best.Value().front().itemIndex == 1);
+        }
+
         TEST_CASE("EQS normalizes scores and stage contributions for subnormal weights", "[unit][ai][eqs][scoring]") {
             const Fixture fixture;
             const auto registry = fixture.Registry();
