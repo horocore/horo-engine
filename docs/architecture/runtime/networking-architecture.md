@@ -1681,3 +1681,31 @@ key. The key's constructor is inaccessible to callers, including braced
 `X{{}}` expressions. Public consumers compile negative construction probes;
 only the existing validated factory creates the key. This is a construction
 migration, not a second registration or admission authority.
+
+### Frozen schema evidence (NET-009.5)
+
+A network release host can build a `NetworkWireSchema` from one protocol family,
+its message codecs, required features, cook-admitted replication metadata, RPC
+descriptors and exactly the serializer declarations referenced by those snapshots.
+The canonical SHA-256 excludes contribution order and release identity. Each
+product sets the project, package and session schema fingerprint to its first
+eight bytes in network order. The existing handshake still negotiates protocol
+versions, transport and features. A matching 64-bit token alone cannot qualify
+the artifact pair for publication.
+
+After producing final artifact records and the other extensions, call
+`NetworkSchemaReleaseMetadata` for the selected client, listen or dedicated role.
+Supply independently frozen build, installed provider and cook evidence. Append
+the returned `horo.network.schema` version 1 extension before freezing the final
+release manifest. The candidate digest covers the canonical manifest with only
+this extension omitted, avoiding self-reference. One nonempty asset archive is
+required. Do not append additional extensions after collecting this evidence.
+
+Before promotion, authenticate the final manifests and verify the corresponding
+artifact trees. Call `CompareNetworkSchemaReleases` with the original immutable
+declarations and exact target expectations. Admit only a successful result with
+`NetworkSchemaMismatch::None`. This rechecks both providers against the opposite
+transport requirements and compares the full wire digests through their component
+identities. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
+backend activation or execution of gameplay adapters is needed. The adapter is
+opt-in. Existing standalone release profiles do not acquire a network dependency.

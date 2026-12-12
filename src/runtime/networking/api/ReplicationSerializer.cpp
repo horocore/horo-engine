@@ -1,14 +1,13 @@
 #include "Horo/Network/ReplicationSerializer.h"
 
 #include "Horo/Network/NetworkErrors.h"
+#include "ReplicationSerializerMetadata.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
 #include <new>
-#include <string_view>
-#include <tuple>
 #include <utility>
 
 namespace Horo::Network {
@@ -17,36 +16,6 @@ namespace Horo::Network {
 
         template <typename T> [[nodiscard]] Result<T> Fail(const ErrorCodeDescriptor &code) {
             return Result<T>::Failure(MakeError(code));
-        }
-
-        [[nodiscard]] constexpr bool IsOwnerSeparator(const unsigned char value) noexcept {
-            return value == '.' || value == '-' || value == '_';
-        }
-
-        [[nodiscard]] constexpr bool IsLowercaseAlphanumeric(const unsigned char value) noexcept {
-            return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9');
-        }
-
-        [[nodiscard]] bool IsCanonicalOwner(const std::string_view owner) noexcept {
-            if (owner.empty())
-                return false;
-            bool previousSeparator = true;
-            for (const unsigned char value : owner) {
-                if (IsOwnerSeparator(value)) {
-                    if (previousSeparator)
-                        return false;
-                    previousSeparator = true;
-                } else {
-                    if (!IsLowercaseAlphanumeric(value))
-                        return false;
-                    previousSeparator = false;
-                }
-            }
-            return !previousSeparator;
-        }
-
-        [[nodiscard]] auto EntryKey(const ReplicationSerializerDescriptor &descriptor) noexcept {
-            return std::tuple{std::string_view{descriptor.owner.value}, descriptor.valueType.Value(), descriptor.codec.Value()};
         }
 
         [[nodiscard]] ReplicationValueKind KindOf(const ReplicationRuntimeValue &value) noexcept {
@@ -72,35 +41,9 @@ namespace Horo::Network {
             return 1;
         }
 
-        [[nodiscard]] bool ValidQuantization(const ReplicationSerializerDescriptor &descriptor) noexcept {
-            using enum ReplicationQuantizationMode;
-            if (descriptor.quantization.mode == Exact)
-                return descriptor.quantization.step == 0.0;
-            return descriptor.quantization.mode == NearestStep && descriptor.valueKind == ReplicationValueKind::FloatingPoint &&
-                   std::isfinite(descriptor.quantization.step) && descriptor.quantization.step > 0.0;
-        }
-
-        [[nodiscard]] bool ValidDescriptor(const ReplicationSerializerDescriptor &descriptor,
-                                           const ReplicationSerializerRegistryLimits &limits) noexcept {
-            return descriptor.valueType.IsValid() && descriptor.codec.IsValid() && IsCanonicalOwner(descriptor.owner.value) &&
-                   descriptor.valueKind < ReplicationValueKind::Count && ValidQuantization(descriptor) &&
-                   descriptor.maximumEncodedBytes > 0 && descriptor.maximumEncodedBytes <= limits.maximumEncodedBytes &&
-                   descriptor.maximumElementCount > 0 && descriptor.maximumElementCount <= limits.maximumElementCount;
-        }
-
         [[nodiscard]] const ReplicationFieldDescriptor *FindField(const ReplicationSchemaDescriptor &schema, const FieldId field) noexcept {
             const auto found = std::ranges::lower_bound(schema.fields, field, {}, &ReplicationFieldDescriptor::id);
             return found != schema.fields.end() && found->id == field ? std::to_address(found) : nullptr;
-        }
-
-        [[nodiscard]] auto AdapterKey(const ModuleId &owner, const ReplicationFieldDescriptor &field) {
-            return std::tuple{std::string_view{owner.value}, field.valueType.Value(), field.codec.Value()};
-        }
-
-        [[nodiscard]] bool FieldFitsAdapter(const ReplicationFieldDescriptor &field,
-                                            const ReplicationSerializerDescriptor &adapter) noexcept {
-            return field.limits.maximumEncodedBytes <= adapter.maximumEncodedBytes &&
-                   field.limits.maximumElementCount <= adapter.maximumElementCount;
         }
 
         void WriteU64(std::vector<std::byte> &bytes, const std::uint64_t value) {
@@ -242,11 +185,11 @@ namespace Horo::Network {
     const ReplicationSerializerRegistry::Entry *ReplicationSerializerRegistry::FindEntry(const std::span<const Entry> entries,
                                                                                          const ModuleId &owner,
                                                                                          const ReplicationFieldDescriptor &field) noexcept {
-        const auto key = AdapterKey(owner, field);
+        const auto key = SerializerMetadata::AdapterKey(owner, field);
         const auto found = std::ranges::lower_bound(entries, key, {}, [](const Entry &entry) {
-            return EntryKey(entry.descriptor);
+            return SerializerMetadata::EntryKey(entry.descriptor);
         });
-        return found != entries.end() && EntryKey(found->descriptor) == key ? std::to_address(found) : nullptr;
+        return found != entries.end() && SerializerMetadata::EntryKey(found->descriptor) == key ? std::to_address(found) : nullptr;
     }
 
     /** @brief Proves an optional default is a valid canonical value for its exact adapter. */
@@ -273,7 +216,7 @@ namespace Horo::Network {
                 const Entry *entry = FindEntry(entries, schema.owner, field);
                 if (entry == nullptr)
                     return Fail<void>(NetworkErrors::ReplicationSerializerUnknown);
-                if (!FieldFitsAdapter(field, entry->descriptor))
+                if (!SerializerMetadata::FieldFitsAdapter(field, entry->descriptor))
                     return Fail<void>(NetworkErrors::ReplicationSerializerCapacityExceeded);
                 if (const Result<void> validDefault = ValidateDefault(field, *entry); validDefault.HasError())
                     return validDefault;
@@ -298,15 +241,15 @@ namespace Horo::Network {
             if (serializer == nullptr)
                 return Fail<std::vector<Entry>>(NetworkErrors::ReplicationSerializerInvalid);
             const ReplicationSerializerDescriptor descriptor = serializer->Descriptor();
-            if (!ValidDescriptor(descriptor, limits))
+            if (!SerializerMetadata::ValidDescriptor(descriptor, limits))
                 return Fail<std::vector<Entry>>(NetworkErrors::ReplicationSerializerInvalid);
             entries.emplace_back(descriptor, serializer);
         }
         std::ranges::sort(entries, {}, [](const Entry &entry) {
-            return EntryKey(entry.descriptor);
+            return SerializerMetadata::EntryKey(entry.descriptor);
         });
         if (std::ranges::adjacent_find(entries, {}, [](const Entry &entry) {
-            return EntryKey(entry.descriptor);
+            return SerializerMetadata::EntryKey(entry.descriptor);
         }) != entries.end())
             return Fail<std::vector<Entry>>(NetworkErrors::ReplicationSerializerConflict);
         return Result<std::vector<Entry>>::Success(std::move(entries));
@@ -431,7 +374,7 @@ namespace Horo::Network {
     Result<std::shared_ptr<const CanonicalScalarReplicationSerializer>> CanonicalScalarReplicationSerializer::Create(
         const ReplicationSerializerDescriptor &descriptor) {
         if (const ReplicationSerializerRegistryLimits limits;
-            !ValidDescriptor(descriptor, limits) || descriptor.valueKind > ReplicationValueKind::FloatingPoint ||
+            !SerializerMetadata::ValidDescriptor(descriptor, limits) || descriptor.valueKind > ReplicationValueKind::FloatingPoint ||
             descriptor.maximumElementCount != 1 ||
             descriptor.maximumEncodedBytes < (descriptor.valueKind == ReplicationValueKind::Boolean ? 1U : ScalarBytes))
             return Fail<std::shared_ptr<const CanonicalScalarReplicationSerializer>>(NetworkErrors::ReplicationSerializerInvalid);

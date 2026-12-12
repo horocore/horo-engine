@@ -1882,3 +1882,16 @@ The additive `ExtensionManager::FailedActivationRetirements()` contract remains
 owned by `HoroExtensions`. Composition callers migrate their resource cleanup
 checks to include rejected activation owners as well as successful load owners;
 `HoroExtensionsPublicHeaderConsumer` verifies the existing owning boundary.
+
+## NET-009.5 Network wire compatibility
+
+`HoroEngine::NetworkApi` owns the additive `Horo/Network/NetworkSchemaManifest.h`.
+The immutable descriptor pins and typed target policy are existing API contracts.
+Canonical JSON, serializer validation and transport matching remain private.
+`HoroNetworkApiPublicHeaderConsumer` checks the staged header inventory.
+Only the fingerprint helper has an explicit forwarding header for focused tests.
+
+`HoroEngine::NetworkSchemaRelease` owns the opt-in application adapter
+`Horo/Application/NetworkSchemaRelease.h` and links NetworkApi and
+ReleaseVerification. Neither dependency imports the other. The staged
+`HoroNetworkSchemaReleasePublicHeaderConsumer` covers the new contract.

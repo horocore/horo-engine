@@ -609,6 +609,10 @@ horo_configure_target_header_boundary(HoroPlayTopologyApplication PUBLIC_HEADERS
     Horo/Application/PlayPreviewSession.h
 )
 
+horo_configure_target_header_boundary(HoroNetworkSchemaRelease PUBLIC_HEADERS
+    Horo/Application/NetworkSchemaRelease.h
+)
+
 horo_configure_target_header_boundary(HoroNetworkDebuggerApplication PUBLIC_HEADERS
     Horo/Application/NetworkDebugger.h
 )
@@ -640,6 +644,7 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
     Horo/Network/NetworkMetricTransport.h
     Horo/Network/NetworkLifecycle.h
     Horo/Network/NetworkObjectIdentity.h
+    Horo/Network/NetworkSchemaManifest.h
     Horo/Network/NetworkTargetCapabilities.h
     Horo/Network/NetworkTransport.h
     Horo/Network/PacketBuffer.h

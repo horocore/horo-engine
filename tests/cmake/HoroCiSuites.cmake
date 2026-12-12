@@ -177,6 +177,8 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroPlayTopologyPublicHeaderConsumer
     HoroReplicationStateCodecTests
     HoroNetworkDebuggerTests
+    HoroNetworkSchemaReleaseTests
+    HoroNetworkSchemaReleasePublicHeaderConsumer
     HoroNetworkDebuggerPublicHeaderConsumer
     HoroTerrainAuthoringTests
     HoroTerrainAuthoringPublicHeaderConsumer
