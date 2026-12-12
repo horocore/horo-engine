@@ -1,5 +1,7 @@
 #include "animation/AnimationCookFixture.h"
 
+#include <optional>
+
 namespace Horo::Animation {
     namespace {
         std::size_t Index(const Assets::AssetCookGenerationContents &contents, Assets::AssetId id) {
@@ -14,6 +16,81 @@ namespace Horo::Animation {
             return Test::Cook::Take(AnimationClipAsset::Create(std::move(data), *fixture.native.skeleton));
         }
     }  // namespace
+
+    TEST_CASE("Animation cook failure identifies the pinned source without disclosing native paths or input bytes",
+              "[animation][cook][native][diagnostics]") {
+        Test::Cook::Fixture fixture;
+        const auto &request = fixture.request;
+        auto owner = fixture.native.compileClips.front().Data().descriptor.id.Asset();
+        std::optional<Assets::AssetId> missing;
+        SECTION("Malformed skeleton") {
+            owner = fixture.native.skeleton->Data().skeleton.Asset();
+            Test::Cook::Write(fixture.source.path / "assets/skeleton.json", "private-clip-content");
+        }
+        SECTION("Malformed clip") {
+            Test::Cook::Write(fixture.source.path / "assets/clip.json", "private-clip-content");
+        }
+        SECTION("Missing skeleton for a clip") {
+            missing = fixture.native.skeleton->Data().skeleton.Asset();
+        }
+        SECTION("Missing clip for a graph") {
+            missing = owner;
+            owner = fixture.native.program->Id().Asset();
+        }
+        if (missing) {
+            std::vector<Assets::AssetRecord> records;
+            for (const auto &source : request.pinnedInputs->Sources())
+                if (source.record.id != *missing)
+                    records.push_back(source.record);
+            REQUIRE(fixture.registry.Publish(std::move(records)).status == Assets::AssetRegistryBuildStatus::Complete);
+        }
+
+        const auto capture = Test::Cook::Take(
+            Assets::AssetCookInputSnapshot::Capture(fixture.source.path, fixture.registry.Snapshot(), {}, 16U * 1024U * 1024U));
+        const auto rejected = PreparedAnimationCook::Create(capture, request.target);
+        REQUIRE(rejected.HasError());
+        const auto &error = rejected.ErrorValue();
+        CHECK(error.code.Value() == (missing ? AnimationAssetErrors::Unavailable : AnimationAssetErrors::Malformed).code.Value());
+        REQUIRE(error.diagnostics.size() == 1);
+        const auto &note = error.diagnostics.front();
+        REQUIRE(capture.Find(owner));
+        const auto &record = capture.Find(owner)->record;
+        CHECK(note.location.source == record.sourcePath.String());
+        CHECK(note.code.Value() == error.code.Value());
+        CHECK(note.message.find(record.type.Value()) != std::string::npos);
+        CHECK(note.message.find(owner.ToString()) != std::string::npos);
+        CHECK(note.message.find(request.target.Value()) != std::string::npos);
+        CHECK(note.message.find("private-clip-content") == std::string::npos);
+        CHECK(note.message.find(fixture.source.path.string()) == std::string::npos);
+        if (missing) {
+            CHECK(note.path == "/dependencies");
+            CHECK(error.message.find(missing->ToString()) != std::string::npos);
+        }
+        CHECK(fixture.prepared->UsesCapture(*request.pinnedInputs));
+    }
+
+    TEST_CASE("Animation cook failure retains graph endpoint diagnostics at the captured project path",
+              "[animation][cook][native][diagnostics]") {
+        Test::Cook::Fixture fixture;
+        auto graph = Test::Cook::Take(SerializeAnimationGraphSource(Test::Graph::Simple()));
+        const auto endpoint = graph.find(R"("source":{"node":4)");
+        REQUIRE(endpoint != std::string::npos);
+        graph[graph.find('4', endpoint)] = '9';
+        Test::Cook::Write(fixture.source.path / "assets/graph.json", graph);
+        const auto capture = Test::Cook::Take(
+            Assets::AssetCookInputSnapshot::Capture(fixture.source.path, fixture.registry.Snapshot(), {}, 16U * 1024U * 1024U));
+        const auto rejected = PreparedAnimationCook::Create(capture, fixture.request.target);
+        REQUIRE(rejected.HasError());
+        const auto &error = rejected.ErrorValue();
+        CHECK(error.code.Value() == AnimationErrors::GraphMalformed.code.Value());
+        REQUIRE(error.diagnostics.size() == 2);
+        const auto &finding = error.diagnostics.front();
+        CHECK(finding.severity == DiagnosticSeverity::Error);
+        CHECK(finding.location.source == "assets/graph.json");
+        CHECK(finding.path == "/definitions/1/nodes/2/pins/1");
+        CHECK(error.diagnostics.back().severity == DiagnosticSeverity::Note);
+        CHECK(error.diagnostics.back().location.source == finding.location.source);
+    }
 
     TEST_CASE("Actual AST prepares Animation from real source capture and verifies miss then hit complete emitted HCAF set",
               "[animation][cook][native][cache]") {

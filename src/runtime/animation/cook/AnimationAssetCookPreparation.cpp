@@ -3,6 +3,7 @@
 #include "AnimationGraphSourceInternal.h"
 
 #include <algorithm>
+#include <format>
 #include <memory>
 
 namespace Horo::Animation {
@@ -13,6 +14,31 @@ namespace Horo::Animation {
 
         AnimationCookedContext Context(const AnimationAssetCookLimits &limits, const CancellationToken &cancellation) {
             return {limits.codec, cancellation, true};
+        }
+
+        /** @brief Keeps dependency identity available when the registry capture lacks its source. */
+        Error MissingDependency(Assets::AssetId id) {
+            const auto &reason = AnimationAssetErrors::Unavailable;
+            return MakeError(reason, std::format("{} Include asset {} in the cook inputs.", reason.summary, id.ToString()));
+        }
+
+        /** @brief Attaches one project-relative navigation note without replacing the originating code or graph findings. */
+        Result<void> SourceFailure(const Assets::AssetRecord &record, const AssetCookTargetId &target, Error error) {
+            const auto &path = record.sourcePath.String();
+            for (auto &finding : error.diagnostics)
+                if (finding.location.source == "animation.graph")
+                    finding.location.source = path;
+            const auto missing = error.code.Value() == AnimationAssetErrors::Unavailable.code.Value();
+            const auto action = missing ? "Check the declared dependencies." : "Check the pinned source and cook settings.";
+            const auto &name = target.Value();
+            const auto identity = name.size() <= 128 ? name : FormatSha256(ComputeSha256(std::as_bytes(std::span{name})));
+            error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
+                                         .severity = DiagnosticSeverity::Note,
+                                         .message = std::format("Cooking {} {} for {}. {}", record.type.Value(), record.id.ToString(),
+                                                                identity, action),
+                                         .location = {.source = path},
+                                         .path = missing ? "/dependencies" : ""});
+            return Result<void>::Failure(std::move(error));
         }
     }  // namespace
 
@@ -53,12 +79,12 @@ namespace Horo::Animation {
             auto skeleton =
                 DeserializeSkeletonAnimationSource(Text(source), SkeletonId::Create(source.record.id).Value(), context, limits.source);
             if (skeleton.HasError())
-                return Result<void>::Failure(std::move(skeleton).ErrorValue());
+                return SourceFailure(source.record, target, std::move(skeleton).ErrorValue());
             auto payload = EncodeSkeletonAnimationPayload(skeleton.Value(), context);
             if (payload.HasError())
-                return Result<void>::Failure(std::move(payload).ErrorValue());
-            if (const auto added = Add(std::move(payload).Value(), source.record.type); added.HasError())
-                return added;
+                return SourceFailure(source.record, target, std::move(payload).ErrorValue());
+            if (auto added = Add(std::move(payload).Value(), source.record.type); added.HasError())
+                return SourceFailure(source.record, target, std::move(added).ErrorValue());
             auto owner = std::make_shared<const SkeletonAsset>(std::move(skeleton).Value());
             const auto generation = SkeletonAssetGeneration::Create(nextGeneration++).Value();
             skeletons.emplace_back(std::move(owner), generation);
@@ -74,22 +100,22 @@ namespace Horo::Animation {
             auto portable =
                 DeserializeClipAnimationSource(Text(source), AnimationClipId::Create(source.record.id).Value(), context, limits.source);
             if (portable.HasError())
-                return Result<void>::Failure(std::move(portable).ErrorValue());
+                return SourceFailure(source.record, target, std::move(portable).ErrorValue());
             const auto *skeleton = FindSkeleton(portable.Value().skeleton);
             if (!skeleton)
-                return Result<void>::Failure(MakeError(AnimationAssetErrors::Unavailable));
+                return SourceFailure(source.record, target, MissingDependency(portable.Value().skeleton.Asset()));
             const auto generation = nextGeneration++;
             auto clip = CookedInternal::BindClipPayload(std::move(portable).Value(), *skeleton->owner, skeleton->generation,
                                                         AnimationClipGeneration::Create(generation).Value(),
                                                         AnimationReferencePoseGeneration::Create(generation).Value());
             if (clip.HasError())
-                return Result<void>::Failure(std::move(clip).ErrorValue());
+                return SourceFailure(source.record, target, std::move(clip).ErrorValue());
             const auto *skeletonPayload = Find(skeleton->owner->Data().skeleton.Asset());
             auto payload = EncodeClipAnimationPayload(clip.Value(), skeletonPayload->payload.bytes, context);
             if (payload.HasError())
-                return Result<void>::Failure(std::move(payload).ErrorValue());
-            if (const auto added = Add(std::move(payload).Value(), source.record.type); added.HasError())
-                return added;
+                return SourceFailure(source.record, target, std::move(payload).ErrorValue());
+            if (auto added = Add(std::move(payload).Value(), source.record.type); added.HasError())
+                return SourceFailure(source.record, target, std::move(added).ErrorValue());
             clips.push_back(std::move(clip).Value());
         }
         return Result<void>::Success();
@@ -104,7 +130,7 @@ namespace Horo::Animation {
                 return clip.Data().descriptor.id == id;
             });
             if (found == clips.end())
-                return Return::Failure(MakeError(AnimationAssetErrors::Unavailable));
+                return Return::Failure(MissingDependency(id.Asset()));
             selected.push_back(*found);
         }
         return Return::Success(std::move(selected));
@@ -118,20 +144,20 @@ namespace Horo::Animation {
             compile.cancellation = cancellation;
             auto graph = DeserializeAnimationGraphSource(Text(source), AnimationGraphId::Create(source.record.id).Value(), compile);
             if (graph.HasError())
-                return Result<void>::Failure(std::move(graph).ErrorValue());
+                return SourceFailure(source.record, target, std::move(graph).ErrorValue());
             const auto *skeleton = FindSkeleton(graph.Value().skeleton);
             if (!skeleton)
-                return Result<void>::Failure(MakeError(AnimationAssetErrors::Unavailable));
+                return SourceFailure(source.record, target, MissingDependency(graph.Value().skeleton.Asset()));
             const auto references = GraphSourceDetail::ProjectDependencies(graph.Value());
             auto selected = SelectClips(graph.Value());
             if (selected.HasError())
-                return Result<void>::Failure(std::move(selected).ErrorValue());
+                return SourceFailure(source.record, target, std::move(selected).ErrorValue());
             compile.skeleton = skeleton->owner.get();
             compile.skeletonGeneration = skeleton->generation;
             compile.clips = selected.Value();
             auto program = AnimationGraphProgram::Compile(graph.Value(), compile);
             if (program.HasError())
-                return Result<void>::Failure(std::move(program).ErrorValue());
+                return SourceFailure(source.record, target, std::move(program).ErrorValue());
             std::vector<AnimationCookedDependencyInput> inputs;
             const auto *skeletonEntry = Find(graph.Value().skeleton.Asset());
             inputs.push_back({{skeletonEntry->id, skeletonEntry->type}, skeletonEntry->payload.bytes});
@@ -144,10 +170,10 @@ namespace Horo::Animation {
             });
             auto payload = EncodeGraphAnimationPayload(program.Value(), inputs, Context(limits, cancellation));
             if (payload.HasError())
-                return Result<void>::Failure(std::move(payload).ErrorValue());
-            const auto added = Add(std::move(payload).Value(), source.record.type);
+                return SourceFailure(source.record, target, std::move(payload).ErrorValue());
+            auto added = Add(std::move(payload).Value(), source.record.type);
             if (added.HasError())
-                return added;
+                return SourceFailure(source.record, target, std::move(added).ErrorValue());
         }
         return Result<void>::Success();
     }
