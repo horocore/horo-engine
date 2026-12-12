@@ -220,6 +220,50 @@ TEST_CASE("Invalid motion intent on reload preserves the pending accessibility u
     CheckGeometry(retained, 200);
 }
 
+TEST_CASE("Reload restart honors a queued accessibility cancellation before the next motion update",
+          "[runtime_ui][animation][integration][reload][restart][accessibility]") {
+    auto allocator = UiElementSlotAllocator::Create(ReloadTests::Owner()).Value();
+    HostFixture fixture{{.allocator = &allocator, .decorativeMotion = true}};
+    auto &participant = *fixture.participant;
+    const auto motion = Stable<UiAnimationId>(1);
+    const auto old = participant.Start(motion);
+    REQUIRE(old.HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto retained = Frame(participant);
+    REQUIRE(retained.Timelines().size() == 1);
+    REQUIRE(participant.SetVisualAccessibility({1, false, true}).HasValue());
+    REQUIRE(participant.Cancel(old.Value(), UiAnimationCancellation::AccessibilityReplacement).HasValue());
+
+    bool reissued{};
+    SECTION("cancelled motion stays retired") {}
+    SECTION("only an explicitly reissued motion can restart") {
+        REQUIRE(participant.Start(motion).HasValue());
+        reissued = true;
+    }
+    auto replacement = Generation(allocator, 100);
+    auto resources = Resources(replacement.Canvases().front());
+    resources.definition.animations.front().motionIntent = UiAnimationMotionIntent::Decorative;
+    const auto result = participant.Reload(std::move(replacement), allocator, std::move(resources.registry), std::move(resources.styles),
+                                           std::move(resources.definition),
+                                           {UiAnimationReloadPolicy::Restart, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands});
+    REQUIRE(result.HasValue());
+    const auto &reload = result.Value().result;
+    REQUIRE(reload.terminal.size() == (reissued ? 2U : 1U));
+    CHECK(reload.terminal.front().timeline == old.Value());
+    CHECK(reload.terminal.front().playback.newTerminalOutcome);
+    CHECK(reload.restartedTimelines == (reissued ? 1U : 0U));
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto published = Frame(participant);
+    REQUIRE(published.Timelines().size() == (reissued ? 1U : 0U));
+    if (reissued) {
+        const auto &fresh = published.Timelines().front();
+        CHECK(fresh.timeline != old.Value());
+        CHECK(fresh.playback.outcome == UiAnimationOutcome::Completed);
+        CHECK(fresh.playback.newTerminalOutcome);
+    }
+    CHECK(retained.Timelines().front().playback.outcome == UiAnimationOutcome::None);
+}
+
 TEST_CASE("Explicit real reload restart closes the old instance once and starts a fresh cursor",
           "[runtime_ui][animation][integration][reload][restart]") {
     auto issued = UiElementSlotAllocator::Create(ReloadTests::Owner());
