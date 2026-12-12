@@ -7,6 +7,96 @@
 
 namespace Horo::Physics {
 #if HORO_TEST_PHYSICS_NATIVE
+    namespace {
+        /** @brief Binds the joints on both sides of the middle body, then copies their identities before releasing the group. */
+        std::array<ConstraintHandle, 2> PublishChain(PhysicsSceneBodyPreparation &group, const BodyHandle left, const BodyHandle middle,
+                                                      const BodyHandle right) {
+            std::array<PhysicsConstraintDescriptor, 2> joints{};
+            joints[0].first = {left, {{1, 0, 0}, {}}};
+            joints[0].second = PhysicsBodyAnchor{middle, {{-1, 0, 0}, {}}};
+            joints[0].parameters = PhysicsHingeConstraint{};
+            joints[1].first = {middle, {{1, 0, 0}, {}}};
+            joints[1].second = PhysicsBodyAnchor{right, {{-1, 0, 0}, {}}};
+            joints[1].parameters = PhysicsConeTwistConstraint{0.25F, 0.4F, -0.2F, 0.2F};
+            REQUIRE(group.PrepareConstraints(joints).HasValue());
+            REQUIRE(group.ValidatePublication().HasValue());
+            REQUIRE(group.Constraints().size() == 2);
+            const std::array handles{group.Constraints()[0], group.Constraints()[1]};
+            group.Publish();
+            return handles;
+        }
+    }  // namespace
+
+    TEST_CASE("Replacing a chain link retires both joints and fences the entire dynamic pose batch",
+              "[physics][native][prefab][handoff]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.world.capacity.maximumConstraints = 2;
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8850).Value()).HasValue());
+        const std::array shapes{PhysicsSceneGroupShape{PhysicsShapeDescriptor{PhysicsBoxShape{}}}};
+        std::array<PhysicsSceneGroupBody, 3> bodies{};
+        for (auto &link : bodies) {
+            link.descriptor.body.motion = PhysicsMotionType::Dynamic;
+            link.descriptor.body.mass = PhysicsMass{1};
+        }
+        bodies.front().descriptor.body.pose.translation.x = -2;
+        bodies.back().descriptor.body.pose.translation.x = 2;
+        auto group = world->PrepareSceneGroup(shapes, bodies).Value();
+        REQUIRE(group->Handles().size() == 3);
+        const auto left = group->Handles()[0];
+        const auto middle = group->Handles()[1];
+        const auto right = group->Handles()[2];
+        const auto original = PublishChain(*group, left, middle, right);
+        group.reset();
+        const auto step = [&](const std::uint64_t tick) {
+            REQUIRE(world
+                        ->AdvanceFixedTick(
+                            {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                        .HasValue());
+            return world->PublishedTick();
+        };
+        const auto first = step(1);
+        const std::array order{right, left, middle};
+        std::array<PhysicsBodyState, 3> pose{};
+        REQUIRE(world->ReadDynamicBodyStates(first, order, pose).HasValue());
+        for (std::size_t index{}; index < order.size(); ++index)
+            REQUIRE(pose[index].body == order[index]);
+
+        const auto retained = pose;
+        auto &replacement = bodies[1].descriptor.body;
+        replacement.pose = pose[2].pose;
+        replacement.linearVelocity = pose[2].linearVelocity;
+        replacement.angularVelocity = pose[2].angularVelocity;
+        group = world->PrepareSceneGroup(shapes, std::array{bodies[1]}).Value();
+        REQUIRE(group->PrepareRetirement(std::array{middle}, {}, {}).HasValue());
+        Test::RequireError(world->ReadDynamicBodyStates(first, order, pose), PhysicsErrors::InvalidState);
+        const auto next = group->Handles().front();
+        REQUIRE(next != middle);
+        const auto rebuilt = PublishChain(*group, left, next, right);
+        group.reset();
+        for (const auto joint : original)
+            Test::RequireError(world->DestroySceneConstraint(joint), PhysicsErrors::HandleStale);
+        const std::array updated{right, left, next};
+        Test::RequireError(world->ReadDynamicBodyStates(first, updated, pose), PhysicsErrors::QuerySnapshotStale);
+
+        const auto second = step(2);
+        Test::RequireError(world->ReadDynamicBodyStates(second, order, pose), PhysicsErrors::HandleStale);
+        for (std::size_t index{}; index < order.size(); ++index) {
+            CHECK(pose[index].body == retained[index].body);
+            CHECK(pose[index].pose == retained[index].pose);
+            CHECK(pose[index].linearVelocity == retained[index].linearVelocity);
+            CHECK(pose[index].angularVelocity == retained[index].angularVelocity);
+            CHECK(pose[index].activity == retained[index].activity);
+        }
+        REQUIRE(world->ReadDynamicBodyStates(second, updated, pose).HasValue());
+        for (std::size_t index{}; index < updated.size(); ++index)
+            CHECK(pose[index].body == updated[index]);
+        CHECK(pose[2].pose.translation.y < retained[2].pose.translation.y);
+        for (const auto joint : rebuilt)
+            REQUIRE(world->DestroySceneConstraint(joint).HasValue());
+    }
+
     TEST_CASE("Prepared Physics group bodies stay detached until aggregate publication", "[physics][native][prefab]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();

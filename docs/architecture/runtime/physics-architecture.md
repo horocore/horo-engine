@@ -389,6 +389,54 @@ deterministic fingerprints and cross-backend behavior explicit. A future per-bod
 or per-constraint override requires a new typed capability/profile and qualification
 matrix; passing native iteration fields through the descriptor is unsupported.
 
+### Articulated body groups and pose handoff
+
+For ragdolls and other articulated consumers, use one detached
+`PrepareSceneGroup` transaction for topology and one `ReadDynamicBodyStates`
+call for the complete set of dynamic poses. The integration owner keeps the ordered
+mapping from its stable joint keys to generation-qualified body and constraint
+handles. Physics owns simulation, constraint lifetime and copied body state.
+Animation owns skeleton compatibility, authority mode, blending and recovery
+under [ADR-061](../../adr/061-animation-ownership-update-order-and-clock.md).
+Scene coordinates publication under
+[ADR-087](../../adr/087-scene-to-physics-ownership-and-conversion.md).
+
+1. Between joined ticks on the Physics owner thread, initialize each new body
+   from the same committed pose, with explicit velocities and body-local anchors.
+   Stage any retirement before `PrepareConstraints`. Bind endpoints using exact
+   resident handles or handles reserved by this group. Keep the candidate mapping
+   private through `ValidatePublication`. Publish it with the group at the host
+   barrier. Destroying an unpublished preparation cancels it. Copy handles before
+   releasing the preparation because its spans expire with it.
+2. After a successful joined tick and before another preparation, pass that
+   world's `PublishedTick()`, distinct dynamic handles in consumer order and
+   caller-owned output to `ReadDynamicBodyStates` on the owner thread. A failed
+   read leaves the output untouched. Discard the failed sample even if the buffer
+   still holds a previous pose. Keep each required set within
+   `PhysicsWorld::MaximumDynamicBodyReadback` (128). Separate reads have no
+   shared commit guarantee. Static and kinematic transforms remain host inputs.
+3. Before forwarding owned copies to workers, the integration owner validates
+   scene, instance, skeleton, mapping generation, origin and tick. A body batch
+   supplies the dynamic input to a pose override. It grants no write authority
+   over Animation storage. On link replacement, discard all incident joint
+   bindings and refresh the body mapping. Read again only after a new joined
+   tick. Rebind the complete set on world replacement.
+
+Individual body calls cost less staging space but can expose a partial chain.
+A dedicated skeleton-aware Physics object would duplicate mapping lifetimes and
+couple solver code to animation policy. The chosen seam costs bounded copy
+storage and requires spare body and shape capacity while staging replacements.
+Retiring joints release their constraint slots at publication.
+
+This uses existing C++ contracts across headless and interactive hosts. Null
+worlds cannot provide dynamic poses. Canonical runtime-only joint kinds retain
+the authoring and snapshot restrictions above. This decision adds no serialized
+format, motor policy or automatic transfer of solver caches. The
+[chain handoff regression](../../../tests/unit/runtime/physics/PrefabPhysicsGroupTests.cpp)
+runs in `HoroPrefabPhysicsGroupTests` with `[physics][native][prefab][handoff]`.
+
+### Portable body intent and mass properties
+
 Portable rigid-body intent stores motion, mass policy and initial velocities but no
 runtime handle, world pose or native state. Scene conversion combines validated
 intent with an admitted shape and world-frame pose into a runtime creation
