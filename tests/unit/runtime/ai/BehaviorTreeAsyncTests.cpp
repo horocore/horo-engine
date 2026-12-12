@@ -496,6 +496,38 @@ namespace Horo::AI {
                 CHECK_FALSE(terminal->cancellationReason);
         }
 
+        TEST_CASE("AI worker cancellation retains its first owner reason through retirement", "[unit][ai][bt_async][jobs]") {
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            auto [fixture, async, instance] = StartedTask{};
+            CreateService(*async, jobs, 1);
+            const auto operation = async->continuations[1].Operation();
+            auto signals = std::make_shared<WorkSignals>();
+            REQUIRE(async->jobs->Start(async->continuations[1], {std::make_shared<int>(1), std::make_shared<Work>(signals)}).HasValue());
+            REQUIRE(signals->started.try_acquire_for(std::chrono::seconds(5)));
+            constexpr auto first = AiTaskCancellationReason::TimedOut;
+            SECTION("task then agent cancellation") {
+                REQUIRE(async->jobs->Cancel(operation.task, first).HasValue());
+                async->jobs->CancelAgent(operation.agent, AiTaskCancellationReason::Superseded);
+            }
+            SECTION("agent then task cancellation") {
+                async->jobs->CancelAgent(operation.agent, first);
+                REQUIRE(async->jobs->Cancel(operation.task, AiTaskCancellationReason::Requested).HasValue());
+            }
+            SECTION("task cancellation followed by shutdown") {
+                REQUIRE(async->jobs->Cancel(operation.task, first).HasValue());
+                async->jobs->Shutdown();
+            }
+            CHECK(async->jobs->PendingCount(operation.agent) == 1);
+            signals->release.release();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            PumpUntilDrained(*async->jobs);
+            CHECK(async->jobs->PendingCount(operation.agent) == 0);
+            REQUIRE(fixture.Evaluate(*instance, 2) == Cancelled);
+            const auto terminal = instance->TaskResult(Id(1)).Value();
+            REQUIRE(terminal);
+            CHECK(terminal->cancellationReason == first);
+        }
+
         TEST_CASE("Module deactivation drains real task callbacks before releasing their dependencies", "[unit][ai][bt_async][jobs]") {
             JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
             auto activation = std::make_unique<ModuleActivationContext>(ModuleId{"horo.ai.async.test"}, nullptr);

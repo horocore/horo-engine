@@ -95,6 +95,7 @@ namespace Horo::AI {
         [[nodiscard]] Result<void> Start(AiTaskContinuation continuation, AiTaskJobLease lease);
         /** @brief Requests downstream cancellation, preserving already terminal scheduler results.
          * @param task Exact execution identity. @param reason Typed cancellation origin.
+         * @details The first owner request supplies the reason if the worker completes as cancelled.
          * @return Success when absent/already cancelled, or typed invalid-input failure.
          */
         [[nodiscard]] Result<void> Cancel(TaskHandle task, AiTaskCancellationReason reason);

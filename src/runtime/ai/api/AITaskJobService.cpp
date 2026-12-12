@@ -39,8 +39,15 @@ namespace Horo::AI {
         JobHandle job;
         AiTaskContinuation continuation;
         std::optional<AiTaskTerminalResult> pending;
-        AiTaskCancellationReason cancellation{AiTaskCancellationReason::Requested};
+        std::optional<AiTaskCancellationReason> cancellation;
         bool discard{};
+
+        Result<void> RequestCancellation(const AiTaskCancellationReason reason) {
+            if (cancellation)
+                return Result<void>::Success();
+            cancellation = reason;
+            return job.RequestCancel();
+        }
     };
 
     /** @copydoc AiTaskJobService::AiTaskJobService */
@@ -80,7 +87,6 @@ namespace Horo::AI {
             return Result<void>::Failure(submitted.ErrorValue());
         free->job = std::move(submitted).Value();
         free->continuation = std::move(continuation);
-        free->cancellation = AiTaskCancellationReason::Requested;
         return Result<void>::Success();
     }
 
@@ -89,10 +95,8 @@ namespace Horo::AI {
         if (!task.IsValid() || reason >= AiTaskCancellationReason::Count)
             return Result<void>::Failure(MakeError(AIErrors::TaskContextInvalid));
         for (auto &entry : entries_) {
-            if (entry.job.Id() != 0 && entry.continuation.Operation().task == task) {
-                entry.cancellation = reason;
-                return entry.job.RequestCancel();
-            }
+            if (entry.job.Id() != 0 && entry.continuation.Operation().task == task)
+                return entry.RequestCancellation(reason);
         }
         return Result<void>::Success();
     }
@@ -114,7 +118,9 @@ namespace Horo::AI {
                 if (terminal.state == JobState::Succeeded)
                     entry.pending.emplace(AiTaskTerminalResult{.state = AiTaskState::Succeeded});
                 else if (terminal.state == JobState::Cancelled)
-                    entry.pending.emplace(AiTaskTerminalResult{.state = AiTaskState::Cancelled, .cancellationReason = entry.cancellation});
+                    entry.pending.emplace(
+                        AiTaskTerminalResult{.state = AiTaskState::Cancelled,
+                                             .cancellationReason = entry.cancellation.value_or(AiTaskCancellationReason::Requested)});
                 else {
                     const auto &cause = terminal.error;
                     auto failure = cause && !cause->domain.Value().empty() && !cause->code.Value().empty()
@@ -135,10 +141,8 @@ namespace Horo::AI {
         if (!agent.IsValid() || reason >= AiTaskCancellationReason::Count)
             return;
         for (auto &entry : entries_) {
-            if (entry.job.Id() != 0 && entry.continuation.Operation().agent == agent) {
-                entry.cancellation = reason;
-                static_cast<void>(entry.job.RequestCancel());
-            }
+            if (entry.job.Id() != 0 && entry.continuation.Operation().agent == agent)
+                static_cast<void>(entry.RequestCancellation(reason));
         }
     }
 
@@ -165,12 +169,9 @@ namespace Horo::AI {
         if (closed_)
             return;
         closed_ = true;
-        for (auto &entry : entries_) {
-            if (entry.job.Id() != 0) {
-                entry.cancellation = AiTaskCancellationReason::OwnerShutdown;
-                static_cast<void>(entry.job.RequestCancel());
-            }
-        }
+        for (auto &entry : entries_)
+            if (entry.job.Id() != 0)
+                static_cast<void>(entry.RequestCancellation(AiTaskCancellationReason::OwnerShutdown));
     }
 
     /** @copydoc AiTaskJobService::PendingCount */
