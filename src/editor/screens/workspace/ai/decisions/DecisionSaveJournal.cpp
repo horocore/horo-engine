@@ -68,7 +68,8 @@ namespace Horo::Editor {
 
         Result<JournalView> DecodeJournal(std::span<const std::byte> bytes, std::string_view sourceKey) {
             using Decoded = Result<JournalView>;
-            if (bytes.size() <= HeaderBytes + DigestBytes ||
+            // A present, empty source has zero undo bytes but still carries the full header and checksum.
+            if (bytes.size() < HeaderBytes + DigestBytes ||
                 !std::ranges::equal(bytes.first(Magic.size()), std::as_bytes(std::span{Magic})))
                 return Decoded::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
             const auto checksum = ReadDigest(bytes.last(DigestBytes));

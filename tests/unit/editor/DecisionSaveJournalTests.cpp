@@ -36,12 +36,13 @@ namespace Horo::Editor {
 
     TEST_CASE("Decision save journal reconciles only the exact written pair", "[unit][editor][decision-graph][recovery]") {
         const auto pair = GENERATE(SavedPair::GraphOnly, SavedPair::Complete, SavedPair::ForeignLayout);
-        CAPTURE(pair);
+        const bool emptySource = GENERATE(false, true);
+        CAPTURE(pair, emptySource);
         const Tests::OwnedTestDirectory directory("decision-save-journal");
         const auto root = std::filesystem::canonical(directory.Path());
         const DecisionSaveJournalKey key{Assets::AssetId::FromBytes({1}), "decision.horo", root / "decision.horo"};
         const auto layout = DecisionLayoutPath(key.sourcePath);
-        const auto beforeGraph = Bytes("graph before");
+        const auto beforeGraph = Bytes(emptySource ? "" : "graph before");
         const auto afterGraph = Bytes("graph after");
         const auto beforeLayout = Bytes("layout before");
         const auto afterLayout = Bytes("layout after");
@@ -94,6 +95,7 @@ namespace Horo::Editor {
 
         REQUIRE(recovered.HasValue());
         CHECK_FALSE(journal.Value().has_value());
+        CHECK(graphOnDisk.Value().identity.exists);
         CHECK(std::ranges::equal(graphOnDisk.Value().bytes, pair == SavedPair::GraphOnly ? beforeGraph : afterGraph));
         CHECK(std::ranges::equal(layoutOnDisk.Value().bytes, pair == SavedPair::GraphOnly ? beforeLayout : afterLayout));
     }
