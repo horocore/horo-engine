@@ -124,6 +124,26 @@ TEST_CASE("Production prefab cook qualifies repeated hierarchy resource closure 
     }
 }
 
+TEST_CASE("Repeated prefab placements count once against the cook asset limit", "[native][prefab-cook][host][closure-key]") {
+    HostFixture fixture;
+    constexpr std::size_t instances = 8;
+    WriteReferenceScene(fixture, instances);
+    auto host = fixture.MakeHost();
+    // The scene, parent prefab, nested prefab and mesh are the only distinct inputs.
+    fixture.request.assets.limits.maximumAssets = 4;
+    const auto cold = host.Cook(fixture.request);
+    REQUIRE(cold.HasValue());
+    const auto reference = RequirePublishedReference(fixture, cold.Value().generation, instances);
+    const auto hit = host.Cook(fixture.request);
+    REQUIRE(hit.HasValue());
+    CHECK(hit.Value().cacheHits == 2);
+    CHECK(RequirePublishedReference(fixture, hit.Value().generation, instances) == reference);
+
+    --fixture.request.assets.limits.maximumAssets;
+    REQUIRE(host.Cook(fixture.request).HasError());
+    fixture.AssertRetained(hit.Value().generation);
+}
+
 TEST_CASE("Production repeated prefab cook retains generation across malformed boundary and stale completion failures",
           "[native][prefab-cook][qualification][host][lifecycle]") {
     HostFixture fixture;

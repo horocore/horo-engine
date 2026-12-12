@@ -156,12 +156,14 @@ namespace Horo::Application::PrefabCookDetail {
                 if (selected.HasError())
                     return selected;
                 auto dependencies = std::move(selected).Value();
-                if (dependencies.size() > maximum || components.size() > 1024 || behaviors.size() > 1024 ||
-                    dependencies.size() > 1'048'576U - edges)
+                // Every placement consumes traversal work, but repeated references share one source input.
+                if (components.size() > 1024 || behaviors.size() > 1024 || dependencies.size() > 1'048'576U - edges)
                     return Return::Failure(MakeError(Prefab::PrefabErrors::WorkBudgetExceeded));
                 edges += dependencies.size();
                 std::ranges::sort(dependencies);
                 dependencies.erase(std::ranges::unique(dependencies).begin(), dependencies.end());
+                if (dependencies.size() > maximum)
+                    return Return::Failure(MakeError(Prefab::PrefabErrors::WorkBudgetExceeded));
                 return Return::Success(std::move(dependencies));
             }
 
