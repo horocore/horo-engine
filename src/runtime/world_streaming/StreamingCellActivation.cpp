@@ -157,8 +157,6 @@ namespace Horo::WorldStreaming {
             return Internal::Failure<void>(WorldStreamingErrors::CellActivationLifecycleUnavailable);
         if (!IsKnown(commitPoint))
             return Internal::Failure<void>(WorldStreamingErrors::CellActivationInvalid);
-        if (commitPoint != StreamingCellActivationCommitPoint::CommitDeferredLifecycleChanges)
-            return Internal::Failure<void>(WorldStreamingErrors::CellActivationSafePointUnavailable);
         if (!IsKnown(lifecycle) || lifecycle != StreamingCellActivationLifecycle::Active) {
             Rollback();
             return Internal::Failure<void>(WorldStreamingErrors::CellActivationLifecycleUnavailable);
@@ -169,6 +167,8 @@ namespace Horo::WorldStreaming {
             Rollback();
             return Internal::Failure<void>(WorldStreamingErrors::CellActivationStale);
         }
+        if (commitPoint != StreamingCellActivationCommitPoint::CommitDeferredLifecycleChanges)
+            return Internal::Failure<void>(WorldStreamingErrors::CellActivationSafePointUnavailable);
 
         const auto admitted = budget.TryConsume(context_.scheduler, publicationNanoseconds_, elapsedNanoseconds);
         if (admitted.HasError())

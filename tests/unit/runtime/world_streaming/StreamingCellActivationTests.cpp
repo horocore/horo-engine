@@ -143,6 +143,45 @@ namespace Horo::WorldStreaming {
             REQUIRE(log.rolledBack.empty());
         }
 
+        TEST_CASE("Revoked cell activation rolls back even outside the publication safe point",
+                  "[unit][world_streaming][activation][rollback][safe_point]") {
+            auto frameBudget =
+                StreamingOwnerFrameBudget::Create({IdentityFrom<StreamingSchedulerLedgerId>(1), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                   IdentityFrom<StreamingOwnerFrameId>(1), 10000, 1000})
+                    .Value();
+            const auto operation = Activating();
+            const std::vector required{Requirement(10), Requirement(20)};
+            ReceiptLog log;
+            auto transaction =
+                StreamingCellActivationTransaction::Prepare(Context(operation), required, Receipts(required, operation.Handle(), log))
+                    .Value();
+
+            SECTION("Shutdown before publication") {
+                RequireError(transaction.Commit(operation, StreamingCellActivationCommitPoint::PreUpdate,
+                                                StreamingCellActivationLifecycle::Closed, frameBudget, 0),
+                             WorldStreamingErrors::CellActivationLifecycleUnavailable);
+            }
+            SECTION("Authority cancellation after the safe point") {
+                RequireError(transaction.Commit(operation, StreamingCellActivationCommitPoint::PostUpdate,
+                                                StreamingCellActivationLifecycle::Cancelling, frameBudget, 0),
+                             WorldStreamingErrors::CellActivationLifecycleUnavailable);
+            }
+            SECTION("Operation revoked while the authority remains active") {
+                const auto retiring = Advance(operation, StreamingCellOperationTransition::Cancel);
+                RequireError(transaction.Commit(retiring, StreamingCellActivationCommitPoint::PreUpdate,
+                                                StreamingCellActivationLifecycle::Active, frameBudget, 0),
+                             WorldStreamingErrors::CellActivationStale);
+            }
+
+            REQUIRE(transaction.State() == StreamingCellActivationState::RolledBack);
+            REQUIRE(log.rolledBack == std::vector<std::uint64_t>{20, 10});
+            RequireError(transaction.Commit(operation, StreamingCellActivationCommitPoint::CommitDeferredLifecycleChanges,
+                                            StreamingCellActivationLifecycle::Active, frameBudget, 0),
+                         WorldStreamingErrors::CellActivationLifecycleUnavailable);
+            REQUIRE(log.published.empty());
+            REQUIRE(frameBudget.ConsumedUnits() == 0);
+        }
+
         TEST_CASE("Stale operation snapshots and shutdown roll back every prepared receipt in reverse order",
                   "[unit][world_streaming][activation][rollback]") {
             [[maybe_unused]] auto frameBudget =
