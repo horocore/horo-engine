@@ -481,6 +481,7 @@ horo_configure_target_header_boundary(HoroSaveAutomation PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroSaveRepository PUBLIC_HEADERS
     Horo/Runtime/Save/SaveRepository.h
     Horo/Runtime/Save/SaveRepositoryScope.h
+    Horo/Runtime/Save/SaveRepositoryTimeline.h
     Horo/Runtime/Save/SavePersistentEntity.h
 )
 horo_configure_target_header_boundary(HoroSaveTestCompositions PUBLIC_HEADERS
