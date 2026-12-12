@@ -112,6 +112,50 @@ namespace Horo::AI {
         CHECK(fixture.capability.InspectTask(fixture.agent, fixture.task).Value().state == AiTaskState::Succeeded);
     }
 
+    TEST_CASE("AI delayed motion checks the latest Navigation intent before accepting solver results", "[ai][navigation][movement]") {
+        Fixture fixture;
+        auto bound = AiNavigationMovementTask::Start(fixture.capability, fixture.agent, fixture.task, *fixture.movement, fixture.Move(),
+                                                     fixture.At(0));
+        REQUIRE(bound.HasValue());
+        auto task = std::move(bound).Value();
+        const auto first = task.Advance(fixture.At(0));
+        REQUIRE(first.HasValue());
+        REQUIRE(first.Value());
+        const NavigationVelocityWork work{.preferred = *first.Value()};
+        REQUIRE(task.ValidateSafeMotionAuthority(work).HasValue());
+
+        SECTION("another tick within the same operation retires the first intent") {
+            const auto next = task.Advance(fixture.At(1));
+            REQUIRE(next.HasValue());
+            REQUIRE(next.Value());
+            CHECK(next.Value()->operation == work.preferred.operation);
+            TestSupport::ExpectError(task.ValidateSafeMotionAuthority(work), NavigationErrors::StaleSnapshot);
+            CHECK(task.ValidateSafeMotionAuthority({.preferred = *next.Value()}).HasValue());
+            CHECK(fixture.capability.InspectTask(fixture.agent, fixture.task).Value().state == AiTaskState::Running);
+        }
+        SECTION("cancellation during the solve reaches the original execution") {
+            REQUIRE(fixture.movement->Cancel(work.preferred.operation));
+            TestSupport::ExpectError(task.ValidateSafeMotionAuthority(work), NavigationErrors::StaleSnapshot);
+            const auto snapshot = fixture.capability.InspectTask(fixture.agent, fixture.task).Value();
+            REQUIRE(snapshot.terminal);
+            CHECK(snapshot.terminal->cancellationReason == AiTaskCancellationReason::ContextCancelled);
+        }
+        SECTION("a prepared terminal stop does not survive replacement") {
+            REQUIRE(fixture.movement->Cancel(work.preferred.operation));
+            const auto stop = task.Advance(fixture.At(1));
+            REQUIRE(stop.HasValue());
+            REQUIRE(stop.Value());
+            REQUIRE(stop.Value()->state == NavigationMovementState::Cancelled);
+            const NavigationVelocityWork stopped{.preferred = *stop.Value()};
+            REQUIRE(task.ValidateSafeMotionAuthority(stopped).HasValue());
+            const auto replacement = fixture.movement->Start(fixture.Move(), fixture.At(1));
+            REQUIRE(replacement.HasValue());
+            TestSupport::ExpectError(task.ValidateSafeMotionAuthority(stopped), NavigationErrors::StaleSnapshot);
+            CHECK(fixture.movement->Status().id == replacement.Value().accepted);
+            CHECK(fixture.movement->Status().state == NavigationMovementState::Querying);
+        }
+    }
+
     TEST_CASE("AI movement retains a typed unreachable result on the exact execution", "[ai][navigation][movement]") {
         Fixture fixture(true);
         auto bound = AiNavigationMovementTask::Start(fixture.capability, fixture.agent, fixture.task, *fixture.movement, fixture.Move(),

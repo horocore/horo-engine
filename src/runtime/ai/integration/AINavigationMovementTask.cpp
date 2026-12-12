@@ -211,12 +211,20 @@ namespace Horo::AI {
             return Result<void>::Failure(MakeError(N::NavigationErrors::StaleSnapshot));
         // Preparation can terminalize the task while the exact tick still owes Character a stop.
         using enum N::NavigationMovementState;
-        if (work.preferred.state == Arrived || work.preferred.state == Cancelled || work.preferred.state == TimedOut)
+        const bool current = movement_->IsCurrentIntent(work.preferred);
+        if (current && (work.preferred.state == Arrived || work.preferred.state == Cancelled || work.preferred.state == TimedOut))
             return Result<void>::Success();
         const auto active = CanAdvance();
         if (active.HasError())
             return Result<void>::Failure(active.ErrorValue());
-        return active.Value() ? Result<void>::Success() : Result<void>::Failure(MakeError(N::NavigationErrors::StaleSnapshot));
+        if (active.Value() && current)
+            return Result<void>::Success();
+        // Navigation can retire this same operation while the solver runs. Preserve that outcome before rejecting late work.
+        if (active.Value()) {
+            if (auto outcome = ResolveOutcome(); outcome.HasError())
+                return outcome;
+        }
+        return Result<void>::Failure(MakeError(N::NavigationErrors::StaleSnapshot));
     }
 
     /** @copydoc AiNavigationMovementTask::Cancel */
