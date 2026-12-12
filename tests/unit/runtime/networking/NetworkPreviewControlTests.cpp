@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <thread>
+#include <utility>
 
 namespace Horo::Application::Internal {
     namespace {
@@ -34,6 +35,59 @@ namespace Horo::Application::Internal {
             }
         };
     }  // namespace
+
+    TEST_CASE_METHOD(PreviewFixture, "Custom conditions apply only to one authorized preflight link", "[network][preview]") {
+        const auto transport = NetworkTransportProviderId::Create(17).Value();
+        PlayTopologyProfile profile{.id = 1,
+                                    .name = "Preview",
+                                    .kind = PlayTopologyKind::Listen,
+                                    .serverCount = 1,
+                                    .clientCount = 1,
+                                    .map = "assets/test.horo",
+                                    .transport = transport,
+                                    .port = 7777,
+                                    .simulationPreset = 21};
+        PlayTopologyCatalog project{.profiles = {profile}, .presets = {{.id = 21, .lossPerTenThousand = 10'000}}};
+        PlayTopologyCapabilities caps{.generation = grant.scope.host.Value(),
+                                      .enabled = true,
+                                      .preview = true,
+                                      .roles = NetworkProjectRoleSet::ListenServer | NetworkProjectRoleSet::Client,
+                                      .transports = {transport},
+                                      .simulationPresets = {21},
+                                      .maps = {profile.map},
+                                      .customConditions = true};
+        const auto plan = PreflightPlayTopology(project, {}, 1, caps);
+        REQUIRE(plan.HasValue());
+        auto open = [&] {
+            return CreateCustomPreviewLink(plan.Value(), project, {}, caps, grant, descriptor);
+        };
+        auto created = open();
+        REQUIRE(created.HasValue());
+        auto scenario = std::move(created).Value();
+        CHECK(scenario.Descriptor().transport.scenario.seed == descriptor.transport.scenario.seed);
+        CHECK(descriptor.transport.scenario.lossPerTenThousand == 0);
+        REQUIRE(scenario.Advance(grant.scope, 1, events).HasValue());
+        const std::array payload{std::byte{1}};
+        CHECK(
+            scenario.Send(descriptor.scope, topology.front(), ChannelId{}, TransportTrafficClass::Reliable, 0, payload).Value().copyCount ==
+            0);
+        SECTION("withdrawn capability") {
+            caps.customConditions = false;
+        }
+        SECTION("different link") {
+            grant.connection = grant.connection.NextGeneration().Value();
+        }
+        SECTION("changed catalog") {
+            ++project.revision;
+        }
+        SECTION("wrong host") {
+            descriptor.scope.host = grant.scope.host = NetworkOperationGeneration::Create(88).Value();
+        }
+        SECTION("wrong profile") {
+            descriptor.profile = NetworkChaosProfile::Test;
+        }
+        CHECK(open().HasError());
+    }
 
     TEST_CASE_METHOD(PreviewFixture, "Preview control follows the active generation without rewriting the replay origin",
                      "[network][preview]") {

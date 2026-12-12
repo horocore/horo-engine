@@ -21,6 +21,30 @@ namespace Horo::Application::Internal {
         }
     }  // namespace
 
+    /** @copydoc CreateCustomPreviewLink */
+    Result<Network::NetworkChaosScenario> CreateCustomPreviewLink(const PlayTopologyPlan &plan, const PlayTopologyCatalog &project,
+                                                                  const PlayTopologyUserSettings &user,
+                                                                  const PlayTopologyCapabilities &capabilities,
+                                                                  const Network::NetworkPreviewConditionGrant &grant,
+                                                                  Network::NetworkChaosScenarioDescriptor descriptor) {
+        using Link = Result<Network::NetworkChaosScenario>;
+        if (const auto valid = ValidatePlayTopologyPlan(plan, project, user, capabilities); valid.HasError())
+            return Link::Failure(valid.ErrorValue());
+        if (!plan.conditions || descriptor.profile != Network::NetworkChaosProfile::Preview || descriptor.scope != grant.scope ||
+            grant.scope.host.Value() != plan.generation || descriptor.topology.size() != 1 ||
+            descriptor.topology.front() != grant.connection)
+            return Link::Failure(MakeError(Network::NetworkChaosErrors::Disabled));
+        const auto &value = *plan.conditions;
+        const Network::NetworkConditionPreset preset{value.latencyTicks,          value.jitterTicks,
+                                                     value.lossPerTenThousand,    value.duplicatePerTenThousand,
+                                                     value.reorderPerTenThousand, value.bandwidthBytesPerTick};
+        auto resolved = preset.Replacement(descriptor.transport.scenario);
+        if (resolved.HasError())
+            return Link::Failure(resolved.ErrorValue());
+        descriptor.transport.scenario = resolved.Value();
+        return Network::NetworkChaosScenario::Create(descriptor);
+    }
+
     /** @copydoc NetworkPreviewControl::NetworkPreviewControl */
     NetworkPreviewControl::NetworkPreviewControl(const NetworkDebuggerService &service, Network::NetworkChaosScenario &scenario,
                                                  Network::NetworkPreviewConditionGrant grant)

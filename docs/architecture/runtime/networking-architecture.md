@@ -1510,10 +1510,35 @@ The workspace opens a transient localized authoring modal through a typed
 command. Its application store publishes `config/play_topologies.json` under an
 exclusive writer lock and atomic durable replacement. Machine port overrides use
 an independent revision and `.horo/local/play_topology_overrides.json`; they never
-rewrite project defaults. Closed version-one codecs reject unknown/duplicate
+rewrite project defaults. The closed codecs reject unknown or duplicate
 fields, oversized documents, invalid counts, traversal and future versions, and
 sort identities for deterministic serialization. Reload failure retains the last
 committed projections; stale writers cannot overwrite another publication.
+
+Documents without custom presets retain the version-one format. The first
+custom preset selects version two and adds a nonempty `presets` array of at
+most 16 unique nonzero identities. Each entry contains only `id`,
+`latencyTicks`, `jitterTicks`, `lossPerTenThousand`, `duplicatePerTenThousand`,
+`reorderPerTenThousand` and `bandwidthBytesPerTick`. A zero bandwidth value
+removes shaping. The host retains the seed, revision, connection and storage
+limits. `SaveProjectPresets` and `SaveUserPresets` replace one list under the
+same document lease and revision as the profile or port override. Clearing
+the list returns that document to version one. Older readers reject version
+two and must be upgraded before editing custom conditions.
+
+For a listed preset ID the local entry takes precedence over a portable
+entry. Without either entry the ID stays a host reference. Custom entries
+also require the owner's `customConditions` capability. The internal testing
+bridge in `HoroNetworkPreviewControlInternal` depends on
+`HoroPlayTopologyApplication` for preflight revalidation. The topology
+application has no dependency on the simulation provider.
+`CreateCustomPreviewLink` checks the pinned values and current plan,
+matches the preview generation to the grant's host, and creates a single
+simulated link. The initial conditions consume one transport revision.
+Subsequent timeline changes must advance from that revision. The topology
+modal edits the reference ID and opens separate project and local
+condition forms for a saved reference. Each save or removal targets that
+ID only. A stale project snapshot also blocks a machine-local preset write.
 
 Launch callers must supply current owner-issued preview capability evidence to
 `PreflightPlayTopology` before constructing any participant. It checks the entire

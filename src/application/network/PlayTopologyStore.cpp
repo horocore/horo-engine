@@ -64,6 +64,28 @@ namespace Horo::Application {
                 return written;
             return files.AtomicReplace(prepared, path);
         }
+
+        /** @brief Retain the document's writer lease from exact disk comparison through publication. */
+        template <typename Document, typename Parser, typename Serializer>
+        Result<Document> Commit(DurableFileSystem &files, const std::filesystem::path &path, Document &current, Document candidate,
+                                const char *owner, Parser parse, Serializer serialize) {
+            using Saved = Result<Document>;
+            auto lockPath = path;
+            lockPath += ".lock";
+            auto lock = files.TryAcquireExclusive(lockPath, owner);
+            if (lock.HasError())
+                return Saved::Failure(lock.ErrorValue());
+            if (const auto checked = CheckCurrent(path, current, parse); checked.HasError())
+                return Saved::Failure(checked.ErrorValue());
+            ++candidate.revision;
+            auto encoded = serialize(candidate);
+            if (encoded.HasError())
+                return Saved::Failure(encoded.ErrorValue());
+            if (auto written = Publish(files, path, encoded.Value()); written.HasError())
+                return Saved::Failure(written.ErrorValue());
+            current = std::move(candidate);
+            return Saved::Success(current);
+        }
     }  // namespace
 
     /** @copydoc PlayTopologyStore::PlayTopologyStore */
@@ -105,29 +127,13 @@ namespace Horo::Application {
             return Saved::Failure(MakeError(PlayTopologyErrors::Stale));
         if (auto valid = ValidatePlayTopology(profile); valid.HasError())
             return Saved::Failure(valid.ErrorValue());
-        auto lockPath = projectPath_;
-        lockPath += ".lock";
-        auto lockResult = files_.TryAcquireExclusive(lockPath, "play-topology");
-        if (lockResult.HasError())
-            return Saved::Failure(lockResult.ErrorValue());
-        // Keep exclusive ownership through the disk comparison and atomic publication.
-        [[maybe_unused]] const auto lock = std::move(lockResult).Value();
-        if (const auto current = CheckCurrent(projectPath_, project_, ParsePlayTopologies); current.HasError())
-            return Saved::Failure(current.ErrorValue());
         auto candidate = project_;
         if (auto found = std::ranges::find(candidate.profiles, profile.id, &PlayTopologyProfile::id); found != candidate.profiles.end())
             *found = std::move(profile);
         else
             candidate.profiles.push_back(std::move(profile));
-        ++candidate.revision;
-        auto encoded = SerializePlayTopologies(candidate);
-        if (encoded.HasError())
-            return Saved::Failure(encoded.ErrorValue());
-        if (auto written = Publish(files_, projectPath_, encoded.Value()); written.HasError())
-            return Saved::Failure(written.ErrorValue());
         std::ranges::sort(candidate.profiles, {}, &PlayTopologyProfile::id);
-        project_ = std::move(candidate);
-        return Saved::Success(project_);
+        return Commit(files_, projectPath_, project_, std::move(candidate), "play-topology", ParsePlayTopologies, SerializePlayTopologies);
     }
 
     /** @copydoc PlayTopologyStore::SaveOverride */
@@ -139,29 +145,55 @@ namespace Horo::Application {
             return Saved::Failure(MakeError(PlayTopologyErrors::Stale));
         if (!ValidOverrideTarget(project_, value))
             return Saved::Failure(MakeError(PlayTopologyErrors::Invalid));
-        auto lockPath = userPath_;
-        lockPath += ".lock";
-        auto lockResult = files_.TryAcquireExclusive(lockPath, "play-topology-user");
-        if (lockResult.HasError())
-            return Saved::Failure(lockResult.ErrorValue());
-        // Keep exclusive ownership through the disk comparison and atomic publication.
-        [[maybe_unused]] const auto lock = std::move(lockResult).Value();
-        if (const auto current = CheckCurrent(userPath_, user_, ParsePlayTopologyOverrides); current.HasError())
-            return Saved::Failure(current.ErrorValue());
         auto candidate = user_;
         std::erase_if(candidate.overrides, [value](const auto &entry) {
             return entry.profile == value.profile;
         });
         if (value.port != 0)
             candidate.overrides.push_back(value);
-        ++candidate.revision;
-        auto encoded = SerializePlayTopologyOverrides(candidate);
-        if (encoded.HasError())
-            return Saved::Failure(encoded.ErrorValue());
-        if (auto written = Publish(files_, userPath_, encoded.Value()); written.HasError())
-            return Saved::Failure(written.ErrorValue());
         std::ranges::sort(candidate.overrides, {}, &PlayTopologyOverride::profile);
-        user_ = std::move(candidate);
-        return Saved::Success(user_);
+        return Commit(files_, userPath_, user_, std::move(candidate), "play-topology-user", ParsePlayTopologyOverrides,
+                      SerializePlayTopologyOverrides);
+    }
+
+    /** @copydoc PlayTopologyStore::SaveProjectPresets */
+    Result<PlayTopologyCatalog> PlayTopologyStore::SaveProjectPresets(const std::uint64_t revision,
+                                                                      std::vector<PlayConditionPreset> presets) {
+        using Saved = Result<PlayTopologyCatalog>;
+        if (!loaded_)
+            return Saved::Failure(MakeError(PlayTopologyErrors::Storage));
+        if (revision != project_.revision || revision == std::numeric_limits<std::uint64_t>::max())
+            return Saved::Failure(MakeError(PlayTopologyErrors::Stale));
+        if (presets.size() > 16)
+            return Saved::Failure(MakeError(PlayTopologyErrors::Invalid));
+        std::ranges::sort(presets, {}, &PlayConditionPreset::id);
+        auto candidate = project_;
+        candidate.presets = std::move(presets);
+        return Commit(files_, projectPath_, project_, std::move(candidate), "play-topology", ParsePlayTopologies, SerializePlayTopologies);
+    }
+
+    /** @copydoc PlayTopologyStore::SaveUserPresets */
+    Result<PlayTopologyUserSettings> PlayTopologyStore::SaveUserPresets(const std::uint64_t revision,
+                                                                        std::vector<PlayConditionPreset> presets) {
+        using Saved = Result<PlayTopologyUserSettings>;
+        if (!loaded_)
+            return Saved::Failure(MakeError(PlayTopologyErrors::Storage));
+        if (revision != user_.revision || revision == std::numeric_limits<std::uint64_t>::max())
+            return Saved::Failure(MakeError(PlayTopologyErrors::Stale));
+        if (presets.size() > 16)
+            return Saved::Failure(MakeError(PlayTopologyErrors::Invalid));
+        // A local edit is keyed by a project reference. Hold both publications stable in project-then-user order.
+        auto lockPath = projectPath_;
+        lockPath += ".lock";
+        auto projectLock = files_.TryAcquireExclusive(lockPath, "play-topology");
+        if (projectLock.HasError())
+            return Saved::Failure(projectLock.ErrorValue());
+        if (const auto checked = CheckCurrent(projectPath_, project_, ParsePlayTopologies); checked.HasError())
+            return Saved::Failure(checked.ErrorValue());
+        std::ranges::sort(presets, {}, &PlayConditionPreset::id);
+        auto candidate = user_;
+        candidate.presets = std::move(presets);
+        return Commit(files_, userPath_, user_, std::move(candidate), "play-topology-user", ParsePlayTopologyOverrides,
+                      SerializePlayTopologyOverrides);
     }
 }  // namespace Horo::Application

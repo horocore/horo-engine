@@ -291,3 +291,128 @@ TEST_CASE("Play topology can clear an obsolete machine override after switching 
     REQUIRE(store.SaveOverride(2, {1, 0}).HasValue());
     CHECK(PreflightPlayTopology(store.Project(), store.User(), 1, Capabilities()).HasValue());
 }
+
+TEST_CASE("Custom preview presets use closed deterministic documents independent of machine overrides", "[network][play_topology]") {
+    const std::string document =
+        R"({"version":2,"revision":7,"profiles":[],"presets":[{"id":21,"latencyTicks":5,"jitterTicks":1,"lossPerTenThousand":300,"duplicatePerTenThousand":10,"reorderPerTenThousand":4,"bandwidthBytesPerTick":1024}]})";
+    auto project = ParsePlayTopologies(document);
+    REQUIRE(project.HasValue());
+    const auto encoded = SerializePlayTopologies(project.Value());
+    REQUIRE(encoded.HasValue());
+    CHECK(nlohmann::json::parse(encoded.Value()) == nlohmann::json::parse(document));
+    CHECK(ParsePlayTopologyOverrides(document).HasError());
+    const auto invalid = [&](auto edit) {
+        auto root = nlohmann::json::parse(document);
+        edit(root);
+        CHECK(ParsePlayTopologies(root.dump()).HasError());
+    };
+    invalid([](auto &root) {
+        root["version"] = 1;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["id"] = 0;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["seed"] = 42;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["latencyTicks"] = UINT32_MAX;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["lossPerTenThousand"] = 10'001;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["jitterTicks"] = -1;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["reorderPerTenThousand"] = 1.5;
+    });
+    invalid([](auto &root) {
+        root["presets"][0]["bandwidthBytesPerTick"] = UINT64_MAX;
+    });
+    invalid([](auto &root) {
+        root["presets"].push_back(root["presets"].front());
+    });
+}
+
+TEST_CASE("Custom preview presets require owner authorization and exact launch-time values", "[network][play_topology]") {
+    PlayTopologyCatalog project{.profiles = {Profile()}};
+    project.profiles.front().simulationPreset = 21;
+    project.presets = {{.id = 21, .latencyTicks = 5}};
+    PlayTopologyUserSettings user;
+    auto caps = Capabilities();
+    CHECK(PreflightPlayTopology(project, user, 1, caps).HasError());
+    caps.customConditions = true;
+    const auto plan = PreflightPlayTopology(project, user, 1, caps);
+    REQUIRE(plan.HasValue());
+    CHECK(plan.Value().conditions == project.presets.front());
+    user.presets = {{.id = 21, .lossPerTenThousand = 10'000}};
+    CHECK(ValidatePlayTopologyPlan(plan.Value(), project, user, caps).HasError());
+    const auto local = PreflightPlayTopology(project, user, 1, caps);
+    REQUIRE(local.HasValue());
+    CHECK(local.Value().conditions == user.presets.front());
+    auto modified = local.Value();
+    modified.conditions->lossPerTenThousand = 0;
+    CHECK(ValidatePlayTopologyPlan(modified, project, user, caps).HasError());
+    caps.simulationPresets.clear();
+    CHECK(PreflightPlayTopology(project, user, 1, caps).HasError());
+    caps.simulationPresets = {21};
+    caps.preview = false;
+    CHECK(PreflightPlayTopology(project, user, 1, caps).HasError());
+}
+
+TEST_CASE("Preset writes preserve profile and port edits and reject stale application snapshots", "[network][play_topology][storage]") {
+    Directory directory;
+    NativeDurableFileSystem files;
+    const auto project = directory.root / "project.json";
+    const auto user = directory.root / "user.json";
+    PlayTopologyStore store(files, project, user);
+    PlayTopologyStore stale(files, project, user);
+    const PlayConditionPreset local{.id = 21, .reorderPerTenThousand = 450};
+    CHECK(store.SaveUserPresets(1, {local}).HasError());
+    REQUIRE(store.Reload().HasValue());
+    REQUIRE(stale.Reload().HasValue());
+    REQUIRE(store.SaveProjectPresets(1, {{.id = 22}, {.id = 21, .bandwidthBytesPerTick = 512}}).HasValue());
+    CHECK(stale.SaveProjectPresets(1, {}).HasError());
+    REQUIRE(store.SaveProfile(2, Profile()).HasValue());
+    const auto portable = Read(project);
+    REQUIRE(store.SaveUserPresets(1, {local}).HasValue());
+    CHECK(stale.SaveUserPresets(1, {}).HasError());
+    REQUIRE(store.SaveOverride(2, {1, 9090}).HasValue());
+    const auto machine = Read(user);
+    CHECK(store.SaveUserPresets(3, {local, local}).HasError());
+    CHECK(store.SaveProjectPresets(3, std::vector<PlayConditionPreset>(17)).HasError());
+    CHECK(Read(user) == machine);
+    CHECK(Read(project) == portable);
+    REQUIRE(stale.Reload().HasValue());
+    CHECK(stale.Project() == store.Project());
+    CHECK(stale.User() == store.User());
+    CHECK(stale.Project().presets.front().id == 21);
+    CHECK(stale.User().presets.front() == local);
+    REQUIRE(store.SaveUserPresets(3, {}).HasValue());
+    CHECK(nlohmann::json::parse(Read(user))["version"] == 1);
+    CHECK(Read(project) == portable);
+}
+
+TEST_CASE("A machine preset cannot outlive the selected project publication during an edit", "[network][play_topology][storage]") {
+    Directory directory;
+    NativeDurableFileSystem files;
+    const auto project = directory.root / "project.json";
+    const auto user = directory.root / "user.json";
+    PlayTopologyStore writer(files, project, user);
+    PlayTopologyStore editor(files, project, user);
+    auto profile = Profile();
+    profile.simulationPreset = 21;
+    REQUIRE(writer.Reload().HasValue());
+    REQUIRE(writer.SaveProfile(1, profile).HasValue());
+    REQUIRE(editor.Reload().HasValue());
+    profile.simulationPreset = 42;
+    REQUIRE(writer.SaveProfile(2, profile).HasValue());
+    const auto saved = editor.SaveUserPresets(1, {{.id = 21, .jitterTicks = 5}});
+    REQUIRE(saved.HasError());
+    CHECK(saved.ErrorValue().code.Value() == PlayTopologyErrors::Stale.code.Value());
+    CHECK_FALSE(std::filesystem::exists(user));
+    CHECK(editor.User().revision == 1);
+    REQUIRE(editor.Reload().HasValue());
+    CHECK(editor.SaveUserPresets(1, {{.id = 42, .jitterTicks = 5}}).HasValue());
+}

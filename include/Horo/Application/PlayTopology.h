@@ -51,10 +51,24 @@ namespace Horo::Application {
         bool operator==(const PlayTopologyOverride &) const = default;
     };
 
+    /** @brief Inert link conditions keyed by a host-approved preview preset ID.
+     * Seed, storage, revision and connection authority belong exclusively to the preview owner. */
+    struct PlayConditionPreset final {
+        std::uint64_t id{};
+        std::uint32_t latencyTicks{};
+        std::uint32_t jitterTicks{};
+        std::uint16_t lossPerTenThousand{};
+        std::uint16_t duplicatePerTenThousand{};
+        std::uint16_t reorderPerTenThousand{};
+        std::uint32_t bandwidthBytesPerTick{};
+        bool operator==(const PlayConditionPreset &) const = default;
+    };
+
     /** @brief Bounded project catalog, sorted by identity when serialized. */
     struct PlayTopologyCatalog final {
         std::uint64_t revision{1};
         std::vector<PlayTopologyProfile> profiles;
+        std::vector<PlayConditionPreset> presets{};
         bool operator==(const PlayTopologyCatalog &) const = default;
     };
 
@@ -62,6 +76,7 @@ namespace Horo::Application {
     struct PlayTopologyUserSettings final {
         std::uint64_t revision{1};
         std::vector<PlayTopologyOverride> overrides;
+        std::vector<PlayConditionPreset> presets{};
         bool operator==(const PlayTopologyUserSettings &) const = default;
     };
 
@@ -75,6 +90,7 @@ namespace Horo::Application {
         std::vector<Network::NetworkTransportProviderId> transports;
         std::vector<std::uint64_t> simulationPresets;
         std::vector<std::string> maps;
+        bool customConditions{}; /**< Explicit permission to resolve custom values for listed preset IDs. */
     };
 
     /** @brief Backend-neutral child intent; no process is constructed by profile preflight. */
@@ -91,6 +107,7 @@ namespace Horo::Application {
         std::uint64_t generation{};
         std::array<PlayTopologyParticipant, 9> participants{};
         std::size_t participantCount{};
+        std::optional<PlayConditionPreset> conditions{}; /**< Resolved user or project values. Empty for host presets. */
     };
 
     /** @brief Validate portable bounds, mode/count coherence and path privacy.
@@ -100,7 +117,7 @@ namespace Horo::Application {
      * @param document At most 64 KiB UTF-8 JSON. @return Owned validated catalog or typed failure. */
     [[nodiscard]] Result<PlayTopologyCatalog> ParsePlayTopologies(std::string_view document);
     /** @brief Canonically encode the portable catalog without user overrides or credentials.
-     * @param catalog Validated data. @return Deterministic version-one JSON or typed failure. */
+     * @param catalog Validated data. @return Deterministic JSON (version two only for custom presets) or typed failure. */
     [[nodiscard]] Result<std::string> SerializePlayTopologies(const PlayTopologyCatalog &catalog);
     /** @brief Decode the separate closed user-local document.
      * @param document Bounded JSON. @return Validated overrides or typed failure. */
@@ -139,6 +156,16 @@ namespace Horo::Application {
         /** @brief Atomically publish only one machine-local override; zero port removes it.
          * @param revision Expected user revision. @param value Owned draft. @return Committed user snapshot or typed failure. */
         [[nodiscard]] Result<PlayTopologyUserSettings> SaveOverride(std::uint64_t revision, PlayTopologyOverride value);
+
+        /** @brief Atomically replace project conditions, independent of user settings.
+         * @param revision Expected project revision. @param presets Up to 16 unique values, empty to clear.
+         * @return Committed catalog or typed failure with the previous snapshot preserved. */
+        [[nodiscard]] Result<PlayTopologyCatalog> SaveProjectPresets(std::uint64_t revision, std::vector<PlayConditionPreset> presets);
+        /** @brief Atomically replace user conditions. Requires the loaded project publication to remain current.
+         * A matching local ID takes precedence over the project default.
+         * @param revision Expected user revision. @param presets Up to 16 unique values, empty to clear.
+         * @return Committed settings or typed failure with the previous snapshot preserved. */
+        [[nodiscard]] Result<PlayTopologyUserSettings> SaveUserPresets(std::uint64_t revision, std::vector<PlayConditionPreset> presets);
 
     private:
         DurableFileSystem &files_;

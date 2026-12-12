@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <functional>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -51,12 +52,64 @@ namespace Horo::Application {
             return output <= maximum;
         }
 
-        /** @brief Accept only the current schema and a nonzero unsigned revision. */
-        bool VersionAndRevision(const Json &root) {
+        /** @brief Version one has no custom conditions. Version two requires a separate bounded list. */
+        bool VersionAndRevision(const Json &root, const char *entries) {
             std::uint64_t version{};
             std::uint64_t revision{};
-            return Number(root, "version", version, 1) && version == 1 &&
-                   Number(root, "revision", revision, std::numeric_limits<std::uint64_t>::max()) && revision != 0;
+            if (!root.is_object() || !root.contains("version") || !Number(root, "version", version, 2) || !version)
+                return false;
+            if (version == 1) {
+                if (!Fields(root, {"version", "revision", entries}))
+                    return false;
+            } else if (!Fields(root, {"version", "revision", entries, "presets"}) || !root.at("presets").is_array() ||
+                       root.at("presets").empty() || root.at("presets").size() > 16)
+                return false;
+            return Number(root, "revision", revision, std::numeric_limits<std::uint64_t>::max()) && revision != 0;
+        }
+
+        /** @brief Preserve the exact field width before application-level validation. */
+        template <std::unsigned_integral T> bool Scalar(const Json &entry, const char *name, T &value) {
+            std::uint64_t raw{};
+            if (!Number(entry, name, raw, std::numeric_limits<T>::max()))
+                return false;
+            value = static_cast<T>(raw);
+            return true;
+        }
+
+        /** @brief Decode into the private candidate, without exposing partial lists. */
+        bool DecodeConditions(const Json &root, std::vector<PlayConditionPreset> &presets) {
+            if (!root.contains("presets"))
+                return true;
+            for (const auto &entry : root.at("presets")) {
+                PlayConditionPreset value;
+                if (!Fields(entry, {"id", "latencyTicks", "jitterTicks", "lossPerTenThousand", "duplicatePerTenThousand",
+                                    "reorderPerTenThousand", "bandwidthBytesPerTick"}) ||
+                    !Scalar(entry, "id", value.id) || !Scalar(entry, "latencyTicks", value.latencyTicks) ||
+                    !Scalar(entry, "jitterTicks", value.jitterTicks) || !Scalar(entry, "lossPerTenThousand", value.lossPerTenThousand) ||
+                    !Scalar(entry, "duplicatePerTenThousand", value.duplicatePerTenThousand) ||
+                    !Scalar(entry, "reorderPerTenThousand", value.reorderPerTenThousand) ||
+                    !Scalar(entry, "bandwidthBytesPerTick", value.bandwidthBytesPerTick))
+                    return false;
+                presets.push_back(value);
+            }
+            std::ranges::sort(presets, {}, &PlayConditionPreset::id);
+            return true;
+        }
+
+        /** @brief Retain the original version-one representation for documents without custom conditions. */
+        void EncodeConditions(Json &root, std::vector<PlayConditionPreset> presets) {
+            if (presets.empty())
+                return;
+            root["version"] = 2;
+            std::ranges::sort(presets, {}, &PlayConditionPreset::id);
+            for (const auto &value : presets)
+                root["presets"].push_back({{"id", value.id},
+                                           {"latencyTicks", value.latencyTicks},
+                                           {"jitterTicks", value.jitterTicks},
+                                           {"lossPerTenThousand", value.lossPerTenThousand},
+                                           {"duplicatePerTenThousand", value.duplicatePerTenThousand},
+                                           {"reorderPerTenThousand", value.reorderPerTenThousand},
+                                           {"bandwidthBytesPerTick", value.bandwidthBytesPerTick}});
         }
 
         /** @brief Decode topology counts into the private candidate before semantic validation. */
@@ -94,8 +147,8 @@ namespace Horo::Application {
                 return Result<Json>::Failure(MakeError(PlayTopologyErrors::Invalid));
             Guard guard;
             Json root = Json::parse(document, std::ref(guard), false);
-            if (guard.invalid || root.is_discarded() || !Fields(root, {"version", "revision", entries}) || !VersionAndRevision(root) ||
-                !root.at(entries).is_array() || root.at(entries).size() > 16)
+            if (guard.invalid || root.is_discarded() || !VersionAndRevision(root, entries) || !root.at(entries).is_array() ||
+                root.at(entries).size() > 16)
                 return Result<Json>::Failure(MakeError(PlayTopologyErrors::Invalid));
             return Result<Json>::Success(std::move(root));
         }
@@ -143,7 +196,7 @@ namespace Horo::Application {
                 return Result<PlayTopologyCatalog>::Failure(parsed.ErrorValue());
             catalog.profiles.push_back(std::move(parsed).Value());
         }
-        if (!Detail::ValidPlayTopologyCatalog(catalog))
+        if (!DecodeConditions(root.Value(), catalog.presets) || !Detail::ValidPlayTopologyCatalog(catalog))
             return Result<PlayTopologyCatalog>::Failure(MakeError(PlayTopologyErrors::Invalid));
         std::ranges::sort(catalog.profiles, {}, &PlayTopologyProfile::id);
         return Result<PlayTopologyCatalog>::Success(std::move(catalog));
@@ -158,6 +211,7 @@ namespace Horo::Application {
         Json root{{"version", 1}, {"revision", catalog.revision}, {"profiles", Json::array()}};
         for (const auto &profile : profiles)
             root["profiles"].push_back(Encode(profile));
+        EncodeConditions(root, catalog.presets);
         return Result<std::string>::Success(root.dump(2) + '\n');
     }
 
@@ -175,7 +229,7 @@ namespace Horo::Application {
                 return Result<PlayTopologyUserSettings>::Failure(MakeError(PlayTopologyErrors::Invalid));
             settings.overrides.push_back({identity, static_cast<std::uint16_t>(port)});
         }
-        if (!Detail::ValidPlayTopologyOverrides(settings))
+        if (!DecodeConditions(root.Value(), settings.presets) || !Detail::ValidPlayTopologyOverrides(settings))
             return Result<PlayTopologyUserSettings>::Failure(MakeError(PlayTopologyErrors::Invalid));
         std::ranges::sort(settings.overrides, {}, &PlayTopologyOverride::profile);
         return Result<PlayTopologyUserSettings>::Success(std::move(settings));
@@ -190,6 +244,7 @@ namespace Horo::Application {
         Json root{{"version", 1}, {"revision", settings.revision}, {"overrides", Json::array()}};
         for (const auto &value : overrides)
             root["overrides"].push_back({{"profile", value.profile}, {"port", value.port}});
+        EncodeConditions(root, settings.presets);
         return Result<std::string>::Success(root.dump(2) + '\n');
     }
 }  // namespace Horo::Application

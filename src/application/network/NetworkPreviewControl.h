@@ -3,6 +3,7 @@
  * @brief Non-installed owner bridge to a single non-shipping simulated link.
  */
 #include "Horo/Application/NetworkDebugger.h"
+#include "Horo/Application/PlayTopology.h"
 #include "Horo/Network/NetworkChaosScenario.h"
 
 #include <mutex>
@@ -10,6 +11,21 @@
 #include <thread>
 
 namespace Horo::Application::Internal {
+    /** @brief Create one authorized simulated link with the launch plan's pinned custom preset.
+     * @param plan Preflight result with a selected custom preset.
+     * @param project Current portable catalog.
+     * @param user Current local overrides.
+     * @param capabilities Current preview evidence. The generation identifies the host.
+     * @param grant Exact owner authorization for this session and link.
+     * @param descriptor Owner-supplied scenario with seed, limits and optional timeline.
+     * @return Isolated preview or typed stale, unauthorized or invalid scenario failure. */
+    [[nodiscard]] Result<Network::NetworkChaosScenario> CreateCustomPreviewLink(const PlayTopologyPlan &plan,
+                                                                                const PlayTopologyCatalog &project,
+                                                                                const PlayTopologyUserSettings &user,
+                                                                                const PlayTopologyCapabilities &capabilities,
+                                                                                const Network::NetworkPreviewConditionGrant &grant,
+                                                                                Network::NetworkChaosScenarioDescriptor descriptor);
+
     /** @brief Construct once per activation on the scenario owner. Dispose before the service and scenario. */
     class NetworkPreviewControl final : public INetworkPreviewControl {
     public:

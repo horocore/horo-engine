@@ -24,7 +24,26 @@ namespace Horo::Editor {
         [[nodiscard]] CloseDecision CanClose(ModalCloseReason) override;
 
     private:
+        enum class Page {
+            Profile,
+            ProjectConditions,
+            UserConditions
+        };
+
+        struct ConditionFields {
+            std::string latency, jitter, loss, duplicate, reorder, bandwidth;
+            bool remove{};
+        };
+
         void Select(int index);
+        void EditConditions(Page page);
+        void DrawConditions();
+        void SaveConditions();
+        [[nodiscard]] bool HasPresetTarget() const;
+        [[nodiscard]] const std::vector<Application::PlayConditionPreset> &Presets() const;
+        [[nodiscard]] const Application::PlayConditionPreset *SavedConditions() const;
+        [[nodiscard]] std::optional<Application::PlayConditionPreset> Conditions() const;
+        [[nodiscard]] bool CanSaveConditions() const;
         void DrawFields();
         void DrawProject();
         [[nodiscard]] bool DrawFooter();
@@ -35,7 +54,10 @@ namespace Horo::Editor {
         const EditorGuiContext &context_;
         std::unique_ptr<Application::PlayTopologyStore> store_;
         Application::PlayTopologyCatalog projection_;
+        Application::PlayTopologyUserSettings user_;
         Application::PlayTopologyProfile draft_;
+        Page page_{Page::Profile};
+        ConditionFields conditions_;
         int selected_{-1};
         int kind_{};
         int clients_{};

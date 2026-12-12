@@ -1924,6 +1924,60 @@
     "workspace.play_topology.simulation_hint": {
       "text": "References are validated against available preview capabilities before launch."
     },
+    "workspace.play_topology.preset_id": {
+      "text": "Preset ID"
+    },
+    "workspace.play_topology.project_conditions": {
+      "text": "Project conditions"
+    },
+    "workspace.play_topology.user_conditions": {
+      "text": "My conditions"
+    },
+    "workspace.play_topology.preset_hint": {
+      "text": "Save a network profile with a nonzero preset ID to edit its conditions. Profiles sharing that ID use the same conditions."
+    },
+    "workspace.play_topology.project_hint": {
+      "text": "Project defaults apply unless this machine has its own conditions for this ID."
+    },
+    "workspace.play_topology.override_hint": {
+      "text": "These conditions override project defaults on this machine only."
+    },
+    "workspace.play_topology.latency": {
+      "text": "Latency (ticks)"
+    },
+    "workspace.play_topology.jitter": {
+      "text": "Jitter (± ticks)"
+    },
+    "workspace.play_topology.loss": {
+      "text": "Loss per 10,000"
+    },
+    "workspace.play_topology.duplicate": {
+      "text": "Duplicates per 10,000"
+    },
+    "workspace.play_topology.reorder": {
+      "text": "Reorders per 10,000"
+    },
+    "workspace.play_topology.bandwidth": {
+      "text": "Bandwidth (bytes/tick)"
+    },
+    "workspace.play_topology.rates_hint": {
+      "text": "Use whole numbers. Rates range from 0 to 10,000. Zero bandwidth means unlimited."
+    },
+    "workspace.play_topology.invalid_conditions": {
+      "text": "Check the rates and enter nonnegative values. Bandwidth and the sum of latency and jitter must each fit in 32 bits."
+    },
+    "workspace.play_topology.preset_limit": {
+      "text": "This list already contains 16 presets. Remove one before adding another."
+    },
+    "workspace.play_topology.remove_conditions": {
+      "text": "Remove conditions"
+    },
+    "workspace.play_topology.save_conditions": {
+      "text": "Save conditions"
+    },
+    "workspace.play_topology.back": {
+      "text": "Back to profile"
+    },
     "workspace.play_topology.user_hint": {
       "text": "Machine-local port overrides are stored separately and never change project defaults."
     },

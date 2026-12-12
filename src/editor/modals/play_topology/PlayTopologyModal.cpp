@@ -1,13 +1,14 @@
 #include "editor/modals/play_topology/PlayTopologyModal.h"
 
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
 #include <algorithm>
 #include <charconv>
+#include <limits>
 
 namespace Horo::Editor {
     namespace {
@@ -68,13 +69,8 @@ namespace Horo::Editor {
     Result<void> PlayTopologyModal::OnOpen(EditorModalContext &) {
         if (!store_)
             return Result<void>::Failure(MakeError(GuiLive::HostSymbol<&Application::PlayTopologyErrors::Disabled>()));
-        auto loaded = store_->Reload();
-        loaded_ = loaded.HasValue();
-        if (loaded_) {
-            projection_ = store_->Project();
-            Select(projection_.profiles.empty() ? -1 : 0);
-        } else
-            errorKey_ = ErrorKey(loaded.ErrorValue());
+        loaded_ = false;
+        Reload();
         return Result<void>::Success();
     }
 
@@ -89,6 +85,7 @@ namespace Horo::Editor {
 
     /** @brief Replace the transient draft from one immutable projection; cancellation never persists it. */
     void PlayTopologyModal::Select(const int index) {
+        page_ = Page::Profile;
         selected_ = index;
         draft_ = {};
         if (index >= 0 && static_cast<std::size_t>(index) < projection_.profiles.size())
@@ -182,6 +179,138 @@ namespace Horo::Editor {
         ImGui::EndDisabled();
     }
 
+    /** @brief A draft must refer to the selected saved network profile before separate preset writes are available. */
+    bool PlayTopologyModal::HasPresetTarget() const {
+        return loaded_ && selected_ >= 0 && draft_.kind != Application::PlayTopologyKind::Standalone &&
+               kind_ == static_cast<int>(draft_.kind) && draft_.simulationPreset != 0 && Identity(simulation_) == draft_.simulationPreset;
+    }
+
+    /** @brief Choose one immutable catalog without merging machine overrides into project defaults. */
+    const std::vector<Application::PlayConditionPreset> &PlayTopologyModal::Presets() const {
+        return page_ == Page::UserConditions ? user_.presets : projection_.presets;
+    }
+
+    /** @brief Match the saved preset identity, which may be shared by multiple profiles. */
+    const Application::PlayConditionPreset *PlayTopologyModal::SavedConditions() const {
+        const auto &list = Presets();
+        const auto found = std::ranges::find(list, draft_.simulationPreset, &Application::PlayConditionPreset::id);
+        return found == list.end() ? nullptr : &*found;
+    }
+
+    /** @brief Begin an isolated edit. Returning to the profile discards these fields without saving either document. */
+    void PlayTopologyModal::EditConditions(const Page page) {
+        if (!HasPresetTarget())
+            return;
+        page_ = page;
+        const auto *saved = SavedConditions();
+        const auto value = saved ? *saved : Application::PlayConditionPreset{};
+        conditions_ = {std::to_string(value.latencyTicks),          std::to_string(value.jitterTicks),
+                       std::to_string(value.lossPerTenThousand),    std::to_string(value.duplicatePerTenThousand),
+                       std::to_string(value.reorderPerTenThousand), std::to_string(value.bandwidthBytesPerTick)};
+        errorKey_.clear();
+    }
+
+    /** @brief Preserve unsigned transport ranges and reject empty, overflowing or partially parsed fields. */
+    std::optional<Application::PlayConditionPreset> PlayTopologyModal::Conditions() const {
+        Application::PlayConditionPreset value{.id = draft_.simulationPreset};
+        const auto parse = []<typename Number>(const std::string &text, Number &field, const std::uint32_t limit) {
+            const auto number = Identity(text);
+            if (text.empty() || !number || *number > limit)
+                return false;
+            field = static_cast<Number>(*number);
+            return true;
+        };
+        constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
+        if (!parse(conditions_.latency, value.latencyTicks, maximum) ||
+            !parse(conditions_.jitter, value.jitterTicks, maximum - value.latencyTicks) ||
+            !parse(conditions_.loss, value.lossPerTenThousand, 10000) ||
+            !parse(conditions_.duplicate, value.duplicatePerTenThousand, 10000) ||
+            !parse(conditions_.reorder, value.reorderPerTenThousand, 10000) ||
+            !parse(conditions_.bandwidth, value.bandwidthBytesPerTick, maximum))
+            return std::nullopt;
+        return value;
+    }
+
+    /** @brief Require an explicit save and reject unchanged records, stale retries and additions beyond the document limit. */
+    bool PlayTopologyModal::CanSaveConditions() const {
+        if (page_ == Page::Profile || !HasPresetTarget() || errorKey_ == "stale")
+            return false;
+        const auto *saved = SavedConditions();
+        if (conditions_.remove)
+            return saved != nullptr;
+        const auto value = Conditions();
+        return value && (saved ? *saved != *value : Presets().size() < 16);
+    }
+
+    /** @brief Edit only inert numeric conditions. The preview owner retains seed, revision, capabilities and activation. */
+    void PlayTopologyModal::DrawConditions() {
+        const auto &fonts = context_.theme.fonts;
+        const bool user = page_ == Page::UserConditions;
+        Ui::FieldLabel(Text(user ? "user_conditions" : "project_conditions").c_str(), fonts);
+        Ui::Hint(Text(user ? "override_hint" : "project_hint").c_str(), fonts);
+        Ui::FieldLabel(Text("preset_id").c_str(), fonts);
+        Ui::Hint(simulation_.c_str(), fonts);
+        if (SavedConditions())
+            (void)Ui::CheckboxControl(Text("remove_conditions").c_str(), &conditions_.remove, fonts);
+        else if (Presets().size() >= 16) {
+            Ui::ErrorText(Text("preset_limit").c_str(), fonts);
+            return;
+        }
+        const auto field = [this, &fonts](const char *key, const char *id, std::string &text) {
+            Ui::FieldLabel(Text(key).c_str(), fonts);
+            (void)Ui::InputTextControl(id, text, 21, fonts);
+        };
+        ImGui::BeginDisabled(conditions_.remove);
+        FieldPair("##ConditionTiming", [&] {
+            field("latency", "##ConditionLatency", conditions_.latency);
+        }, [&] {
+            field("jitter", "##ConditionJitter", conditions_.jitter);
+        });
+        FieldPair("##ConditionRates", [&] {
+            field("loss", "##ConditionLoss", conditions_.loss);
+        }, [&] {
+            field("duplicate", "##ConditionDuplicate", conditions_.duplicate);
+        });
+        FieldPair("##ConditionLink", [&] {
+            field("reorder", "##ConditionReorder", conditions_.reorder);
+        }, [&] {
+            field("bandwidth", "##ConditionBandwidth", conditions_.bandwidth);
+        });
+        Ui::Hint(Text("rates_hint").c_str(), fonts);
+        ImGui::EndDisabled();
+        if (!conditions_.remove && !Conditions())
+            Ui::ErrorText(Text("invalid_conditions").c_str(), fonts);
+    }
+
+    /** @brief Publish only the selected ID and scope through the store. A failed write preserves the draft and projections. */
+    void PlayTopologyModal::SaveConditions() {
+        if (!CanSaveConditions())
+            return;
+        auto list = Presets();
+        std::erase_if(list, [this](const auto &entry) {
+            return entry.id == draft_.simulationPreset;
+        });
+        if (!conditions_.remove)
+            list.push_back(Conditions().value());
+        if (page_ == Page::UserConditions) {
+            auto saved = store_->SaveUserPresets(user_.revision, std::move(list));
+            if (saved.HasError()) {
+                errorKey_ = ErrorKey(saved.ErrorValue());
+                return;
+            }
+            user_ = std::move(saved).Value();
+        } else {
+            auto saved = store_->SaveProjectPresets(projection_.revision, std::move(list));
+            if (saved.HasError()) {
+                errorKey_ = ErrorKey(saved.ErrorValue());
+                return;
+            }
+            projection_ = std::move(saved).Value();
+        }
+        page_ = Page::Profile;
+        errorKey_.clear();
+    }
+
     /** @brief Commit one portable profile; retain draft and projection when persistence fails. */
     void PlayTopologyModal::SaveProject() {
         const auto profile = Draft();
@@ -229,6 +358,16 @@ namespace Horo::Editor {
                         .font = fonts.sans}))
             Select(-1);
         DrawFields();
+        Ui::Hint(Text("preset_hint").c_str(), fonts);
+        const auto action = [this, &fonts](const char *key, const Page page) {
+            if (Ui::Button({.label = Text(key).c_str(),
+                            .variant = Ui::ButtonVariant::Secondary,
+                            .enabled = HasPresetTarget(),
+                            .font = fonts.sans}))
+                EditConditions(page);
+        };
+        action("project_conditions", Page::ProjectConditions);
+        action("user_conditions", Page::UserConditions);
     }
 
     /** @brief Keeps measured save/close actions bounded and right aligned, stacking only on narrow viewports. */
@@ -236,19 +375,31 @@ namespace Horo::Editor {
         const auto &fonts = context_.theme.fonts;
         const auto metrics = DesignSystem::MetricsFor(Theme::GetActiveTokens(), Ui::ComponentSize::Medium);
         Theme::ScopedTextStyle text(fonts.sans, metrics.fontSize, Theme::FontPx::Sans);
-        const float closeWidth = ImGui::CalcTextSize(Text("close").c_str()).x + metrics.paddingX * 2;
-        const float saveWidth = ImGui::CalcTextSize(Text("save_project").c_str()).x + metrics.paddingX * 2;
+        const bool editing = page_ != Page::Profile;
+        const auto &closeText = Text(editing ? "back" : "close");
+        const auto &saveText = Text(editing ? "save_conditions" : "save_project");
+        const float closeWidth = ImGui::CalcTextSize(closeText.c_str()).x + metrics.paddingX * 2;
+        const float saveWidth = ImGui::CalcTextSize(saveText.c_str()).x + metrics.paddingX * 2;
         const float total = closeWidth + saveWidth + ImGui::GetStyle().ItemSpacing.x;
         const bool stacked = total > ImGui::GetContentRegionAvail().x;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0F, ImGui::GetContentRegionAvail().x - (stacked ? closeWidth : total)));
-        const bool close = Ui::Button({.label = Text("close").c_str(), .variant = Ui::ButtonVariant::Secondary, .font = fonts.sans});
+        const bool close = Ui::Button({.label = closeText.c_str(), .variant = Ui::ButtonVariant::Secondary, .font = fonts.sans});
         if (stacked)
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0F, ImGui::GetContentRegionAvail().x - saveWidth));
         else
             ImGui::SameLine();
-        if (Ui::Button({.label = Text("save_project").c_str(), .enabled = loaded_ && Draft().has_value(), .font = fonts.sans}))
-            SaveProject();
-        return close;
+        const bool enabled = editing ? CanSaveConditions() : loaded_ && Draft().has_value();
+        if (Ui::Button({.label = saveText.c_str(), .enabled = enabled, .font = fonts.sans})) {
+            if (editing)
+                SaveConditions();
+            else
+                SaveProject();
+        }
+        if (close && editing) {
+            page_ = Page::Profile;
+            errorKey_.clear();
+        }
+        return close && !editing;
     }
 
     /** @brief Replace the portable profile projection only after complete successful reloading. */
@@ -257,6 +408,7 @@ namespace Horo::Editor {
         if (loaded.HasValue()) {
             loaded_ = true;
             projection_ = store_->Project();
+            user_ = store_->User();
             Select(projection_.profiles.empty() ? -1 : 0);
         } else
             errorKey_ = ErrorKey(loaded.ErrorValue());
@@ -278,11 +430,14 @@ namespace Horo::Editor {
                                    context_.theme.fonts);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{20, 14});
         // Reserve the scroll lane before the first layout, including narrow stacked forms.
-        ImGui::BeginChild("##TopologyBody", {0, shell.BodyHeight()}, false,
+        ImGui::BeginChild(page_ == Page::Profile ? "##TopologyBody" : "##ConditionBody", {0, shell.BodyHeight()}, false,
                           ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_AlwaysVerticalScrollbar);
         ImGui::PushTextWrapPos(0);
         ImGui::BeginDisabled(!loaded_);
-        DrawProject();
+        if (page_ == Page::Profile)
+            DrawProject();
+        else
+            DrawConditions();
         ImGui::EndDisabled();
         if (!errorKey_.empty()) {
             Ui::ErrorText(Text(errorKey_.c_str()).c_str(), context_.theme.fonts);

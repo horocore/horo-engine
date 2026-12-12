@@ -59,6 +59,65 @@ namespace {
             ImGui::Render();
         }
 
+        /** @brief Locate the active child even while the previous page remains cached by ImGui. */
+        ImGuiWindow *Window(std::string_view suffix) const {
+            for (auto *window : ImGui::GetCurrentContext()->Windows)
+                if (window->Active && std::string_view{window->Name}.find(suffix) != std::string_view::npos)
+                    return window;
+            return nullptr;
+        }
+
+        /** @brief Drive the actual localized shared control, scrolling the body to its trailing actions if requested. */
+        void Activate(const char *child, const char *key, bool bottom = false) {
+            auto *window = Window(child);
+            REQUIRE(window);
+            ImGui::SetScrollY(window, bottom ? window->ScrollMax.y : 0.0F);
+            Draw();
+            const auto &label = localization.Get("editor", std::string{"workspace.play_topology."} + key);
+            ImGui::ActivateItemByID(window->GetID(label.c_str()));
+            Draw();
+            Draw();
+        }
+
+        /** @brief Seed distinct project and machine documents through the application command boundary. */
+        void Seed(std::uint64_t preset = 21) {
+            Application::PlayTopologyStore store(files, root / "project.json", root / "user.json");
+            REQUIRE(store.Reload().HasValue());
+            const Application::PlayTopologyProfile profile{1,
+                                                           "Preview",
+                                                           Application::PlayTopologyKind::Listen,
+                                                           1,
+                                                           1,
+                                                           "assets/scenes/main.horo",
+                                                           Network::NetworkTransportProviderId::Create(17).Value(),
+                                                           7777,
+                                                           preset};
+            REQUIRE(store.SaveProfile(1, profile).HasValue());
+            REQUIRE(store.SaveProjectPresets(2, {{9, 1}, {21, 7, 3, 200, 300, 400, 1024}}).HasValue());
+            REQUIRE(store.SaveUserPresets(1, {{9, 2}}).HasValue());
+            Open();
+            Draw();
+            Draw();
+        }
+
+        /** @brief Focus a numeric control at the top of the narrow layout and replace its decimal value. */
+        void EditLatency(const char *expected, const char *replacement) {
+            auto *body = Window("##ConditionBody");
+            REQUIRE(body);
+            ImGui::SetScrollY(body, 0.0F);
+            Draw();
+            const auto id = body->GetID("##ConditionLatency");
+            ImGui::ActivateItemByID(id);
+            Draw();
+            auto *input = ImGui::GetInputTextState(id);
+            REQUIRE(input);
+            REQUIRE(std::string_view(input->TextA.Data) == expected);
+            input->SelectAll();
+            ImGui::GetIO().AddInputCharactersUTF8(replacement);
+            Draw();
+            REQUIRE(std::string_view(input->TextA.Data) == replacement);
+        }
+
         EngineDataBus engineEvents;
         EditorDataBus editorEvents;
         LocalizationService localization;
@@ -78,7 +137,32 @@ TEST_CASE("Play profile modal supports narrow localized cancelled and shutdown l
     for (const auto *locale : {"en-US", "tr-TR"}) {
         REQUIRE(harness.localization.Prepare(LocaleTag{locale}));
         REQUIRE(harness.localization.ActivatePrepared());
-        for (const auto *key : {"title", "invalid", "stale", "storage", "save_project", "save_user", "user_hint", "clients"})
+        for (const auto *key : {"title",
+                                "invalid",
+                                "stale",
+                                "storage",
+                                "save_project",
+                                "save_user",
+                                "user_hint",
+                                "clients",
+                                "project_conditions",
+                                "user_conditions",
+                                "preset_id",
+                                "preset_hint",
+                                "project_hint",
+                                "override_hint",
+                                "latency",
+                                "jitter",
+                                "loss",
+                                "duplicate",
+                                "reorder",
+                                "bandwidth",
+                                "rates_hint",
+                                "invalid_conditions",
+                                "preset_limit",
+                                "remove_conditions",
+                                "save_conditions",
+                                "back"})
             CHECK_FALSE(harness.localization.Get("editor", std::string{"workspace.play_topology."} + key).starts_with("[missing:"));
         harness.Open();
         harness.Draw();
@@ -168,5 +252,92 @@ TEST_CASE("Play profile form uses padded responsive columns and compact footer a
             CHECK_FALSE(std::filesystem::exists(harness.root / "project.json"));
             CHECK_FALSE(std::filesystem::exists(harness.root / "user.json"));
         }
+    }
+}
+
+TEST_CASE("Custom preview conditions edit only the chosen scope and preserve other preset identities",
+          "[editor][gui][network][play_topology]") {
+    for (const auto *locale : {"en-US", "tr-TR"}) {
+        Harness harness;
+        REQUIRE(harness.localization.Prepare(LocaleTag{locale}));
+        REQUIRE(harness.localization.ActivatePrepared());
+        harness.Seed();
+        Application::PlayTopologyStore disk(harness.files, harness.root / "project.json", harness.root / "user.json");
+        REQUIRE(disk.Reload().HasValue());
+        const auto project = disk.Project();
+        const auto user = disk.User();
+
+        harness.Activate("##TopologyBody", "project_conditions", true);
+        REQUIRE(harness.Window("##ConditionBody"));
+        CHECK(harness.Window("##ConditionBody")->ScrollMax.x == 0);
+        harness.EditLatency("7", "4294967295");
+        harness.Activate("##ModalFooter", "save_conditions");
+        REQUIRE(harness.Window("##ConditionBody"));
+        REQUIRE(disk.Reload().HasValue());
+        CHECK(disk.Project() == project);
+        harness.EditLatency("4294967295", "11");
+        harness.Activate("##ModalFooter", "save_conditions");
+        REQUIRE(harness.Window("##TopologyBody"));
+        REQUIRE(disk.Reload().HasValue());
+        auto changed = project;
+        ++changed.revision;
+        changed.presets.back().latencyTicks = 11;
+        CHECK(disk.Project() == changed);
+        CHECK(disk.User() == user);
+
+        harness.Activate("##TopologyBody", "user_conditions", true);
+        harness.EditLatency("0", "12");
+        harness.Activate("##ModalFooter", "back");
+        REQUIRE(disk.Reload().HasValue());
+        CHECK(disk.User() == user);
+        harness.Activate("##TopologyBody", "user_conditions", true);
+        harness.EditLatency("0", "13");
+        harness.Activate("##ModalFooter", "save_conditions");
+        REQUIRE(disk.Reload().HasValue());
+        auto local = user;
+        ++local.revision;
+        local.presets.push_back({21, 13});
+        CHECK(disk.User() == local);
+        CHECK(disk.Project() == changed);
+
+        harness.Activate("##TopologyBody", "user_conditions", true);
+        harness.Activate("##ConditionBody", "remove_conditions");
+        REQUIRE(disk.Reload().HasValue());
+        CHECK(disk.User() == local);
+        harness.Activate("##ModalFooter", "save_conditions");
+        REQUIRE(disk.Reload().HasValue());
+        CHECK(disk.User().presets == user.presets);
+        CHECK(disk.Project() == changed);
+    }
+}
+
+TEST_CASE("A stale preset edit keeps its draft until explicit reload and never overwrites external changes",
+          "[editor][gui][network][play_topology]") {
+    Harness harness;
+    harness.Seed();
+    harness.Activate("##TopologyBody", "project_conditions", true);
+    harness.EditLatency("7", "8");
+    Application::PlayTopologyStore other(harness.files, harness.root / "project.json", harness.root / "user.json");
+    REQUIRE(other.Reload().HasValue());
+    const auto published = other.SaveProjectPresets(other.Project().revision, {{21, 15}}).Value();
+    harness.Activate("##ModalFooter", "save_conditions");
+    harness.EditLatency("8", "9");
+    REQUIRE(other.Reload().HasValue());
+    CHECK(other.Project() == published);
+    harness.Activate("##ConditionBody", "reload", true);
+    harness.Activate("##TopologyBody", "project_conditions", true);
+    harness.EditLatency("15", "16");
+    REQUIRE(harness.modalHost.RequestCloseAllForShutdown().HasValue());
+    REQUIRE(other.Reload().HasValue());
+    CHECK(other.Project() == published);
+}
+
+TEST_CASE("A network profile without a preset cannot accidentally author conditions", "[editor][gui][network][play_topology]") {
+    Harness harness;
+    harness.Seed(0);
+    for (const auto *action : {"project_conditions", "user_conditions"}) {
+        harness.Activate("##TopologyBody", action, true);
+        CHECK_FALSE(harness.Window("##ConditionBody"));
+        CHECK(harness.Window("##TopologyBody"));
     }
 }
