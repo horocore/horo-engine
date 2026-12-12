@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Ui/UiAccessibilityReview.h"
 
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "UiAccessibilityPolicy.h"
 
 #include <algorithm>
 #include <limits>
@@ -16,6 +17,17 @@ namespace Horo::Runtime::Ui {
             }
             std::copy(source.begin(), source.end(), target.begin());
             bytes = static_cast<std::uint16_t>(source.size());
+        }
+
+        /** @brief Controls may publish a range or check state without duplicating it in the optional typed value. */
+        UiAccessibilityValue ReviewValue(const UiAccessibilityNode &node) noexcept {
+            if (node.value.kind != UiAccessibilityValueKind::None)
+                return node.value;
+            if (node.hasRange)
+                return {.kind = UiAccessibilityValueKind::Number, .number = node.range.current};
+            if (AccessibilityInternal::AllowsChecked(node.role))
+                return {.kind = UiAccessibilityValueKind::Boolean, .boolean = node.state.Has(UiAccessibilityStateFlag::Checked)};
+            return {};
         }
 
         /** @brief Copies one validated event under the journal's text disclosure policy. */
@@ -43,13 +55,14 @@ namespace Horo::Runtime::Ui {
             if (change.kind != UiAccessibilityChangeKind::Removed && entry.node.IsValid()) {
                 const auto node = snapshot.Get(entry.node).Value();
                 entry.role = node.role;
-                entry.valueKind = node.value.kind;
+                const auto value = ReviewValue(node);
+                entry.valueKind = value.kind;
                 if (captureText) {
-                    entry.boolean = node.value.boolean;
-                    entry.integer = node.value.integer;
-                    entry.number = node.value.number;
+                    entry.boolean = value.boolean;
+                    entry.integer = value.integer;
+                    entry.number = value.number;
                     CopyText(snapshot.Text(node.name), entry.name, entry.nameBytes, entry.textOmitted);
-                    text = snapshot.Text(node.value.text);
+                    text = snapshot.Text(value.text);
                 }
             }
             if (captureText) {

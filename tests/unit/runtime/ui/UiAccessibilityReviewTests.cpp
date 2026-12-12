@@ -149,6 +149,44 @@ namespace Horo::Runtime::Ui {
         REQUIRE(log.Entry(0) == nullptr);
     }
 
+    TEST_CASE("Accessibility review captures range and checked state updates without requiring duplicate scalar values",
+              "[runtime_ui][accessibility][review]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        auto publisher = MakePublisher(tree);
+        ProjectionFixture fixture;
+        auto &slider = fixture.nodes[2];
+        auto &toggle = fixture.nodes[3];
+        slider.value = {};
+        toggle.role = UiAccessibilityRole::Toggle;
+        toggle.actions = {};
+        const auto initial = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        REQUIRE(publisher.Publish(initial).HasValue());
+        UiAccessibilityReviewLog log;
+        log.SetEnabled(true, true);
+        REQUIRE(log.Record(initial, publisher).Value() == 4);
+        CHECK(log.Entry(2)->valueKind == UiAccessibilityValueKind::Number);
+        CHECK(log.Entry(2)->number == 0.5);
+        CHECK(log.Entry(3)->valueKind == UiAccessibilityValueKind::Boolean);
+        CHECK_FALSE(log.Entry(3)->boolean);
+
+        slider.range.current = 0.75;
+        toggle.state = UiAccessibilityStateFlag::Checked;
+        const auto changed = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+        REQUIRE(publisher.Publish(changed).HasValue());
+        REQUIRE(log.Record(changed, publisher).Value() == 2);
+        CHECK(log.Entry(4)->number == 0.75);
+        CHECK(log.Entry(5)->boolean);
+        CHECK(log.Entry(2)->number == 0.5);
+        CHECK_FALSE(log.Entry(3)->boolean);
+
+        log.SetEnabled(true);
+        REQUIRE(log.Record(changed, publisher).Value() == 2);
+        CHECK(log.Entry(0)->number == 0.0);
+        CHECK_FALSE(log.Entry(1)->boolean);
+        CHECK(log.Entry(1)->Name().empty());
+    }
+
     TEST_CASE("Accessibility QA preserves announcement identity and priority without text consent",
               "[runtime_ui][accessibility][review]") {
         auto tree = MakeTree();
