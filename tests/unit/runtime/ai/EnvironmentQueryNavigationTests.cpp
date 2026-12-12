@@ -400,6 +400,112 @@ namespace Horo::AI {
             }
         };
 
+        /** @brief Reports a nearby point and accepts paths only in provider-local meters. */
+        struct LocalQueryBackend final : INavigationQueryBackend {
+            NavigationProviderCapabilities Capabilities() const noexcept override {
+                return MakeAvailableGroundedQueryCapabilities(1, Request().requirement.limits, 1);
+            }
+
+            Result<NavigationSamplePositionResult> SamplePosition(const NavigationSamplePositionRequest &request,
+                                                                  const CancellationToken &) const override {
+                if (request.center != Math::Vec3{1, 2, -3})
+                    return Result<NavigationSamplePositionResult>::Failure(MakeError(NavigationErrors::NoNavigationData));
+                return Result<NavigationSamplePositionResult>::Success(
+                    NavigationSamplePositionResult{{{.position = {2, 2, -3}, .provenance = {request.world, request.topology, {}, 1}}}});
+            }
+
+            Result<NavigationPath> FindPath(const NavigationPathRequest &request, const CancellationToken &) const override {
+                if (request.start != Math::Vec3{1, 2, -3} || request.destination != Math::Vec3{2, 2, -3})
+                    return Result<NavigationPath>::Failure(MakeError(NavigationErrors::NoNavigationData));
+                NavigationPath path;
+                path.sourceGeneration = request.topology;
+                path.status = NavigationPathStatus::Reachable;
+                path.points = {request.start, request.destination};
+                return Result<NavigationPath>::Success(std::move(path));
+            }
+        };
+
+        /** @brief Exposes one controllable frame over the real path coordinator. */
+        struct LocalQueryOwner final : IQueryNavigationOwner {
+            ProbeOwner provider{std::make_unique<LocalQueryBackend>()};
+            std::array<NavigationPathCaller, 1> callers{Caller()};
+            Math::WorldCoordinate64 origin;
+            std::uint64_t tick{};
+
+            std::optional<QueryNavigationAccess> ReadQueryNavigation(const Runtime::RuntimeSceneView &,
+                                                                     Runtime::EntityRef) const noexcept override {
+                return QueryNavigationAccess{provider.world,
+                                             provider.coordinator.ObservePathRequests(),
+                                             Current(callers, tick),
+                                             callers.front(),
+                                             Request().filter,
+                                             Request().requirement,
+                                             20,
+                                             origin};
+            }
+        };
+
+        TEST_CASE("EQS surface samples and paths share one exact provider origin", "[unit][ai][navigation][eqs][origin]") {
+            using Math::WorldCoordinate64;
+            constexpr std::int64_t base = 9'000'000'000'000'000'000LL;
+            LocalQueryOwner owner;
+            owner.origin = WorldCoordinate64::FromMillimeters(base, -1000, -base);
+            const auto scene = QueryTestSupport::MakeScene();
+            const auto view = scene->View();
+            auto context = QueryTestSupport::Source(view);
+            context.querierLocation = WorldCoordinate64::FromMillimeters(base + 1000, 1000, -base - 3000);
+            const auto registry = CaptureBuiltinQuerySchema().Value();
+            const auto stage = QueryStageId::Create(24).Value();
+            const auto surface = CreateBuiltinNavigationSurfaceQuery(QueryId::Create(21).Value(), QueryStageId::Create(22).Value(),
+                                                                     QueryResultSchemaId::Create(23).Value(), "Surface", {2000, 4}, 2);
+            REQUIRE(surface.HasValue());
+            const auto asset = AddBuiltinPointNavigationTest(surface.Value(), stage);
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry);
+            REQUIRE(plan.HasValue());
+            QueryContextCapture capture;
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry).Value();
+            const auto contexts = capture.Capture(plan.Value(), registry, providers, view, context);
+            REQUIRE(contexts.HasValue());
+            const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}}, contexts.Value()};
+            const QueryExecutionSettings settings{0, 20, 4, 2, 100};
+            const auto live =
+                CaptureBuiltinNavigationSurfaceGenerator(plan.Value(), registry, view, context.querier, inputs, settings, owner);
+            REQUIRE(live.HasValue());
+            auto test =
+                PrepareBuiltinPointNavigationTest(plan.Value(), registry, view, context.querier, inputs, settings, owner, &live.Value());
+            REQUIRE(test.HasValue());
+            auto &source = *test.Value().source;
+            std::array<QueryGeneratedItem, 4> items{};
+            const QueryGeneratorOutput output{live.Value().provenance, items.size(), items};
+            const auto generated = source.Generate(inputs, output);
+            REQUIRE(generated.HasValue());
+            REQUIRE(generated.Value().itemCount == 1);
+            CHECK(items[0] == QueryGeneratedItem{WorldCoordinate64::FromMillimeters(base + 2000, 1000, -base - 3000)});
+
+            // Reject lost millimeter precision before submission and keep the probe available for the next candidate.
+            const auto distant = WorldCoordinate64::FromMillimeters(base + 100'000'001, 1000, -base - 3000);
+            QueryTestSupport::ExpectError(source.StartTest(inputs, stage, distant), Math::WorldCoordinateErrors::CoordinateOutOfRange);
+            CHECK(owner.provider.coordinator.IsDrained());
+            REQUIRE(source.StartTest(inputs, stage, items[0]).Value());
+            owner.provider.Complete(owner.callers, 1);
+            owner.tick = 1;
+            SECTION("the same frame accepts a completed path") {
+                const auto result = source.PollTest();
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value());
+                CHECK(result.Value()->filter == true);
+            }
+            SECTION("changing the offset without advancing the revision cannot alias retained work") {
+                owner.origin = {};
+                CHECK_FALSE(source.IsCurrent(inputs));
+                QueryTestSupport::ExpectError(source.PollTest(), NavigationErrors::StaleSnapshot);
+                const auto retained = items;
+                QueryTestSupport::ExpectError(source.Generate(inputs, output), NavigationErrors::StaleSnapshot);
+                CHECK(items == retained);
+            }
+        }
+
         /** @brief Composes the real query and Navigation reservation APIs against one retained scene authority. */
         class RetirementSource final : public IQueryExecutionSource {
         public:

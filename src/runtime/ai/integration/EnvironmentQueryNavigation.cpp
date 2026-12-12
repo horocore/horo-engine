@@ -66,11 +66,20 @@ namespace Horo::AI {
             return Sample::Success(sample);
         }
 
-        /** @brief Converts canonical global millimeters to the static cooked provider's meter frame. */
-        Math::Vec3 StaticNavigationPoint(const Math::WorldCoordinate64 &point) noexcept {
+        /** @brief Subtracts the exact frame origin before narrowing and refuses points that lose millimeter identity. */
+        Result<Math::Vec3> NavigationPoint(const Math::WorldCoordinate64 &point, const Math::WorldCoordinate64 &origin) {
             const auto axes = point.Millimeters();
-            return {static_cast<float>(static_cast<double>(axes[0]) / 1000.0), static_cast<float>(static_cast<double>(axes[1]) / 1000.0),
-                    static_cast<float>(static_cast<double>(axes[2]) / 1000.0)};
+            const auto base = origin.Millimeters();
+            const auto meters = [&](const std::size_t axis) {
+                const auto high = static_cast<std::uint64_t>(std::max(axes[axis], base[axis]));
+                const auto low = static_cast<std::uint64_t>(std::min(axes[axis], base[axis]));
+                const auto magnitude = static_cast<float>(static_cast<double>(high - low) / 1000.0);
+                return axes[axis] < base[axis] ? -magnitude : magnitude;
+            };
+            const Math::Vec3 local{meters(0), meters(1), meters(2)};
+            if (SurfacePoint(base, local) != point)
+                return Result<Math::Vec3>::Failure(MakeError(Math::WorldCoordinateErrors::CoordinateOutOfRange));
+            return Result<Math::Vec3>::Success(local);
         }
 
         /** @brief Bounded sampling bound to one live cooked Navigation publication and exact Scene querier. */
@@ -92,6 +101,7 @@ namespace Horo::AI {
             Runtime::EntityRef querier_;
             Navigation::NavigationWorldActivationDescriptor activation_;
             Navigation::NavigationOutcomeProvenance root_;
+            Math::WorldCoordinate64 origin_;
             Navigation::NavigationPathCaller caller_;
             Navigation::NavigationSamplePositionRequest request_;
             std::uint64_t capabilityRevision_{};
@@ -100,11 +110,11 @@ namespace Horo::AI {
         class PointNavigationSource final : public IQueryExecutionSource {
         public:
             PointNavigationSource(BuiltinPointNavigationPlan plan, Runtime::RuntimeSceneView scene, Runtime::EntityRef querier,
-                                  Math::WorldCoordinate64 start, std::uint64_t deadline, const IQueryNavigationOwner &owner,
+                                  Math::Vec3 start, std::uint64_t deadline, const IQueryNavigationOwner &owner,
                                   const QueryNavigationAccess &access)
-                : plan_(plan), scene_(scene), querier_(querier), start_(StaticNavigationPoint(start)), deadline_(deadline), owner_(owner),
-                  activation_(access.publication.activation), root_(access.publication.source), caller_(access.caller),
-                  filter_(access.filter), probe_(access.requests) {}
+                : plan_(plan), scene_(scene), querier_(querier), start_(start), deadline_(deadline), owner_(owner),
+                  activation_(access.publication.activation), root_(access.publication.source), origin_(access.origin),
+                  caller_(access.caller), filter_(access.filter), probe_(access.requests) {}
 
             bool IsCurrent(const QueryExecutionInputs &inputs) const noexcept override {
                 return inputs.contexts->MatchesScene(scene_) && plan_.candidates.IsCurrent(scene_) && CurrentAccess().has_value();
@@ -124,12 +134,15 @@ namespace Horo::AI {
                 const auto tick = current->publication.tick;
                 if (tick >= deadline_)
                     return Result<bool>::Success(false);
+                const auto destination = NavigationPoint(*point, origin_);
+                if (destination.HasError())
+                    return Result<bool>::Failure(destination.ErrorValue());
                 const auto deadline = tick + std::min(current->deadlineTicks, deadline_ - tick);
                 Navigation::NavigationPathSubmission submission{.caller = caller_,
                                                                 .request = {.world = root_.world,
                                                                             .topology = root_.topology,
                                                                             .start = start_,
-                                                                            .destination = StaticNavigationPoint(*point),
+                                                                            .destination = destination.Value(),
                                                                             .filter = current->filter,
                                                                             .requirement = current->requirement},
                                                                 .source = root_,
@@ -169,7 +182,7 @@ namespace Horo::AI {
             std::optional<QueryNavigationAccess> CurrentAccess() const noexcept {
                 const auto access = owner_.ReadQueryNavigation(scene_, querier_);
                 if (!access || access->publication.activation != activation_ || !SameRoot(access->publication.source, root_) ||
-                    access->caller != caller_ || access->filter != filter_)
+                    access->origin != origin_ || access->caller != caller_ || access->filter != filter_)
                     return std::nullopt;
                 return access;
             }
@@ -182,6 +195,7 @@ namespace Horo::AI {
             const IQueryNavigationOwner &owner_;
             Navigation::NavigationWorldActivationDescriptor activation_;
             Navigation::NavigationOutcomeProvenance root_;
+            Math::WorldCoordinate64 origin_;
             Navigation::NavigationPathCaller caller_;
             Navigation::NavigationFilterId filter_;
             QueryNavigationProbe probe_;
@@ -267,19 +281,18 @@ namespace Horo::AI {
         surface.root_ = publication.source;
         surface.caller_ = access->caller;
         surface.capabilityRevision_ = capabilities.revision;
-        // Both product hosts use the cooked static Navigation frame measured from global zero.
-        surface.request_ = {publication.source.world,
-                            publication.source.topology,
-                            StaticNavigationPoint(center),
-                            radius,
-                            {kind, quality, limits}};
+        surface.origin_ = access->origin;
+        const auto local = NavigationPoint(center, surface.origin_);
+        if (local.HasError())
+            return Bound::Failure(local.ErrorValue());
+        surface.request_ = {publication.source.world, publication.source.topology, local.Value(), radius, {kind, quality, limits}};
         return Bound::Success(std::move(surface));
     }
 
     std::optional<QueryNavigationAccess> BoundQueryNavigationSurface::CurrentAccess(const Runtime::RuntimeSceneView &scene) const noexcept {
         const auto access = owner_->ReadQueryNavigation(scene, querier_);
         if (!access || access->publication.activation != activation_ || !SameRoot(access->publication.source, root_) ||
-            access->caller != caller_ || access->requirement.quality != request_.requirement.quality)
+            access->origin != origin_ || access->caller != caller_ || access->requirement.quality != request_.requirement.quality)
             return std::nullopt;
         return access;
     }
@@ -322,7 +335,7 @@ namespace Horo::AI {
         }
         auto completed = root_;
         completed.completionTick = access->publication.tick;
-        return GenerateQueryNavigationSurface({samples.Value(), completed, {}}, current->publication, output);
+        return GenerateQueryNavigationSurface({samples.Value(), completed, origin_}, current->publication, output);
     }
 
     Result<LivePointQueryGenerator> CaptureBuiltinNavigationSurfaceGenerator(
@@ -495,8 +508,11 @@ namespace Horo::AI {
         if (access->deadlineTicks == 0 || !access->filter.IsValid() || !access->publication.activation.IsValid())
             return Admission::Failure(MakeError(Navigation::NavigationErrors::CapabilityDescriptorInvalid));
 
+        const auto local = NavigationPoint(*start, access->origin);
+        if (local.HasError())
+            return Admission::Failure(local.ErrorValue());
         auto source =
-            std::make_unique<PointNavigationSource>(captured.Value(), scene, querier, *start, settings.deadlineTick, owner, *access);
+            std::make_unique<PointNavigationSource>(captured.Value(), scene, querier, local.Value(), settings.deadlineTick, owner, *access);
         const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.Value().candidates));
         return Admission::Success({captured.Value().generator, captured.Value().Rule(), captured.Value().candidates.WorkUnits(), capacity,
                                    settings.testWorkUnits, std::move(source)});
@@ -507,8 +523,12 @@ namespace Horo::AI {
                                                                Navigation::NavigationPathRequest request, QueryStageId stage,
                                                                Math::WorldCoordinate64 start, Math::WorldCoordinate64 destination,
                                                                const CancellationToken &cancellation) {
-        request.start = StaticNavigationPoint(start);
-        request.destination = StaticNavigationPoint(destination);
+        const auto localStart = NavigationPoint(start, {});
+        const auto localDestination = NavigationPoint(destination, {});
+        if (localStart.HasError() || localDestination.HasError())
+            return Result<QueryTestSample>::Failure(localStart.HasError() ? localStart.ErrorValue() : localDestination.ErrorValue());
+        request.start = localStart.Value();
+        request.destination = localDestination.Value();
         const auto path = backend.FindPath(request, cancellation);
         return path.HasValue() ? TranslatePath(path.Value(), stage, request.topology) : Result<QueryTestSample>::Failure(path.ErrorValue());
     }

@@ -92,6 +92,7 @@ namespace Horo::AI {
         Navigation::NavigationFilterId filter;
         Navigation::NavigationQueryRequirement requirement;
         std::uint64_t deadlineTicks{};
+        Math::WorldCoordinate64 origin{}; /**< Global position of provider-local zero at publication.source.originRevision. */
     };
 
     /** @brief Supplies Navigation authority only while the exact Scene owner's query phases are active. */
