@@ -48,8 +48,9 @@ namespace Horo::Application {
     }  // namespace
 
     /** @copydoc VfxEffectImporter::VfxEffectImporter */
-    VfxEffectImporter::VfxEffectImporter(Assets::AssetRegistrySnapshot registry, Decoder decode) noexcept
-        : registry_(std::move(registry)), decode_(std::move(decode)) {}
+    VfxEffectImporter::VfxEffectImporter(Assets::AssetRegistrySnapshot registry, Decoder decode,
+                                         std::vector<EffectNodeSchema> catalog) noexcept
+        : registry_(std::move(registry)), decode_(std::move(decode)), catalog_(std::move(catalog)) {}
 
     /** @copydoc VfxEffectImporter::Import */
     Result<Assets::PreparedAssetImport> VfxEffectImporter::Import(const Assets::AssetImportInput &input,
@@ -69,6 +70,13 @@ namespace Horo::Application {
                 return Imported::Failure(MakeError(Invalid));
             if (decoded.references.size() > MaximumReferences || decoded.editorPayload.size() > MaximumPayloadBytes)
                 return Imported::Failure(MakeError(Assets::AssetSourceErrors::Limit));
+            if (!catalog_.empty() && !decoded.graph)
+                return Imported::Failure(MakeError(Invalid, "The graph decoder must supply the authored topology."));
+            if (decoded.graph) {
+                auto order = PlanEffectGraph(*decoded.graph, catalog_, cancellation);
+                if (order.HasError())
+                    return Imported::Failure(std::move(order).ErrorValue());
+            }
             std::set<Assets::AssetId> dependencies;
             for (const auto &reference : decoded.references) {
                 if (cancellation.IsCancellationRequested())

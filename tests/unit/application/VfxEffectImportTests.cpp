@@ -4,6 +4,7 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "OwnedTestDirectory.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <fstream>
 #include <memory>
@@ -155,5 +156,79 @@ namespace Horo::Application {
             REQUIRE(result.HasError());
             CHECK(result.ErrorValue().code.Value() == "asset.import.effect.invalid");
         }
+    }
+
+    namespace {
+        struct GraphFixture {
+            using enum EffectGraphContext;
+            static constexpr auto particles = EffectPortType::Particles;
+            std::vector<EffectNodeSchema> catalog{
+                {1, 1, Spawn, {}, {{5, particles}, {6, EffectPortType::Scalar}}},
+                {2, 1, Update, {{4, particles, true}}, {{5, particles}}},
+                {3, 1, Output, {{4, particles, true}}, {}}};
+            EffectGraphSource graph{1, {{1, 3, 1, Output, 71}, {4, 2, 1, Update, 42}, {3, 2, 1, Update, 32}, {9, 1, 1, Spawn, 8}},
+                                     {{4, 5, 1, 4, 80}, {3, 5, 4, 4, 81}, {9, 5, 3, 4, 82}}};
+        };
+    }  // namespace
+
+    TEST_CASE("Effect graph import pins its node catalog and preserves the existing effect payload", "[assets][vfx][graph]") {
+        GraphFixture f;
+        const auto plan = PlanEffectGraph(f.graph, f.catalog);
+        REQUIRE(plan.HasValue());
+        CHECK(plan.Value() == std::vector<std::uint32_t>{9, 3, 4, 1});
+        std::ranges::reverse(f.graph.nodes);
+        std::ranges::reverse(f.graph.connections);
+        std::ranges::reverse(f.catalog);
+        CHECK(PlanEffectGraph(f.graph, f.catalog).Value() == plan.Value());
+        const DecodedEffectImport source{{7, 1}, {}, f.graph};
+        const VfxEffectImporter pinned{{}, Decode(source), f.catalog};
+        ++f.catalog.front().version;
+        const VfxEffectImporter replacement{{}, Decode(source), f.catalog};
+        CHECK(replacement.Import({}, {}).HasError());
+        CHECK(pinned.Import({}, {}).Value().editorPayload == source.editorPayload);
+        const VfxEffectImporter missingGraph{{}, Decode({{7}, {}}), f.catalog};
+        CHECK(missingGraph.Import({}, {}).HasError());
+        const VfxEffectImporter missingCatalog{{}, Decode(source)};
+        CHECK(missingCatalog.Import({}, {}).HasError());
+    }
+
+    TEST_CASE("A graph cycle reports an actual cyclic node even when the blocked output sorts first", "[assets][vfx][graph]") {
+        GraphFixture f;
+        f.graph.nodes.pop_back();
+        f.graph.connections.back().sourceNode = 4;
+        const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
+        const auto rejected = importer.Import({}, {});
+        REQUIRE(rejected.HasError());
+        const auto &error = rejected.ErrorValue();
+        CHECK(error.code.Value() == "asset.import.effect.graph");
+        REQUIRE(error.diagnostics.size() == 1);
+        CHECK(error.diagnostics.front().path == "/nodes/4");
+        CHECK(error.diagnostics.front().location.line == 42);
+        CHECK(error.message.find("cycle") != std::string::npos);
+    }
+
+    TEST_CASE("Invalid effect topology never prepares editor bytes", "[assets][vfx][graph]") {
+        GraphFixture f;
+        SECTION("source version") { ++f.graph.version; }
+        SECTION("unknown node") { f.graph.nodes[1].type = 33; }
+        SECTION("duplicate node") { f.graph.nodes.push_back(f.graph.nodes.back()); }
+        SECTION("wrong context") { f.graph.nodes.back().context = EffectGraphContext::Update; }
+        SECTION("unconnected required input") { f.graph.connections.pop_back(); }
+        SECTION("wrong type") { f.graph.connections.back().sourcePort = 6; }
+        SECTION("missing output") { f.graph.connections.back().sourcePort = 98; }
+        SECTION("missing input") { f.graph.connections.back().targetPort = 98; }
+        SECTION("missing endpoint") { f.graph.connections.back().targetNode = 98; }
+        SECTION("missing location") { f.graph.connections.back().line = 0; }
+        SECTION("duplicate writer") { f.graph.connections.push_back(f.graph.connections.back()); }
+        SECTION("orphan") { f.graph.nodes.push_back({8, 1, 1, EffectGraphContext::Spawn, 9}); }
+        SECTION("ambiguous catalog") { f.catalog.push_back(f.catalog.back()); }
+        SECTION("unknown port type") { f.catalog.front().outputs[0].type = static_cast<EffectPortType>(99); }
+        SECTION("duplicate port") { f.catalog.front().outputs[1].id = 5; }
+        SECTION("output cannot drive another context") { f.catalog.back().outputs.push_back({1, EffectPortType::Particles}); }
+        const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
+        const auto result = importer.Import({}, {});
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.import.effect.graph");
+        REQUIRE(result.ErrorValue().diagnostics.size() == 1);
     }
 }  // namespace Horo::Application

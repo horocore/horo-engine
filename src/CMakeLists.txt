@@ -684,6 +684,7 @@ include(ui_templates/Targets.cmake)
 add_library(HoroProjectAssetImportApplication STATIC
         application/assets/ProjectAssetImportCommitter.cpp
         application/assets/VfxEffectImporter.cpp
+        application/assets/VfxGraphSource.cpp
 )
 add_library(HoroEngine::ProjectAssetImportApplication ALIAS HoroProjectAssetImportApplication)
 target_compile_features(HoroProjectAssetImportApplication PUBLIC cxx_std_20)

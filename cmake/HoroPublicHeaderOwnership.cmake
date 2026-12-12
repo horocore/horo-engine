@@ -596,6 +596,7 @@ horo_configure_target_header_boundary_from_manifest(HoroTerrainAuthoringApplicat
 horo_configure_target_header_boundary(HoroProjectAssetImportApplication PUBLIC_HEADERS
     Horo/Application/ProjectAssetImportCommitter.h
     Horo/Application/VfxEffectImporter.h
+    Horo/Application/VfxGraphSource.h
 )
 horo_configure_target_header_boundary(HoroProjectMutationGuard PUBLIC_HEADERS
     Horo/Editor/ProjectMutation.h
