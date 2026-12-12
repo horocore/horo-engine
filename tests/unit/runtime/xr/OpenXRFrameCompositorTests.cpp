@@ -1360,6 +1360,41 @@ namespace Horo::Tests::OpenXR {
             f.Recover();
         }
 
+        TEST_CASE("Native XR wait withdraws prediction when frame authority expires during dispatch", "[unit][xr][compositor][lifecycle]") {
+            CompositorFixture f;
+            f.Bind();
+            const auto replace = GENERATE(false, true);
+            f.script.onWait = [&](XrFrameState &) {
+                if (replace) {
+                    const auto active = f.sessions.Activate(f.native.capabilities, f.native.capabilities.System(),
+                                                            f.native.capabilities.Revision(), f.native.plan);
+                    REQUIRE(active.HasValue());
+                } else {
+                    f.native.script.stale = true;
+                }
+            };
+            const auto refused = f.compositor.Wait();
+            RequireFailureIdentity(refused, replace ? XRErrors::IdentityStale : XRErrors::CapabilityStale);
+            const auto state = f.frames.Snapshot();
+            REQUIRE(state.frame.IsValid());
+            CHECK(state.phase == XRFramePhase::Waited);
+            CHECK_FALSE(state.predictedDisplayTime.IsValid());
+            CHECK_FALSE(state.renderAdmitted);
+            CHECK(f.script.waits == 1);
+            CHECK(f.script.begins == 0);
+
+            if (replace) {
+                CHECK(f.compositor.Begin(state.frame).HasError());
+                f.Recover();
+            } else {
+                f.native.script.stale = false;
+                REQUIRE(f.compositor.Begin(state.frame).HasValue());
+                f.Empty(state.frame);
+                CHECK(f.script.ends == 1);
+                CHECK(f.script.layers == 0);
+            }
+        }
+
         TEST_CASE("Native XR wait failure cancels only its reservation", "[unit][xr][compositor][lifecycle]") {
             CompositorFixture f;
             f.Bind();
