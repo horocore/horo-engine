@@ -738,6 +738,7 @@ namespace Horo::Runtime::Ui {
         std::vector<UiAssetDependency>{}.swap(document_.dependencies_);
         std::vector<UiRouteMetadata>{}.swap(document_.routes_);
         std::vector<UiLocalizedAssetReference>{}.swap(document_.localizedAssets_);
+        std::vector<UiDocumentPresentationProfiles>{}.swap(document_.profiles_);
         std::vector<std::uint8_t>{}.swap(document_.payload_);
         std::vector<UiRuntimeAsset>{}.swap(assets_);
     }

@@ -731,6 +731,21 @@ namespace Horo::Runtime::Ui {
             REQUIRE(decoded.HasValue());
             REQUIRE(decoded.Value().PresentationProfiles().size() == 1);
             CHECK(decoded.Value().PresentationProfiles().front() == source.Value().PresentationProfiles().front());
+
+            SECTION("retirement keeps profiles until shutdown and releases only this generation") {
+                auto prepared = UiRuntimeInstance::Create(std::move(decoded).Value(), {UiOwnershipGeneration::Create(1).Value(), 1, 1});
+                REQUIRE(prepared.HasValue());
+                auto instance = std::move(prepared).Value();
+                REQUIRE(instance.Activate().HasValue());
+                REQUIRE(instance.BeginRetirement().HasValue());
+                REQUIRE(instance.PresentationProfiles().size() == 1);
+                instance.Shutdown();
+                CHECK(instance.PresentationProfiles().empty());
+                CHECK(instance.Payload().empty());
+                instance.Shutdown();
+                CHECK(instance.PresentationProfiles().empty());
+                CHECK(cooked.Value().PresentationProfiles().size() == 1);
+            }
         }
     }  // namespace
 }  // namespace Horo::Runtime::Ui
