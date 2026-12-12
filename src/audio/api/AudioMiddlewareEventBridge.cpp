@@ -187,9 +187,12 @@ namespace Horo::Audio::Internal {
             slot = {};
             return {result, request, {status, {}}};
         }
+        // An excess count consumes its report sequence and blocks admission until retirement.
+        // Keep the same time boundary even though the reported phase is not adopted.
+        if (status == Budget::Reported || status == Budget::BudgetViolation)
+            slot.lastObservation = sampleFrame;
         if (status != Budget::Reported)
             return {status == Budget::Stale ? Status::Stale : Status::BudgetRejected, request, {status, {}}};
-        slot.lastObservation = sampleFrame;
         slot.stolen |= report.phase == Phase::Stolen;
         switch (report.phase) {
             case Phase::Playing: slot.phase = Status::Playing; break;

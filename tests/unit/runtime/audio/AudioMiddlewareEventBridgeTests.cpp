@@ -211,6 +211,36 @@ namespace Horo::Audio::Internal {
         REQUIRE(f.Report(Phase::Retired, 5, 141).status == Status::Stale);
     }
 
+    TEST_CASE("An over-budget observation fences backdated middleware commands and retirements", "[audio][middleware][bridge]") {
+        BridgeFixture f;
+        f.Post();
+        REQUIRE(f.Report(Phase::Playing, 2, 100, 2).status == Status::Playing);
+        const auto excess = f.Report(Phase::Playing, 3, 150, 4);
+        REQUIRE(excess.status == Status::BudgetRejected);
+        REQUIRE(excess.budget.status == Budget::BudgetViolation);
+        CHECK(f.budget.Usage().blocked);
+        SECTION("commands cannot precede observed usage") {
+            ++f.frame.requestId;
+            f.frame.operation = Op::Stop;
+            f.frame.sampleFrame = 149;
+            CHECK(f.bridge.Submit(f.frame, 100).status == Status::Stale);
+            CHECK(f.adapter.calls == 1);
+            f.frame.sampleFrame = 150;
+            REQUIRE(f.bridge.Submit(f.frame, 150).status == Status::Queued);
+            CHECK(f.Report(Phase::Retired, 4, 150).status == Status::Stopped);
+        }
+        SECTION("a higher report sequence cannot retire work before the violation") {
+            CHECK(f.Report(Phase::Retired, 4, 149).status == Status::Stale);
+            CHECK(f.budget.Usage().blocked);
+            CHECK(f.budget.Usage().reservedPhysical == 3);
+            // A replay at a later timestamp must not delay the genuine retirement.
+            CHECK(f.Report(Phase::Playing, 3, 200, 1).status == Status::Stale);
+            CHECK(f.Report(Phase::Retired, 4, 150).status == Status::Completed);
+        }
+        CHECK_FALSE(f.budget.Usage().blocked);
+        CHECK(f.budget.Usage().active == 0);
+    }
+
     TEST_CASE("Failed middleware posts cannot leak reservations or revive a consumed generation", "[audio][middleware][bridge]") {
         BridgeFixture f;
         REQUIRE(f.bridge.Activate(f.config) == Status::Activated);
