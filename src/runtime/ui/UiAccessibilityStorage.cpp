@@ -138,7 +138,7 @@ namespace Horo::Runtime::Ui {
     }
 
     UiAccessibilityExtractor::Storage::Storage(const UiAccessibilityExtractorDescriptor &source)
-        : descriptor(source), cycleScratch(source.limits.nodes) {
+        : descriptor(source), relationScratch(source.limits.nodes) {
         slots.reserve(source.concurrentSnapshots);
         lookupScratch.reserve(source.limits.nodes);
         preorderScratch.resize(MaximumUiTreeElements);

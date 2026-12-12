@@ -202,6 +202,48 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("Required accessible names need content in the name or its label chain",
+                  "[runtime_ui][accessibility][validation][labels]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            ProjectionFixture fixture;
+            const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View());
+            REQUIRE(first.HasValue());
+            const auto next = Descriptor(tree, 2);
+
+            SECTION("A blank presentation string cannot name a contributed button") {
+                for (const auto blank : {" \t\r\n", "\u00A0\u3000\u2028", "\u2068\u2069\u200B", "\uFE0F"}) {
+                    fixture.nodes[3].name = {blank, UiAccessibilityTextSource::UserContent};
+                    RequireError(ValidateUiAccessibilityNodeInput(fixture.nodes[3]), UiErrors::AccessibilityNameMissing);
+                    RequireError(extractor.Extract(tree, next, fixture.View()), UiErrors::AccessibilityNameMissing);
+                }
+                fixture.nodes[3].name = {"\u2068Aç\u2069", UiAccessibilityTextSource::UserContent};
+                const auto repaired = extractor.Extract(tree, next, fixture.View());
+                REQUIRE(repaired.HasValue());
+                CHECK(repaired.Value().Text(repaired.Value().Nodes()[3].name) == fixture.nodes[3].name.text);
+            }
+
+            SECTION("A named description cannot substitute for a label on an unnamed group") {
+                fixture.nodes[2].name = {};
+                REQUIRE(ValidateUiAccessibilityNodeInput(fixture.nodes[2]).HasValue());
+                fixture.nodes[1].role = UiAccessibilityRole::Group;
+                fixture.nodes[1].name = {};
+                std::array links{UiAccessibilityRelationInput{UiAccessibilityRelationKind::DescribedBy, fixture.nodes[3].element}};
+                fixture.nodes[1].relations = links;
+                RequireError(extractor.Extract(tree, next, fixture.View()), UiErrors::AccessibilityNameMissing);
+                links.front().kind = UiAccessibilityRelationKind::LabelledBy;
+                fixture.nodes[3].name = {"\u00A0", UiAccessibilityTextSource::ResolvedMessage};
+                RequireError(extractor.Extract(tree, next, fixture.View()), UiErrors::AccessibilityNameMissing);
+                fixture.nodes[3].name = {"Ses", UiAccessibilityTextSource::ResolvedMessage};
+                const auto repaired = extractor.Extract(tree, next, fixture.View());
+                REQUIRE(repaired.HasValue());
+                const auto labels = repaired.Value().Relations(repaired.Value().Nodes()[2]);
+                REQUIRE(labels.size() == 1);
+                CHECK(labels.front().target == repaired.Value().Nodes()[1].id);
+            }
+            CHECK(first.Value().Text(first.Value().Nodes()[3].name) == "Open inventory");
+        }
+
         TEST_CASE("Runtime UI accessibility action requests are revision checked and typed", "[runtime_ui][accessibility][actions]") {
             auto tree = MakeTree();
             auto extractor = MakeExtractor(tree);

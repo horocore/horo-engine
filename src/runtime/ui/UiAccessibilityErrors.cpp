@@ -66,7 +66,7 @@ namespace Horo::Runtime::Ui::UiErrors {
                                                        ErrorCode{"runtime_ui.accessibility.name_missing"},
                                                        ErrorSeverity::Error,
                                                        "The interactive Runtime UI accessibility node has no accessible name.",
-                                                       "Provide a bounded name or a valid labelled-by relation.",
+                                                       "Provide a nonblank accessible name or a labelled-by relation to a named element.",
                                                        false,
                                                        true};
     /** @copydoc AccessibilityRelationInvalid */

@@ -18,6 +18,14 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
 
     using ProjectionLookup = std::span<const ProjectionLookupEntry>;
 
+    /** @brief Tracks cycle detection and the resolved name evidence of each completed node. */
+    enum class RelationVisit : std::uint8_t {
+        Unvisited,
+        Visiting,
+        Unnamed,
+        Named
+    };
+
     [[nodiscard]] std::size_t FindProjectionIndex(ProjectionLookup lookup, UiElementId element) noexcept;
 }  // namespace Horo::Runtime::Ui::AccessibilityInternal
 
@@ -48,7 +56,7 @@ namespace Horo::Runtime::Ui {
         std::vector<std::shared_ptr<UiAccessibilitySnapshot::Storage>> slots;
         std::size_t nextSlot{};
         UiAccessibilitySemanticRevision lastRevision;
-        std::vector<std::uint8_t> cycleScratch;
+        std::vector<AccessibilityInternal::RelationVisit> relationScratch;
         std::vector<AccessibilityInternal::ProjectionLookupEntry> lookupScratch;
         std::vector<UiElementHandle> preorderScratch;
         std::vector<UiAccessibilityNodeInput> readingScratch;
