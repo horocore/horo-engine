@@ -114,11 +114,17 @@ namespace Horo::XR {
         candidate.sampledAt_ = sampledAt;
         candidate.maximumAge_ = limits_.maximumAge;
         candidate.authority_ = authority_;
+        auto previous = current_ ? current_->Planes() : std::span<const XRPlaneObservation>{};
         for (const auto &plane : planes) {
             // Every validated plane belongs to this session, so slot order also excludes two live generations of one slot.
             if (!ValidPlane(plane, scope.session) ||
                 (candidate.count_ != 0 && candidate.planes_[candidate.count_ - 1].id.slot.index >= plane.id.slot.index))
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+            while (!previous.empty() && previous.front().id.slot.index < plane.id.slot.index)
+                previous = previous.subspan(1);
+            if (!previous.empty() && previous.front().id.slot.index == plane.id.slot.index &&
+                plane.id.slot.generation < previous.front().id.slot.generation)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
             const auto orientation = plane.orientation.TryNormalized();
             if (orientation.HasError())
                 return Result<void>::Failure(MakeError(XRErrors::PoseInvalid));

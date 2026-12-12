@@ -189,7 +189,15 @@ namespace Horo::XR {
             const auto replacementTime = XRRuntimeTime::Create(220).Value();
             batch[0].id = {session, {1, 2}};
             REQUIRE(publication.Publish(scope, replacementTime, std::span{batch}.first(2)).HasValue());
-            CHECK(publication.Read(scope, replacementTime).Value().Planes().front().id == batch[0].id);
+            const auto replacementSnapshot = publication.Read(scope, replacementTime).Value();
+            CHECK(replacementSnapshot.Planes().front().id == batch[0].id);
+            const auto replayTime = XRRuntimeTime::Create(230).Value();
+            batch[0].id = plane.id;
+            RequireFailureIdentity(publication.Publish(scope, replayTime, std::span{batch}.first(2)), XRErrors::IdentityStale);
+            CHECK(replacementSnapshot.IsRetained());
+            const auto stillCurrent = publication.Read(scope, replayTime).Value();
+            CHECK(stillCurrent.SampledAt() == replacementTime);
+            CHECK(stillCurrent.Planes().front().id == replacementSnapshot.Planes().front().id);
 
             publication.Revoke();
             RequireFailureIdentity(publication.Read(scope, next), XRErrors::OperationUnavailable);

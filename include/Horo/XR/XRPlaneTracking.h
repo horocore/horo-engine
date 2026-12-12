@@ -149,7 +149,7 @@ namespace Horo::XR {
          * @param scope The exact active scope captured before provider work.
          * @param sampledAt Runtime-clock time when plane poses were located.
          * @param planes Complete ordered batch. An empty result or the loss of a previously published plane identity
-         * withdraws earlier batches, including retained copies.
+         * withdraws earlier batches, including retained copies. Slots still present cannot regress to an older generation.
          * @return Success or typed stale, invalid, rate or capacity failure. Rejection retains the previous batch.
          * @note A valid batch takes bounded work and performs no allocation on success. */
         [[nodiscard]] Result<void> Publish(const XRPlaneScope &scope, XRRuntimeTime sampledAt, std::span<const XRPlaneObservation> planes);
