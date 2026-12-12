@@ -89,9 +89,20 @@ namespace Horo::XR {
                    (sample.leftHand && sample.rightHand && (*hands)[0] != (*hands)[1] && current((*hands)[0]) && current((*hands)[1]));
         }
 
-        /** @brief Accepts a device identity only with an action from the same session. */
-        bool ValidActionSource(const std::optional<XRDeviceId> &source, const XRSessionId &session, bool actionAvailable) noexcept {
-            return !source || (actionAvailable && source->IsValid() && source->session == session);
+        /** @brief A button can remain active without a pose, but never on a disconnected or replaced source. */
+        Result<void> ValidateActionSource(const std::optional<XRDeviceId> &source, bool actionAvailable,
+                                          const XRTrackingSnapshot &tracking) {
+            if (!source)
+                return Result<void>::Success();
+            if (!actionAvailable || !source->IsValid() || source->session != tracking.Session())
+                return RejectPolicy<void>(XRErrors::OperationInvalid);
+            const auto devices = tracking.Devices();
+            const auto device = std::ranges::find(devices, *source, &XRTrackedDeviceRecord::id);
+            if (device == devices.end())
+                return RejectPolicy<void>(XRErrors::IdentityStale);
+            if (device->state == XRTrackedDeviceState::Disconnected)
+                return RejectPolicy<void>(XRErrors::OperationUnavailable);
+            return Result<void>::Success();
         }
 
         /** @brief Checks committed action values and provided calibrated pose coordinates. */
@@ -105,9 +116,7 @@ namespace Horo::XR {
             return sample.fixedStepNanoseconds > 0 && UnitAxis(sample.move.x) && UnitAxis(sample.move.y) &&
                    UnitAxis(sample.turn.value_or(0.0F)) && validYaw(sample.gameplayYawRadians) &&
                    validYaw(sample.trackingYawRadians.value_or(0.0F)) && validYaw(sample.trackingToGameplayYawRadians.value_or(0.0F)) &&
-                   finite(sample.head) && finite(sample.leftHand) && finite(sample.rightHand) && ValidPoseSources(sample) &&
-                   ValidActionSource(sample.turnSource, sample.scope.tracking.session, sample.turn.has_value()) &&
-                   ValidActionSource(sample.teleportSource, sample.scope.tracking.session, sample.teleportPressed.has_value());
+                   finite(sample.head) && finite(sample.leftHand) && finite(sample.rightHand) && ValidPoseSources(sample);
         }
 
         /** @brief Turns off policy emission on focus, visibility or tracking loss. */
@@ -432,6 +441,11 @@ namespace Horo::XR {
         }
         if (!ValidSample(admitted))
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationInvalid);
+        if (auto turn = ValidateActionSource(admitted.turnSource, admitted.turn.has_value(), tracking); turn.HasError())
+            return Frame::Failure(turn.ErrorValue());
+        if (auto teleport = ValidateActionSource(admitted.teleportSource, admitted.teleportPressed.has_value(), tracking);
+            teleport.HasError())
+            return Frame::Failure(teleport.ErrorValue());
         auto next = SameReference(lastCutoff_, admitted.scope.tracking) ? history_ : History{};
         auto operation = ResolveOperation(admitted, next);
         if (stopped_)

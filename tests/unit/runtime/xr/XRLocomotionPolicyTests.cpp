@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <utility>
 
 namespace {
@@ -27,8 +28,8 @@ namespace {
     }
 
     std::unique_ptr<XRTrackingSnapshot> Tracking(std::uint32_t revision, std::int64_t sampledAt,
-                                                 XRTrackingFocusState focus = XRTrackingFocusState::Focused,
-                                                 std::uint32_t originValue = 1) {
+                                                 XRTrackingFocusState focus = XRTrackingFocusState::Focused, std::uint32_t originValue = 1,
+                                                 std::span<const XRTrackedDeviceRecord> devices = {}) {
         const auto origin = IdentityValue<XRWorldOriginRevision>(originValue);
         const XRTrackingSnapshotDescriptor descriptor{
             .session = TestSession(),
@@ -40,10 +41,18 @@ namespace {
             .visibility = XRTrackingVisibilityState::Visible,
             .state = XRTrackingState::Active,
             .limits = {.maximumDevices = 1, .maximumPoses = 1},
+            .devices = devices,
         };
         auto snapshot = XRTrackingSnapshot::Create(descriptor, descriptor.session, origin);
         REQUIRE(snapshot.HasValue());
         return std::make_unique<XRTrackingSnapshot>(std::move(snapshot).Value());
+    }
+
+    std::unique_ptr<XRTrackingSnapshot> ControllerTracking(std::uint32_t revision, XRDeviceId source,
+                                                           XRTrackedDeviceState state = XRTrackedDeviceState::Tracked) {
+        XRTrackedDeviceRecord device{source, XRTrackedDeviceRole::RightController, state, {}};
+        device.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::AimPose)] = true;
+        return Tracking(revision, revision * Step, XRTrackingFocusState::Focused, 1, std::span{&device, 1});
     }
 
     XRLocomotionSample Sample(const XRTrackingSnapshot &tracking, std::uint64_t tick) {
@@ -153,8 +162,8 @@ namespace {
     TEST_CASE("XR snap and teleport require a release from the current action source", "[xr][locomotion][comfort]") {
         const auto owner = std::make_shared<DestinationOwner>();
         auto policy = Policy({XRTeleportMove{}, XRSnapTurn{0.5F, 0.8F, 0.3F}}, owner);
-        const auto tracking = Tracking(1, Step);
         const XRDeviceId original{TestSession(), {5, 1}};
+        auto tracking = ControllerTracking(1, original);
         auto released = Sample(*tracking, 1);
         released.turnSource = original;
         released.teleportSource = original;
@@ -173,6 +182,8 @@ namespace {
         }
         SECTION("A replacement arrives already held") {
             const XRDeviceId replacement{TestSession(), {5, 2}};
+            tracking = ControllerTracking(2, replacement);
+            held.scope.tracking = DescribeXRInteractionCutoff(*tracking);
             held.turnSource = replacement;
             held.teleportSource = replacement;
         }
@@ -195,6 +206,46 @@ namespace {
         REQUIRE(teleport.Value());
         CHECK(std::holds_alternative<XRLocomotionTeleport>(teleport.Value()->operation));
         CHECK(owner->observed == 1);
+    }
+
+    TEST_CASE("XR turn and teleport reject retired action sources before resolving an edge", "[xr][locomotion][comfort]") {
+        const auto owner = std::make_shared<DestinationOwner>();
+        auto policy = Policy({XRTeleportMove{}, XRSnapTurn{0.5F, 0.8F, 0.3F}}, owner);
+        const XRDeviceId original{TestSession(), {5, 1}};
+        const auto initial = ControllerTracking(1, original);
+        auto released = Sample(*initial, 1);
+        released.turnSource = released.teleportSource = original;
+        REQUIRE(policy.Evaluate(released, *initial).HasValue());
+
+        auto edge = Sample(*initial, 2);
+        edge.turn = 1.0F;
+        edge.teleportPressed = true;
+        SECTION("A replaced or disconnected controller cannot supply either action") {
+            const bool turn = GENERATE(false, true);
+            const XRDeviceId replacement{TestSession(), {5, 2}};
+            const auto current = ControllerTracking(2, replacement);
+            edge.scope.tracking = DescribeXRInteractionCutoff(*current);
+            auto &source = turn ? edge.turnSource : edge.teleportSource;
+            source = original;
+            RequireError(policy.Evaluate(edge, *current), XRErrors::IdentityStale);
+            CHECK(owner->observed == 0);
+
+            const auto disconnected = ControllerTracking(3, replacement, XRTrackedDeviceState::Disconnected);
+            edge.scope.tracking = DescribeXRInteractionCutoff(*disconnected);
+            source = replacement;
+            RequireError(policy.Evaluate(edge, *disconnected), XRErrors::OperationUnavailable);
+            CHECK(owner->observed == 0);
+        }
+        SECTION("A connected controller can still supply buttons during pose loss") {
+            const auto connected = ControllerTracking(2, original, XRTrackedDeviceState::TrackingLost);
+            edge.scope.tracking = DescribeXRInteractionCutoff(*connected);
+            edge.turnSource = edge.teleportSource = original;
+            const auto result = policy.Evaluate(edge, *connected);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value());
+            CHECK(std::holds_alternative<XRLocomotionTeleport>(result.Value()->operation));
+            CHECK(owner->observed == 1);
+        }
     }
 
     TEST_CASE("XR comfort follows accepted motion and reduced motion preserves snap turning", "[xr][locomotion][comfort]") {

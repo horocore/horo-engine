@@ -67,8 +67,8 @@ namespace Horo::XR {
         std::optional<std::array<XRDeviceId, 2>> handSources; /**< Exact left and right device generations when supplied. */
         std::optional<XRDeviceId> headSource;                 /**< Generation of the independently sampled head. */
         std::optional<float> trackingToGameplayYawRadians;    /**< Rotates physical room-scale deltas into gameplay World. */
-        std::optional<XRDeviceId> turnSource;                 /**< Physical device generation when supplied by the action owner. */
-        std::optional<XRDeviceId> teleportSource;             /**< Physical device generation when supplied by the action owner. */
+        std::optional<XRDeviceId> turnSource;                 /**< Optional connected device generation in the current snapshot. */
+        std::optional<XRDeviceId> teleportSource;             /**< Optional connected device generation in the current snapshot. */
     };
 
     /** @brief Gameplay navigation or physics owner that checks a teleport action against its live query cutoff. */
