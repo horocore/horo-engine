@@ -151,6 +151,7 @@ namespace Horo::Character::Detail {
     struct SweepBlockSelection final {
         float nearest{};
         bool blocked{};
+        std::uint32_t index{}; /**< Exact incoming hit in the sorted prefix when blocked. */
     };
 
     struct SweepRootTravel final {
@@ -201,18 +202,15 @@ namespace Horo::Character::Detail {
     [[nodiscard]] SweepBlockSelection SelectNearestSweepBlock(const CharacterSweepProbeResult &evidence, const Math::Vec3 direction,
                                                               const float distance,
                                                               const CharacterControllerDescriptor &descriptor) noexcept {
-        SweepBlockSelection selection{distance};
         for (std::uint32_t index{}; index < evidence.hitCount; ++index) {
             const auto &hit = evidence.hits[index];
             if (!IsBlockingSweepHit(hit, descriptor) || Math::Dot(hit.normal, direction) >= 0.0F)
                 continue;
             // The active prefix is sorted by distance before this reducer runs, so the first valid
             // blocking hit is the nearest one and no later evidence can change the selection.
-            selection.nearest = hit.distanceMeters;
-            selection.blocked = true;
-            break;
+            return {hit.distanceMeters, true, index};
         }
-        return selection;
+        return {distance};
     }
 
     /** @brief Clips a surface without manufacturing uphill travel on a non-walkable normal. */
@@ -366,13 +364,17 @@ namespace Horo::Character::Detail {
                Math::Dot(*command.desiredVelocityMetersPerSecond, up) <= GroundNormalTolerance;
     }
 
+    /** @brief Downward probes include extra clearance beyond the allowed snap. */
+    [[nodiscard]] bool WithinSnapDistance(const CharacterSweepHit &hit, const CharacterControllerDescriptor &descriptor) noexcept {
+        return hit.distanceMeters <= descriptor.maximumStepHeightMeters + descriptor.skinWidthMeters + GroundDistanceTolerance;
+    }
+
     /** @brief Finds a stable walkable support hit from one sorted downward probe. */
     [[nodiscard]] std::optional<CharacterSweepHit> SelectGroundHit(const CharacterSweepProbeResult &evidence,
                                                                    const CharacterControllerDescriptor &descriptor) {
-        const float snapDistance = descriptor.maximumStepHeightMeters + descriptor.skinWidthMeters;
         for (std::uint32_t index{}; index < evidence.hitCount; ++index) {
             const CharacterSweepHit &hit = evidence.hits[index];
-            if (!IsBlockingSweepHit(hit, descriptor) || hit.distanceMeters > snapDistance + GroundDistanceTolerance ||
+            if (!IsBlockingSweepHit(hit, descriptor) || !WithinSnapDistance(hit, descriptor) ||
                 !IsWalkableGroundNormal(hit.normal, descriptor.up, descriptor.maximumSlopeDegrees))
                 continue;
             return hit;
@@ -403,23 +405,22 @@ namespace Horo::Character::Detail {
         RetainSweepContact(result, support, descriptor);
     }
 
-    /** @brief Retains nearby steep support and prevents grounding through a nearer blocking steep surface. */
-    [[nodiscard]] bool RetainNearestSteepSupport(const CharacterSweepProbeResult &evidence, const CharacterControllerDescriptor &descriptor,
-                                                 CharacterMovementResult &result, std::optional<CharacterSweepHit> &steepSupport) {
-        const auto nearestBlock = std::ranges::find_if(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount,
-                                                       [&descriptor](const CharacterSweepHit &hit) {
-            return IsBlockingSweepHit(hit, descriptor);
-        });
-        if (nearestBlock != evidence.hits.begin() + evidence.hitCount && Math::Dot(nearestBlock->normal, descriptor.up) > 0.0F &&
-            !IsWalkableGroundNormal(nearestBlock->normal, descriptor.up, descriptor.maximumSlopeDegrees)) {
-            if (nearestBlock->distanceMeters <= descriptor.skinWidthMeters + GroundDistanceTolerance) {
-                steepSupport = *nearestBlock;
+    /** @brief Only the nearest incoming surface can authorize a snap or provide steep support. */
+    void ResolveGroundSupport(const CharacterSweepHit &support, const CharacterControllerDescriptor &descriptor,
+                              CharacterMovementResult &result, Math::Vec3 &position, std::optional<CharacterSweepHit> &steepSupport) {
+        if (!IsWalkableGroundNormal(support.normal, descriptor.up, descriptor.maximumSlopeDegrees)) {
+            if (support.distanceMeters <= descriptor.skinWidthMeters + GroundDistanceTolerance) {
+                steepSupport = support;
                 result.collisions = result.collisions | CharacterCollisionFlags::Sides;
-                RetainSweepContact(result, *nearestBlock, descriptor);
+                RetainSweepContact(result, support, descriptor);
             }
-            return true;
+            return;
         }
-        return false;
+        if (!WithinSnapDistance(support, descriptor))
+            return;
+        const float snap = std::max(0.0F, support.distanceMeters - descriptor.skinWidthMeters);
+        position -= descriptor.up * snap;
+        PublishGroundSupport(result, support, descriptor, snap);
     }
 
     /** @brief Resolves bounded floor classification and downward snap after ordinary movement. */
@@ -460,15 +461,9 @@ namespace Horo::Character::Detail {
             return Result<void>::Failure(surface.ErrorValue());
         impl.debug.RecordSweep(request, evidence, CharacterDebugProbePurpose::Ground);
         std::ranges::sort(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount, SweepHitLess);
-        if (RetainNearestSteepSupport(evidence, descriptor, result, steepSupport))
-            return Result<void>::Success();
-        const auto support = SelectGroundHit(evidence, descriptor);
-        if (!support.has_value())
-            return Result<void>::Success();
-
-        const float snap = std::max(0.0F, support->distanceMeters - descriptor.skinWidthMeters);
-        position += down * snap;
-        PublishGroundSupport(result, *support, descriptor, snap);
+        const auto block = SelectNearestSweepBlock(evidence, down, request.maximumDistanceMeters, descriptor);
+        if (block.blocked)
+            ResolveGroundSupport(evidence.hits[block.index], descriptor, result, position, steepSupport);
         return Result<void>::Success();
     }
 

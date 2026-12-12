@@ -2,6 +2,7 @@
 #include "CharacterWorldTestHelpers.h"
 
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 
 namespace Horo::Character {
@@ -23,6 +24,7 @@ namespace Horo::Character {
             CharacterSweepHit ground;
             bool provideGround{};
             std::optional<CharacterSweepHit> secondGround;
+            std::optional<CharacterSweepHit> initialContact;
             bool reverseHits{};
             std::optional<CharacterSweepHit> wall;
             std::uint32_t calls{};
@@ -38,12 +40,12 @@ namespace Horo::Character {
                 if (probe.provideGround && request.direction.y < -0.5F && probe.ground.distanceMeters <= request.maximumDistanceMeters) {
                     result.hits[0] = probe.ground;
                     result.hitCount = 1;
-                    if (probe.secondGround.has_value()) {
-                        result.hits[1] = *probe.secondGround;
-                        result.hitCount = 2;
-                        if (probe.reverseHits)
-                            std::swap(result.hits[0], result.hits[1]);
-                    }
+                    if (probe.secondGround)
+                        result.hits[result.hitCount++] = *probe.secondGround;
+                    if (probe.initialContact)
+                        result.hits[result.hitCount++] = *probe.initialContact;
+                    if (probe.reverseHits)
+                        std::swap(result.hits[0], result.hits[result.hitCount - 1]);
                 }
                 if (probe.wall.has_value() && request.direction.x > 0.5F) {
                     result.hits[0] = *probe.wall;
@@ -169,6 +171,35 @@ namespace Horo::Character {
             REQUIRE(probe.calls == 1);
             REQUIRE(ValidateCharacterLocomotionSnapshot(snapshot.Value(), spawned.world->ControllerDescriptor(spawned.controller).Value())
                         .HasValue());
+        }
+
+        TEST_CASE("A tangential or separating contact cannot hide a steep face above a walkable floor",
+                  "[physics][character][grounding][slope][support-order]") {
+            const auto upComponent = GENERATE(-1.F, 0.F, 1.0e-6F);
+            const bool reverse = GENERATE(false, true);
+            CAPTURE(upComponent, reverse);
+            auto spawned = SpawnedActiveWorldWithController();
+            const auto &world = spawned.world->Descriptor();
+            GroundProbe probe;
+            probe.provideGround = true;
+            probe.ground = SweepHit(world, 9, {0, 1, 0}, 0.1F);
+            probe.secondGround = SweepHit(world, 10, {-0.8660254F, 0.5F, 0}, 0.02F);
+            const auto normal = Math::Normalize(Math::Vec3{1, upComponent, 0});
+            probe.initialContact = SweepHit(world, 11, normal, 0.F);
+            probe.reverseHits = reverse;
+            auto input = FixedTick(1);
+            input.query = probe.Context(world, 1);
+            REQUIRE(spawned.world->QueueMovementCommand(Movement(spawned.controller, 1, 1)).HasValue());
+            REQUIRE(spawned.world->AdvanceFixedTick(input).HasValue());
+
+            const auto movement = spawned.world->ControllerLocomotionSnapshot(spawned.controller).Value().movement;
+            CHECK_FALSE(movement.grounded);
+            CHECK(movement.finalPosition == Math::Vec3{});
+            CHECK(movement.collisions == CharacterCollisionFlags::Sides);
+            REQUIRE(movement.contactCount == 1);
+            const auto &nearest = upComponent > 0.F ? *probe.initialContact : *probe.secondGround;
+            CHECK(movement.contacts[0].shape == nearest.shape);
+            CHECK(probe.calls == 1);
         }
 
         TEST_CASE("Character ground classification is stable at the configured slope boundary",

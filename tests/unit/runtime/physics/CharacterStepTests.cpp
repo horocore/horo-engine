@@ -19,6 +19,7 @@ namespace Horo::Character {
             bool reverseHits{};
             bool missingLanding{};
             bool roundedLandingEdge{};
+            bool grazingObstruction{};
             bool foreignLandingSurface{};
             bool offsetLandingPlane{};
             CharacterWorld *shutdownWorld{};
@@ -93,6 +94,17 @@ namespace Horo::Character {
                                       .normal = probe.malformed && request.direction.y > 0 ? Math::Vec3{} : contact.normal,
                                       .response = Physics::PhysicsQueryResponse::Block,
                                       .distanceMeters = contact.distance};
+                }
+                if (probe.grazingObstruction && request.direction.y < -0.5F && request.position.x > 0.2F && request.position.x <= 0.55F &&
+                    result.hitCount != 0) {
+                    auto grazing = result.hits[0];
+                    grazing.shape.slot.index = 11;
+                    grazing.distanceMeters *= 0.5F;
+                    grazing.normal = {-1, 1.0e-6F, 0};
+                    const auto center = request.position + request.direction * grazing.distanceMeters;
+                    grazing.point =
+                        center - request.up * request.capsule.cylindricalHalfHeightMeters - grazing.normal * request.capsule.radiusMeters;
+                    result.hits[result.hitCount++] = grazing;
                 }
                 if (probe.foreignLandingSurface && request.direction.y < -0.5F && request.position.x > 0.55F && result.hitCount != 0)
                     result.hits[0].shape.slot.index = 10;
@@ -208,6 +220,18 @@ namespace Horo::Character {
                 REQUIRE(snapshot.movement.finalPosition.x < 0.2F);
                 REQUIRE(snapshot.movement.finalPosition.y <= 1.02F + 1.0e-5F);
             }
+        }
+
+        TEST_CASE("A step cannot use a deeper landing plane through an incoming grazing obstruction",
+                  "[physics][character][step][support-order]") {
+            auto spawned = StepWorld();
+            StepProbe probe{0.2F};
+            probe.grazingObstruction = true;
+            REQUIRE(MoveStep(spawned, probe).HasValue());
+            const auto movement = spawned.world->ControllerLocomotionSnapshot(spawned.controller).Value().movement;
+            CHECK(movement.finalPosition.x < 0.2F);
+            CHECK(movement.finalPosition.y == Catch::Approx(1.02F));
+            CHECK((static_cast<std::uint16_t>(movement.collisions) & static_cast<std::uint16_t>(CharacterCollisionFlags::Step)) == 0);
         }
 
         TEST_CASE("Character rejects excessive curved steps ceilings unwalkable landings and blocked clearance",
