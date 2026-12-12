@@ -1,5 +1,6 @@
 #include "../../PhysicsSceneActivationInternal.h"
 #include "../../internal/PhysicsSceneHostAccess.h"
+#include "CharacterScenePlacement.h"
 #include "Horo/Physics/CharacterWorld.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsSceneActivation.h"
@@ -294,6 +295,9 @@ namespace Horo::Physics {
         if (phase != Runtime::RuntimePhase::CommitDeferredLifecycleChanges)
             return Result<void>::Failure(
                 MakeError(PhysicsErrors::InvalidState, "Play-world publication and stop require CommitDeferredLifecycleChanges."));
+        // A synchronous observer can supply the lifecycle phase while its world is still executing.
+        if (active_)
+            return Character::Detail::CharacterScenePlacement::ValidatePhysicsRetirement(*ActivePhysics()->physics_);
         return Result<void>::Success();
     }
 

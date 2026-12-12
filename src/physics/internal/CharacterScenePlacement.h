@@ -24,6 +24,12 @@ namespace Horo::Character::Detail {
         [[nodiscard]] static Result<void> BindInitialQueries(Physics::PhysicsWorld &physics, const CharacterWorld &character,
                                                              Runtime::SceneRuntimeId scene);
 
+        /** @brief Checks whether a Scene owner can retire the Physics member of its aggregate.
+         * @param physics Owned world, including a failed or Null world that still needs teardown.
+         * @return Success outside a fixed tick, or a typed affinity or active-step failure.
+         */
+        [[nodiscard]] static Result<void> ValidatePhysicsRetirement(const Physics::PhysicsWorld &physics);
+
         /** @brief Performs the existing bounded recovery and atomic placement once, preserving the supplied unit heading.
          * @param world Prepared owner world. @param handle Exact resident unspawned controller.
          * @param query Real paired Physics adapter. @param heading Validated initial world rotation.
