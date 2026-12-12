@@ -43,7 +43,7 @@ namespace Horo::Extensions {
         using enum EditorThemeMotionRole;
         switch (ResolveEditorThemeMotionRole(role, frame)) {
             case Instant:
-                return frame.motion.instantSeconds;
+                return frame.accessibility.reduceMotion ? 0.0F : frame.motion.instantSeconds;
             case Fast:
                 return frame.motion.fastSeconds;
             case Normal:
