@@ -68,7 +68,7 @@ namespace Horo::AI {
          * @param polling Explicit periodic services/polls, at most one rule per admitted node.
          * @param perception Declared typed listener dependencies, bounded by the admitted node ceiling.
          * @param budget Positive lowerable polling/evaluation caps.
-         * @param cancellation Scene/graph lifetime cancellation observed before every wake/admission.
+         * @param cancellation Scene/graph lifetime cancellation checked before subscription and every wake.
          * @return Owned policy or typed validation/capacity/storage failure; partial subscriptions are removed.
          */
         [[nodiscard]] static Result<std::unique_ptr<DecisionWakePolicy>> CreateAtBlackboardSync(

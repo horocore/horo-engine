@@ -284,6 +284,24 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("Cancelled decision wake admission leaves Blackboard observer capacity available", "[unit][ai][wake]") {
+            WakeFixture fixture;
+            CancellationSource cancellation;
+            cancellation.RequestCancellation();
+            const auto rejected = DecisionWakePolicy::CreateAtBlackboardSync(fixture.plan, *fixture.blackboard, fixture.owner, {}, {}, {},
+                                                                             cancellation.Token());
+            ExpectError(rejected, AIErrors::DecisionAssetActivationInvalid);
+            CHECK(fixture.blackboard->CancelTaskObserversAtBlackboardSync(fixture.owner).Value() == 0);
+
+            auto replacement = fixture.Policy();
+            fixture.Activate(*replacement);
+            fixture.Write(10, true);
+            const auto wake = fixture.Begin(*replacement, 2);
+            REQUIRE(wake.size() == 2);
+            CHECK(wake.front().reasons.blackboard);
+            REQUIRE(replacement->FinishUpdate().HasValue());
+        }
+
         TEST_CASE("Policy destruction and failed subscription roll back only owned observers", "[unit][ai][wake]") {
             WakeFixture fixture;
             auto policy = fixture.Policy();

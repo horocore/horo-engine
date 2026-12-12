@@ -18,8 +18,8 @@ namespace Horo::AI {
         std::shared_ptr<const DecisionAssetPlan> plan, BlackboardInstance &blackboard, const TaskHandle observerOwner,
         const std::span<const DecisionWakePollingRule> polling, const std::span<const DecisionWakePerceptionDependency> perception,
         const DecisionWakeBudget &budget, CancellationToken cancellation) {
-        if (!plan || plan->Nodes().empty() || !blackboard.IsActive() || !observerOwner.IsValid() ||
-            observerOwner.incarnation != blackboard.Binding().agent.incarnation ||
+        if (cancellation.IsCancellationRequested() || !plan || plan->Nodes().empty() || !blackboard.IsActive() ||
+            !observerOwner.IsValid() || observerOwner.incarnation != blackboard.Binding().agent.incarnation ||
             plan->BlackboardSchema()->Identity() != blackboard.Binding().schema ||
             plan->BlackboardSchema()->Version() != blackboard.Binding().schemaVersion)
             return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
@@ -48,6 +48,8 @@ namespace Horo::AI {
                     return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(registered.ErrorValue());
                 watch.token = std::move(registered).Value();
             }
+            if (!policy->Current())
+                return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
             return Result<std::unique_ptr<DecisionWakePolicy>>::Success(std::move(policy));
         } catch (const std::bad_alloc &) {
             return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(MakeError(AIErrors::DecisionAssetStorageUnavailable));
