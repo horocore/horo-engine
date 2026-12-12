@@ -19,6 +19,13 @@ namespace Horo::Audio {
         std::uint32_t instances{}; /**< One-based adapter instance slots in [1, MaximumMiddlewareInstances]. */
         std::uint32_t physical{};
         std::uint32_t virtualVoices{};
+
+        /** @brief Validate immutable ceilings before activation. @return True for an admitted model and bounded slots. */
+        [[nodiscard]] bool IsValid() const noexcept {
+            return runtime.IsValid() && model <= AudioMiddlewareModel::BackendReplacement &&
+                   instances && instances <= MaximumMiddlewareInstances &&
+                   physical <= MaximumAudioVoiceSlots && virtualVoices <= MaximumAudioVoiceSlots;
+        }
     };
 
     /** @brief Exact unpublished proxy and conservative simultaneous fan-out bounds from a cooked event binding. */

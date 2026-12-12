@@ -3186,6 +3186,17 @@ Same-content output changes require unchanged registries and renewed readiness.
 Horo retains final output. The host must connect the bridge to frontend work
 and supply a compatible adapter and stem renderer.
 
+For AUD-016.3 the internal `AudioMiddlewareOutput` session requires an exclusive
+grant from the host, a matching adapter generation, a validated replacement
+voice budget and explicit capabilities. The host resolves native submix needs
+before admission. The adapter receives normalized operations and a bounded
+diagnostic channel. The control owner rejects stale requests and blocks
+reentrant access. Interruption end releases the external barrier. Only an
+explicit host resume regains focus. Loss or adapter failure requires a host
+decision. No native driver is opened as a fallback. The host must keep the
+session and adapter pinned until `Close` confirms detachment, even after
+partial initialization. A replacement needs a fresh grant and session.
+
 For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
 through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
 numeric observation. When the slot is occupied the newer observation is

@@ -10,13 +10,6 @@ namespace Horo::Audio {
         using Reason = AudioVoiceAdmissionReason;
         using Decision = AudioMiddlewareVoiceDecision;
 
-        /** @brief Require a fixed supported model and bounded adapter lane. */
-        bool Valid(const AudioMiddlewareVoiceLimits &limits) noexcept {
-            return limits.runtime.IsValid() && limits.model <= AudioMiddlewareModel::BackendReplacement &&
-                   limits.instances && limits.instances <= MaximumMiddlewareInstances &&
-                   limits.physical <= MaximumAudioVoiceSlots && limits.virtualVoices <= MaximumAudioVoiceSlots;
-        }
-
         /** @brief Each slot is unique inside the immutable runtime and cannot wrap on retirement. */
         bool ValidInstance(const AudioMiddlewareVoiceLimits &limits, const AudioEventInstanceId instance) noexcept {
             return instance.IsValid() && instance.owner == limits.runtime && instance.slot <= limits.instances;
@@ -102,7 +95,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMiddlewareVoiceBudget::Project */
     AudioMiddlewareVoiceStatus AudioMiddlewareVoiceBudget::Project(AudioVoiceAdmissionRequest &request) const noexcept {
-        if (!Valid(limits_) || request.runtime != limits_.runtime || request.maximumPhysicalVoices != limits_.physical ||
+        if (!limits_.IsValid() || request.runtime != limits_.runtime || request.maximumPhysicalVoices != limits_.physical ||
             request.maximumVirtualVoices != limits_.virtualVoices || request.voices.size() > MaximumAudioVoiceSlots)
             return Status::Invalid;
         if (Usage().blocked)
@@ -164,7 +157,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMiddlewareVoiceBudget::Reconcile */
     AudioMiddlewareVoiceStatus AudioMiddlewareVoiceBudget::Reconcile(const AudioMiddlewareVoiceReport &report) noexcept {
-        if (!Valid(limits_) || !ValidInstance(limits_, report.instance) || !ValidReport(report))
+        if (!limits_.IsValid() || !ValidInstance(limits_, report.instance) || !ValidReport(report))
             return Status::Invalid;
         auto &entry = entries_[report.instance.slot - 1];
         if (!entry.live)
