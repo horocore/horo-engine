@@ -385,6 +385,54 @@ namespace Horo::Input {
         CHECK(router.PlayerForGamepad(device) == 0);
     }
 
+    TEST_CASE("Player-scoped gamepad holds and repeats observe modifiers only with keyboard ownership",
+              "[input][accessibility][router][time]") {
+        const auto toggle = GENERATE(false, true);
+        MappingFixture fixture{{.digital = {.toggle = true}}};
+        auto &router = fixture.input.Router();
+        VirtualGamepad pad{fixture.input.Collector()};
+        InputBinding binding{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        binding.accessibility.digital = {.toggle = toggle, .holdMicroseconds = 10, .repeat = true, .repeatDelayMicroseconds = 20};
+        REQUIRE(router.SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
+        fixture.Begin(InputSampleTime{0});
+        const auto device = pad.Connect();
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE(router.AssignGamepad(1, device));
+        bool interrupted = false;
+        SECTION("another player owns the keyboard") {
+            router.AssignKeyboardMouse(0);
+        }
+        SECTION("no player owns the keyboard") {
+            router.AssignKeyboardMouse(std::nullopt);
+        }
+        SECTION("the gamepad player owns the keyboard") {
+            router.AssignKeyboardMouse(1);
+            interrupted = true;
+        }
+        const auto read = [&] { return router.ReadAction(fixture.context, fixture.action, 1); };
+        REQUIRE_FALSE(read().down);
+        fixture.Begin(InputSampleTime{1});
+        REQUIRE(pad.Press(GamepadButton::South));
+        static_cast<void>(fixture.input.CommitFrame());
+        REQUIRE_FALSE(read().down);
+        const auto sample = [&](const std::uint64_t time, const bool control) {
+            fixture.Begin(InputSampleTime{time});
+            fixture.input.Collector().SetModifiers({.control = control});
+            static_cast<void>(fixture.input.CommitFrame());
+        };
+        sample(10, true);
+        sample(11, false);
+        CHECK(read().pressed == !interrupted);
+        sample(30, true);
+        CHECK_FALSE(read().repeated);
+        sample(31, true);
+        const auto repeat = read();
+        CHECK(repeat.down == !interrupted);
+        CHECK(repeat.repeated == !interrupted);
+        CHECK_FALSE(repeat.released);
+        CHECK_FALSE(read().repeated);
+    }
+
     TEST_CASE("A reassigned keyboard keeps aggregate sticky chords but cannot transfer a player latch",
               "[input][accessibility][router][transfer]") {
         MappingFixture fixture{{.stickyModifiers = true}};

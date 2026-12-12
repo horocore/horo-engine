@@ -6,6 +6,14 @@
 namespace Horo::Input::Detail {
     using AccessibilityActionIdentity = std::shared_ptr<const ActionId>;
 
+    /** @brief Shares keyboard ownership rules between frame-start cancellation and action routing.
+     * @param player Mapping audience, absent for aggregate reads. @param owner Current keyboard/pointer owner.
+     * @return Whether this audience sees keyboard and modifier state.
+     */
+    [[nodiscard]] inline bool OwnsKeyboardMouse(const std::optional<PlayerId> player, const std::optional<PlayerId> owner) noexcept {
+        return !player || player == owner;
+    }
+
     /** @brief Identifies bindings that require the keyboard/pointer owner, including modified gamepad controls.
      * @param binding Effective binding. @return Whether player-scoped delivery requires keyboard/pointer ownership.
      */
@@ -113,11 +121,11 @@ namespace Horo::Input::Detail {
 
         /** @brief Starts a new committed raw sample and cancels stale device/time incarnations.
          * @param raw Exact immutable sample. @param previous Previous committed sample, if available.
-         * @param assignments Current device authority.
+         * @param assignments Current gamepad authority. @param keyboardMousePlayer Current keyboard/pointer owner.
          * @return Whether clock or device discontinuity also requires context modifier baselines to reset.
          */
         [[nodiscard]] bool BeginFrame(const RawInputSnapshot &raw, const RawInputSnapshot *previous,
-                                      const InputDeviceAssignments &assignments) noexcept;
+                                      const InputDeviceAssignments &assignments, std::optional<PlayerId> keyboardMousePlayer) noexcept;
         /** @brief Retires all mappings while retaining pending releases for their original owner. */
         void CancelAll() noexcept;
         /** @brief Retires only mappings whose device authority changed.

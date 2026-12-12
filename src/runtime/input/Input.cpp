@@ -1130,7 +1130,8 @@ namespace Horo::Input {
         impl_->consumed.wheelX = false;
         impl_->consumed.wheelY = false;
         impl_->assignments.RetainConnected(snapshot.gamepads);
-        const bool resetModifiers = impl_->accessibility.BeginFrame(snapshot, impl_->previousSnapshot, impl_->assignments);
+        const bool resetModifiers =
+            impl_->accessibility.BeginFrame(snapshot, impl_->previousSnapshot, impl_->assignments, impl_->keyboardMousePlayer);
         if (resetModifiers)
             for (auto &context : impl_->contexts)
                 context.sticky.Reset();
@@ -1490,7 +1491,7 @@ namespace Horo::Input {
                                const ModifierState sticky, Detail::InputAccessibilityRouter::Transaction *transaction) {
             const bool accessible = binding.accessibility.IsEnabled();
             const bool chordEligible = IsBindingChordActive(binding, snapshot);
-            const bool ownsKeyboard = !player || impl.keyboardMousePlayer == player;
+            const bool ownsKeyboard = Detail::OwnsKeyboardMouse(player, impl.keyboardMousePlayer);
             const ModifierState modifiers =
                 ownsKeyboard ? (binding.accessibility.stickyModifiers ? sticky : snapshot.modifiers) : ModifierState{};
             const bool eligible = chordEligible && ModifiersMatch(modifiers, binding.requiredModifiers);

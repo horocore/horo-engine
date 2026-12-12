@@ -40,7 +40,8 @@ namespace Horo::Input::Detail {
 
     /** @copydoc InputAccessibilityRouter::BeginFrame */
     bool InputAccessibilityRouter::BeginFrame(const RawInputSnapshot &raw, const RawInputSnapshot *previous,
-                                              const InputDeviceAssignments &assignments) noexcept {
+                                              const InputDeviceAssignments &assignments,
+                                              const std::optional<PlayerId> keyboardMousePlayer) noexcept {
         EndFrame();
         const bool reversed = previousTime_ && raw.sampleTime && *raw.sampleTime < *previousTime_;
         const bool deviceBoundary = previous && (raw.gamepads.size() != previous->gamepads.size() ||
@@ -64,7 +65,8 @@ namespace Horo::Input::Detail {
             const bool chordHeld = std::ranges::all_of(std::span(cell.source.chord).first(cell.source.chordSize), [&](const Key key) {
                 return raw.State(key).down;
             });
-            const bool modifiersHeld = cell.policy.stickyModifiers || raw.modifiers == cell.source.requiredModifiers;
+            const auto modifiers = OwnsKeyboardMouse(cell.player, keyboardMousePlayer) ? raw.modifiers : ModifierState{};
+            const bool modifiersHeld = cell.policy.stickyModifiers || modifiers == cell.source.requiredModifiers;
             if (cell.physicalHeld && (!physical.down || physical.pressed || !chordHeld || !modifiersHeld)) {
                 cell.chordHeld = false;
                 if (cell.policy.digital.toggle) {
