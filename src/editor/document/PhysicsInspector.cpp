@@ -3,6 +3,7 @@
 #include "editor/core/document/SceneObjectMemory.h"
 
 #include <algorithm>
+#include <concepts>
 #include <limits>
 #include <memory>
 #include <new>
@@ -34,6 +35,12 @@ namespace Horo::Editor {
         template <typename Component> Result<void> AdvanceList(std::vector<Component> &after, const std::vector<Component> &before) {
             for (auto &component : after) {
                 const auto prior = std::ranges::find(before, component.id, &Component::id);
+                if constexpr (std::same_as<Component, Runtime::PhysicsConstraintComponent>) {
+                    // Existing component and slot IDs identify one joint. Only a wholly new pair starts at generation one.
+                    const auto bySlot = std::ranges::find(before, component.constraint, &Component::constraint);
+                    if (bySlot != prior)
+                        return Result<void>::Failure(Rejected(SceneTransactionFailure::Stale));
+                }
                 if (auto result = Advance(component, prior == before.end() ? nullptr : std::to_address(prior)); result.HasError())
                     return result;
             }

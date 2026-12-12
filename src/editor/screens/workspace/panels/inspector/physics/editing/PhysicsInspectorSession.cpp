@@ -162,15 +162,22 @@ namespace Horo::Editor {
 
     /** @copydoc PhysicsInspectorSession::AddConstraint */
     void PhysicsInspectorSession::AddConstraint() {
-        if (draft_.constraints.size() >= Runtime::MaximumPhysicsConstraintsPerObject || NextComponentId() == 0)
+        const auto next = NextComponentId();
+        if (draft_.constraints.size() >= Runtime::MaximumPhysicsConstraintsPerObject || next == 0)
             return;
+        // A staged removal keeps its original identity pair reserved until the document commits.
+        auto component = next - 1;
         std::uint64_t slot = 0;
+        for (const auto &existing : baseline_.constraints) {
+            component = std::max(component, existing.id.value);
+            slot = std::max(slot, existing.constraint.value);
+        }
         for (const auto &draft : draft_.constraints)
             slot = std::max(slot, draft.value.constraint.value);
-        if (slot == std::numeric_limits<std::uint64_t>::max())
+        if (component == std::numeric_limits<std::uint64_t>::max() || slot == std::numeric_limits<std::uint64_t>::max())
             return;
         Runtime::PhysicsConstraintComponent value;
-        value.id.value = NextComponentId();
+        value.id.value = component + 1;
         value.constraint.value = slot + 1;
         value.first.body = {Runtime::SceneObjectId{object_.value}, draft_.body ? draft_.body->body : Runtime::PhysicsBodySlotId{}};
         draft_.constraints.push_back(CaptureConstraint(value));

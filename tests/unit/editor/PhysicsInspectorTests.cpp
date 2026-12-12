@@ -154,6 +154,56 @@ TEST_CASE("Physics Inspector preserves cross-object constraints and rolls back b
     CHECK(owner.Snapshot().Value().objects.front().components.physicsConstraints.size() == 1);
 }
 
+TEST_CASE("Physics Inspector anchor edits preserve the exact constraint component and slot", "[unit][editor][physics][inspector]") {
+    auto object = Object(1);
+    object.components.physicsConstraints.push_back({.id = {3},
+                                                    .constraint = {30},
+                                                    .generation = 7,
+                                                    .first = {.body = {{1}, {10}}},
+                                                    .parameters = Runtime::PhysicsDistanceConstraint{1, 3}});
+    auto created = SceneDocumentTransactions::Create({Asset(1), 1}, {object});
+    REQUIRE(created.HasValue());
+    auto owner = std::move(created).Value();
+    const auto before = owner.Snapshot().Value();
+    auto values = Values(before.objects.front());
+    auto &joint = values.constraints.front();
+    joint.first.localFrame.translation = {1, 0, 0};
+    std::get<Runtime::PhysicsConstraintWorldEndpoint>(joint.second).frame.translation = {2, 1, 0};
+    SECTION("A component cannot be redirected to a different constraint slot") {
+        joint.constraint = {31};
+    }
+    SECTION("A slot cannot bypass the captured generation under another component ID") {
+        joint.id = {4};
+        joint.generation = 1;
+    }
+    SECTION("A local and world anchor move together through one undo and redo") {
+        REQUIRE(Apply(owner, before, values).HasValue());
+        const auto changed = owner.Snapshot().Value();
+        ++joint.generation;
+        CHECK(changed.objects.front().components.physicsConstraints == values.constraints);
+        REQUIRE(owner.Replay(Fence(changed), false).HasValue());
+        CHECK(Bytes(owner.Snapshot().Value()) == Bytes(before));
+        REQUIRE(owner.Replay(Fence(owner.Snapshot().Value()), true).HasValue());
+        CHECK(Bytes(owner.Snapshot().Value()) == Bytes(changed));
+        return;
+    }
+    SECTION("A new identity pair can replace the retired joint") {
+        joint.id = {4};
+        joint.constraint = {31};
+        joint.generation = 1;
+        REQUIRE(Apply(owner, before, values).HasValue());
+        CHECK(owner.Snapshot().Value().objects.front().components.physicsConstraints == values.constraints);
+        return;
+    }
+    const auto rejected = Apply(owner, before, values);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
+    const auto unchanged = owner.Snapshot().Value();
+    CHECK(unchanged.revision == before.revision);
+    CHECK(unchanged.dirty == before.dirty);
+    CHECK(Bytes(unchanged) == Bytes(before));
+}
+
 TEST_CASE("Physics Inspector owner fences reject stale foreign denied and closed edits", "[unit][editor][physics][inspector]") {
     auto created = SceneDocumentTransactions::Create({Asset(1), 1}, {Object(1)});
     REQUIRE(created.HasValue());
