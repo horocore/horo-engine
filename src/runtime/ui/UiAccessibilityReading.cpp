@@ -101,7 +101,8 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
         const auto order = tree.Preorder(preorder);
         if (order.HasError())
             return Result<void>::Failure(order.ErrorValue());
-        if (projection.modalRoot.IsValid() && tree.Get(projection.modalRoot).HasError())
+        // Only an empty handle means no modal. A partial handle cannot remove the modal boundary.
+        if (projection.modalRoot != UiElementHandle{} && tree.Get(projection.modalRoot).HasError())
             return Result<void>::Failure(MakeError(UiErrors::AccessibilitySnapshotSourceStale));
         reading.clear();
         for (const auto handle : std::span{preorder}.first(order.Value())) {

@@ -24,10 +24,16 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Success();
         }
 
+        /** @brief Requires the graph's authored element and live handle to identify the same retained node. */
+        bool MatchesTarget(const UiElementTree &tree, const UiFocusTarget &target) {
+            const auto record = tree.Get(target.element);
+            return record.HasValue() && record.Value().id == target.id;
+        }
+
         /** @brief Validates a graph target against actual tree residency, ancestry and semantic participation. */
         Result<void> ValidateTarget(const UiElementTree &tree, const UiFocusTarget &target, const UiAccessibilityNodeInput &node,
                                     const UiElementHandle modalRoot) {
-            if (const auto record = tree.Get(target.element); record.HasError() || record.Value().id != target.id)
+            if (!MatchesTarget(tree, target))
                 return Result<void>::Failure(MakeError(UiErrors::AccessibilitySnapshotSourceStale));
             if (node.state.Has(UiAccessibilityStateFlag::Disabled))
                 return Result<void>::Failure(MakeError(UiErrors::AccessibilityStateInvalid));
@@ -100,6 +106,9 @@ namespace Horo::Runtime::Ui {
                                                     storage_->descriptor.limits.nodes);
             source.HasError())
             return Result<UiAccessibilitySnapshot>::Failure(source.ErrorValue());
+        // A non-focusable dialog root is absent from the traversal order but still determines which controls are covered.
+        if (const auto &root = state.Value().modalRoot; root && !MatchesTarget(tree, *root))
+            return Result<UiAccessibilitySnapshot>::Failure(MakeError(UiErrors::AccessibilitySnapshotSourceStale));
         const auto order = focus.Order(storage_->focusOrderScratch);
         if (order.HasError())
             return Result<UiAccessibilitySnapshot>::Failure(order.ErrorValue());

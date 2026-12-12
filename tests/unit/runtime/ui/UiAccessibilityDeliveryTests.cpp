@@ -1,6 +1,7 @@
 #include "UiAccessibilityTestUtils.h"
 
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace Horo::Runtime::Ui {
     namespace {
@@ -203,6 +204,54 @@ namespace Horo::Runtime::Ui {
             REQUIRE(accepted.HasValue());
             CHECK(after == before);
             RequireError(ValidateUiAccessibilityActionRequest(first, request), UiErrors::AccessibilityActionStale);
+        }
+
+        TEST_CASE("An invalid modal fence cannot expose background actions or announcements",
+                  "[runtime_ui][accessibility][delivery][focus]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            auto graph = Focus(tree);
+            auto publisher = MakePublisher(tree);
+            ProjectionFixture fixture;
+            const auto source = Descriptor(tree);
+            const auto dialog = Stable<UiElementId>(5);
+            const auto root = tree.Find(dialog).Value();
+            const auto button = Stable<UiElementId>(4);
+
+            const bool useGraph = GENERATE(true, false);
+            if (useGraph) {
+                // A stale graph associates the non-focusable dialog's authored identity with the whole screen.
+                auto nodes = FocusNodes(tree, {1, 5, 4, 3, 2});
+                std::swap(nodes[0].element, nodes[1].element);
+                auto stale = UiFocusGraph::Create(GraphDescriptor(graph.Owner()), nodes).Value();
+                REQUIRE(stale.PushModal({nodes[1].element, dialog, button}).HasValue());
+                REQUIRE(stale.ValidateOwner(tree).HasError());
+                RequireError(extractor.Extract(tree, source, fixture.View(), stale), UiErrors::AccessibilitySnapshotSourceStale);
+            } else {
+                auto projection = fixture.View();
+                projection.modalRoot = root;
+                projection.modalRoot.generation = 0;
+                RequireError(extractor.Extract(tree, source, projection), UiErrors::AccessibilitySnapshotSourceStale);
+            }
+
+            // Retry the same revision with the actual retained dialog. Its sibling slider must remain covered.
+            REQUIRE(graph.PushModal({root, dialog, button}).HasValue());
+            const auto snapshot = useGraph ? extractor.Extract(tree, source, fixture.View(), graph).Value()
+                                           : extractor.Extract(tree, source, {fixture.nodes, root}).Value();
+            const auto slider = snapshot.Find(Stable<UiElementId>(3)).Value();
+            REQUIRE(snapshot.Get(slider).Value().exposure == UiAccessibilityExposure::Covered);
+            UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
+                                                 source.treeRevision, source.interactionRevision, source.semanticRevision,
+                                                 slider, Action(1), {}};
+            if (const auto *state = snapshot.FocusState()) {
+                request.audience = state->owner.scope;
+                request.activeModal = state->activeModal;
+            }
+            RequireError(ValidateUiAccessibilityActionRequest(snapshot, request), UiErrors::AccessibilityActionRejected);
+            auto event = Status(snapshot, 1);
+            event.node = slider;
+            RequireError(publisher.Publish(snapshot, std::span{&event, 1}), UiErrors::AccessibilityActionRejected);
+            CHECK(publisher.Announcements().empty());
         }
 
         TEST_CASE("Accessibility rejects stale audience and contradictory focus candidates before publication",
