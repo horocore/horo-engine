@@ -55,6 +55,7 @@ namespace Horo::Editor {
     struct PhysicsProfileChoice;
     struct PhysicsQueryChannelChoice;
     struct PlayWorkspaceInspection;
+    struct ReplicationInspectorProjection;
     struct PrefabCreationOutcome;
     struct PrefabDocumentSnapshot;
     struct PrefabHierarchyProjection;
@@ -212,6 +213,7 @@ namespace Horo::Editor {
         std::shared_ptr<const PrefabCreationOutcome> prefabCreationOutcome;
         std::optional<Error> prefabPostCommitError;
         bool prefabHierarchyUnavailable{}; /**< Preparation failed; retained rows are inspection-only, never a fresh publication. */
+        std::shared_ptr<const ReplicationInspectorProjection> replicationInspector; /**< Detached schema evidence for the active registry. */
         std::vector<Gameplay::BehaviorDescriptor> availableBehaviors;
         std::uint64_t availableBehaviorsRevision{}; /**< Owner publication fence for menu/schema projections. */
         std::optional<SceneSource::SceneObjectId> hierarchyRevealObject;

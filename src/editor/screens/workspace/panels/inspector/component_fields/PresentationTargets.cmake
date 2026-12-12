@@ -7,7 +7,7 @@ add_library(HoroEditorInspectorComponentViewInternal STATIC
 target_compile_features(HoroEditorInspectorComponentViewInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorInspectorComponentViewInternal
     PUBLIC HoroEditorInspectorComponentEditTypesInternal HoroEngine::SceneComponentValues HoroEngine::PhysicsModel
-        HoroEngine::GameplayAuthoringModel
+        HoroEngine::GameplayAuthoringModel HoroEditorReplicationInspectorInternal
     PRIVATE HoroEditorInspectorFieldsInternal HoroEditorGuiContext HoroEngine::EditorDesignSystem
         HoroEngine::EditorLocalization HoroEditorGuiLiveApi HoroEngine::AssetIdentity)
 

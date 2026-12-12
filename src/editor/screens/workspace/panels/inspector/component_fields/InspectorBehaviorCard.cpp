@@ -1,11 +1,14 @@
 #include "InspectorBehaviorCard.h"
 
+#include "Horo/Editor/Localization/LocalizedGui.h"
 #include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "InspectorComponentCard.h"
+#include "editor/gameplay/ReplicationInspectorProjection.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <variant>
 
 namespace Horo::Editor::InspectorPanelDetail {
@@ -73,12 +76,111 @@ namespace Horo::Editor::InspectorPanelDetail {
             return fieldCommitted;
         }
 
+        constexpr GuiLocalizationScope ReplicationText{"workspace.inspector.replication"};
+
+        /** @brief Describe recipient and authority rules without reading values or linking wire IDs to similarly named properties. */
+        void DrawReplicationField(const ReplicationInspectorField &field, const EditorGuiContext &context) {
+            constexpr std::array conditions{"always", "initial", "owner_only", "skip_owner", "simulated", "custom"};
+            constexpr std::array requirements{"required", "optional"};
+            static_assert(conditions.size() == static_cast<std::size_t>(Network::ReplicationCondition::Count));
+            static_assert(requirements.size() == static_cast<std::size_t>(Network::ReplicationFieldRequirement::Count));
+            const auto text = [&](const char *key) -> const std::string & {
+                return ReplicationText.Text(context.localization, key);
+            };
+            const auto condition = static_cast<std::size_t>(field.condition);
+            const auto requirement = static_cast<std::size_t>(field.requirement);
+            auto summary =
+                std::format("{} {} · {} · {} · {}", text("field"), field.id.Value(),
+                            text(requirement < requirements.size() ? requirements[requirement] : "unavailable"),
+                            text(field.writePolicy == Network::ReplicationWritePolicy::AuthorityServerOnly ? "server" : "unavailable"),
+                            text(condition < conditions.size() ? conditions[condition] : "unavailable"));
+            if (field.condition == Network::ReplicationCondition::Custom && field.customCondition)
+                summary += std::format(" {}", field.customCondition->Value());
+            Ui::Hint(summary.c_str(), context.theme.fonts);
+        }
+
+        /** @brief Gameplay versions select the attachment. Wire compatibility is independent and comes only from the publication. */
+        void DrawBehaviorReplication(const ReplicationInspectorProjection &projection, const Gameplay::BehaviorComponent &attached,
+                                     const Gameplay::BehaviorDescriptor &descriptor, const EditorGuiContext &context) {
+            if (projection.stale || projection.duplicate || !attached.typeId.IsValid() || descriptor.typeId != attached.typeId ||
+                descriptor.schemaVersion != attached.schemaVersion)
+                return;
+            for (const auto &schema : projection.schemas) {
+                if (schema.kind != ReplicationInspectorOwner::Behavior || schema.typeId != attached.typeId.Value())
+                    continue;
+                const auto &fonts = context.theme.fonts;
+                const auto heading = std::format("{} {} · {}.{}", ReplicationText.Text(context.localization, "schema"), schema.id.Value(),
+                                                 schema.version.major, schema.version.minor);
+                ImGui::PushTextWrapPos(0.0F);
+                Ui::FieldLabel(heading.c_str(), fonts);
+                ImGui::PopTextWrapPos();
+                const auto &range = schema.compatibility;
+                const auto details = std::format("{} · {} · {} {}.{}–{}.{}", schema.module,
+                                                 ReplicationText.Text(context.localization, schema.scripted ? "scripted" : "native"),
+                                                 ReplicationText.Text(context.localization, "compatible"), range.minimum.major,
+                                                 range.minimum.minor, range.maximum.major, range.maximum.minor);
+                Ui::Hint(details.c_str(), fonts);
+                for (const auto &field : schema.fields)
+                    DrawReplicationField(field, context);
+            }
+        }
+
+        /** @brief Unresolved declarations belong to the project inventory and cannot identify the selected attachment. */
+        void DrawDeclarationProblem(const Network::ReplicationDeclarationDiagnostic &diagnostic, const EditorGuiContext &context) {
+            constexpr std::array problems{"malformed",   "duplicate",     "missing_module", "unknown_schema",
+                                          "wrong_owner", "wrong_version", "wrong_field"};
+            static_assert(problems.size() == static_cast<std::size_t>(Network::ReplicationDeclarationProblem::Count));
+            const auto problem = static_cast<std::size_t>(diagnostic.problem);
+            const auto text = [&](const char *key) -> const std::string & {
+                return ReplicationText.Text(context.localization, key);
+            };
+            auto line =
+                std::format("{} · {} · {} {}", text(diagnostic.blocking ? "blocking" : "omitted"),
+                            text(problem < problems.size() ? problems[problem] : "unavailable"), text("schema"), diagnostic.schema.Value());
+            if (!diagnostic.owner.value.empty())
+                line += std::format(" · {}", diagnostic.owner.value);
+            if (diagnostic.field)
+                line += std::format(" · {} {}", text("field"), diagnostic.field->Value());
+            if (diagnostic.expectedVersion.IsValid())
+                line += std::format(" · {} {}.{}", text("expected"), diagnostic.expectedVersion.major, diagnostic.expectedVersion.minor);
+            if (diagnostic.registeredVersion)
+                line += std::format(" · {} {}.{}", text("registered"), diagnostic.registeredVersion->major,
+                                    diagnostic.registeredVersion->minor);
+            if (diagnostic.blocking)
+                Ui::ErrorText(line.c_str(), context.theme.fonts);
+            else
+                Ui::Hint(line.c_str(), context.theme.fonts);
+        }
+
     }  // namespace
+
+    /** @copydoc DrawReplicationDiagnostics */
+    void DrawReplicationDiagnostics(const ReplicationInspectorProjection *projection, const EditorGuiContext &context) {
+        if (!projection || (!projection->stale && !projection->failed && !projection->duplicate && !projection->overflow &&
+                            projection->diagnostics.empty()))
+            return;
+        const auto &fonts = context.theme.fonts;
+        Ui::Card card({.id = "##ProjectReplication"});
+        card.DrawTitleBar({.id = "title", .title = ReplicationText.Text(context.localization, "project").c_str(), .fonts = fonts});
+        if (!card.BeginBody())
+            return;
+        if (projection->stale) {
+            Ui::ErrorText(ReplicationText.Text(context.localization, "stale").c_str(), fonts);
+            return;
+        }
+        if (projection->duplicate || projection->failed)
+            Ui::ErrorText(ReplicationText.Text(context.localization, projection->duplicate ? "duplicate" : "failed").c_str(), fonts);
+        if (projection->overflow)
+            Ui::ErrorText(ReplicationText.Text(context.localization, "overflow").c_str(), fonts);
+        for (const auto &diagnostic : projection->diagnostics)
+            DrawDeclarationProblem(diagnostic, context);
+    }
 
     /** @copydoc DrawBehaviorCard */
     BehaviorCardResult DrawBehaviorCard(const Gameplay::BehaviorComponent &attached, const Gameplay::BehaviorDescriptor *descriptor,
                                         const std::span<const char *const, 2> enabledEntries, const EditorGuiContext &context,
-                                        const std::span<const std::string> customFields) {
+                                        const std::span<const std::string> customFields,
+                                        const ReplicationInspectorProjection *replication) {
         const bool missing = descriptor == nullptr;
         const std::string sectionText =
             missing ? context.localization.Get("editor", "workspace.inspector.behavior_missing") + " — " + attached.typeId.Value()
@@ -110,6 +212,8 @@ namespace Horo::Editor::InspectorPanelDetail {
                     result.committed |= DrawBehaviorField(field, enabledEntries, context);
         }
         ImGui::EndDisabled();
+        if (replication && descriptor)
+            DrawBehaviorReplication(*replication, attached, *descriptor, context);
         return result;
     }
 }  // namespace Horo::Editor::InspectorPanelDetail

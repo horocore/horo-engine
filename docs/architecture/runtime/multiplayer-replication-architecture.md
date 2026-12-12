@@ -1175,3 +1175,14 @@ existing declaration-assessment contract. The canonical descriptor builder remai
 nonempty-only. Capture fingerprints include an explicit schema-presence marker;
 no synthetic empty registry or authored completeness is introduced to represent
 missing code or an actual successfully frozen empty gameplay generation.
+
+### Editor registration inspection (NET-008.2)
+
+The project gameplay registry copies field policy, version, limits and exact owner
+identity into an immutable editor projection during metadata capture. The behavior
+card matches the behavior namespace and stable type ID. Component counts alone
+do not establish a component type. Project diagnostics remain separate from
+owner-specific fields. The projection holds no leases, defaults, adapters or
+live values and exposes no runtime mutation command. A failed source refresh
+invalidates visible evidence independently of the last successful cook capture.
+Workspace retirement clears the projection.

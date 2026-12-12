@@ -184,6 +184,7 @@ namespace Horo::Editor {
             static_cast<void>(m_gameplayRegistry->ReplacePackageDecisionNodeSource({}));
             LOG_WARN("editor.gameplay", "Package Decision catalog rejected: %s", catalog.ErrorValue().code.Value().c_str());
         }
+        m_viewModel->replicationInspector = m_gameplayRegistry->ReplicationProjection();
         ++m_viewModel->availableBehaviorsRevision;
         InvalidateInspectorBehaviorBindings();
         RefreshDecisionTaskChoices();
@@ -256,6 +257,7 @@ namespace Horo::Editor {
             LogNativeReloadFailure("could not retire safely", error);
             return;
         }
+        m_viewModel->replicationInspector.reset();
         m_gameplayRegistry.reset();
         auto candidate = TryActivateNativeGameplayGeneration(projectRoot, transaction);
         if (candidate.HasValue()) {
@@ -364,6 +366,7 @@ namespace Horo::Editor {
 
     void EditorWorkspaceController::DegradeNativeGameplayReload(NativeGameplayReloadTransaction &transaction, Error error) {
         transaction.phase = NativeGameplayReloadTransaction::Phase::Degraded;
+        m_viewModel->replicationInspector.reset();
         m_nativeGameplayReloadQuarantined = true;
         m_nativeGameplayReloadPending = false;
         m_pendingGameplayRegistry.reset();

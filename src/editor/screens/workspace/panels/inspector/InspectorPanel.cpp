@@ -502,15 +502,17 @@ namespace Horo::Editor {
             InspectorPanel::kTextScope.Text(context.localization, "value.off").c_str(),
             InspectorPanel::kTextScope.Text(context.localization, "value.on").c_str(),
         };
+        DrawReplicationDiagnostics(viewModel.replicationInspector.get(), context);
         for (const Gameplay::BehaviorComponent &attached : object.components.behaviors) {
             const auto descriptorIt =
                 std::ranges::find(viewModel.availableBehaviors, attached.typeId, &Gameplay::BehaviorDescriptor::typeId);
             const Gameplay::BehaviorDescriptor *descriptor =
                 descriptorIt == viewModel.availableBehaviors.end() ? nullptr : std::to_address(descriptorIt);
             ImGui::PushID(static_cast<int>(attached.instanceId.value));
-            BehaviorCardResult result = DrawBehaviorCard(attached, descriptor, enabledEntries, context,
-                                                         m_contributions ? m_contributions->CoveredFields(attached.instanceId)
-                                                                         : std::span<const std::string>{});
+            BehaviorCardResult result =
+                DrawBehaviorCard(attached, descriptor, enabledEntries, context,
+                                 m_contributions ? m_contributions->CoveredFields(attached.instanceId) : std::span<const std::string>{},
+                                 viewModel.replicationInspector.get());
             using enum EditorWorkspaceViewCommand;
             if (result.removeRequested && command.command == None) {
                 command.command = RemoveBehaviorFromObject;

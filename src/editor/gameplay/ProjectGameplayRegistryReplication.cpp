@@ -2,19 +2,70 @@
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Gameplay/ReplicationRegistration.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
+#include "editor/gameplay/ReplicationInspectorProjection.h"
 
 #include <algorithm>
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Project only typed errors without copying messages, source paths or gameplay diagnostics. */
+        bool Matches(const Error &error, const ErrorCodeDescriptor &descriptor) {
+            return error.domain.Value() == descriptor.domain.Value() && error.code.Value() == descriptor.code.Value();
+        }
+
+        /** @brief A rejected registration has no lease, but its absence is still an inspector failure. */
+        void IncludeDiscoveryFailures(ReplicationInspectorProjection &projection, std::span<const ProjectGameplayDiagnostic> diagnostics) {
+            using namespace Gameplay::GameplayErrors;
+            for (const auto &entry : diagnostics) {
+                if (Matches(entry.error, DuplicateReplicationSchema))
+                    projection.duplicate = true;
+                if (projection.duplicate || Matches(entry.error, InvalidReplicationRegistration) ||
+                    Matches(entry.error, ReplicationOwnerMissing) || Matches(entry.error, ReplicationRegistryFrozen))
+                    projection.failed = true;
+            }
+        }
+
+        /** @brief Resolve only the typed authoring owner. Service registrations have no component or behavior selection. */
+        Result<void> AppendInspectorRows(ReplicationInspectorProjection &projection, const Gameplay::GameplayReplicationLease &lease,
+                                         const bool scripted) {
+            for (const auto &registration : lease.Registrations()) {
+                ReplicationInspectorSchema row;
+                if (const auto *component = std::get_if<Gameplay::ComponentTypeId>(&registration.owner)) {
+                    row.kind = ReplicationInspectorOwner::Component;
+                    row.typeId = component->Value();
+                } else if (const auto *behavior = std::get_if<Gameplay::BehaviorTypeId>(&registration.owner)) {
+                    row.kind = ReplicationInspectorOwner::Behavior;
+                    row.typeId = behavior->Value();
+                } else {
+                    continue;
+                }
+                const auto found = lease.Descriptors()->Find(registration.schema);
+                if (found.HasError())
+                    return Result<void>::Failure(found.ErrorValue());
+                const auto &schema = *found.Value();
+                row.scripted = scripted;
+                row.id = schema.id;
+                row.version = schema.version;
+                row.compatibility = schema.compatibility;
+                row.module = schema.owner.value;
+                row.fields.reserve(schema.fields.size());
+                for (const auto &field : schema.fields)
+                    row.fields.push_back({field.id, field.valueType, field.codec, field.introducedVersion, field.condition,
+                                          field.requirement, field.writePolicy, field.limits, field.customCondition});
+                projection.schemas.push_back(std::move(row));
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Copies only bounded inert descriptors while the actual gameplay code generation remains pinned locally. */
         Result<void> AppendSchemas(std::vector<Network::ReplicationSchemaDescriptor> &schemas,
-                                   const Gameplay::GameplayReplicationLease &lease) {
+                                   const Gameplay::GameplayReplicationLease &lease, ReplicationInspectorProjection &projection,
+                                   bool scripted) {
             const auto contribution = lease.Descriptors()->Schemas();
             if (contribution.size() > Network::NetworkReplicationInventory::DescriptorLimits.maximumSchemas - schemas.size())
                 return Result<void>::Failure(MakeError(Network::NetworkErrors::ReplicationCapacityExceeded));
             schemas.insert(schemas.end(), contribution.begin(), contribution.end());
-            return Result<void>::Success();
+            return AppendInspectorRows(projection, lease, scripted);
         }
 
         /** @brief Reads the existing source watch identity; parsing and deep copies happen only on a changed publication. */
@@ -29,13 +80,12 @@ namespace Horo::Editor {
 
         /** @brief Copies actual native metadata under its exact acquired code lease, preserving all non-empty errors. */
         Result<void> AppendNative(const Gameplay::LoadedGameModule &loadedModule,
-                                  std::vector<Network::ReplicationSchemaDescriptor> &schemas) {
+                                  std::vector<Network::ReplicationSchemaDescriptor> &schemas, ReplicationInspectorProjection &projection) {
             auto acquired = loadedModule.Replication().Acquire();
             if (acquired.HasValue())
-                return AppendSchemas(schemas, acquired.Value());
+                return AppendSchemas(schemas, acquired.Value(), projection, false);
             if (loadedModule.Replication().IsFrozen() &&
-                acquired.ErrorValue().domain.Value() == Gameplay::GameplayErrors::InvalidReplicationRegistration.domain.Value() &&
-                acquired.ErrorValue().code.Value() == Gameplay::GameplayErrors::InvalidReplicationRegistration.code.Value())
+                Matches(acquired.ErrorValue(), Gameplay::GameplayErrors::InvalidReplicationRegistration))
                 return Result<void>::Success();
             return Result<void>::Failure(acquired.ErrorValue());
         }
@@ -43,9 +93,9 @@ namespace Horo::Editor {
 
     /** @copydoc ProjectGameplayRegistry::BuildReplicationMetadata */
     Result<Network::ReplicationMetadataCapturePtr> ProjectGameplayRegistry::BuildReplicationMetadata(
-        const std::filesystem::path &projectRoot, const Gameplay::LuaBehaviorProgram *replacement,
+        ReplicationInspectorProjection &projection, const Gameplay::LuaBehaviorProgram *replacement,
         const std::size_t replacementIndex) const {
-        auto source = Application::LoadProjectSourceDocument(projectRoot);
+        auto source = Application::LoadProjectSourceDocument(projectRoot_);
         if (source.HasError())
             return Result<Network::ReplicationMetadataCapturePtr>::Failure(source.ErrorValue());
         auto settings = Application::ResolveProjectNetworkSettings(source.Value());
@@ -58,7 +108,7 @@ namespace Horo::Editor {
         std::vector<ModuleId> modules;
         if (nativeModule_) {
             modules.emplace_back(nativeModuleId_);
-            if (auto copied = AppendNative(*nativeModule_, schemas); copied.HasError())
+            if (auto copied = AppendNative(*nativeModule_, schemas, projection); copied.HasError())
                 return Result<Network::ReplicationMetadataCapturePtr>::Failure(copied.ErrorValue());
         }
         for (std::size_t index = 0; index < luaPrograms_.size(); ++index) {
@@ -69,7 +119,7 @@ namespace Horo::Editor {
             auto acquired = program.AcquireReplication();
             if (acquired.HasError())
                 return Result<Network::ReplicationMetadataCapturePtr>::Failure(acquired.ErrorValue());
-            if (auto copied = AppendSchemas(schemas, acquired.Value()); copied.HasError())
+            if (auto copied = AppendSchemas(schemas, acquired.Value(), projection, true); copied.HasError())
                 return Result<Network::ReplicationMetadataCapturePtr>::Failure(copied.ErrorValue());
             modules.push_back(declaration->schema.owner);
         }
@@ -80,25 +130,24 @@ namespace Horo::Editor {
     void ProjectGameplayRegistry::CaptureReplicationMetadata(const std::filesystem::path &projectRoot) {
         projectRoot_ = projectRoot;
         replicationSourceStamp_ = PolicyStamp(projectRoot);
-        auto capture = BuildReplicationMetadata(projectRoot);
-        if (capture.HasError()) {
-            replicationError_ = capture.ErrorValue();
-            diagnostics_.emplace_back(projectRoot / ".horo/project.json", capture.ErrorValue());
-            return;
-        }
-        auto inspection = capture.Value()->Assess(Network::ReplicationDeclarationUse::EditorInspection);
-        if (inspection.HasError()) {
-            replicationError_ = inspection.ErrorValue();
-            diagnostics_.emplace_back(projectRoot / ".horo/project.json", inspection.ErrorValue());
-            return;
-        }
-        replicationMetadata_ = std::move(capture).Value();
-        replicationInspection_ = std::move(inspection).Value();
-        if (replicationInspection_->DiagnosticsOverflowed() ||
-            std::ranges::any_of(replicationInspection_->Diagnostics(), &Network::ReplicationDeclarationDiagnostic::blocking)) {
-            replicationError_ = MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible);
+        rejectedLuaReplication_.resize(luaPrograms_.size());
+        auto unavailable = std::make_shared<ReplicationInspectorProjection>();
+        unavailable->failed = unavailable->stale = true;
+        unavailableProjection_ = std::move(unavailable);
+        if (auto result = PublishReplicationMetadata(true); result.HasError()) {
+            replicationError_ = result.ErrorValue();
             diagnostics_.emplace_back(projectRoot / ".horo/project.json", *replicationError_);
         }
+    }
+
+    /** @copydoc ProjectGameplayRegistry::ReplicationProjection */
+    std::shared_ptr<const ReplicationInspectorProjection> ProjectGameplayRegistry::ReplicationProjection() const noexcept {
+        if (replicationSourceUnavailable_ ||
+            (replicationProjection_ && !replicationProjection_->stale && std::ranges::any_of(rejectedLuaReplication_, [](bool rejected) {
+            return rejected;
+        })))
+            return unavailableProjection_;
+        return replicationProjection_;
     }
 
     /** @copydoc ProjectGameplayRegistry::ReplicationMetadata */
@@ -122,24 +171,9 @@ namespace Horo::Editor {
         if (stamp == replicationSourceStamp_)
             return Result<void>::Success();
         replicationSourceStamp_ = stamp;
-        auto capture = BuildReplicationMetadata(projectRoot_);
-        if (capture.HasError()) {
-            replicationError_ = capture.ErrorValue();
-            return Result<void>::Failure(*replicationError_);
-        }
-        auto inspection = capture.Value()->Assess(Network::ReplicationDeclarationUse::EditorInspection);
-        if (inspection.HasError()) {
-            replicationError_ = inspection.ErrorValue();
-            return Result<void>::Failure(*replicationError_);
-        }
-        if (inspection.Value().DiagnosticsOverflowed() ||
-            std::ranges::any_of(inspection.Value().Diagnostics(), &Network::ReplicationDeclarationDiagnostic::blocking)) {
-            replicationError_ = MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible);
-            return Result<void>::Failure(*replicationError_);
-        }
-        if (!replicationMetadata_ || replicationMetadata_->Fingerprint() != capture.Value()->Fingerprint()) {
-            replicationMetadata_ = std::move(capture).Value();
-            replicationInspection_ = std::move(inspection).Value();
+        if (auto result = PublishReplicationMetadata(false); result.HasError()) {
+            replicationError_ = result.ErrorValue();
+            return result;
         }
         replicationError_.reset();
         std::erase_if(diagnostics_, [this](const auto &diagnostic) {
@@ -148,22 +182,47 @@ namespace Horo::Editor {
         return Result<void>::Success();
     }
 
-    /** @copydoc ProjectGameplayRegistry::ReplaceLuaGeneration */
-    Result<void> ProjectGameplayRegistry::ReplaceLuaGeneration(const std::size_t index,
-                                                               std::unique_ptr<Gameplay::LuaBehaviorProgram> candidate) {
-        auto capture = BuildReplicationMetadata(projectRoot_, candidate.get(), index);
+    /** @brief Build a detached candidate before replacing any Lua code or last-good cook capture. */
+    Result<void> ProjectGameplayRegistry::PublishReplicationMetadata(const bool initial,
+                                                                     std::unique_ptr<Gameplay::LuaBehaviorProgram> replacement,
+                                                                     const std::size_t replacementIndex) {
+        auto projection = std::make_shared<ReplicationInspectorProjection>();
+        const auto reject = [&](const Error &error) {
+            projection->schemas.clear();
+            projection->failed = true;
+            projection->stale = !initial;
+            projection->duplicate = Matches(error, Network::NetworkErrors::ReplicationDescriptorConflict);
+            replicationProjection_ = projection;
+            return Result<void>::Failure(error);
+        };
+        auto capture = BuildReplicationMetadata(*projection, replacement.get(), replacementIndex);
         if (capture.HasError())
-            return Result<void>::Failure(capture.ErrorValue());
+            return reject(capture.ErrorValue());
         auto inspection = capture.Value()->Assess(Network::ReplicationDeclarationUse::EditorInspection);
         if (inspection.HasError())
-            return Result<void>::Failure(inspection.ErrorValue());
-        if (inspection.Value().DiagnosticsOverflowed() ||
-            std::ranges::any_of(inspection.Value().Diagnostics(), &Network::ReplicationDeclarationDiagnostic::blocking))
+            return reject(inspection.ErrorValue());
+        const auto diagnostics = inspection.Value().Diagnostics();
+        projection->diagnostics.assign(diagnostics.begin(), diagnostics.end());
+        projection->overflow = inspection.Value().DiagnosticsOverflowed();
+        const bool blocking =
+            projection->overflow || std::ranges::any_of(diagnostics, &Network::ReplicationDeclarationDiagnostic::blocking);
+        projection->failed = blocking;
+        IncludeDiscoveryFailures(*projection, diagnostics_);
+        if (blocking && !initial)
+            return reject(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
+        const bool publishCapture =
+            replacement || !replicationMetadata_ || replicationMetadata_->Fingerprint() != capture.Value()->Fingerprint();
+        if (replacement) {
+            if (auto result = luaPrograms_[replacementIndex]->ReplaceCompatible(std::move(replacement)); result.HasError())
+                return reject(result.ErrorValue());
+        }
+        if (publishCapture) {
+            replicationMetadata_ = std::move(capture).Value();
+            replicationInspection_ = std::move(inspection).Value();
+        }
+        replicationProjection_ = std::move(projection);
+        if (blocking)
             return Result<void>::Failure(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
-        if (auto replaced = luaPrograms_[index]->ReplaceCompatible(std::move(candidate)); replaced.HasError())
-            return replaced;
-        replicationMetadata_ = std::move(capture).Value();
-        replicationInspection_ = std::move(inspection).Value();
         replicationError_.reset();
         return Result<void>::Success();
     }
