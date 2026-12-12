@@ -131,6 +131,48 @@ TEST_CASE("Visual accessibility stays active across theme reload and restores bo
     CHECK(style.Colors[ImGuiCol_Text].x == 170.0F / 255.0F);
 }
 
+TEST_CASE("Token-only editor themes restore the packaged palette after high contrast", "[unit][editor][gui][theme][reload]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    ScopedThemeDirectory directory;
+    constexpr auto typography = R"({"tokens":{"typography":{"body":22},"radii":{"control":4}}})";
+    const bool reload = GENERATE(true, false);
+    directory.Write("theme.json", reload ? R"({"colors":{"WindowBg":"#112233","Text":"#223344"}})" : typography);
+    auto &style = ImGui::GetStyle();
+    Theme::Apply(style, nullptr, directory.Path().string().c_str());
+    const auto background = style.Colors[ImGuiCol_WindowBg];
+    const auto text = style.Colors[ImGuiCol_Text];
+    const auto defaults = Theme::GetActiveTokens().colors;
+    const auto padding = style.FramePadding.x;
+    const auto custom = static_cast<int>(Theme::GetThemeList().size() - 1);
+    Theme::SelectThemeByIndex(reload ? custom : 2);
+    Theme::ApplyUiScale(100, 1.0F, 1.5F);
+    Theme::ApplyVisualPreferences({.highContrast = true, .reduceMotion = true});
+    if (reload) {
+        directory.Write("theme.json", typography);
+        Theme::ThemeEntry candidate;
+        REQUIRE(Theme::LoadThemeFromJson((directory.Path() / "theme.json").string().c_str(), candidate));
+        REQUIRE(Theme::ApplyReloadedTheme(std::move(candidate)));
+    } else {
+        Theme::SelectThemeByIndex(custom);
+    }
+    CHECK(Theme::GetActiveThemeIndex() == custom);
+    CHECK(Theme::Bg0().x == 0.0F);
+    CHECK(style.Colors[ImGuiCol_Text].x == 1.0F);
+    CHECK(Theme::GetActiveTokens().motion.reduceMotion);
+    CHECK(Theme::TextPx::Body() == 33.0F);
+    CHECK(style.FrameRounding == 6.0F);
+
+    Theme::ApplyVisualPreferences({});
+    CHECK(style.Colors[ImGuiCol_WindowBg].x == background.x);
+    CHECK(style.Colors[ImGuiCol_Text].x == text.x);
+    CHECK(Theme::Bg0().x == defaults.surfaceRoot.x);
+    CHECK(Theme::Text().x == defaults.textPrimary.x);
+    CHECK(Theme::Muted().x == defaults.textMuted.x);
+    CHECK(Theme::TextPx::Body() == 33.0F);
+    CHECK(style.FramePadding.x == padding * 1.5F);
+}
+
 TEST_CASE("Editor scale follows logical DPI without rescaling the framebuffer or compounding theme metrics", "[unit][editor][gui][theme]") {
     using namespace Horo::Editor;
     Tests::HeadlessEditorGuiFixture imgui;

@@ -824,10 +824,15 @@ namespace Horo::Editor::Theme {
         const auto &entry = ThemeList()[index];
         if (!entry.colors.empty())
             ApplyColorsToStyle(entry.colors, style);
-        if (entry.isBuiltIn)
+        if (entry.isBuiltIn) {
             InstallBuiltInTheme(index, entry.colors.empty(), style);
-        else
+        } else if (entry.colors.empty()) {
+            // Token-only presets inherit the packaged palette, independent of the last preview or reload.
+            ApplyHoroDark(style);
+            InstallUnscaledTokens(entry.designTokens);
+        } else {
             InstallUnscaledTokens(CustomThemeTokens(entry, style));
+        }
 
         ApplyNativeLayout(style);
         ApplyNativeContrast(style);
