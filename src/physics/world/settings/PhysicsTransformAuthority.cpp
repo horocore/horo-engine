@@ -34,12 +34,10 @@ namespace Horo::Physics {
             return Result<void>::Success();
         }
 
-        /** @brief Returns the first body record whose handle is not less than the requested handle. */
+        /** @brief The authority owns one world and at most one generation of each slot. */
         template <typename Records> [[nodiscard]] auto LowerBoundBody(Records &records, const BodyHandle &body) {
-            return std::ranges::lower_bound(records, body, [](const BodyHandle &left, const BodyHandle &right) {
-                return left < right;
-            }, [](const auto &record) {
-                return record.registration.body;
+            return std::ranges::lower_bound(records, body.slot.index, {}, [](const auto &record) {
+                return record.registration.body.slot.index;
             });
         }
 
@@ -261,8 +259,8 @@ namespace Horo::Physics {
         if (const Result<PhysicsTransformAuthority> authority = ResolvePhysicsTransformAuthority(registration.motion); authority.HasError())
             return Result<void>::Failure(authority.ErrorValue());
         const auto insertionPoint = LowerBoundBody(impl_->bodies, registration.body);
-        if (insertionPoint != impl_->bodies.end() && insertionPoint->registration.body == registration.body)
-            return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A body is registered twice."));
+        if (insertionPoint != impl_->bodies.end() && insertionPoint->registration.body.slot.index == registration.body.slot.index)
+            return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A transform body already occupies this slot."));
         if (impl_->bodies.size() >= impl_->descriptor.maximumBodies)
             return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded, "Transform body capacity is full."));
 

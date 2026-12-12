@@ -142,6 +142,46 @@ namespace Horo::Physics {
                     PhysicsErrors::TransformAuthorityViolation);
     }
 
+    TEST_CASE("Transform authority admits one live generation per body slot", "[physics][transform][qualification]") {
+        auto authority = Prepared();
+        const auto initial = Body(0, 2);
+        const auto replacement = Body(0, 3);
+        Register(*authority, initial, PhysicsMotionType::Dynamic);
+        Register(*authority, Body(1), PhysicsMotionType::Static);
+        for (const auto conflict : {Body(0, 1), initial, replacement}) {
+            CAPTURE(conflict.slot.index, conflict.slot.generation);
+            RequireCode(authority->RegisterBody({.body = conflict, .motion = PhysicsMotionType::Kinematic}),
+                        PhysicsErrors::DescriptorInvalid);
+        }
+        RequireCode(authority->UnregisterBody(replacement), PhysicsErrors::HandleStale);
+        REQUIRE(authority->UnregisterBody(initial).HasValue());
+        Register(*authority, replacement, PhysicsMotionType::Dynamic);
+        REQUIRE(authority->Activate().HasValue());
+        REQUIRE(authority->ApplyPreStep(1).HasValue());
+        RequireCode(authority->PublishDynamicSnapshot(Snapshot(initial, 1, 99)), PhysicsErrors::HandleStale);
+        RequireCode(authority->CommitInterpolationTick(1), PhysicsErrors::QuerySnapshotStale);
+        REQUIRE(authority->PublishDynamicSnapshot(Snapshot(replacement, 1, 5)).HasValue());
+        REQUIRE(authority->CommitInterpolationTick(1).HasValue());
+        RequireCode(authority->InterpolationEndpoints(initial), PhysicsErrors::HandleStale);
+        REQUIRE(authority->InterpolationEndpoints(replacement).Value().currentPose == Pose(5));
+    }
+
+    TEST_CASE("Finite completed poses remain finite across opposite translation limits",
+              "[physics][transform][interpolation][qualification]") {
+        constexpr float limit = std::numeric_limits<float>::max();
+        const PhysicsInterpolationEndpoints pair{.body = Body(),
+                                                 .sceneGeneration = 9,
+                                                 .originGeneration = 1,
+                                                 .previousPose = {.translation = {-limit, limit, -limit}},
+                                                 .currentPose = {.translation = {limit, -limit, limit}},
+                                                 .previousTick = 1,
+                                                 .currentTick = 2,
+                                                 .hasPreviousTick = true};
+        REQUIRE(EvaluatePhysicsInterpolation(pair, 0.0F).Value() == pair.previousPose);
+        REQUIRE(EvaluatePhysicsInterpolation(pair, 0.5F).Value() == Pose(0));
+        REQUIRE(EvaluatePhysicsInterpolation(pair, 1.0F).Value() == pair.currentPose);
+    }
+
     TEST_CASE("Kinematic targets are consumed once at their fixed tick and ignore render cadence", "[physics][transform][kinematic]") {
         auto authority = Prepared();
         const auto body = Body();
