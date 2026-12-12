@@ -107,6 +107,65 @@ namespace Horo::Character {
         }
     }
 
+    TEST_CASE("Rejected nested Character ticks cannot erase the active attempt's metrics", "[physics][character][metrics][reentrant]") {
+        struct NestedTick final {
+            CharacterWorld &world;
+            CharacterFixedTickInput &input;
+            CharacterTickPhase trigger{CharacterTickPhase::FreezeCommands};
+            bool rejected{};
+
+            static void Observe(void *context, CharacterTickPhase phase, std::uint64_t) noexcept {
+                auto &nested = *static_cast<NestedTick *>(context);
+                if (phase != nested.trigger)
+                    return;
+                const auto attempt = nested.world.AdvanceFixedTick(nested.input);
+                nested.rejected = attempt.HasError() && attempt.ErrorValue().code.Value() == CharacterErrors::InvalidState.code.Value();
+            }
+        };
+
+        auto active = TestDetail::SpawnedActiveWorldWithController();
+        auto &world = *active.world;
+        auto binding = OffBinding(world).Value();
+        CharacterMetricCapture capture;
+        auto input = TestDetail::FixedTick(1);
+        NestedTick nested{world, input};
+        input.metrics = &capture;
+        input.observer = {.context = &nested, .phase = NestedTick::Observe};
+        SweepProbe probe;
+        auto movement = TestDetail::Movement(active.controller, 1, 1);
+        movement.desiredVelocityMetersPerSecond = Math::Vec3{1, 0, 0};
+        REQUIRE(world.QueueMovementCommand(movement).HasValue());
+
+        SECTION("A completed attempt retains the full work and publication evidence") {
+            nested.trigger = CharacterTickPhase::PublishCompletedTick;
+            input.query = probe.Context(world.Descriptor(), 1);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            CHECK_FALSE(capture.snapshot.failed);
+            CHECK(capture.snapshot.publicationRevision == world.PublishedTick().publicationRevision);
+            CHECK(capture.snapshot.queries == probe.calls);
+            CHECK(capture.snapshot.queries > 0);
+        }
+        SECTION("A failed attempt retains the reached phases and no publication") {
+            input.observer.movementResult = FailMovement;
+            TestDetail::RequireError(world.AdvanceFixedTick(input), CharacterErrors::PlacementInvalid);
+            CHECK(capture.snapshot.failed);
+            CHECK(capture.snapshot.publicationRevision == 0);
+            CHECK_FALSE(capture.snapshot.phaseCompleted[1]);
+        }
+        REQUIRE(nested.rejected);
+        CHECK(capture.snapshot.world == world.Descriptor().identity);
+        CHECK(capture.snapshot.sceneGeneration == world.Descriptor().sceneGeneration);
+        CHECK(capture.snapshot.tick == 1);
+        CHECK(capture.snapshot.activeControllers == 1);
+        CHECK(capture.snapshot.phaseCompleted[0]);
+        REQUIRE(binding.Publish(capture.snapshot, 7).HasValue());
+
+        input.tick = 0;
+        TestDetail::RequireError(world.AdvanceFixedTick(input), CharacterErrors::CommandOrderInvalid);
+        CHECK_FALSE(capture.snapshot.world.IsValid());
+        CHECK(capture.snapshot.tick == 0);
+    }
+
     TEST_CASE("Character capture marks failed attempts and binding rejects stale or malformed publication",
               "[physics][character][metrics]") {
         auto active = TestDetail::SpawnedActiveWorldWithController();

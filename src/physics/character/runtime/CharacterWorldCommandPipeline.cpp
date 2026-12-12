@@ -143,6 +143,39 @@ namespace Horo::Character {
             Clock::time_point phaseStart_{};
             bool committed_{};
         };
+
+        /** @brief Runs the admitted frame with either disabled instrumentation or a private attempt capture. */
+        [[nodiscard]] Result<void> RunAdmittedTick(auto &impl, const CharacterFixedTickInput &input) {
+            Detail::TickGuard ticking{impl};
+            MetricAttempt metrics{impl, input.metrics, input.tick};
+            impl.fastPath.ResetTransient();
+            impl.tickQueries = 0;
+            if (const auto frozen = Detail::FreezeCommandFrame(impl, input); frozen.HasError())
+                return frozen;
+
+            Detail::ObservePhase(input, CharacterTickPhase::FreezeCommands);
+            metrics.FinishPhase(CharacterMetricPhase::FreezeCommands);
+            const auto applied = Detail::ApplyCommandFrame(impl, input);
+            if (applied.HasError())
+                return Result<void>::Failure(applied.ErrorValue());
+            if (impl.state.load() != CharacterWorldState::Active)
+                return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+            Detail::ObservePhase(input, CharacterTickPhase::ResolveMovement);
+            metrics.FinishPhase(CharacterMetricPhase::ResolveMovement);
+            if (impl.state.load() != CharacterWorldState::Active)
+                return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+
+            impl.fastPath.Canonicalize();
+            {
+                const auto publicationLock = impl.synchronization.LockPublication();
+                Detail::PublishTick(impl, input.tick, applied.Value());
+            }
+            impl.completedTicks.fetch_add(1);
+            Detail::ObservePhase(input, CharacterTickPhase::PublishCompletedTick);
+            metrics.FinishPhase(CharacterMetricPhase::PublishCompletedTick);
+            metrics.Commit(impl.published.publicationRevision);
+            return Result<void>::Success();
+        }
     }  // namespace
 
     /** @copydoc CharacterWorld::QueueMovementCommand */
@@ -194,35 +227,17 @@ namespace Horo::Character {
         if (const auto admission = ValidateTickAdmission(*impl_, input); admission.HasError())
             return admission;
 
-        Detail::TickGuard ticking{*impl_};
-        MetricAttempt metrics{*impl_, input.metrics, input.tick};
-        impl_->fastPath.ResetTransient();
-        impl_->tickQueries = 0;
-        if (const auto frozen = Detail::FreezeCommandFrame(*impl_, input); frozen.HasError())
-            return frozen;
+        if (input.metrics == nullptr)
+            return RunAdmittedTick(*impl_, input);
 
-        Detail::ObservePhase(input, CharacterTickPhase::FreezeCommands);
-        metrics.FinishPhase(CharacterMetricPhase::FreezeCommands);
-        const auto applied = Detail::ApplyCommandFrame(*impl_, input);
-        if (applied.HasError())
-            return Result<void>::Failure(applied.ErrorValue());
-        if (impl_->state.load() != CharacterWorldState::Active)
-            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
-        Detail::ObservePhase(input, CharacterTickPhase::ResolveMovement);
-        metrics.FinishPhase(CharacterMetricPhase::ResolveMovement);
-        if (impl_->state.load() != CharacterWorldState::Active)
-            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
-
-        impl_->fastPath.Canonicalize();
-        {
-            const auto publicationLock = impl_->synchronization.LockPublication();
-            Detail::PublishTick(*impl_, input.tick, applied.Value());
-        }
-        impl_->completedTicks.fetch_add(1);
-        Detail::ObservePhase(input, CharacterTickPhase::PublishCompletedTick);
-        metrics.FinishPhase(CharacterMetricPhase::PublishCompletedTick);
-        metrics.Commit(impl_->published.publicationRevision);
-        return Result<void>::Success();
+        // A rejected nested attempt can clear the same caller-owned output during any observer callback.
+        auto &output = *input.metrics;
+        CharacterMetricCapture attempt;
+        auto measured = input;
+        measured.metrics = &attempt;
+        auto result = RunAdmittedTick(*impl_, measured);
+        output = attempt;
+        return result;
     }
 
     /** @copydoc Detail::CharacterSceneFixedAccess::PrepareJournal */
