@@ -304,13 +304,14 @@ namespace Horo::Audio::Backend {
 #if !defined(NDEBUG)
             const auto started = std::chrono::steady_clock::now();
 #endif
+            const AudioMonotonicTimestamp startedAt{config.clockDomain, SDL_GetTicksNS()};
             for (auto *plane : planes)
                 std::fill_n(plane, callbackFrames, 0.0F);
             const auto frame = callback.sampleFrame.load();
             const auto phase = Phase();
             const RenderInvocation invocation{.epoch = epoch,
                                               .phase = phase,
-                                              .startedAt = {config.clockDomain, SDL_GetTicksNS()},
+                                              .startedAt = startedAt,
                                               .sampleFrame = frame,
                                               .output = {.layout = ViewAudioChannelLayout(format.layout),
                                                          .sampleRate = format.sampleRate,
@@ -329,7 +330,7 @@ namespace Horo::Audio::Backend {
             if (const auto elapsed =
                     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
                 elapsed > 0)
-                watchdog.ObserveDuration(epoch, frame, static_cast<std::uint64_t>(elapsed));
+                watchdog.ObserveDuration(epoch, frame, static_cast<std::uint64_t>(elapsed), startedAt);
 #endif
             if (!submitted)
                 return false;

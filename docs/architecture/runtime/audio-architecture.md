@@ -3554,6 +3554,14 @@ Callback underruns count consumed facts; separately measured telemetry drops
 explain records lost under event-queue pressure. Critical retries are not called
 drops, because the caller retains the work.
 
+For AUD-010.3, `AudioCallbackViolation::DeadlineObservation` projects a drained
+deadline miss into a timestamped profiler observation. Pass it to
+`CaptureAudioProfilerPoint` with the original device and sample-clock correlation.
+The event time marks entry to the measured block. Its measured duration and
+budget remain on the drained record. Hook attempts and untimestamped observations
+cannot supply a deadline point. The projection is for diagnostics only. Never
+submit it to the lifecycle queue or replace its timestamp with drain time.
+
 ### Development callback safety watchdog
 
 The build-tree-only `AudioCallbackWatchdog` instruments each SDL3 Horo render-port

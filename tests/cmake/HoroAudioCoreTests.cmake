@@ -96,7 +96,7 @@ add_executable(HoroAudioWatchdogTests
         unit/runtime/audio/AudioCallbackWatchdogTests.cpp
 )
 target_compile_features(HoroAudioWatchdogTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioWatchdogTests PRIVATE HoroAudioWatchdog)
+target_link_libraries(HoroAudioWatchdogTests PRIVATE HoroAudioWatchdog HoroEngine::AudioMetrics)
 horo_register_catch_test(HoroAudioWatchdogTests LABELS "unit;audio;headless")
 add_executable(HoroAudioRealtimeSafetyHarnessTests
         support/AllocationProbe.cpp

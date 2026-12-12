@@ -1,3 +1,4 @@
+#include "Horo/Audio/AudioProfilerCapture.h"
 #include "Horo/Audio/Internal/AudioCallbackWatchdog.h"
 
 #include <array>
@@ -80,6 +81,44 @@ namespace Horo::Audio::Backend {
 #else
             REQUIRE(drained.count == 0);
 #endif
+        }
+
+        TEST_CASE("Watchdog traces retain the measured block clock instead of the drain time", "[audio][watchdog][profiler]") {
+            const auto epoch = Epoch();
+            AudioCallbackWatchdog watchdog;
+            watchdog.Configure(1'000'000, 0);
+            watchdog.ObserveDuration(epoch, 48'400, 1'250'000, {11, 1'010'000'000});
+            watchdog.ObserveDuration(epoch, 48'880, 1'300'000);
+            std::array<AudioCallbackViolation, 2> records{};
+            const auto drained = watchdog.Drain(records);
+#if !defined(NDEBUG)
+            REQUIRE(drained.count == 2);
+            const auto owner = epoch.device.owner;
+            const AudioProfilerAnchor anchor{epoch, {owner, 1, 2, 1, 13, 9},
+                                             {{owner, 1, 2, 1, 48'000, 48'000, {11, 1'000'000'000}},
+                                              13, 9, 2'000'000'000, 1'900'000'000, 2'100'000'000},
+                                             125'000};
+            const auto event = records.front().DeadlineObservation();
+            REQUIRE(event);
+            CHECK_FALSE(records.back().DeadlineObservation());
+            const auto point = CaptureAudioProfilerPoint(anchor, *event);
+            REQUIRE(point);
+            CHECK(point->event.sampleFrame == 48'400);
+            CHECK(point->engineTime.nanoseconds == 2'010'000'000);
+            CHECK(point->earliestFrame == 48'474);
+            CHECK(point->latestFrame == 48'486);
+            CHECK(std::get<AudioCallbackFault>(point->event.fact).code == AudioCallbackFaultCode::DeadlineExceeded);
+            auto replacement = anchor;
+            ++replacement.device.callbackEpoch;
+            CHECK_FALSE(CaptureAudioProfilerPoint(replacement, *event));
+#else
+            CHECK(drained.count == 0);
+#endif
+            AudioCallbackViolation hook{epoch, 0, AudioCallbackViolationKind::LockAttempt, 200, 100, {11, 1}};
+            CHECK_FALSE(hook.DeadlineObservation());
+            hook.kind = AudioCallbackViolationKind::Deadline;
+            hook.observedNanoseconds = hook.budgetNanoseconds;
+            CHECK_FALSE(hook.DeadlineObservation());
         }
 
         TEST_CASE("Audio watchdog saturates its fixed ring and retains dropped count", "[unit][audio][watchdog]") {
