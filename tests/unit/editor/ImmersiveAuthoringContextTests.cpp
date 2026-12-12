@@ -590,6 +590,8 @@ namespace Horo::Editor {
             std::function<bool()> viewportAuthority;
             std::function<void()> beforeStaging;
             std::function<void()> afterStaging;
+            std::function<void()> duringPendingRead;
+            std::size_t pendingReads{};
             bool rejectStaging{};
             bool targetsAvailable = true;
             std::optional<ImmersiveContextIdentity> publishDuringInspection;
@@ -603,8 +605,8 @@ namespace Horo::Editor {
                 return Result<TransformInspectionPage>::Success({});
             },
                                                 .proposeEdits =
-                                                    [&](const InspectionSceneRevision revision, auto transforms, auto renames, auto lights, auto removals, auto creations,
-                                                        std::function<bool()> authorized) {
+                                                    [&](const InspectionSceneRevision revision, auto transforms, auto renames, auto lights,
+                                                        auto removals, auto creations, std::function<bool()> authorized) {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 CHECK(transforms.empty());
                 CHECK(lights.empty());
@@ -625,8 +627,8 @@ namespace Horo::Editor {
                     callback();
                 return Result<std::uint64_t>::Success(1);
             },
-                                                .inspectEditTargets = [&](InspectionSceneRevision revision,
-                                                                          std::span<const std::uint64_t> objects) {
+                                                .inspectEditTargets =
+                                                    [&](InspectionSceneRevision revision, std::span<const std::uint64_t> objects) {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 REQUIRE(objects.size() == 1);
                 CHECK(objects.front() == 42);
@@ -634,7 +636,17 @@ namespace Horo::Editor {
                     CHECK(owner.Publish(*publishDuringInspection, {}));
                 return targetsAvailable ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
             },
-                                                .retire = [&] { bindingLifetime.RequestCancellation(); },
+                                                .isSceneReviewPending =
+                                                    [&](std::uint64_t id) {
+                ++pendingReads;
+                if (auto callback = std::exchange(duringPendingRead, {}))
+                    callback();
+                return Result<bool>::Success(id == 1 && staged == 1);
+            },
+                                                .retire =
+                                                    [&] {
+                bindingLifetime.RequestCancellation();
+            },
                                                 .lifetime = bindingLifetime.Token()});
             auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
                                                           {"immersive-fixture",
@@ -895,6 +907,19 @@ namespace Horo::Editor {
             REQUIRE(viewportAuthority);
             CHECK(viewportAuthority());
 
+            REQUIRE(review.IsScenePreviewPending());
+            CHECK(pendingReads == 1);
+            SECTION("disconnect while the workspace confirms a pending ID withdraws the review") {
+                duringPendingRead = [&] {
+                    CHECK(session.Close().HasValue());
+                };
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 2);
+                CHECK_FALSE(viewportAuthority());
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 2);
+                return;
+            }
             SECTION("closing the command session withdraws the retained plan") {
                 REQUIRE(session.Close().HasValue());
                 CHECK_FALSE(owner.CaptureMcpCatalog(*context, session, projectIdentity, tools, toolApproval.Token()));
@@ -930,6 +955,8 @@ namespace Horo::Editor {
                 CHECK(review.StageScenePreview(*switched).HasError());
             }
             CHECK(review.Status() == ContextDenied);
+            CHECK_FALSE(review.IsScenePreviewPending());
+            CHECK(pendingReads == 1);
             CHECK_FALSE(review.Read(*context, inspect));
             CHECK_FALSE(viewportAuthority());
             CHECK(review.StageScenePreview(*context).HasError());

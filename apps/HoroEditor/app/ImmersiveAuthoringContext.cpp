@@ -226,11 +226,13 @@ namespace Horo::Editor {
         const auto id = stagedPreview_;
         const auto scene = scene_.lock();
         if (!id || !scene || scene->owner != std::this_thread::get_id() || !scene->isSceneReviewPending ||
-            scene->lifetime.IsCancellationRequested())
+            scene->lifetime.IsCancellationRequested() || Status() != Agent::AgentTurnStatus::Completed)
             return false;
         try {
             const auto pending = scene->isSceneReviewPending(*id);
-            return pending.HasValue() && pending.Value() && !scene->lifetime.IsCancellationRequested();
+            // The workspace can still hold its review ID while the participant disconnects.
+            return pending.HasValue() && pending.Value() && !scene->lifetime.IsCancellationRequested() &&
+                   Status() == Agent::AgentTurnStatus::Completed;
         } catch (...) {
             return false;
         }
