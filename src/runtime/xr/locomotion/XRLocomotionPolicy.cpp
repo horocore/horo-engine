@@ -420,26 +420,29 @@ namespace Horo::XR {
     /** @copydoc XRLocomotionPolicy::EvaluateFrame */
     Result<XRLocomotionFrame> XRLocomotionPolicy::EvaluateFrame(const XRLocomotionSample &sample, const XRTrackingSnapshot &tracking) {
         using Frame = Result<XRLocomotionFrame>;
-        if (auto valid = ValidateScope(sample, tracking); valid.HasError())
+        // Keep the accepted Input sample stable across the call to the destination owner.
+        const auto admitted = sample;
+        if (auto valid = ValidateScope(admitted, tracking); valid.HasError())
             return Frame::Failure(valid.ErrorValue());
-        latestCutoff_ = sample.scope.tracking;
+        latestCutoff_ = admitted.scope.tracking;
         if (!Available(tracking)) {
             history_ = {};
-            RecordAcceptedSample(sample);
+            RecordAcceptedSample(admitted);
             return Frame::Success({});
         }
-        if (!ValidSample(sample))
+        if (!ValidSample(admitted))
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationInvalid);
-        auto next = SameReference(lastCutoff_, sample.scope.tracking) ? history_ : History{};
-        auto operation = ResolveOperation(sample, next);
+        auto next = SameReference(lastCutoff_, admitted.scope.tracking) ? history_ : History{};
+        auto operation = ResolveOperation(admitted, next);
         if (stopped_)
             return RejectPolicy<XRLocomotionFrame>(XRErrors::OperationUnavailable);
         if (operation.HasError())
             return Frame::Failure(operation.ErrorValue());
-        Commit(sample, next);
+        Commit(admitted, next);
         if (operation.Value()) {
             const auto opacity = VignetteOpacity(*operation.Value());
-            return Frame::Success({XRLocomotionIntent{sample.scope, sample.tick, sample.sequence, *std::move(operation).Value()}, opacity});
+            return Frame::Success(
+                {XRLocomotionIntent{admitted.scope, admitted.tick, admitted.sequence, *std::move(operation).Value()}, opacity});
         }
         return Frame::Success({});
     }

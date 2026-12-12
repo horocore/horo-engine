@@ -5,6 +5,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -76,11 +77,14 @@ namespace {
         };
         Response response{Response::Valid};
         mutable std::uint32_t observed{};
+        std::function<void()> onResolve;
 
         Result<std::optional<XRLocomotionTeleport>> Resolve(const XRLocomotionSample &sample) const override {
             using Outcome = Result<std::optional<XRLocomotionTeleport>>;
             using enum Response;
             ++observed;
+            if (onResolve)
+                onResolve();
             if (response == Busy)
                 return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
             if (response == Outside)
@@ -608,6 +612,31 @@ namespace {
         owner->response = DestinationOwner::Response::Outside;
         REQUIRE_FALSE(policy.Evaluate(edge, *tracking).Value());
         REQUIRE(owner->observed == 5);
+    }
+
+    TEST_CASE("XR teleport keeps the admitted input across the destination callback", "[xr][locomotion]") {
+        auto owner = std::make_shared<DestinationOwner>();
+        auto policy = Policy({XRTeleportMove{}}, owner);
+        const auto tracking = Tracking(1, Step);
+        REQUIRE(Motion(policy, Sample(*tracking, 1), *tracking).velocityMetersPerSecond == Math::Vec3{});
+        auto edge = Sample(*tracking, 2);
+        edge.teleportPressed = true;
+        const auto scope = edge.scope;
+        owner->onResolve = [&] {
+            edge.scope.tracking.origin = IdentityValue<XRWorldOriginRevision>(99);
+            edge.tick = 100;
+            edge.sequence = 100;
+        };
+
+        const auto admitted = policy.Evaluate(edge, *tracking);
+        REQUIRE(admitted.HasValue());
+        REQUIRE(admitted.Value());
+        const auto &intent = *admitted.Value();
+        CHECK(intent.scope == scope);
+        CHECK(intent.tick == 2);
+        CHECK(intent.sequence == 2);
+        CHECK(std::get<XRLocomotionTeleport>(intent.operation).space.worldOriginRevision == scope.tracking.origin);
+        CHECK(policy.Evaluate(Sample(*tracking, 3), *tracking).HasValue());
     }
 
     TEST_CASE("XR locomotion retires older tracking even if the current input must be retried", "[xr][locomotion]") {
