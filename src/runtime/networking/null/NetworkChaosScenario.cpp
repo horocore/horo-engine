@@ -135,6 +135,35 @@ namespace Horo::Network {
             return true;
         }
 
+        /** @brief A temporary edit must end at a scheduled condition before any generation boundary. */
+        bool HasRestorePoint(std::span<const NetworkChaosAction> pending, std::uint64_t tick) noexcept {
+            if (pending.front().tick <= tick)
+                return false;
+            for (const auto &action : pending) {
+                if (action.kind == NetworkChaosActionKind::Impairment)
+                    return true;
+                if (action.kind == NetworkChaosActionKind::Disconnect || action.kind == NetworkChaosActionKind::Restart)
+                    return false;
+            }
+            return false;
+        }
+
+        /** @brief Find the contiguous revision collisions, stopping at the first gap. No journal mutation on exhaustion. */
+        Result<std::size_t> RevisionShift(std::span<const NetworkChaosAction> pending, std::uint64_t revision) {
+            std::size_t prefix{};
+            for (const auto &action : pending) {
+                if (action.kind == NetworkChaosActionKind::Impairment) {
+                    if (action.impairment.revision > revision)
+                        break;
+                    if (revision == std::numeric_limits<std::uint64_t>::max())
+                        return Fail<std::size_t>(NetworkErrors::TransportGenerationExhausted);
+                    ++revision;
+                }
+                ++prefix;
+            }
+            return Result<std::size_t>::Success(prefix);
+        }
+
         /** @brief Check finite, strictly ordered expected checkpoints independently of optional evidence recording. */
         bool ValidCheckpoints(const NetworkChaosScenarioDescriptor &descriptor) {
             std::uint64_t previousTick{};
@@ -357,21 +386,34 @@ namespace Horo::Network {
         if (command.scope != grant.scope || command.connection != grant.connection || command.expectedRevision != descriptor_.revision)
             return Fail<std::size_t>(NetworkChaosErrors::StaleScope);
         if (command.tick != evidence_.tick + 1 || command.tick >= descriptor_.durationTicks ||
-            output.size() < descriptor_.maximumEventsPerTick || nextAction_ != descriptor_.timeline.size() ||
-            nextCheckpoint_ != descriptor_.checkpoints.size())
+            output.size() < descriptor_.maximumEventsPerTick || nextCheckpoint_ != descriptor_.checkpoints.size())
             return Fail<std::size_t>(NetworkChaosErrors::Invalid);
 
         const auto &current = transport_.Descriptor().scenario;
         constexpr auto lastRevision = std::numeric_limits<std::uint64_t>::max();
-        if (nextAction_ == timeline_.size() || descriptor_.revision == lastRevision)
+        const auto size = descriptor_.timeline.size();
+        const auto pending = descriptor_.timeline.subspan(nextAction_);
+        if (!pending.empty() && (!descriptor_.allowPreviewOverrides || !HasRestorePoint(pending, command.tick)))
+            return Fail<std::size_t>(NetworkChaosErrors::Invalid);
+        if (size == timeline_.size() || descriptor_.revision == lastRevision)
             return Fail<std::size_t>(NetworkErrors::TransportBudgetCapacityExceeded);
 
         const auto next = command.preset.Replacement(current);
         if (next.HasError())
             return Result<std::size_t>::Failure(next.ErrorValue());
 
-        timeline_[nextAction_] = {command.tick, NetworkChaosActionKind::Impairment, {}, next.Value()};
-        descriptor_.timeline = {timeline_.data(), nextAction_ + 1};
+        const auto shift = RevisionShift(pending, next.Value().revision);
+        if (shift.HasError())
+            return Result<std::size_t>::Failure(shift.ErrorValue());
+
+        auto journal = std::span{timeline_}.first(size + 1);
+        auto tail = journal.subspan(nextAction_);
+        std::ranges::move_backward(tail.first(pending.size()), tail.end());
+        for (auto &action : tail.subspan(1, shift.Value()))
+            if (action.kind == NetworkChaosActionKind::Impairment)
+                ++action.impairment.revision;
+        tail.front() = {command.tick, NetworkChaosActionKind::Impairment, {}, next.Value()};
+        descriptor_.timeline = journal;
         ++descriptor_.revision;
         return Advance(command.scope, command.tick, output);
     }

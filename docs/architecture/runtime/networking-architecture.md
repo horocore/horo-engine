@@ -256,12 +256,12 @@ The immutable copied topology, seed and timeline remain available to the test
 owner for replay. No payload, endpoint, account or secret is captured.
 
 Simulated links reserve bytes for each fragment and duplicate before propagation.
-Loopback ignores impairment. After planned actions and checkpoints finish, a
-single-link preview can append one bounded preset change per tick. The owner
-must supply a fresh grant for the active scope and generation. Revision and tick
-checks precede mutation. The replay records the effective impairment and omits
-the grant. Editor controls, persistence and preview orchestration remain open
-under NET-008.6 and NET-008.4.
+Loopback ignores impairment. By default a single-link preview accepts one
+bounded preset change per tick after planned actions and checkpoints finish.
+The host can explicitly enable temporary overrides between planned conditions
+as described under NET-008.6 below. The owner must supply a fresh grant for the
+active scope and generation. Revision and tick checks precede mutation.
+The replay records effective impairments and omits the grant.
 
 ### 4. `HoroEngine::NetworkTransportGNS`
 
@@ -1594,11 +1594,25 @@ The preview owner must separately enable `conditionTimeline` for the
 resolved actions. Rebuild consumers of the changed preset and capability
 types. The internal adapter refuses to combine a host timeline with an
 authored one and checks every tick against the host duration before opening
-the link. The preview owner advances the timeline using `Advance`. A live
-command can extend the scenario only after its scheduled actions and
-checkpoints are exhausted. Reissue the exact active grant after restart.
-Authored documents never provide authority, endpoint handles, random seeds
-or transport revisions.
+the link. The preview owner advances the timeline using `Advance`. Reissue
+the exact active grant after restart. Authored documents never provide
+authority, endpoint handles, random seeds or transport revisions.
+
+After all checkpoints, a preview with no remaining actions can append a
+condition. To temporarily change conditions while an authored schedule is
+running, the host can explicitly set `allowPreviewOverrides` on its descriptor.
+This option defaults off and cannot be set by the project or user preset.
+`AdvancePreview` accepts an unoccupied next tick only when a planned condition
+will resume before disconnect or restart. The planned action times and values
+remain unchanged. The bounded journal moves pending actions by one entry and
+increments colliding impairment revisions until the first gap. Capacity or
+revision exhaustion rejects the edit before moving anything. The grant,
+checkpoint, connection and tick rules remain in force.
+
+Rebuild preview consumers of the extended descriptor. Its spans borrow the
+scenario's fixed storage. An executed prefix stays stable. To archive a prior
+version of an editable schedule, copy its pending actions before advancing it.
+Replaying the final descriptor needs no live commands.
 
 For a listed preset ID the local entry takes precedence over a portable
 entry. Without either entry the ID stays a host reference. Custom entries

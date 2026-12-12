@@ -925,4 +925,108 @@ namespace Horo::Network::Qualification {
         REQUIRE(preview.Advance(ChaosScope(), 129, events).HasValue());
         REQUIRE(NetworkChaosScenario::Create(preview.Descriptor()).HasValue());
     }
+
+    TEST_CASE("An authorized temporary preview override preserves scheduled conditions and exact replay",
+              "[network][qualification][conditions]") {
+        const std::array topology{ConnectionHandle::Create(0, 1).Value()};
+        auto descriptor = ChaosDescriptor(topology);
+        descriptor.profile = NetworkChaosProfile::Preview;
+        descriptor.allowPreviewOverrides = true;
+        const auto clear = NetworkConditionPresets::Clear.Replacement(descriptor.transport.scenario).Value();
+        const auto loss = NetworkConditionPresets::Blackout.Replacement(clear).Value();
+        const std::array timeline{NetworkChaosAction{3, NetworkChaosActionKind::Impairment, {}, clear},
+                                  NetworkChaosAction{5, NetworkChaosActionKind::Impairment, {}, loss},
+                                  NetworkChaosAction{7, NetworkChaosActionKind::Restart, topology.front()}};
+        descriptor.timeline = timeline;
+        auto preview = NetworkChaosScenario::Create(descriptor).Value();
+        const NetworkPreviewConditionGrant grant{ChaosScope(), topology.front()};
+        std::array<DeterministicTransportEvent, 16> events{};
+        const std::array payload{std::byte{1}};
+        const auto run = [&](NetworkChaosScenario &scenario, bool live) {
+            for (std::uint64_t tick = 1; tick <= 7; ++tick) {
+                const NetworkPreviewConditionCommand command{grant.scope, grant.connection, tick, tick, NetworkConditionPresets::Blackout};
+                const auto before = Horo::Tests::AllocationProbe::Count();
+                const auto step =
+                    live && tick < 3 ? scenario.AdvancePreview(grant, command, events) : scenario.Advance(grant.scope, tick, events);
+                const auto allocated = Horo::Tests::AllocationProbe::Count() - before;
+                REQUIRE(step.HasValue());
+                REQUIRE(allocated == 0);
+                CHECK(step.Value() == (tick == 4 || tick == 5 || tick == 7 ? 1 : 0));
+                if (tick == 7) {
+                    REQUIRE(events.front().kind == DeterministicTransportEventKind::Disconnected);
+                    break;
+                }
+                const auto sent = scenario.Send(grant.scope, grant.connection, ChannelId{}, TransportTrafficClass::Reliable, 0, payload);
+                REQUIRE(sent.HasValue());
+                CHECK(sent.Value().copyCount == (tick == 3 || tick == 4 ? 1 : 0));
+            }
+            CHECK(scenario.RestartedConnection(grant.scope, grant.connection).HasValue());
+        };
+        run(preview, true);
+        const auto &journal = preview.Descriptor();
+        REQUIRE(journal.timeline.size() == 5);
+        CHECK(journal.revision == 3);
+        CHECK(journal.timeline[2].tick == 3);
+        CHECK(journal.timeline[2].impairment.revision == 4);
+        CHECK(journal.timeline[3].impairment.revision == 5);
+        CHECK(timeline.front().impairment.revision == 2);
+        auto replay = NetworkChaosScenario::Create(journal).Value();
+        run(replay, false);
+        CHECK(replay.Evidence() == preview.Evidence());
+    }
+
+    TEST_CASE("Temporary overrides fail atomically at authored timing, capacity, lifecycle and revision boundaries",
+              "[network][qualification][conditions]") {
+        const std::array topology{ConnectionHandle::Create(0, 1).Value()};
+        auto descriptor = ChaosDescriptor(topology);
+        descriptor.profile = NetworkChaosProfile::Preview;
+        descriptor.allowPreviewOverrides = true;
+        const NetworkPreviewConditionGrant grant{ChaosScope(), topology.front()};
+        auto clear = NetworkConditionPresets::Clear.Replacement(descriptor.transport.scenario).Value();
+        std::array<NetworkChaosAction, 128> planned{};
+        planned.front() = {3, NetworkChaosActionKind::Impairment, {}, clear};
+        descriptor.timeline = std::span{planned}.first(1);
+        const std::array checkpoints{NetworkChaosCheckpoint{3, 0, 0, 1}};
+        SECTION("No host opt-in") {
+            descriptor.allowPreviewOverrides = false;
+        }
+        SECTION("The live tick already belongs to a planned action") {
+            planned.front().tick = 1;
+        }
+        SECTION("A future checkpoint must still observe its exact counters") {
+            descriptor.checkpoints = checkpoints;
+        }
+        SECTION("The selected generation would restart before the restoring preset") {
+            planned[1] = planned.front();
+            planned[0] = {2, NetworkChaosActionKind::Restart, grant.connection};
+            descriptor.timeline = std::span{planned}.first(2);
+        }
+        SECTION("There is no restoring condition before disconnect") {
+            planned.front() = {3, NetworkChaosActionKind::Disconnect, grant.connection};
+        }
+        SECTION("The last authored revision cannot be incremented") {
+            descriptor.transport.scenario.revision = std::numeric_limits<std::uint64_t>::max() - 1;
+            planned.front().impairment.revision = std::numeric_limits<std::uint64_t>::max();
+        }
+        SECTION("No journal storage remains even though nothing has run") {
+            for (std::size_t i = 1; i < planned.size(); ++i) {
+                ++clear.revision;
+                planned[i] = {3, NetworkChaosActionKind::Impairment, {}, clear};
+            }
+            descriptor.timeline = planned;
+        }
+        auto result = NetworkChaosScenario::Create(descriptor);
+        REQUIRE(result.HasValue());
+        auto preview = std::move(result).Value();
+        std::array<DeterministicTransportEvent, 16> events{};
+        const NetworkPreviewConditionCommand command{grant.scope, grant.connection, 1, 1, NetworkConditionPresets::Blackout};
+        REQUIRE(preview.AdvancePreview(grant, command, events).HasError());
+        REQUIRE(preview.Descriptor().revision == 1);
+        REQUIRE(preview.Descriptor().timeline.size() == descriptor.timeline.size());
+        CHECK(preview.Descriptor().timeline.front().impairment.revision == planned.front().impairment.revision);
+        CHECK(preview.Evidence().tick == 0);
+        for (std::uint64_t tick = 1; tick <= 3; ++tick)
+            REQUIRE(preview.Advance(grant.scope, tick, events).HasValue());
+        CHECK(preview.Evidence().actions == descriptor.timeline.size());
+    }
 }  // namespace Horo::Network::Qualification

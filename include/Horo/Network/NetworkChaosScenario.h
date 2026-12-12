@@ -119,6 +119,7 @@ namespace Horo::Network {
         std::span<const NetworkChaosCheckpoint> checkpoints{};      /**< Strictly ordered expectations, at most 64. */
         std::size_t maximumEventsPerTick{16};                       /**< Replay-pinned drain budget, 1..128. */
         bool recordEvidence{true};                                  /**< False disables optional action evidence. */
+        bool allowPreviewOverrides{}; /**< Host opt-in for temporary, journaled presets before a planned condition change. */
     };
 
     /** @brief Sanitized evidence contains no payload, endpoint, peer name or authentication material. */
@@ -173,9 +174,11 @@ namespace Horo::Network {
          * @return True only while this single preview link is active, including after a completed restart. */
         [[nodiscard]] bool AcceptsPreviewGrant(const NetworkPreviewConditionGrant &grant) const noexcept;
 
-        /** @brief Append a live impairment to a single-link Preview replay and advance its next tick.
-         * All preplanned actions and checkpoints must have completed. Rejection preserves tick, revision and pending work.
-         * Admitted edits append to the bounded timeline, increment the descriptor revision and affect only future sends.
+        /** @brief Journal a live impairment to a single-link Preview replay and advance its next tick.
+         * All checkpoints and by default all planned actions must have completed. With allowPreviewOverrides the host
+         * may use an unoccupied tick before a scheduled condition on this generation. Planned conditions resume at
+         * their exact ticks. Rejection preserves tick, revision and pending work. Admission increments the descriptor
+         * revision and affects only future sends.
          * @param grant Current owner authorization, never read from the command or the preset.
          * @param command Exact link, scope, revision, next tick and requested condition values.
          * @param output Event storage satisfying the same lifetime and bounds as Advance.
@@ -201,7 +204,8 @@ namespace Horo::Network {
         /** @brief Returns optional sanitized cumulative evidence; disabled recording returns zeroes. @return Local counters. */
         [[nodiscard]] NetworkChaosEvidence Evidence() const noexcept;
         /** @brief Returns copied replay input including any accepted live edits.
-         * @return Valid for this owner's lifetime. Copy the descriptor to pin the current replay prefix. */
+         * @return Valid for this owner's lifetime. Executed actions stay fixed. With allowPreviewOverrides,
+         * copy pending actions to independent storage before another live edit to preserve their original view. */
         [[nodiscard]] const NetworkChaosScenarioDescriptor &Descriptor() const noexcept;
 
         NetworkChaosScenario(NetworkChaosScenario &&other) noexcept;

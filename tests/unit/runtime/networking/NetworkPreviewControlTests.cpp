@@ -126,6 +126,40 @@ namespace Horo::Application::Internal {
         const auto open = [&] {
             return CreateCustomPreviewLink(plan, project, {}, caps, grant, descriptor);
         };
+        SECTION("temporary UI presets resume the authored link and a queued edit cannot cross restart") {
+            project.presets.front().timeline = {{3, Clear}, {5, Restart}, {8, Blackout}};
+            const auto selected = PreflightPlayTopology(project, {}, 1, caps).Value();
+            descriptor.allowPreviewOverrides = true;
+            auto scenario = CreateCustomPreviewLink(selected, project, {}, caps, grant, descriptor).Value();
+            NetworkPreviewControl control{service, scenario, grant};
+            const std::array payload{std::byte{1}};
+            const auto copies = [&](ConnectionHandle connection) {
+                return scenario.Send(grant.scope, connection, ChannelId{}, TransportTrafficClass::Reliable, 0, payload).Value().copyCount;
+            };
+            REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Blackout));
+            REQUIRE(control.ApplyPending(grant, 1, events).HasValue());
+            CHECK(copies(grant.connection) == 0);
+            REQUIRE(scenario.Advance(grant.scope, 2, events).HasValue());
+            REQUIRE(scenario.Advance(grant.scope, 3, events).HasValue());
+            CHECK(copies(grant.connection) == 1);
+            REQUIRE(scenario.Advance(grant.scope, 4, events).HasValue());
+            REQUIRE(service.Publish(source));
+            REQUIRE(control.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Blackout));
+            REQUIRE(scenario.Advance(grant.scope, 5, events).HasValue());
+            const NetworkPreviewConditionGrant successor{grant.scope, scenario.RestartedConnection(grant.scope, grant.connection).Value()};
+            CHECK(control.ApplyPending(grant, 6, events).HasError());
+            CHECK_FALSE(control.Status().enabled);
+            CHECK(scenario.Evidence().tick == 5);
+            CHECK(copies(successor.connection) == 1);
+            REQUIRE(service.Publish(source));
+            NetworkPreviewControl current{service, scenario, successor};
+            REQUIRE(current.Submit(source, service.Query().snapshot.revision, NetworkPreviewAction::Clear));
+            REQUIRE(current.ApplyPending(successor, 6, events).HasValue());
+            REQUIRE(scenario.Advance(grant.scope, 7, events).HasValue());
+            REQUIRE(scenario.Advance(grant.scope, 8, events).HasValue());
+            CHECK(copies(successor.connection) == 0);
+            CHECK(scenario.Evidence().actions == 5);
+        }
         SECTION("a host schedule or a shorter run cannot silently truncate authored events") {
             descriptor.durationTicks = 10;
             CHECK(open().HasError());
