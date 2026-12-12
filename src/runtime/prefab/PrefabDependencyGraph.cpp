@@ -83,6 +83,9 @@ namespace Horo::Prefab {
                                                            const std::vector<PrefabDependencySource> &sources,
                                                            const PrefabLimitProfile &limits, PrefabExpansionBudget &budget,
                                                            SourceMap &sourceById, NodeMap &nodes) {
+            // Each admitted source needs its own node. Reject impossible inventories before allocating sort scratch.
+            if (sources.size() > budget.Remaining())
+                return Result<void>::Failure(MakeError(PrefabErrors::WorkBudgetExceeded));
             for (const auto *entry : OrderedSources(sources)) {
                 const auto &source = *entry;
                 const PrefabDocumentData &document = source.document.Data();

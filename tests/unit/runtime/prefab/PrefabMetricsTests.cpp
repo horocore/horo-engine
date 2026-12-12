@@ -270,6 +270,37 @@ namespace Horo::Prefab::MetricTest {
         CHECK(series.size() <= 54);
     }
 
+    TEST_CASE("Oversized prefab graph inventories fail before allocating source ordering storage",
+              "[prefab][prefab-metrics][qualification][dependency]") {
+        Sources sources{PrefabMetricHandles{}};
+        const auto limits = PrefabLimitProfile::Create({.maximumObjectCount = 2,
+                                                        .maximumOverrideRecords = 1,
+                                                        .maximumConflictAndOrphanRecords = 1})
+                                .Value();
+        const auto registry = sources.registry.Snapshot();
+        const auto retained = BuildPrefabDependencyGraph(registry, sources.documents, limits);
+        REQUIRE(retained.HasValue());
+        const std::vector oversized(4096, sources.documents.front());
+        REQUIRE(oversized.size() > limits.MaximumExpansionWorkItems());
+
+        Tests::AllocationProbe::LiveMeasurement measured;
+        std::array<Tests::AllocationProbe::LiveAllocation, 64> storage{};
+        const auto rejected = [&] {
+            Tests::AllocationProbe::ScopedLiveMeasurement measurement{storage};
+            auto result = BuildPrefabDependencyGraph(registry, oversized, limits);
+            measured = measurement.Snapshot();
+            return result;
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+        REQUIRE_FALSE(measured.incomplete);
+        CHECK(measured.peakBytes < oversized.size() * sizeof(const PrefabDependencySource *));
+        CHECK(retained.Value().Nodes().size() == sources.documents.size());
+        std::cout << "prefab-graph-admission build=" << HORO_PREFAB_QUALIFICATION_BUILD_TYPE
+                  << " platform=" << HORO_PREFAB_QUALIFICATION_PLATFORM << " cache=cold sources=" << oversized.size()
+                  << " work_limit=" << limits.MaximumExpansionWorkItems() << " peak_cpp_bytes=" << measured.peakBytes << '\n';
+    }
+
     TEST_CASE("Prefab in-flight cancellation bounds cold maximum-object resolution work",
               "[prefab][prefab-metrics][qualification][cancellation]") {
         Sources sources{PrefabMetricHandles{}};
