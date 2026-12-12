@@ -1210,8 +1210,10 @@ namespace Horo::AI {
             REQUIRE(scheduler->CommitAtIntentDispatch(2).HasValue());
 
             std::optional<Result<void>> nestedReplacement;
-            replacementFactory.beforeCreate = [&nestedReplacement, &runtime, agent, &previous, &replacement] {
+            std::optional<Result<void>> nestedTrace;
+            replacementFactory.beforeCreate = [&nestedReplacement, &nestedTrace, &runtime, agent, &previous, &replacement] {
                 if (!nestedReplacement.has_value()) {
+                    nestedTrace = runtime.ArmDecisionTraceAtSafePoint(agent, 3);
                     nestedReplacement = Result<void>::Success();
                     nestedReplacement = runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement);
                 }
@@ -1223,6 +1225,8 @@ namespace Horo::AI {
             REQUIRE(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement).HasValue());
             REQUIRE(nestedReplacement.has_value());
             TestSupport::ExpectError(*nestedReplacement, AIErrors::SchedulerPhaseInvalid);
+            REQUIRE(nestedTrace.has_value());
+            TestSupport::ExpectError(*nestedTrace, AIErrors::SchedulerPhaseInvalid);
             CHECK(next.probe.factories == 1);
             CHECK(evaluationDuringAbortRejected);
             REQUIRE(old.probe.abortReasons.size() == 1);
@@ -1491,6 +1495,47 @@ namespace Horo::AI {
             REQUIRE(scheduler->EvaluateAtDecision(3).Value().failed == 0);
             REQUIRE(scheduler->CommitAtIntentDispatch(3).HasValue());
             CHECK(next.probe.starts == 1);
+        }
+
+        TEST_CASE("Scene recook preserves pending decision evidence until the host consumes or discards it",
+                  "[unit][ai][scene][decision_reservation][scheduler]") {
+            Fixture fixture;
+            auto source = TaskTree(11);
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto previous = fixture.Compile(std::span{&source, 1}, 11);
+            const auto replacement = fixture.Compile(std::span{&source, 1}, 11);
+            REQUIRE(previous != replacement);
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {}}).Value();
+            auto scene = SceneFixture(fixture, *previous);
+            scene.descriptor.cookedPlan = previous;
+            auto publication = TestSupport::Publish(runtime, scene);
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+
+            SECTION("an armed replay can be discarded before evaluation") {
+                REQUIRE(runtime.ArmDecisionReplayAtSafePoint(agent, 1).HasValue());
+                TestSupport::ExpectError(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement),
+                                         AIErrors::SchedulerPhaseInvalid);
+                runtime.DiscardDecisionReplayAtSafePoint(agent, 1);
+            }
+            SECTION("an evaluated trace remains readable after dispatch") {
+                Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+                builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
+                auto definition = std::move(builder).Build();
+                REQUIRE(definition.HasValue());
+                const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
+                REQUIRE(live.HasValue());
+                auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+                REQUIRE(runtime.ArmDecisionTraceAtSafePoint(agent, 1).HasValue());
+                REQUIRE(scheduler->EvaluateAtDecision(1).Value().evaluated == 1);
+                REQUIRE(scheduler->CommitAtIntentDispatch(1).HasValue());
+                TestSupport::ExpectError(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement),
+                                         AIErrors::SchedulerPhaseInvalid);
+                const auto trace = runtime.TakeDecisionTraceAtSafePoint(live.Value()->View(), agent, 1);
+                REQUIRE(trace.HasValue());
+                CHECK(trace.Value()->Header().planDigest == previous->Digest());
+            }
+            REQUIRE(runtime.ReplaceCookedDecisionAtSafePoint(agent, previous, replacement).HasValue());
         }
 
         TEST_CASE("A compatible Scene recook retains the exact running task and detached completion",

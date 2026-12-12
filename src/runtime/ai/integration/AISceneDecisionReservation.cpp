@@ -338,6 +338,8 @@ namespace Horo::AI {
     Result<void> AiSceneRuntime::ArmCookedDecisionEvidence(const AgentHandle agent, const std::uint64_t tick, const bool replay) const {
         if (auto valid = CapabilityAtSafePoint().ValidateAtSafePoint(); valid.HasError())
             return valid;
+        if (active_->replacingDecision)
+            return Result<void>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         auto *scheduler = active_->scheduler.get();
         if (!scheduler || !decisionExecution_ || (replay && decisionExecution_->timing != AiCookedDecisionTiming::Deterministic))
             return Result<void>::Failure(MakeError(AIErrors::RuntimeUnavailable));
@@ -780,8 +782,9 @@ namespace Horo::AI {
             return owner;
         const auto state = active_;
         auto *scheduler = state->scheduler.get();
-        if (state->replacingDecision)
-            return Outcome::Failure(MakeError(AIErrors::SchedulerPhaseInvalid, "A cooked decision replacement is already in progress."));
+        // Even a retained image advances the population revision pinned by a pending trace or replay.
+        if (state->replacingDecision || state->decisionReplay)
+            return Outcome::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         if (!decisionExecution_ || !scheduler || controllerCatalog_)
             return Outcome::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto selected = DecisionAgent(*state, agent);

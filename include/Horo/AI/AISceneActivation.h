@@ -564,6 +564,8 @@ namespace Horo::AI {
          * the previous read, write and task reservation leases at publication. Agents with separate live task or sensing
          * authorities require coordinated Scene replacement for a schema migration. All other accepted closures restart as a unit.
          * An owned reloadable controller catalog requires the controller-wide replacement operation instead.
+         * Consume or discard pending Scene trace or replay evidence before replacing a plan. Provider callbacks
+         * cannot arm new evidence during replacement.
          * @pre Actual Scene owner lane, before the first evaluation or after the current intent dispatch. */
         [[nodiscard]] Result<void> ReplaceCookedDecisionAtSafePoint(AgentHandle agent, std::shared_ptr<const CookedDecisionPlan> previous,
                                                                     std::shared_ptr<const CookedDecisionPlan> replacement,
