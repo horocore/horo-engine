@@ -345,4 +345,61 @@ namespace Horo::VirtualTexture {
         CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
         CHECK(rejected.ErrorValue().message.find(id.ToString()) != std::string::npos);
     }
+
+    TEST_CASE("Server packages use only verified ordinary fallbacks and preserve nonvisual assets", "[vtx][publication][server]") {
+        Project project;
+        const auto mesh = Assets::AssetId::FromBytes({8});
+        const auto ordinary = Assets::AssetId::FromBytes({9});
+        auto decoded = Assets::DecodeCookedArtifact(Support::MakePayload(ordinary, 16)).Value();
+        decoded.type = Support::Type("core.texture");
+        const auto normal = Assets::EncodeCookedArtifact(decoded).Value();
+        auto entry = Support::Entry(ordinary, normal);
+        entry.assetType = decoded.type;
+        const std::array artifacts{Support::MakePayload(mesh, 24), normal};
+        const std::array entries{Support::Entry(mesh, artifacts[0]), entry};
+        const auto ordinaryOnly = Support::PublishFixture(project.root.path, project.profile.target, entries, artifacts);
+        REQUIRE(ordinaryOnly.HasValue());
+        const auto texture = project.Cook();
+        const auto published = project.Publish({}, texture);
+        REQUIRE(published.HasValue());
+        const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("server").Value(),
+                                                  .kind = Assets::AssetChunkKind::DedicatedServer,
+                                                  .assets = {mesh, texture->manifest.id}};
+        const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        const std::array choices{Application::OrdinaryTextureFallback{texture->manifest.id, ordinary, entry.artifactHash}};
+        const auto stage = [&](const Assets::AssetCookGeneration &generation) {
+            return Application::StageNonVisualArchive(project.files, generation, roots, choices, {});
+        };
+        const auto first = stage(ordinaryOnly.Value());
+        REQUIRE(first.HasValue());
+        const auto second = stage(published.Value());
+        REQUIRE(second.HasValue());
+        CHECK(first.Value().bytes == second.Value().bytes);
+        const auto archive = Assets::AssetArchiveProvider::Open(second.Value().bytes, project.profile.target);
+        REQUIRE(archive.HasValue());
+        CHECK(archive.Value().Load(mesh, {}).Value() == artifacts.front());
+        CHECK(archive.Value().Load(ordinary, {}).Value() == normal);
+        CHECK_FALSE(archive.Value().Exists(texture->manifest.id, {}).Value());
+        for (const auto &pack : texture->packs)
+            CHECK_FALSE(archive.Value().Exists(pack.id, {}).Value());
+        CHECK(Application::StageVirtualTextureArchive(project.files, published.Value(), roots, std::array{texture}, {}).HasError());
+        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, {}, {}).HasError());
+
+        auto invalid = choices.front();
+        SECTION("missing alternative") { invalid.alternative = Assets::AssetId::FromBytes({22}); }
+        SECTION("superseded digest") { invalid.digest.bytes[0] ^= 1; }
+        SECTION("unrelated type") {
+            invalid.alternative = mesh;
+            invalid.digest = entries.front().artifactHash;
+        }
+        SECTION("pack as an alternative") {
+            invalid.alternative = texture->packs.front().id;
+            invalid.digest = texture->packs.front().digest;
+        }
+        SECTION("unreachable choice") { invalid.texture = Assets::AssetId::FromBytes({44}); }
+        SECTION("no content evidence") { invalid.digest = {}; }
+        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{invalid}, {}).HasError());
+        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots,
+                                                  std::array{choices.front(), choices.front()}, {}).HasError());
+    }
 }  // namespace Horo::VirtualTexture

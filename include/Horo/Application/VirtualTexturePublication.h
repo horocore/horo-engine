@@ -56,4 +56,26 @@ namespace Horo::Application {
     StageVirtualTextureArchive(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation,
                                const Assets::AssetChunkPlan &roots, std::span<const VirtualTexture::PageGenerationLease> textures,
                                const Assets::AssetArchiveLimits &limits, const CancellationToken &cancellation = {});
+
+    /** @brief Explicit ordinary texture or material chosen by the host for an optional visual slot. */
+    struct OrdinaryTextureFallback final {
+        Assets::AssetId texture; /**< Logical virtual texture in the authored root plan. */
+        Assets::AssetId alternative; /**< Independently cooked ordinary texture or material. */
+        Sha256Digest digest; /**< Expected envelope digest of the alternative. */
+    };
+
+    /**
+     * @brief Stages a headless or dedicated-server product without virtual texture pages or runtime services.
+     * @param files Build-output reader borrowed on the release worker.
+     * @param generation Exact published generation selected by Release.
+     * @param roots Server-reachable ordinary assets and any declared optional texture slots.
+     * @param fallbacks Host-selected ordinary replacements. No implicit replacement or quality downgrade is allowed.
+     * @param limits Finite build-output and archive ceilings.
+     * @param cancellation Stop signal rechecked before staging completes.
+     * @return Verified nonvisual package candidate or failure when a required virtual asset remains reachable.
+     */
+    [[nodiscard]] Result<VirtualTextureArchive>
+    StageNonVisualArchive(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation,
+                          const Assets::AssetChunkPlan &roots, std::span<const OrdinaryTextureFallback> fallbacks,
+                          const Assets::AssetArchiveLimits &limits, const CancellationToken &cancellation = {});
 }  // namespace Horo::Application

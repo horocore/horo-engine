@@ -207,6 +207,14 @@ duplicate roots, missing packs and mixed generations fail before the owner
 receives any bytes. The owner signs the expanded plan with the archive
 and rechecks the supplied cook manifest digest before publishing.
 
+For a dedicated server or a headless product the host instead calls
+`StageNonVisualArchive`. It accepts ordinary roots and explicit replacements
+for optional texture slots. Each replacement names a cooked ordinary texture
+or material and its exact envelope digest. A missing, changed or mistyped
+fallback fails staging. A required VTX root without an alternative also
+fails. Client packs remain excluded even when present in the shared build
+output. Client and dedicated-server archives are staged separately.
+
 The cook cache, published generation, provider byte cache, VTX decoded-page cache and
 Renderer physical-page cache are distinct owner/lifetime domains. Eviction in one does
 not imply publication, invalidation, unmapping or capacity release in another.

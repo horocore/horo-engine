@@ -16,7 +16,30 @@ namespace Horo::Application {
             const CancellationToken &stop;
             std::map<Assets::AssetId, std::size_t> locations;
             std::map<Assets::AssetId, const PageGeneration *> textures;
+            std::map<Assets::AssetId, OrdinaryTextureFallback> fallbacks;
             std::vector<Assets::AssetArchiveInput> inputs;
+
+            /** @brief Resolves only explicitly selected alternatives, even when the server cook omitted the client root. */
+            Result<void> ApplyFallback(Assets::AssetId &id) {
+                const auto choice = fallbacks.find(id);
+                if (choice == fallbacks.end())
+                    return Result<void>::Success();
+                const auto original = locations.find(id);
+                if (original != locations.end() && contents.entries[original->second].assetType.Value() != "core.vtx")
+                    return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, id.ToString() + " Not a virtual texture slot."));
+                const auto &alternative = choice->second;
+                const auto found = locations.find(alternative.alternative);
+                if (found == locations.end() || contents.entries[found->second].artifactHash != alternative.digest)
+                    return Result<void>::Failure(MakeError(ImportErrors::Stale,
+                        alternative.alternative.ToString() + " Missing or superseded ordinary fallback."));
+                const auto &type = contents.entries[found->second].assetType.Value();
+                if (type != "core.texture" && type != "core.material")
+                    return Result<void>::Failure(MakeError(ImportErrors::Unsupported,
+                        alternative.alternative.ToString() + " Expected a cooked ordinary texture or material."));
+                id = alternative.alternative;
+                fallbacks.erase(choice);
+                return Result<void>::Success();
+            }
 
             /** @brief Rejects missing or reused IDs before copying any untrusted membership into the release plan. */
             Result<void> Take(const Assets::AssetId id, const PageArtifact *expected) {
@@ -44,6 +67,8 @@ namespace Horo::Application {
             Result<void> Expand(Assets::AssetChunkDefinition &chunk) {
                 const auto roots = chunk.assets.size();
                 for (std::size_t i = 0; i < roots; ++i) {
+                    if (auto resolved = ApplyFallback(chunk.assets[i]); resolved.HasError())
+                        return resolved;
                     const auto id = chunk.assets[i];
                     const auto found = textures.find(id);
                     const auto *texture = found == textures.end() ? nullptr : found->second;
@@ -65,7 +90,8 @@ namespace Horo::Application {
         /** @brief Uses the same build-output reader and generic chunk/archive validators as ordinary release assets. */
         Staged Assemble(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation,
                         const Assets::AssetChunkPlan &roots, const std::span<const PageGenerationLease> textures,
-                        const Assets::AssetArchiveLimits &limits, const CancellationToken &stop) {
+                        const std::span<const OrdinaryTextureFallback> fallbacks, const Assets::AssetArchiveLimits &limits,
+                        const CancellationToken &stop) {
             Assets::AssetCookLimits bounds;
             bounds.maximumArtifactBytes = std::min(bounds.maximumArtifactBytes, limits.maximumAssetBytes);
             bounds.maximumAssets = std::min(bounds.maximumAssets, limits.maximumAssets);
@@ -73,17 +99,25 @@ namespace Horo::Application {
             if (stop.IsCancellationRequested())
                 return Staged::Failure(MakeError(ExtractionCancelled));
             if (!limits.maximumArchiveBytes || !bounds.maximumArtifactBytes || textures.size() > bounds.maximumAssets ||
-                generation.artifactCount > bounds.maximumAssets || roots.Chunks().size() > planLimits.maximumChunks)
+                fallbacks.size() > bounds.maximumAssets || generation.artifactCount > bounds.maximumAssets ||
+                roots.Chunks().size() > planLimits.maximumChunks)
                 return Staged::Failure(MakeError(ImportErrors::Capacity));
             auto available = bounds.maximumAssets;
             for (const auto &chunk : roots.Chunks()) {
+                if (!textures.empty() && chunk.kind == Assets::AssetChunkKind::DedicatedServer)
+                    return Staged::Failure(MakeError(ImportErrors::Unsupported, "Stage client pages separately from the dedicated server."));
                 if (chunk.dependencies.size() > planLimits.maximumDependenciesPerChunk || chunk.assets.size() > available)
                     return Staged::Failure(MakeError(ImportErrors::Capacity));
                 available -= chunk.assets.size();
             }
 
             Assets::AssetCookGenerationContents inventory;
-            ArchiveSelection selection{inventory, stop, {}, {}, {}};
+            ArchiveSelection selection{inventory, stop, {}, {}, {}, {}};
+            for (const auto &item : fallbacks) {
+                if (!item.texture.IsValid() || !item.alternative.IsValid() || item.texture == item.alternative ||
+                    item.digest == Sha256Digest{} || !selection.fallbacks.emplace(item.texture, item).second)
+                    return Staged::Failure(MakeError(ImportErrors::InvalidSource, "Specify one distinct, pinned fallback per slot."));
+            }
             for (const auto &lease : textures) {
                 if (!lease || lease->image.profile.target != generation.target ||
                     !selection.textures.emplace(lease->manifest.id, lease.get()).second)
@@ -102,7 +136,7 @@ namespace Horo::Application {
             for (auto &chunk : chunks)
                 if (auto expanded = selection.Expand(chunk); expanded.HasError())
                     return Staged::Failure(expanded.ErrorValue());
-            if (!selection.textures.empty())
+            if (!selection.textures.empty() || !selection.fallbacks.empty())
                 return Staged::Failure(MakeError(ImportErrors::InvalidSource, "A supplied texture is unreachable from the release plan."));
             auto plan = Assets::AssetChunkPlan::Create(chunks, planLimits);
             if (plan.HasError())
@@ -116,6 +150,20 @@ namespace Horo::Application {
                 return Staged::Failure(MakeError(ExtractionCancelled));
             return Staged::Success({generation.manifestDigest, std::move(plan).Value(), std::move(bytes).Value()});
         }
+
+        /** @brief Both release profiles use the same bounded staging and exception boundary. */
+        Staged Stage(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation,
+                     const Assets::AssetChunkPlan &roots, std::span<const PageGenerationLease> textures,
+                     std::span<const OrdinaryTextureFallback> fallbacks, const Assets::AssetArchiveLimits &limits,
+                     const CancellationToken &cancellation) {
+            try {
+                return Assemble(files, generation, roots, textures, fallbacks, limits, cancellation);
+            } catch (const std::bad_alloc &) {
+                return Staged::Failure(MakeError(ImportErrors::Capacity));
+            } catch (const std::length_error &) {
+                return Staged::Failure(MakeError(ImportErrors::Capacity));
+            }
+        }
     }  // namespace
 
     /** @copydoc StageVirtualTextureArchive */
@@ -125,12 +173,15 @@ namespace Horo::Application {
                                                            const std::span<const VirtualTexture::PageGenerationLease> textures,
                                                            const Assets::AssetArchiveLimits &limits,
                                                            const CancellationToken &cancellation) {
-        try {
-            return Assemble(files, generation, roots, textures, limits, cancellation);
-        } catch (const std::bad_alloc &) {
-            return Staged::Failure(MakeError(VirtualTexture::ImportErrors::Capacity));
-        } catch (const std::length_error &) {
-            return Staged::Failure(MakeError(VirtualTexture::ImportErrors::Capacity));
-        }
+        return Stage(files, generation, roots, textures, {}, limits, cancellation);
+    }
+
+    /** @copydoc StageNonVisualArchive */
+    Result<VirtualTextureArchive> StageNonVisualArchive(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation,
+                                                       const Assets::AssetChunkPlan &roots,
+                                                       const std::span<const OrdinaryTextureFallback> fallbacks,
+                                                       const Assets::AssetArchiveLimits &limits,
+                                                       const CancellationToken &cancellation) {
+        return Stage(files, generation, roots, {}, fallbacks, limits, cancellation);
     }
 }  // namespace Horo::Application
