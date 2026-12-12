@@ -125,14 +125,23 @@ namespace Horo::Editor {
             return CheckpointEnvelope{*revision, std::move(paths), *proposed, *reviewed};
         }
 
+        /** @brief Rebuilds the exact file grants used by both checkpoint publication and recovery. */
+        Result<ProjectPolicy> CheckpointPolicy(const std::string_view project, const std::uint64_t revision,
+                                               const std::span<const SourceDocumentId> paths) {
+            if (paths.empty() || paths.size() > ProjectPolicy::MaximumPathRules)
+                return Result<ProjectPolicy>::Failure(MakeError(Errors::Invalid));
+            std::vector<PathRule> rules;
+            rules.reserve(paths.size());
+            for (const auto &path : paths)
+                rules.push_back({path, false});
+            return ProjectPolicy::Capture(std::string{project}, revision, std::move(rules));
+        }
+
         /** @brief Checks exact proposal identity and current source evidence before publishing restored decisions. */
         LoadResult Restore(CheckpointEnvelope envelope, const std::string_view project,
                            const std::span<const SourceDocumentSnapshot> sources, const std::filesystem::path &root,
                            const DurableFileSystem *files, const CancellationToken &stop) {
-            std::vector<PathRule> rules;
-            for (const auto &path : envelope.paths)
-                rules.push_back({path, false});
-            const auto policy = ProjectPolicy::Capture(std::string{project}, envelope.revision, std::move(rules));
+            const auto policy = CheckpointPolicy(project, envelope.revision, envelope.paths);
             if (policy.HasError())
                 return LoadResult::Failure(policy.ErrorValue());
             auto proposal = DecodeRecovery(envelope.proposal, policy.Value());
@@ -166,8 +175,14 @@ namespace Horo::Editor {
         /** @brief Serializes the checkpoint within its on-disk size budget. */
         Result<std::string> EncodeCheckpoint(const EditorPatchCheckpoint &checkpoint) {
             using Output = Result<std::string>;
-            if (checkpoint.offeredPaths.empty() || checkpoint.offeredPaths.size() > ProjectPolicy::MaximumPathRules)
+            if (!checkpoint.decisions.IsFor(checkpoint.proposal))
                 return Output::Failure(MakeError(Errors::Invalid));
+            const auto policy =
+                CheckpointPolicy(checkpoint.proposal.Project(), checkpoint.proposal.PolicyRevision(), checkpoint.offeredPaths);
+            if (policy.HasError())
+                return Output::Failure(policy.ErrorValue());
+            if (policy.Value().Digest() != checkpoint.proposal.PolicyDigest())
+                return Output::Failure(MakeError(Errors::PolicyDenied));
             const auto proposal = EncodeRecovery(checkpoint.proposal);
             if (proposal.HasError())
                 return Output::Failure(proposal.ErrorValue());

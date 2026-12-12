@@ -3469,6 +3469,38 @@ namespace {
         CHECK(SourceReviewOverlay::Capture(review.Value().proposal, *review.Value().plan, 0).HasValue());
     }
 
+    TEST_CASE("A mismatched review cannot replace the last recoverable checkpoint", "[editor][agent][checkpoint]") {
+        using namespace Proposals;
+        TestSupport::SourceProject project;
+        project.Put("one", "file.cpp");
+        SourceDocumentService documents{project.directory};
+        const auto source = documents.Open(project.Identity("file.cpp", 1), project.directory / "file.cpp").Value();
+        const auto prepare = [&](const std::uint64_t turn) {
+            return PrepareEditorLocalPatchReview(
+                       R"({"version":1,"files":[{"kind":"edit","path":"file.cpp","hunks":[{"offset":0,"before":"one","after":"two"}]}]})",
+                       {{source}, "test", turn}, "workspace", 1)
+                .Value();
+        };
+        auto review = prepare(1);
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        NativeDurableFileSystem files;
+        EditorPatchCheckpoint checkpoint{review.proposal, review.decisions, review.offeredPaths};
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, checkpoint, {}).HasValue());
+        SECTION("decisions reference another turn with identical edits") {
+            checkpoint.decisions = prepare(2).decisions;
+        }
+        SECTION("the offered paths differ from the captured policy") {
+            checkpoint.offeredPaths.push_back(SourceDocumentId::Parse("extra.cpp").Value());
+        }
+        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, checkpoint, {}).HasError());
+        const auto recovered = LoadEditorPatchCheckpoint(project.directory, "workspace", std::span{&source, 1}, {});
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        CHECK(recovered.Value()->proposal.Digest() == review.proposal.Digest());
+        CHECK(recovered.Value()->decisions.State().Value() == ReviewState::Accepted);
+        CHECK(source.IsCurrent());
+    }
+
     TEST_CASE("A source review checkpoint restores after reopening exact content and rejects different evidence", "[editor][agent][gui]") {
         using namespace Proposals;
         TestSupport::SourceProject project;

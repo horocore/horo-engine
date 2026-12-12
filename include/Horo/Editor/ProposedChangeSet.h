@@ -486,6 +486,11 @@ namespace Horo::Editor::Proposals {
     public:
         /** @brief Creates pending decisions in canonical proposal order. */
         explicit ReviewDecisions(ChangeSet proposal);
+
+        /** @brief Checks whether the decisions belong to this immutable proposal, including its project policy. */
+        [[nodiscard]] bool IsFor(const ChangeSet &proposal) const noexcept {
+            return proposal_.Digest() == proposal.Digest();
+        }
         /** @brief Reads the exact selected unit or its aggregate. @return Invalid for unknown units. */
         [[nodiscard]] Result<ReviewState> State(ReviewTarget target = {}) const;
         /** @brief Reports whether at least one proposal unit was accepted. */
