@@ -413,7 +413,16 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::CheckCurrent(const NativeSessionRequest &request) const {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR native owner requires its control thread"));
-        if (!request.candidate.IsValid() || request.preflight.RuntimeGeneration() != request.candidate.system.runtime)
+        // Host validation may call back into this owner or mutate the caller's borrowed request.
+        const OwnerCallScope scope{validatingOwner_};
+        const auto candidate = request.candidate;
+        if (discovery_ && discovery_->phase == DiscoveryPhase::SessionPrepared) {
+            if (const auto current = CheckPreparation({request.preflight, request.activeAttempt}); current.HasError())
+                return current;
+            if (candidate != request.candidate || candidate != preparing_)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        }
+        if (!candidate.IsValid() || request.preflight.RuntimeGeneration() != candidate.system.runtime)
             return Result<void>::Failure(MakeError(XRErrors::IdentityInvalid));
         if (request.preflight.ProductMode() != request.productMode)
             return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightStale));
@@ -422,11 +431,15 @@ namespace Horo::XR::OpenXRInternal {
         if (admitted.HasError())
             return admitted;
         if (const auto featureStatus =
-                ValidateXRFeaturePlan(request.plan, request.capabilities, request.candidate.system, request.capabilities.Revision());
+                ValidateXRFeaturePlan(request.plan, request.capabilities, candidate.system, request.capabilities.Revision());
             featureStatus != XRFeatureNegotiationStatus::Ok)
             return Result<void>::Failure(FeaturePlanError(featureStatus));
-        admitted = fence_->Validate(request.candidate, request.preflight, request.plan);
-        return admitted.HasError() ? admitted : graphics_->Validate(request.candidate);
+        admitted = fence_->Validate(candidate, request.preflight, request.plan);
+        if (admitted.HasValue())
+            admitted = graphics_->Validate(candidate);
+        if (admitted.HasValue() && candidate != request.candidate)
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+        return admitted;
     }
 
     /** @copydoc OpenXRNativeSession::CollectExtensions */
@@ -727,7 +740,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::Create(const NativeSessionRequest &request) {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR native owner requires its control thread"));
-        if (discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
+        if (validatingOwner_ || discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
             return Result<void>::Failure(
                 MakeError(XRErrors::OperationUnavailable, "Owner must retire before reuse; replacement uses a separate owner"));
         if (const auto current = CheckCurrent(request); current.HasError())

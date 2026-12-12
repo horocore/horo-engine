@@ -106,6 +106,37 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR admission pins the candidate and prepared parents through host validation", "[unit][xr][native]") {
+        Fixture fixture;
+        auto request = fixture.Request();
+        SECTION("legacy validation cannot redirect creation to another generation") {
+            fixture.fence.onValidate = [&request] {
+                ++request.candidate.slot.generation;
+            };
+            RequireFailureIdentity(fixture.owner.Create(request), XRErrors::IdentityStale);
+            CHECK(fixture.script.liveInstances == 0);
+            CHECK(fixture.script.liveSessions == 0);
+        }
+        SECTION("staged activation rejects substitution and allows retry with the reserved candidate") {
+            REQUIRE(fixture.owner.PrepareDiscovery(Discovery(fixture)).HasValue());
+            REQUIRE(fixture.owner.PrepareSession(Preparation(fixture)).HasValue());
+            fixture.fence.onValidate = [&] {
+                RequireFailureIdentity(fixture.owner.RetireSession(), XRErrors::OperationUnavailable);
+                RequireFailureIdentity(fixture.owner.Close(), XRErrors::OperationUnavailable);
+                RequireFailureIdentity(fixture.owner.Activate(request), XRErrors::OperationUnavailable);
+                ++request.candidate.slot.generation;
+            };
+            RequireFailureIdentity(fixture.owner.Activate(request), XRErrors::IdentityStale);
+            CHECK_FALSE(fixture.owner.Session().IsValid());
+            CHECK(fixture.script.liveInstances == 1);
+            CHECK(fixture.script.liveSessions == 1);
+            fixture.fence.onValidate = {};
+            REQUIRE(fixture.owner.Activate(fixture.Request()).HasValue());
+            CHECK(fixture.owner.Session() == fixture.Request().candidate);
+        }
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR session creation rejects an unexpected success status and retires the returned child", "[unit][xr][native]") {
         Fixture fixture;
         fixture.script.fail = "session";

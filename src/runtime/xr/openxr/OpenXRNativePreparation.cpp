@@ -46,7 +46,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::PrepareDiscovery(const NativeDiscoveryRequest &request) {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR discovery requires its control thread"));
-        if (discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
+        if (validatingOwner_ || discovery_ || instance_ != XR_NULL_HANDLE || session_ != XR_NULL_HANDLE || owner_.IsValid())
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Retire the previous native owner before preparation"));
         if (const auto selected = ValidateSelection(request); selected.HasError())
             return selected;
@@ -169,6 +169,8 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRNativeSession::Activate(const NativeSessionRequest &request) {
         if (controlThread_ != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR activation requires its control thread"));
+        if (validatingOwner_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (!discovery_ || discovery_->phase != DiscoveryPhase::SessionPrepared || session_ == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         // The canonical lifecycle issued this identity only after real session census produced a complete plan.
@@ -182,8 +184,7 @@ namespace Horo::XR::OpenXRInternal {
         lastRuntime_ = request.candidate.system.runtime.Value();
         lastSessionGeneration_ = request.candidate.slot.generation;
         if (const auto activated = CapturePreparation([this, &request] {
-            auto current = CheckPreparation({request.preflight, request.activeAttempt});
-            return current.HasError() ? current : CheckCurrent(request);
+            return CheckCurrent(request);
         });
             activated.HasError())
             // The staged caller may already own attached action/reference-space children.
