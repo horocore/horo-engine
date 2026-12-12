@@ -654,7 +654,10 @@ it owns neither the retained tree nor renderer/layout state. Authored neighbor
 links and declared defaults are resolved deterministically. Missing or stale
 targets return typed no-target or recovery outcomes, while modal roots form an
 inclusive top-only trap and save a bounded stable-ID restoration path. Reloads
-publish a complete candidate before reconciling by stable ID, and retirement
+reject a capacity below the current modal depth before changing state. On a
+successful reload the graph reconciles roots by stable ID from outer to inner.
+A missing root or one moved outside its enclosing modal retires that activation
+and all deeper activations. Focus recovers within the remaining scope. Retirement
 closes admission before releasing focus, modal, and restoration state.
 
 Focus changes may include typed bring-into-view evidence for the scroll owner,

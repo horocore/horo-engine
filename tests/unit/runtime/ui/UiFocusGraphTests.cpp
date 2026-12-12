@@ -248,6 +248,46 @@ namespace Horo::Runtime::Ui {
             CHECK(second.CurrentFocus().Value()->id == nodes[2].id);
         }
 
+        TEST_CASE("Reload preserves only the nested modal chain still contained by its parents", "[runtime_ui][focus][modal][reload]") {
+            auto nodes = ModalNodes(Owner());
+            auto graph = CreateGraph(Descriptor(Context(), nodes[1].id), nodes);
+            const auto outer = graph.PushModal({nodes[3].element, nodes[3].id, nodes[4].id});
+            REQUIRE(outer.HasValue());
+            const auto inner = graph.PushModal({nodes[5].element, nodes[5].id, nodes[5].id});
+            REQUIRE(inner.HasValue());
+            auto replacement = Descriptor(Context(73, 4), nodes[1].id);
+
+            SECTION("Moving a nested root outside its parent retires the inner trap") {
+                nodes[5].parent = nodes[0].id;
+                const auto reload = graph.Reload(replacement, nodes);
+                REQUIRE(reload.HasValue());
+                REQUIRE(reload.Value().current.has_value());
+                CHECK(reload.Value().current->id == nodes[4].id);
+                ExpectError(graph.SetFocus(nodes[5].element), UiErrors::FocusModalBoundaryViolation);
+                ExpectError(graph.PopModal(inner.Value().modal), UiErrors::FocusModalStale);
+            }
+            SECTION("An intact chain retains both activations") {
+                REQUIRE(graph.Reload(replacement, nodes).HasValue());
+                ExpectError(graph.SetFocus(nodes[4].element), UiErrors::FocusModalBoundaryViolation);
+                REQUIRE(graph.PopModal(inner.Value().modal).HasValue());
+            }
+            SECTION("Capacity reductions must leave room for every active modal") {
+                replacement.modalCapacity = 1;
+                ExpectError(graph.Reload(replacement, nodes), UiErrors::FocusModalCapacityExceeded);
+                REQUIRE(graph.PopModal(inner.Value().modal).HasValue());
+                REQUIRE(graph.Reload(replacement, nodes).HasValue());
+                ExpectError(graph.PushModal({nodes[5].element, nodes[5].id, nodes[5].id}), UiErrors::FocusModalCapacityExceeded);
+            }
+            const auto snapshot = graph.Snapshot();
+            REQUIRE(snapshot.HasValue());
+            CHECK(snapshot.Value().modalDepth == 1);
+            CHECK(snapshot.Value().activeModal == outer.Value().modal);
+            const auto closed = graph.PopModal(outer.Value().modal);
+            REQUIRE(closed.HasValue());
+            REQUIRE(closed.Value().current.has_value());
+            CHECK(closed.Value().current->id == nodes[1].id);
+        }
+
         TEST_CASE("Focus graph reload reconciles stable IDs transactionally and fences stale revisions", "[runtime_ui][focus][reload]") {
             const UiOwnershipGeneration owner = Owner();
             auto nodes = BasicNodes(owner);
