@@ -353,6 +353,66 @@ namespace Horo::AI {
             ExpectError(EvaluateQueryPerception(source, test, target), AIErrors::PerceptionSpatialStale);
         }
 
+        TEST_CASE("EQS and debug reads withdraw perception when Gameplay retires a live endpoint", "[unit][ai][eqs][perception]") {
+            PublicationFixture fixture(2);
+            CancellationSource lifetime;
+            auto &emitter = fixture.additional.front();
+            SECTION("the listener retires") {
+                fixture.listener.ownerCancellation = lifetime.Token();
+            }
+            SECTION("the observed actor retires") {
+                fixture.source.ownerCancellation = lifetime.Token();
+            }
+            SECTION("only the emitter retires") {
+                emitter.ownerCancellation = lifetime.Token();
+            }
+            fixture.Publish(2);
+            const auto provenance = ProjectPerceptionSource(emitter.entity);
+            REQUIRE(fixture.memory.ForgetSource(provenance).HasValue());
+            const auto target = fixture.source.entity;
+            REQUIRE(fixture.memory
+                        .Observe({.key = {MakeIdentity<PerceptionListenerTypeId>(1), SenseTypeIds::Sight, StimulusTypeIds::Visual,
+                                          ProjectPerceptionSource(target)},
+                                  .provenance = provenance},
+                                 1)
+                        .HasValue());
+            const auto published = fixture.Sync();
+            REQUIRE(published.HasValue());
+            REQUIRE(published.Value().memory.count == 1);
+            const auto view = fixture.scene->View();
+            const QueryPerceivedEntitySource source{view, fixture.Publication(), fixture.broadphase, *fixture.blackboard};
+            const QueryPerceptionTest test{MakeIdentity<QueryStageId>(3), fixture.agent, published.Value().revision,
+                                           QueryPerceptionMatch::CurrentlySensed, SenseTypeIds::Sight};
+            REQUIRE(EvaluateQueryPerception(source, test, target).HasValue());
+
+            lifetime.RequestCancellation();
+            ExpectError(EvaluateQueryPerception(source, test, target), AIErrors::PerceptionSpatialStale);
+            ExpectError(fixture.Sync(), AIErrors::PerceptionSpatialStale);
+            const auto refreshed = fixture.Sync(2);
+            REQUIRE(refreshed.HasValue());
+            CHECK(refreshed.Value().memory.count == 0);
+            CHECK(fixture.Read(fixture.keys.sources).count == 0);
+        }
+
+        TEST_CASE("A source retired by a blackboard observer cannot publish current perception", "[unit][ai][perception][filter]") {
+            PublicationFixture fixture;
+            CancellationSource lifetime;
+            fixture.source.ownerCancellation = lifetime.Token();
+            fixture.Publish(2);
+            const auto retire = [](void *context, const BlackboardNotificationBatch &) noexcept {
+                static_cast<CancellationSource *>(context)->RequestCancellation();
+            };
+            const auto observer = fixture.blackboard->RegisterObserverAtBlackboardSync(
+                {fixture.agent, {fixture.agent.incarnation, {1, 1}}, fixture.keys.sources, retire, &lifetime});
+            REQUIRE(observer.HasValue());
+            ExpectError(fixture.Sync(), AIErrors::PerceptionSpatialStale);
+            ExpectError(fixture.Publication().Current(fixture.scene->View(), fixture.broadphase, *fixture.blackboard),
+                        AIErrors::PerceptionSpatialStale);
+            REQUIRE(fixture.blackboard->RemoveObserverAtBlackboardSync(observer.Value()).Value());
+            REQUIRE(fixture.Sync().HasValue());
+            CHECK(fixture.Read(fixture.keys.sources).count == 0);
+        }
+
         TEST_CASE("Perception policy authority survives movement and revokes when disclosure changes", "[unit][ai][eqs][perception]") {
             PublicationFixture fixture;
             const auto first = fixture.broadphase.CurrentFor(fixture.scene->View());

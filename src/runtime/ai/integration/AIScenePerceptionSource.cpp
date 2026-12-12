@@ -260,6 +260,19 @@ namespace Horo::AI {
             return allows(record.key.source) && allows(record.provenance);
         }
 
+        /** @brief Gameplay can retire a listener, subject or emitter without destroying its Scene entity. */
+        [[nodiscard]] bool ProjectionStillAllowed(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialSnapshot &filtering,
+                                                  const PerceptionPublicationSnapshot &publication) {
+            const auto alive = [&](const PerceptionSourceRef &source) {
+                return scene.Get({scene.RuntimeId(), {source.slot, source.generation}}).HasValue();
+            };
+            const auto &memory = publication.memory;
+            return std::ranges::all_of(std::span{memory.entries}.first(memory.count), [&](const PerceivedStimulus &record) {
+                return AllowsRecord(filtering, publication.listener, record) && alive(record.key.source) &&
+                       (record.provenance == record.key.source || alive(record.provenance));
+            });
+        }
+
         /** @brief Filters remembered subject/provenance and bounds the complete paired projection before writes begin. */
         [[nodiscard]] ProjectionCandidate BuildProjection(const PerceptionSpatialSnapshot &filtering,
                                                           const PerceptionMemorySnapshot &memory,
@@ -895,7 +908,7 @@ namespace Horo::AI {
             return PublicationResult::Failure(committed.ErrorValue());
         // Blackboard observers can replace the policy or retire its endpoints before the commit returns.
         if (filtering.CurrentFor(view) != spatial || !spatial->ReadAuthorization()->IsCurrent() || !MatchesBinding(view, blackboard) ||
-            blackboard.RevisionAtSafePoint() != committed.Value().revision)
+            blackboard.RevisionAtSafePoint() != committed.Value().revision || !ProjectionStillAllowed(view, *spatial, next.snapshot))
             return PublicationResult::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         next.snapshot.blackboardRevision = committed.Value().revision;
         filtering_ = spatial;
@@ -910,14 +923,8 @@ namespace Horo::AI {
                                                                          const BlackboardInstance &blackboard) const {
         if (!current_ || filtering.CurrentFor(scene) != filtering_ || !MatchesBinding(scene, blackboard))
             return Result<PerceptionPublicationSnapshot>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
-        if (blackboard.RevisionAtSafePoint() != current_->blackboardRevision)
+        if (blackboard.RevisionAtSafePoint() != current_->blackboardRevision || !ProjectionStillAllowed(scene, *filtering_, *current_))
             return Result<PerceptionPublicationSnapshot>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
-        for (std::size_t index = 0; index < current_->memory.count; ++index) {
-            const auto &record = current_->memory.entries[index];
-            if (scene.Get({scene.RuntimeId(), {record.key.source.slot, record.key.source.generation}}).HasError() ||
-                scene.Get({scene.RuntimeId(), {record.provenance.slot, record.provenance.generation}}).HasError())
-                return Result<PerceptionPublicationSnapshot>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
-        }
         return Result<PerceptionPublicationSnapshot>::Success(*current_);
     }
 
