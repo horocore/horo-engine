@@ -1,4 +1,5 @@
 #include "Horo/Audio/AdaptiveMusicDefinition.h"
+#include "Horo/Audio/AdaptiveMusicSequence.h"
 
 #include <algorithm>
 #include <array>
@@ -196,6 +197,135 @@ namespace Horo::Audio {
             --score.request.revision;
             score.request.definition = Asset<AdaptiveMusicDefinitionId>(99);
             REQUIRE(SelectAdaptiveMusicRule(definition, score.request).status == Status::StaleDefinition);
+        }
+
+        using Step = AdaptiveMusicSequenceStatus;
+        constexpr std::array Targets{Bar, Marker};
+
+        /** @brief The playlist returns deterministically. At entry, choose exit or repeat with integer odds of 1:3. */
+        Score BranchingScore() {
+            Score score;
+            auto &rules = score.definition.rules;
+            rules.resize(1);
+            rules.push_back({score.alternate, score.source, score.source, Marker, AudioMusicFallback::Reject, 0, 0, {}, 3});
+            rules.push_back({Stable<AdaptiveMusicRuleId>(11), score.destination, score.source, Bar});
+            return score;
+        }
+
+        TEST_CASE("Weighted branches reproduce across authored ordering, retries and deterministic playlist returns",
+                  "[audio][music][sequence]") {
+            auto score = BranchingScore();
+            auto reversed = score.definition;
+            std::ranges::reverse(reversed.rules);
+            std::ranges::reverse(reversed.states);
+            std::ranges::reverse(reversed.segments);
+            AdaptiveMusicSequence first{score.definition, 5489};
+            AdaptiveMusicSequence second{reversed, 5489};
+            // Standard MT19937 words modulo four. Only ticket zero exits this section.
+            constexpr std::array exits{true, false, false, false, true, false, false, false, false, false};
+            std::uint64_t tick{};
+            for (const bool exit : exits) {
+                REQUIRE(first.Advance(score.definition, tick, {}).status == Step::Blocked);
+                auto speculative = first;
+                const auto discarded = speculative.Advance(score.definition, tick, Targets);
+                const auto choice = first.Advance(score.definition, tick, Targets);
+                REQUIRE(choice.status == Step::Selected);
+                CHECK(choice == discarded);
+                CHECK(choice == second.Advance(reversed, tick, Targets));
+                CHECK(choice.destination == (exit ? score.destination : score.source));
+                CHECK(choice.policy.rule == (exit ? score.basic : score.alternate));
+                CHECK(choice.policy.segment == (exit ? score.loop : score.opening));
+                if (exit) {
+                    ++tick;
+                    const auto back = first.Advance(score.definition, tick, Targets);
+                    REQUIRE(back.status == Step::Selected);
+                    CHECK(back == second.Advance(reversed, tick, Targets));
+                    CHECK(back.destination == score.source);
+                }
+                ++tick;
+            }
+        }
+
+        TEST_CASE("Compatible policy preserves pair priority and commits the terminal section once", "[audio][music][sequence]") {
+            Score score;
+            const std::array values{AdaptiveMusicValue{score.intensity, 0.75F}};
+            AdaptiveMusicSequence cursor{score.definition, 1};
+            const std::array bars{Bar};
+            CHECK(cursor.Advance(score.definition, 10, bars, values).status == Step::Blocked);
+            CHECK(cursor.Current() == score.source);
+            const auto step = cursor.Advance(score.definition, 10, Targets, values);
+            REQUIRE(step.status == Step::Selected);
+            CHECK(step.policy == SelectAdaptiveMusicRule(score.definition, score.request, values));
+            CHECK(step.policy.fallback == AudioMusicFallback::NextBoundary);
+            CHECK(step.policy.prefetchFrames == 15);
+            CHECK(cursor.Current() == score.destination);
+            const auto end = cursor.Advance(score.definition, 11, Targets);
+            CHECK(end.status == Step::Terminal);
+            CHECK_FALSE(end.destination.IsValid());
+            CHECK_FALSE(end.policy.rule.IsValid());
+            CHECK(cursor.Advance(score.definition, 12, {}).status == Step::Terminal);
+        }
+
+        TEST_CASE("Cooldown survives reordered rules and exact unsigned tick limits", "[audio][music][sequence]") {
+            auto score = BranchingScore();
+            score.definition.rules[1].cooldownTicks = 4;
+            const std::array repeat{Marker};
+            const auto last = std::numeric_limits<std::uint64_t>::max();
+            AdaptiveMusicSequence cursor{score.definition, 1};
+            REQUIRE(cursor.Advance(score.definition, last - 4, repeat).status == Step::Selected);
+            std::ranges::reverse(score.definition.rules);
+            CHECK(cursor.Advance(score.definition, last - 5, repeat).status == Step::Stale);
+            CHECK(cursor.Advance(score.definition, last - 1, repeat).status == Step::Blocked);
+            auto alternative = cursor;
+            CHECK(alternative.Advance(score.definition, last - 1, Targets).destination == score.destination);
+            CHECK(cursor.Advance(score.definition, last, repeat).status == Step::Selected);
+            CHECK(cursor.Advance(score.definition, last, repeat).status == Step::Blocked);
+        }
+
+        TEST_CASE("Invalid edges, disconnected cycles and stale revisions cannot move the transport", "[audio][music][sequence]") {
+            const Score score;
+            AdaptiveMusicSequence cursor{score.definition, 42};
+            auto graph = score.definition;
+            graph.rules.front().to = Stable<AdaptiveMusicStateId>(99);
+            CHECK(cursor.Advance(graph, 1, Targets).status == Step::InvalidGraph);
+            graph = score.definition;
+            graph.rules.front().weight = 0;
+            CHECK(cursor.Advance(graph, 1, Targets).status == Step::InvalidGraph);
+            graph = score.definition;
+            const auto isolated = Stable<AdaptiveMusicStateId>(90);
+            graph.states.push_back({isolated, score.loop});
+            graph.rules.push_back({Stable<AdaptiveMusicRuleId>(80), isolated, isolated, Bar});
+            CHECK(cursor.Advance(graph, 1, Targets).status == Step::Unreachable);
+            ++graph.revision;
+            CHECK(cursor.Advance(graph, 1, Targets).status == Step::Stale);
+            auto malformed = Targets;
+            malformed[0].marker = 1;
+            CHECK(cursor.Advance(score.definition, 1, malformed).status == Step::InvalidInput);
+            const std::array invalid{AdaptiveMusicValue{score.intensity, 2}};
+            CHECK(cursor.Advance(score.definition, 1, Targets, invalid).status == Step::InvalidInput);
+            CHECK(cursor.Current() == score.source);
+            CHECK(cursor.Advance(score.definition, 1, Targets).destination == score.destination);
+        }
+
+        TEST_CASE("A full graph accumulates maximum branch weights without truncating tickets", "[audio][music][sequence]") {
+            Score score;
+            auto &graph = score.definition;
+            graph.states.clear();
+            graph.rules.clear();
+            for (std::size_t i = 0; i < MaximumAdaptiveMusicStates; ++i) {
+                const auto state = Stable<AdaptiveMusicStateId>(score.source.Value() + i);
+                graph.states.push_back({state, score.loop});
+                graph.rules.push_back({Stable<AdaptiveMusicRuleId>(i + 1), score.source, state, Bar,
+                                       AudioMusicFallback::Reject, 0, 0, {}, std::numeric_limits<std::uint16_t>::max()});
+            }
+            AdaptiveMusicSequence cursor{graph, 5489};
+            const auto selected = cursor.Advance(graph, 1, Targets);
+            REQUIRE(selected.status == Step::Selected);
+            constexpr std::uint64_t weight = std::numeric_limits<std::uint16_t>::max();
+            constexpr auto ticket = 3'499'211'612ULL % (weight * MaximumAdaptiveMusicStates);
+            CHECK(selected.destination == graph.states[ticket / weight].id);
+            CHECK(selected.policy.rule == graph.rules[ticket / weight].id);
+            CHECK(cursor.Advance(graph, 2, Targets).status == Step::Terminal);
         }
     }  // namespace
 }  // namespace Horo::Audio

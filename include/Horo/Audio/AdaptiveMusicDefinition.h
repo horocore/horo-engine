@@ -72,6 +72,8 @@ namespace Horo::Audio {
         std::uint64_t prefetchFrames{};
         std::uint16_t priority{}; /**< Higher wins. Lower stable rule ID breaks ties. */
         std::vector<AdaptiveMusicCondition> conditions; /**< All must match. One interval per parameter. Empty matches unconditionally. */
+        std::uint16_t weight{1};     /**< Positive integer tickets for optional horizontal resequencing. */
+        std::uint64_t cooldownTicks{}; /**< Minimum orchestrator ticks between selections of this rule. */
     };
 
     /**

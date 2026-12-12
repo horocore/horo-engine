@@ -1877,6 +1877,15 @@ Stable stem order assigns contiguous IDs to every linear or smoothstep ramp,
 including mutes. Dispatch via normal retained scheduled commands and
 `AudioParameterAutomation::ApplyBatch` at the exact sample.
 
+For AUD-015.5, a game or package orchestrator can use `AdaptiveMusicSequence` over an immutable
+definition revision. A single outgoing edge advances a playlist, branches choose among compatible
+destinations, and a state without outgoing rules is terminal. Every authored state must be reachable
+from entry. Each state pair first resolves its matching priority rule. The host supplies compatible
+targets and a monotonic tick for per-rule cooldowns. Blocked requests leave the cursor unchanged.
+Branches use positive integer weights in stable rule ID order and bounded rejection sampling over
+seeded MT19937 words. Forced steps consume no random draw. Advance a copy and keep it only upon
+transport admission. Gameplay owns that choice and Audio retains clock, media and scheduling authority.
+
 `AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
 streams at its sample rate. Equal-length half-open loop regions may start at
 different trim offsets. All physical stems consume the common readable prefix
