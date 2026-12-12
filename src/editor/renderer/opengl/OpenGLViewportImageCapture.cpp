@@ -36,6 +36,12 @@ namespace Horo::Editor {
             std::array<GLint, PackFields.size()> values_{};
         };
 
+        /** @brief A rejected bind leaves the application's pack buffer selected. Never allocate or map it. */
+        bool BindCaptureBuffer(const GLuint buffer) noexcept {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+            return glGetError() == GL_NO_ERROR;
+        }
+
         /** @brief Selects only the offscreen color attachment and restores both framebuffer read selectors. */
         class ReadFramebufferState final {
         public:
@@ -174,7 +180,10 @@ namespace Horo::Editor {
         glGenBuffers(1, &buffer_);
         if (!buffer_)
             return false;
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer_);
+        if (!BindCaptureBuffer(buffer_)) {
+            ReleaseCopy();
+            return false;
+        }
         glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(region_.Bytes()), nullptr, GL_STREAM_READ);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         for (std::size_t index = 1; index < PackFields.size(); ++index)
@@ -222,7 +231,8 @@ namespace Horo::Editor {
             return false;
         }
         const PixelPackState pack;
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer_);
+        if (!BindCaptureBuffer(buffer_))
+            return false;
         const auto *pixels = static_cast<const std::byte *>(
             glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(region_.Bytes()), GL_MAP_READ_BIT));
         if (!pixels)
