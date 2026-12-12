@@ -17,6 +17,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             std::unique_ptr<Audio::Backend::NullAudioBackend> null =
                 std::move(Audio::Backend::CreateNullAudioBackend({MixerFixture::Owner, 1, 1, 1}).Value());
             std::array<float, 16> left{};
+            std::array<float, 16> right{};
             Audio::Backend::RenderPort port;
             AudioBackendKind reportedKind{AudioBackendKind::NullAudio}; /**< Permits non-Null estimate protocol tests. */
             AudioDurationObservation openedPlaybackLatency;
@@ -101,10 +102,13 @@ namespace Horo::Tests::VoiceRenderFixture {
                 const auto rendered = self.port.process(self.port.context, invocation);
                 bool silent = true;
                 self.left.fill(0.0F);
+                self.right.fill(0.0F);
                 const auto frames = std::min(self.left.size(), static_cast<std::size_t>(invocation.output.validFrames));
                 for (std::size_t index = 0; index < frames; ++index) {
                     self.left[index] = invocation.output.planes[0][index];
-                    silent = silent && self.left[index] == 0.0F;
+                    if (invocation.output.planes.size() > 1)
+                        self.right[index] = invocation.output.planes[1][index];
+                    silent = silent && self.left[index] == 0.0F && self.right[index] == 0.0F;
                 }
                 if (invocation.phase == Audio::Backend::RenderPhase::Priming)
                     self.primingSilent = silent;

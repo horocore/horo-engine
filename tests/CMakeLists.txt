@@ -830,7 +830,8 @@ add_executable(HoroAudioCookTests
         unit/runtime/audio/AudioCookedStreamContextTests.cpp
 )
 target_compile_features(HoroAudioCookTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioCookTests PRIVATE HoroEngine::AudioCook HoroEngine::AssetCore HoroEngine::Platform)
+target_link_libraries(HoroAudioCookTests PRIVATE HoroEngine::AudioCook HoroEngine::AssetCore HoroEngine::Platform
+        HoroAudioFrontendComposition HoroEngine::AudioNull HoroEngine::AudioMetrics)
 target_include_directories(HoroAudioCookTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 horo_register_catch_test(HoroAudioCookTests LABELS "unit;audio;headless")
 if(HORO_ENABLE_PIPEWIRE_DAEMON_TESTS)
