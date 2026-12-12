@@ -60,8 +60,10 @@ namespace Horo::Network {
         if (target == end)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldCapacityExceeded));
         if (!server) {
-            if (auto bound = impl_->worlds.BindClient(peer, peer->Connection(), generation, nowTick); bound.HasError())
+            if (auto bound = impl_->worlds.BindClient(peer, peer->Connection(), generation, nowTick); bound.HasError()) {
+                impl_->FinishInitialTravel();  // Admission reconciles the previous client's travel deadline first.
                 return bound;
+            }
         }
         if (target->lifecycle && impl_->dispatcher)
             impl_->dispatcher->RevokeSession(target->connection);
@@ -236,6 +238,7 @@ namespace Horo::Network {
         peer.prefabPending.reset();
         peer.authoredPending.reset();
         peer.initial = {};
+        peer.travelInitial = {};
         peer.initialUpdateCohort.reset();
         peer.initialFramePending = false;
         peer.knownPrefabs.clear();
@@ -252,7 +255,10 @@ namespace Horo::Network {
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
         }
         impl_->nowTick = nowTick;
+        const bool travelling = impl_->worlds.TravelPending();
         impl_->worlds.Reconcile(nowTick);
+        if (travelling)
+            impl_->FinishInitialTravel();
         for (auto &peer : impl_->peers) {
             if (peer.lifecycle)
                 (void)peer.lifecycle->Expire(nowTick);
@@ -320,7 +326,7 @@ namespace Horo::Network {
                 continue;
             }
             if (auto queued = impl_->QueueInitial(peer, current, nowTick); queued.HasError()) {
-                if (impl_->stopped)
+                if (impl_->stopped || impl_->detached)
                     return queued;
                 peer.failure = queued.ErrorValue();
                 impl_->Retire(peer, nowTick);

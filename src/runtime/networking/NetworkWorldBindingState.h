@@ -94,6 +94,7 @@ namespace Horo::Network {
             NetworkSessionGeneration prefabSession;
             std::uint64_t prefabRevision{};
             Peer::InitialTransfer initial;
+            Peer::InitialTransfer travelInitial; /**< Candidate fields stay isolated until local travel publication. */
             std::shared_ptr<const NetworkInitialUpdateCohort> initialUpdateCohort;
             std::uint32_t updateSequence{};
             std::uint64_t lastUpdateTick{};
@@ -181,10 +182,12 @@ namespace Horo::Network {
                                                                              std::span<const ReplicationInitialOwnership> ownership,
                                                                              std::uint64_t tick);
         /** @brief Binds the first accepted frame to the live local recipient and exact receiving Scene. */
-        [[nodiscard]] Result<void> OpenInitialInbox(Peer &peer, NetworkInitialStateStamp stamp, Runtime::SceneRuntimeId scene,
-                                                    std::uint64_t tick);
+        [[nodiscard]] Result<void> OpenInitialInbox(const Peer &peer, Peer::InitialTransfer &stream, NetworkInitialStateStamp stamp,
+                                                    Runtime::SceneRuntimeId scene, std::uint64_t tick);
         /** @brief Projects the exact receipt and apply authority for an admitted client peer. */
-        [[nodiscard]] ReplicationInboundAuthority InitialAuthority(const Peer &peer) const;
+        [[nodiscard]] ReplicationInboundAuthority InitialAuthority(const Peer &peer, const Peer::InitialTransfer &stream) const;
+        /** @brief Promotes only the newly committed client's inbox and drops cancelled travel resources. */
+        void FinishInitialTravel() noexcept;
         /** @brief Releases captured storage and advances receipt eligibility only after native acceptance. */
         static void CompleteInitialSend(Peer &peer) noexcept;
         [[nodiscard]] Result<void> Send(Peer &peer, std::uint64_t nowTick);

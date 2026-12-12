@@ -79,22 +79,17 @@ namespace Horo::Network {
     }
 
     /** @copydoc NetworkWorldBindingController::Impl::InitialAuthority */
-    ReplicationInboundAuthority NetworkWorldBindingController::Impl::InitialAuthority(const Peer &peer) const {
+    ReplicationInboundAuthority NetworkWorldBindingController::Impl::InitialAuthority(const Peer &peer,
+                                                                                      const Peer::InitialTransfer &stream) const {
         const auto &route = setup.policy.initialState->control;
-        return {peer.lifecycle,
-                peer.connection,
-                peer.generation,
-                peer.initial.clientScene,
-                peer.initial.stamp.session,
-                peer.initial.stamp.authority,
-                peer.initial.recipient,
-                route.protocol,
-                route.id};
+        return {peer.lifecycle,   peer.connection, peer.generation, stream.clientScene, stream.stamp.session, stream.stamp.authority,
+                stream.recipient, route.protocol,  route.id};
     }
 
     /** @copydoc NetworkWorldBindingController::Impl::OpenInitialInbox */
-    Result<void> NetworkWorldBindingController::Impl::OpenInitialInbox(Peer &peer, NetworkInitialStateStamp stamp,
-                                                                       Runtime::SceneRuntimeId scene, std::uint64_t tick) {
+    Result<void> NetworkWorldBindingController::Impl::OpenInitialInbox(const Peer &peer, Peer::InitialTransfer &stream,
+                                                                       NetworkInitialStateStamp stamp, Runtime::SceneRuntimeId scene,
+                                                                       std::uint64_t tick) {
         if (peer.initial.stamp.session.IsValid() && (!peer.initial.confirmed || peer.initial.stamp.session >= stamp.session))
             return RejectInitial();
         if (tick > std::numeric_limits<std::uint64_t>::max() - setup.maximumPendingTicks)
@@ -102,23 +97,23 @@ namespace Horo::Network {
         auto recipient = Detail::InvokeAdmissionProvider([&] {
             return setup.initialStateHost->ClientRecipient(*peer.lifecycle);
         });
-        if (stopped || !recipient)
+        if (stopped || detached || !recipient)
             return RejectInitial(NetworkErrors::NetworkModeUnavailable);
         if (recipient->HasError())
             return Result<void>::Failure(recipient->ErrorValue());
         if (!recipient->Value().IsValid())
             return RejectInitial(NetworkErrors::ReplicationDescriptorIncompatible);
-        peer.initial = {};
-        peer.initial.stamp = stamp;
-        peer.initial.deadline = tick + setup.maximumPendingTicks;
-        peer.initial.clientScene = scene;
-        peer.initial.recipient = recipient->Value();
+        stream = {};
+        stream.stamp = stamp;
+        stream.deadline = tick + setup.maximumPendingTicks;
+        stream.clientScene = scene;
+        stream.recipient = recipient->Value();
         try {
             const auto &policy = *setup.policy.initialState;
-            peer.initial.inbox =
-                std::make_unique<NetworkInitialStateInbox>(InitialAuthority(peer), policy.control, policy.maximumWireBytes);
+            stream.inbox =
+                std::make_unique<NetworkInitialStateInbox>(InitialAuthority(peer, stream), policy.control, policy.maximumWireBytes);
         } catch (const std::bad_alloc &) {
-            peer.initial = {};
+            stream = {};
             return RejectInitial(NetworkErrors::MessageEnvelopeCapacityExceeded);
         }
         return Result<void>::Success();
@@ -133,19 +128,37 @@ namespace Horo::Network {
         const auto scene = worlds.AuthorizeInitial(stamp.Value().session, stamp.Value().authority, context);
         if (scene.HasError())
             return Result<void>::Failure(scene.ErrorValue());
-        const bool newTransfer = !peer.initial.inbox;
+        const auto *current = worlds.ClientBinding();
+        const bool staged = worlds.TravelPending() && current && current->worldSession != stamp.Value().session;
+        auto &stream = staged ? peer.travelInitial : peer.initial;
+        const bool newTransfer = !stream.inbox;
         if (newTransfer) {
-            if (auto opened = OpenInitialInbox(peer, stamp.Value(), scene.Value(), context.ownerTick); opened.HasError())
+            if (auto opened = OpenInitialInbox(peer, stream, stamp.Value(), scene.Value(), context.ownerTick); opened.HasError())
                 return opened;
         }
-        if (context.ownerTick >= peer.initial.deadline)
+        if (context.ownerTick >= stream.deadline)
             return RejectInitial(NetworkErrors::SessionTimedOut);
-        auto admitted = peer.initial.inbox->HandleAdmitted(context, message);
+        auto admitted = stream.inbox->HandleAdmitted(context, message);
         if (admitted.HasValue())
-            peer.initial.receivedTick = context.ownerTick;
+            stream.receivedTick = context.ownerTick;
         else if (newTransfer)
-            peer.initial = {};
+            stream = {};
         return admitted;
+    }
+
+    /** @copydoc NetworkWorldBindingController::Impl::FinishInitialTravel */
+    void NetworkWorldBindingController::Impl::FinishInitialTravel() noexcept {
+        if (worlds.TravelPending() || !setup.policy.initialState)
+            return;
+        const auto *current = worlds.ClientBinding();
+        for (auto &peer : peers) {
+            auto &candidate = peer.travelInitial;
+            if (!candidate.inbox)
+                continue;
+            if (current && current->worldSession == candidate.stamp.session && current->remoteEpoch == candidate.stamp.authority)
+                peer.initial = std::move(candidate);
+            candidate = {};
+        }
     }
 
     /** @copydoc NetworkWorldBindingController::Impl::CaptureInitial */
@@ -160,7 +173,7 @@ namespace Horo::Network {
         auto capture = Detail::InvokeAdmissionProvider([&] {
             return setup.initialStateHost->Capture(world.Value().mapping, world.Value().lifecycle, *peer.lifecycle, budget);
         });
-        if (stopped || !capture)
+        if (stopped || detached || !capture)
             return RejectInitial(NetworkErrors::NetworkModeUnavailable);
         if (capture->HasError())
             return Result<void>::Failure(capture->ErrorValue());
@@ -284,7 +297,7 @@ namespace Horo::Network {
     Result<void> NetworkWorldBindingController::Impl::CommitClientInitial(Peer &peer, ReplicationWorldLifecycle &world,
                                                                           const ReplicationWorldWorkRequest &request, std::uint64_t tick) {
         auto &stream = peer.initial;
-        const auto authority = InitialAuthority(peer);
+        const auto authority = InitialAuthority(peer, stream);
         auto ownership = stream.inbox->ReadOwnership(tick);
         if (ownership.HasError())
             return Result<void>::Failure(ownership.ErrorValue());
@@ -294,15 +307,20 @@ namespace Horo::Network {
         auto updates = PrepareStateUpdates(authority, world, ownership.Value(), tick);
         if (updates.HasError())
             return Result<void>::Failure(updates.ErrorValue());
-        auto applied = stream.inbox->ApplyCompleted(*target.Value().receiver, request, tick);
+        // The apply owner can detach the transport synchronously. Keep the inbox alive across that callback.
+        auto inbox = std::move(stream.inbox);
+        auto applied = inbox->ApplyCompleted(*target.Value().receiver, request, tick);
+        if (stopped || detached)
+            return RejectInitial(NetworkErrors::NetworkModeUnavailable);
         if (applied.HasError())
             return Result<void>::Failure(applied.ErrorValue());
-        if (!applied.Value().initialPublished)
+        if (!applied.Value().initialPublished) {
+            stream.inbox = std::move(inbox);
             return Result<void>::Success();
+        }
         if (!worlds.PublishInitialOwnership(stream.stamp.session, std::move(ownership).Value(), std::move(updates).Value()))
             return RejectInitial(NetworkErrors::ReplicationWorldStale);
         stream.published = true;
-        stream.inbox.reset();
         return Result<void>::Success();
     }
 
@@ -314,7 +332,7 @@ namespace Horo::Network {
         auto prepared = Detail::InvokeAdmissionProvider([&] {
             return setup.initialStateHost->PrepareReceiver(authority, world, ownership, tick);
         });
-        if (stopped || !prepared)
+        if (stopped || detached || !prepared)
             return Outcome::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
         if (prepared->HasError())
             return Outcome::Failure(prepared->ErrorValue());
@@ -328,7 +346,7 @@ namespace Horo::Network {
         for (auto &peer : peers) {
             if (!peer.lifecycle || peer.sendsWorld)
                 continue;
-            if (auto applied = ApplyClientInitial(peer, localSimulationTick, cancellation); applied.HasError() && !stopped) {
+            if (auto applied = ApplyClientInitial(peer, localSimulationTick, cancellation); applied.HasError() && !stopped && !detached) {
                 peer.failure = applied.ErrorValue();
                 Retire(peer, std::max(nowTick, peer.initial.receivedTick));
             }

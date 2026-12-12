@@ -28,7 +28,9 @@ namespace Horo::Network {
         if (auto checked = impl_->CheckOwner(); checked.HasError())
             return checked;
         const Impl::BusyScope busy{impl_->busy};
-        return impl_->worlds.ReconcileTravel(cancellation);
+        auto result = impl_->worlds.ReconcileTravel(cancellation);
+        impl_->FinishInitialTravel();
+        return result;
     }
 
     /** @copydoc NetworkWorldBindingController::TravelReady */
@@ -68,19 +70,24 @@ namespace Horo::Network {
                 if (auto queued = impl_->Queue(peer, commit, impl_->nowTick); queued.HasError()) {
                     impl_->ReleaseCommitReservations(commit);
                     impl_->worlds.CancelTravel();
+                    impl_->FinishInitialTravel();
                     return queued;
                 }
             }
         }
         // Reserving COMMIT frames calls the transport. Recheck before any old world is retired.
-        auto committed = impl_->worlds.TravelPending() ? impl_->worlds.ReconcileTravel(cancellation) : Result<void>::Success();
+        const bool travelling = impl_->worlds.TravelPending();
+        auto committed = travelling ? impl_->worlds.ReconcileTravel(cancellation) : Result<void>::Success();
         if (committed.HasValue())
             committed = impl_->worlds.Commit(phase);
         if (committed.HasError()) {
             if (reservedCommit)
                 impl_->ReleaseCommitReservations(*reservedCommit);
             impl_->worlds.CancelTravel();
-        } else if (impl_->setup.policy.initialState) {
+        }
+        if (travelling)
+            impl_->FinishInitialTravel();
+        if (committed.HasValue() && impl_->setup.policy.initialState) {
             impl_->ApplyInitial(localSimulationTick, cancellation);
             impl_->ApplyStateUpdates(localSimulationTick, cancellation);
         }
@@ -103,6 +110,7 @@ namespace Horo::Network {
         if (auto checked = impl_->CheckOwner(); checked.HasError())
             return checked;
         impl_->worlds.CancelTravel();
+        impl_->FinishInitialTravel();
         // Only native-accepted frames consume a sequence. Discarding an unsent
         // PREPARE preserves its next sequence; a remote prepared candidate expires.
         for (auto &peer : impl_->peers) {

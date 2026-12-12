@@ -172,8 +172,12 @@ namespace Horo::Network {
         const auto &policy = impl_->setup.policy;
         if (policy.prefabLifecycle && matches(policy.prefabLifecycle->control))
             return impl_->worlds.AcceptPrefab(message.payload, context);
-        if (policy.authoredScene && matches(policy.authoredScene->control))
-            return impl_->worlds.AcceptAuthored(message.payload, context);
+        if (policy.authoredScene && matches(policy.authoredScene->control)) {
+            auto accepted = impl_->worlds.AcceptAuthored(message.payload, context);
+            if (accepted.HasError())
+                impl_->FinishInitialTravel();  // Incompatible authored inventory can cancel the candidate.
+            return accepted;
+        }
         if (policy.initialState && matches(policy.initialState->control))
             return impl_->AcceptInitial(message, context);
         if (policy.stateUpdates && matches(policy.stateUpdates->snapshot))
@@ -250,6 +254,7 @@ namespace Horo::Network {
             peer.prefabPending.reset();
             peer.authoredPending.reset();
             peer.initial = {};
+            peer.travelInitial = {};
             peer.initialUpdateCohort.reset();
             peer.initialFramePending = false;
             peer.knownPrefabs.clear();
