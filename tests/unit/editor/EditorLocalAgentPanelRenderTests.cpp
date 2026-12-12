@@ -2470,6 +2470,18 @@ namespace {
         CHECK(consent.find("Local model service address") != std::string::npos);
         CHECK(consent.find(modelEndpoint, consent.find("Local model service address")) != std::string::npos);
         CHECK(consent.find("Proposal tool sent") != std::string::npos);
+        CHECK(consent.find("Tool description sent to the model") != std::string::npos);
+        CHECK(consent.find("Preview authored object creation, removal, names, local transforms") != std::string::npos);
+        CHECK(consent.find("Show tool input schema (JSON)") != std::string::npos);
+        CHECK(consent.find(R"("additionalProperties":false)") == std::string::npos);
+        fixture.Activate("###xr_edit_plan_show_schema");
+        const auto expanded = fixture.DrawnText();
+        CHECK(expanded.find(R"("additionalProperties":false)") != std::string::npos);
+        CHECK(expanded.find(R"("rotationXYZW")") != std::string::npos);
+        CHECK(expanded.find("Editor session AI operations 0/1") != std::string::npos);
+        CHECK(stages == 0);
+        fixture.Activate("###xr_edit_plan_hide_schema");
+        CHECK(fixture.DrawnText().find(R"("additionalProperties":false)") == std::string::npos);
         CHECK(consent.find("Scene opening 5 · revision 0") != std::string::npos);
         CHECK(consent.find("Selected object IDs") != std::string::npos);
         CHECK(consent.find("Exact Scene context sent") != std::string::npos);
@@ -2800,7 +2812,10 @@ namespace {
         CHECK(compactConsent.find(std::format("Sahneekiboyutu(UTF-8bayt){}", XrEditConsentSceneAttachment.size())) != std::string::npos);
         CHECK(compactConsent.find("Modelturuüstsınırı1·Öneriincelemesiüstsınırı1") != std::string::npos);
         CHECK(stages == 0);
-        activateFollowingAction("###xr_edit_plan_deny", "###xr_edit_plan_send");
+        activateFollowingAction("###xr_edit_plan_deny", "###xr_edit_plan_show_schema");
+        CHECK_FALSE(FindLoggedButton(prepareNarrowLayout(), "Araç girdi şemasını gizle").empty());
+        CHECK(stages == 0);
+        activateFollowingAction("###xr_edit_plan_hide_schema", "###xr_edit_plan_send");
         REQUIRE(Await([&] {
             return fixture.DrawnText(width).find("Marker adlı nesneyi oluştur") != std::string::npos;
         }));

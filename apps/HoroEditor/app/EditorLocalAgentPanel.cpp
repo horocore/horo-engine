@@ -3,6 +3,7 @@
 #include "AgentBackgroundTurn.h"
 #include "AgentLocalSceneTurn.h"
 #include "AgentTurn.h"
+#include "AgentTurnMcp.h"
 #include "EditorCloudModelProfile.h"
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
@@ -98,6 +99,8 @@ namespace Horo::Editor {
             EditorLocalAgentContext consent;
             std::string endpoint;
             ModelRequest request;
+            std::shared_ptr<const McpPlanCatalog> disclosure;
+            bool showSchema{};
         };
 
         /** @brief Owner-lane review lifetime retained through the separate viewport approval. */
@@ -1176,6 +1179,7 @@ namespace Horo::Editor {
             ReviewButtonPresentation dismissPointingButton_;
             ReviewButtonPresentation reviewContactsButton_;
             ReviewButtonPresentation offerEditPlanButton_;
+            ReviewButtonPresentation editPlanSchemaButton_;
             ReviewButtonPresentation approveEditPlanButton_;
             ReviewButtonPresentation declineEditPlanButton_;
             ReviewButtonPresentation cancelEditPlanButton_;
@@ -1741,7 +1745,7 @@ namespace Horo::Editor {
 
             /** @brief Retires proposals when the viewport closes their review or the original authority is withdrawn. */
             void ReconcileEditPlan() {
-                const bool offerRetired = editPlanOffer_ && (editPlanOffer_->scene.lifetime.IsCancellationRequested() ||
+                const bool offerRetired = editPlanOffer_ && (!editPlanOffer_->disclosure->IsCurrent() ||
                                                              !EditPlanningCurrent(editPlanOffer_->xr, editPlanOffer_->session));
                 const bool planRetired = editPlan_ && (!editPlan_->context.IsCurrent() ||
                                                        !EditPlanningCurrent(editPlan_->xr, editPlan_->context.Identity().commandSession));
@@ -1759,6 +1763,27 @@ namespace Horo::Editor {
                 }
             }
 
+            /** @brief Projects the same inert, session-bound tool definition used by the planner, without starting a turn. */
+            std::shared_ptr<const McpPlanCatalog> EditPlanDisclosure(const WorkspaceMcpSessionKey session,
+                                                                     const CancellationToken &lifetime) const {
+                const auto *current = editPlanning_.planningSession();
+                if (!current || current->SessionKey() != session)
+                    return {};
+                auto source = current->CapturePlanningSource();
+                if (!source || source->project != contextProject_)
+                    return {};
+                const std::array tools{std::string{EditorSceneEditsTool}};
+                auto catalog =
+                    McpPlanCatalog::CaptureSession(std::move(source->tools), source->grants, tools, lifetime, std::move(source->isCurrent));
+                if (!catalog || catalog->Tools().size() != 1)
+                    return {};
+                const auto &tool = catalog->Tools().front();
+                // Use the provider's per-tool bounds. Never show a truncated definition as the complete request.
+                if (tool.description.size() > 4096 || tool.parametersJson.empty() || tool.parametersJson.size() > (64U << 10U))
+                    return {};
+                return catalog;
+            }
+
             /** @brief Captures the exact local prompt, tool source and Scene metadata for explicit approval. */
             void OfferEditPlan(const EditorImmersiveEditSource &source, const WorkspaceMcpSessionKey session) {
                 const auto scene = captureSceneSelection_(AgentSceneSelectionPurpose::ImmersiveEdit);
@@ -1773,7 +1798,13 @@ namespace Horo::Editor {
                     return;
                 }
                 ModelRequest request{.model = model_, .messages = {{.role = ModelRole::User, .text = prompt_}}};
-                editPlanOffer_.emplace(source, session, *scene, std::move(consent).Value(), endpoint_, std::move(request));
+                auto disclosure = EditPlanDisclosure(session, scene->lifetime);
+                if (!disclosure) {
+                    status_ = "xr_edit_plan_session_required";
+                    return;
+                }
+                editPlanOffer_.emplace(source, session, *scene, std::move(consent).Value(), endpoint_, std::move(request),
+                                       std::move(disclosure));
                 editPlanRevisionConflict_.reset();
                 status_ = nullptr;
             }
@@ -1782,7 +1813,8 @@ namespace Horo::Editor {
             void SendEditPlan() {
                 auto offer = std::move(*editPlanOffer_);
                 editPlanOffer_.reset();
-                if (!CanRunTurn() || !EditPlanningCurrent(offer.xr, offer.session) || !offer.consent.Approve()) {
+                if (!CanRunTurn() || !EditPlanningCurrent(offer.xr, offer.session) || !offer.disclosure->IsCurrent() ||
+                    !offer.consent.Approve()) {
                     status_ = "context_stale";
                     return;
                 }
@@ -1855,7 +1887,7 @@ namespace Horo::Editor {
 
             /** @brief Renders the reviewed payload with the exact provider and one allowed proposal tool. */
             void DrawEditPlanOffer(const ILocalizationService &locale, const Theme::Fonts &fonts) {
-                const auto &offer = *editPlanOffer_;
+                auto &offer = *editPlanOffer_;
                 const auto width = ImGui::GetContentRegionAvail().x;
                 const auto field = [&](const char *key, const std::string_view value) {
                     Ui::WrappedText(width, LocalizedText(locale, key), Theme::Muted(), fonts);
@@ -1868,7 +1900,13 @@ namespace Horo::Editor {
                 else
                     Ui::WrappedText(width, LocalizedText(locale, "xr_edit_plan_invalid_destination"), Theme::Text(), fonts);
                 field("model", offer.request.model);
-                field("xr_edit_plan_allowed_tool", EditorSceneEditsTool);
+                const auto &tool = offer.disclosure->Tools().front();
+                field("xr_edit_plan_allowed_tool", tool.name);
+                field("xr_edit_plan_tool_description", tool.description);
+                if (ReviewButton(locale, offer.showSchema ? "xr_edit_plan_hide_schema" : "xr_edit_plan_show_schema", editPlanSchemaButton_))
+                    offer.showSchema = !offer.showSchema;
+                if (offer.showSchema)
+                    Ui::WrappedText(width, tool.parametersJson, Theme::Text(), fonts);
                 const auto &scene = offer.scene;
                 const auto revision = std::vformat(LocalizedText(locale, "xr_edit_plan_scene_revision"),
                                                    std::make_format_args(scene.documentEpoch, scene.documentRevision));
