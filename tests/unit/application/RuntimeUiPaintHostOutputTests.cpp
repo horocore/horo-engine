@@ -1,6 +1,9 @@
 #include "RuntimeUiPaintHostTestFixture.h"
 
+#include "Horo/Runtime/Ui/UiVisualAccessibility.h"
+
 #include <catch2/generators/catch_generators.hpp>
+#include <limits>
 
 using namespace Horo;
 using namespace Horo::Tests::UiPaintHostTesting;
@@ -112,6 +115,47 @@ TEST_CASE("Unavailable optional native paint rejects real source attachment with
     CHECK(Tests::RenderFrontendTesting::lifecycleState.uiPaint.updates == 0);
     CHECK(Tests::RenderFrontendTesting::lifecycleState.createBufferCount == residents);
     CHECK(Take(fixture.port.Issue(fixture.source.Grant()))->Validate().HasValue());
+    fixture.Stop();
+}
+
+TEST_CASE("Application UI admits the initial configuration before its first visual settings change",
+          "[application][runtime_ui][paint][accessibility]") {
+    ConfigurationSchema schema;
+    for (const auto &setting : MakeUiVisualAccessibilityContribution().settings)
+        REQUIRE(schema.Register(setting).HasValue());
+    REQUIRE(schema.Seal().HasValue());
+    ConfigurationService configuration{std::move(schema)};
+    REQUIRE(configuration.ResolveAndCommit({}).HasValue());
+    const auto capture = [&] {
+        const auto snapshot = Take(UiVisualAccessibilitySnapshot::Capture(configuration.Snapshot()));
+        return UiVisualPresentationPolicy{snapshot.Revision(), snapshot.HighContrast(), false, snapshot.ScaleFactor(),
+                                          DefaultUiAccessibleTargetDips};
+    };
+    const auto initial = capture();
+    REQUIRE(initial.revision == 0);
+    Fixture fixture{true, {}, true};
+    REQUIRE(fixture.port.UpdateVisualAccessibility(initial).HasValue());
+    CHECK(fixture.port.UpdateVisualAccessibility(initial).HasValue());
+    auto conflict = initial;
+    conflict.highContrast = true;
+    CHECK(fixture.port.UpdateVisualAccessibility(conflict).HasError());
+    fixture.Frame();
+    fixture.Frame();
+    const UiVisualStateMask contrast{UiVisualState::HighContrast};
+    CHECK_FALSE(Take(fixture.port.AcquireFrame()).Styles().Records().front().state.Contains(contrast));
+
+    ConfigurationResolutionRequest request;
+    request.user.emplace(SettingKey{"accessibility.visual.ui.high_contrast"}, ConfigurationInputValue{true, {}});
+    REQUIRE(configuration.ResolveAndCommit(request).HasValue());
+    const auto changed = capture();
+    REQUIRE(changed.revision == 1);
+    REQUIRE(fixture.port.UpdateVisualAccessibility(changed).HasValue());
+    CHECK(fixture.port.UpdateVisualAccessibility(initial).HasError());
+    auto exhausted = initial;
+    exhausted.revision = std::numeric_limits<ConfigurationRevision>::max();
+    CHECK(fixture.port.UpdateVisualAccessibility(exhausted).HasError());
+    fixture.Frame();
+    CHECK(Take(fixture.port.AcquireFrame()).Styles().Records().front().state.Contains(contrast));
     fixture.Stop();
 }
 

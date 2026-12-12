@@ -187,10 +187,11 @@ namespace Horo::Application::Internal {
         /** @brief Updates the exact game viewport metrics independently of the primary output and its safe area. */
         [[nodiscard]] Result<void> UpdateCameraOutput(Runtime::Ui::UiCanvasPixelExtent extent) const;
         /** @brief Admits one committed host preference for all active and subsequently attached UI sources.
-         * @param policy Complete immutable accessibility policy from one committed configuration revision.
+         * @param configured Complete policy with the configuration revision, including zero for the initial snapshot.
+         * @details The host maps configuration revisions to one-based UI revisions and rejects overflow before publication.
          * @return Original owner, stale, or invalid policy failure. No local snapshot changes until the derived update.
          */
-        [[nodiscard]] Result<void> UpdateVisualAccessibility(const Runtime::Ui::UiVisualPresentationPolicy &policy) const;
+        [[nodiscard]] Result<void> UpdateVisualAccessibility(const Runtime::Ui::UiVisualPresentationPolicy &configured) const;
         /** @brief Closes new source/render work and retains the stopped child until the canonical drain fence permits collection. */
         [[nodiscard]] Result<void> DetachSource() const;
         /** @brief Collects retired child/source resources only at explicit application quiescence; never waits for native completion. */
