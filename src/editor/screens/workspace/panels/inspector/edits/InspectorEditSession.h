@@ -1,9 +1,10 @@
 #pragma once
 
-#include "InspectorEditAction.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
 #include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Scene/SceneObjectId.h"
+#include "InspectorEditAction.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorComponentEdit.h"
 
@@ -97,11 +98,13 @@ namespace Horo::Editor {
          * @param selectedObjects Ordered selected object identities.
          * @param primary Primary selected identity, when one exists.
          * @param revision Current document revision.
+         * @param opening Physics document owner and replacement epoch for Character drafts. Detached editors may omit it.
          * @return A preview-cancellation action when the previous edit session owned one.
          */
         [[nodiscard]] InspectorEditAction BeginSelection(std::span<const SceneObject> objects,
                                                          std::span<const SceneSource::SceneObjectId> selectedObjects,
-                                                         std::optional<SceneSource::SceneObjectId> primary, DocumentRevision revision);
+                                                         std::optional<SceneSource::SceneObjectId> primary, DocumentRevision revision,
+                                                         SceneTransactionSession opening = {});
 
         /**
          * @brief Clears the current edit session.
@@ -188,6 +191,7 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<std::vector<SceneObjectTransformUpdate>> BuildTransformUpdates() const;
 
         InspectorObjectDraft m_draft;
+        std::optional<SceneTransactionSession> m_characterOpening; /**< Present only for one resolved Character edit target. */
         std::vector<ObjectTransformBaseline> m_baselines;
         InspectorTransformAxisMask m_editedAxes;
         InspectorTransformAxisMask m_relativeAxes;

@@ -322,7 +322,7 @@ namespace Horo::Editor {
             m_contributions->Synchronize(viewModel, selectedObjects);
         }
         AdoptEditAction(command, m_editSession.BeginSelection(viewModel.objects, selectedObjects, viewModel.primarySelection,
-                                                              viewModel.documentRevision));
+                                                              viewModel.documentRevision, viewModel.PhysicsContext().session));
         const SceneObject *primaryObject = FindSelectedObject(viewModel);
         if (primaryObject == nullptr)
             return;
@@ -383,7 +383,7 @@ namespace Horo::Editor {
                                            InspectorPanel::kTextScope.Text(context.localization, "inspector.audio_source_invalid"),
                                            context.theme.fonts, 8.0F);
         }
-        if (object.components.characterController) {
+        if (object.components.characterController && draft.characterController) {
             if (const auto edit =
                     Widgets::DrawCharacter(draft.characterController, draft.characterBindings, context, viewModel.characterSurfaces.get());
                 !TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::CharacterController))

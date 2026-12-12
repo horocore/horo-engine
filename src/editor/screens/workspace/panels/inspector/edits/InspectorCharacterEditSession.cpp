@@ -99,7 +99,7 @@ namespace Horo::Editor {
     InspectorEditAction InspectorEditSession::ApplyCharacterEdit(const InspectorCharacterEdit &edit, const SceneObject &object,
                                                                  const bool allowCommands,
                                                                  const Physics::SurfaceCatalogSnapshot *surfaces) {
-        if (m_baselines.size() != 1 || m_draft.object != object.id)
+        if (!m_characterOpening || m_baselines.size() != 1 || m_draft.object != object.id)
             return {};
         // A late commit can target the same object after its controller was removed or replaced.
         const auto &current = object.components.characterController;

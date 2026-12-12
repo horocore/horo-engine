@@ -147,6 +147,70 @@ namespace Horo::Editor {
         CHECK(object.components.characterController->collision.defaultSurface == first);
     }
 
+    TEST_CASE("Character edits cannot cross document openings that reuse every local identity", "[editor][inspector][character][opening]") {
+        InspectorEditSession session;
+        std::array objects{CharacterObject()};
+        const std::array selection{objects.front().id};
+        const auto owner = Assets::AssetId::Parse("12345678-1234-4234-8234-123456789abc").Value();
+        const auto begin = [&](const SceneTransactionSession &opening) {
+            static_cast<void>(session.BeginSelection(objects, selection, selection.front(), DocumentRevision{1}, opening));
+        };
+        begin({owner, 7});
+        session.Draft().characterBindings.text[8] = "8";
+        session.Draft().characterController->movement.jumpSpeedMetersPerSecond = 9;
+        begin({owner, 7});
+        REQUIRE(session.Draft().characterBindings.text[8] == "8");
+        REQUIRE(session.Draft().characterController->movement.jumpSpeedMetersPerSecond == 9);
+
+        objects.front().components.characterController->movement.maximumContacts = 4;
+        SECTION("Replacing a Scene advances the epoch") {
+            begin({owner, 8});
+        }
+        SECTION("Another document can have the same epoch") {
+            begin({Assets::AssetId::Parse("22345678-1234-4234-8234-123456789abc").Value(), 7});
+        }
+        CHECK(session.Draft().characterBindings.text[8] == "4");
+        CHECK(session.Draft().characterController == objects.front().components.characterController);
+        CHECK(std::holds_alternative<std::monostate>(session.ApplyCharacterEdit({.committed = true}, objects.front(), true)));
+        session.Draft().characterBindings.text[8] = "6";
+        const auto edit = session.ApplyCharacterEdit({.changed = true, .committed = true}, objects.front(), true);
+        const auto *changed = std::get_if<InspectorActions::UpdateCharacter>(&edit);
+        REQUIRE(changed != nullptr);
+        CHECK(changed->value->movement.maximumContacts == 6);
+        CHECK(changed->value->movement.jumpSpeedMetersPerSecond ==
+              objects.front().components.characterController->movement.jumpSpeedMetersPerSecond);
+    }
+
+    TEST_CASE("Partially resolved or mismatched selections never become a single editable Character",
+              "[editor][inspector][character][opening]") {
+        InspectorEditSession session;
+        const std::array objects{CharacterObject()};
+        const auto &object = objects.front();
+        const SceneSource::SceneObjectId absent{999};
+        const std::array single{object.id};
+        const std::array mixed{object.id, absent};
+        static_cast<void>(session.BeginObject(object, DocumentRevision{1}));
+        session.Draft().characterBindings.text[8] = "5";
+        SECTION("A cached single selection has disappeared") {
+            static_cast<void>(session.BeginSelection({}, single, object.id, DocumentRevision{1}));
+        }
+        SECTION("A second selected object has disappeared") {
+            static_cast<void>(session.BeginSelection(objects, mixed, object.id, DocumentRevision{1}));
+        }
+        SECTION("The supplied primary is outside the selection") {
+            static_cast<void>(session.BeginSelection(objects, single, absent, DocumentRevision{1}));
+        }
+        CHECK_FALSE(session.IsCharacterValid());
+        CHECK_FALSE(session.Draft().characterController.has_value());
+        const auto late = session.ApplyCharacterEdit({.committed = true}, object, true);
+        CHECK(std::holds_alternative<std::monostate>(late));
+        CHECK_FALSE(session.Draft().characterController.has_value());
+        static_cast<void>(session.BeginSelection(objects, single, object.id, DocumentRevision{1}));
+        REQUIRE(session.IsCharacterValid());
+        CHECK(session.Draft().characterController == object.components.characterController);
+        CHECK(session.Draft().characterBindings.text[8] == "16");
+    }
+
     TEST_CASE("Inspector Character bindings require complete pairs and single editable selection", "[editor][inspector][character]") {
         InspectorEditSession session;
         const auto first = CharacterObject();

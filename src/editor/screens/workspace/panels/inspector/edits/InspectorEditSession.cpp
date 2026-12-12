@@ -151,14 +151,16 @@ namespace Horo::Editor {
     /** @copydoc InspectorEditSession::BeginSelection */
     InspectorEditAction InspectorEditSession::BeginSelection(const std::span<const SceneObject> objects,
                                                              const std::span<const SceneObjectId> selectedObjects,
-                                                             const std::optional<SceneObjectId> primary, const DocumentRevision revision) {
+                                                             const std::optional<SceneObjectId> primary, const DocumentRevision revision,
+                                                             const SceneTransactionSession opening) {
         const bool sameSelection =
             m_baselines.size() == selectedObjects.size() &&
             std::ranges::equal(m_baselines, selectedObjects, std::ranges::equal_to{}, &ObjectTransformBaseline::object, std::identity{});
         const SceneObjectId resolvedPrimary = ResolvePrimaryId(m_baselines, primary);
         const bool samePrimary = sameSelection && m_draft.object == resolvedPrimary;
         InspectorEditAction action;
-        if (!sameSelection || !samePrimary || m_draft.revision != revision) {
+        const bool rebuild = !sameSelection || !samePrimary || m_draft.revision != revision;
+        if (rebuild) {
             if (m_hasTransformPreview)
                 action = InspectorActions::CancelTransformPreview{};
             else if (m_hasLightPreview)
@@ -167,6 +169,26 @@ namespace Horo::Editor {
             m_hasLightPreview = false;
         }
         SynchronizeDraft(objects, selectedObjects, primary, revision);
+
+        // A partially resolved multi-selection can leave one transform baseline. Require an exact single selection.
+        const bool single = selectedObjects.size() == 1 && selectedObjects.front().IsValid() && m_draft.object == selectedObjects.front() &&
+                            (!primary || primary == m_draft.object);
+        if (single) {
+            // A replacement may reuse object ID, component ID and document revision.
+            const auto target = std::ranges::find(objects, selectedObjects.front(), &SceneObject::id);
+            if (target != objects.end()) {
+                const auto &current = target->components.characterController;
+                const auto &draft = m_draft.characterController;
+                const bool changed = current.has_value() != draft.has_value() || (current && draft && current->id != draft->id);
+                if (!rebuild && (m_characterOpening != opening || changed))
+                    ResetCharacterDraft(*target);
+                m_characterOpening = opening;
+                return action;
+            }
+        }
+        m_characterOpening.reset();
+        m_draft.characterController.reset();
+        m_draft.characterBindings = {};
         return action;
     }
 
@@ -181,6 +203,7 @@ namespace Horo::Editor {
         m_hasTransformPreview = false;
         m_hasLightPreview = false;
         m_baselines.clear();
+        m_characterOpening.reset();
         m_editedAxes = {};
         m_relativeAxes = {};
         m_draft = {};
