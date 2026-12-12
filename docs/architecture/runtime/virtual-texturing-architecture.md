@@ -197,6 +197,16 @@ an Assets-owned provider port. Local filesystem, archive, memory/test and future
 providers have the same semantics. VTX never constructs paths, asks for an ambient
 "current" generation, enumerates storage or combines packs from different generations.
 
+During release staging, `Application::StageVirtualTextureArchive` receives
+the exact verified Assets generation, the release owner's root chunk plan
+and a sealed cook lease per selected virtual texture. It adds each texture's
+packs to the same chunk as the root, checks all selected envelopes against
+the build output and delegates canonical packaging to `BuildAssetArchive`.
+Unselected assets stay outside the package. Explicit pack membership,
+duplicate roots, missing packs and mixed generations fail before the owner
+receives any bytes. The owner signs the expanded plan with the archive
+and rechecks the supplied cook manifest digest before publishing.
+
 The cook cache, published generation, provider byte cache, VTX decoded-page cache and
 Renderer physical-page cache are distinct owner/lifetime domains. Eviction in one does
 not imply publication, invalidation, unmapping or capacity release in another.

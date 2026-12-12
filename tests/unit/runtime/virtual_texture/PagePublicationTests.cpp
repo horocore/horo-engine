@@ -232,4 +232,117 @@ namespace Horo::VirtualTexture {
         REQUIRE(result.HasValue());
         CHECK(result.Value().bytes.front() == std::byte{23});
     }
+
+    TEST_CASE("Release reachability expands a texture into its own optional chunk only", "[vtx][publication][archive]") {
+        Project project;
+        const auto mesh = Assets::AssetId::FromBytes({8});
+        const auto unused = Assets::AssetId::FromBytes({9});
+        const std::array artifacts{Support::MakePayload(mesh, 24), Support::MakePayload(unused, 32)};
+        const std::array entries{Support::Entry(mesh, artifacts[0]), Support::Entry(unused, artifacts[1])};
+        REQUIRE(Support::PublishFixture(project.root.path, project.profile.target, entries, artifacts).HasValue());
+        const auto texture = project.Cook();
+        const auto published = project.Publish({}, texture);
+        REQUIRE(published.HasValue());
+        const auto base = Assets::AssetChunkId::Parse("base").Value();
+        const auto detail = Assets::AssetChunkId::Parse("detail").Value();
+        const std::array chunks{
+            Assets::AssetChunkDefinition{.id = base, .assets = {mesh}},
+            Assets::AssetChunkDefinition{.id = detail, .kind = Assets::AssetChunkKind::Optional,
+                                         .assets = {texture->manifest.id}, .dependencies = {base}, .mountPriority = 1}};
+        const auto roots = Assets::AssetChunkPlan::Create(chunks).Value();
+        const std::array selected{texture};
+        const auto stage = [&] {
+            return Application::StageVirtualTextureArchive(project.files, published.Value(), roots, selected, {});
+        };
+        const auto package = stage();
+        REQUIRE(package.HasValue());
+        CHECK(package.Value().cookManifest == published.Value().manifestDigest);
+        CHECK(roots.Chunks()[1].assets.size() == 1);
+        CHECK(package.Value().plan.Chunks()[1].assets.size() == texture->packs.size() + 1);
+        CHECK(package.Value().plan.Chunks()[1].dependencies == std::vector{base});
+        CHECK(stage().Value().bytes == package.Value().bytes);
+        const auto open = [&](std::span<const Assets::AssetChunkId> mounted) {
+            return Assets::AssetArchiveProvider::OpenSelected(package.Value().bytes, project.profile.target,
+                                                               package.Value().plan, mounted, published.Value().manifestDigest);
+        };
+        const auto ordinary = open(std::array{base});
+        REQUIRE(ordinary.HasValue());
+        CHECK(ordinary.Value().Load(mesh, {}).Value() == artifacts[0]);
+        CHECK_FALSE(ordinary.Value().Exists(texture->manifest.id, {}).Value());
+        for (const auto &pack : texture->packs)
+            CHECK_FALSE(ordinary.Value().Exists(pack.id, {}).Value());
+        const auto mounted = open(std::array{base, detail});
+        REQUIRE(mounted.HasValue());
+        CHECK_FALSE(mounted.Value().Exists(unused, {}).Value());
+        const PageOpenRequest request{texture->manifest.id, texture->manifest.digest, project.options.dependencyFingerprint,
+                                      project.profile, project.options.limits, project.options.maximumArtifactBytes};
+        auto provider = PageProvider::Open(mounted.Value(), request, {1, 4096, 65536});
+        REQUIRE(provider.HasValue());
+        const PageReadRequest read{provider.Value()->Identity(), {0, 1, 0}, 1, 4096};
+        CHECK(provider.Value()->BeginRead(read).Value().Complete().Value().bytes.front() == std::byte{1});
+    }
+
+    TEST_CASE("Virtual texture release staging rejects stale or incomplete selections atomically", "[vtx][publication][archive]") {
+        Project project;
+        const auto texture = project.Cook();
+        const auto published = project.Publish({}, texture);
+        REQUIRE(published.HasValue());
+        std::vector<PageGenerationLease> selected{texture};
+        Assets::AssetArchiveLimits limits;
+        Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(), .assets = {texture->manifest.id}};
+        const auto valid = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        SECTION("missing lease") { selected.clear(); }
+        SECTION("empty lease") { selected.front().reset(); }
+        SECTION("duplicate lease") { selected.push_back(texture); }
+        SECTION("stale generation") {
+            ++project.request.sourceRevision;
+            selected.front() = project.Cook();
+        }
+        SECTION("pack selected directly") { chunk.assets.push_back(texture->packs.front().id); }
+        SECTION("unreachable texture") { chunk.assets.front() = Assets::AssetId::FromBytes({88}); }
+        SECTION("asset limit") { limits.maximumAssets = texture->packs.size(); }
+        SECTION("byte limit") { limits.maximumArchiveBytes = texture->manifest.envelope.size(); }
+        SECTION("cancelled") { project.stop.RequestCancellation(); }
+        const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        CHECK(Application::StageVirtualTextureArchive(project.files, published.Value(), roots, selected, limits,
+                                                       project.stop.Token()).HasError());
+        const auto current = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
+        REQUIRE(current.HasValue());
+        CHECK(current.Value().manifestDigest == published.Value().manifestDigest);
+        CHECK(Application::StageVirtualTextureArchive(project.files, current.Value(), valid, std::array{texture}, {}).HasValue());
+    }
+
+    TEST_CASE("Valid generic build output still requires the exact texture pack closure", "[vtx][publication][archive]") {
+        Project project;
+        const auto texture = project.Cook();
+        const auto published = project.Publish({}, texture);
+        REQUIRE(published.HasValue());
+        auto contents = Assets::ReadCookGenerationContents(project.files, published.Value(), project.maximumBytes).Value();
+        const auto id = texture->packs.back().id;
+        const auto found = std::ranges::find(contents.entries, id, &Assets::AssetCookManifestEntry::assetId);
+        REQUIRE(found != contents.entries.end());
+        const auto index = found - contents.entries.begin();
+        SECTION("missing last pack") {
+            contents.entries.erase(found);
+            contents.artifacts.erase(contents.artifacts.begin() + index);
+        }
+        SECTION("individually valid pack from another generation") {
+            ++project.request.sourceRevision;
+            const auto next = project.Cook();
+            REQUIRE(next->packs.back().id == id);
+            REQUIRE(next->packs.back().digest != found->artifactHash);
+            found->artifactHash = next->packs.back().digest;
+            contents.artifacts[index] = next->packs.back().envelope;
+        }
+        Project other;
+        const auto mixed = Support::PublishFixture(other.root.path, other.profile.target, contents.entries, contents.artifacts);
+        REQUIRE(mixed.HasValue());
+        REQUIRE(Assets::ReadCookGenerationContents(other.files, mixed.Value(), other.maximumBytes).HasValue());
+        const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(), .assets = {texture->manifest.id}};
+        const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        const auto rejected = Application::StageVirtualTextureArchive(other.files, mixed.Value(), roots, std::array{texture}, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        CHECK(rejected.ErrorValue().message.find(id.ToString()) != std::string::npos);
+    }
 }  // namespace Horo::VirtualTexture

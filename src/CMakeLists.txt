@@ -1781,7 +1781,10 @@ add_library(HoroEngine::VirtualTextureArtifacts ALIAS HoroVirtualTextureArtifact
 target_compile_features(HoroVirtualTextureArtifacts PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureArtifacts PUBLIC HoroEngine::VirtualTextureCook HoroEngine::AssetCookCache)
 
-add_library(HoroVirtualTexturePublication STATIC application/virtual_texture/VirtualTexturePublication.cpp)
+add_library(HoroVirtualTexturePublication STATIC
+        application/virtual_texture/VirtualTexturePublication.cpp
+        application/virtual_texture/VirtualTextureArchive.cpp
+)
 add_library(HoroEngine::VirtualTexturePublication ALIAS HoroVirtualTexturePublication)
 target_compile_features(HoroVirtualTexturePublication PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTexturePublication PUBLIC HoroEngine::VirtualTextureArtifacts HoroEngine::AssetCore)

@@ -5,8 +5,12 @@
  * @brief Publishes one verified virtual texture through the Assets generation writer.
  */
 
+#include "Horo/Assets/AssetArchive.h"
 #include "Horo/Assets/AssetCookOutput.h"
 #include "Horo/VirtualTexture/PageStore.h"
+
+#include <span>
+#include <vector>
 
 namespace Horo::Application {
     /** @brief Host-selected authority and bounds for replacing a texture inside a shared target generation. */
@@ -30,4 +34,26 @@ namespace Horo::Application {
     [[nodiscard]] Result<Assets::AssetCookGeneration>
     PublishVirtualTexture(const VirtualTexturePublication &host, const VirtualTexture::PageGenerationLease &previous,
                           const VirtualTexture::PageGenerationLease &candidate, const CancellationToken &cancellation = {});
+
+    /** @brief Detached release candidate. The owner signs and publishes the expanded plan with its archive. */
+    struct VirtualTextureArchive final {
+        Sha256Digest cookManifest; /**< Identity of the complete verified build output. */
+        Assets::AssetChunkPlan plan; /**< Selected roots plus the exact packs in each texture's chunk. */
+        std::vector<std::uint8_t> bytes;
+    };
+
+    /**
+     * @brief Closes an explicit release selection over the packs in sealed texture manifests.
+     * @param files Host-owned generation reader borrowed for this worker call.
+     * @param generation Immutable published build output selected by the Release owner.
+     * @param roots Authored chunk membership before derived texture packs. Ordinary assets are preserved.
+     * @param textures Exact cook leases for all and only selected texture roots.
+     * @param limits Bounds on input inventory, staging and resulting archive.
+     * @param cancellation Stop signal rechecked before returning any staging bytes.
+     * @return Complete package candidate or typed rejection without writing or selecting any release.
+     */
+    [[nodiscard]] Result<VirtualTextureArchive>
+    StageVirtualTextureArchive(const DurableFileSystem &files, const Assets::AssetCookGeneration &generation,
+                               const Assets::AssetChunkPlan &roots, std::span<const VirtualTexture::PageGenerationLease> textures,
+                               const Assets::AssetArchiveLimits &limits, const CancellationToken &cancellation = {});
 }  // namespace Horo::Application
