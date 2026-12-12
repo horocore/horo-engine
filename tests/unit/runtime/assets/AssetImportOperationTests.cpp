@@ -34,6 +34,23 @@ namespace {
         CHECK(DecodeAssetImportMetadata("{invalid").HasError());
         CHECK(DecodeAssetImportMetadata(std::string(1024 * 1024 + 1, ' ')).HasError());
         CHECK(DecodeAssetImportMetadata(R"({"schemaVersion":2})").HasError());
+        CHECK(DecodeAssetImportMetadata(
+                  R"({"schemaVersion":4294967297,"assetId":"00000000-0000-0000-0000-000000000081","assetType":"core.terrain"})")
+                  .HasError());
+    }
+
+    TEST_CASE("Retained numeric import settings require complete finite values", "[assets][reimport-source]") {
+        AssetImporterContribution contribution;
+        contribution.settings = {{.id = "mode", .kind = ImportSettingKind::Choice, .choices = {{.value = true}}},
+                                 {.id = "scale", .kind = ImportSettingKind::Float}};
+        const auto valid = ResolveImportSettings(contribution, {{"settings.mode", "0"}, {"settings.scale", "-1.25e2"}});
+        REQUIRE(valid.HasValue());
+        CHECK(std::get<bool>(valid.Value()[0]));
+        CHECK(std::get<double>(valid.Value()[1]) == -125.0);
+        for (const auto *invalid : {"0x1", "0.5", "-0", "18446744073709551616"})
+            CHECK(ResolveImportSettings(contribution, {{"settings.mode", invalid}}).HasError());
+        for (const auto *invalid : {"nan", "inf", "1.0x", "1e", "1e400", ""})
+            CHECK(ResolveImportSettings(contribution, {{"settings.scale", invalid}}).HasError());
     }
 
     using ScopedTempDirectory = Tests::ScopedAssetImportTempDirectory;

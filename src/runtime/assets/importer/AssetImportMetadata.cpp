@@ -7,13 +7,14 @@
 #include <AssetErrors.h>
 #include "Horo/Foundation/Sha256.h"
 
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <stdexcept>
 #include <system_error>
 
 namespace Horo::Assets {
@@ -21,34 +22,43 @@ namespace Horo::Assets {
         constexpr std::uintmax_t kMaximumMetadataBytes = 1024U * 1024U;
         constexpr std::uintmax_t kMaximumSourceBytes = 1024ULL * 1024ULL * 1024ULL;
 
+        /** @brief Require a complete locale-independent number, including for stored choice indices. */
+        template <typename Number>
+        [[nodiscard]] std::optional<Number> ParseNumber(std::string_view text) {
+            Number value{};
+            const auto *end = text.data() + text.size();
+            const auto [position, error] = std::from_chars(text.data(), end, value);
+            if (error != std::errc{} || position != end)
+                return std::nullopt;
+            return value;
+        }
+
         [[nodiscard]] std::optional<ImportSettingValue> ParseSettingValue(const ImportSettingDescriptor &descriptor,
                                                                           const std::string &serialized) {
             using enum ImportSettingKind;
-            try {
-                switch (descriptor.kind) {
-                    case ImportSettingKind::Boolean:
-                        if (serialized == "true")
-                            return ImportSettingValue{true};
-                        if (serialized == "false")
-                            return ImportSettingValue{false};
+            switch (descriptor.kind) {
+                case ImportSettingKind::Boolean:
+                    if (serialized == "true")
+                        return ImportSettingValue{true};
+                    if (serialized == "false")
+                        return ImportSettingValue{false};
+                    return std::nullopt;
+                case ImportSettingKind::Integer:
+                    return ParseNumber<std::int64_t>(serialized);
+                case ImportSettingKind::Float: {
+                    const auto value = ParseNumber<double>(serialized);
+                    if (!value || !std::isfinite(*value))
                         return std::nullopt;
-                    case ImportSettingKind::Integer:
-                        return ImportSettingValue{static_cast<std::int64_t>(std::stoll(serialized))};
-                    case ImportSettingKind::Float:
-                        return ImportSettingValue{std::stod(serialized)};
-                    case ImportSettingKind::Text:
-                        return ImportSettingValue{serialized};
-                    case ImportSettingKind::Choice: {
-                        const auto choiceIndex = static_cast<std::size_t>(std::stoull(serialized));
-                        if (choiceIndex >= descriptor.choices.size())
-                            return std::nullopt;
-                        return descriptor.choices[choiceIndex].value;
-                    }
+                    return ImportSettingValue{*value};
                 }
-            } catch (const std::invalid_argument &) {
-                return std::nullopt;
-            } catch (const std::out_of_range &) {
-                return std::nullopt;
+                case ImportSettingKind::Text:
+                    return ImportSettingValue{serialized};
+                case ImportSettingKind::Choice: {
+                    const auto index = ParseNumber<std::size_t>(serialized);
+                    if (!index || *index >= descriptor.choices.size())
+                        return std::nullopt;
+                    return descriptor.choices[*index].value;
+                }
             }
             return std::nullopt;
         }
@@ -167,7 +177,7 @@ namespace Horo::Assets {
         bool MetadataSchemaSupported(const nlohmann::json &json) {
             const auto schema = json.find("schemaVersion");
             return schema != json.end() && schema->is_number_unsigned() &&
-                   schema->get<std::uint32_t>() == AssetImportMetadata::kSchemaVersion;
+                   schema->get<std::uint64_t>() == AssetImportMetadata::kSchemaVersion;
         }
     }  // namespace
 

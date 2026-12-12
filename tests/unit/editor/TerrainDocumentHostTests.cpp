@@ -105,6 +105,31 @@ namespace {
     };
 }  // namespace
 
+TEST_CASE("Malformed RAW import settings cannot open or rewrite the terrain source", "[terrain][host][import]") {
+    TerrainProject project;
+    SECTION("integer prefix") {
+        project.metadata.importSettings["settings.terrain-width"] = "9px";
+    }
+    SECTION("truncated exponent") {
+        project.metadata.importSettings["settings.terrain-spacing-x"] = "1e";
+    }
+    project.WriteMetadata();
+    const auto source = Assets::CaptureAssetSource(project.root, project.path, 4096);
+    REQUIRE(source.HasValue());
+    const auto id = project.registry.Open({DocumentKind::Asset, SourceDocumentId::Parse("assets/terrain.horoasset").Value()});
+    REQUIRE(id.HasValue());
+    const auto opened = TerrainDocumentHost::Open(project.root, project.path, project.metadata.assetId, id.Value().identity,
+                                                  project.metadata.assetId, project.mutations);
+    REQUIRE(opened.HasError());
+    const auto retained = Assets::CaptureAssetSource(project.root, project.path, 4096);
+    REQUIRE(retained.HasValue());
+    CHECK(retained.Value().identity == source.Value().identity);
+    project.metadata.importSettings["settings.terrain-width"] = "9";
+    project.metadata.importSettings["settings.terrain-spacing-x"] = "1";
+    project.WriteMetadata();
+    CHECK(project.Open()->BorrowSource()->heightsMeters.size() == 81);
+}
+
 TEST_CASE("Terrain host saves canonical heights and preserves accepted metadata", "[terrain][host]") {
     TerrainProject project;
     auto host = project.Open();
