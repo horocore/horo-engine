@@ -673,6 +673,13 @@ displacement or continuation. No later airborne tick repeats that transfer. Stal
 blocked carry and teleport do not invent departure velocity. Teleport clears the
 attachment and continuation through the existing placement lifecycle.
 
+If the captured support moves the stored local root beyond the per-tick displacement
+limit, or a kinematic target translates farther than that limit from its captured
+pose, the old binding is stale. Check each segment before deriving departure velocity,
+even when the two motions cancel. The same binding can be acquired again on a later
+tick. A different valid support can be acquired immediately. A mismatched origin
+generation rejects the tick before the support read and preserves committed state.
+
 This adds Horo-only data to existing Character contracts. Existing aggregate callers
 keep their default no-transfer policy; hosts supplying kinematic motion must forward
 the same admitted target inventory to Character and Physics. There is no second

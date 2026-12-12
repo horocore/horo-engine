@@ -430,11 +430,12 @@ namespace Horo::Character::Detail {
     /** @brief Completes typed detach outcomes without transferring velocity from a stale or blocked support. */
     void FinalizePlatformDeparture(CharacterMovementResult &movement, const CharacterMovementRequest &command,
                                    const CharacterPlatformCarry &carry, const Math::Vec3 previousGravity, const Math::Vec3 up) {
-        if (!command.detachPlatformRequested && !movement.platformCarryRejected && !(carry.stale && !movement.platformAttached))
+        const bool stale = carry.continuity != PlatformContinuity::Continuous;
+        if (!command.detachPlatformRequested && !movement.platformCarryRejected && !(stale && !movement.platformAttached))
             return;
         ClearGroundEvidence(movement, up);
         movement.platformAttachmentChange =
-            carry.stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
+            stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
         if (command.detachPlatformRequested && movement.termination == CharacterMovementTermination::Complete)
             movement.gravityVelocityMetersPerSecond = previousGravity + carry.startLeaveVelocity;
     }
@@ -465,7 +466,10 @@ namespace Horo::Character::Detail {
             return Result<CharacterMovementResult>::Failure(resolved.ErrorValue());
         CharacterMovementResult movement = std::move(resolved).Value();
         movement.shapeChange = candidate.change;
-        if (candidate.geometryChanged && !input.query.sweep) {
+        // A fresh probe may select a replacement generation, but cannot renew the stale binding in this tick.
+        const bool staleSupport = carry.Value().continuity == PlatformContinuity::DiscontinuousPose && previous.platformAttachment &&
+                                  SamePlatformBase(*previous.platformAttachment, movement);
+        if (staleSupport || (candidate.geometryChanged && !input.query.sweep)) {
             ClearGroundEvidence(movement, descriptor.up);
         }
         if (const auto attachment = ResolveValidatedPlatformAttachment(impl, movement, framedInput, descriptor, previous.platformAttachment,

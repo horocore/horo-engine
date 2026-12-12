@@ -136,6 +136,74 @@ namespace Horo::Character {
             }
         }
 
+        TEST_CASE("Platform discontinuities detach before transfer even when the target cancels the jump in pose",
+                  "[physics][character][platform]") {
+            for (const bool changedSource : {false, true}) {
+                PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Point, true);
+                REQUIRE(scenario.Tick(1).HasValue());
+                const float jump = scenario.world->Settings().Values().work.maximumDisplacementMetersPerTick + 1.0F;
+                scenario.probe.body.pose.translation.x = changedSource ? jump : 0.0F;
+                const std::array targets{Target(scenario, 2, {{changedSource ? 0.0F : jump, 0, 0}, Math::Quaternion::Identity()})};
+                REQUIRE(scenario.Tick(2, false, targets).HasValue());
+                const auto detached = scenario.Snapshot();
+                REQUIRE_FALSE(detached.transform.grounded);
+                REQUIRE_FALSE(detached.movement.platformAttachment);
+                REQUIRE(detached.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Stale);
+                REQUIRE(detached.movement.groundTransition == CharacterGroundTransition::LeftGround);
+                RequireNear(detached.transform.position, {});
+                RequireNear(detached.movement.platformCarriedDisplacement, {});
+                RequireNear(detached.movement.platformLeaveVelocityMetersPerSecond, {});
+                REQUIRE(scenario.probe.bodyReads == 2);
+
+                scenario.probe.body.pose = {};
+                REQUIRE(scenario.Tick(3).HasValue());
+                const auto reacquired = scenario.Snapshot();
+                REQUIRE(reacquired.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Attached);
+                REQUIRE(reacquired.movement.platformAttachment->sourceTick == 3);
+                RequireNear(reacquired.movement.gravityVelocityMetersPerSecond, {});
+            }
+        }
+
+        TEST_CASE("Platform transport admits the exact displacement limit", "[physics][character][platform]") {
+            PlatformScenario scenario;
+            REQUIRE(scenario.Tick(1).HasValue());
+            const float limit = scenario.world->Settings().Values().work.maximumDisplacementMetersPerTick;
+            const std::array targets{Target(scenario, 2, {{limit, 0, 0}, Math::Quaternion::Identity()})};
+            REQUIRE(scenario.Tick(2, false, targets).HasValue());
+            const auto moved = scenario.Snapshot();
+            REQUIRE(moved.movement.platformAttached);
+            RequireNear(moved.movement.platformCarriedDisplacement, {limit, 0, 0});
+        }
+
+        TEST_CASE("A discontinuous captured base cannot launch an explicitly departing character", "[physics][character][platform]") {
+            PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Linear);
+            REQUIRE(scenario.Tick(1).HasValue());
+            scenario.probe.body.pose.translation.x = 256.0F;
+            const std::array targets{Target(scenario, 2, {})};
+            REQUIRE(scenario.Tick(2, false, targets, true).HasValue());
+            const auto detached = scenario.Snapshot();
+            REQUIRE(detached.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Stale);
+            RequireNear(detached.movement.platformLeaveVelocityMetersPerSecond, {});
+            RequireNear(detached.movement.gravityVelocityMetersPerSecond, {});
+            scenario.probe.groundPresent = false;
+            REQUIRE(scenario.Tick(3).HasValue());
+            RequireNear(scenario.Snapshot().transform.position, {});
+        }
+
+        TEST_CASE("Origin generation mismatch rejects carry before reading any platform evidence", "[physics][character][platform]") {
+            PlatformScenario scenario;
+            REQUIRE(scenario.Tick(1).HasValue());
+            const auto saved = scenario.Snapshot();
+            auto input = scenario.QueuedTick(2);
+            ++input.query.originGeneration;
+            RequireError(scenario.world->AdvanceFixedTick(input), CharacterErrors::QuerySnapshotStale);
+            REQUIRE(scenario.probe.bodyReads == 1);
+            REQUIRE(scenario.Snapshot().stateRevision == saved.stateRevision);
+            REQUIRE(scenario.Snapshot().movement.platformAttachment->sourceTick == 1);
+            REQUIRE(scenario.Tick(3).HasValue());
+            REQUIRE(scenario.Snapshot().movement.platformAttachment->sourceTick == 3);
+        }
+
         TEST_CASE("Moving attachment without a query provider fails explicitly and retains its committed state",
                   "[physics][character][platform]") {
             PlatformScenario scenario;

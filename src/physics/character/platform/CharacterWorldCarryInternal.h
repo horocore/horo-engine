@@ -3,6 +3,13 @@
 #include "CharacterWorldPlatformInternal.h"
 
 namespace Horo::Character::Detail {
+    /** @brief A pose discontinuity suppresses same-tick reacquisition. Missing evidence still requires final support validation. */
+    enum class PlatformContinuity : std::uint8_t {
+        Continuous,
+        MissingBinding,
+        DiscontinuousPose
+    };
+
     /** @brief Owned stage-3 motion candidate; never retains query or Physics storage. */
     struct CharacterPlatformCarry final {
         Math::Vec3 displacement{};
@@ -10,7 +17,7 @@ namespace Horo::Character::Detail {
         Math::Vec3 leaveVelocity{};
         Math::Vec3 startLeaveVelocity{};
         std::optional<CharacterPlatformBodyEvidence> predicted;
-        bool stale{};
+        PlatformContinuity continuity{PlatformContinuity::Continuous};
         std::optional<Physics::PhysicsQueryBodyPoseFrame> bodyPoseFrame;
     };
 
@@ -98,6 +105,14 @@ namespace Horo::Character::Detail {
         const auto target = PlatformTarget(body, input, seconds);
         if (const auto valid = Physics::ValidatePhysicsPose(target); valid.HasError())
             return Result<CharacterPlatformCarry>::Failure(valid.ErrorValue());
+        // A teleported base can return to the previous root within this tick. Its net displacement
+        // alone cannot establish continuity or authorize a departure velocity.
+        const auto capturedRoot = body.pose.translation + body.pose.rotation.Rotate(attachment.localRoot.translation);
+        if (Math::Length(capturedRoot - previous.position) > maximum ||
+            (body.motion == Physics::PhysicsMotionType::Kinematic && Math::Length(target.translation - body.pose.translation) > maximum)) {
+            result.continuity = PlatformContinuity::DiscontinuousPose;
+            return Result<CharacterPlatformCarry>::Success(result);
+        }
         result.predicted = body;
         result.predicted->pose = target;
         if (body.motion == Physics::PhysicsMotionType::Kinematic) {
@@ -149,11 +164,11 @@ namespace Horo::Character::Detail {
         if (evidence.HasError())
             return Result<CharacterPlatformCarry>::Failure(evidence.ErrorValue());
         if (!evidence.Value()) {
-            empty.stale = true;
+            empty.continuity = PlatformContinuity::MissingBinding;
             return Result<CharacterPlatformCarry>::Success(empty);
         }
         if (evidence.Value()->body != attachment->body || evidence.Value()->shape != attachment->shape) {
-            empty.stale = true;
+            empty.continuity = PlatformContinuity::MissingBinding;
             return Result<CharacterPlatformCarry>::Success(empty);
         }
         if (const auto valid = ValidatePlatformBodyEvidence(*evidence.Value(), support); valid.HasError())
