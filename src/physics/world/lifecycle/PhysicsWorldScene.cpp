@@ -95,7 +95,7 @@ namespace Horo::Physics {
             return Preparation::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Preparation::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || impl_->runtime->state != PhysicsRuntimeState::Ready)
+        if (!impl_->HasIdleSolver())
             return Preparation::Failure(MakeError(PhysicsErrors::InvalidState));
         if (auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Preparation::Failure(capacity.ErrorValue());
@@ -115,7 +115,7 @@ namespace Horo::Physics {
             return Preparation::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Preparation::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || impl_->runtime->state != PhysicsRuntimeState::Ready)
+        if (!impl_->HasIdleSolver())
             return Preparation::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Preparation::Failure(capacity.ErrorValue());
@@ -140,7 +140,7 @@ namespace Horo::Physics {
             return Result<ShapeHandle>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<ShapeHandle>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<ShapeHandle>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsShapeDescriptor(descriptor); valid.HasError())
             return Result<ShapeHandle>::Failure(valid.ErrorValue());
@@ -170,7 +170,7 @@ namespace Horo::Physics {
             return Result<ShapeHandle>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<ShapeHandle>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<ShapeHandle>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (auto inputs = ValidateCompoundInputs(impl_->identity, instances); inputs.HasError())
             return Result<ShapeHandle>::Failure(inputs.ErrorValue());
@@ -186,7 +186,7 @@ namespace Horo::Physics {
             return Result<BodyHandle>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<BodyHandle>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<BodyHandle>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsBodyDescriptor(descriptor.body, impl_->identity); valid.HasError()) {
             impl_->RecordAdmissionDiagnostic(valid.ErrorValue(), descriptor.sceneEntity);
@@ -213,7 +213,7 @@ namespace Horo::Physics {
             return Result<ConstraintHandle>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<ConstraintHandle>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<ConstraintHandle>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsConstraintDescriptor(descriptor, impl_->identity); valid.HasError())
             return Result<ConstraintHandle>::Failure(valid.ErrorValue());
@@ -231,7 +231,7 @@ namespace Horo::Physics {
             return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsHandleOwner(constraint, impl_->identity); valid.HasError())
             return valid;
@@ -244,7 +244,7 @@ namespace Horo::Physics {
             return Result<PhysicsActivationObservation>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsActivationObservation>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->runtime->state != PhysicsRuntimeState::Ready || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsActivationObservation>::Failure(MakeError(PhysicsErrors::InvalidState));
         return Detail::ReadCanonicalSceneActivation(impl_->native, impl_->identity);
     }
@@ -255,7 +255,7 @@ namespace Horo::Physics {
             return Result<PhysicsContinuousCollisionObservation>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsContinuousCollisionObservation>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->runtime->state != PhysicsRuntimeState::Ready || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsContinuousCollisionObservation>::Failure(MakeError(PhysicsErrors::InvalidState));
         auto observed = Detail::ReadCanonicalContinuousCollision(impl_->native);
         if (observed.HasError())
@@ -271,7 +271,7 @@ namespace Horo::Physics {
             return Result<PhysicsJointState>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsJointState>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsJointState>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsHandleOwner(constraint, impl_->identity); valid.HasError())
             return Result<PhysicsJointState>::Failure(valid.ErrorValue());

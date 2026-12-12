@@ -309,6 +309,11 @@ namespace Horo::Physics {
             Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
         }
 
+        /** @brief Owner-thread admission for direct solver access after the affinity and Null checks. */
+        [[nodiscard]] bool HasIdleSolver() const noexcept {
+            return state == PhysicsWorldState::ActiveSolver && runtime->state == PhysicsRuntimeState::Ready && !stepping;
+        }
+
         void Retire(const PhysicsWorldLifecycleCause cause) noexcept {
             if (state == PhysicsWorldState::Destroyed)
                 return;

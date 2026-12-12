@@ -497,7 +497,7 @@ namespace Horo::Physics {
             return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->runtime->state != PhysicsRuntimeState::Ready || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::InvalidState));
         return Detail::ReadCanonicalSceneBodyPolicy(impl_->native, impl_->identity, body);
     }
@@ -508,7 +508,7 @@ namespace Horo::Physics {
             return Result<PhysicsBodyReconciliation>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsBodyReconciliation>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->runtime->state != PhysicsRuntimeState::Ready || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsBodyReconciliation>::Failure(MakeError(PhysicsErrors::InvalidState));
         return Detail::ReadCanonicalSceneBodyReconciliation(impl_->native, impl_->identity, body);
     }
@@ -519,7 +519,7 @@ namespace Horo::Physics {
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsQueryFixtureDescriptor(fixture, impl_->identity); valid.HasError())
             return Result<PhysicsQueryFixture>::Failure(valid.ErrorValue());
@@ -540,7 +540,7 @@ namespace Horo::Physics {
             return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const auto body = ValidatePhysicsHandleOwner(fixture.body, impl_->identity); body.HasError())
             return body;
@@ -602,7 +602,7 @@ namespace Horo::Physics {
         using SnapshotResult = Result<std::shared_ptr<const PhysicsDebugSnapshot>>;
         if (impl_->runtime->ownerThread != std::this_thread::get_id())
             return SnapshotResult::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || impl_->runtime->state != PhysicsRuntimeState::Ready)
+        if (!impl_->HasIdleSolver())
             return SnapshotResult::Failure(MakeError(PhysicsErrors::InvalidState));
         const PhysicsPublishedTick published = impl_->publication.Snapshot();
         if (published.completedTick == 0)

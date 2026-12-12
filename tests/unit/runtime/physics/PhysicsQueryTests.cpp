@@ -295,6 +295,47 @@ namespace Horo::Physics {
         }
     }  // namespace
 
+    TEST_CASE("A retained solver world refuses direct work after runtime shutdown", "[physics][query][native][headless]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        const auto id = PhysicsWorldId::Create(925).Value();
+        REQUIRE(world->Activate(id).HasValue());
+        const auto shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        PhysicsSceneBodyDescriptor descriptor;
+        descriptor.body.shape = shape;
+        const auto body = world->CreateSceneBody(descriptor).Value();
+        PhysicsConstraintDescriptor joint;
+        joint.first = {body, {}};
+        joint.second = PhysicsWorldAnchor{};
+        joint.parameters = PhysicsFixedConstraint{};
+        const auto constraint = world->CreateSceneConstraint(joint).Value();
+        const auto fixture = QueryFixture({0, 0, -5});
+        const auto resident = world->CreateQueryFixture(fixture).Value();
+        AdvanceOneTick(*world);
+        const auto ray = QueryDescriptor(id, PhysicsRayQuery{{}, {0, 0, -1}, 10}, PhysicsQueryCollection::All, 1);
+        std::array<PhysicsQueryHit, 1> hits{};
+        REQUIRE(world->Query(ray, hits).Value().hitCount == 1);
+        const auto revision = world->PublishedTick().publicationRevision;
+        runtime->Shutdown();
+
+        hits[0] = Hit(42);
+        RequireCode(world->Query(ray, hits), PhysicsErrors::InvalidState);
+        REQUIRE(hits[0].distanceMeters == 42);
+        RequireCode(world->CreateQueryFixture(fixture), PhysicsErrors::InvalidState);
+        RequireCode(world->DestroyQueryFixture(resident), PhysicsErrors::InvalidState);
+        RequireCode(world->CreateSceneShape(PhysicsBoxShape{}), PhysicsErrors::InvalidState);
+        const std::array<PhysicsSceneShapeInstance, 1> children{{{shape, {}}}};
+        RequireCode(world->CreateSceneCompoundShape(children), PhysicsErrors::InvalidState);
+        RequireCode(world->CreateSceneBody(descriptor), PhysicsErrors::InvalidState);
+        RequireCode(world->CreateSceneConstraint(joint), PhysicsErrors::InvalidState);
+        RequireCode(world->ReadSceneJointState(constraint), PhysicsErrors::InvalidState);
+        RequireCode(world->DestroySceneConstraint(constraint), PhysicsErrors::InvalidState);
+        REQUIRE(world->PublishedTick().publicationRevision == revision);
+        REQUIRE(world->UnloadScene().HasValue());
+        world->Shutdown();
+        REQUIRE(world->State() == PhysicsWorldState::Destroyed);
+    }
+
     TEST_CASE("Canonical immediate queries return deterministic identities and collection semantics", "[physics][query][native]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
