@@ -785,13 +785,25 @@ TEST_CASE("Keyboard Source review navigation exposes only the current hunk's lit
 TEST_CASE("Inline Source structural reviews identify the pending file operation and retire its summary",
           "[editor][source][review][structural]") {
     const auto *language = GENERATE("en-US", "tr-TR");
-    const bool rename = GENERATE(false, true);
-    CAPTURE(language, rename);
+    enum class Operation {
+        Delete,
+        Rename,
+        DeepRename
+    };
+    const auto kind = GENERATE(Operation::Delete, Operation::Rename, Operation::DeepRename);
+    const bool rename = kind != Operation::Delete;
+    const bool deep = kind == Operation::DeepRename;
+    CAPTURE(language, rename, deep);
     const bool turkish = std::string_view{language} == "tr-TR";
-    const float width = turkish ? 185.0F : 420.0F;
+    const float width = turkish || deep ? 185.0F : 420.0F;
     const auto *renameLabel = turkish ? "Önerilen yeni dosya yolu" : "Proposed rename destination";
     const auto *deleteLabel = turkish ? "Dosyanın silinmesi öneriliyor." : "This file is proposed for deletion.";
-    constexpr std::string_view destinationPath = "src/ölçüm##%.cpp";
+    std::string destinationPath = "src/";
+    if (deep) {
+        for (int level = 0; level < 48; ++level)
+            destinationPath += "component/";
+    }
+    destinationPath += "ölçüm##%.cpp";
     const std::string_view original = rename ? "return 1\n" : "";
     WidgetFixture fixture;
     const auto source = fixture.Open("code.cpp", original);
@@ -838,12 +850,17 @@ TEST_CASE("Inline Source structural reviews identify the pending file operation 
         const std::string log{ImGui::GetCurrentContext()->LogBuffer.c_str()};
         ImGui::LogFinish();
         const auto available = ImGui::GetContentRegionAvail();
+        if (deep)
+            CHECK(available.y > ImGui::GetTextLineHeight() * 4);
         CHECK_FALSE(view->widget.Draw({available.x, available.y, 1.0F, view->tools.TakeFocusRequest(), true}));
         ImGui::End();
         fixture.gui.EndFrame();
         return log;
     };
+    if (deep)
+        draw();  // Settle the child scrollbar before checking the narrow layout.
     const auto structural = draw();
+    CHECK(structural.find(locale.Get("editor", "workspace.source_review.dismiss")) != std::string::npos);
     CHECK((structural.find(renameLabel) != std::string::npos) == rename);
     CHECK((structural.find(destinationPath) != std::string::npos) == rename);
     CHECK((structural.find(deleteLabel) != std::string::npos) == !rename);
