@@ -584,6 +584,47 @@ namespace Horo::Agent {
         }
     }
 
+    TEST_CASE("Editor Agent enforces the argument budget before inspecting or dispatching any sibling", "[agent][turn][provider-budget]") {
+        using enum AgentTurnStatus;
+        Model model;
+        AgentTurnRuntime runtime;
+        std::string arguments(ModelToolIntent::MaximumArgumentBytes - 2, ' ');
+        arguments += "{}";
+        model.action = [&](std::size_t round, const ModelEventSink &sink, std::stop_token) {
+            if (round == 1)
+                return Emit(sink, {Intent("first"), Intent("second", arguments), {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::Completed}});
+        };
+
+        DispatchProbe bridge;
+        SECTION("the exact argument limit fits the next provider round") {
+            REQUIRE(runtime.Run(model, &bridge, 58, Request(true), {}).status == Completed);
+            CHECK(bridge.calls == 2);
+            CHECK(model.requests.size() == 2);
+        }
+        SECTION("one excess byte stops the entire tool round without retry") {
+            arguments.push_back(' ');
+            const auto result = runtime.Run(model, &bridge, 58, Request(true), {});
+            CHECK(result.status == BudgetExceeded);
+            CHECK(result.messages.empty());
+            CHECK(bridge.calls == 0);
+            CHECK(model.requests.size() == 1);
+        }
+        SECTION("an oversized proposal never reaches the host inspector") {
+            arguments.push_back(' ');
+            unsigned inspections{};
+            const auto plan = runtime.Plan(model, 58, Request(true), {}, [&](const ModelToolIntent &) {
+                ++inspections;
+                return AgentPlanToolInspection{Completed, AgentPlannedTool{}};
+            });
+            CHECK(plan.status == BudgetExceeded);
+            CHECK_FALSE(plan.draft);
+            CHECK(plan.tools.empty());
+            CHECK(inspections == 0);
+            CHECK(model.requests.size() == 1);
+        }
+    }
+
     TEST_CASE("Editor Agent reserves result correlation and completion before dispatching siblings", "[agent][turn]") {
         using enum AgentTurnStatus;
         const auto request = Request(true);

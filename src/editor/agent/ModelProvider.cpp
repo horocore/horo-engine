@@ -22,7 +22,7 @@ namespace Horo::Agent {
                     return {ModelError{UnsupportedCapability, "Assistant tool history requires tool support", std::nullopt}};
                 for (const auto &intent : message.toolIntents) {
                     if (intent.callId.empty() || intent.callId.size() > 256 || intent.name.empty() || intent.name.size() > 256 ||
-                        intent.argumentsJson.empty() || intent.argumentsJson.size() > (64U << 10U))
+                        intent.argumentsJson.empty() || intent.argumentsJson.size() > ModelToolIntent::MaximumArgumentBytes)
                         return {ModelError{InvalidRequest, "Incomplete assistant tool intent", std::nullopt}};
                 }
             }

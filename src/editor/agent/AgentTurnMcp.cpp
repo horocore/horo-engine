@@ -17,7 +17,7 @@ namespace Horo::Agent {
 
         /** @brief Decodes one bounded object without retaining unbounded recursive input. */
         Json DecodeArguments(const std::string_view arguments) {
-            if (arguments.size() > (64U << 10U))
+            if (arguments.size() > ModelToolIntent::MaximumArgumentBytes)
                 return nullptr;
             try {
                 return Json::parse(arguments, [](const int depth, Json::parse_event_t, const Json &) {

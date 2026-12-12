@@ -44,6 +44,8 @@ namespace Horo::Agent {
 
     /** @brief Complete tool intent emitted after all its streamed fragments are assembled. */
     struct ModelToolIntent final {
+        static constexpr std::size_t MaximumArgumentBytes = 64U << 10U; /**< Per-call JSON limit for streamed intents and history. */
+
         std::string callId;
         std::string name;
         std::string argumentsJson;

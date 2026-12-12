@@ -117,7 +117,7 @@ namespace Horo::Agent::Detail {
                 return previous.callId == intent.callId;
             }))
                 return Reject(TurnStreamFailure::Malformed);
-            if (remaining_.calls == 0)
+            if (remaining_.calls == 0 || intent.argumentsJson.size() > ModelToolIntent::MaximumArgumentBytes)
                 return Reject(TurnStreamFailure::Capacity);
             if (!ConsumeBytes(intent.callId.size()) || !ConsumeBytes(intent.name.size()) || !ConsumeBytes(intent.argumentsJson.size()))
                 return false;
