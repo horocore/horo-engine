@@ -710,14 +710,14 @@ namespace Horo::XR::OpenXRInternal {
         auto imported = images_->Import(request_, acquisition_.image, index_);
         if (imported.HasError())
             return Outcome::Failure(imported.ErrorValue());
-        acquisition_.texture = imported.Value();
-        phase_ = NativeSwapchainPhase::Imported;
-        // A valid registration must be returned even if admission was revoked inside the adapter.
-        // Retain its retirement obligation before reporting any publication failure.
-        if (!acquisition_.texture.IsValid()) {
+        if (!imported.Value().IsValid()) {
+            // No renderer handle can be retired. Keep the ready image for native release only.
             closing_ = true;
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Renderer returned an invalid external registration."));
         }
+        // A valid registration must be returned even if admission was revoked inside the adapter.
+        acquisition_.texture = imported.Value();
+        phase_ = NativeSwapchainPhase::Imported;
         auto current = Current();
         if (current.HasError())
             closing_ = true;

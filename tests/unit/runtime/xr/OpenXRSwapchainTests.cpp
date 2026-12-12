@@ -14,6 +14,7 @@ namespace Horo::Tests::OpenXR {
         public:
             bool complete{};
             bool rejectImport{};
+            bool invalidRegistration{};
             bool rejectRetire{};
             bool stale{};
             bool rejectEnumeration{};
@@ -44,6 +45,8 @@ namespace Horo::Tests::OpenXR {
                 CHECK(image.slot.index == index);
                 if (rejectImport)
                     return Result<Render::RenderTextureHandle>::Failure(MakeError(XRErrors::OperationUnavailable));
+                if (invalidRegistration)
+                    return Result<Render::RenderTextureHandle>::Success({});
                 ++imports;
                 if (onImport)
                     onImport();
@@ -710,6 +713,28 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.owner.BorrowReleased(next.image).HasValue());
         CHECK(fixture.owner.BorrowReleased(image).HasError());
         CHECK(fixture.script.releases == 2);
+    }
+
+    TEST_CASE("OpenXR drains an invalid renderer registration without retiring a nonexistent texture", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        REQUIRE(fixture.owner.Acquire().HasValue());
+        REQUIRE(fixture.owner.Wait(0).Value());
+        fixture.images.invalidRegistration = true;
+        fixture.images.rejectRetire = true;
+        const auto imported = fixture.owner.Import();
+        REQUIRE(imported.HasError());
+        CHECK(imported.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Ready);
+        fixture.images.invalidRegistration = false;
+        CHECK(fixture.owner.Import().HasError());
+        CHECK(fixture.owner.Current().HasError());
+        const auto closed = fixture.owner.Close();
+        CHECK(fixture.images.retirements == 0);
+        REQUIRE(closed.HasValue());
+        CHECK(closed.Value());
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
     }
 
     TEST_CASE("OpenXR drains renderer registrations revoked during import", "[unit][xr][native][swapchain]") {
