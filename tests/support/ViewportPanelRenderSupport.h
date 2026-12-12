@@ -19,10 +19,17 @@ namespace Horo::Editor::Tests::ViewportRenderSupport {
             std::string_view value = localKey;
             if (localKey == "workspace.viewport.object_count") {
                 value = "{} objects";
+            } else if (localKey == "workspace.viewport.review_with_agent") {
+                value = "Review with AI";
             }
             const auto [entry, inserted] = values_.try_emplace(std::string(localKey), value);
             static_cast<void>(inserted);
             return entry->second;
+        }
+
+        /** @brief Confirms the review control participated in the draw without instrumenting each frame. */
+        [[nodiscard]] bool RequestedReviewLabel() const {
+            return values_.contains("workspace.viewport.review_with_agent");
         }
 
     private:

@@ -2074,7 +2074,7 @@ The LLM should choose strategy; the editor tool should execute the strategy.
 - Disabled immersive/provider paths do not add work to the XR frame loop or
   audio callback.
 
-### Disabled Viewport Agent Frame Cost
+### Disabled and Idle Viewport Agent Frame Cost
 
 With the Local Agent panel disabled, the workspace leaves the viewport review
 callback empty. The viewport frame skips the review control and gathers no
@@ -2083,8 +2083,19 @@ agent context.
 The opt-in `[viewport-agent-frame-cost]` case in `HoroViewportPanelRenderTests`
 times `ViewportPanel::DrawPanel` with an 800 × 500 logical viewport, 4,096
 viewport model entries, and a ready test renderer. It warms up 100 frames and
-reports the mean of 10,000 timed frames. Invoke the test binary with
+reports the mean and percentiles of 10,000 timed frames per mode. The idle
+case renders the review button. Neither case opens a review or captures
+context. Invoke the test binary with
 `'[viewport-agent-frame-cost]' -s` to see the timing and draw counts.
+
+Five Linux x86-64 Release runs with GCC 14.2 gave the following medians of
+each run’s CPU measurements. These headless results include host scheduling
+variation and exclude rendering on a GPU.
+
+| Review control | Mean | p50 | p95 | p99 | Vertices | Indices |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disabled | 76.6 µs | 68.2 µs | 116.1 µs | 193.3 µs | 1,506 | 5,229 |
+| Available and idle | 82.4 µs | 72.8 µs | 131.0 µs | 207.8 µs | 1,586 | 5,439 |
 
 On macOS arm64 in Debug, 11 alternating pairs compared the current disabled
 path with the same panel compiled with the offer predicate fixed to false and
