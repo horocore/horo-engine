@@ -33,12 +33,15 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsStaticTileAdmission::PhysicsStaticTileAdmission */
     PhysicsStaticTileAdmission::PhysicsStaticTileAdmission(PhysicsStaticTileAdmission &&other) noexcept
-        : authority_(std::exchange(other.authority_, {})), target_(other.target_), producers_(std::move(other.producers_)),
-          tiles_(std::move(other.tiles_)), maximumTiles_(other.maximumTiles_), nextRequest_(other.nextRequest_) {}
+        : ownerThread_(other.ownerThread_), authority_(std::exchange(other.authority_, {})), target_(other.target_),
+          producers_(std::move(other.producers_)), tiles_(std::move(other.tiles_)), maximumTiles_(other.maximumTiles_),
+          nextRequest_(other.nextRequest_) {}
 
     /** @copydoc PhysicsStaticTileAdmission::OpenProducer */
     Result<PhysicsStaticTileProducer> PhysicsStaticTileAdmission::OpenProducer() {
         using Output = Result<PhysicsStaticTileProducer>;
+        if (ownerThread_ != std::this_thread::get_id())
+            return Output::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (!authority_.IsValid())
             return Output::Failure(MakeError(PhysicsErrors::WorldInvalid));
         const auto free = std::ranges::find_if(producers_, [](const auto &slot) {
@@ -52,6 +55,8 @@ namespace Horo::Physics {
 
     /** @brief Rejects foreign and recycled producer slots before touching ownership. */
     Result<void> PhysicsStaticTileAdmission::ValidateProducer(PhysicsStaticTileProducer producer) const {
+        if (ownerThread_ != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (!producer.IsValid())
             return Result<void>::Failure(MakeError(PhysicsErrors::HandleMalformed));
         if (producer.world != authority_)
@@ -134,6 +139,8 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsStaticTileAdmission::ReadPending */
     Result<PhysicsStaticTileUpdate> PhysicsStaticTileAdmission::ReadPending(const PhysicsStaticTileReceipt &receipt) const {
+        if (ownerThread_ != std::this_thread::get_id())
+            return Result<PhysicsStaticTileUpdate>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         const auto tile = std::ranges::find(tiles_, receipt.key, &Tile::key);
         if (receipt.producer.world != authority_ || tile == tiles_.end() || !tile->pending || tile->pending->receipt != receipt)
             return Result<PhysicsStaticTileUpdate>::Failure(MakeError(PhysicsErrors::HandleStale));
@@ -144,6 +151,8 @@ namespace Horo::Physics {
     Result<PhysicsStaticTileReceipt> PhysicsStaticTileAdmission::Complete(const PhysicsStaticTileReceipt &receipt,
                                                                           PhysicsStaticTileOutcome outcome) {
         using Output = Result<PhysicsStaticTileReceipt>;
+        if (ownerThread_ != std::this_thread::get_id())
+            return Output::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         const auto tile = std::ranges::find(tiles_, receipt.key, &Tile::key);
         if (receipt.producer.world != authority_ || tile == tiles_.end() || !tile->pending || tile->pending->receipt != receipt)
             return Output::Failure(MakeError(PhysicsErrors::HandleStale));

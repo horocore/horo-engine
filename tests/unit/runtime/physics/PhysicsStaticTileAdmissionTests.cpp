@@ -1,7 +1,10 @@
 #include "Horo/Physics/PhysicsStaticTileAdmission.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <optional>
+#include <thread>
 #include <utility>
 
 namespace Horo::Physics {
@@ -72,6 +75,40 @@ namespace Horo::Physics {
             REQUIRE(reloaded.HasValue());
             REQUIRE(admission.CloseProducer(producer).HasValue());
             CheckError(admission.Complete(reloaded.Value(), Applied), PhysicsErrors::HandleStale);
+        }
+
+        TEST_CASE("Moving static tile storage across threads retains the creation lane and pending receipt",
+                  "[physics][static-tile][affinity]") {
+            auto admission = Open();
+            const auto producer = admission.OpenProducer().Value();
+            const auto pending = admission.Admit(producer, Update(Submit, Key(1), 0, 1)).Value();
+            std::optional<PhysicsStaticTileAdmission> moved;
+            std::array<bool, 5> denied{};
+            std::thread worker([&] {
+                auto &foreign = moved.emplace(std::move(admission));
+                const auto rejected = [](const auto &result) {
+                    return result.HasError() && result.ErrorValue().code.Value() == PhysicsErrors::ThreadAffinityViolation.code.Value();
+                };
+                denied = {rejected(foreign.OpenProducer()), rejected(foreign.ReadPending(pending)),
+                          rejected(foreign.Complete(pending, Cancelled)), rejected(foreign.Admit(producer, Update(Submit, Key(2), 0, 1))),
+                          rejected(foreign.CloseProducer(producer))};
+            });
+            worker.join();
+            for (std::size_t operation = 0; operation < denied.size(); ++operation) {
+                CAPTURE(operation);
+                REQUIRE(denied[operation]);
+            }
+            CheckError(admission.OpenProducer(), PhysicsErrors::WorldInvalid);
+            REQUIRE(moved->ReadPending(pending).HasValue());
+            const auto second = moved->OpenProducer();
+            REQUIRE(second.HasValue());
+            CHECK(moved->Complete(pending, Cancelled).Value().stage == PhysicsStaticTileStage::Cancelled);
+            const auto next = moved->Admit(second.Value(), Update(Submit, Key(2), 0, 1));
+            REQUIRE(next.HasValue());
+            CHECK(next.Value().request == pending.request + 1);
+            CheckError(moved->Complete(pending, Applied), PhysicsErrors::HandleStale);
+            REQUIRE(moved->CloseProducer(producer).HasValue());
+            REQUIRE(moved->CloseProducer(second.Value()).HasValue());
         }
 
         TEST_CASE("Static collision tile admission preserves ownership on refusal and cancellation", "[physics][static-tile]") {

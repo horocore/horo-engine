@@ -7,6 +7,7 @@
 #include "Horo/Physics/PhysicsIdentity.h"
 
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace Horo::Physics {
@@ -72,7 +73,9 @@ namespace Horo::Physics {
     /** @brief Bounded owner-lane admission for producer updates and consumer acknowledgements.
      * @details The host retains this owner and routes producer calls by token. Only its execution composition
      * acknowledges Applied. It rechecks ReadPending at the publication safe point, with cancellation serialized
-     * on the same lane. This object holds metadata and performs no Physics execution.
+     * on the same lane. All producer and receipt operations require the thread that called Create,
+     * including after a move. Foreign calls return ThreadAffinityViolation before accessing the records.
+     * This object holds metadata and performs no Physics execution.
      */
     class PhysicsStaticTileAdmission final {
     public:
@@ -140,6 +143,7 @@ namespace Horo::Physics {
         [[nodiscard]] Result<void> ValidateProducer(PhysicsStaticTileProducer producer) const;
         [[nodiscard]] Result<void> ValidateUpdate(const PhysicsStaticTileUpdate &update) const;
 
+        const std::thread::id ownerThread_{std::this_thread::get_id()};
         PhysicsWorldId authority_;
         PhysicsShapeCookTargetDigest target_;
         std::vector<ProducerSlot> producers_;
