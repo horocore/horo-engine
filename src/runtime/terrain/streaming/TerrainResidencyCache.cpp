@@ -8,6 +8,12 @@ namespace Horo::Terrain {
     namespace WST = WorldStreaming;
 
     namespace {
+        /** @brief Keeps all pending and resident charges on the payload's owning feature slice. */
+        [[nodiscard]] WST::StreamingBudgetFeature FeatureFor(const TerrainResidencyKey &key) noexcept {
+            return std::holds_alternative<TerrainTileId>(key.payload) ? WST::StreamingBudgetFeature::Terrain
+                                                                      : WST::StreamingBudgetFeature::Foliage;
+        }
+
         /** @brief Identifies both an admitted retirement and one already entering its retiring state. */
         [[nodiscard]] bool IsRetiringOperation(const WST::StreamingCellOperationState state,
                                                const WST::StreamingCellOperationKind kind) noexcept {
@@ -28,6 +34,7 @@ namespace Horo::Terrain {
     TerrainResidencyCache::TerrainResidencyCache(TerrainResidencyOwnerId owner, WST::StreamingFeatureBudgetReservations &authority,
                                                  TerrainResidencyLimits limits, ConstructionKey)
         : owner_(owner), authority_(authority), budgetOwner_(authority.Context().owner), limits_(limits) {
+        pending_.reserve(limits.entries);
         entries_.reserve(limits.entries);
         leases_.reserve(limits.leases);
     }
@@ -63,39 +70,157 @@ namespace Horo::Terrain {
         return Result<void>::Success();
     }
 
+    /** @brief Rejects inactive operations before preparation or a shared-reader cache hit. */
+    Result<void> TerrainResidencyCache::ValidateOperation(const WST::StreamingFeatureBudgetReservation &reservation) const {
+        const auto operation = authority_.Runtime().Scheduler().Inspect(reservation.scheduler);
+        if (operation.HasError())
+            return Result<void>::Failure(operation.ErrorValue());
+        if (reservation.owner != budgetOwner_ || authority_.State() != WST::StreamingSchedulerAdmissionState::Accepting ||
+            operation.Value().IsTerminal() || IsRetiringOperation(operation.Value().State(), operation.Value().Kind()))
+            return Result<void>::Failure(MakeError(WST::WorldStreamingErrors::FeatureBudgetLifecycleUnavailable));
+        return Result<void>::Success();
+    }
+
+    /** @brief Validate complete CPU charge and exclude existing physical allocations before taking ownership. */
+    Result<void> TerrainResidencyCache::ValidateAllocation(const TerrainResidencyKey &key, const WST::SharedAssetKey &allocation,
+                                                          const WST::StreamingBudgetAmounts &cost) const {
+        if (!allocation.IsValid())
+            return Result<void>::Failure(MakeError(TerrainErrors::DescriptorInvalid));
+        const auto cpu = cost.Value(WST::StreamingBudgetDimension::CpuResidentBytes).Value();
+        if (cpu == 0 || cpu > limits_.maximumPayloadBytes ||
+            cpu > std::numeric_limits<std::uint64_t>::max() - cpuBytes_ || entries_.size() == limits_.entries)
+            return Result<void>::Failure(MakeError(TerrainErrors::CapacityExceeded));
+        for (const auto &amount : cost.Entries()) {
+            if (amount.dimension != WST::StreamingBudgetDimension::CpuResidentBytes && amount.value != 0)
+                return Result<void>::Failure(MakeError(TerrainErrors::DescriptorInvalid));
+        }
+        for (const auto &entry : entries_) {
+            if (entry.key == key || entry.allocation == allocation)
+                return Result<void>::Failure(MakeError(TerrainErrors::IdentityConflict));
+        }
+        // A new owned buffer cannot masquerade as a previously charged cache allocation.
+        const auto existing = authority_.SharedAssets().Inspect(allocation);
+        if (existing.HasError())
+            return Result<void>::Failure(existing.ErrorValue());
+        if (existing.Value())
+            return Result<void>::Failure(MakeError(TerrainErrors::IdentityConflict));
+        return Result<void>::Success();
+    }
+
+    /** @brief A cancelled worker still owns its allocation, but a new request can retry its key with a fresh allocation. */
+    bool TerrainResidencyCache::HasPendingConflict(const TerrainResidencyKey &key, const WST::SharedAssetKey &allocation) const {
+        return std::ranges::any_of(pending_, [&](const PendingLoad &pending) {
+            return pending.load.allocation == allocation || (!pending.cancelled && pending.load.key == key);
+        });
+    }
+
+    /** @copydoc TerrainResidencyCache::BeginLoad */
+    Result<TerrainResidencyLoad> TerrainResidencyCache::BeginLoad(const TerrainResidencyKey &key,
+                                                                  const WST::StreamingFeatureBudgetReservation &reservation,
+                                                                  const WST::SharedAssetKey &allocation,
+                                                                  const WST::StreamingBudgetAmounts &cost) {
+        if (const auto valid = ValidateAdmission(key, TerrainResidencyRetention::Worker); valid.HasError())
+            return Result<TerrainResidencyLoad>::Failure(valid.ErrorValue());
+        if (pending_.size() == limits_.entries)
+            return Result<TerrainResidencyLoad>::Failure(MakeError(TerrainErrors::CapacityExceeded));
+        if (HasPendingConflict(key, allocation))
+            return Result<TerrainResidencyLoad>::Failure(MakeError(TerrainErrors::IdentityConflict));
+        if (const auto valid = ValidateAllocation(key, allocation, cost); valid.HasError())
+            return Result<TerrainResidencyLoad>::Failure(valid.ErrorValue());
+        const auto claim = authority_.ClaimSharedPeak(authority_.Context(), reservation, FeatureFor(key), allocation, cost);
+        if (claim.HasError())
+            return Result<TerrainResidencyLoad>::Failure(claim.ErrorValue());
+        TerrainResidencyLoad load{owner_, nextAccess_++, key, reservation, allocation, cost};
+        pending_.push_back({load, claim.Value(), {}, false});
+        return Result<TerrainResidencyLoad>::Success(load);
+    }
+
+    /** @copydoc TerrainResidencyCache::PrepareLoad */
+    Result<void> TerrainResidencyCache::PrepareLoad(const TerrainResidencyLoad &load, std::vector<std::uint8_t> &&payload) {
+        const auto pending = std::ranges::find(pending_, load, &PendingLoad::load);
+        if (pending == pending_.end() || pending->cancelled)
+            return Result<void>::Failure(MakeError(TerrainErrors::GenerationStale));
+        if (closed_)
+            return Result<void>::Failure(MakeError(TerrainErrors::LifecycleUnavailable));
+        if (!pending->payload.empty())
+            return Result<void>::Failure(MakeError(TerrainErrors::IdentityConflict));
+        if (const auto active = ValidateOperation(load.reservation); active.HasError())
+            return active;
+        if (payload.empty())
+            return Result<void>::Failure(MakeError(TerrainErrors::DescriptorInvalid));
+        if (payload.capacity() > load.cost.Value(WST::StreamingBudgetDimension::CpuResidentBytes).Value())
+            return Result<void>::Failure(MakeError(TerrainErrors::CapacityExceeded));
+        pending->payload = std::move(payload);
+        return Result<void>::Success();
+    }
+
+    /** @copydoc TerrainResidencyCache::CommitLoad */
+    Result<TerrainResidencyLease> TerrainResidencyCache::CommitLoad(const TerrainResidencyLoad &load, TerrainResidencyRetention retention) {
+        const auto pending = std::ranges::find(pending_, load, &PendingLoad::load);
+        if (pending == pending_.end() || pending->cancelled)
+            return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::GenerationStale));
+        if (pending->payload.empty())
+            return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::WorkNotReady));
+        auto result = Publish(load, std::move(pending->payload), retention, &pending->claim);
+        if (result.HasValue())
+            pending_.erase(pending);
+        return result;
+    }
+
+    /** @copydoc TerrainResidencyCache::CancelLoad */
+    Result<void> TerrainResidencyCache::CancelLoad(const TerrainResidencyLoad &load) {
+        const auto pending = std::ranges::find(pending_, load, &PendingLoad::load);
+        if (pending == pending_.end())
+            return Result<void>::Failure(MakeError(TerrainErrors::GenerationStale));
+        pending->cancelled = true;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc TerrainResidencyCache::RetireLoad */
+    Result<void> TerrainResidencyCache::RetireLoad(const TerrainResidencyLoad &load) {
+        const auto pending = std::ranges::find(pending_, load, &PendingLoad::load);
+        if (pending == pending_.end())
+            return Result<void>::Failure(MakeError(TerrainErrors::GenerationStale));
+        pending->cancelled = true;
+        std::vector<std::uint8_t>{}.swap(pending->payload);
+        if (const auto returned = authority_.ReturnSharedPeak(authority_.Context(), pending->claim); returned.HasError())
+            return returned;
+        pending_.erase(pending);
+        return Result<void>::Success();
+    }
+
     /** @copydoc TerrainResidencyCache::Insert */
     Result<TerrainResidencyLease> TerrainResidencyCache::Insert(const TerrainResidencyKey &key,
                                                                 const WST::StreamingFeatureBudgetReservation &reservation,
                                                                 const WST::SharedAssetKey &allocation,
                                                                 const WST::StreamingBudgetAmounts &cost,
                                                                 std::vector<std::uint8_t> &&payload, TerrainResidencyRetention retention) {
+        if (HasPendingConflict(key, allocation))
+            return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::IdentityConflict));
+        return Publish({owner_, 0, key, reservation, allocation, cost}, std::move(payload), retention);
+    }
+
+    /** @brief Performs the only cache handoff for both immediate and worker-prepared payloads. */
+    Result<TerrainResidencyLease> TerrainResidencyCache::Publish(const TerrainResidencyLoad &load, std::vector<std::uint8_t> &&payload,
+                                                                 TerrainResidencyRetention retention,
+                                                                 const WST::StreamingSharedPeakClaim *claim) {
+        const auto &key = load.key;
+        const auto &allocation = load.allocation;
+        const auto &reservation = load.reservation;
+        const auto &cost = load.cost;
         if (const auto valid = ValidateAdmission(key, retention); valid.HasError())
             return Result<TerrainResidencyLease>::Failure(valid.ErrorValue());
-        if (!allocation.IsValid() || payload.empty())
+        if (payload.empty())
             return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::DescriptorInvalid));
+        if (const auto valid = ValidateAllocation(key, allocation, cost); valid.HasError())
+            return Result<TerrainResidencyLease>::Failure(valid.ErrorValue());
         const auto cpu = cost.Value(WST::StreamingBudgetDimension::CpuResidentBytes).Value();
-        if (payload.capacity() > limits_.maximumPayloadBytes || cpu < payload.capacity() || cpu > limits_.maximumPayloadBytes ||
-            cpu > std::numeric_limits<std::uint64_t>::max() - cpuBytes_ || entries_.size() == limits_.entries)
+        if (payload.capacity() > cpu)
             return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::CapacityExceeded));
-        for (const auto &amount : cost.Entries()) {
-            if (amount.dimension != WST::StreamingBudgetDimension::CpuResidentBytes && amount.value != 0)
-                return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::DescriptorInvalid));
-        }
-        for (const auto &entry : entries_) {
-            if (entry.key == key || entry.allocation == allocation)
-                return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::IdentityConflict));
-        }
-        // A new owned buffer cannot masquerade as a previously charged cache allocation.
-        const auto existing = authority_.SharedAssets().Inspect(allocation);
-        if (existing.HasError())
-            return Result<TerrainResidencyLease>::Failure(existing.ErrorValue());
-        if (existing.Value())
-            return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::IdentityConflict));
-        const auto feature = std::holds_alternative<TerrainTileId>(key.payload) ? WST::StreamingBudgetFeature::Terrain
-                                                                                : WST::StreamingBudgetFeature::Foliage;
-        const auto realized =
-            authority_.RealizeShared(authority_.Context(), reservation,
-                                     {feature, allocation, cost, cost, {reservation.scheduler.operation.fence, std::nullopt}});
+        const auto realized = claim ? authority_.RealizeClaimedPeak(authority_.Context(), *claim)
+                                    : authority_.RealizeShared(authority_.Context(), reservation,
+                                                               {FeatureFor(key), allocation, cost, cost,
+                                                                {reservation.scheduler.operation.fence, std::nullopt}});
         if (realized.HasError())
             return Result<TerrainResidencyLease>::Failure(realized.ErrorValue());
         TerrainResidencyLease lease{owner_, nextAccess_, key, retention, realized.Value()};
@@ -121,20 +246,14 @@ namespace Horo::Terrain {
         std::optional<WST::SharedAssetLease> budget;
         if (existing != leases_.end()) {
             // WST owns one lease per allocation/cell consumer; local readers share that exact retention.
-            const auto operation = authority_.Runtime().Scheduler().Inspect(reservation.scheduler);
-            if (operation.HasError())
-                return Result<TerrainResidencyLease>::Failure(operation.ErrorValue());
-            if (reservation.owner != budgetOwner_ || authority_.State() != WST::StreamingSchedulerAdmissionState::Accepting ||
-                operation.Value().IsTerminal() || IsRetiringOperation(operation.Value().State(), operation.Value().Kind()))
-                return Result<TerrainResidencyLease>::Failure(MakeError(WST::WorldStreamingErrors::FeatureBudgetLifecycleUnavailable));
+            if (const auto active = ValidateOperation(reservation); active.HasError())
+                return Result<TerrainResidencyLease>::Failure(active.ErrorValue());
             if (!peakPortion.IsZero())
                 return Result<TerrainResidencyLease>::Failure(MakeError(WST::WorldStreamingErrors::SharedAssetConflict));
             budget = existing->budget;
         } else {
-            const auto feature = std::holds_alternative<TerrainTileId>(key.payload) ? WST::StreamingBudgetFeature::Terrain
-                                                                                    : WST::StreamingBudgetFeature::Foliage;
             const auto realized = authority_.RealizeShared(authority_.Context(), reservation,
-                                                           {feature,
+                                                           {FeatureFor(key),
                                                             entry->allocation,
                                                             entry->cost,
                                                             peakPortion,
@@ -221,7 +340,7 @@ namespace Horo::Terrain {
 
     /** @copydoc TerrainResidencyCache::IsDrained */
     bool TerrainResidencyCache::IsDrained() const noexcept {
-        return entries_.empty() && leases_.empty();
+        return pending_.empty() && entries_.empty() && leases_.empty();
     }
 
     /** @copydoc TerrainResidencyCache::CpuBytes */

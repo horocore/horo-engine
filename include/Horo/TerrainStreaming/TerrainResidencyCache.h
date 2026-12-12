@@ -30,6 +30,17 @@ namespace Horo::Terrain {
         [[nodiscard]] auto operator<=>(const TerrainResidencyKey &) const noexcept = default;
     };
 
+    /** @brief Exact identity of one asynchronous tile or cluster request, including its non-reused cache incarnation. */
+    struct TerrainResidencyLoad final {
+        TerrainResidencyOwnerId owner;
+        std::uint64_t request{};
+        TerrainResidencyKey key;
+        WorldStreaming::StreamingFeatureBudgetReservation reservation;
+        WorldStreaming::SharedAssetKey allocation;
+        WorldStreaming::StreamingBudgetAmounts cost;
+        [[nodiscard]] auto operator<=>(const TerrainResidencyLoad &) const noexcept = default;
+    };
+
     /** @brief Every retention reason uses the same bounded non-evictable lease policy. */
     enum class TerrainResidencyRetention : std::uint8_t {
         Cell,
@@ -86,6 +97,32 @@ namespace Horo::Terrain {
         [[nodiscard]] static Result<std::unique_ptr<TerrainResidencyCache>> Create(
             TerrainResidencyOwnerId owner, WorldStreaming::StreamingFeatureBudgetReservations &authority,
             TerrainResidencyLimits limits = {});
+        /** @brief Captures a bounded request before dispatching work. At most limits.entries requests may be outstanding.
+         * @param key Exact trusted manifest/runtime identity, including replacement revisions.
+         * @param reservation Active WST operation covering the candidate peak until commit or retirement.
+         * @param allocation Unique physical allocation identity. @param cost Complete positive CPU-only allocation charge.
+         * @return Exact worker token or typed admission error. Accepted loads exclusively claim their part of the WST peak.
+         * @pre Host has verified manifest membership and reserved the full peak before allocating candidate bytes. */
+        [[nodiscard]] Result<TerrainResidencyLoad> BeginLoad(const TerrainResidencyKey &key,
+                                                            const WorldStreaming::StreamingFeatureBudgetReservation &reservation,
+                                                            const WorldStreaming::SharedAssetKey &allocation,
+                                                            const WorldStreaming::StreamingBudgetAmounts &cost);
+        /** @brief Accepts a worker completion privately, without exposing a hit or altering the prior generation.
+         * @param load Exact request captured by this worker. @param payload Nonempty validated decoded bytes.
+         * @return Success or typed failure leaving the caller's bytes and pending request intact.
+         * @pre Host validated digest, schema and representation against the pinned manifest. */
+        [[nodiscard]] Result<void> PrepareLoad(const TerrainResidencyLoad &load, std::vector<std::uint8_t> &&payload);
+        /** @brief Transfers a prepared candidate into residency once the host authorizes this exact generation.
+         * @param load Current prepared request. @param retention First reader's retention reason.
+         * @return First lease or typed error retaining the candidate for retry or retirement. Old leases remain independent. */
+        [[nodiscard]] Result<TerrainResidencyLease> CommitLoad(const TerrainResidencyLoad &load, TerrainResidencyRetention retention);
+        /** @brief Fences a superseded request idempotently without assuming its worker has stopped.
+         * @param load Exact pending request. @return Success or typed stale-token error. */
+        [[nodiscard]] Result<void> CancelLoad(const TerrainResidencyLoad &load);
+        /** @brief Discards an unpublished candidate and retires its request after worker acknowledgement.
+         * @param load Failed, cancelled or abandoned request. @return Success or typed stale-token error.
+         * @pre All dependent work stopped. The host retains its WST peak until after this call. */
+        [[nodiscard]] Result<void> RetireLoad(const TerrainResidencyLoad &load);
         /** @brief Transfers a validated prepared payload under an already admitted peak, returning its first lease.
          * @param key Exact trusted manifest/runtime identity. @param reservation WST-admitted current operation.
          * @param allocation Exact physical cache allocation identity, unique to this payload/revision.
@@ -122,9 +159,9 @@ namespace Horo::Terrain {
          * Bytes are destroyed before exact WST retirement acknowledgement; leased payloads are never selected.
          * Can run during shutdown; unreachable targets report pressure to the authority without forcing cell eviction. */
         [[nodiscard]] Result<TerrainResidencyEviction> EvictTo(std::uint64_t targetCpuBytes, std::uint32_t maximumEvictions);
-        /** @brief Closes new insertion and leases idempotently; accepted readers and charges remain until explicit drain. */
+        /** @brief Closes admission and publication idempotently. Retire outstanding loads and drain readers explicitly. */
         void BeginShutdown() noexcept;
-        /** @brief Reports complete retirement. @return True when no payloads or leases remain. */
+        /** @brief Reports complete retirement. @return True when no requests, payloads or leases remain. */
         [[nodiscard]] bool IsDrained() const noexcept;
         /** @brief Returns retained physical CPU charge including unleased cache entries. @return Charged bytes. */
         [[nodiscard]] std::uint64_t CpuBytes() const noexcept;
@@ -134,6 +171,14 @@ namespace Horo::Terrain {
         [[nodiscard]] std::size_t LeaseCount() const noexcept;
 
     private:
+        /** @brief An empty buffer denotes an unfinished worker. Cancellation retains storage until explicit retirement. */
+        struct PendingLoad final {
+            TerrainResidencyLoad load;
+            WorldStreaming::StreamingSharedPeakClaim claim;
+            std::vector<std::uint8_t> payload;
+            bool cancelled{};
+        };
+
         struct Entry final {
             TerrainResidencyKey key;
             WorldStreaming::SharedAssetKey allocation;
@@ -159,12 +204,20 @@ namespace Horo::Terrain {
                               TerrainResidencyLimits limits, ConstructionKey key);
 
     private:
+        [[nodiscard]] Result<void> ValidateOperation(const WorldStreaming::StreamingFeatureBudgetReservation &reservation) const;
+        [[nodiscard]] Result<void> ValidateAllocation(const TerrainResidencyKey &key, const WorldStreaming::SharedAssetKey &allocation,
+                                                      const WorldStreaming::StreamingBudgetAmounts &cost) const;
+        [[nodiscard]] bool HasPendingConflict(const TerrainResidencyKey &key, const WorldStreaming::SharedAssetKey &allocation) const;
+        [[nodiscard]] Result<TerrainResidencyLease> Publish(const TerrainResidencyLoad &load, std::vector<std::uint8_t> &&payload,
+                                                            TerrainResidencyRetention retention,
+                                                            const WorldStreaming::StreamingSharedPeakClaim *claim = nullptr);
         [[nodiscard]] Result<void> ValidateAdmission(const TerrainResidencyKey &key, TerrainResidencyRetention retention) const;
         [[nodiscard]] bool HasLease(const TerrainResidencyLease &lease) const noexcept;
         TerrainResidencyOwnerId owner_;
         WorldStreaming::StreamingFeatureBudgetReservations &authority_;
         WorldStreaming::StreamingRuntimeOwnerToken budgetOwner_;
         TerrainResidencyLimits limits_;
+        std::vector<PendingLoad> pending_;
         std::vector<Entry> entries_;
         std::vector<TerrainResidencyLease> leases_;
         std::uint64_t nextAccess_{1};

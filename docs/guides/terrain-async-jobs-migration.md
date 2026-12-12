@@ -40,3 +40,32 @@ Terrain mutation are outside it.
 Concrete tile cooking, cache/residency loading and authored preview pipelines
 are later TRF-002/TRF-006 producer stages. This coordinator executes their
 owned callbacks and gates publication; it does not implement those algorithms.
+
+## Tile and foliage payloads (TRF-002.7)
+
+Use `TerrainResidencyCache` on the streaming authority lane. Existing immediate
+`Insert` calls still accept a fully validated allocation. For asynchronous loads
+keep the manifest pinned and route worker results back to that lane.
+
+1. After WST admits the operation, call `BeginLoad` with the exact key, physical
+   allocation identity and complete CPU cost **before** dispatch or allocation.
+   The cache claims that portion of the operation's Terrain or Foliage peak.
+   A claim consumes no extra aggregate capacity and prevents another request,
+   cache or immediate insertion from spending the same bytes. Provider I/O and
+   scratch memory still require their own admission.
+2. Return the unchanged load token and validated decoded bytes to `PrepareLoad`.
+   The private candidate cannot satisfy cache reads. Rejected bytes stay with
+   the caller. Report failures through the existing job result.
+3. At the host safe point, authorize the exact manifest generation and call
+   `CommitLoad`. This converts the claim to one resident charge and returns the
+   first lease. A failed commit retains the candidate for retry or disposal.
+   Keep the prior generation's readers until their dependents retire. Cell
+   publication and cross-provider readiness stay with the host and WST.
+4. On failure, supersession or cancellation, call `CancelLoad` and signal the
+   worker through its job owner. After the worker stops and its storage is
+   released, call `RetireLoad` to destroy private bytes and return the claim.
+   Until then the operation cannot release its peak. A retry while the prior
+   worker drains needs distinct allocation identity and separate capacity.
+5. On shutdown, close admission with `BeginShutdown`, retire every outstanding
+   request, release reader leases and evict unleased entries. Keep the cache
+   and authority alive until `IsDrained` succeeds.
