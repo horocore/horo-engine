@@ -33,6 +33,40 @@ namespace Horo::Physics {
             REQUIRE(result.ErrorValue().code.Value() == error.code.Value());
         }
 
+        TEST_CASE("Multi-axis joint descriptors reject ambiguous, nonfinite and unrepresentable ranges",
+                  "[physics][constraint][multi-axis]") {
+            auto joint = MakeConstraint();
+            const auto world = joint.first.body.world;
+            constexpr float pi = std::numbers::pi_v<float>;
+            constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+            joint.parameters = PhysicsConeTwistConstraint{0, pi, -pi, pi};
+            REQUIRE(ValidatePhysicsConstraintDescriptor(joint, world).HasValue());
+            for (const auto &bad : {PhysicsConeTwistConstraint{-0.1F}, PhysicsConeTwistConstraint{0, nan},
+                                    PhysicsConeTwistConstraint{0, pi + 0.1F}, PhysicsConeTwistConstraint{0, 0, 0.2F, 0.3F}}) {
+                joint.parameters = bad;
+                RequireConstraintError(joint, world, PhysicsErrors::DescriptorInvalid);
+            }
+            joint.parameters = PhysicsConeTwistConstraint{0.001F};
+            RequireConstraintError(joint, world, PhysicsErrors::OperationUnsupported);
+            PhysicsSixDofConstraint axes;
+            axes.translationMeters[1] = {PhysicsAxisMotion::Free};
+            axes.rotationRadians[2] = {PhysicsAxisMotion::Limited, -0.5F, 0.25F};
+            joint.parameters = axes;
+            REQUIRE(ValidatePhysicsConstraintDescriptor(joint, world).HasValue());
+            for (const auto &bad :
+                 {PhysicsJointAxis{static_cast<PhysicsAxisMotion>(255)}, PhysicsJointAxis{PhysicsAxisMotion::Free, -1, 0},
+                  PhysicsJointAxis{PhysicsAxisMotion::Locked, 0, nan}, PhysicsJointAxis{PhysicsAxisMotion::Limited},
+                  PhysicsJointAxis{PhysicsAxisMotion::Limited, 0.1F, 0.3F}, PhysicsJointAxis{PhysicsAxisMotion::Limited, -pi, pi},
+                  PhysicsJointAxis{PhysicsAxisMotion::Limited, -pi - 0.1F, 0}}) {
+                axes.rotationRadians[2] = bad;
+                joint.parameters = axes;
+                RequireConstraintError(joint, world, PhysicsErrors::DescriptorInvalid);
+            }
+            axes.rotationRadians[2] = {PhysicsAxisMotion::Limited, -3.14F, 3.14F};
+            joint.parameters = axes;
+            RequireConstraintError(joint, world, PhysicsErrors::OperationUnsupported);
+        }
+
         TEST_CASE("Physics constraints admit explicit body and world anchor alternatives", "[physics][constraint]") {
             auto descriptor = MakeConstraint();
             const auto world = descriptor.first.body.world;

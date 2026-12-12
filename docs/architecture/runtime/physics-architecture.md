@@ -333,6 +333,31 @@ in meters. Fixed and distance joints return `OperationUnsupported` for that quer
 The serializable Scene producer still supports fixed and distance only; hinge and
 slider are runtime-only until a separate authored schema and migration are defined.
 
+### Runtime multi-axis joints
+
+`PhysicsConeTwistConstraint` pins the anchor origins, twists around local X
+and bounds swing around local Y and Z with an elliptical cone. Each half angle
+ranges from zero (locked) to pi (free). Twist bounds contain zero and lie in
+[-pi, pi]. `PhysicsSixDofConstraint` uses independent XYZ translation and
+rotation policies in the first anchor frame. Its swing limits form a pyramid,
+so Y and Z can have asymmetric ranges. Translation uses meters and rotation
+uses radians. Locked and free axes carry zero bounds. Limited axes require
+a finite interval of positive width containing zero. Use Free for the entire
+angular range or the entire representable translation range.
+
+The pinned solver treats angular intervals strictly inside ±0.5 degrees as
+locked and intervals extending past both ±179.5 degrees as free. A partial
+limit in either tolerance band returns `OperationUnsupported`. Single-coordinate
+readback is unavailable for both multi-axis kinds.
+
+These runtime alternatives extend the descriptor because the old single-axis
+parameters cannot express independent mobility. Rebuild consumers of the
+descriptor and handle both alternatives in exhaustive visitors. Existing
+construction and continuation formats retain their four joint kinds. Required
+construction tracking rejects multi-axis creation before publication. In other
+worlds a snapshot cannot bind a resident multi-axis joint. Serialized Scene
+authoring remains unchanged.
+
 Validation proves representation and owner consistency only;
 admission separately requires exact-revision `PhysicsCapability::Constraints`
 evidence before body resolution, lease retention or native creation. Unsupported,

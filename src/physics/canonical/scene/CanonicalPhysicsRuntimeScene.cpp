@@ -8,7 +8,9 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <limits>
 
@@ -145,6 +147,62 @@ namespace Horo::Physics::Detail {
             settings.mLimitsMin = slider.minimumMeters;
             settings.mLimitsMax = slider.maximumMeters;
             return settings.Create(body1, body2);
+        }
+
+        /** @brief Aligns the twist and plane axes with local X and Y in both anchor frames. */
+        [[nodiscard]] JPH::Ref<JPH::Constraint> CreateNativeConeTwist(JPH::Body &first, JPH::Body &second, const PhysicsPose &a,
+                                                                      const PhysicsPose &b, const PhysicsConeTwistConstraint &cone) {
+            JPH::SwingTwistConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+            settings.mPosition1 = ToNativePoint(a.translation);
+            settings.mPosition2 = ToNativePoint(b.translation);
+            settings.mTwistAxis1 = ToNative(a.rotation.Rotate({1, 0, 0}));
+            settings.mTwistAxis2 = ToNative(b.rotation.Rotate({1, 0, 0}));
+            settings.mPlaneAxis1 = ToNative(a.rotation.Rotate({0, 1, 0}));
+            settings.mPlaneAxis2 = ToNative(b.rotation.Rotate({0, 1, 0}));
+            settings.mPlaneHalfConeAngle = cone.swingYHalfAngleRadians;
+            settings.mNormalHalfConeAngle = cone.swingZHalfAngleRadians;
+            settings.mTwistMinAngle = cone.minimumTwistRadians;
+            settings.mTwistMaxAngle = cone.maximumTwistRadians;
+            return settings.Create(first, second);
+        }
+
+        /** @brief Maps validated mobility without exposing native sentinels in the runtime descriptor. */
+        void SetJointAxis(JPH::SixDOFConstraintSettings &settings, JPH::SixDOFConstraintSettings::EAxis axis,
+                          const PhysicsJointAxis &policy) {
+            switch (policy.motion) {
+                case PhysicsAxisMotion::Locked:
+                    settings.MakeFixedAxis(axis);
+                    break;
+                case PhysicsAxisMotion::Free:
+                    settings.MakeFreeAxis(axis);
+                    break;
+                case PhysicsAxisMotion::Limited:
+                    settings.SetLimitedAxis(axis, policy.minimum, policy.maximum);
+                    break;
+            }
+        }
+
+        /** @brief Uses a pyramid for independent, possibly asymmetric swing limits. */
+        [[nodiscard]] JPH::Ref<JPH::Constraint> CreateNativeSixDof(JPH::Body &first, JPH::Body &second, const PhysicsPose &a,
+                                                                   const PhysicsPose &b, const PhysicsSixDofConstraint &joint) {
+            JPH::SixDOFConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+            settings.mSwingType = JPH::ESwingType::Pyramid;
+            settings.mPosition1 = ToNativePoint(a.translation);
+            settings.mPosition2 = ToNativePoint(b.translation);
+            settings.mAxisX1 = ToNative(a.rotation.Rotate({1, 0, 0}));
+            settings.mAxisX2 = ToNative(b.rotation.Rotate({1, 0, 0}));
+            settings.mAxisY1 = ToNative(a.rotation.Rotate({0, 1, 0}));
+            settings.mAxisY2 = ToNative(b.rotation.Rotate({0, 1, 0}));
+            using Axis = JPH::SixDOFConstraintSettings::EAxis;
+            constexpr std::array linear{Axis::TranslationX, Axis::TranslationY, Axis::TranslationZ};
+            constexpr std::array angular{Axis::RotationX, Axis::RotationY, Axis::RotationZ};
+            for (std::size_t i = 0; i < linear.size(); ++i) {
+                SetJointAxis(settings, linear[i], joint.translationMeters[i]);
+                SetJointAxis(settings, angular[i], joint.rotationRadians[i]);
+            }
+            return settings.Create(first, second);
         }
 
         /** @brief Resolves a live unconstrained mutation target before deriving
@@ -382,8 +440,12 @@ namespace Horo::Physics::Detail {
                 return CreateNativeDistanceConstraint(body1, body2, firstFrame, secondFrame, value);
             else if constexpr (std::is_same_v<ParameterType, PhysicsHingeConstraint>)
                 return CreateNativeHingeConstraint(body1, body2, firstFrame, secondFrame, value);
-            else
+            else if constexpr (std::is_same_v<ParameterType, PhysicsSliderConstraint>)
                 return CreateNativeSliderConstraint(body1, body2, firstFrame, secondFrame, value);
+            else if constexpr (std::is_same_v<ParameterType, PhysicsConeTwistConstraint>)
+                return CreateNativeConeTwist(body1, body2, firstFrame, secondFrame, value);
+            else
+                return CreateNativeSixDof(body1, body2, firstFrame, secondFrame, value);
         }, parameters);
         if (nativeConstraint == nullptr)
             return Result<JPH::Ref<JPH::Constraint>>::Failure(
@@ -687,6 +749,12 @@ namespace Horo::Physics::Detail {
             if (world.value == nullptr || !owner.IsValid())
                 return Prepared::Failure(MakeError(PhysicsErrors::WorldInvalid));
             const auto &canonical = *static_cast<CanonicalWorld *>(world.value);
+            const auto *recipes = canonical.owner.constructionRecipes;
+            if (recipes && recipes->Tracking() == PhysicsStateConstructionTracking::Required &&
+                (std::holds_alternative<PhysicsConeTwistConstraint>(descriptor.parameters) ||
+                 std::holds_alternative<PhysicsSixDofConstraint>(descriptor.parameters)))
+                return Prepared::Failure(MakeError(PhysicsErrors::OperationUnsupported,
+                                                   "The current snapshot format cannot resume cone-twist or six-DOF joints."));
             if (!HasCanonicalConstraintCapacity(canonical, retiredCount))
                 return Prepared::Failure(MakeError(PhysicsErrors::CapacityExceeded));
             if (std::holds_alternative<PhysicsBodyAnchor>(descriptor.second) &&

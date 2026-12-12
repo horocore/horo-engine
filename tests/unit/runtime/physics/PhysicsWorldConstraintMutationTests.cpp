@@ -8,6 +8,65 @@
 
 namespace Horo::Physics {
 #if HORO_TEST_PHYSICS_NATIVE
+    TEST_CASE("Multi-axis joints constrain actual motion and retire exact handles", "[physics][native][constraint][multi-axis]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8810).Value()).HasValue());
+        PhysicsBodyDescriptor body;
+        body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1.0F};
+        body.linearVelocity = {2, 0, 2};
+        body.angularVelocity = {2, 0, 0};
+        const auto moving = world->CreateSceneBody({body}).Value();
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = moving;
+        const auto simulate = [&] {
+            for (std::uint64_t tick = 1; tick <= 30; ++tick) {
+                REQUIRE(world
+                            ->AdvanceFixedTick(
+                                {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                            .HasValue());
+            }
+            return world->ReadSceneBodyReconciliation(moving).Value().state.pose;
+        };
+
+        SECTION("Cone twist pins the anchors and limits rotation about X") {
+            joint.parameters = PhysicsConeTwistConstraint{0.25F, 0.4F, -0.2F, 0.2F};
+            const auto handle = world->CreateSceneConstraint(joint).Value();
+            Test::RequireError(world->ReadSceneJointState(handle), PhysicsErrors::OperationUnsupported);
+            const auto pose = simulate();
+            CHECK(Math::Length(pose.translation) < 0.01F);
+            CHECK(std::abs(pose.rotation.x) > 0.01F);
+            CHECK(std::abs(pose.rotation.x) < 0.13F);
+            REQUIRE(world->DestroySceneConstraint(handle).HasValue());
+            Test::RequireError(world->DestroySceneConstraint(handle), PhysicsErrors::HandleStale);
+        }
+
+        SECTION("Prepared six-DOF joint frees X, locks Y and brackets Z") {
+            PhysicsSixDofConstraint axes;
+            axes.translationMeters[0] = {PhysicsAxisMotion::Free};
+            axes.translationMeters[2] = {PhysicsAxisMotion::Limited, -0.2F, 0.2F};
+            axes.rotationRadians[1] = {PhysicsAxisMotion::Limited, -0.6F, 0.3F};
+            joint.parameters = axes;
+            auto group = world->PrepareSceneGroup({}, {}).Value();
+            REQUIRE(group->PrepareConstraints(std::array{joint}).HasValue());
+            REQUIRE(group->ValidatePublication().HasValue());
+            const auto handle = group->Constraints().front();
+            group->Publish();
+            const auto pose = simulate();
+            // The first anchor rotates with the body. Project the world anchor into that frame.
+            const auto displacement = pose.rotation.Inverse().Rotate(-pose.translation);
+            CHECK(displacement.x < -0.8F);
+            CHECK(std::abs(displacement.y) < 0.01F);
+            CHECK(displacement.z < -0.01F);
+            CHECK(displacement.z > -0.24F);
+            CHECK(std::abs(pose.rotation.x) < 0.01F);
+            REQUIRE(world->DestroySceneConstraint(handle).HasValue());
+            Test::RequireError(world->ReadSceneJointState(handle), PhysicsErrors::HandleStale);
+        }
+    }
+
     TEST_CASE("Joint limits use current body-local frames after simulation", "[physics][native][constraint]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();

@@ -59,6 +59,55 @@ namespace Horo::Physics {
                     MakeError(PhysicsErrors::DescriptorInvalid, "Slider limits must be finite with minimum <= 0 <= maximum in meters."));
             return Result<void>::Success();
         }
+
+        /** @brief Rejects angular ranges that the pinned solver would silently convert to locked or free. */
+        Result<void> ValidateAngularRange(float lower, float upper, bool allowEndpoints) {
+            constexpr float pi = std::numbers::pi_v<float>;
+            constexpr float locked = 0.5F * (pi / 180.0F);
+            constexpr float freeAngle = 179.5F * (pi / 180.0F);
+            if (!std::isfinite(lower) || !std::isfinite(upper) || lower < -pi || lower > 0 || upper < 0 || upper > pi)
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid, "Angular bounds must bracket zero within [-pi, pi]."));
+            if ((lower == 0 && upper == 0) || (lower == -pi && upper == pi)) {
+                if (allowEndpoints)
+                    return Result<void>::Success();
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid, "Use a locked or free axis for this angular range."));
+            }
+            if ((lower > -locked && upper < locked) || (lower < -freeAngle && upper > freeAngle))
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::OperationUnsupported, "Angular limits fall within the solver's lock or free tolerance."));
+            return Result<void>::Success();
+        }
+
+        /** @brief Checks swing and twist independently before native creation. */
+        Result<void> ValidateCone(const PhysicsConeTwistConstraint &cone) {
+            for (float angle : {cone.swingYHalfAngleRadians, cone.swingZHalfAngleRadians})
+                if (auto valid = ValidateAngularRange(-angle, angle, true); valid.HasError())
+                    return valid;
+            return ValidateAngularRange(cone.minimumTwistRadians, cone.maximumTwistRadians, true);
+        }
+
+        /** @brief Checks explicit mobility and rejects ambiguous or inactive bounds. */
+        Result<void> ValidateAxes(const std::array<PhysicsJointAxis, 3> &axes, bool angular) {
+            for (const auto &axis : axes) {
+                if (axis.motion == PhysicsAxisMotion::Free || axis.motion == PhysicsAxisMotion::Locked) {
+                    if (axis.minimum != 0 || axis.maximum != 0)
+                        return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Only limited joint axes accept bounds."));
+                    continue;
+                }
+                if (axis.motion != PhysicsAxisMotion::Limited || !std::isfinite(axis.minimum) || !std::isfinite(axis.maximum) ||
+                    axis.minimum > 0 || axis.maximum < 0 || axis.minimum >= axis.maximum)
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
+                                                           "Expected a joint axis with a nonempty finite interval containing zero."));
+                if (angular) {
+                    if (auto valid = ValidateAngularRange(axis.minimum, axis.maximum, false); valid.HasError())
+                        return valid;
+                } else if (axis.minimum == std::numeric_limits<float>::lowest() && axis.maximum == std::numeric_limits<float>::max())
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Use a free axis for unbounded translation."));
+            }
+            return Result<void>::Success();
+        }
     }  // namespace
 
     /** @copydoc Detail::ValidateCanonicalConstraintParameters */
@@ -72,6 +121,13 @@ namespace Horo::Physics {
             return ValidateHinge(*hinge);
         if (const auto *slider = std::get_if<PhysicsSliderConstraint>(&parameters))
             return ValidateSlider(*slider);
+        if (const auto *cone = std::get_if<PhysicsConeTwistConstraint>(&parameters))
+            return ValidateCone(*cone);
+        if (const auto *joint = std::get_if<PhysicsSixDofConstraint>(&parameters)) {
+            if (auto valid = ValidateAxes(joint->translationMeters, false); valid.HasError())
+                return valid;
+            return ValidateAxes(joint->rotationRadians, true);
+        }
         return Result<void>::Success();
     }
 

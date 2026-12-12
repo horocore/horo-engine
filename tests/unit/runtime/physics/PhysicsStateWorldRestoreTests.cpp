@@ -128,6 +128,22 @@ namespace Horo::Physics::StateTest {
         }
     }
 
+    TEST_CASE("Required state tracking refuses unencodable joints before direct or grouped publication",
+              "[physics][native][state][multi-axis]") {
+        WorldFixture fixture;
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = fixture.bodies[1].body;
+        joint.parameters = PhysicsConeTwistConstraint{};
+        Test::RequireError(fixture.world->CreateSceneConstraint(joint), PhysicsErrors::OperationUnsupported);
+        {
+            auto group = Take(fixture.world->PrepareSceneGroup({}, {}));
+            joint.parameters = PhysicsSixDofConstraint{};
+            Test::RequireError(group->PrepareConstraints(std::array{joint}), PhysicsErrors::OperationUnsupported);
+        }
+        static_cast<void>(fixture.Configure());
+        REQUIRE(fixture.Capture().IsValid());
+    }
+
     TEST_CASE("Snapshot restore admits only command counts within the target world's per-tick budget",
               "[physics][native][state][bounds]") {
         auto descriptor = StateWorldSettings().Values();

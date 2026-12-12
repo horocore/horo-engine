@@ -623,7 +623,7 @@ namespace Horo::Physics {
         [[nodiscard]] Result<std::unique_ptr<PhysicsSceneBodyPreparation>> PrepareSceneGroup(
             std::span<const PhysicsSceneGroupShape> shapes, std::span<const PhysicsSceneGroupBody> bodies) const;
         /**
-         * @brief Stages one fixed, distance, hinge or slider constraint after its
+         * @brief Creates one runtime constraint after its
          * body endpoints are resident.
          * @param descriptor World-scoped body anchors and typed constraint policy.
          * @return World-scoped constraint identity or a typed

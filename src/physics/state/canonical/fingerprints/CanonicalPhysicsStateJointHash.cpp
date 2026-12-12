@@ -49,6 +49,19 @@ namespace Horo::Physics::Detail {
                 if constexpr (std::is_same_v<Type, PhysicsHingeConstraint>) {
                     hash.Float(parameters.minimumRadians);
                     hash.Float(parameters.maximumRadians);
+                } else if constexpr (std::is_same_v<Type, PhysicsConeTwistConstraint>) {
+                    hash.Float(parameters.swingYHalfAngleRadians);
+                    hash.Float(parameters.swingZHalfAngleRadians);
+                    hash.Float(parameters.minimumTwistRadians);
+                    hash.Float(parameters.maximumTwistRadians);
+                } else if constexpr (std::is_same_v<Type, PhysicsSixDofConstraint>) {
+                    for (const auto *axes : {&parameters.translationMeters, &parameters.rotationRadians}) {
+                        for (const auto &axis : *axes) {
+                            hash.Word(static_cast<std::uint8_t>(axis.motion));
+                            hash.Float(axis.minimum);
+                            hash.Float(axis.maximum);
+                        }
+                    }
                 } else if constexpr (!std::is_same_v<Type, PhysicsFixedConstraint>) {
                     hash.Float(parameters.minimumMeters);
                     hash.Float(parameters.maximumMeters);

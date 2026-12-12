@@ -60,7 +60,9 @@ namespace Horo::Physics::StateDetail {
                 return MalformedConstruction();
             if (auto frames = Frames(j); frames.HasError())
                 return frames;
-            return Detail::ValidateCanonicalConstraintParameters(j.parameters, j.collisionPolicy);
+            return std::visit([&](const auto &parameters) {
+                return Detail::ValidateCanonicalConstraintParameters(parameters, j.collisionPolicy);
+            }, j.parameters);
         }
     }  // namespace
 
