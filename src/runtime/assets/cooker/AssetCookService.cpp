@@ -243,25 +243,22 @@ namespace Horo::Assets {
 
                                                    std::vector<CookSlot> &slots, const std::size_t cacheHits,
                                                    const CancellationToken &cancellation, CookOperationScope &operation) {
-            if (request.buildOutputStore != nullptr) {
-                for (const auto &slot : slots) {
-                    if (!slot.cacheHit) {
-                        PublishAssetResult(request, slot.record, operation,
-                                           {.severity = DiagnosticSeverity::Note,
-                                            .result = BuildOutputResult::Succeeded,
-                                            .stage = "cook",
-                                            .code = DiagnosticCode{"asset.cook.asset_cooked"}});
-                    }
-                }
-            }
-
             operation.Update("publish", "Publishing cooked generation", 0.8F);
             std::vector<AssetCookManifestEntry> manifestEntries;
             std::vector<std::vector<std::uint8_t>> manifestPayloads;
 
             for (auto &slot : slots) {
-                if (auto storeResult = cache.Store(slot.cacheKey, slot.cookedArtifact, cancellation); storeResult.HasError())
-                    return Result<AssetCookReport>::Failure(storeResult.ErrorValue());
+                if (auto stored = cache.Store(slot.cacheKey, slot.cookedArtifact, cancellation); stored.HasError()) {
+                    PublishAssetFailure(request, slot.record, operation, "cache_store", stored.ErrorValue());
+                    return Result<AssetCookReport>::Failure(std::move(stored).ErrorValue());
+                }
+                if (!slot.cacheHit && request.buildOutputStore != nullptr) {
+                    PublishAssetResult(request, slot.record, operation,
+                                       {.severity = DiagnosticSeverity::Note,
+                                        .result = BuildOutputResult::Succeeded,
+                                        .stage = "cook",
+                                        .code = DiagnosticCode{"asset.cook.asset_cooked"}});
+                }
 
                 auto artifactHash = ComputeSha256(std::as_bytes(std::span{slot.cookedArtifact}));
                 manifestEntries.push_back(AssetCookManifestEntry{
