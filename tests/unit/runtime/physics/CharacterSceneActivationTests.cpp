@@ -155,6 +155,8 @@ namespace Horo::Physics {
             PhysicsSceneActivationParticipant owner_;
         };
 
+#endif
+
         Error RequireReplacementRejected(AssetSceneFixture &assets, Runtime::RuntimeSceneDefinition definition) {
             REQUIRE(assets.service.QueuePreparation(std::move(definition)).HasValue());
             for (std::size_t attempt = 0; attempt < 2000; ++attempt) {
@@ -168,6 +170,34 @@ namespace Horo::Physics {
             return MakeError(PhysicsErrors::InvalidState);
         }
 
+        TEST_CASE("Headless Null preserves the published disabled scene when a reload requires Character queries",
+                  "[physics][scene][character][headless][reload][null]") {
+            auto runtime = RequireRuntime();
+            PhysicsSceneActivationAuthority authority;
+            Application::Internal::ScenePhysicsHost host;
+            AssetSceneFixture assets{false, {9961}};
+            InstallCharacterMaterial(assets);
+            auto participant = host.MakeParticipant(*runtime, authority, Settings());
+            REQUIRE(participant.HasValue());
+            REQUIRE(assets.service.AddActivationParticipant(std::move(participant).Value()).HasValue());
+            REQUIRE(assets.service.Startup(assets.cancellation.Token()).HasValue());
+            const auto enabled = CharacterSource(assets.material, false);
+            auto disabled = enabled;
+            disabled.objects[1].components.characterController->enabled = false;
+            disabled.objects[1].components.characterController->collision = {};
+            const auto original = assets.Prepare(CookCharacter(disabled));
+            const auto error = RequireReplacementRejected(assets, CookCharacter(enabled, 2));
+            REQUIRE(error.code.Value() == PhysicsErrors::CapabilityUnavailable.code.Value());
+            REQUIRE(host.AdvanceFixedTick(Duration::FromNanoseconds(16'666'667)).HasValue());
+            const auto active = host.Borrow();
+            REQUIRE(active.HasValue());
+            CHECK(active.Value().scene == original.RuntimeId());
+            CHECK(active.Value().characterBindings.empty());
+            CHECK(active.Value().physics.PublishedTick().completedTick == 0);
+            CHECK(active.Value().character.PublishedTick().completedTick == 0);
+        }
+
+#if HORO_TEST_PHYSICS_NATIVE
         void RequireProjectedPose(Runtime::RuntimeSceneView active, const PhysicsSceneActivationCandidate &candidate,
                                   const Character::CharacterWorld &character, const SceneSource::SceneSourceDocument &authored,
                                   const Runtime::RuntimeSceneDefinition &definition) {
@@ -260,6 +290,72 @@ namespace Horo::Physics {
             const auto tick = host.AdvanceFixedTick(Duration::FromNanoseconds(16'666'667));
             INFO((tick.HasError() ? tick.ErrorValue().code.Value() + ": " + tick.ErrorValue().message : "tick succeeded"));
             REQUIRE(tick.HasValue());
+        }
+
+        TEST_CASE("Headless cooked Character reload isolates cancelled input and retained debug evidence",
+                  "[physics][scene][character][headless][reload][canonical]") {
+            auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical);
+            REQUIRE(runtime.HasValue());
+            PhysicsSceneActivationAuthority authority;
+            Application::Internal::ScenePhysicsHost host;
+            AssetSceneFixture assets{false, {9962}};
+            InstallCharacterMaterial(assets);
+            RegisterHostPhysics(host, assets, *runtime.Value(), authority);
+            const auto source = CharacterSource(assets.material);
+            const auto first = assets.Prepare(CookCharacter(source));
+            RequireHostTick(host, "Initial paired publication");
+            REQUIRE(host.Borrow().Value().characterBindings.size() == 1);
+            const auto controller = host.Borrow().Value().characterBindings.front().handle;
+            const auto owner = host.Borrow().Value().character.Descriptor();
+            CancellationSource lifetime;
+            const auto retiring = host.Borrow().Value().character.IssueCapability(lifetime.Token()).Value();
+            Character::CharacterMovementRequest command{
+                .controller = controller, .tick = 2, .sequence = 1, .desiredVelocityMetersPerSecond = Math::Vec3{-2, 0, 0}};
+            using enum Character::CharacterCommandAdmissionStatus;
+            REQUIRE(retiring.QueueMovementCommand(command).Value().status == Deferred);
+            std::thread cancel([&] {
+                lifetime.RequestCancellation();
+            });
+            cancel.join();
+            Test::RequireError(retiring.Validate(), Character::CharacterErrors::CapabilityRevoked);
+            const auto active = host.Borrow().Value().character.IssueCapability().Value();
+            command.desiredVelocityMetersPerSecond = Math::Vec3{2, 0, 0};
+            REQUIRE(active.QueueMovementCommand(command).Value().status == Deferred);
+            RequireHostTick(host, "Replacement input at the cancelled command's tick");
+            REQUIRE(host.ReadCharacterVelocity(first.RuntimeId(), {1}, {7}).Value().x > 0);
+            const Character::CharacterDebugCaptureRequest request{controller, owner.physicsWorld, owner.collisionFilterGeneration,
+                                                                   owner.originGeneration};
+            const auto capture = host.Borrow().Value().character.CaptureDebugSnapshot(request);
+            REQUIRE(capture.status == Character::CharacterDebugCaptureStatus::Captured);
+            REQUIRE(capture.snapshot.has_value());
+            command.tick = 3;
+            command.sequence = 2;
+            REQUIRE(active.QueueMovementCommand(command).Value().status == Deferred);
+            const auto replacement = assets.Prepare(CookCharacter(source, 2));
+            REQUIRE(replacement.RuntimeId() != first.RuntimeId());
+            Test::RequireError(active.Validate(), Character::CharacterErrors::CapabilityStale);
+            {
+                const auto scope = host.Borrow();
+                REQUIRE(scope.HasValue());
+                const auto &pair = scope.Value();
+                REQUIRE(pair.characterBindings.size() == 1);
+                const auto current = pair.characterBindings.front().handle;
+                CHECK(current.world != controller.world);
+                CHECK(current.sceneGeneration == replacement.RuntimeId().value);
+                CHECK(pair.character.TickStatistics().pendingCommands == 0);
+                Test::RequireError(pair.character.ControllerTransform(controller), Character::CharacterErrors::HandleWorldMismatch);
+                CHECK(pair.character.CaptureDebugSnapshot(request).status == Character::CharacterDebugCaptureStatus::ForeignGeneration);
+            }
+            for (std::uint64_t tick = 1; tick <= command.tick; ++tick) {
+                CAPTURE(tick);
+                RequireHostTick(host, "Replacement scene without inherited input");
+                REQUIRE(host.Borrow().Value().physics.PublishedTick().completedTick == tick);
+                REQUIRE(host.Borrow().Value().character.PublishedTick().completedTick == tick);
+                CHECK(host.ReadCharacterVelocity(replacement.RuntimeId(), {1}, {7}).Value() == Math::Vec3{});
+            }
+            CHECK(capture.snapshot->Identity().controller == controller);
+            CHECK(capture.snapshot->Identity().sourceTick == 2);
+            CHECK(capture.snapshot->Transform().position.x > 2.0F);
         }
 
         TEST_CASE("Application observer follows the sole Scene-owned pair across failed replacement and retirement",
@@ -434,6 +530,10 @@ namespace Horo::Physics {
             Test::RequireError(Placement::BindInitialQueries(*physics.Value(), *character.Value(), {7}), PhysicsErrors::InvalidState);
             character.Value()->Shutdown();
             physics.Value()->Shutdown();
+        }
+#else
+        TEST_CASE("Headless cooked Character reload requires native Physics", "[physics][scene][character][headless][reload]") {
+            SKIP("Native Physics is omitted. Null replacement is covered separately.");
         }
 #endif
     }  // namespace
