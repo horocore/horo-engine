@@ -179,6 +179,8 @@ namespace Horo::AI {
             return Matches(entry, key, inputs);
         });
         if (replaced != entries_.end()) {
+            if (tick < replaced->result->publicationTick)
+                return Output::Success(false);
             bytes_ -= replaced->charge;
             entries_.erase(replaced);
         }

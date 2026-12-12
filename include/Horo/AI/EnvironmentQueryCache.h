@@ -57,6 +57,7 @@ namespace Horo::AI {
         [[nodiscard]] bool IsFor(const Runtime::RuntimeSceneView &scene) const noexcept;
 
         /** @brief Copies a complete current result after admission and evicts oldest entries as needed.
+         * @details A delayed publication cannot replace a newer entry with the same cache identity.
          * @param scene Fresh matching Scene view. @param inputs Exact request owner and original execution capture.
          * @param source Live authorization for the captured inputs. @param key Complete host-owned cache identity.
          * @param result Just-published adaptive result from the original capture. @param tick Current simulation tick.

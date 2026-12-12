@@ -1279,6 +1279,18 @@ namespace Horo::AI {
                 CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, *retained, tick).Value());
             }
 
+            SECTION("a delayed publication cannot replace a newer entry for the same key") {
+                auto newer = *result;
+                ++newer.publicationTick;
+                REQUIRE(cache.Store(scene->View(), inputs, authority, key, newer, newer.publicationTick).Value());
+                const auto current = cache.Lookup(scene->View(), inputs, authority, key, newer.publicationTick);
+                REQUIRE(current);
+                CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, *result, tick).Value());
+                CHECK(cache.Lookup(scene->View(), inputs, authority, key, newer.publicationTick) == current);
+                CHECK_FALSE(cache.Lookup(scene->View(), inputs, authority, key, tick));
+                CHECK(cache.Lookup(scene->View(), inputs, authority, key, tick + 3) == current);
+            }
+
             SECTION("new structural revisions require fresh request capture") {
                 Runtime::SceneCommandBuffer commands;
                 REQUIRE(commands.Create({}).IsValid());
