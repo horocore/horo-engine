@@ -437,6 +437,54 @@ namespace Horo::AI {
             CHECK_FALSE(fixture.probe.continuation.IsCurrent());
         }
 
+        TEST_CASE("Reactive loops wake between iterations without polling a running task",
+                  "[unit][ai][scene][decision_reservation][scheduler]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 1;
+            auto loop = TreeNode(2, DecisionControlKind::Loop);
+            loop.kind = BehaviorTreeNodeKind::Decorator;
+            loop.minimumChildren = 1;
+            loop.maximumChildren = 1;
+            loop.control.iterations = 3;
+            auto source = Tree(11, {TreeNode(1, DecisionControlKind::Root), loop, TreeNode(3, DecisionControlKind::Task)},
+                               {Edge(1, 1, 2), Edge(2, 2, 3)});
+            source.executionTask = MakeIdentity<TaskId>(9000);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 11);
+            auto scene = SceneFixture(fixture, *plan);
+            scene.descriptor.cookedPlan = plan;
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            auto publication = TestSupport::Publish(runtime, scene);
+            REQUIRE(runtime
+                        .ActivateCookedDecisionsAtSafePoint({.jobs = jobs,
+                                                             .scheduler = {.mode = AiSchedulingMode::BestEffort},
+                                                             .agent = {.intervalTicks = 0},
+                                                             .timing = AiCookedDecisionTiming::BestEffortReactive})
+                        .HasValue());
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            const auto tick = [&](std::uint64_t number) {
+                const auto report = scheduler->EvaluateAtDecision(number);
+                REQUIRE(report.HasValue());
+                REQUIRE(report.Value().failed == 0);
+                REQUIRE(scheduler->CommitAtIntentDispatch(number).HasValue());
+                return report.Value().evaluated;
+            };
+            REQUIRE(tick(1) == 1);
+            CHECK(fixture.probe.starts == 1);
+            fixture.probe.succeedTick = 4;
+            REQUIRE(tick(2) == 1);
+            CHECK(fixture.probe.starts == 2);
+            CHECK(tick(3) == 0);
+            CHECK(fixture.probe.resumes == 0);
+            REQUIRE(fixture.probe.continuation.NotifyEvent() == AiTaskPublicationDisposition::Accepted);
+            REQUIRE(tick(4) == 1);
+            CHECK(fixture.probe.resumes == 1);
+            CHECK(tick(5) == 1);
+            CHECK(fixture.probe.starts == 3);
+            CHECK(fixture.probe.cleanups == 3);
+            CHECK(tick(6) == 0);
+        }
+
         TEST_CASE("Scene cooked tasks receive the admitted scheduler event after idle ticks",
                   "[unit][ai][scene][decision_reservation][scheduler]") {
             Fixture fixture;

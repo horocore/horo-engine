@@ -163,6 +163,10 @@ namespace Horo::AI {
             const auto &node = nodes[index];
             if (node.execution.operation == BehaviorTreeOperation::TimeLimit)
                 include(state.startedTick, node.execution.durationTicks);
+            // A yielded iteration reset its child, so no task remains to signal the next iteration.
+            if (node.execution.operation == BehaviorTreeOperation::Loop &&
+                states_[plan_->Children()[node.firstChild]].status == AiTaskState::Idle)
+                include(tick_, 1);
             for (std::size_t service = node.firstService; service < node.firstService + node.serviceCount; ++service) {
                 if (services[service].mode == BehaviorTreeServiceMode::Periodic && services_[service].active)
                     include(services_[service].tick, services[service].intervalTicks);
