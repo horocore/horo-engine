@@ -7,6 +7,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <functional>
 #include <set>
@@ -480,11 +481,23 @@ namespace Horo::XR {
                 CHECK(resources.calls.empty());
             }
             SECTION("cancellation after any completed stage releases that prefix in reverse order") {
+                const bool fromWorker = GENERATE(false, true);
                 for (std::uint8_t stage = 0; stage < static_cast<std::uint8_t>(XRSessionPreparation::Count); ++stage) {
                     CancellationSource cancellation;
                     resources.calls.clear();
-                    resources.cancellation = &cancellation;
                     resources.cancelAt = static_cast<XRSessionPreparation>(stage);
+                    if (fromWorker) {
+                        resources.onPrepare = [&](const XRSessionPreparation current) {
+                            if (current == resources.cancelAt) {
+                                std::thread worker{[&] {
+                                    cancellation.RequestCancellation();
+                                }};
+                                worker.join();
+                            }
+                        };
+                    } else {
+                        resources.cancellation = &cancellation;
+                    }
                     RequireFailureIdentity(lifecycle.Activate(next, next.System(), next.Revision(), plan, cancellation.Token()),
                                            XRSessionErrors::ActivationCancelled);
                     const std::size_t prefix = stage + 1;
@@ -503,6 +516,7 @@ namespace Horo::XR {
                     }
                     RequireFailureIdentity(lifecycle.ApplyEvent(cancelled, XRSessionEvent::Started), XRErrors::IdentityStale);
                     CHECK(lifecycle.Snapshot().session == original);
+                    resources.onPrepare = {};
                     resources.cancellation = nullptr;
                 }
             }
