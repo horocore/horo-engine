@@ -227,11 +227,16 @@ def validate_retained_manifest(value: object, approval: object, today: date | No
     return record
 
 
+def require_retained_inputs(path: Path, data: bytes, approval_path: Path, manifest: dict, *, operation: str) -> None:
+    """Recheck the approval and the exact retained bytes before reporting on the stored evidence."""
+    require_manifest_approval(approval_path, manifest, operation=operation)
+    require(read_bounded(path, MAX_MANIFEST_BYTES) == data, f"{operation} manifest changed after validation")
+
+
 def audit_retention(path: Path, approval: object, approval_path: Path) -> dict:
     data = read_bounded(path, MAX_MANIFEST_BYTES)
     manifest = validate_retained_manifest(decode(data), approval, None)
-    require_manifest_approval(approval_path, manifest, operation="Retention audit")
-    require(read_bounded(path, MAX_MANIFEST_BYTES) == data, "Retention audit manifest changed after validation")
+    require_retained_inputs(path, data, approval_path, manifest, operation="Retention audit")
     expiry = manifest["expiresOnUtc"]
     status = "expired" if datetime.now(UTC).date() >= date.fromisoformat(expiry) else "current"
     return {"schemaVersion": 1, "status": status, "expiresOnUtc": expiry}
@@ -538,12 +543,14 @@ def main() -> int:
             emit_json(purge_expired_manifest(args.input, args.source_replay, approval, today, args.approval))
             return 0
         if args.verify_retained or args.read_retained:
-            record = validate_retained_manifest(decode(read_bounded(args.input, MAX_MANIFEST_BYTES)), approval, today)
+            retained_bytes = read_bounded(args.input, MAX_MANIFEST_BYTES)
+            record = validate_retained_manifest(decode(retained_bytes), approval, today)
             if args.source_replay is not None:
                 verify_source_evidence(record, args.source_replay)
                 artifacts = verify_qualification_artifacts(record["qualification"], args.qualification_artifacts)
                 require_current_artifacts(artifacts)
-            require_current_manifest_approval(args.approval, record)
+            require_retained_inputs(args.input, retained_bytes, args.approval, record, operation="Evaluation")
+            require_current_expiry(record["expiresOnUtc"])
             if args.read_retained:
                 emit_json(record)
             return 0

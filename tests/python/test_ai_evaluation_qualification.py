@@ -146,6 +146,27 @@ def test_retained_use_rechecks_approval_after_reading_source(retained_pair, monk
     assert manifest.exists() and replay.exists()
 
 
+@pytest.mark.parametrize("mode", ["--read-retained", "--verify-retained"])
+def test_retained_use_rejects_replaced_manifest_after_reproducing_evidence(retained_pair, monkeypatch, capsys, mode):
+    manifest, replay, grant, _, _ = retained_pair
+    verify = evaluation.verify_source_evidence
+    replacement = json.loads(manifest.read_bytes())
+    replacement["evidence"]["frames"][0]["decision"]["planSha256"] = "7" * 64
+
+    def replace_manifest(record, path):
+        verify(record, path)
+        manifest.write_text(json.dumps(replacement), encoding="utf-8")
+
+    monkeypatch.setattr(evaluation, "verify_source_evidence", replace_manifest)
+    monkeypatch.setattr(sys, "argv", ["qualify_ai_evaluation.py", str(manifest), "--approval", str(grant),
+                                      mode, "--source-replay", str(replay)])
+    assert evaluation.main() == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert result.err == "Evaluation manifest changed after validation\n"
+    assert json.loads(manifest.read_bytes()) == replacement
+
+
 def test_purge_removes_expired_pair_and_preserves_audit_approval(retained_pair):
     manifest, replay, grant, expire, purge = retained_pair
     expire()
