@@ -403,7 +403,7 @@ namespace Horo::AI {
 
         /**
          * @brief Prepares the complete AI population for one RuntimeScene activation.
-         * @param binding Exact AI and RuntimeScene incarnation pair.
+         * @param binding Exact AI and RuntimeScene incarnation pair. The AI incarnation must advance on each publication.
          * @param agents Typed entity-owned component values.
          * @param descriptors Immutable controller descriptor catalog.
          * @return Detached candidate; active state is unchanged on any failure.
@@ -840,6 +840,7 @@ namespace Horo::AI {
         std::shared_ptr<Detail::AiSceneRuntimeState> active_;
         std::uint64_t nextPublicationToken_{1};
         std::uint64_t lastPublishedToken_{};
+        AiRuntimeIncarnation lastPublishedIncarnation_;
         bool shutdown_{};
     };
 

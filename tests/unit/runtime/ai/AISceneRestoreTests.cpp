@@ -391,7 +391,7 @@ namespace Horo::AI {
                 ExpectError(harness.runtime.CaptureCanonicalState(harness.scene->View()), AIErrors::CanonicalRestoreStale);
             }
             SECTION("scene publication replacement expires staging") {
-                auto replacement = MakeFixture(1, 11, 7, 0, 2);
+                auto replacement = MakeFixture(1, 11, 8, 0, 2);
                 auto replaced = Publish(harness.runtime, replacement);
                 REQUIRE(replaced != nullptr);
                 ExpectError(harness.runtime.CommitRestoreAtSafePoint(std::exchange(staged, {})), AIErrors::CanonicalRestoreStale);

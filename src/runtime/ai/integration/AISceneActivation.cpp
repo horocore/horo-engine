@@ -460,7 +460,8 @@ namespace Horo::AI {
     AiSceneRuntime::AiSceneRuntime(AiSceneRuntime &&other) noexcept
         : owner_(other.owner_), settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)),
           controllerCatalog_(std::move(other.controllerCatalog_)), active_(std::move(other.active_)),
-          nextPublicationToken_(other.nextPublicationToken_), lastPublishedToken_(other.lastPublishedToken_), shutdown_(other.shutdown_) {
+          nextPublicationToken_(other.nextPublicationToken_), lastPublishedToken_(other.lastPublishedToken_),
+          lastPublishedIncarnation_(other.lastPublishedIncarnation_), shutdown_(other.shutdown_) {
         other.shutdown_ = true;
     }
 
@@ -736,17 +737,20 @@ namespace Horo::AI {
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation binding is invalid.");
         if (publicationToken <= lastPublishedToken_)
             return Failure(AIErrors::SceneActivationInvalid, "A newer AI scene activation has already published.");
+        if (binding.incarnation <= lastPublishedIncarnation_)
+            return Failure(AIErrors::SceneActivationInvalid, "The AI runtime incarnation must advance before publication.");
         return Result<void>::Success();
     }
 
     bool AiSceneRuntime::PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                           const std::uint64_t publicationToken) noexcept {
-        if (IsShutdown() || publicationToken <= lastPublishedToken_ || state == nullptr || state->binding != binding ||
-            state->controllerCatalog != controllerCatalog_)
+        if (IsShutdown() || publicationToken <= lastPublishedToken_ || binding.incarnation <= lastPublishedIncarnation_ ||
+            state == nullptr || state->binding != binding || state->controllerCatalog != controllerCatalog_)
             return false;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
         active_ = std::move(state);
         lastPublishedToken_ = publicationToken;
+        lastPublishedIncarnation_ = binding.incarnation;
         if (previous != nullptr)
             ShutdownStateContents(*previous);
         return true;

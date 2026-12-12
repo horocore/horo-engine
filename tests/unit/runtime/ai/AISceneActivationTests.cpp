@@ -22,7 +22,8 @@ namespace Horo::AI {
             const auto task = MakeIdentity<TaskId>(41);
             auto restore = runtime.PrepareRestoreAtSafePoint(view, binding, canonical);
             REQUIRE(restore.HasValue());
-            auto activation = runtime.PrepareScene(fixture.binding, std::array{fixture.agent}, std::array{fixture.descriptor});
+            const auto replacement = MakeFixture(1, 11, 8, 0, 2);
+            auto activation = runtime.PrepareScene(replacement.binding, std::array{replacement.agent}, std::array{replacement.descriptor});
             REQUIRE(activation.HasValue());
             const auto capability = runtime.CapabilityAtSafePoint();
             JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2}};
@@ -139,6 +140,35 @@ namespace Horo::AI {
                 REQUIRE(snapshot.HasValue());
                 CHECK(snapshot.Value().Binding() == newer.binding);
             }
+        }
+
+        TEST_CASE("AI publication cannot recycle a retired agent and task incarnation", "[unit][ai][scene][activation][identity]") {
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            const auto first = MakeFixture(51, 61, 27, 0);
+            auto original = Publish(runtime, first);
+            const auto staleAgent = runtime.Snapshot().Value().Agents().front().handle;
+            const auto staleTask = runtime.StartTaskAtSafePoint(staleAgent, MakeIdentity<TaskId>(41));
+            REQUIRE(staleTask.HasValue());
+            original->Shutdown();
+
+            const auto next = MakeFixture(51, 61, 28, 0);
+            auto fresh = Publish(runtime, next);
+            auto attempted = next;
+            SECTION("previous incarnation") {
+                attempted = first;
+            }
+            SECTION("same incarnation with a later publication token") {}
+            auto reused = runtime.PrepareScene(attempted.binding, std::array{attempted.agent}, std::array{attempted.descriptor});
+            REQUIRE(reused.HasValue());
+            ExpectError(reused.Value()->ValidatePublication(), AIErrors::SceneActivationInvalid);
+            reused.Value()->Publish();
+
+            CHECK(runtime.ActiveBinding().Value() == next.binding);
+            ExpectError(runtime.Find(staleAgent), AIErrors::HandleInvalid);
+            const auto currentAgent = runtime.Snapshot().Value().Agents().front().handle;
+            const auto currentTask = runtime.StartTaskAtSafePoint(currentAgent, MakeIdentity<TaskId>(41));
+            REQUIRE(currentTask.HasValue());
+            CHECK(currentTask.Value() != staleTask.Value());
         }
 
         TEST_CASE("AI preview preserves only missing controller descriptors and still rejects incompatible bindings",
