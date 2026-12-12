@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <thread>
 
 namespace {
     using namespace Horo;
@@ -271,6 +272,39 @@ namespace {
             coordinator.Shutdown();
             CHECK(neutralizer.calls == 2);
         }
+    }
+
+    TEST_CASE("XR binding publication and neutralization stay on the creating thread", "[xr][input][bindings][lifecycle]") {
+        Fixture fixture;
+        Neutralizer neutralizer;
+        const auto session = fixture.Session();
+        XRActionBindingCoordinator coordinator{session, neutralizer};
+        REQUIRE(coordinator.Update(session, fixture.Schema(), fixture.controls, fixture.profiles).HasValue());
+        auto replacement = fixture.profiles;
+        replacement[0].profile = {1};
+        bool hidden{};
+        bool rejected{};
+        std::jthread worker{[&] {
+            hidden = !coordinator.Current() && coordinator.Revision() == 0 && !coordinator.Session().IsValid();
+            const auto update = coordinator.Update(session, fixture.Schema(), fixture.controls, replacement);
+            rejected = update.HasError() && update.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value();
+            coordinator.Shutdown();
+        }};
+        worker.join();
+        CHECK(hidden);
+        CHECK(rejected);
+        CHECK(neutralizer.calls == 0);
+        CHECK(coordinator.Session() == session);
+        CHECK(coordinator.Revision() == 1);
+        REQUIRE(coordinator.Current());
+        CHECK(coordinator.Current()->bindings.back().profile == XRInteractionProfileId{2});
+
+        REQUIRE(coordinator.Update(session, fixture.Schema(), fixture.controls, replacement).HasValue());
+        CHECK(neutralizer.calls == 1);
+        CHECK(neutralizer.lastRevision == 1);
+        coordinator.Shutdown();
+        CHECK(neutralizer.calls == 2);
+        CHECK(neutralizer.lastRevision == 2);
     }
 
     TEST_CASE("XR foreign session cannot neutralize a current binding publication", "[xr][input][bindings][lifecycle]") {

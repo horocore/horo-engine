@@ -251,11 +251,18 @@ namespace Horo::XR {
         Shutdown();
     }
 
+    /** @copydoc XRActionBindingCoordinator::IsOwnerThread */
+    bool XRActionBindingCoordinator::IsOwnerThread() const noexcept {
+        return owner_ == std::this_thread::get_id();
+    }
+
     /** @copydoc XRActionBindingCoordinator::Update */
     Result<void> XRActionBindingCoordinator::Update(const XRSessionId &session, const XRActionBindingSchema &schema,
                                                     const std::span<const XRProfileControl> catalog,
                                                     const std::span<const XRActiveInteractionProfile> profiles,
                                                     const std::span<const XRActionBindingOverride> overrides) {
+        if (!IsOwnerThread())
+            return Incompatible("Update XR bindings on the coordinator's creating thread.");
         if (auto valid = ValidateXRSession(session, session_); valid.HasError())
             return valid;
         if (neutralizing_)
@@ -286,17 +293,18 @@ namespace Horo::XR {
 
     /** @copydoc XRActionBindingCoordinator::Current */
     const XRResolvedActionBindings *XRActionBindingCoordinator::Current() const noexcept {
-        return current_ ? &*current_ : nullptr;
+        return IsOwnerThread() && current_ ? &*current_ : nullptr;
     }
 
     /** @copydoc XRActionBindingCoordinator::Revision */
     std::uint64_t XRActionBindingCoordinator::Revision() const noexcept {
-        return revision_;
+        return IsOwnerThread() ? revision_ : 0;
     }
 
     /** @copydoc XRActionBindingCoordinator::Session */
     const XRSessionId &XRActionBindingCoordinator::Session() const noexcept {
-        return session_;
+        static constexpr XRSessionId unavailable{};
+        return IsOwnerThread() ? session_ : unavailable;
     }
 
     /** @brief Withdraws the old plan before the owner can reenter and retire it again. */
@@ -312,6 +320,8 @@ namespace Horo::XR {
 
     /** @copydoc XRActionBindingCoordinator::Shutdown */
     void XRActionBindingCoordinator::Shutdown() noexcept {
+        if (!IsOwnerThread())
+            return;
         Retire();
         session_ = {};
     }

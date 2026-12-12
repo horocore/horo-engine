@@ -312,6 +312,12 @@ an Input neutralizer that releases the exact prior session/binding revision befo
 new profiles become eligible for projection. Profile identity changes neutralize even
 when both profiles resolve to the same generic controls. Failed resolution also retires
 the prior publication, and shutdown closes admission and neutralizes exactly once.
+Construct, use and destroy the coordinator on the same thread. Foreign updates
+return `xr.operation.incompatible`, queries expose no binding or session, and
+foreign shutdown requests leave the owner intact. This keeps Input callbacks on
+their owning thread. Rebuild hosts that construct the coordinator because its
+private layout now includes the creating thread identity. Existing owner-thread
+call sites keep the same API.
 This owner does not assign players, bypass contexts or sample native action values.
 
 `OpenXRActionBindings.h` remains in the non-installed OpenXR host interface. Its native
