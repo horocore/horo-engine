@@ -22,6 +22,8 @@ namespace Horo::UiTemplates {
             for (std::size_t i = 0; i < leases.size(); ++i) {
                 if (!leases[i].catalog)
                     return Result<void>::Failure(MakeError(UiErrors::TemplateMissing));
+                if (const auto resolved = leases[i].catalog->Resolve(leases[i].reference); resolved.HasError())
+                    return Result<void>::Failure(resolved.ErrorValue());
                 for (std::size_t j = 0; j < i; ++j)
                     if (leases[i].reference.asset == leases[j].reference.asset &&
                         leases[i].reference.revision == leases[j].reference.revision)
@@ -235,6 +237,8 @@ namespace Horo::UiTemplates {
                 return Result<std::shared_ptr<const State>>::Failure(valid.ErrorValue());
             if (!authoringSchemas)
                 return Result<std::shared_ptr<const State>>::Failure(MakeError(UiErrors::TemplateMissing));
+            if (!authoringSchemas->IsActive())
+                return Result<std::shared_ptr<const State>>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
             Canonicalize(source, catalogs);
             if (const auto valid = ValidateAttachments(source, *authoringSchemas); valid.HasError())
                 return Result<std::shared_ptr<const State>>::Failure(valid.ErrorValue());

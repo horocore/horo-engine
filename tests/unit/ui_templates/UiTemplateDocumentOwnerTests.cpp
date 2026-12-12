@@ -339,6 +339,33 @@ namespace Horo::UiTemplates {
         CHECK(read(encoded.Value()).HasValue());
     }
 
+    TEST_CASE("Template owner rejects retired schema authority and mismatched catalog leases on reopen",
+              "[runtime_ui][template][catalog-lifetime]") {
+        const auto live = Catalog(Source(1));
+        auto created = UiTemplateCatalog::Create({Source(1)}, live->Schemas(), {});
+        REQUIRE(created.HasValue());
+        auto retiring = std::make_shared<UiTemplateCatalog>(std::move(created).Value());
+        const auto document = Owner()->Capture();
+        const auto saved = SerializeTemplateDocument(document);
+        REQUIRE(saved.HasValue());
+        auto lease = UiTemplateCatalogLease{Reference(1), live};
+        SECTION("retired authoring schemas with a valid linked template") {
+            retiring->Shutdown();
+            const auto closed = DeserializeTemplateDocument(saved.Value(), std::span{&lease, 1}, retiring, UiTemplateLimits{});
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        }
+        SECTION("host requires a newer interface than the leased catalog provides") {
+            ++lease.reference.minimumInterface.minor;
+            const auto incompatible = DeserializeTemplateDocument(saved.Value(), std::span{&lease, 1}, live, UiTemplateLimits{});
+            REQUIRE(incompatible.HasError());
+            CHECK(incompatible.ErrorValue().code.Value() == UiErrors::TemplateVersionIncompatible.code.Value());
+        }
+        lease.reference = Reference(1);
+        CHECK(DeserializeTemplateDocument(saved.Value(), std::span{&lease, 1}, live, UiTemplateLimits{}).HasValue());
+        CHECK(SerializeTemplateDocument(document).Value() == saved.Value());
+    }
+
     TEST_CASE("Linked source persists canonical authority and reopens exact mixed accepted revisions", "[runtime_ui][template][headless]") {
         auto first = Catalog(Source(1));
         auto second = Catalog(Source(2));
