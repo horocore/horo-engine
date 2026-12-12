@@ -853,6 +853,7 @@ namespace Horo::XR::OpenXRInternal {
             return admission;
         auto failed = std::move(admission).Value();
         failed.state = NativeExtensionState::ProviderFailed;
+        failed.coreVersion.reset();
         return Result<NativeExtensionAdmission>::Success(failed);
     }
 

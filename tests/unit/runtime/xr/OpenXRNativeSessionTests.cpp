@@ -1008,6 +1008,36 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.owner.Borrow(request.candidate).HasValue());
     }
 
+    TEST_CASE("OpenXR session evidence withdraws a core route when its provider fails", "[unit][xr][native]") {
+        Fixture fixture;
+        constexpr std::string_view extension = "XR_TEST_promoted";
+        auto request = fixture.Request();
+        const auto api = request.preflight.LoaderApiVersion();
+        const std::array extensions{NativeExtensionRequest{.name = extension, .promotedToCore = api}};
+        request.extensions = extensions;
+        REQUIRE(fixture.owner.Create(request).HasValue());
+
+        const auto failed = fixture.owner.RegisterFeatureProvider(request.candidate, {extension, {}, "xrAbsentFeatureProvider"});
+        REQUIRE(failed.HasError());
+        const auto current = fixture.owner.ReadExtensionAdmission(request.candidate, extension);
+        REQUIRE(current.HasValue());
+        CHECK(current.Value().state == NativeExtensionState::ProviderFailed);
+        CHECK_FALSE(current.Value().coreVersion.has_value());
+
+        const auto discovery = fixture.owner.ReadExtensionAdmission(request.activeAttempt, extension);
+        REQUIRE(discovery.HasValue());
+        CHECK(discovery.Value().state == NativeExtensionState::PromotedToCore);
+        CHECK(discovery.Value().coreVersion == api);
+
+        const auto recovered = fixture.owner.RegisterFeatureProvider(request.candidate, {extension, {}, "xrGetSystem"});
+        REQUIRE(recovered.HasValue());
+        const auto available = fixture.owner.ReadExtensionAdmission(request.candidate, extension);
+        REQUIRE(available.HasValue());
+        CHECK(available.Value().state == NativeExtensionState::PromotedToCore);
+        CHECK(available.Value().coreVersion == api);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR cannot admit optional dependency cycles", "[unit][xr][native]") {
         Fixture fixture;
         constexpr std::string_view first = "XR_TEST_first";
