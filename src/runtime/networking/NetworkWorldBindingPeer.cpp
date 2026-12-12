@@ -174,6 +174,9 @@ namespace Horo::Network {
             return Result<void>::Success();
         if (tick >= peer.deadline)
             return Result<void>::Failure(MakeError(NetworkErrors::SessionTimedOut));
+        // Frame preparation can call transport or host code after Reconcile. Negotiation survives session retirement.
+        if (auto active = peer.lifecycle->AdmitGameplay(peer.connection, peer.generation, tick); active.HasError())
+            return active;
         const auto sent = Detail::InvokeAdmissionProvider([this, &peer] {
             const auto buffer = peer.prefabPending || peer.authoredPending || peer.initialFramePending
                                     ? std::span<std::byte>{peer.extendedFrame}

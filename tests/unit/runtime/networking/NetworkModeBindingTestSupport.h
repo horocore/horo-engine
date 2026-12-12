@@ -171,8 +171,8 @@ namespace Horo::Network::ModeBindingTests {
         }
 
         TransportCapabilities Capabilities() const noexcept override {
-            if (detachOnCapabilities)
-                detachOnCapabilities->Detach(*this);
+            if (observeCapabilities)
+                observeCapabilities();
             if (cancelOnCapabilities)
                 cancelOnCapabilities->RequestCancellation();
             TransportCapabilities caps;
@@ -193,7 +193,7 @@ namespace Horo::Network::ModeBindingTests {
 
         std::array<std::byte, 8192> sent;
         std::optional<CancellationSource> cancelOnCapabilities;
-        NetworkWorldBindingController *detachOnCapabilities{};
+        std::function<void()> observeCapabilities;
         std::function<void(ConnectionHandle, std::span<const std::byte>)> observeSend;
         const std::uint64_t maximumMessageBytes;
         std::size_t size{};

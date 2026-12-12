@@ -692,10 +692,26 @@ namespace Horo::Network {
         SECTION("Detaching transport during receipt encoding cannot send a stale frame") {
             product.clock.Advance(Duration::FromNanoseconds(16'666'667));
             REQUIRE(product.host->RunFrame().HasValue());
-            wire.transport.detachOnCapabilities = client.get();
+            wire.transport.observeCapabilities = [&] {
+                client->Detach(wire.transport);
+            };
             wire.transport.size = 0;
             REQUIRE(client->Flush(AdmissionTick).HasError());
-            wire.transport.detachOnCapabilities = nullptr;
+            wire.transport.observeCapabilities = {};
+            CHECK(wire.transport.size == 0);
+            CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).HasError());
+        }
+        SECTION("A revoked session cannot send a receipt even when negotiation evidence survives") {
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            REQUIRE(product.host->RunFrame().HasValue());
+            wire.transport.observeCapabilities = [&] {
+                (void)product.peer->FailTransport(product.peer->Connection(), Session(), NetworkFailureKind::TransportUnavailable,
+                                                  AdmissionTick);
+            };
+            wire.transport.size = 0;
+            REQUIRE(client->Flush(AdmissionTick).HasValue());
+            wire.transport.observeCapabilities = {};
+            REQUIRE(product.peer->State() != PeerSessionState::Active);
             CHECK(wire.transport.size == 0);
             CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).HasError());
         }
