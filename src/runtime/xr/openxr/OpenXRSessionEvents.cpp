@@ -316,16 +316,19 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<NativeSessionEventObservation>;
         if (std::this_thread::get_id() != lane_ || dispatching_)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        // Cached terminal observations belong only to the generation that received them.
+        if (native_->Session() != session_)
+            return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         if (loss_ != NativeSessionEventLoss::None)
             return Outcome::Success({.loss = loss_});
         if (observed_ == XR_SESSION_STATE_EXITING)
             return Outcome::Success({.exitRequested = true});
         DispatchScope scope{dispatching_};
-        if (!wantsPlay)
-            native_->RevokeCompositionObservations();
         auto current = Current();
         if (current.HasError())
             return Outcome::Failure(current.ErrorValue());
+        if (!wantsPlay)
+            native_->RevokeCompositionObservations();
         NativeSessionEventObservation observation;
         for (std::uint32_t index = 0; index < MaximumEventsPerPoll; ++index) {
             const bool admitted = sessions_->Snapshot().admitsActions;

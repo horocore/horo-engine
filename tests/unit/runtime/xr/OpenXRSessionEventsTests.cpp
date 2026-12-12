@@ -213,6 +213,38 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(f.sessions.Snapshot().admitsActions);
         }
 
+        TEST_CASE("OpenXR retired event bindings cannot report a terminal result for a recycled session handle",
+                  "[xr][native][events][replacement]") {
+            EventFixture f;
+            SECTION("cached session loss") {
+                f.script.Push(XR_SESSION_STATE_LOSS_PENDING);
+                const auto lost = f.events.Poll(true);
+                REQUIRE(lost.HasValue());
+                REQUIRE(lost.Value().loss == NativeSessionEventLoss::Session);
+            }
+            SECTION("cached exit") {
+                f.script.Push(XR_SESSION_STATE_EXITING);
+                const auto exited = f.events.Poll(false);
+                REQUIRE(exited.HasValue());
+                REQUIRE(exited.Value().exitRequested);
+            }
+            const auto polls = f.script.polls;
+            auto &owner = f.native.owner;
+            REQUIRE(owner.RetireSession().HasValue());
+            REQUIRE(owner.PrepareSession({f.native.preflight, f.native.preflight.Attempt()}).HasValue());
+            const auto replacement = f.native.Request(f.session.slot.generation + 1);
+            REQUIRE(owner.Activate(replacement).HasValue());
+            const auto current = owner.Borrow(replacement.candidate);
+            REQUIRE(current.HasValue());
+            REQUIRE(current.Value().session == f.script.session);
+
+            const auto stale = f.events.Poll(false);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+            CHECK(f.script.polls == polls);
+            CHECK(owner.Session() == replacement.candidate);
+        }
+
         TEST_CASE("OpenXR terminal exit ignores queued readiness for the same session", "[xr][native][events][terminal-exit]") {
             EventFixture f;
             f.script.Push(XR_SESSION_STATE_READY);
