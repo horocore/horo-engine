@@ -151,12 +151,17 @@ namespace Horo::Editor::Theme {
         void ApplyNativeFontScale(const float scale) noexcept {
             auto &io = ImGui::GetIO();
             float fontPixels = FontPx::Sans;
-            if (const auto *font = io.FontDefault) {
+            // ImGui uses the first atlas face when there is no explicit default. Startup may still have an empty atlas.
+            const auto *font = io.FontDefault;
+            if (!font && io.Fonts && !io.Fonts->Fonts.empty())
+                font = io.Fonts->Fonts.front();
+            if (font) {
                 if (font->FontSize > 0.0F)
                     fontPixels = font->FontSize;
                 // Startup applies the theme before the renderer builds the atlas.
                 else if (font->ConfigData && font->ConfigData->SizePixels > 0.0F)
                     fontPixels = font->ConfigData->SizePixels;
+                fontPixels *= font->Scale;
             }
             io.FontGlobalScale = std::max(scale, 16.0F / std::max(1.0F, fontPixels));
         }

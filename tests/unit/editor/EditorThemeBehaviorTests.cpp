@@ -512,3 +512,24 @@ TEST_CASE("Custom source roles inherit the palette and reject malformed override
     Theme::SelectThemeByIndex(0);
     REQUIRE_FALSE(Theme::GetActiveTokens().sourceSyntax.keyword.has_value());
 }
+
+TEST_CASE("Native typography honors the effective atlas default and font multiplier", "[unit][editor][gui][theme][accessibility]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto &io = ImGui::GetIO();
+    auto *const font = io.Fonts->Fonts.front();
+    REQUIRE(font->FontSize == 13.0F);
+    io.FontDefault = GENERATE(true, false) ? font : nullptr;
+    Theme::Apply(ImGui::GetStyle());
+    const auto padding = ImGui::GetStyle().FramePadding.x;
+    for (const float multiplier : {1.0F, 0.5F, 2.0F, 1.0F}) {
+        font->Scale = multiplier;
+        Theme::ApplyUiScale(100, 1.0F);
+        imgui.BeginFrame();
+        ImGui::Begin("Effective typography", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        CHECK(ImGui::GetFontSize() == std::max(16.0F, font->FontSize * multiplier));
+        CHECK(ImGui::GetStyle().FramePadding.x == padding);
+        ImGui::End();
+        imgui.EndFrame();
+    }
+}
