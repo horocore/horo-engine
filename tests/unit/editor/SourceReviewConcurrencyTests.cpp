@@ -766,6 +766,12 @@ namespace {
             REQUIRE(open.Documents().Edit(identity.instance, {source.Revision(), 0, 0, "authored "}).HasValue());
             expected = SourceTransactionFeedback::Conflict;
         }
+        SECTION("Cancellation while checking the moved payload restores the original before closing its document") {
+            files.onPayloadCheck = [&] {
+                lifetime.RequestCancellation();
+            };
+            expected = SourceTransactionFeedback::Cancelled;
+        }
         SECTION("A failed directory durability check restores the original path") {
             files.failAfterCommit = true;
             expected = SourceTransactionFeedback::ApplyFailed;
@@ -802,6 +808,12 @@ namespace {
         }
         CHECK(reviews.Status().feedback == expected);
         const auto trash = project.directory / ".horo/local/trash";
+        if (expected == SourceTransactionFeedback::Cancelled) {
+            CHECK(lifetime.Token().IsCancellationRequested());
+            CHECK(source.IsCurrent());
+            CHECK_FALSE(reviews.Status().audit);
+            CHECK_FALSE(reviews.Status().canUndo);
+        }
         if (files.failEveryDirectorySync) {
             CHECK(open.DocumentRegistry().Find(identity.instance) == identity);
             std::ifstream original(native, std::ios::binary);

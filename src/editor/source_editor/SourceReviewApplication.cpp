@@ -844,7 +844,10 @@ namespace Horo::Editor {
         bool closed{};
         if (moved.durable)
             receipt.payloadIdentity = TrashFileIdentity(files, saved);
-        if (receipt.payloadIdentity && deletion.source.IsCurrent()) {
+        // As in grouped moves, cancellation still rolls the path back until document publication begins.
+        if (lifetime.IsCancellationRequested()) {
+            feedback_ = Feedback::Cancelled;
+        } else if (receipt.payloadIdentity && deletion.source.IsCurrent()) {
             try {
                 closed = open->CloseDocument(identity.instance).HasValue();
             } catch (const std::bad_alloc &) {
