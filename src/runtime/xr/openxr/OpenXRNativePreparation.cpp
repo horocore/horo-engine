@@ -29,11 +29,10 @@ namespace Horo::XR::OpenXRInternal {
                 return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightInvalid));
             if (selection.cancellationRequested)
                 return Result<void>::Failure(MakeError(XRErrors::LoaderPreflightCancelled));
-            if (!selection.admittedLoaderVersions.minimum.IsValid() || !selection.admittedLoaderVersions.maximum.IsValid() ||
-                selection.admittedLoaderVersions.minimum > selection.admittedLoaderVersions.maximum ||
-                request.requestedApi < selection.admittedLoaderVersions.minimum ||
-                request.requestedApi > selection.admittedLoaderVersions.maximum || request.requestedApi.major != 1 ||
-                request.requestedApi.minor > XR_VERSION_MINOR(XR_CURRENT_API_VERSION))
+            const auto &versions = selection.admittedLoaderVersions;
+            if (!versions.minimum.IsValid() || !versions.maximum.IsValid() || versions.minimum.major != versions.maximum.major ||
+                versions.minimum > versions.maximum || request.requestedApi < versions.minimum || request.requestedApi > versions.maximum ||
+                request.requestedApi.major != 1 || request.requestedApi.minor > XR_VERSION_MINOR(XR_CURRENT_API_VERSION))
                 return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible));
             if (const bool developerOverride = selection.runtimeSelection == XRRuntimeSelectionPolicy::ApprovedDeveloperOverride;
                 developerOverride != selection.developerOverrideApproved ||

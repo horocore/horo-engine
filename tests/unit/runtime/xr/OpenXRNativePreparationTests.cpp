@@ -287,6 +287,9 @@ namespace Horo::Tests::OpenXR {
         SECTION("unsupported compiled API") {
             discovery.requestedApi = {2, 0, 0};
         }
+        SECTION("the admitted loader interval crosses a major version") {
+            discovery.selection.admittedLoaderVersions.maximum = {2, 0, 0};
+        }
         SECTION("unapproved developer selection") {
             discovery.selection.runtimeSelection = XRRuntimeSelectionPolicy::ApprovedDeveloperOverride;
         }
