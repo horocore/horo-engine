@@ -90,6 +90,22 @@ namespace {
             Draw(pane);
         }
 
+        /** @brief Select the last visible row through the shared table's actual hit area. */
+        void SelectLastRow(GlobalDockNetworkPane &pane) {
+            auto &tables = ImGui::GetCurrentContext()->Tables;
+            REQUIRE(tables.GetAliveCount() == 1);
+            auto *table = tables.GetByIndex(0);
+            REQUIRE(table);
+            auto &io = ImGui::GetIO();
+            io.AddMousePosEvent(table->OuterRect.Min.x + 10, (table->RowPosY1 + table->RowPosY2) * 0.5F);
+            Draw(pane);
+            io.AddMouseButtonEvent(0, true);
+            Draw(pane);
+            io.AddMouseButtonEvent(0, false);
+            Draw(pane);
+            Draw(pane);
+        }
+
         std::string visibleText;
         EngineDataBus engineEvents;
         EditorDataBus editorEvents;
@@ -455,18 +471,7 @@ TEST_CASE("Object inspection refreshes details by exact occurrence through row c
     CHECK(harness.visibleText.find("14:84:1") != std::string::npos);
     CHECK(harness.visibleText.find("Dormant") != std::string::npos);
     CHECK(harness.visibleText.find("0x40") != std::string::npos);
-    auto &tables = ImGui::GetCurrentContext()->Tables;
-    REQUIRE(tables.GetAliveCount() == 1);
-    auto *table = tables.GetByIndex(0);
-    REQUIRE(table);
-    auto &io = ImGui::GetIO();
-    io.AddMousePosEvent(table->OuterRect.Min.x + 10, (table->RowPosY1 + table->RowPosY2) * 0.5F);
-    harness.Draw(pane);
-    io.AddMouseButtonEvent(0, true);
-    harness.Draw(pane);
-    io.AddMouseButtonEvent(0, false);
-    harness.Draw(pane);
-    harness.Draw(pane);
+    harness.SelectLastRow(pane);
     INFO(harness.visibleText);
     REQUIRE(harness.visibleText.find("Unknown descriptor") != std::string::npos);
     CHECK(harness.visibleText.find("47351") != std::string::npos);
@@ -497,4 +502,136 @@ TEST_CASE("Object inspection refreshes details by exact occurrence through row c
     REQUIRE(service.Publish(source));
     harness.Draw(pane);
     CHECK(harness.visibleText.find("14:84:2") == std::string::npos);
+}
+
+TEST_CASE("RPC source navigation requires the selected live redacted occurrence", "[unit][editor][gui][network][rpc_source]") {
+    using namespace Horo::Network;
+
+    struct Navigation final : Application::INetworkRpcNavigation {
+        std::optional<Application::NetworkRpcSelection> selected;
+
+        bool Reveal(const Application::NetworkRpcSelection &selection) override {
+            selected = selection;
+            return true;
+        }
+    } navigation;
+
+    struct QuerySource final : Application::INetworkDebuggerQuery {
+        Application::NetworkDebuggerProjection live;
+        mutable unsigned queries{};
+        bool replaceOnClick{};
+
+        Application::NetworkDebuggerProjection Query() const override {
+            auto result = live;
+            if (replaceOnClick && ++queries > 1)
+                ++result.snapshot.source.sceneGeneration;
+            return result;
+        }
+    } query;
+
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(42, 1, true));
+    const auto source = service.Producer().Source();
+    NetworkRpcEvent event{ConnectionHandle::Create(3, 5).Value(),
+                          6,
+                          42,
+                          NetworkPeerId::Create(15).Value(),
+                          RpcDirection::ClientToAuthority,
+                          DeliveryPolicy::ReliableOrdered,
+                          RpcId::Create(81).Value(),
+                          NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(23).Value(), 56, 9).Value(),
+                          3,
+                          NetworkRpcPhase::Receive,
+                          NetworkRpcOutcome::Duplicate};
+    bool expected = false;
+    bool stale = false;
+    bool authorized = true;
+    SECTION("localized duplicate") {
+        REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+        REQUIRE(harness.localization.ActivatePrepared());
+        expected = true;
+    }
+    SECTION("rate limit after decoding") {
+        event.outcome = NetworkRpcOutcome::Rate;
+        expected = true;
+    }
+    SECTION("permission denial") {
+        event.outcome = NetworkRpcOutcome::Permission;
+        expected = true;
+    }
+    SECTION("unavailable target") {
+        event.outcome = NetworkRpcOutcome::Target;
+        expected = true;
+    }
+    SECTION("early rejection has no decoded identity") {
+        event.id = {};
+        event.object = {};
+        event.invocation = 0;
+        event.outcome = NetworkRpcOutcome::Rate;
+    }
+    SECTION("invalid payload") {
+        event.outcome = NetworkRpcOutcome::Invalid;
+    }
+    SECTION("no capability") {
+        authorized = false;
+    }
+    SECTION("old revision") {
+        stale = true;
+    }
+    bool replaceOnClick = false;
+    SECTION("scene replacement during activation") {
+        replaceOnClick = true;
+    }
+    REQUIRE(service.Producer().Observe(source, event));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    query.live = service.Query();
+    REQUIRE_FALSE(harness.localization.Get("editor", "workspace.global_dock.network.call.source").starts_with("[missing:"));
+    const std::array endpoints{GlobalDockNetworkPane::Endpoint{.query = &query, .rpcNavigation = authorized ? &navigation : nullptr}};
+    REQUIRE(pane.AttachSources(endpoints));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "rpc_log");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    ImGuiWindow *details{};
+    for (auto *window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::strstr(window->Name, "##NetworkDetails"))
+            details = window;
+    REQUIRE(details);
+    REQUIRE_FALSE(navigation.selected);
+    if (stale)
+        ++query.live.snapshot.revision;
+    query.replaceOnClick = replaceOnClick;
+    ImGui::ActivateItemByID(details->GetID("NetworkRpcSource"));
+    harness.Draw(pane);
+    if (replaceOnClick)
+        REQUIRE(query.queries == 2);
+    REQUIRE(navigation.selected.has_value() == expected);
+    if (expected) {
+        const auto &selected = *navigation.selected;
+        CHECK(selected.source == source);
+        CHECK(selected.revision == pane.Projection().snapshot.revision);
+        CHECK(selected.ordinal == 1);
+        CHECK(selected.event.id == event.id);
+        CHECK(selected.event.object == event.object);
+        CHECK(selected.event.connection == event.connection);
+        CHECK(selected.event.peerSessionGeneration == event.peerSessionGeneration);
+        CHECK(selected.event.invocation == event.invocation);
+        CHECK(selected.event.outcome == event.outcome);
+        REQUIRE(selected.Matches(query.live));
+        query.live.state = Application::NetworkDebuggerState::Disabled;
+        CHECK_FALSE(selected.Matches(query.live));
+        query.live.state = Application::NetworkDebuggerState::Stale;
+        CHECK_FALSE(selected.Matches(query.live));
+        query.live.state = Application::NetworkDebuggerState::Live;
+        ++query.live.snapshot.rpcEvents.records[0].invocation;
+        CHECK_FALSE(selected.Matches(query.live));
+    }
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    pane.Detach();
+    harness.Draw(pane);
+    CHECK_FALSE(details->Active);
 }

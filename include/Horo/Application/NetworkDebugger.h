@@ -80,6 +80,28 @@ namespace Horo::Application {
                                           Network::NetworkSessionGeneration session, Network::NetworkObjectId object, bool authored) = 0;
     };
 
+    /** @brief Redacted RPC occurrence pinned to one publication and its one-based history ordinal. */
+    struct NetworkRpcSelection final {
+        Network::NetworkDiagnosticSource source;
+        std::uint64_t revision{};
+        std::uint64_t ordinal{};
+        Network::NetworkRpcEvent event;
+
+        /** @brief Match all redacted metadata at the original ordinal in an exact live publication.
+         * @param projection Current application query result. @return False for malformed, unavailable or superseded evidence. */
+        [[nodiscard]] bool Matches(const NetworkDebuggerProjection &projection) const noexcept;
+    };
+
+    /** @brief Optional editor host capability. Only the host can resolve an approved RPC declaration to source. */
+    class INetworkRpcNavigation {
+    public:
+        virtual ~INetworkRpcNavigation() = default;
+        /** @brief Revalidate current evidence and authorization, then resolve the exact RpcId in the active host registry.
+         * @param selection Borrowed immutable selection. Never infer a source from the peer, object or a path in payload data.
+         * @return False for stale evidence, denied access, unknown declarations or unavailable source mappings. */
+        [[nodiscard]] virtual bool Reveal(const NetworkRpcSelection &selection) = 0;
+    };
+
     /** @brief Read-only capability injected into the Net pane. */
     class INetworkDebuggerQuery {
     public:

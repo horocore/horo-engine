@@ -688,6 +688,13 @@ namespace Horo::Editor {
             } else if constexpr (std::is_same_v<T, Network::NetworkObjectRecord>) {
                 DrawObjectDetails(width, context, r);
             } else if constexpr (std::is_same_v<T, Network::NetworkRpcEvent>) {
+                auto *navigation = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].rpcNavigation;
+                const Application::NetworkRpcSelection target{selection_->source, selection_->revision, selection_->ordinal, r};
+                if (navigation && target.Matches(projection_) &&
+                    Ui::TextLink("NetworkRpcSource", text("call.source").c_str(), context.theme.fonts.sansCompact,
+                                 Theme::TextPx::Label()) &&
+                    target.Matches(query_->Query()))
+                    (void)navigation->Reveal(target);
                 field("field.session", r.peerSessionGeneration);
                 field("field.sender", r.sender.Value());
                 field(r.phase == Network::NetworkRpcPhase::Execute ? "field.execution_tick" : "field.receipt_tick", r.tick);

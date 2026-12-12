@@ -4277,6 +4277,7 @@
     "workspace.global_dock.network.field.rpc_id": {"text": "RPC kimliği"},
     "workspace.global_dock.network.call.rejected": {"text": "Reddedildi"},
     "workspace.global_dock.network.call.queued": {"text": "Kuyruğa alındı"},
+    "workspace.global_dock.network.call.source": {"text": "RPC kaynağı"},
     "workspace.global_dock.network.call.duplicate": {"text": "Yinelenen çağrı"},
     "workspace.global_dock.network.call.rate": {"text": "Hız sınırı aşıldı"},
     "workspace.global_dock.network.call.permission": {"text": "İzin reddedildi"},

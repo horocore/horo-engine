@@ -4277,6 +4277,7 @@
     "workspace.global_dock.network.field.rpc_id": {"text": "RPC identifier"},
     "workspace.global_dock.network.call.rejected": {"text": "Rejected"},
     "workspace.global_dock.network.call.queued": {"text": "Queued"},
+    "workspace.global_dock.network.call.source": {"text": "RPC source"},
     "workspace.global_dock.network.call.duplicate": {"text": "Duplicate invocation"},
     "workspace.global_dock.network.call.rate": {"text": "Rate limited"},
     "workspace.global_dock.network.call.permission": {"text": "Permission denied"},

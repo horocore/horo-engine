@@ -33,6 +33,7 @@ namespace Horo::Editor {
             Application::INetworkDebuggerControl *control{};
             Application::INetworkPreviewControl *preview{};
             Application::INetworkObjectNavigation *navigation{};
+            Application::INetworkRpcNavigation *rpcNavigation{};
         };
 
         /** @brief Bind an ordered preview roster. A source change takes effect on the next frame.
