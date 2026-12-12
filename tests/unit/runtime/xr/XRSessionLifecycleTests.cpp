@@ -539,8 +539,10 @@ namespace Horo::XR {
             REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::Started).HasValue());
             REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::Started).HasValue());
             const auto allocations = Horo::Tests::AllocationProbe::Count();
-            REQUIRE(lifecycle.Admit(session, false).HasValue());
-            REQUIRE(Horo::Tests::AllocationProbe::Count() == allocations);
+            const auto admitted = lifecycle.Admit(session, false);
+            const auto after = Horo::Tests::AllocationProbe::Count();
+            REQUIRE(admitted.HasValue());
+            REQUIRE(after == allocations);
             RequireFailureIdentity(lifecycle.Admit(session, true), XRErrors::OperationUnavailable);
             REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::BecameVisible).HasValue());
             REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::BecameFocused).HasValue());

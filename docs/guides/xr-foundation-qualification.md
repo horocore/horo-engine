@@ -48,6 +48,22 @@ and SDK were absent. The four backend-neutral suites passed all 182 CTests
 use the XR-disabled build directory in the commands above and omit
 `HoroXROpenXRTests` from the target list and test filter.
 
+On 2026-12-12, a Linux x86-64 build with GCC 14.2.0, CMake 3.31.10,
+Release flags `-O0 -DNDEBUG` and `HORO_BUILD_XR_OPENXR=OFF` passed all 246
+backend-neutral CTests (75 Core, 33 API, 115 Runtime and 23 Input Bindings).
+The Core and Runtime suites also passed with successful assertions printed.
+This second run detects allocation probes that accidentally include reporter
+work. Run it from the build directory after building the four targets above.
+
+```sh
+ctest -R "^HoroXR(Core|Api|Runtime|ActionBinding)Tests::" --timeout 20 --no-tests=error --output-on-failure
+./tests/HoroXRCoreTests -s -r compact
+./tests/HoroXRRuntimeTests -s -r compact
+```
+
+This Linux run used deterministic fixtures. Native dispatch, hardware behavior
+and optimized frame timings remain unmeasured by this run.
+
 ## Open release evidence
 
 These rows record evidence outside this foundation run. The release qualification owner

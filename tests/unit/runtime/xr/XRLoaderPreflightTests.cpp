@@ -224,11 +224,15 @@ namespace Horo::XR {
             const auto evidence = AvailableEvidence();
             const auto before = Tests::AllocationProbe::Count();
             const auto result = CreateXRLoaderPreflightSnapshot(request, evidence);
+            const auto formed = Tests::AllocationProbe::Count();
             REQUIRE(result.HasValue());
-            REQUIRE(
-                ValidateXRLoaderPreflight(result.Value(), request.attempt, request.backend, request.installRecord, request.productProfile)
-                    .HasValue());
-            CHECK(Tests::AllocationProbe::Count() == before);
+            CHECK(formed == before);
+            const auto validating = Tests::AllocationProbe::Count();
+            const auto valid =
+                ValidateXRLoaderPreflight(result.Value(), request.attempt, request.backend, request.installRecord, request.productProfile);
+            const auto validated = Tests::AllocationProbe::Count();
+            REQUIRE(valid.HasValue());
+            CHECK(validated == validating);
         }
     }  // namespace
 }  // namespace Horo::XR
