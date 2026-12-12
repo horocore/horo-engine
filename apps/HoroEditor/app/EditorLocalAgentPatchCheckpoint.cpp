@@ -86,13 +86,17 @@ namespace Horo::Editor {
             return result;
         }
 
-        /** @brief Matches original allowed paths to immutable snapshots explicitly supplied by the current workspace. */
+        /** @brief Open documents can block structural destinations without extending the checkpoint's file grants. */
         std::vector<SourcePathObservation> Observe(const std::vector<SourceDocumentId> &paths,
-                                                   const std::span<const SourceDocumentSnapshot> sources) {
+                                                   const std::span<const SourceDocumentSnapshot> sources,
+                                                   const std::span<const EditorPatchFileCard> cards) {
+            const bool hasDestination = std::ranges::any_of(cards, [](const auto &card) {
+                return card.kind == EditorPatchFileKind::Create || card.kind == EditorPatchFileKind::Rename;
+            });
             std::vector<SourcePathObservation> observations;
             for (const auto &source : sources) {
                 const auto path = source.Identity().key.source;
-                if (std::ranges::find(paths, path) != paths.end())
+                if (hasDestination || std::ranges::find(paths, path) != paths.end())
                     observations.push_back({path, source});
             }
             return observations;
@@ -148,7 +152,7 @@ namespace Horo::Editor {
             if (proposal.HasError())
                 return LoadResult::Failure(proposal.ErrorValue());
             auto cards = DescribeEditorPatchFiles(proposal.Value());
-            auto observations = Observe(envelope.paths, sources);
+            auto observations = Observe(envelope.paths, sources, cards);
             if (files)
                 ObserveEditorPatchDestinations(cards, root, *files, observations, stop);
             auto planned = PlanRecoveredWorkspaceEdits(proposal.Value(), policy.Value(), observations);

@@ -126,6 +126,47 @@ namespace {
         CHECK(readDisk("b.cpp") == "base");
     }
 
+    TEST_CASE("Restoring a structural review respects drafts opened after the checkpoint", "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        const auto original = workspace.Snapshots();
+        const auto &root = workspace.project.directory;
+        const auto lifetime = workspace.lifetime.Token();
+        const std::array paths{SourceDocumentId::Parse("new.cpp").Value()};
+        const EditorPatchReviewFiles destination{paths, root, workspace.files, lifetime};
+        const auto patch = GENERATE(R"({"version":1,"files":[{"kind":"create","path":"new.cpp","text":"generated"}]})",
+                                    R"({"version":1,"files":[{"kind":"rename","path":"a.cpp","destination":"new.cpp","hunks":[]}]})");
+        auto offered = PrepareEditorLocalPatchReview(patch, {{original[0]}, "test", 1}, workspace.policy.Project(), 1, &destination);
+        REQUIRE(offered.HasValue());
+        auto review = std::move(offered).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
+                    .HasValue());
+
+        const auto directory = root / "new.cpp";
+        REQUIRE(std::filesystem::create_directory(directory));
+        const auto identity = workspace.project.Identity("new.cpp/user.cpp", 3);
+        const auto draft = workspace.documents.StageNew(identity, directory / "user.cpp", "private draft");
+        REQUIRE(draft.HasValue());
+        REQUIRE(std::filesystem::remove(directory));
+        const std::array sources{original[0], original[1], draft.Value()};
+        const auto blocked = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), sources, lifetime, &workspace.files);
+        REQUIRE(blocked.HasError());
+        CHECK(blocked.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
+        CHECK(draft.Value().IsCurrent());
+        CHECK(draft.Value().Text() == "private draft");
+        CHECK_FALSE(std::filesystem::exists(directory));
+
+        REQUIRE(workspace.documents.Close(identity.instance).HasValue());
+        const auto retry = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime, &workspace.files);
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        CHECK(retry.Value()->decisions.Encode() == review.decisions.Encode());
+        CHECK(retry.Value()->offeredPaths == review.offeredPaths);
+        CHECK(original[0].IsCurrent());
+        CHECK(original[1].IsCurrent());
+        CHECK_FALSE(std::filesystem::exists(directory));
+    }
+
     /** @brief Drives the production workspace commands with isolated application service owners. */
     struct ReviewBuildWorkspace final {
         using Command = EditorWorkspaceViewCommand;
