@@ -1,7 +1,9 @@
-#include "editor/document/RuntimeSceneConversion.h"
 #include "editor/core/document/SceneDocument.h"
+#include "editor/document/RuntimeSceneConversion.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <limits>
 
 namespace Horo::Editor {
     namespace {
@@ -71,6 +73,28 @@ namespace Horo::Editor {
         CHECK(fixture.document.State() == absentState);
         REQUIRE(fixture.commands.Redo().HasValue());
         CHECK(fixture.Character() == original);
+    }
+
+    TEST_CASE("Character setup rejects an overflowing ground sweep before changing the document or redo history",
+              "[editor][character][authoring][ground-probe]") {
+        CharacterDocument fixture;
+        const auto original = fixture.Character();
+        auto changed = original;
+        changed.movement.maximumStepHeightMeters = 0.6F;
+        REQUIRE(fixture.commands.Execute(SetSceneObjectCharacterCommand{fixture.object, changed}).HasValue());
+        REQUIRE(fixture.commands.Undo().HasValue());
+        const auto state = fixture.document.State();
+
+        auto invalid = original;
+        invalid.movement.maximumStepHeightMeters = std::numeric_limits<float>::max() / 4.F;
+        invalid.movement.skinWidthMeters = std::numeric_limits<float>::max() / 2.F;
+        REQUIRE(std::isfinite(invalid.movement.maximumStepHeightMeters + invalid.movement.skinWidthMeters));
+        const auto rejected = fixture.commands.Execute(SetSceneObjectCharacterCommand{fixture.object, invalid});
+        CHECK(rejected.HasError());
+        CHECK(fixture.document.State() == state);
+        CHECK(fixture.Character() == original);
+        REQUIRE(fixture.commands.Redo().HasValue());
+        CHECK(fixture.Character() == changed);
     }
 
     TEST_CASE("Optional component command family preserves mixed remove restore and ordinary add undo", "[editor][character][authoring]") {

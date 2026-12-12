@@ -15,7 +15,7 @@
 
 namespace Horo::Character::Detail {
     constexpr float GroundNormalTolerance = 1.0e-5F;
-    constexpr float GroundDistanceTolerance = 1.0e-5F;
+    constexpr float GroundDistanceTolerance = CharacterGroundDistanceToleranceMeters;
 
     /** @brief Provides the stable response rank used by the Character sweep reducer. */
     [[nodiscard]] std::uint8_t SweepResponseRank(const Physics::PhysicsQueryResponse response) noexcept {
@@ -366,12 +366,6 @@ namespace Horo::Character::Detail {
                Math::Dot(*command.desiredVelocityMetersPerSecond, up) <= GroundNormalTolerance;
     }
 
-    /** @brief Computes the bounded downward probe length from the controller's snap policy. */
-    [[nodiscard]] float GroundProbeDistance(const CharacterControllerDescriptor &descriptor) noexcept {
-        const float snapDistance = descriptor.maximumStepHeightMeters + descriptor.skinWidthMeters;
-        return snapDistance + descriptor.skinWidthMeters + GroundDistanceTolerance;
-    }
-
     /** @brief Finds a stable walkable support hit from one sorted downward probe. */
     [[nodiscard]] std::optional<CharacterSweepHit> SelectGroundHit(const CharacterSweepProbeResult &evidence,
                                                                    const CharacterControllerDescriptor &descriptor) {
@@ -445,7 +439,8 @@ namespace Horo::Character::Detail {
                                                  position,
                                                  descriptor.up,
                                                  down,
-                                                 GroundProbeDistance(descriptor),
+                                                 CharacterGroundProbeDistance(descriptor.maximumStepHeightMeters,
+                                                                              descriptor.skinWidthMeters),
                                                  descriptor.collisionProfile,
                                                  descriptor.queryChannel,
                                                  impl.settings.Values().work.maximumMovementIterations,

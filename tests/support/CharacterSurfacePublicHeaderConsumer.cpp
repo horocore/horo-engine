@@ -2,10 +2,12 @@
 #include "Horo/Physics/CharacterClearanceQuery.h"
 #include "Horo/Physics/CharacterControllerContracts.h"
 #include "Horo/Physics/CharacterDebugSnapshot.h"
+#include "Horo/Physics/CharacterPolicies.h"
 #include "Horo/Physics/CharacterWorld.h"
 
 #include <type_traits>
 
+static_assert(Horo::Character::CharacterGroundProbeDistance(0.5F, 0.25F) == 1.F + Horo::Character::CharacterGroundDistanceToleranceMeters);
 static_assert(std::is_trivially_copyable_v<Horo::Character::CharacterGroundSurfaceFact>);
 static_assert(std::is_same_v<decltype(Horo::Character::CharacterMovementResult{}.gravityVelocityMetersPerSecond), Horo::Math::Vec3>);
 static_assert(std::is_trivially_copyable_v<Horo::Character::CharacterCollisionSelectors>);

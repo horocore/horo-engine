@@ -617,6 +617,15 @@ Step down:
 - if a valid ground is found, snap to it
 - preserve momentum if the drop is significant
 
+Character setup, including disabled components, and resident controller admission
+require a finite ground probe distance. The shared `CharacterGroundProbeDistance`
+in `CharacterPolicies.h` adds step height, skin width twice and the support
+tolerance of 0.00001 m in that order using binary32. The downward sweep uses
+the same calculation. Existing scenes whose extreme values overflow the probe
+must reduce step height or skin width before activation. The schema and struct
+layout are unchanged. Rebuild PhysicsModel, Physics and dependent Scene and
+editor consumers when adopting the new inline helper.
+
 The CHR-002.4 implementation uses `maximumStepHeightMeters` as the maximum
 physical rise and downward snap, excluding the maintained skin gap. A zero limit
 disables ascent and drop snapping while retaining touching-floor classification.

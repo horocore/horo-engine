@@ -73,6 +73,10 @@ namespace Horo::Runtime {
             !ValidCollision(component.collision, component.enabled))
             return Result<void>::Failure(
                 MakeError(Physics::PhysicsErrors::DescriptorInvalid, "Character component geometry, policy, or binding is invalid."));
+        const auto &movement = component.movement;
+        if (!std::isfinite(Character::CharacterGroundProbeDistance(movement.maximumStepHeightMeters, movement.skinWidthMeters)))
+            return Result<void>::Failure(
+                MakeError(Physics::PhysicsErrors::DescriptorInvalid, "Character step height and skin width overflow the ground probe."));
         return Result<void>::Success();
     }
 }  // namespace Horo::Runtime

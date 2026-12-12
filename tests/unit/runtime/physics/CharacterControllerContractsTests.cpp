@@ -90,6 +90,16 @@ namespace Horo::Character {
             return Result<CharacterOverlapProbeResult>::Success({});
         }
 
+        TEST_CASE("Character descriptor requires a representable full ground probe distance",
+                  "[physics][character][validation][ground-probe]") {
+            auto descriptor = Descriptor();
+            descriptor.maximumStepHeightMeters = std::numeric_limits<float>::max() / 4.F;
+            descriptor.skinWidthMeters = std::numeric_limits<float>::max() / 4.F;
+            REQUIRE(ValidateCharacterControllerDescriptor(descriptor).HasValue());
+            descriptor.skinWidthMeters = std::numeric_limits<float>::max() / 2.F;
+            RequireError(ValidateCharacterControllerDescriptor(descriptor), CharacterErrors::DescriptorInvalid);
+        }
+
         TEST_CASE("Character Physics query contexts require the complete current snapshot identity",
                   "[physics][character][query][validation]") {
             const auto descriptor = Descriptor();

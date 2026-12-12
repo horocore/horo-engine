@@ -76,6 +76,9 @@ namespace Horo::Character {
                 !IsFiniteNonNegative(descriptor.maximumSlopeDegrees) || descriptor.maximumSlopeDegrees > 90 ||
                 !IsFiniteNonNegative(descriptor.jumpSpeedMetersPerSecond))
                 return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
+            if (!std::isfinite(CharacterGroundProbeDistance(descriptor.maximumStepHeightMeters, descriptor.skinWidthMeters)))
+                return Result<void>::Failure(
+                    MakeError(CharacterErrors::DescriptorInvalid, "Character step height and skin width overflow the ground probe."));
             if (descriptor.steepSlopePolicy != CharacterSteepSlopePolicy::Stop &&
                 descriptor.steepSlopePolicy != CharacterSteepSlopePolicy::Slide)
                 return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
