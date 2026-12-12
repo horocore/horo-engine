@@ -1958,6 +1958,9 @@ horo_configure_target_header_boundary(HoroEditorPCGDocumentSessions PUBLIC_HEADE
     Horo/Editor/PCGPreviewSession.h
 )
 horo_configure_target_header_boundary(HoroEditorPCGWorkspaceModelInternal)
+horo_configure_target_header_boundary(HoroEditorAudioAuthoring PUBLIC_HEADERS
+    Horo/Editor/AdaptiveMusicDocument.h
+)
 horo_configure_target_header_boundary(HoroEditorAudioPreview PUBLIC_HEADERS
     Horo/Editor/AudioEditorDocument.h
     Horo/Editor/AudioComponentPreview.h

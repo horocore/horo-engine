@@ -6,3 +6,13 @@ target_compile_features(HoroEditorAudioPreview PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorAudioPreview PUBLIC
     HoroEngine::AudioFrontend HoroEngine::AudioSceneModel HoroEngine::AssetCatalog
     HoroEngine::WorkspaceCommandContracts)
+
+# Document editing uses the editor history owner. The isolated playback preview has no history dependency.
+if(TARGET HoroEditorSemanticHistory)
+    add_library(HoroEditorAudioAuthoring STATIC editor/audio/AdaptiveMusicDocument.cpp)
+    add_library(HoroEngine::EditorAudioAuthoring ALIAS HoroEditorAudioAuthoring)
+    target_compile_features(HoroEditorAudioAuthoring PUBLIC cxx_std_20)
+    target_link_libraries(HoroEditorAudioAuthoring
+        PUBLIC HoroEngine::AudioCommands HoroEngine::WorkspaceCommandContracts
+        PRIVATE HoroEngine::EditorSemanticHistory)
+endif()

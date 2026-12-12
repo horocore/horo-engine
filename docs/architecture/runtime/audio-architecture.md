@@ -2035,6 +2035,18 @@ destination segment, fallback, lead and rule ID. Gameplay or the package
 retains state, values and submission. Audio owns media admission and sample
 scheduling.
 
+For AUD-015.7, the full headless editor build exposes
+`HoroEngine::EditorAudioAuthoring`. Its `AdaptiveMusicDocument` replaces
+existing states, segments with synchronized stems, parameters and transition
+rules by stable ID. A candidate must validate as a complete definition before
+publication. The editor retains up to 64 semantic changes within a 1 MiB
+history budget. Undo and redo issue new revisions, so a previous preview cannot
+be mistaken for current evidence. Simulation runs `SelectAdaptiveMusicRule`
+and a disposable `AudioMusicTransitionScheduler` against the supplied clock
+and authored boundary window. It reports the active rule and frame without
+submitting transport commands or mutating the score. The host owns persistence,
+visualization and actual playback.
+
 `BuildAdaptiveMusicRemix` prepares one complete control-side gain snapshot.
 Each stem requires a separate voice or bus gain before summation. A summed
 `AudioMusicStemGroup` cannot expose individual gains. The host retains all

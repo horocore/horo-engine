@@ -17,3 +17,11 @@ horo_register_catch_test(HoroAudioEditorPreviewTests LABELS "unit;audio;editor;h
 
 target_sources(HoroAudioFrontendPublicHeaderConsumer PRIVATE support/AudioFrontendPublicContract.cpp)
 target_sources(HoroEditorAudioPreviewPublicHeaderConsumer PRIVATE support/AudioEditorDocumentPublicContract.cpp)
+
+if(TARGET HoroEngine::EditorAudioAuthoring)
+    add_executable(HoroAudioAuthoringTests unit/runtime/audio/AdaptiveMusicDocumentTests.cpp)
+    target_compile_features(HoroAudioAuthoringTests PRIVATE cxx_std_20)
+    target_link_libraries(HoroAudioAuthoringTests PRIVATE HoroEngine::EditorAudioAuthoring)
+    add_dependencies(HoroAudioAuthoringTests HoroEditorAudioAuthoringPublicHeaderConsumer)
+    horo_register_catch_test(HoroAudioAuthoringTests LABELS "unit;audio;editor;headless")
+endif()

@@ -887,6 +887,8 @@ horo_allow_target_dependencies(TARGET HoroEditorBlackboardDocument
         HoroProjectMutationGuard HoroEditorSemanticHistory HoroEditorAuthoringSourceMergeInternal)
 horo_allow_target_dependencies(TARGET HoroEditorBlackboardSnapshotTypes
     DEPENDENCIES HoroAI HoroAssetIdentity HoroWorkspaceCommandContracts)
+horo_allow_target_dependencies(TARGET HoroEditorAudioAuthoring
+    DEPENDENCIES HoroAudioCommands HoroWorkspaceCommandContracts HoroEditorSemanticHistory)
 horo_allow_target_dependencies(TARGET HoroEditorMixerDocument
     DEPENDENCIES HoroAudioAuthoringModel HoroWorkspaceCommandContracts HoroEditorSemanticHistory)
 horo_allow_target_dependencies(TARGET HoroEditorAudioPreview
