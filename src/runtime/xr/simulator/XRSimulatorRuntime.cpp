@@ -221,16 +221,21 @@ namespace Horo::XR {
     }
 
     /** @copydoc XRSimulatorRuntime::SetControls */
-    Result<void> XRSimulatorRuntime::SetControls(const XRSimulatorStep &controls) {
+    Result<void> XRSimulatorRuntime::SetControls(const XRSimulatorStep &input) {
         using enum Horo::XR::XRSimulatorPlayback;
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         if (impl_->playback == Failed || impl_->playback == Stopped)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
-        if (impl_->replay || (!controls.executeFrame && impl_->pendingEvent))
+        if (impl_->replay || (!input.executeFrame && impl_->pendingEvent))
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (auto shape = ValidateXRSimulatorStep(controls); shape.HasError())
+        if (auto shape = ValidateXRSimulatorStep(input); shape.HasError())
             return shape;
+        // Keep the validated controls stable across the host's binding query.
+        const auto controls = input;
+        Impl::Operation operation{*impl_};
+        if (auto current = impl_->CheckBindings(); current.HasError())
+            return current;
         if (auto binding = impl_->ValidateControlBindings(controls, impl_->activeBindings); binding.HasError())
             return binding;
         const auto queued = controls.executeFrame ? impl_->pendingEvent : controls.event;

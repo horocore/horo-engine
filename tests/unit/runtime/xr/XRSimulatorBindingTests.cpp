@@ -28,6 +28,7 @@ namespace {
         bool shutdownOnReplacement{};
         bool reenterOnQuery{};
         mutable bool reentryDenied{};
+        XRSimulatorStep *editedOnQuery{};
 
         explicit BoundHost(std::string_view name = "gameplay.move", std::string_view scope = "editor.workspace")
             : action{Input::ActionId{std::string{name}}, Input::ActionValueType::Axis2D, Input::InputContextId{std::string{scope}}},
@@ -45,6 +46,8 @@ namespace {
         const XRActionBindingCoordinator *Query() const {
             if (throwQuery)
                 throw 1;
+            if (editedOnQuery)
+                editedOnQuery->actions[0].x = -1.0F;
             if (runtime && reenterOnQuery)
                 reentryDenied = runtime->Reset().HasError();
             if (runtime && shutdownOnQuery)
@@ -465,6 +468,54 @@ namespace {
         REQUIRE(host.runtime->Snapshot().cursor == 1);
     }
 
+    TEST_CASE("Simulator control admission withdraws retired bindings before staging new input",
+              "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
+        REQUIRE(host.runtime->ArmCapture().HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        auto next = host.Controls();
+        next.actions[0].x = 0.75F;
+        const auto *expected = &XRErrors::CapabilityStale;
+        SECTION("the binding coordinator shuts down") {
+            host.candidate->Shutdown();
+        }
+        SECTION("the binding query fails") {
+            host.throwQuery = true;
+            expected = &XRErrors::OperationUnavailable;
+        }
+        const auto rejected = host.runtime->SetControls(next);
+        REQUIRE(rejected.HasError());
+        CHECK(ErrorChainContains(rejected.ErrorValue(), expected->domain, expected->code));
+        CHECK(host.runtime->Controls().actions[0].x == 0.5F);
+        CHECK(host.runtime->Tracking() == nullptr);
+        const auto snapshot = host.runtime->Snapshot();
+        CHECK(snapshot.playback == XRSimulatorPlayback::Failed);
+        CHECK(snapshot.cursor == 1);
+        CHECK(snapshot.capture.state == XRSimulatorCaptureState::Partial);
+        CHECK(snapshot.capture.steps == 1);
+        host.throwQuery = false;
+        REQUIRE(host.runtime->Reset().HasValue());
+        REQUIRE(host.runtime->SetControls(next).HasValue());
+        REQUIRE(host.runtime->Step(Cutoff(1)).Value().consumed);
+        REQUIRE(host.runtime->Tracking());
+        REQUIRE(host.runtime->Tracking()->Actions().size() == 1);
+        CHECK(host.runtime->Tracking()->Actions().front().x == 0.75F);
+    }
+
+    TEST_CASE("Simulator control admission snapshots the input before querying its binding owner",
+              "[xr][simulator][bindings][lifecycle]") {
+        BoundHost host;
+        auto controls = host.Controls();
+        host.editedOnQuery = &controls;
+        host.reenterOnQuery = true;
+        REQUIRE(host.runtime->SetControls(controls).HasValue());
+        CHECK(host.reentryDenied);
+        CHECK(controls.actions[0].x == -1.0F);
+        CHECK(host.runtime->Controls().actions[0].x == 0.5F);
+    }
+
     TEST_CASE("Simulator capture admission withdraws stale action evidence before another input cutoff",
               "[xr][simulator][bindings][lifecycle]") {
         BoundHost host;
@@ -602,7 +653,13 @@ namespace {
         REQUIRE(host.reentryDenied);
         host.reenterOnQuery = false;
         host.shutdownOnQuery = true;
-        REQUIRE(host.runtime->Step(Cutoff(2)).HasError());
+        SECTION("while consuming input") {
+            REQUIRE(host.runtime->Step(Cutoff(2)).HasError());
+        }
+        SECTION("while staging input") {
+            REQUIRE(host.runtime->SetControls(host.Controls()).HasError());
+            CHECK(host.runtime->Controls().actionCount == 0);
+        }
         REQUIRE(host.runtime->Tracking() == nullptr);
         REQUIRE(host.runtime->Snapshot().playback == XRSimulatorPlayback::Stopped);
     }
