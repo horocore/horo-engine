@@ -114,6 +114,27 @@ namespace Horo::AI {
             CHECK(stale.Lifecycle().TerminalResult()->cancellationReason == AiTaskCancellationReason::AgentGenerationRetired);
         }
 
+        TEST_CASE("Deterministic AI harness rejects steps before start without changing the trace budget", "[unit][ai][harness]") {
+            const BlackboardSchema schema = SmallSchema();
+            HarnessFixture fixture;
+            DeterministicAiTaskHarness harness({schema.Identity(), 1});
+            const auto initialHash = harness.StateHash();
+            constexpr ScriptedAiTaskStep complete{AiTaskResumeReason::FixedTick, ScriptedTaskOutcome::Succeed};
+            auto rejected = complete;
+            SECTION("ordinary step") {}
+            SECTION("injected cancellation") {
+                rejected.fault = AiTaskHarnessFault::CancelBeforeResume;
+            }
+            ExpectError(harness.Apply(rejected, fixture.agent), AIErrors::TaskTransitionInvalid);
+            CHECK(harness.StateHash() == initialHash);
+            CHECK(harness.Lifecycle().State() == AiTaskState::Idle);
+
+            REQUIRE(harness.Start(fixture.Context()).HasValue());
+            CHECK(harness.Lifecycle().State() == AiTaskState::Running);
+            REQUIRE(harness.Apply(complete, fixture.agent).HasValue());
+            CHECK(harness.Lifecycle().State() == AiTaskState::Succeeded);
+        }
+
         TEST_CASE("Deterministic AI harness reports injected and exhausted capacity", "[unit][ai][harness]") {
             const BlackboardSchema schema = SmallSchema();
             HarnessFixture fixture;
