@@ -355,7 +355,7 @@ namespace Horo::XR::OpenXRInternal {
             const XrInteractionProfileSuggestedBinding info{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING, nullptr, profile.native, count,
                                                             suggestions.data()};
             result = dispatch_.suggest(native_.instance, &info);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeFailure("suggest bindings", result));
         }
         return Result<void>::Success();

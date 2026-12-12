@@ -88,6 +88,19 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR does not attach action sets after an unconfirmed binding suggestion", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        fixture.session.script.fail = "suggest";
+        fixture.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.Create().HasError());
+        CHECK(fixture.script.suggestions == 1);
+        CHECK(fixture.script.attaches == 0);
+        CHECK(fixture.script.liveSets == 0);
+        CHECK(fixture.script.liveActions == 0);
+        CHECK(fixture.owner.Profiles(fixture.session.Request().candidate).HasError());
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR rejects invalid paths missing dispatch stale generations and unfocused synchronization", "[xr][openxr][actions]") {
         ActionFixture fixture;
         SECTION("wrong-hand component path") {
