@@ -123,9 +123,9 @@ namespace Horo::Runtime {
             }
 
             Result<void> ValidatePublication() const override {
-                if (published_)
+                if (published_ || !state_)
                     return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
-                if (state_->closed || closed_)
+                if (state_->closed)
                     return Result<void>::Failure(
                         MakeError(state_->replaced ? W::CellAttachmentErrors::Stale : W::CellAttachmentErrors::Closed));
                 for (const auto &entry : candidates_) {
@@ -146,7 +146,7 @@ namespace Horo::Runtime {
             }
 
             void Publish() noexcept override {
-                if (published_ || closed_)
+                if (published_ || !state_ || state_->closed)
                     return;
                 for (const auto &entry : candidates_)
                     if (entry.candidate)
@@ -157,16 +157,17 @@ namespace Horo::Runtime {
             }
 
             void Shutdown() noexcept override {
-                if (closed_)
+                if (!state_)
                     return;
-                closed_ = true;
+                // Close this wrapper immediately, keeping byte leases alive through child retirement.
+                const auto retiring = std::move(state_);
                 for (auto iterator = candidates_.rbegin(); iterator != candidates_.rend(); ++iterator)
                     if (iterator->candidate)
                         iterator->candidate->Shutdown();
                 candidates_.clear();
-                if (state_->publication->owner == this) {
-                    state_->publication->active.clear();
-                    state_->publication->owner = nullptr;
+                if (retiring->publication->owner == this) {
+                    retiring->publication->active.clear();
+                    retiring->publication->owner = nullptr;
                 }
             }
 
@@ -212,7 +213,6 @@ namespace Horo::Runtime {
 
             std::vector<Entry> candidates_;
             mutable std::vector<SceneCellAttachmentStatus> status_;
-            bool closed_{};
             bool published_{};
         };
     }  // namespace

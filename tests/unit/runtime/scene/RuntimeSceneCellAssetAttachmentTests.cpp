@@ -213,6 +213,66 @@ namespace Horo::Runtime {
         }
     }
 
+    TEST_CASE("Retired terrain attachments release evicted bytes while replacement status remains current",
+              "[scene][cell_attachment][assets][lifetime]") {
+        Fixture fixture;
+        const auto world = W::CandidateTestSupport::Manifest();
+        const auto cell = W::CandidateTestSupport::Candidate(world);
+        const auto &row = cell.Payloads()[1];
+        REQUIRE(row.provider == W::StreamingCellProvider::Terrain);
+        const auto definition = SceneDefinitionBuilder{{1}, {1}}.Build().Value();
+        const auto revision = IdentityFrom<W::CellAttachmentRevision>(1);
+        SceneCellAttachmentContext context{definition.Id(), definition.Revision(), cell.Operation(), revision, 1, 1};
+        const auto manifest = [&](W::CellAttachmentRevision version) {
+            const W::CellAttachmentReference reference{row.provider, fixture.dependency.id, IdentityFrom<W::CellAttachmentSubresource>(1),
+                                                        version, row.version, W::StreamingCellPayloadRequirement::Required,
+                                                        fixture.digest, fixture.pin.Bytes().size()};
+            return W::CellAttachmentManifest::Create(cell, version, std::span{&reference, 1}, {1, reference.bytes}).Value();
+        };
+        AttachmentLifetime lifetime;
+        const auto prepare = [&](const W::CellAttachmentReference &, Assets::AssetPayloadLease, const RuntimeSceneDefinition &,
+                                 RuntimeSceneView) {
+            return Result<std::unique_ptr<SceneActivationCandidate>>::Success(std::make_unique<FeatureCandidate>(lifetime));
+        };
+        const SceneCellAttachmentProvider provider{row.provider, IdentityFrom<W::StreamingRuntimeServiceId>(1),
+                                                    IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
+        auto owner = SceneCellAttachmentParticipant::Create(context, manifest(revision), {provider}, {{fixture.dependency.id, fixture.pin}})
+                         .Value();
+        auto active = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
+        active->Publish();
+        auto pending = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
+
+        // A separate cache keeps the successor's allocation independent even when content is unchanged.
+        auto successorCache = Assets::AssetPayloadCache::Create(1, 1024 * 1024).Value();
+        const auto successorPin = successorCache->Admit(fixture.pin.Bytes()).Value();
+        context.manifestRevision = IdentityFrom<W::CellAttachmentRevision>(2);
+        auto replacement = manifest(context.manifestRevision);
+        REQUIRE(owner->Replace(context, std::move(replacement), {provider}, {{fixture.dependency.id, successorPin}}).HasValue());
+        W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Stale);
+        auto successor = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
+        successor->Publish();
+        pending->Publish();
+        CHECK(lifetime.publications == 2);
+
+        const auto retained = fixture.cache->ObserveRetainedPayloadBytes();
+        fixture.cache->Evict(fixture.digest);
+        fixture.pin = {};
+        REQUIRE(retained.Bytes() > 0);
+        active->Shutdown();
+        CHECK(retained.Bytes() > 0);
+        pending->Shutdown();
+        CHECK(retained.Bytes() == 0);
+        pending->Shutdown();
+        pending->Publish();
+        W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Closed);
+        CHECK(lifetime.shutdowns == 2);
+        CHECK(lifetime.publications == 2);
+        REQUIRE(owner->ActiveStatus().size() == 1);
+        CHECK(owner->ActiveStatus().front().reference.revision == context.manifestRevision);
+        successor->Shutdown();
+        CHECK(owner->ActiveStatus().empty());
+    }
+
     TEST_CASE("Cell asset attachment rejects invalid prepared resources", "[scene][cell_attachment][assets]") {
         Fixture fixture;
         REQUIRE(QueueRuntimeSceneCellAttachment(fixture.service, fixture.first, fixture.firstRequest, {},
