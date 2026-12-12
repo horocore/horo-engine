@@ -50,7 +50,10 @@ namespace Horo::Audio {
         float signedDistanceMetres{}; /**< Nonpositive inside, positive outside. */
     };
 
-    /** @brief One consistent control update for one source/listener mix and exact mixer generation. */
+    /** @brief One consistent control update for one source/listener mix and exact mixer generation.
+     * @details Each supplied identity must belong to this exact scene even on exit.
+     * A subject without regions may be omitted with an empty identity.
+     */
     struct AudioZoneTransition final {
         AudioSampleClock clock; /**< Running clock at the intended sample boundary. */
         AudioSceneContextHandle scene;

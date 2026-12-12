@@ -56,7 +56,7 @@ namespace Horo::Audio {
             if (region.targets.size() > transition.bindings.size())
                 return Capacity;
             const auto &identity = region.subject == AudioZoneSubject::Listener ? transition.listener : transition.source;
-            if (!identity.IsValid() || identity.context != transition.scene || identity != sample.identity ||
+            if (!identity.IsValid() || identity != sample.identity ||
                 region.shape != sample.shape || region.subject != sample.subject)
                 return StaleObservation;
             if (sample.controlUpdate == 0 || sample.controlUpdate > transition.controlUpdate ||
@@ -181,6 +181,13 @@ namespace Horo::Audio {
         if (transition.controlUpdate == 0 || transition.firstRequestId == 0 ||
             std::numeric_limits<std::uint64_t>::max() - transition.firstRequestId < transition.bindings.size() - 1U)
             return InvalidTransition;
+
+        // An exit still emits ramps even when there are no region samples to validate.
+        const auto validSubject = [&](const AudioSpatialIdentity &identity) {
+            return identity == AudioSpatialIdentity{} || (identity.IsValid() && identity.context == transition.scene);
+        };
+        if (!validSubject(transition.source) || !validSubject(transition.listener))
+            return StaleObservation;
 
         AudioParameterAutomation validation{transition.clock, transition.scene};
         std::array<Lane, MaximumScheduledAudioCommands> storage{};

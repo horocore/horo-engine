@@ -134,6 +134,41 @@ namespace Horo::Audio {
             REQUIRE(report.controlUpdate == 25);
         }
 
+        TEST_CASE("An unobserved zone subject from another scene cannot replace current ramps or overlay", "[audio][zones]") {
+            ZoneFixture f;
+            AudioZoneReport report;
+            REQUIRE(PrepareAudioZoneTransition(f.transition, f.batch, &report) == AudioZoneStatus::Ok);
+            f.transition.firstRequestId = 50;
+            SECTION("An old listener attempts to restore the outside mix after scene reuse") {
+                f.transition.zones = {};
+                ++f.transition.scene.generation;
+                f.transition.source.context = f.transition.scene;
+            }
+            SECTION("Source-only observations carry a listener from a different runtime") {
+                f.transition.zones = std::span(f.samples).last(1);
+                f.transition.listener.context.owner = AudioRuntimeId::Create(2).Value();
+            }
+            SECTION("Listener-only observations carry a source from another scene") {
+                f.transition.zones = std::span(f.samples).first(2);
+                ++f.transition.source.context.slot;
+            }
+            CHECK(PrepareAudioZoneTransition(f.transition, f.batch, &report) == AudioZoneStatus::StaleObservation);
+            CHECK(f.Ramp(0).requestId == 40);
+            CHECK(f.Ramp(1).requestId == 41);
+            CHECK(report.scene == f.scene);
+            CHECK(report.source == f.source);
+            CHECK(report.listener == f.listener);
+            CHECK(report.layerCount == 3);
+
+            // Subjects without regions may be omitted entirely.
+            if (f.transition.zones.empty() || f.transition.zones.front().subject == AudioZoneSubject::Source)
+                f.transition.listener = {};
+            else
+                f.transition.source = {};
+            f.Prepare();
+            CHECK(f.Ramp(0).requestId == 50);
+        }
+
         TEST_CASE("Nested environments clip child coverage to the complete ancestor chain", "[audio][zones]") {
             ZoneFixture f;
             auto &parent = f.samples[0];
