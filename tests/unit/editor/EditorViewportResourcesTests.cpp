@@ -20,8 +20,10 @@
 #include "../mcp/McpAuthorizationTestSupport.h"
 #include "EditorCommandMcpSession.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #endif
 
 namespace {
@@ -158,18 +160,25 @@ namespace {
             return capture_.Cancel(id);
         }
 
-        /** @brief Drive accepted staging without depending on a physical GPU. */
-        void CompleteFrame() {
-            const EditorGraphViewportImageCapture::Readback readback{nullptr, [](void *, std::uint64_t, RenderTimelinePoint,
+        /** @brief Submit the staging copy without observing its completion yet. */
+        void SubmitFrame() {
+            CHECK_FALSE(PollFrame());
+            REQUIRE(capture_.Pending());
+            capture_.Recorded();
+            capture_.Finish(true);
+        }
+
+        /** @brief Returns whether the renderer actually polled for pixels on this boundary. */
+        [[nodiscard]] bool PollFrame() {
+            bool polled = false;
+            const EditorGraphViewportImageCapture::Readback readback{&polled, [](void *owner, std::uint64_t, RenderTimelinePoint,
                                                                                  std::span<std::byte> pixels) {
+                *static_cast<bool *>(owner) = true;
                 std::ranges::fill(pixels, std::byte{0x42});
                 return Result<bool>::Success(true);
             }};
             capture_.Prepare(frontend_, Source(), readback);
-            REQUIRE(capture_.Pending());
-            capture_.Recorded();
-            capture_.Finish(true);
-            capture_.Prepare(frontend_, Source(), readback);
+            return polled;
         }
 
         Result<void> ExecutePreparedFrame(RenderFrameScope &, std::span<const RenderPassDescriptor>) override {
@@ -291,26 +300,53 @@ TEST_CASE("Approved viewport pixels are published through the workspace and with
     REQUIRE(viewport.CaptureRequests() == 1);
     const auto read = command("debug.get_image", started.at("result"));
     CHECK(execute(read).at("result").at("phase") == "pending");
-    viewport.CompleteFrame();
-    const auto delivery = submit(read);
-    const auto ready = client->Call(delivery);
-    REQUIRE(ready.HasValue());
-    CHECK(ready.Value().at("result").at("data") == "4242424242424242");
-    CHECK(client->Call(delivery).HasError());
+    viewport.SubmitFrame();
+    SECTION("Approved cancellation after submission prevents readback even if the copy completes") {
+        const auto cancel = command("debug.cancel_image", started.at("result"));
+        CHECK(client->Call(cancel).HasError());
+        CHECK(execute(read).at("result").at("phase") == "pending");
+        approve(cancel);
+        REQUIRE(execute(cancel).at("result").at("cancelled") == true);
+        CHECK_FALSE(viewport.PollFrame());
+        const auto cancelled = execute(read).at("result");
+        CHECK(cancelled.at("phase") == "cancelled");
+        CHECK_FALSE(cancelled.contains("data"));
+    }
+    SECTION("Completed pixels remain bound to the approved authored source") {
+        REQUIRE(viewport.PollFrame());
+        const auto delivery = submit(read);
+        const auto ready = client->Call(delivery);
+        REQUIRE(ready.HasValue());
+        CHECK(ready.Value().at("result").at("data") == "4242424242424242");
+        CHECK(client->Call(delivery).HasError());
 
-    const auto pendingDelivery = submit(read);
-    SECTION("Changing the camera withdraws prepared pixels before another render frame") {
-        workspace.ProcessCommand(navigate);
-        CHECK(client->Call(pendingDelivery).HasError());
-        CHECK(execute(read).at("result").at("phase") == "cancelled");
-    }
-    SECTION("Starting Play withdraws prepared authored viewport pixels") {
-        workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::StartPlay});
-        CHECK(client->Call(pendingDelivery).HasError());
-    }
-    SECTION("Workspace retirement withdraws prepared pixels") {
-        workspace.RevokeWorkspaceCommands();
-        CHECK(client->Call(pendingDelivery).HasError());
+        const auto pendingDelivery = submit(read);
+        SECTION("Changing the camera withdraws prepared pixels before another render frame") {
+            workspace.ProcessCommand(navigate);
+            CHECK(client->Call(pendingDelivery).HasError());
+            CHECK(execute(read).at("result").at("phase") == "cancelled");
+        }
+        SECTION("Starting Play withdraws prepared authored viewport pixels") {
+            workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::StartPlay});
+            CHECK(client->Call(pendingDelivery).HasError());
+        }
+        SECTION("An edit followed by Undo cannot restore queued pixels or their approval") {
+            const auto count = workspace.ViewModel().objects.size();
+            workspace.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::CreatePrimitive, .primitivePayload = Runtime::PrimitiveId{"primitive.mesh.box"}});
+            REQUIRE(workspace.ViewModel().objects.size() == count + 1);
+            workspace.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+            REQUIRE(workspace.ViewModel().objects.size() == count);
+            CHECK(client->Call(pendingDelivery).HasError());
+            CHECK(execute(read).at("result").at("phase") == "cancelled");
+            approve(request);
+            CHECK(execute(request).at("status") == "failed");
+            CHECK(viewport.CaptureRequests() == 1);
+        }
+        SECTION("Workspace retirement withdraws prepared pixels") {
+            workspace.RevokeWorkspaceCommands();
+            CHECK(client->Call(pendingDelivery).HasError());
+        }
     }
     REQUIRE(session.Close().HasValue());
     resources.Shutdown();
