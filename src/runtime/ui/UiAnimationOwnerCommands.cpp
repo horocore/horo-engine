@@ -85,7 +85,8 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiAnimationOwner::SetVisualAccessibility */
     Result<void> UiAnimationOwner::SetVisualAccessibility(const UiVisualPresentationPolicy &policy) {
         if (!storage_ || storage_->ownerThread != std::this_thread::get_id() || storage_->lifecycle.stopped ||
-            storage_->lifecycle.draining || storage_->lifecycle.pointerDispatching || storage_->candidate.admitted)
+            storage_->lifecycle.draining || storage_->lifecycle.pointerDispatching || storage_->candidate.admitted ||
+            !storage_->publisher.IsAvailable())
             return Result<void>::Failure(MakeError(UiErrors::AnimationLifecycleUnavailable));
         if (auto valid = policy.ValidateReplacement(storage_->accessibility); valid.HasError())
             return valid;
