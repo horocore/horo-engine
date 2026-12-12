@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "AudioReferenceSignal.h"
 #include "Horo/Audio/CoreAudioDSPNode.h"
 
 #include <array>
@@ -244,8 +245,7 @@ namespace Horo::Audio {
                 Fixture fixture(kind);
                 for (const double frequency : {187.5, 750.0, 3000.0, 6000.0, 12000.0}) {
                     fixture.node.Reset();
-                    for (std::size_t frame = 0; frame < Frames; ++frame)
-                        fixture.input[frame] = static_cast<float>(std::sin(2.0 * std::numbers::pi * frequency * frame / 48000.0));
+                    Tests::AudioReference::Sweep(std::span{fixture.input}.first(Frames), 48'000, frequency, frequency);
                     fixture.Run();  // settle history, then measure a complete integer-period block
                     fixture.Run();
                     double energy = 0.0;

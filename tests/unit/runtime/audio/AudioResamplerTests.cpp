@@ -1,9 +1,10 @@
+#include "AudioReferenceSignal.h"
+#include "Horo/Audio/AudioFormat.h"
 #include "Horo/Audio/AudioResampler.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
@@ -56,12 +57,14 @@ namespace Horo::Audio {
             std::array<float, 512> values{};
         };
 
-        using Signal = std::array<std::vector<float>, 2>;
+        namespace Reference = Tests::AudioReference;
+        using Signal = std::array<std::vector<float>, 2>;  // Front left, front right.
 
-        AudioResamplerPlan Plan(const AudioResamplerQuality quality = AudioResamplerQuality::Linear, const double pitch = 1.0) {
+        AudioResamplerPlan Plan(const AudioResamplerQuality quality = AudioResamplerQuality::Linear, const double pitch = 1.0,
+                                const std::uint32_t inputRate = 48'000, const std::uint32_t outputRate = 48'000) {
             auto prepared = AudioResamplerPlan::Prepare({.quality = quality,
-                                                         .inputRate = 48'000,
-                                                         .outputRate = 48'000,
+                                                         .inputRate = inputRate,
+                                                         .outputRate = outputRate,
                                                          .channels = 2,
                                                          .maximumOutputFrames = 128,
                                                          .pitch = pitch},
@@ -117,6 +120,84 @@ namespace Horo::Audio {
             return signal;
         }
 
+        TEST_CASE("Reference metrics reject incomplete and non-finite PCM and locate the largest error", "[unit][audio][reference]") {
+            const std::array<float, 4> silence{};
+            auto samples = silence;
+            samples[2] = -0.5F;
+            const auto error = Reference::Measure(samples, silence);
+            REQUIRE(error.has_value());
+            CHECK(error->worst == 2);
+            CHECK(error->peak == 0.5);
+            CHECK(error->rms == 0.25);
+            CHECK_FALSE(Reference::Measure({}, {}).has_value());
+            CHECK_FALSE(Reference::Measure(samples, std::span{silence}.first(3)).has_value());
+            samples[1] = std::numeric_limits<float>::quiet_NaN();
+            CHECK_FALSE(Reference::Measure(samples, silence).has_value());
+            samples[1] = std::numeric_limits<float>::infinity();
+            CHECK_FALSE(Reference::Measure(silence, samples).has_value());
+        }
+
+        TEST_CASE("48 kHz mono reference sweep integrates frequency over time", "[unit][audio][reference]") {
+            std::array<float, 4> sweep{};
+            Reference::Sweep(sweep, 48'000, 0, 12'000);
+            // At two frames the average frequency is 3 kHz, exactly an eighth of a cycle.
+            REQUIRE(std::abs(sweep[2] - std::sqrt(0.5)) <= 1e-7);
+        }
+
+        /** @brief Equal 100 ms stereo clips sampled directly on each clock, with no resampler in the reference path. */
+        Signal StereoSweep(const std::uint32_t rate) {
+            Signal signal;
+            for (auto &plane : signal)
+                plane.resize(rate / 10);
+            Reference::Sweep(signal[0], rate, 1'000, 1'000);
+            Reference::Sweep(signal[1], rate, 200, 4'000);
+            return signal;
+        }
+
+        TEST_CASE("Sinc64 preserves stereo tone and sweep timing across 44.1 and 48 kHz clocks", "[unit][audio][resampler][reference]") {
+            const auto inputRate = GENERATE(44'100U, 48'000U);
+            const auto outputRate = inputRate == 48'000 ? 44'100U : 48'000U;
+            const auto stereo = MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo);
+            const auto plan = Plan(AudioResamplerQuality::Sinc64, 1.0, inputRate, outputRate);
+            REQUIRE(stereo.orderedChannels.size() == plan.Descriptor().channels);
+            auto processor = Create(plan);
+            const auto source = StereoSweep(inputRate);
+            const auto expected = StereoSweep(outputRate);
+            const auto actual = Render(processor, source, 37, 17);
+            processor.Reset();
+            const auto whole = Render(processor, source, 128, 128);
+            for (std::size_t channel = 0; channel < actual.size(); ++channel) {
+                CAPTURE(inputRate, outputRate, channel);
+                Reference::RequireSamples(actual[channel], whole[channel], Reference::Exact);
+                // Exclude the zero-padded FIR boundaries only from the analytic passband comparison.
+                const std::size_t margin = plan.Taps();
+                REQUIRE(actual[channel].size() >= expected[channel].size());
+                REQUIRE(expected[channel].size() > 2 * margin);
+                const auto frames = expected[channel].size() - 2 * margin;
+                Reference::RequireSamples(std::span{actual[channel]}.subspan(margin, frames),
+                                          std::span{expected[channel]}.subspan(margin, frames), {.peak = 2e-4, .rms = 5e-5});
+            }
+        }
+
+        TEST_CASE("48 kHz stereo unity preserves seeded noise and partial impulse loops", "[unit][audio][resampler][reference]") {
+            std::array<float, 31> period{};
+            Signal source;
+            for (auto &plane : source)
+                plane.resize(257);
+            Reference::Noise(period, 632);
+            Reference::Loop(source[0], period);
+            Reference::Impulse(period, 3);
+            Reference::Loop(source[1], period);
+            CHECK(source[0][0] != source[0][1]);
+            CHECK(source[0][248] == source[0][0]);
+            CHECK(source[1][251] == 1.0F);
+            CHECK(source[1][252] == 0.0F);
+            auto processor = Create(Plan());
+            const auto actual = Render(processor, source, 19, 7);
+            for (std::size_t channel = 0; channel < actual.size(); ++channel)
+                Reference::RequireSamples(actual[channel], source[channel], Reference::Exact);
+        }
+
         TEST_CASE("Streaming linear unity conversion preserves samples and channel headroom", "[unit][audio][resampler]") {
             auto processor = Create(Plan());
             const auto source = Source();
@@ -153,13 +234,8 @@ namespace Horo::Audio {
             const auto actual = Render(native, source, 37, 7);
             native.Reset();
             REQUIRE(Render(native, source, 1, 1) == actual);
-            REQUIRE(actual[0].size() == reference[0].size());
-            REQUIRE(actual[1].size() == reference[1].size());
-            const auto close = [](const float value, const float expected) {
-                return value == Catch::Approx(expected).margin(3e-6);
-            };
-            REQUIRE(std::ranges::equal(actual[0], reference[0], close));
-            REQUIRE(std::ranges::equal(actual[1], reference[1], close));
+            for (std::size_t channel = 0; channel < actual.size(); ++channel)
+                Reference::RequireSamples(actual[channel], reference[channel], {.peak = 3e-6, .rms = 3e-6});
         }
 
         TEST_CASE("Empty stream finishes without samples and reset and move preserve ownership", "[unit][audio][resampler]") {

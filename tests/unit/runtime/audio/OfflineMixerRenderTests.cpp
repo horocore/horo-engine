@@ -1,3 +1,4 @@
+#include "AudioReferenceSignal.h"
 #include "AudioStreamingTestFixture.h"
 #include "Horo/Application/Internal/OfflineAudioExport.h"
 #include "Horo/Audio/CoreAudioDSPNode.h"
@@ -132,7 +133,10 @@ namespace {
         REQUIRE(whole.HasValue());
         REQUIRE(split.HasValue());
         REQUIRE(whole.Value().interleaved.size() == (ContentFrames + first.factory.tailFrames) * 2);
-        CHECK(whole.Value().interleaved == split.Value().interleaved);
+        REQUIRE(whole.Value().format == first.Request(16).format);
+        REQUIRE(split.Value().format == whole.Value().format);
+        Horo::Tests::AudioReference::RequireSamples(split.Value().interleaved, whole.Value().interleaved,
+                                                    Horo::Tests::AudioReference::Exact);
         CHECK(whole.Value().interleaved[ContentFrames * 2] > 0.0F);
         CHECK(whole.Value().interleaved.back() == 0.0F);
         CHECK(first.voice->Cursor().frame == ContentFrames);

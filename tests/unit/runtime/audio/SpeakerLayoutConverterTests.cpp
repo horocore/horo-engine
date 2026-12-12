@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "AudioReferenceSignal.h"
 #include "Horo/Audio/SpeakerLayoutConverter.h"
 
 #include <algorithm>
@@ -78,7 +79,7 @@ namespace Horo::Audio {
                     const auto count = input.view.planes.size();
                     input.view.validFrames = static_cast<std::uint32_t>(count + 1);
                     for (std::size_t channel = 0; channel < count; ++channel)
-                        input.samples[channel][channel] = 1.0F;
+                        Tests::AudioReference::Impulse(input.samples[channel], channel);
                     for (auto &plane : output.samples)
                         plane.fill(-9.0F);
                     const auto allocations = Tests::AllocationProbe::Count();
