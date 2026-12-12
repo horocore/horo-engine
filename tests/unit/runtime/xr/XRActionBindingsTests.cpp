@@ -201,6 +201,60 @@ namespace {
         REQUIRE(coordinator.Update(fixture.Session(), fixture.Schema(), fixture.controls, fixture.profiles).HasError());
     }
 
+    TEST_CASE("XR hot profile replacement honors shutdown during neutralization", "[xr][input][bindings][lifecycle]") {
+        struct ReentrantNeutralizer final : IXRBindingNeutralizer {
+            Fixture fixture;
+            XRActionBindingCoordinator *owner{};
+            unsigned calls{};
+            bool shutdown{};
+            bool withdrawn{};
+            bool rejected{};
+            XRSessionId retired;
+
+            void Neutralize(const XRSessionId &session, std::uint64_t) noexcept override {
+                if (++calls != 1)
+                    return;
+                withdrawn = owner->Current() == nullptr;
+                const auto nested = owner->Update(session, fixture.Schema(), fixture.controls, fixture.profiles);
+                rejected = nested.HasError() && nested.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value();
+                if (shutdown)
+                    owner->Shutdown();
+                retired = session;
+            }
+        } neutralizer;
+        auto &fixture = neutralizer.fixture;
+        XRActionBindingCoordinator coordinator{fixture.Session(), neutralizer};
+        neutralizer.owner = &coordinator;
+        REQUIRE(coordinator.Update(fixture.Session(), fixture.Schema(), fixture.controls, fixture.profiles).HasValue());
+        auto replacement = fixture.profiles;
+        replacement[0].profile = {1};
+        SECTION("only the outer replacement may publish") {}
+        SECTION("shutdown cancels the pending replacement") {
+            neutralizer.shutdown = true;
+        }
+        const auto result = coordinator.Update(fixture.Session(), fixture.Schema(), fixture.controls, replacement);
+        CHECK(neutralizer.calls == 1);
+        CHECK(neutralizer.withdrawn);
+        CHECK(neutralizer.rejected);
+        CHECK(neutralizer.retired == fixture.Session());
+        if (neutralizer.shutdown) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+            CHECK_FALSE(coordinator.Session().IsValid());
+            CHECK(coordinator.Current() == nullptr);
+            CHECK(coordinator.Revision() == 1);
+            coordinator.Shutdown();
+            CHECK(neutralizer.calls == 1);
+        } else {
+            REQUIRE(result.HasValue());
+            REQUIRE(coordinator.Current() != nullptr);
+            CHECK(coordinator.Revision() == 2);
+            CHECK(coordinator.Current()->bindings.back().profile == XRInteractionProfileId{1});
+            coordinator.Shutdown();
+            CHECK(neutralizer.calls == 2);
+        }
+    }
+
     TEST_CASE("XR foreign session cannot neutralize a current binding publication", "[xr][input][bindings][lifecycle]") {
         Fixture fixture;
         Neutralizer neutralizer;

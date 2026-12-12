@@ -172,13 +172,14 @@ namespace Horo::XR {
          * @param profiles Current per-role runtime profiles.
          * @param overrides Input-owned overrides.
          * @return Success or typed failure. A resolution failure retires stale bindings before returning.
+         * @details Nested updates during neutralization are refused. Shutdown during the callback cancels publication.
          * @throws std::bad_alloc Bounded candidate allocation failure; prior projection is neutralized before propagation.
          */
         [[nodiscard]] Result<void> Update(const XRSessionId &session, const XRActionBindingSchema &schema,
                                           std::span<const XRProfileControl> catalog, std::span<const XRActiveInteractionProfile> profiles,
                                           std::span<const XRActionBindingOverride> overrides = {});
-        /** @brief Returns the current owned immutable plan, or null while unsupported/shut down. @return Borrow valid until
-         * Update/Shutdown. */
+        /** @brief Returns the current immutable plan, or null while neutralizing, unsupported or shut down.
+         * @return Borrow valid until Update/Shutdown. */
         [[nodiscard]] const XRResolvedActionBindings *Current() const noexcept;
         /** @brief Returns the non-wrapping current binding generation. @return Zero before initial admission. */
         [[nodiscard]] std::uint64_t Revision() const noexcept;
@@ -196,5 +197,6 @@ namespace Horo::XR {
         std::optional<XRResolvedActionBindings> current_;
         std::array<XRActiveInteractionProfile, 2> profiles_{};
         std::uint64_t revision_{};
+        bool neutralizing_{};
     };
 }  // namespace Horo::XR

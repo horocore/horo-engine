@@ -269,6 +269,8 @@ namespace Horo::XR {
                                                     const std::span<const XRActionBindingOverride> overrides) {
         if (auto valid = ValidateXRSession(session, session_); valid.HasError())
             return valid;
+        if (neutralizing_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR bindings are still being neutralized."));
         try {
             auto candidate = ResolveXRActionBindings(schema, catalog, profiles, overrides);
             if (candidate.HasError()) {
@@ -279,6 +281,8 @@ namespace Horo::XR {
             if (current_ && *current_ == candidate.Value() && profiles_ == canonical)
                 return Result<void>::Success();
             Retire();
+            if (!session_.IsValid())
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale, "XR binding owner shut down during neutralization."));
             if (revision_ == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR binding revision exhausted; replace the session."));
             ++revision_;
@@ -306,12 +310,15 @@ namespace Horo::XR {
         return session_;
     }
 
-    /** @brief Commits neutral Input state before dropping the previous publication. */
+    /** @brief Withdraws the old plan before the owner can reenter and retire it again. */
     void XRActionBindingCoordinator::Retire() noexcept {
-        if (current_) {
-            neutralizer_->Neutralize(session_, revision_);
-            current_.reset();
-        }
+        if (!current_)
+            return;
+        const auto retiredSession = session_;
+        current_.reset();
+        neutralizing_ = true;
+        neutralizer_->Neutralize(retiredSession, revision_);
+        neutralizing_ = false;
     }
 
     /** @copydoc XRActionBindingCoordinator::Shutdown */
