@@ -293,11 +293,13 @@ namespace Horo::XR {
                 host.RevokeTracking();
                 return Result<XRSimulatorAdvance>::Failure(published.ErrorValue());
             }
+        // A replay can finish exactly as recorded by consuming a terminal loss event.
+        if (replay && scenario && cursor == scenario->Steps().size())
+            EndCapture(scenario->Complete() ? XRSimulatorCaptureState::Complete : XRSimulatorCaptureState::Partial);
         if (actual.session.state == XRSessionState::Lost) {
             playback = XRSimulatorPlayback::Failed;
             EndCapture(XRSimulatorCaptureState::Partial);
-        } else if (replay && scenario && cursor == scenario->Steps().size())
-            EndCapture(scenario->Complete() ? XRSimulatorCaptureState::Complete : XRSimulatorCaptureState::Partial);
+        }
         return Result<XRSimulatorAdvance>::Success({actual, true, cursor, time});
     }
 }  // namespace Horo::XR

@@ -359,15 +359,20 @@ namespace {
     TEST_CASE("Simulator recording finalizes at the last replayed step without losing source completeness",
               "[xr][simulator][capture]") {
         const bool complete = GENERATE(false, true);
+        const bool endsWithLoss = GENERATE(false, true);
         auto runtime = Runtime();
-        const std::array steps{runtime->Controls()};
+        const std::array steps{endsWithLoss ? Event(XRSessionEvent::SessionLost) : runtime->Controls()};
         const auto source = XRSimulatorScenario::Create({.steps = steps, .complete = complete, .droppedSteps = complete ? 0U : 1U});
         REQUIRE(source.HasValue());
         REQUIRE(runtime->LoadScenario(source.Value()).HasValue());
         REQUIRE(runtime->Replay().HasValue());
         REQUIRE(runtime->ArmCapture().HasValue());
         REQUIRE(runtime->Tick(Cutoff(1)).Value().consumed);
-        CHECK(runtime->Tracking() != nullptr);
+        CHECK((runtime->Tracking() != nullptr) == !endsWithLoss);
+        if (endsWithLoss) {
+            CHECK(runtime->Snapshot().playback == XRSimulatorPlayback::Failed);
+            CHECK(runtime->Snapshot().session.state == XRSessionState::Lost);
+        }
         const auto capture = runtime->RecordedScenario();
         REQUIRE(capture.HasValue());
         CHECK(capture.Value().Complete() == complete);
