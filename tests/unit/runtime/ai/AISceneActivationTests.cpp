@@ -114,6 +114,33 @@ namespace Horo::AI {
             CHECK(retained.Value().hasRunningTask);
         }
 
+        TEST_CASE("AI older staged activations cannot replace a published generation", "[unit][ai][scene][activation]") {
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            const auto older = MakeFixture(51, 61, 27, 0);
+            const auto newer = MakeFixture(52, 62, 28, 0);
+            auto staged = runtime.PrepareScene(older.binding, std::array{older.agent}, std::array{older.descriptor});
+            REQUIRE(staged.HasValue());
+            REQUIRE(staged.Value()->ValidatePublication().HasValue());
+            auto current = Publish(runtime, newer);
+            REQUIRE(current);
+
+            bool retired = false;
+            SECTION("the newer publication still owns the runtime") {}
+            SECTION("the newer publication has already retired") {
+                current->Shutdown();
+                retired = true;
+            }
+            CHECK(staged.Value()->ValidatePublication().HasError());
+            staged.Value()->Publish();
+            if (retired) {
+                ExpectError(runtime.Snapshot(), AIErrors::RuntimeUnavailable);
+            } else {
+                const auto snapshot = runtime.Snapshot();
+                REQUIRE(snapshot.HasValue());
+                CHECK(snapshot.Value().Binding() == newer.binding);
+            }
+        }
+
         TEST_CASE("AI preview preserves only missing controller descriptors and still rejects incompatible bindings",
                   "[unit][ai][scene][activation]") {
             auto runtime = std::move(AiSceneRuntime::Create({.missingController = AiMissingControllerPolicy::PreserveInactive})).Value();

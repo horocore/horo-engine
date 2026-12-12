@@ -397,7 +397,7 @@ namespace Horo::AI {
             return Result<void>::Success();
         if (state_ == nullptr)
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation candidate has no owned staged state.");
-        if (auto valid = runtime_->ValidateCandidate(binding_); valid.HasError())
+        if (auto valid = runtime_->ValidateCandidate(binding_, publicationToken_); valid.HasError())
             return valid;
         if (state_->controllerCatalog != runtime_->controllerCatalog_)
             return Result<void>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
@@ -460,9 +460,7 @@ namespace Horo::AI {
     AiSceneRuntime::AiSceneRuntime(AiSceneRuntime &&other) noexcept
         : owner_(other.owner_), settings_(other.settings_), decisionExecution_(std::move(other.decisionExecution_)),
           controllerCatalog_(std::move(other.controllerCatalog_)), active_(std::move(other.active_)),
-          nextPublicationToken_(other.nextPublicationToken_), activePublicationToken_(other.activePublicationToken_),
-          shutdown_(other.shutdown_) {
-        other.activePublicationToken_ = 0;
+          nextPublicationToken_(other.nextPublicationToken_), lastPublishedToken_(other.lastPublishedToken_), shutdown_(other.shutdown_) {
         other.shutdown_ = true;
     }
 
@@ -729,24 +727,26 @@ namespace Horo::AI {
             ShutdownStateContents(*active_);
             active_.reset();
         }
-        activePublicationToken_ = 0;
     }
 
-    Result<void> AiSceneRuntime::ValidateCandidate(const AiSceneActivationBinding &binding) const {
+    Result<void> AiSceneRuntime::ValidateCandidate(const AiSceneActivationBinding &binding, const std::uint64_t publicationToken) const {
         if (IsShutdown())
             return Failure(AIErrors::RuntimeUnavailable, "The AI scene runtime is unavailable on this thread.");
         if (!binding.IsValid())
             return Failure(AIErrors::SceneActivationInvalid, "The AI scene activation binding is invalid.");
+        if (publicationToken <= lastPublishedToken_)
+            return Failure(AIErrors::SceneActivationInvalid, "A newer AI scene activation has already published.");
         return Result<void>::Success();
     }
 
     bool AiSceneRuntime::PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                           const std::uint64_t publicationToken) noexcept {
-        if (IsShutdown() || state == nullptr || state->binding != binding || state->controllerCatalog != controllerCatalog_)
+        if (IsShutdown() || publicationToken <= lastPublishedToken_ || state == nullptr || state->binding != binding ||
+            state->controllerCatalog != controllerCatalog_)
             return false;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
         active_ = std::move(state);
-        activePublicationToken_ = publicationToken;
+        lastPublishedToken_ = publicationToken;
         if (previous != nullptr)
             ShutdownStateContents(*previous);
         return true;
@@ -757,12 +757,10 @@ namespace Horo::AI {
     }
 
     void AiSceneRuntime::RetirePublication(const std::uint64_t publicationToken) noexcept {
-        if (publicationToken == 0 || publicationToken != activePublicationToken_)
+        if (!active_ || publicationToken != lastPublishedToken_)
             return;
         std::shared_ptr<Detail::AiSceneRuntimeState> previous = std::move(active_);
-        activePublicationToken_ = 0;
-        if (previous != nullptr)
-            ShutdownStateContents(*previous);
+        ShutdownStateContents(*previous);
     }
 
     /** @copydoc AiSceneActivationParticipant::PrepareAuthoredScene */

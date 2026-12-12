@@ -827,7 +827,7 @@ namespace Horo::AI {
             AiSceneActivationBinding binding, std::span<const AiSceneAgentDescriptor> agents,
             std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore);
 
-        [[nodiscard]] Result<void> ValidateCandidate(const AiSceneActivationBinding &binding) const;
+        [[nodiscard]] Result<void> ValidateCandidate(const AiSceneActivationBinding &binding, std::uint64_t publicationToken) const;
         [[nodiscard]] bool PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                             std::uint64_t publicationToken) noexcept;
         void ShutdownState(Detail::AiSceneRuntimeState &state) const noexcept;
@@ -839,7 +839,7 @@ namespace Horo::AI {
         std::shared_ptr<const std::vector<AiControllerDescriptor>> controllerCatalog_;
         std::shared_ptr<Detail::AiSceneRuntimeState> active_;
         std::uint64_t nextPublicationToken_{1};
-        std::uint64_t activePublicationToken_{};
+        std::uint64_t lastPublishedToken_{};
         bool shutdown_{};
     };
 

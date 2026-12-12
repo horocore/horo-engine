@@ -331,7 +331,7 @@ namespace Horo::AI {
             staged->runtime = this;
             staged->scene = scene;
             staged->binding = expectedBinding;
-            staged->publication = activePublicationToken_;
+            staged->publication = lastPublishedToken_;
             staged->revision = active_->revision;
             staged->cancellation = std::move(cancellation);
             staged->agents.reserve(state.agents.size());
@@ -363,7 +363,7 @@ namespace Horo::AI {
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreCancelled));
         if (const auto valid = ValidateScene(staged.scene, *active_); valid.HasError())
             return valid;
-        if (staged.binding != active_->binding || staged.publication != activePublicationToken_ || staged.revision != active_->revision)
+        if (staged.binding != active_->binding || staged.publication != lastPublishedToken_ || staged.revision != active_->revision)
             return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreStale));
         for (const auto &agent : staged.agents) {
             const auto *slot = Detail::FindAgent(*active_, agent.handle);
