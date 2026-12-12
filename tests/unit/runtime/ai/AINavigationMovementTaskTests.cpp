@@ -172,6 +172,32 @@ namespace Horo::AI {
         CHECK(snapshot.terminal->cancellationReason == AiTaskCancellationReason::OwnerShutdown);
     }
 
+    TEST_CASE("Binding teardown delivers prior Navigation cancellation or replacement to AI", "[ai][navigation][movement]") {
+        const bool replace = GENERATE(false, true);
+        Fixture fixture;
+        NavigationMovementId expected;
+        {
+            const auto bound = AiNavigationMovementTask::Start(fixture.capability, fixture.agent, fixture.task, *fixture.movement,
+                                                               fixture.Move(), fixture.At(0));
+            REQUIRE(bound.HasValue());
+            expected = fixture.movement->Status().id;
+            if (replace) {
+                const auto replacement = fixture.movement->Start(fixture.Move(), fixture.At(0));
+                REQUIRE(replacement.HasValue());
+                expected = replacement.Value().accepted;
+            } else {
+                REQUIRE(fixture.movement->Cancel(expected));
+            }
+        }
+        const auto snapshot = fixture.capability.InspectTask(fixture.agent, fixture.task).Value();
+        REQUIRE(snapshot.terminal.has_value());
+        CHECK(snapshot.state == AiTaskState::Cancelled);
+        CHECK(snapshot.terminal->cancellationReason ==
+              (replace ? AiTaskCancellationReason::Superseded : AiTaskCancellationReason::ContextCancelled));
+        CHECK(fixture.movement->Status().id == expected);
+        CHECK(fixture.movement->Status().state == (replace ? NavigationMovementState::Querying : NavigationMovementState::Cancelled));
+    }
+
     TEST_CASE("AI movement cancels a queued path before dispatch when either scope retires", "[ai][navigation][movement]") {
         Fixture fixture;
         CancellationSource caller;
