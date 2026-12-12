@@ -148,13 +148,17 @@ namespace Horo::Editor {
             return !surfaces || ValidSurfaceReceipt(sample, *surfaces, world);
         }
 
+        /** @brief Tracking publications share one timeline even when different controllers supplied their evidence. */
+        bool OrderedCutoffs(const XR::XRInteractionCutoff &prior, const XR::XRInteractionCutoff &next) noexcept {
+            return prior == next || (prior.tracking < next.tracking && prior.sampledAt < next.sampledAt);
+        }
+
         /** @brief Requires a single unambiguous order in both the capture and XR clocks. */
         bool Follows(const ImmersiveSpatialObservation &sample, const ImmersiveSpatialObservation &previous) noexcept {
             if (sample.cutoff == previous.cutoff)
                 return sample.earliest.nanoseconds == previous.earliest.nanoseconds &&
                        sample.latest.nanoseconds == previous.latest.nanoseconds;
-            return previous.latest.nanoseconds < sample.earliest.nanoseconds && previous.cutoff.tracking < sample.cutoff.tracking &&
-                   previous.cutoff.sampledAt < sample.cutoff.sampledAt;
+            return previous.latest.nanoseconds < sample.earliest.nanoseconds && OrderedCutoffs(previous.cutoff, sample.cutoff);
         }
 
         /** @brief Validates both source clocks and the exact XR publication scope before alignment. */
@@ -198,13 +202,14 @@ namespace Horo::Editor {
 
         /** @brief Orders intervals for one controller, allowing identical timing for a shared cutoff. */
         bool PressFollows(const ImmersiveUnlocatedPress &press, const ImmersiveUnlocatedPress &prior) noexcept {
+            if (!OrderedCutoffs(prior.cutoff, press.cutoff))
+                return false;
             if (press.device != prior.device)
                 return true;
             if (press.cutoff == prior.cutoff)
                 return prior.interval.earliest.nanoseconds == press.interval.earliest.nanoseconds &&
                        prior.interval.latest.nanoseconds == press.interval.latest.nanoseconds;
-            return prior.interval.latest.nanoseconds < press.interval.earliest.nanoseconds && prior.cutoff.tracking < press.cutoff.tracking &&
-                   prior.cutoff.sampledAt < press.cutoff.sampledAt;
+            return prior.interval.latest.nanoseconds < press.interval.earliest.nanoseconds;
         }
 
         /** @brief Orders captured press intervals per device while permitting one cutoff to share a press. */
@@ -223,7 +228,7 @@ namespace Horo::Editor {
         /** @brief Merges chronology across evidence types by cutoff without requiring combined storage. */
         bool AgreesWithLocatedPress(const ImmersiveUnlocatedPress &press, const ImmersiveSpatialObservation &sample) noexcept {
             if (!sample.controllerPress)
-                return true;
+                return OrderedCutoffs(sample.cutoff, press.cutoff) || OrderedCutoffs(press.cutoff, sample.cutoff);
             const ImmersiveUnlocatedPress located{sample.cutoff, sample.candidate.device, *sample.controllerPress};
             return located.cutoff.tracking <= press.cutoff.tracking ? PressFollows(press, located) : PressFollows(located, press);
         }

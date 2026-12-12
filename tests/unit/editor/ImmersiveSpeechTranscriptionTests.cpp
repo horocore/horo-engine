@@ -1442,6 +1442,47 @@ namespace Horo::Editor {
             CHECK(preview.envelope->Speech().Hypothesis().text == Transcript().text);
         }
 
+        TEST_CASE("Timing-only presses share the XR publication timeline across controllers", "[agent][immersive][speech]") {
+            using enum ImmersiveCommandStatus;
+            SpeechFixture fixture;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            auto pose = SpatialObservation(context, 1, 1'005'000, 1'010'000);
+            const auto second = SpatialObservation(context, 2, 0, 0).cutoff;
+            const auto third = SpatialObservation(context, 3, 0, 0).cutoff;
+            const auto current = SpatialObservation(context, 4, 0, 0).cutoff;
+            const ImmersiveControllerPress outside{Transcript().end, Transcript().end};
+            std::array presses{ImmersiveUnlocatedPress{second, pose.candidate.device, outside},
+                               ImmersiveUnlocatedPress{third, pose.candidate.device, outside}};
+            ++presses[1].device.slot.index;
+            auto expected = AmbiguousTiming;
+            SECTION("distinct controllers can have overlapping press times") {
+                expected = Aligned;
+            }
+            SECTION("independent presses can share the exact same tracking publication") {
+                presses[1].cutoff = second;
+                expected = Aligned;
+            }
+            SECTION("a pose without a press still fixes the timestamp of its tracking revision") {
+                presses[0].cutoff.tracking = pose.cutoff.tracking;
+            }
+            SECTION("different tracking revisions cannot reuse a timestamp across devices") {
+                presses[1].cutoff.sampledAt = second.sampledAt;
+            }
+            SECTION("a later revision cannot predate another controller's located press") {
+                pose.controllerPress = ImmersiveControllerPress{pose.earliest, pose.latest};
+                pose.candidate.device.slot.index += 2;
+                pose.cutoff.sampledAt = XR::XRRuntimeTime::Create(40).Value();
+            }
+            SECTION("timing-only records remain in publication order") {
+                std::swap(presses[0], presses[1]);
+            }
+            const ImmersiveSpatialHistoryView history{context, current, {&pose, 1}, {}, presses};
+            const auto assembled = ImmersiveCommandEnvelope::Assemble(context, speech, history);
+            CHECK(assembled.status == expected);
+            CHECK(assembled.envelope.has_value() == (expected == Aligned));
+        }
+
         TEST_CASE("Pose observations and presses without poses share one immersive capture budget", "[agent][immersive][speech]") {
             using Record = ImmersiveSpatialCaptureStatus;
             SpeechFixture fixture;
