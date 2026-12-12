@@ -400,14 +400,10 @@ namespace Horo::Runtime::Ui::LayoutInternal {
             return CheckedAdd(container.gap, extra);
         }
 
-        [[nodiscard]] Result<std::int32_t> AdvanceFlowCursor(const std::int32_t cursor, const std::int32_t extent,
-                                                             const std::int32_t marginEnd, const UiLayoutContainerStyle &container,
-                                                             const std::int32_t remaining, const std::uint32_t itemCount,
-                                                             const std::uint32_t placedCount) {
-            auto next = CheckedAdd(cursor, extent);
-            if (next.HasError())
-                return Failure<std::int32_t>(UiErrors::LayoutInvalid);
-            next = CheckedAdd(next.Value(), marginEnd);
+        [[nodiscard]] Result<std::int32_t> AdvanceFlowCursor(const std::int32_t cursor, const std::int32_t cellExtent,
+                                                             const UiLayoutContainerStyle &container, const std::int32_t remaining,
+                                                             const std::uint32_t itemCount, const std::uint32_t placedCount) {
+            const auto next = CheckedAdd(cursor, cellExtent);
             if (next.HasError())
                 return Failure<std::int32_t>(UiErrors::LayoutInvalid);
             const auto spacing = ResolveItemSpacing(container, remaining, itemCount, placedCount);
@@ -441,8 +437,8 @@ namespace Horo::Runtime::Ui::LayoutInternal {
             if (placed.HasError())
                 return Result<std::int32_t>::Failure(placed.ErrorValue());
             context.output[index] = placed.Value();
-            return AdvanceFlowCursor(cursor, context.placementScratch[index].mainExtent, marginEnd, context.parentStyle.container,
-                                     distribution.remaining, distribution.itemCount, placedCount);
+            return AdvanceFlowCursor(cursor, mainCellExtent.Value(), context.parentStyle.container, distribution.remaining,
+                                     distribution.itemCount, placedCount);
         }
 
         [[nodiscard]] Result<std::int32_t> ArrangeFlowLine(const FlowLayoutContext &context, const std::int32_t crossCursor,
