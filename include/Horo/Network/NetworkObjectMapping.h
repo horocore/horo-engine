@@ -225,6 +225,12 @@ namespace Horo::Network {
 
         /** @brief Clones live indexes and tombstones into detached capacity for an owner transaction. */
         [[nodiscard]] Result<NetworkObjectMapping> CloneForPublication() const;
+        /** @brief Tests whether retiring this exact occurrence alone would split a published Prefab group. */
+        [[nodiscard]] bool SplitsPrefab(NetworkObjectId object) const noexcept;
+        /** @brief Tests complete retirement of every changed Prefab against a detached mapping candidate. */
+        [[nodiscard]] bool SplitsPrefab(const NetworkObjectMapping &replacement) const noexcept;
+        /** @brief Finds the exact live occurrence, excluding replacement generations and tombstones. */
+        [[nodiscard]] const NetworkObjectMappingEntry *LiveEntry(NetworkObjectId object) const noexcept;
         /** @brief Adds one dynamic association using the first available slot and its exact next generation. */
         [[nodiscard]] Result<void> RegisterDynamic(Runtime::EntityRef entity, const NetworkObjectProvenance &provenance,
                                                    std::shared_ptr<const std::vector<std::byte>> prefabIntent);
