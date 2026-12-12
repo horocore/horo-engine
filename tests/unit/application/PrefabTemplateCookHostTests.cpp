@@ -91,32 +91,63 @@ namespace {
             artifact.payload.push_back(std::to_integer<std::uint8_t>(byte));
     }
 
-    /** @brief Prepares the host-produced template through the existing generation and asynchronous provider path. */
-    void AssertProviderTemplate(HostFixture &fixture, const AssetCookGeneration &generation, const Sha256Digest &digest) {
-        FilesystemAssetProvider bytes{generation.generationRoot};
-        AssetLoadService loads{fixture.jobs, bytes};
-        Runtime::RuntimeSceneService scenes{fixture.registry, loads};
-        REQUIRE(scenes.Startup({}).HasValue());
-        Runtime::SceneDefinitionBuilder builder{{7}, {1}};
-        auto definition = std::move(builder).Build();
-        REQUIRE(definition.HasValue());
-        REQUIRE(scenes.QueuePreparation(std::move(definition).Value()).HasValue());
-        REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {1, {}, 0.0, 0, {}, false, {}}).HasValue());
-        Prefab::PrefabTemplateProvider provider{fixture.registry, loads, scenes, Prefab::PrefabLimitProfile::Create({}).Value()};
-        REQUIRE(provider.Startup({}).HasValue());
-        auto loading = provider.LoadAsync({fixture.prefabId, digest, fixture.request.assets.target});
-        REQUIRE(loading.HasValue());
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        while (loading.Value().State() == Prefab::PrefabTemplateLoadState::Loading && std::chrono::steady_clock::now() < deadline) {
-            REQUIRE(provider.Advance().HasValue());
-            std::this_thread::yield();
+    /** @brief Loads complete host-produced envelopes from one immutable generation through the asynchronous runtime path. */
+    struct GenerationProvider final {
+        FilesystemAssetProvider bytes;
+        AssetLoadService loads;
+        Runtime::RuntimeSceneService scenes;
+        Prefab::PrefabTemplateProvider provider;
+
+        GenerationProvider(HostFixture &fixture, const AssetCookGeneration &generation)
+            : bytes(generation.generationRoot), loads(fixture.jobs, bytes), scenes(fixture.registry, loads),
+              provider(fixture.registry, loads, scenes, Prefab::PrefabLimitProfile::Create({}).Value()) {
+            REQUIRE(scenes.Startup({}).HasValue());
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            REQUIRE(scenes.QueuePreparation(std::move(definition).Value()).HasValue());
+            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {1, {}, 0.0, 0, {}, false, {}}).HasValue());
+            REQUIRE(provider.Startup({}).HasValue());
         }
-        auto lease = provider.TakeResult(loading.Value());
-        REQUIRE(lease.HasValue());
-        CHECK(lease.Value().Template()->GetObjectCount() == 2);
-        CHECK(lease.Value().Dependencies().size() == 1);
-        provider.Shutdown();
-        CHECK(lease.Value().Template()->Data().entities[1].localTransform.translation.y == 4);
+
+        Result<Prefab::PrefabTemplateLease> Load(const Prefab::PrefabTemplateLoadRequest &request) {
+            auto loading = provider.LoadAsync(request);
+            REQUIRE(loading.HasValue());
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            while (loading.Value().State() == Prefab::PrefabTemplateLoadState::Loading && std::chrono::steady_clock::now() < deadline) {
+                if (auto advanced = provider.Advance(); advanced.HasError())
+                    FAIL(advanced.ErrorValue().message);
+                std::this_thread::yield();
+            }
+            REQUIRE(loading.Value().State() != Prefab::PrefabTemplateLoadState::Loading);
+            return provider.TakeResult(loading.Value());
+        }
+
+        Prefab::PrefabTemplateLease RequireLease(const Prefab::PrefabTemplateLoadRequest &request) {
+            auto result = Load(request);
+            REQUIRE(result.HasValue());
+            return std::move(result).Value();
+        }
+    };
+
+    /** @brief Resolves both expected hashes from the selected generation independently of cache and source paths. */
+    struct SelectedTemplate final {
+        AssetCookGeneration generation;
+        Prefab::PrefabTemplateLoadRequest root;
+        Sha256Digest mesh;
+    };
+
+    SelectedTemplate ReadSelectedTemplate(const HostFixture &fixture) {
+        auto selected = ResolveCurrentCookGeneration(NativeDurableFileSystem{}, fixture.cooked.path);
+        REQUIRE(selected.HasValue());
+        const auto inventory = ReadCookGenerationContents(NativeDurableFileSystem{}, selected.Value(), 1024U * 1024U);
+        REQUIRE(inventory.HasValue());
+        const auto &entries = inventory.Value().entries;
+        const auto root = std::ranges::find(entries, fixture.prefabId, &AssetCookManifestEntry::assetId);
+        const auto mesh = std::ranges::find(entries, TestMeshRecord().id, &AssetCookManifestEntry::assetId);
+        REQUIRE(root != entries.end());
+        REQUIRE(mesh != entries.end());
+        return {std::move(selected).Value(), {fixture.prefabId, root->artifactHash, fixture.request.assets.target}, mesh->artifactHash};
     }
 }  // namespace
 
@@ -145,7 +176,14 @@ TEST_CASE("Host publishes dynamic templates resources and expanded scenes once a
     CHECK(cooked.Value().Data().dependencies[0].artifactDigest == resource->artifactHash);
     const auto root = std::ranges::find(inventory.Value().entries, fixture.prefabId, &AssetCookManifestEntry::assetId);
     REQUIRE(root != inventory.Value().entries.end());
-    AssertProviderTemplate(fixture, first.Value().generation, root->artifactHash);
+    {
+        GenerationProvider runtime{fixture, first.Value().generation};
+        const auto lease = runtime.RequireLease({fixture.prefabId, root->artifactHash, fixture.request.assets.target});
+        CHECK(lease.Template()->GetObjectCount() == 2);
+        CHECK(lease.Dependencies().size() == 1);
+        runtime.provider.Shutdown();
+        CHECK(lease.Template()->Data().entities[1].localTransform.translation.y == 4);
+    }
     const auto repeated = fixture.Cook();
     REQUIRE(repeated.HasValue());
     CHECK(repeated.Value().cacheHits == 3);
@@ -271,6 +309,58 @@ TEST_CASE("Host flattens nested and variant source closure without publishing so
         CHECK(before.Value().cacheKeyDigest != after.Value().cacheKeyDigest);
         CHECK(before.Value().payload != after.Value().payload);
     }
+}
+
+TEST_CASE("Dynamic prefab reload isolates live resources across selector rollback and successful retry",
+          "[native][prefab-cook][host][template][lifetime]") {
+    HostFixture fixture;
+    fixture.WritePrefab(4, {TestMeshRecord().id});
+    fixture.request.runtimePrefabRoots = {fixture.prefabId};
+    auto host = fixture.MakeHost();
+    REQUIRE(host.Cook(fixture.request).HasValue());
+    const auto first = ReadSelectedTemplate(fixture);
+    GenerationProvider previous{fixture, first.generation};
+    auto original = previous.RequireLease(first.root);
+    REQUIRE(original.Dependencies().size() == 1);
+
+    fixture.WritePrefab(8, {TestMeshRecord().id});
+    WriteFile(fixture.project.sourceFile, std::array<std::uint8_t, 3>{7, 8, 9});
+    auto files = std::make_shared<HostPublicationFiles>();
+    files->failReplacement = true;
+    fixture.request.assets.publicationFiles = files;
+    REQUIRE(host.Cook(fixture.request).HasError());
+    REQUIRE(files->observed);
+    fixture.AssertRetained(first.generation);
+    CHECK(previous.provider.ValidateAdmission(original).HasValue());
+
+    files->failReplacement = false;
+    REQUIRE(host.Cook(fixture.request).HasValue());
+    const auto next = ReadSelectedTemplate(fixture);
+    REQUIRE(next.root.artifactDigest != first.root.artifactDigest);
+    REQUIRE(next.mesh != first.mesh);
+    GenerationProvider replacement{fixture, next.generation};
+    const auto stale = replacement.Load(first.root);
+    REQUIRE(stale.HasError());
+    CHECK(stale.ErrorValue().code.Value() == Prefab::PrefabErrors::CorruptedPayload.code.Value());
+    CHECK(replacement.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+    CHECK(replacement.provider.ValidateAdmission(original).HasError());
+    auto updated = replacement.RequireLease(next.root);
+    REQUIRE(updated.Dependencies().size() == 1);
+    CHECK(updated.RegistryRevision() == original.RegistryRevision());
+
+    previous.provider.Shutdown();
+    replacement.provider.Shutdown();
+    CHECK(original.Template()->Data().entities.at(1).localTransform.translation.y == 4);
+    CHECK(updated.Template()->Data().entities.at(1).localTransform.translation.y == 8);
+    CHECK(original.Artifact().Digest() == first.root.artifactDigest);
+    CHECK(updated.Artifact().Digest() == next.root.artifactDigest);
+    CHECK(original.Dependencies().front().artifact.Digest() == first.mesh);
+    CHECK(updated.Dependencies().front().artifact.Digest() == next.mesh);
+    original = {};
+    CHECK(previous.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+    CHECK(replacement.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+    updated = {};
+    CHECK(replacement.provider.PayloadSnapshot().retainedPayloadBytes == 0);
 }
 
 TEST_CASE("Dynamic template cache binds actual changed resource envelopes without a registry replacement",
