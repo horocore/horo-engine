@@ -196,6 +196,9 @@ namespace Horo::XR::OpenXRInternal {
             action.stopRequested |= result != XR_SUCCESS;
         }
         if (result != XR_SUCCESS) {
+            // The route can disappear between enumeration and submission. Only an earlier accepted pulse needs a stop.
+            if (result == XR_ERROR_PATH_UNSUPPORTED)
+                action.stopRequested |= action.submitted;
             ObserveHapticSessionStatus(result);
             return Result<void>::Failure(HapticFailure("submit vibration", result));
         }

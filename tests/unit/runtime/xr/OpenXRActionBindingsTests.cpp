@@ -502,19 +502,25 @@ namespace {
         REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasValue());
         REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
 
+        auto expectedApplies = native.applies;
         SECTION("controller profile removed") {
             fixture.script.currentProfiles[0] = XR_NULL_PATH;
         }
         SECTION("controller output unbound") {
             native.boundCount = 0;
         }
+        SECTION("the route disappears after enumeration at native submission") {
+            native.applyResult = XR_ERROR_PATH_UNSUPPORTED;
+            ++expectedApplies;
+        }
         const auto lost = fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse);
         REQUIRE(lost.HasError());
         CHECK(lost.ErrorValue().code.Value() == XRErrors::OperationUnsupported.code.Value());
         fixture.script.currentProfiles[0] = native.suggestedProfile;
         native.boundCount = 1;
+        native.applyResult = XR_SUCCESS;
         CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
-        CHECK(native.applies == 2);
+        CHECK(native.applies == expectedApplies);
         REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
         REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
         CHECK(native.stops == 1);
@@ -579,7 +585,7 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
-    TEST_CASE("OpenXR focus refusal does not invent a stop for an unsubmitted effect", "[xr][openxr][haptics]") {
+    TEST_CASE("OpenXR native refusal does not invent a stop for an unsubmitted effect", "[xr][openxr][haptics]") {
         std::vector<XrPath> stopped;
         ActionFixture fixture;
         auto right = LeftVibration;
@@ -595,7 +601,8 @@ namespace {
         if (otherEffect)
             REQUIRE(fixture.owner.ApplyHaptic(session, right.role, Pulse).HasValue());
 
-        native.applyResult = XR_SESSION_NOT_FOCUSED;
+        const auto refusal = GENERATE(XR_SESSION_NOT_FOCUSED, XR_ERROR_PATH_UNSUPPORTED);
+        native.applyResult = refusal;
         REQUIRE(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
         native.applyResult = XR_SUCCESS;
         // The rejected pulse owns nothing, so this hand can use its real route without waiting for a synthetic stop.
@@ -605,7 +612,8 @@ namespace {
             return XR_SUCCESS;
         };
         REQUIRE(fixture.owner.ProgressHapticCancellation(session).HasValue());
-        CHECK(stopped == (otherEffect ? std::vector{native.routes[1].hand} : std::vector<XrPath>{}));
+        const bool stopOther = otherEffect && refusal == XR_SESSION_NOT_FOCUSED;
+        CHECK(stopped == (stopOther ? std::vector{native.routes[1].hand} : std::vector<XrPath>{}));
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
