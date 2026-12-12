@@ -66,6 +66,7 @@ namespace Horo::Runtime {
         std::optional<SaveGameSlotId> slot;
         std::optional<SlotGenerationId> generation;
         std::optional<SaveManagerDiagnosticKind> failureCategory;
+        std::optional<std::uint64_t> elapsedMilliseconds; /**< Host-measured monotonic elapsed time. Absent when unavailable. */
     };
 
     /** @brief Safe bounded diagnostic correlation, with no free-form message field. */
@@ -132,6 +133,14 @@ namespace Horo::Runtime {
         std::string summary;
     };
 
+    /** @brief Cancellation availability at one exact operation revision, never a live capability. */
+    enum class SaveManagerCancellation : std::uint8_t {
+        Unavailable,
+        Available,
+        Requested,
+        CommitLocked
+    };
+
     /** @brief Progress-only operation row; raw Error and cancellation capabilities are excluded. */
     struct SaveManagerOperationRow final {
         OperationId operation{};
@@ -143,6 +152,50 @@ namespace Horo::Runtime {
         std::optional<SaveGameSlotId> slot;
         std::optional<SlotGenerationId> generation;
         std::optional<SaveManagerDiagnosticKind> failureCategory;
+        std::uint64_t revision{};
+        std::optional<std::uint64_t> elapsedMilliseconds;
+        SaveManagerCancellation cancellation{SaveManagerCancellation::Unavailable};
+        SaveCancellationReason cancellationReason{SaveCancellationReason::None};
+    };
+
+    /** @brief Detached cancellation intent bound to a specific publication and producer revision. */
+    struct SaveManagerCancelIntent final {
+        SaveManagerSnapshotId expectedSnapshot;
+        OperationId operation{};
+        std::uint64_t expectedRevision{};
+        SaveOperationKind kind{SaveOperationKind::Save};
+        std::optional<SaveGameSlotId> slot;
+        std::optional<SlotGenerationId> generation;
+
+        [[nodiscard]] bool operator==(const SaveManagerCancelIntent &) const noexcept = default;
+    };
+
+    /** @brief Presentation hint selected by severity and need for an explicit user decision. */
+    enum class SaveManagerFeedbackSurface : std::uint8_t {
+        Notification,
+        Snackbar,
+        Modal
+    };
+
+    /** @brief Closed message identities for host localization. Never use provider text as a message or key. */
+    enum class SaveManagerFeedbackMessage : std::uint8_t {
+        Completed,
+        Cancelled,
+        DeadlineExceeded,
+        CheckStorage,
+        CheckBackup,
+        CheckCompatibility,
+        ResolveConflict,
+        FreeSpace,
+        VerifyPublication,
+        ReviewDiagnostics
+    };
+
+    /** @brief One detached terminal notice retaining safe operation and target context for localization. */
+    struct SaveManagerCompletion final {
+        SaveManagerOperationRow row;
+        SaveManagerFeedbackSurface surface{SaveManagerFeedbackSurface::Notification};
+        SaveManagerFeedbackMessage message{SaveManagerFeedbackMessage::ReviewDiagnostics};
     };
 
     /** @brief Bounded filter applied in stable slot-identity order. */
@@ -232,9 +285,42 @@ namespace Horo::Runtime {
          */
         [[nodiscard]] Result<void> ValidateCommand(const SaveManagerCommand &command) const;
 
+        /** @brief Capture a cancellable operation at this exact publication.
+         * @param operation Selected identity. @return Detached intent or a stale/invalid projection error.
+         */
+        [[nodiscard]] Result<SaveManagerCancelIntent> CancelIntent(OperationId operation) const;
+        /** @brief Reject stale requests or operations that no longer permit cancellation.
+         * @param intent Previously captured intent. @return Success only against the same eligible revision.
+         * The producer must still request cancellation atomically through the original operation owner.
+         */
+        [[nodiscard]] Result<void> ValidateCancelIntent(const SaveManagerCancelIntent &intent) const;
+
     private:
         struct Data;
         explicit SaveManagerProjection(std::shared_ptr<const Data> data) noexcept;
         std::shared_ptr<const Data> data_;
+    };
+
+    /** @brief One owner-thread observer per admitted operation, retained by the host across panel detach/reattach.
+     * Holds only value identities. Destruction neither cancels work nor acknowledges the operation.
+     */
+    class SaveManagerCompletionObserver final {
+    public:
+        /** @brief Bind to an operation in an immutable publication. @param view Initial host publication.
+         * @param operation Existing operation identity. A missing row leaves this observer invalid.
+         */
+        SaveManagerCompletionObserver(const SaveManagerProjection &view, OperationId operation) noexcept;
+        SaveManagerCompletionObserver(const SaveManagerCompletionObserver &) = delete;
+        SaveManagerCompletionObserver &operator=(const SaveManagerCompletionObserver &) = delete;
+
+        /** @brief Consume the first terminal notice across all surfaces sharing this observer.
+         * @param view Latest publication. @return No notice while pending or after delivery, or an identity/revision error.
+         */
+        [[nodiscard]] Result<std::optional<SaveManagerCompletion>> Take(const SaveManagerProjection &view);
+
+    private:
+        SaveManagerSnapshotId publication_;
+        std::optional<SaveManagerOperationRow> observed_;
+        bool delivered_{};
     };
 }  // namespace Horo::Runtime

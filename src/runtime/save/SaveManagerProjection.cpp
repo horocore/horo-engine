@@ -37,10 +37,33 @@ namespace Horo::Runtime {
                    (!diagnostic.operation.has_value() || *diagnostic.operation != 0);
         }
 
+        /** @brief Match the producer's publication rules without retaining an operation controller. */
+        [[nodiscard]] bool ValidPublication(const SaveOperationSnapshot &operation) noexcept {
+            using enum SaveOperationCommitOutcome;
+            if (operation.state == SaveOperationState::Completed)
+                return operation.commit == (operation.kind == SaveOperationKind::RefreshCatalog ? NotCommitted : Committed);
+            if (operation.state == SaveOperationState::Failed && operation.kind != SaveOperationKind::RefreshCatalog)
+                return operation.commit == NotCommitted || operation.commit == Unknown;
+            return operation.commit == NotCommitted;
+        }
+
+        /** @brief A commit stage or a pending request always disables a second cancellation action. */
+        [[nodiscard]] SaveManagerCancellation Cancellation(const SaveOperationSnapshot &operation) noexcept {
+            using enum SaveManagerCancellation;
+            if (operation.IsTerminal())
+                return Unavailable;
+            if (operation.stage == SaveOperationStage::CommitStarted || operation.stage == SaveOperationStage::ApplyingState)
+                return CommitLocked;
+            if (operation.cancellationRequested || operation.cancellationReason != SaveCancellationReason::None)
+                return Requested;
+            return operation.cancellable ? Available : Unavailable;
+        }
+
         [[nodiscard]] bool ValidOperation(const SaveManagerOperationSource &source) noexcept {
-            return source.snapshot.operation != 0 && source.snapshot.kind <= SaveOperationKind::Delete &&
+            return source.snapshot.operation != 0 && source.snapshot.revision != 0 && source.snapshot.kind <= SaveOperationKind::Delete &&
+                   source.snapshot.cancellationReason <= SaveCancellationReason::Shutdown && ValidPublication(source.snapshot) &&
                    source.snapshot.state <= SaveOperationState::Cancelled && source.snapshot.stage <= SaveOperationStage::Deleting &&
-                   source.snapshot.commit <= SaveOperationCommitOutcome::Unknown && source.snapshot.progress.totalUnits != 0 &&
+                   source.snapshot.progress.totalUnits != 0 &&
                    source.snapshot.progress.completedUnits <= source.snapshot.progress.totalUnits &&
                    (!source.slot || source.slot->IsValid()) && (!source.generation || (source.slot && source.generation->IsValid())) &&
                    (!source.failureCategory ||
@@ -171,12 +194,64 @@ namespace Horo::Runtime {
                                 .commit = operation.commit,
                                 .slot = source.slot,
                                 .generation = source.generation,
-                                .failureCategory = source.failureCategory});
+                                .failureCategory = source.failureCategory,
+                                .revision = operation.revision,
+                                .elapsedMilliseconds = source.elapsedMilliseconds,
+                                .cancellation = Cancellation(operation),
+                                .cancellationReason = operation.cancellationReason});
             }
             std::ranges::sort(rows, {}, &SaveManagerOperationRow::operation);
             return std::ranges::adjacent_find(rows, [](const auto &left, const auto &right) {
                 return left.operation == right.operation;
             }) == rows.end();
+        }
+
+        /** @brief Copy one sorted row without retaining a view, mutable operation or terminal Error. */
+        [[nodiscard]] std::optional<SaveManagerOperationRow> OperationRow(const SaveManagerProjection &view, OperationId id) noexcept {
+            const auto rows = view.Operations();
+            const auto found = std::ranges::lower_bound(rows, id, {}, &SaveManagerOperationRow::operation);
+            if (found == rows.end() || found->operation != id)
+                return std::nullopt;
+            return *found;
+        }
+
+        /** @brief Follow one operation across publications. Only a successful save may issue a new slot generation. */
+        [[nodiscard]] bool Continues(const SaveManagerOperationRow &previous, const SaveManagerOperationRow &current) noexcept {
+            if (previous.kind != current.kind || previous.slot != current.slot || current.revision < previous.revision)
+                return false;
+            if (previous.state != current.state && previous.revision == current.revision)
+                return false;
+            return previous.generation == current.generation ||
+                   (current.kind == SaveOperationKind::Save && current.commit == SaveOperationCommitOutcome::Committed);
+        }
+
+        /** @brief Choose a closed localized action. An uncertain publication always requires verification before retry. */
+        [[nodiscard]] SaveManagerCompletion Feedback(const SaveManagerOperationRow &row) noexcept {
+            using enum SaveManagerFeedbackSurface;
+            using enum SaveManagerFeedbackMessage;
+            if (row.state == SaveOperationState::Completed)
+                return {row, Notification, Completed};
+            if (row.state == SaveOperationState::Cancelled) {
+                if (row.cancellationReason == SaveCancellationReason::Deadline)
+                    return {row, Snackbar, DeadlineExceeded};
+                return {row, Notification, Cancelled};
+            }
+            if (row.commit == SaveOperationCommitOutcome::Unknown)
+                return {row, Modal, VerifyPublication};
+            switch (row.failureCategory.value_or(SaveManagerDiagnosticKind::Unknown)) {
+                case SaveManagerDiagnosticKind::Conflict:
+                    return {row, Modal, ResolveConflict};
+                case SaveManagerDiagnosticKind::Quota:
+                    return {row, Snackbar, FreeSpace};
+                case SaveManagerDiagnosticKind::Corrupt:
+                    return {row, Snackbar, CheckBackup};
+                case SaveManagerDiagnosticKind::Storage:
+                    return {row, Snackbar, CheckStorage};
+                case SaveManagerDiagnosticKind::Incompatible:
+                    return {row, Snackbar, CheckCompatibility};
+                default:
+                    return {row, Snackbar, ReviewDiagnostics};
+            }
         }
     }  // namespace
 
@@ -289,5 +364,53 @@ namespace Horo::Runtime {
             found == data_->slots.end() || found->slot != command.slot || found->generation != command.expectedGeneration)
             return Result<void>::Failure(MakeError(SaveErrors::ManagerProjectionStale));
         return Result<void>::Success();
+    }
+
+    /** @copydoc SaveManagerProjection::CancelIntent */
+    Result<SaveManagerCancelIntent> SaveManagerProjection::CancelIntent(const OperationId operation) const {
+        using Return = Result<SaveManagerCancelIntent>;
+        if (operation == 0)
+            return Return::Failure(MakeError(SaveErrors::ManagerProjectionInvalid));
+        const auto row = OperationRow(*this, operation);
+        if (!row || row->cancellation != SaveManagerCancellation::Available)
+            return Return::Failure(MakeError(SaveErrors::ManagerProjectionStale));
+        return Return::Success({Id(), operation, row->revision, row->kind, row->slot, row->generation});
+    }
+
+    /** @copydoc SaveManagerProjection::ValidateCancelIntent */
+    Result<void> SaveManagerProjection::ValidateCancelIntent(const SaveManagerCancelIntent &intent) const {
+        auto current = CancelIntent(intent.operation);
+        if (current.HasError())
+            return Result<void>::Failure(std::move(current).ErrorValue());
+        if (current.Value() != intent)
+            return Result<void>::Failure(MakeError(SaveErrors::ManagerProjectionStale));
+        return Result<void>::Success();
+    }
+
+    /** @copydoc SaveManagerCompletionObserver::SaveManagerCompletionObserver */
+    SaveManagerCompletionObserver::SaveManagerCompletionObserver(const SaveManagerProjection &view, const OperationId operation) noexcept
+        : publication_(view.Id()), observed_(OperationRow(view, operation)) {}
+
+    /** @copydoc SaveManagerCompletionObserver::Take */
+    Result<std::optional<SaveManagerCompletion>> SaveManagerCompletionObserver::Take(const SaveManagerProjection &view) {
+        using Return = Result<std::optional<SaveManagerCompletion>>;
+        if (!observed_)
+            return Return::Failure(MakeError(SaveErrors::ManagerProjectionInvalid));
+        if (delivered_)
+            return Return::Success({});
+        const auto &id = view.Id();
+        if (id.namespaceId != publication_.namespaceId || id.bindingRevision != publication_.bindingRevision ||
+            id.catalogRevision < publication_.catalogRevision || id.publicationRevision < publication_.publicationRevision)
+            return Return::Failure(MakeError(SaveErrors::ManagerProjectionStale));
+        const auto row = OperationRow(view, observed_->operation);
+        if (!row || !Continues(*observed_, *row) ||
+            (id.publicationRevision == publication_.publicationRevision && row->revision != observed_->revision))
+            return Return::Failure(MakeError(SaveErrors::ManagerProjectionStale));
+        publication_ = id;
+        observed_ = row;
+        if (row->state == SaveOperationState::Queued || row->state == SaveOperationState::Running)
+            return Return::Success({});
+        delivered_ = true;
+        return Return::Success(Feedback(*row));
     }
 }  // namespace Horo::Runtime

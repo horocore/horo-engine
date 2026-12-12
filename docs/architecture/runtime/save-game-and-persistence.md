@@ -1523,6 +1523,18 @@ only typed namespace IDs and availability. A host increments the publication rev
 for any changed row, assessment, operation or diagnostic, even when the catalog itself
 does not change.
 
+Operation rows include the producer revision and, when supplied by the host, elapsed
+monotonic milliseconds. A surface captures a `CancelIntent` only while cancellation
+is available. The host checks `ValidateCancelIntent` against its latest projection
+before asking the original operation handle to cancel. A commit can still win that
+race. Closing the view releases only its snapshot.
+
+Keep one `SaveManagerCompletionObserver` per tracked operation in the host across
+panel detach and reopen. Share its first terminal notice with the intended surface.
+Use the typed message to select localized text and the surface hint to distinguish
+a notification from an actionable modal. Recreating the observer on each redraw
+loses its delivery history.
+
 Runtime owns the command error descriptors shared by diagnostics and gameplay
 checkpoints. The catalog owns validation errors for its detached values.
 

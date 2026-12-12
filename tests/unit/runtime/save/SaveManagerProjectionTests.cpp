@@ -5,6 +5,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Horo::Runtime {
@@ -62,6 +63,213 @@ namespace Horo::Runtime {
             REQUIRE(retained.Detail(Id<SaveGameSlotId>(1))->displayName == "Alpha");
             REQUIRE(retained.Detail(Id<SaveGameSlotId>(2))->displayName == "München");
             REQUIRE_FALSE(retained.Detail(Id<SaveGameSlotId>(9)));
+        }
+
+        TEST_CASE("Manager rejects contradictory publication evidence and missing operation revisions",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            source.operations.push_back({.snapshot = {.operation = 7}});
+            auto &snapshot = source.operations.front().snapshot;
+            SECTION("missing revision") {
+                snapshot.revision = 0;
+            }
+            SECTION("commit before terminal publication") {
+                snapshot.commit = SaveOperationCommitOutcome::Committed;
+            }
+            SECTION("cancelled after publication") {
+                snapshot.state = SaveOperationState::Cancelled;
+                snapshot.commit = SaveOperationCommitOutcome::Committed;
+            }
+            SECTION("ambiguous success") {
+                snapshot.state = SaveOperationState::Completed;
+                snapshot.commit = SaveOperationCommitOutcome::Unknown;
+            }
+            CHECK(SaveManagerProjection::Create(source.Input()).HasError());
+        }
+
+        TEST_CASE("Manager cancellation requires the exact still-cancellable publication", "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            source.operations.push_back({.snapshot = {.operation = 7,
+                                                      .kind = SaveOperationKind::Load,
+                                                      .state = SaveOperationState::Running,
+                                                      .stage = SaveOperationStage::ReadyToCommit,
+                                                      .revision = 4},
+                                         .slot = Id<SaveGameSlotId>(1),
+                                         .generation = Id<SlotGenerationId>(10),
+                                         .elapsedMilliseconds = 81});
+            const auto view = SaveManagerProjection::Create(source.Input()).Value();
+            const auto intent = view.CancelIntent(7).Value();
+            CHECK(view.Operations().front().elapsedMilliseconds == 81);
+            CHECK(view.Operations().front().cancellation == SaveManagerCancellation::Available);
+            CHECK(view.ValidateCancelIntent(intent).HasValue());
+            CHECK(view.CancelIntent(0).HasError());
+            CHECK(view.CancelIntent(8).HasError());
+            auto forged = intent;
+            forged.generation = Id<SlotGenerationId>(11);
+            CHECK(view.ValidateCancelIntent(forged).HasError());
+            auto &operation = source.operations.front().snapshot;
+            auto expected = SaveManagerCancellation::Unavailable;
+            SECTION("Earlier cancellation already won") {
+                operation.cancellationRequested = true;
+                operation.cancellationReason = SaveCancellationReason::Caller;
+                expected = SaveManagerCancellation::Requested;
+            }
+            SECTION("Activation gate wins even over an inconsistent cancellable flag") {
+                operation.stage = SaveOperationStage::ApplyingState;
+                expected = SaveManagerCancellation::CommitLocked;
+            }
+            SECTION("Publication has begun") {
+                operation.kind = SaveOperationKind::Save;
+                operation.stage = SaveOperationStage::CommitStarted;
+                operation.cancellable = false;
+                expected = SaveManagerCancellation::CommitLocked;
+            }
+            SECTION("Producer has disabled cancellation") {
+                operation.cancellable = false;
+            }
+            SECTION("A terminal operation cannot be cancelled even with the default flag") {
+                operation.state = SaveOperationState::Cancelled;
+            }
+            SECTION("A fresh publication requires fresh intent") {
+                ++source.publicationRevision;
+                expected = SaveManagerCancellation::Available;
+            }
+            SECTION("Changed operation revision invalidates stale intent independently") {
+                ++operation.revision;
+                expected = SaveManagerCancellation::Available;
+            }
+            const auto current = SaveManagerProjection::Create(source.Input()).Value();
+            CHECK(current.Operations().front().cancellation == expected);
+            CHECK(current.CancelIntent(7).HasValue() == (expected == SaveManagerCancellation::Available));
+            CHECK(current.ValidateCancelIntent(intent).HasError());
+        }
+
+        TEST_CASE("Host completion delivery survives panel detachment without crossing publications or profiles",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            source.operations.push_back({.snapshot = {.operation = 21}});
+            SaveManagerCompletionObserver observer(SaveManagerProjection::Create(source.Input()).Value(), 21);
+            {
+                const auto panel = SaveManagerProjection::Create(source.Input()).Value();
+                REQUIRE_FALSE(observer.Take(panel).Value());
+            }
+            auto &snapshot = source.operations.front().snapshot;
+            CHECK_FALSE(snapshot.cancellationRequested);
+            snapshot.state = SaveOperationState::Running;
+            snapshot.stage = SaveOperationStage::CapturingSnapshot;
+            ++snapshot.revision;
+            ++source.publicationRevision;
+            const auto running = SaveManagerProjection::Create(source.Input()).Value();
+            REQUIRE_FALSE(observer.Take(running).Value());
+            snapshot.state = SaveOperationState::Completed;
+            snapshot.stage = SaveOperationStage::CommitStarted;
+            snapshot.commit = SaveOperationCommitOutcome::Committed;
+            CHECK(observer.Take(SaveManagerProjection::Create(source.Input()).Value()).HasError());
+            ++snapshot.revision;
+            ++source.publicationRevision;
+            ++source.binding.revision;
+            CHECK(observer.Take(SaveManagerProjection::Create(source.Input()).Value()).HasError());
+            --source.binding.revision;
+            const auto completed = SaveManagerProjection::Create(source.Input()).Value();
+            const auto notice = observer.Take(completed).Value();
+            REQUIRE(notice);
+            CHECK(notice->message == SaveManagerFeedbackMessage::Completed);
+            CHECK(notice->surface == SaveManagerFeedbackSurface::Notification);
+            CHECK(notice->row.operation == 21);
+            CHECK_FALSE(observer.Take(completed).Value());
+            ++source.publicationRevision;
+            CHECK_FALSE(observer.Take(SaveManagerProjection::Create(source.Input()).Value()).Value());
+        }
+
+        TEST_CASE("A completion observer rejects a substituted load generation but accepts a committed save generation",
+                  "[unit][save][manager-projection]") {
+            for (const auto kind : {SaveOperationKind::Load, SaveOperationKind::Save}) {
+                ProjectionFixture source;
+                source.operations.push_back({.snapshot = {.operation = 7, .kind = kind},
+                                             .slot = Id<SaveGameSlotId>(1),
+                                             .generation = Id<SlotGenerationId>(10)});
+                SaveManagerCompletionObserver observer(SaveManagerProjection::Create(source.Input()).Value(), 7);
+                auto &operation = source.operations.front();
+                operation.snapshot.state = SaveOperationState::Completed;
+                operation.snapshot.stage = kind == SaveOperationKind::Save ? SaveOperationStage::CommitStarted
+                                                                           : SaveOperationStage::ApplyingState;
+                operation.snapshot.commit = SaveOperationCommitOutcome::Committed;
+                ++operation.snapshot.revision;
+                operation.generation = Id<SlotGenerationId>(11);
+                CHECK(observer.Take(SaveManagerProjection::Create(source.Input()).Value()).HasError());
+                ++source.publicationRevision;
+                const auto result = observer.Take(SaveManagerProjection::Create(source.Input()).Value());
+                if (kind == SaveOperationKind::Load)
+                    CHECK(result.HasError());
+                else {
+                    REQUIRE(result.HasValue());
+                    REQUIRE(result.Value());
+                    CHECK(result.Value()->row.generation == operation.generation);
+                }
+            }
+        }
+
+        TEST_CASE("Manager failure feedback uses only closed actionable localization identities",
+                  "[unit][save][manager-projection]") {
+            using Diagnostic = SaveManagerDiagnosticKind;
+            using enum SaveManagerFeedbackMessage;
+            constexpr std::array actions{std::pair{Diagnostic::Storage, CheckStorage},
+                                         std::pair{Diagnostic::Corrupt, CheckBackup},
+                                         std::pair{Diagnostic::Incompatible, CheckCompatibility},
+                                         std::pair{Diagnostic::Conflict, ResolveConflict},
+                                         std::pair{Diagnostic::Quota, FreeSpace},
+                                         std::pair{Diagnostic::Unknown, ReviewDiagnostics}};
+            for (const auto &[category, message] : actions) {
+                ProjectionFixture source;
+                source.operations.push_back({.snapshot = {.operation = 8,
+                                                          .state = SaveOperationState::Failed,
+                                                          .stage = SaveOperationStage::WritingTemporary,
+                                                          .terminalError = MakeError(SaveErrors::SlotIndexCorrupt, "private context")},
+                                             .slot = Id<SaveGameSlotId>(1),
+                                             .generation = Id<SlotGenerationId>(10),
+                                             .failureCategory = category});
+                const auto view = SaveManagerProjection::Create(source.Input()).Value();
+                SaveManagerCompletionObserver observer(view, 8);
+                const auto notice = observer.Take(view).Value();
+                REQUIRE(notice);
+                CHECK(notice->message == message);
+                CHECK(notice->row.generation == source.operations.front().generation);
+                const auto expected =
+                    category == Diagnostic::Conflict ? SaveManagerFeedbackSurface::Modal : SaveManagerFeedbackSurface::Snackbar;
+                CHECK(notice->surface == expected);
+            }
+        }
+
+        TEST_CASE("Manager feedback keeps uncertain publication and elapsed deadline distinct from cancellation",
+                  "[unit][save][manager-projection]") {
+            ProjectionFixture source;
+            source.operations.push_back({.snapshot = {.operation = 7, .state = SaveOperationState::Cancelled}});
+            auto &operation = source.operations.front().snapshot;
+            auto expected = SaveManagerFeedbackMessage::Cancelled;
+            auto surface = SaveManagerFeedbackSurface::Notification;
+            SECTION("Ordinary cancellation") {
+                operation.cancellationReason = SaveCancellationReason::Caller;
+            }
+            SECTION("Cooperative deadline") {
+                operation.cancellationReason = SaveCancellationReason::Deadline;
+                expected = SaveManagerFeedbackMessage::DeadlineExceeded;
+                surface = SaveManagerFeedbackSurface::Snackbar;
+            }
+            SECTION("Publication needs verification before any recovery advice") {
+                operation.state = SaveOperationState::Failed;
+                operation.stage = SaveOperationStage::CommitStarted;
+                operation.commit = SaveOperationCommitOutcome::Unknown;
+                source.operations.front().failureCategory = SaveManagerDiagnosticKind::Quota;
+                expected = SaveManagerFeedbackMessage::VerifyPublication;
+                surface = SaveManagerFeedbackSurface::Modal;
+            }
+            const auto view = SaveManagerProjection::Create(source.Input()).Value();
+            SaveManagerCompletionObserver observer(view, 7);
+            const auto notice = observer.Take(view).Value();
+            REQUIRE(notice);
+            CHECK(notice->message == expected);
+            CHECK(notice->surface == surface);
+            CHECK_FALSE(observer.Take(view).Value());
         }
 
         TEST_CASE("Manager pages are bounded and cursors bind exact publication and filter", "[unit][save][manager-projection]") {
