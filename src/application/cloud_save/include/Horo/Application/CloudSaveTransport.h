@@ -168,7 +168,8 @@ namespace Horo::Application {
         BothPreserved,
         PreferredCopyUnresolved, /**< A divergent replacement requires separate authority. Neither original was overwritten. */
         LocalUploadPending,      /**< The selected local descendant still requires a conditional upload. */
-        RemoteApplied
+        RemoteApplied,
+        EquivalentGameplayUnresolved /**< Equal canonical state. Independent publications remain unsynchronized. */
     };
 
     /** @brief Causal result; an independent copy never implies that the original replicas are synchronized. */

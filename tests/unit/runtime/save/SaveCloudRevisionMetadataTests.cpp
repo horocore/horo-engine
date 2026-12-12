@@ -119,6 +119,9 @@ namespace Horo::Runtime {
             CHECK(CompareSaveCloudHeads(local, {}) == Unproven);
 
             auto remote = local;
+            remote.parent.reset();
+            CHECK(CompareSaveCloudHeads(local, remote) == IntegrityMismatch);
+            remote.parent = local.parent;
             remote.archive = ArchiveContentHash{Digest(3)};
             CHECK(CompareSaveCloudHeads(local, remote) == IntegrityMismatch);
             remote.generation = Id<SlotGenerationId>(10);
@@ -139,6 +142,55 @@ namespace Horo::Runtime {
             CHECK(CompareSaveCloudHeads(deleted, {}) == Unproven);
             remote.slot = Id<SaveGameSlotId>(2);
             CHECK(CompareSaveCloudHeads(local, remote) == IntegrityMismatch);
+        }
+
+        TEST_CASE("Verified cloud history keeps logical equality separate from edit and deletion ancestry",
+                  "[unit][save][cloud-conflict]") {
+            using enum SaveCloudHeadRelation;
+            const auto slot = Id<SaveGameSlotId>(1);
+            const auto head = [&](const std::uint8_t id, const std::uint8_t parent) {
+                return SaveCloudPublicationHead{slot, Id<SlotGenerationId>(id), Id<SlotGenerationId>(parent),
+                                                ArchiveContentHash{Digest(id)}, CanonicalStateHash{Digest(id)}};
+            };
+            const auto local = head(10, 9);
+            const auto remote = head(20, 19);
+            const auto first = head(19, 18);
+            const auto second = head(18, 10);
+            const std::array advance{second, first};
+            const SaveCloudDeletionHead tombstone{slot, local.generation, local.archive};
+            CHECK(CompareSaveCloudHeads(local, remote) == Unproven);
+            CHECK(CompareSaveCloudHeads(local, remote, advance) == RemoteAhead);
+            CHECK(CompareSaveCloudHeads(remote, local, advance) == LocalAhead);
+            CHECK(CompareSaveCloudHeads(tombstone, remote, advance) == DeleteEdit);
+            CHECK(CompareSaveCloudHeads(remote, tombstone, advance) == DeleteEdit);
+            CHECK(CompareSaveCloudHeads(tombstone, remote, std::array{first}) == Unproven);
+            CHECK(CompareSaveCloudHeads({}, remote, advance) == Unproven);
+            SECTION("Two independent edits require a connected common parent") {
+                const std::array branches{head(9, 8), head(19, 8)};
+                CHECK(CompareSaveCloudHeads(local, remote, branches) == Diverged);
+                CHECK(CompareSaveCloudHeads(tombstone, remote, branches) == Unproven);
+                const std::array removedBranch{local, branches.front(), branches.back()};
+                CHECK(CompareSaveCloudHeads(tombstone, remote, removedBranch) == DeleteEdit);
+                auto repackaged = remote;
+                repackaged.state = local.state;
+                CHECK(CompareSaveCloudHeads(local, repackaged, branches) == EquivalentState);
+                CHECK(CompareSaveCloudHeads(local, repackaged, advance) == RemoteAhead);
+            }
+            SECTION("Broken and ambiguous evidence cannot authorize a one-sided advance") {
+                CHECK(CompareSaveCloudHeads(local, remote, std::array{first}) == Unproven);
+                CHECK(CompareSaveCloudHeads(local, remote, std::array{first, second, head(24, 23)}) == Unproven);
+                CHECK(CompareSaveCloudHeads(local, remote, std::array{first, head(18, 19)}) == IntegrityMismatch);
+                CHECK(CompareSaveCloudHeads(local, remote, std::array{first, second, head(18, 9)}) == IntegrityMismatch);
+                CHECK(CompareSaveCloudHeads(local, remote, std::array{first, second, head(9, 20)}) == IntegrityMismatch);
+                auto foreign = first;
+                foreign.slot = Id<SaveGameSlotId>(2);
+                CHECK(CompareSaveCloudHeads(local, remote, std::array{foreign, second}) == IntegrityMismatch);
+                auto reused = local;
+                reused.archive = ArchiveContentHash{Digest(21)};
+                CHECK(CompareSaveCloudHeads(tombstone, remote, std::array{first, second, reused}) == IntegrityMismatch);
+                const std::vector excessive(MaximumCloudAncestorArchives + 1, first);
+                CHECK(CompareSaveCloudHeads(local, remote, excessive) == Unproven);
+            }
         }
 
         TEST_CASE("Save transport dispatches only typed opaque intents from the bound profile",
@@ -1741,11 +1793,30 @@ namespace Horo::Runtime {
                 auto sibling = header;
                 sibling.parentGeneration = archive.Header().parentGeneration;
                 ++sibling.capturedAtUnixMilliseconds;
-                const auto snapshot = observe(SaveSlotLifecycleTest::RewriteHeader(archive, sibling));
+                const auto repackaged = SaveSlotLifecycleTest::RewriteHeader(archive, sibling);
+                const auto snapshot = observe(repackaged);
                 const auto compared = transport.InspectDownload(*fixture.owner, download.Value(), snapshot, target, expected.Value());
                 REQUIRE(compared.HasValue());
                 CHECK(compared.Value().relation == SaveCloudHeadRelation::EquivalentState);
                 CHECK(compared.Value().equivalentGameplay);
+                const auto review = transport.ReviewConflict(*fixture.owner, download.Value(), snapshot, target, expected.Value());
+                REQUIRE(review.HasValue());
+                const auto strategy = GENERATE(Strategy::MostRecent, Strategy::PreferLocal, Strategy::PreferCloud);
+                const auto pending = transport.BeginResolution(34, Application::CloudSaveAutomaticDecision{review.Value(), strategy},
+                                                               repackaged.size());
+                REQUIRE(pending.HasValue());
+                const auto fresh = refresh(pending.Value(), repackaged, revision.Value());
+                const Tests::OwnedTestDirectory directory{"save-cloud-equivalent"};
+                auto storage = Platform::CreateNativeImmutableFileStorage(directory.Path(), "evidence");
+                REQUIRE(storage.HasValue());
+                const Application::CloudSaveConflictPolicy policy{*storage.Value(), repackaged.size(), 1, 0, {"Conflict"}};
+                const auto resolved = transport.ResolveConflict(*fixture.owner, pending.Value(), fresh, policy);
+                REQUIRE(resolved.HasValue());
+                CHECK(resolved.Value().outcome == Outcome::EquivalentGameplayUnresolved);
+                CHECK_FALSE(resolved.Value().publication);
+                CHECK_FALSE(resolved.Value().preferred);
+                CHECK_FALSE(std::filesystem::exists(directory.Path() / "evidence" / "conflicts"));
+                CHECK(fixture.Index().entries == expected.Value().Index().entries);
                 CHECK(fixture.ExportBytes(10) == original);
             }
             SECTION("Keep both retains a divergent remote branch without replacing or duplicating a publication") {

@@ -318,6 +318,11 @@ namespace Horo::Application {
             result.preferred = current.slot;
             return Resolution::Success(std::move(result));
         }
+        if (current.relation == SaveCloudHeadRelation::EquivalentState &&
+            result.strategy != CloudSaveConflictStrategy::Manual && result.strategy != CloudSaveConflictStrategy::Project) {
+            result.outcome = Outcome::EquivalentGameplayUnresolved;
+            return Resolution::Success(std::move(result));
+        }
         if (result.choice == Choice::Defer) {
             if (result.strategy == CloudSaveConflictStrategy::MostRecent)
                 result.outcome = Outcome::IncomparableHistory;

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -61,6 +62,16 @@ namespace Horo::Runtime {
      * @details Absence and incomplete ancestry remain unproven. Callers enforce current revision and publication authority.
      */
     [[nodiscard]] SaveCloudHeadRelation CompareSaveCloudHeads(const SaveCloudHead &local, const SaveCloudHead &remote) noexcept;
+
+    /** @brief Extends classification with a bounded set of previously verified publications in this slot.
+     * @param local Verified head or confirmed tombstone. @param remote Verified head or confirmed tombstone.
+     * @param ancestors Distinct connected publications, including a removed publication to prove its parent if available.
+     * @return Only connected parent edges prove ancestry. Missing, excessive or unrelated evidence remains unproven.
+     * @details This comparison grants no mutation authority. Destructive operations must independently verify current archives,
+     * local generation, profile binding and exact provider revision.
+     */
+    [[nodiscard]] SaveCloudHeadRelation CompareSaveCloudHeads(const SaveCloudHead &local, const SaveCloudHead &remote,
+                                                              std::span<const SaveCloudPublicationHead> ancestors) noexcept;
 
     /** @brief Display-safe result for two verified saves at an exact catalog revision. */
     struct SaveCloudConflictSnapshot final {
