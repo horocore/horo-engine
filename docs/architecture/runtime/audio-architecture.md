@@ -3129,6 +3129,20 @@ third-party C++ ABI. Packaged middleware negotiates ADR-069/ADR-072 versioned C
 tables and is wrapped by a private Horo adapter target. STL, exceptions, vendor SDK
 types and allocator ownership do not cross that binary seam.
 
+AUD-016.6 binds `AudioMiddlewareVoiceBudget` to an immutable runtime, model and capacity snapshot.
+The exclusive control owner evaluates native requests through the same budget and reserves each event
+before posting. Its canonical registry projection includes one priority-matched proxy per reservation.
+The budget charges only the remaining worst-case physical and virtual tokens on top of that projection.
+Physical posts reserve both declared maxima. A virtual start requires explicit adapter capability and
+reserves only its declared virtual maximum. Realization beyond that reservation requires retirement
+and a fresh admission. A nominated victim must retire before reevaluation.
+
+Reports carry an exact event generation and increasing sequence. Lower usage, stealing and tails retain
+reservations. A zero-count rejection before acceptance or final retirement releases them. Excess counts
+block new admissions until retirement. Backend replacement alone may originate adapter admissions
+without proxies and must account for aggregate usage against the same immutable limits. The adapter
+owns enforcement before spawning work. No vendor object or private playing ID crosses the contract.
+
 For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
 through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
 numeric observation. When the slot is occupied the newer observation is
