@@ -9,6 +9,7 @@
 #include "OpenXRFrameTelemetry.h"
 #include "OpenXRSwapchain.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <optional>
@@ -220,13 +221,26 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Synchronous immutable encoding context; no reference escapes native EndProjection. */
         struct ProjectionEncoding final {
             const XRViewRenderPlan &plan;
-            std::span<const NativeProjectionTarget> targets;
             std::optional<NativeProjectionDepth> depth;
 
-            /** @brief Keeps both eyes on the same validated clip convention across native space and image callbacks. */
+            /** @brief Keeps both eyes on the admitted swapchain owners and clip convention across native callbacks. */
             ProjectionEncoding(const XRViewRenderPlan &viewPlan, std::span<const NativeProjectionTarget> owners,
                                const NativeProjectionDepth *convention) noexcept
-                : plan(viewPlan), targets(owners), depth(convention ? std::optional{*convention} : std::nullopt) {}
+                : plan(viewPlan), depth(convention ? std::optional{*convention} : std::nullopt) {
+                if (owners.size() <= targets_.size()) {
+                    std::ranges::copy(owners, targets_.begin());
+                    count_ = owners.size();
+                }
+            }
+
+            /** @brief Returns the captured owner table, empty for an absent or oversized submission. */
+            [[nodiscard]] std::span<const NativeProjectionTarget> Targets() const noexcept {
+                return std::span{targets_}.first(count_);
+            }
+
+        private:
+            std::array<NativeProjectionTarget, XRFrameHardLimits::MaximumImages> targets_{};
+            std::size_t count_{};
         };
 
         struct ReprojectionEncoding final {

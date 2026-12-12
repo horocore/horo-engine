@@ -420,9 +420,8 @@ namespace Horo::XR::OpenXRInternal {
         if (auto valid = ValidateFrame(frame); valid.HasError())
             return valid;
         const auto &plan = encoding.plan;
-        const auto targets = encoding.targets;
-        if (!begun_ || frames_->ValidateProjectionEnd(frame, plan) != XRFrameStatus::Ok || targets.empty() ||
-            targets.size() > XRFrameHardLimits::MaximumImages)
+        const auto targets = encoding.Targets();
+        if (!begun_ || frames_->ValidateProjectionEnd(frame, plan) != XRFrameStatus::Ok || targets.empty())
             return Result<void>::Failure(MakeError(XRErrors::ViewPlanInvalid));
         const auto native = session_->ProjectionConfiguration(frame.session);
         if (native.HasError())
@@ -462,7 +461,7 @@ namespace Horo::XR::OpenXRInternal {
         if (target == encoding.plan.Targets().end() || target->renderRectangle.width != color.renderRectangle.width ||
             target->renderRectangle.height != color.renderRectangle.height)
             return Result<void>::Failure(MakeError(XRErrors::ExternalTargetInvalid));
-        const auto sub = SubImage(*target, encoding.targets);
+        const auto sub = SubImage(*target, encoding.Targets());
         if (sub.HasError())
             return Result<void>::Failure(sub.ErrorValue());
         const auto &depth = *encoding.depth;
@@ -494,7 +493,7 @@ namespace Horo::XR::OpenXRInternal {
         });
         if (color == encoding.plan.Targets().end())
             return Outcome::Failure(MakeError(XRErrors::ExternalTargetInvalid));
-        const auto sub = SubImage(*color, encoding.targets);
+        const auto sub = SubImage(*color, encoding.Targets());
         if (sub.HasError())
             return Outcome::Failure(sub.ErrorValue());
         const auto &components = pose.Value().Components();

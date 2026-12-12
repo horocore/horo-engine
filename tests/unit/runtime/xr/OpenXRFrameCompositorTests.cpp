@@ -1248,14 +1248,30 @@ namespace Horo::Tests::OpenXR {
             if (rejected.HasError())
                 CHECK(rejected.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
             CHECK(f.script.ends == 0);
-            CHECK(foreignColor.Close().Value());
-            CHECK(foreign.Close().HasValue());
 
-            const std::array currentTarget{NativeProjectionTarget{&f.color, image}};
+            std::array<NativeProjectionTarget, XRFrameHardLimits::MaximumImages + 1> oversized{};
+            oversized.front() = {&f.color, image};
+            const auto overflow = f.compositor.EndProjection(frame, plan, oversized);
+            REQUIRE(overflow.HasError());
+            CHECK(overflow.ErrorValue().code.Value() == XRErrors::ViewPlanInvalid.code.Value());
+            CHECK(f.script.ends == 0);
+
+            std::array currentTarget{NativeProjectionTarget{&f.color, image}};
+            unsigned borrows{};
+            f.spaces.onBorrow = [&] {
+                if (++borrows == 2)
+                    currentTarget = foreignTarget;
+            };
             CHECK(f.compositor.EndProjection(frame, plan, currentTarget).HasValue());
+            f.spaces.onBorrow = {};
+            CHECK(borrows == 2);
             CHECK(f.script.ends == 1);
             CHECK(f.script.layers == 1);
-            CHECK(f.script.encoded.front().subImage.swapchain == f.color.BorrowReleased(image).Value().swapchain);
+            const auto admitted = f.color.BorrowReleased(image).Value().swapchain;
+            CHECK(f.script.encoded[0].subImage.swapchain == admitted);
+            CHECK(f.script.encoded[1].subImage.swapchain == admitted);
+            CHECK(foreignColor.Close().Value());
+            CHECK(foreign.Close().HasValue());
         }
 
         TEST_CASE("Native XR depth composition preserves explicit depth conventions and complete view chains",
@@ -1284,7 +1300,7 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.depthOwner.PollRelease().Value());
             REQUIRE(f.frames.Release(frame, colorImage) == XRFrameStatus::Ok);
             REQUIRE(f.frames.Release(frame, depthImage) == XRFrameStatus::Ok);
-            const std::array owners{NativeProjectionTarget{&f.color, colorImage}, NativeProjectionTarget{&f.depthOwner, depthImage}};
+            std::array owners{NativeProjectionTarget{&f.color, colorImage}, NativeProjectionTarget{&f.depthOwner, depthImage}};
             REQUIRE_FALSE(f.compositor.EndProjection(frame, plan, owners).HasValue());
             NativeProjectionDepth convention{.nearMeters = 1000, .farMeters = 0.1F};
             convention.maximumDepth = 2;
@@ -1293,8 +1309,10 @@ namespace Horo::Tests::OpenXR {
             convention.maximumDepth = 1;
             unsigned borrows{};
             f.spaces.onBorrow = [&] {
-                if (++borrows == 2)
+                if (++borrows == 2) {
+                    owners.back() = {};
                     convention = {.minimumDepth = 0.25F, .maximumDepth = 0.75F, .nearMeters = 0.1F, .farMeters = 1000};
+                }
             };
             REQUIRE(f.compositor.EndProjection(frame, plan, owners, &convention).HasValue());
             f.spaces.onBorrow = {};
@@ -1307,6 +1325,7 @@ namespace Horo::Tests::OpenXR {
                 CHECK(submitted.nearZ == 1000);
                 CHECK(submitted.farZ == 0.1F);
                 CHECK(submitted.subImage.imageArrayIndex == eye);
+                CHECK(submitted.subImage.swapchain == f.depthOwner.BorrowReleased(depthImage).Value().swapchain);
             }
         }
 
