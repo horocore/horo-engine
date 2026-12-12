@@ -33,11 +33,6 @@ namespace Horo::XR {
             return std::abs(length - 1.0) <= 0.001;
         }
 
-        /** @brief Tests the selected reference against the exact tracking session and origin. */
-        bool MatchesSpace(const XRCoordinateSpace &space, const XRInteractionCutoff &tracking) noexcept {
-            return space.id.IsValid() && space.id.session == tracking.session && space.worldOriginRevision == tracking.origin;
-        }
-
         /** @brief Validates the copied tick fields against the live scheduler issuer before touching any owner. */
         bool MatchesDispatch(const Runtime::RuntimeDispatchSource &source, const Runtime::FixedStepContext &step,
                              std::uint64_t tick) noexcept {
@@ -153,7 +148,7 @@ namespace Horo::XR {
 
         /** @brief Forwards a scoped destination for Character clearance and placement at its own safe point. */
         Submission Queue(const XRLocomotionIntent &intent, const XRLocomotionTeleport &teleport, std::uint64_t characterTick) const {
-            if (teleport.space.kind != XRSpaceKind::World || !MatchesSpace(teleport.space, intent.scope.tracking))
+            if (teleport.space.kind != XRSpaceKind::World || !LocomotionInternal::MatchesSpace(teleport.space, intent.scope.tracking))
                 return Reject<XRLocomotionAdmission>(XRErrors::CoordinateSpaceIncompatible);
             if (teleport.destinationRevision == 0 || !Finite(teleport.position) || !UnitHeading(teleport.heading))
                 return Reject<XRLocomotionAdmission>(XRErrors::PoseInvalid);
@@ -166,8 +161,8 @@ namespace Horo::XR {
 
         /** @brief Forwards reference replacement only to the selected application calibration owner. */
         Submission Queue(const XRLocomotionIntent &intent, const XRLocomotionRecenter &recenter, std::uint64_t) const {
-            if (const auto kind = recenter.reference.kind;
-                (kind != XRSpaceKind::Local && kind != XRSpaceKind::Stage) || !MatchesSpace(recenter.reference, intent.scope.tracking))
+            if (const auto kind = recenter.reference.kind; (kind != XRSpaceKind::Local && kind != XRSpaceKind::Stage) ||
+                                                           !LocomotionInternal::MatchesSpace(recenter.reference, intent.scope.tracking))
                 return Reject<XRLocomotionAdmission>(XRErrors::CoordinateSpaceIncompatible);
             const auto owner = binding.recenter.lock();
             return owner ? owner->QueueRecenter(intent, lifetime.Token()) : Reject<XRLocomotionAdmission>(XRErrors::OperationUnsupported);

@@ -266,6 +266,11 @@ namespace {
             RequireError(submit(XRLocomotionMotion{.velocityMetersPerSecond = Math::Vec3{5, 0, 0}}), XRErrors::CapacityExceeded);
             RequireError(submit(XRLocomotionMotion{.velocityMetersPerSecond = Math::Vec3{0, 0, std::numeric_limits<float>::infinity()}}),
                          XRErrors::PoseInvalid);
+            auto mirrored = host.Space(XRSpaceKind::World);
+            mirrored.convention = XRCoordinateConvention::LeftHandedYUpPositiveZForward;
+            RequireError(submit(XRLocomotionTeleport{mirrored, 1, {}}), XRErrors::CoordinateSpaceIncompatible);
+            mirrored.kind = XRSpaceKind::Stage;
+            RequireError(submit(XRLocomotionRecenter{mirrored}), XRErrors::CoordinateSpaceIncompatible);
             RequireError(submit(XRLocomotionTeleport{host.Space(XRSpaceKind::Local), 1, {}}), XRErrors::CoordinateSpaceIncompatible);
             RequireError(submit(XRLocomotionTeleport{host.Space(XRSpaceKind::World), 1, {}}), XRErrors::OperationUnsupported);
             RequireError(submit(XRLocomotionRecenter{host.Space(XRSpaceKind::Local)}), XRErrors::OperationUnsupported);

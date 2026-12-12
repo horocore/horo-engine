@@ -85,6 +85,7 @@ namespace {
             Foreign
         };
         Response response{Response::Valid};
+        XRCoordinateConvention convention{XRCoordinateConvention::RightHandedYUpNegativeZForward};
         mutable std::uint32_t observed{};
         std::function<void()> onResolve;
 
@@ -104,7 +105,10 @@ namespace {
                 return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
             const auto &cutoff = sample.scope.tracking;
             const auto origin = response == Foreign ? IdentityValue<XRWorldOriginRevision>(99) : cutoff.origin;
-            const XRCoordinateSpace world{.id = {cutoff.session, {4, 1}}, .kind = XRSpaceKind::World, .worldOriginRevision = origin};
+            const XRCoordinateSpace world{.id = {cutoff.session, {4, 1}},
+                                          .kind = XRSpaceKind::World,
+                                          .worldOriginRevision = origin,
+                                          .convention = convention};
             return Outcome::Success(XRLocomotionTeleport{world, 17, {2, 0, 4}});
         }
     };
@@ -358,6 +362,28 @@ namespace {
         CHECK(std::holds_alternative<XRLocomotionTeleport>(frame.Value().intent->operation));
         CHECK(frame.Value().vignetteOpacity == 0.0F);
         CHECK(owner->observed == 1);
+    }
+
+    TEST_CASE("Reduced-motion teleport rejects mirrored destinations without consuming the action edge", "[xr][locomotion][comfort]") {
+        auto owner = std::make_shared<DestinationOwner>();
+        auto policy = Policy({.translation = XRSmoothMove{4.0F, 0.0F},
+                              .comfort = {.reducedMotion = true, .maximumVignetteOpacity = 0.7F, .teleportWhenReduced = true}},
+                             owner);
+        const auto tracking = Tracking(1, Step);
+        REQUIRE(policy.EvaluateFrame(Sample(*tracking, 1), *tracking).HasValue());
+        auto sample = Sample(*tracking, 2);
+        sample.move.y = 1.0F;
+        sample.teleportPressed = true;
+        owner->convention = GENERATE(XRCoordinateConvention::LeftHandedYUpPositiveZForward, XRCoordinateConvention::Count);
+        RequireError(policy.EvaluateFrame(sample, *tracking), XRErrors::CoordinateSpaceIncompatible);
+
+        owner->convention = XRCoordinateConvention::RightHandedYUpNegativeZForward;
+        const auto recovered = policy.EvaluateFrame(sample, *tracking);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value().intent);
+        CHECK(std::holds_alternative<XRLocomotionTeleport>(recovered.Value().intent->operation));
+        CHECK(recovered.Value().vignetteOpacity == 0.0F);
+        CHECK(owner->observed == 2);
     }
 
     TEST_CASE("Unavailable optional reduced-motion teleport leaves snap turning available", "[xr][locomotion][comfort]") {

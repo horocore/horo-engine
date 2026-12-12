@@ -202,9 +202,8 @@ namespace Horo::XR {
         bool ValidDestination(const XRLocomotionTeleport &target, const XRInteractionCutoff &cutoff) noexcept {
             const auto &space = target.space;
             const Math::Vec4 heading{target.heading.x, target.heading.y, target.heading.z, target.heading.w};
-            return target.destinationRevision != 0 && space.id.IsValid() && space.id.session == cutoff.session &&
-                   space.kind == XRSpaceKind::World && space.worldOriginRevision == cutoff.origin && Math::IsFinite(target.position) &&
-                   std::abs(Math::LengthSquared(heading) - 1.0F) <= 0.001F;
+            return target.destinationRevision != 0 && space.kind == XRSpaceKind::World && LocomotionInternal::MatchesSpace(space, cutoff) &&
+                   Math::IsFinite(target.position) && std::abs(Math::LengthSquared(heading) - 1.0F) <= 0.001F;
         }
     }  // namespace
 
