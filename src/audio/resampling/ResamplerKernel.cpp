@@ -3,6 +3,7 @@
 #include "Horo/Audio/AudioErrors.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <ranges>
@@ -12,10 +13,31 @@ namespace Horo::Audio::Detail {
     namespace {
         constexpr std::uint32_t PhaseIntervals = 1024;
 
-        /** @brief Scalar reference with chronological accumulation independent of physical ring rotation. */
+        /** @brief A tabulated phase needs no interpolation. Fix each sum to its tap index across ring wraps. */
+        double ExactPhase(const std::span<const float> history, const std::uint32_t oldest, const float *weights) noexcept {
+            std::array<double, 4> lanes{};
+            std::size_t tap{};
+            for (const auto segment : {history.subspan(oldest), history.first(oldest)}) {
+                std::size_t index{};
+                while (index < segment.size() && tap % lanes.size() != 0) {
+                    lanes[tap % lanes.size()] += static_cast<double>(segment[index++]) * weights[tap];
+                    ++tap;
+                }
+                for (; index + lanes.size() <= segment.size(); index += lanes.size(), tap += lanes.size())
+                    for (std::size_t lane = 0; lane < lanes.size(); ++lane)
+                        lanes[lane] += static_cast<double>(segment[index + lane]) * weights[tap + lane];
+                for (; index < segment.size(); ++index, ++tap)
+                    lanes[tap % lanes.size()] += static_cast<double>(segment[index]) * weights[tap];
+            }
+            return (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+        }
+
+        /** @brief Scalar accumulation order depends only on the phase and logical taps, never on physical ring rotation. */
         double EvaluateScalar(const std::span<const float> history, std::uint32_t oldest, const float *lower, const float *upper,
                               const double blend) noexcept {
             double value = 0.0;
+            if (blend == 0.0)
+                return ExactPhase(history, oldest, lower);
             std::ranges::for_each(std::views::iota(std::size_t{0}, history.size()), [&](const std::size_t tap) {
                 const double weight = std::lerp(static_cast<double>(lower[tap]), static_cast<double>(upper[tap]), blend);
                 value += history[oldest] * weight;

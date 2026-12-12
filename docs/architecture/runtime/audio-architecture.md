@@ -404,7 +404,9 @@ NEON where enabled and SSE2 on supported x86 builds; no callback CPU probing or
 dispatch mutation occurs. Native types/intrinsics stay private to AudioDsp. The
 implementations follow the [Arm intrinsic reference](https://arm-software.github.io/acle/neon_intrinsics/)
 and [MSVC x64 ISA baseline](https://learn.microsoft.com/en-us/cpp/build/reference/arch-x64).
-Each ring half is processed with bounded two-lane loads and a scalar odd tail,
+At an exact table phase, both modes read only the matching row. Scalar processing
+uses four independent double sums indexed by logical tap modulo four, preserving
+rotation invariance. SIMD processes each ring half with bounded two-lane loads and a scalar odd tail,
 never by loading across its end. Scalar/SIMD summation order differs; qualification
 allows 2e-12 absolute error for normalized kernel fixtures and 3e-6 absolute error
 for normalized streaming fixtures, while each mode is independently bitwise

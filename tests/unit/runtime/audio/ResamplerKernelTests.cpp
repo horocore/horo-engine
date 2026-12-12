@@ -72,6 +72,27 @@ namespace Horo::Audio::Detail {
             }
         }
 
+        TEST_CASE("96 to 48 kHz exact sinc phases retain every tap across unaligned ring splits", "[audio][resampler][reference]") {
+            const auto plan = Plan(AudioResamplerQuality::Sinc64, 96'000, 48'000);
+            const auto scalar = Kernel(plan);
+            const auto mode = AudioResampler::SupportsSimd() ? AudioResamplerExecution::Simd : AudioResamplerExecution::Scalar;
+            const auto candidate = ResamplerKernel::Prepare(plan, 32ULL << 20, mode);
+            REQUIRE(candidate.HasValue());
+            std::vector<float> chronological(plan.Taps());
+            for (std::size_t i = 0; i < chronological.size(); ++i)
+                chronological[i] = static_cast<float>(std::sin(static_cast<double>(i) * 0.321));
+            auto ring = chronological;
+            for (std::uint32_t oldest = 0; oldest < plan.Taps(); ++oldest) {
+                CAPTURE(oldest);
+                for (const double phase : {0.0, 1.0 / 1024, 0.5, 1023.0 / 1024, 1023.5 / 1024}) {
+                    const auto reference = scalar.Evaluate(chronological, 0, phase);
+                    CHECK(scalar.Evaluate(ring, oldest, phase) == reference);
+                    CHECK(candidate.Value().Evaluate(ring, oldest, phase) == Catch::Approx(reference).margin(2e-12));
+                }
+                std::rotate(ring.begin(), ring.end() - 1, ring.end());
+            }
+        }
+
         TEST_CASE("Linear kernel preserves endpoints ramps phase interpolation and circular order", "[unit][audio][resampler]") {
             const auto kernel = Kernel(Plan(AudioResamplerQuality::Linear));
             const std::array<float, 2> samples{2.0F, 6.0F};
