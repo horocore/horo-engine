@@ -47,12 +47,16 @@ namespace Horo::AI {
                 return candidate;
             auto values = std::move(candidate).Value();
             for (std::size_t index = 0; index < replacementSchema.Keys().size(); ++index) {
-                const auto oldIndex = FindKey(currentSchema, replacementSchema.Keys()[index].key);
-                if (oldIndex == currentSchema.Keys().size() || !currentValues[oldIndex].has_value())
+                const auto &key = replacementSchema.Keys()[index];
+                const auto oldIndex = FindKey(currentSchema, key.key);
+                if (oldIndex == currentSchema.Keys().size())
                     continue;
-                if (ValidateBlackboardValue(*currentValues[oldIndex], &replacementSchema.Keys()[index],
-                                            replacementSchema.UnknownValuePolicy())
-                        .HasError())
+                if (!currentValues[oldIndex]) {
+                    if (key.presence == BlackboardKeyPresence::Optional)
+                        values[index].reset();
+                    continue;
+                }
+                if (ValidateBlackboardValue(*currentValues[oldIndex], &key, replacementSchema.UnknownValuePolicy()).HasError())
                     return Result<BlackboardValueStorage>::Failure(Failure(AIErrors::BlackboardValueTypeMismatch));
                 values[index] = currentValues[oldIndex];
             }

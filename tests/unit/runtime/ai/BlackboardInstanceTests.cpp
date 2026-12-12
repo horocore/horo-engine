@@ -362,6 +362,29 @@ namespace Horo::AI {
         CHECK(current.Revision().Value() == 3);
     }
 
+    TEST_CASE("Blackboard replacement retains explicit absence for an existing optional key", "[unit][ai][blackboard-instance]") {
+        const auto schema = Schema({Key(1, BlackboardValueKind::Boolean, std::nullopt, BlackboardKeyPresence::Optional)});
+        auto instance = Instance(schema);
+        const auto old = instance->Snapshot().Value();
+        const auto existing = MakeIdentity<BlackboardKeyId>(1);
+        REQUIRE_FALSE(old.Read(existing).Value().has_value());
+
+        auto presence = BlackboardKeyPresence::Optional;
+        SECTION("optional destination preserves absence") {}
+        SECTION("required destination uses its default") {
+            presence = BlackboardKeyPresence::Required;
+        }
+        const auto replacement = Schema({Key(1, BlackboardValueKind::Boolean, Bool(true), presence),
+                                         Key(2, BlackboardValueKind::Boolean, Bool(true), BlackboardKeyPresence::Optional)},
+                                        20, 2);
+        REQUIRE(instance->ReplaceAtBlackboardSync(Binding(replacement, 7, 2, 2), replacement).HasValue());
+        const auto snapshot = instance->Snapshot().Value();
+        const auto expected = presence == BlackboardKeyPresence::Required ? std::optional{Bool(true)} : std::nullopt;
+        CHECK(snapshot.Read(existing).Value() == expected);
+        CHECK(snapshot.Read(MakeIdentity<BlackboardKeyId>(2)).Value() == std::optional{Bool(true)});
+        ExpectError(old.Read(existing), AIErrors::BlackboardInstanceStale);
+    }
+
     TEST_CASE("Blackboard replacement rejects batches from the previous generation", "[unit][ai][blackboard-instance]") {
         auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
         auto instance = Instance(schema);
