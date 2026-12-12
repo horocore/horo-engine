@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -238,11 +239,24 @@ namespace Horo::Runtime::Ui {
         const auto empty = [](const UiLogicalRect &rect) { return rect.extent.width == 0 || rect.extent.height == 0; };
         if (empty(visible))
             return Result<void>::Success();
-        // A collapsed outer clip cannot expose any pixels, even if an inner viewport could scroll to the target.
+        // A fixed clip limits the exposed scroll viewport. Stop propagating it at each scroll boundary,
+        // because descendants move relative to that viewport. The scroll record keeps the full geometry.
         const auto ancestors = std::span{path}.subspan(1);
-        for (const auto ancestor : ancestors)
-            if (request.elements[ancestor].overflow != UiLayoutOverflowPolicy::Visible && empty(viewports[ancestor]))
+        std::optional<UiLogicalRect> fixedClip;
+        for (const auto ancestor : ancestors | std::views::reverse) {
+            const auto overflow = request.elements[ancestor].overflow;
+            if (overflow == UiLayoutOverflowPolicy::Visible)
+                continue;
+            auto &viewport = viewports[ancestor];
+            if (fixedClip)
+                viewport = UiLayoutClippingInternal::Intersect(viewport, *fixedClip);
+            if (empty(viewport))
                 return Result<void>::Success();
+            if (overflow == UiLayoutOverflowPolicy::Clip)
+                fixedClip = viewport;
+            else
+                fixedClip.reset();
+        }
         for (const auto ancestor : ancestors) {
             if (request.elements[ancestor].overflow == UiLayoutOverflowPolicy::Visible)
                 continue;
@@ -303,7 +317,7 @@ namespace Horo::Runtime::Ui {
         if (scrollIndexes[index] == NoIndex)
             return Result<void>::Success();
         auto &scroll = candidate.scrolls[scrollIndexes[index]];
-        const auto viewport = Translate(viewports[index], translations[index]);
+        const auto viewport = Translate(scroll.viewport, translations[index]);
         const auto content = Translate(contents[index], translations[index]);
         if (viewport.HasError() || content.HasError())
             return Failure(UiErrors::LayoutClipInvalid);

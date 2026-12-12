@@ -274,6 +274,49 @@ namespace Horo::Runtime::Ui {
             CHECK(projection.Value().Scrolls()[0].offset == expected);
         }
 
+        TEST_CASE("Inner scroll reveal accounts for fixed ancestors clipping the viewport",
+                  "[runtime_ui][layout][scroll][accessibility]") {
+            using enum UiFocusBringIntoViewPolicy;
+            auto policy = Nearest;
+            UiLogicalExtent outer{100, 100};
+            UiLogicalPoint expected{30, 30};
+            SECTION("nearest moves an apparently visible control inside the exposed area") {}
+            SECTION("center aligns with the exposed area") {
+                policy = Center;
+                expected = {35, 35};
+            }
+            SECTION("start aligns with the exposed area") {
+                policy = Start;
+                expected = {40, 40};
+            }
+            SECTION("end aligns with the exposed area") {
+                policy = End;
+            }
+            SECTION("touching clips expose no area and preserve the offset") {
+                outer.width = 70;
+                policy = Start;
+                expected = {5, 11};
+            }
+            auto fixture = Fixture::Create({{120, 120}, {20, 20}}, {80, 80}, outer);
+            auto descriptors = fixture.Descriptors(UiLayoutOverflowPolicy::Visible);
+            descriptors[1].overflow = UiLayoutOverflowPolicy::Clip;
+            descriptors[1].scrollOffset = {};
+            descriptors[2].scrollOffset = {5, 11};
+            const auto bring = fixture.Bring(policy);
+            for (int pass = 0; pass < 2; ++pass) {
+                const auto before = Horo::Tests::AllocationProbe::Count();
+                const auto projection = fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, bring});
+                CHECK(Horo::Tests::AllocationProbe::Count() == before);
+                REQUIRE(projection.HasValue());
+                const auto scrolls = projection.Value().Scrolls();
+                REQUIRE(scrolls.size() == 1);
+                CHECK(scrolls[0].offset == expected);
+                CHECK(scrolls[0].viewport == UiLogicalRect{{80, 80}, {80, 80}});
+                CHECK(scrolls[0].maximumOffset == UiLogicalPoint{220, 220});
+                descriptors[2].scrollOffset = scrolls[0].offset;
+            }
+        }
+
         TEST_CASE("Focus reveal preserves scroll offsets when reflow leaves no visible area",
                   "[runtime_ui][layout][scroll][accessibility]") {
             UiLogicalRect target{{300, 300}, {20, 20}};
