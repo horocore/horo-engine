@@ -23,6 +23,90 @@ namespace Horo::Physics::StateTest {
         }
     }  // namespace
 
+    TEST_CASE("Same-topology resimulation publishes only the final canonical tick", "[physics][native][state][resimulate]") {
+        WorldFixture fixture;
+        static_cast<void>(fixture.Configure(4));
+        const auto initial = fixture.Capture();
+        const auto tick = initial->World().completedTick;
+        std::array first{Velocity(fixture.bodies[1].body, tick + 1, 1), Velocity(fixture.bodies[2].body, tick + 1, 2)};
+        std::array last{Velocity(fixture.bodies[1].body, tick + 3, 1)};
+        std::array frames{PhysicsResimulationFrame{tick + 1, first}, PhysicsResimulationFrame{tick + 2, {}},
+                          PhysicsResimulationFrame{tick + 3, last}};
+        PhysicsResimulationRequest request{7, Duration::FromNanoseconds(16'666'667), 3, frames};
+        for (const auto &frame : frames)
+            static_cast<void>(AdvanceFrame(fixture, frame.commands));
+        const auto expected = fixture.Capture();
+        fixture.Advance();
+        const auto live = fixture.Capture();
+        const auto before = fixture.world->PublishedTick();
+        const auto unchanged = [&] {
+            REQUIRE(SamePublication(fixture.world->PublishedTick(), before));
+            const auto stillLive = fixture.Capture();
+            REQUIRE(ComputeSha256(stillLive->Bytes()) == ComputeSha256(live->Bytes()));
+        };
+
+        SECTION("Missing, out-of-order and over-budget history never starts a live rewind") {
+            Test::RequireError(fixture.world->PrepareStateResimulation({}, request), PhysicsErrors::DescriptorInvalid);
+            request.tickBudget = 2;
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::CapacityExceeded);
+            request.tickBudget = 3;
+            ++frames[1].tick;
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::CommandOrderInvalid);
+            --frames[1].tick;
+            std::swap(first[0], first[1]);
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::CommandOrderInvalid);
+            first[0] = first[1];
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::CommandOrderInvalid);
+            unchanged();
+            return;
+        }
+        SECTION("A stale final body generation never commits the earlier valid frames") {
+            ++last[0].bodyMutation->body.slot.generation;
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::HandleStale);
+            unchanged();
+            --last[0].bodyMutation->body.slot.generation;
+        }
+        SECTION("Unsupported mutation and a mismatched fixed quantum leave the checkpoint reusable") {
+            last[0].bodyMutation->mass = PhysicsMass{2.0F};
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::OperationUnsupported);
+            last[0].bodyMutation->mass.reset();
+            const auto delta = request.fixedDelta;
+            request.fixedDelta = Duration::FromNanoseconds(delta.ToNanoseconds() + 1);
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::DescriptorInvalid);
+            request.fixedDelta = delta;
+            unchanged();
+        }
+        SECTION("A late missing predecessor aborts the private ticks and leaves the candidate reusable") {
+            last[0].order.sourceSequence = 2;
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request), PhysicsErrors::CommandOrderInvalid);
+            unchanged();
+            last[0].order.sourceSequence = 1;
+        }
+        SECTION("Cancellation before preparation or before validation discards private replay") {
+            CancellationSource source;
+            {
+                auto cancelled = Take(fixture.world->PrepareStateResimulation(initial, request, source.Token()));
+                source.RequestCancellation();
+                Test::RequireError(cancelled.ValidatePublication(), PhysicsErrors::StateCancelled);
+            }
+            Test::RequireError(fixture.world->PrepareStateResimulation(initial, request, source.Token()), PhysicsErrors::StateCancelled);
+            unchanged();
+        }
+        SECTION("No intermediate tick becomes visible while the successful candidate is staged") {
+            unchanged();
+        }
+        auto candidate = Take(fixture.world->PrepareStateResimulation(initial, request));
+        REQUIRE(SamePublication(fixture.world->PublishedTick(), before));
+        Check(candidate.ValidatePublication());
+        candidate.Publish();
+        const auto after = fixture.world->PublishedTick();
+        REQUIRE(after.completedTick == tick + 3);
+        REQUIRE(after.publicationRevision == before.publicationRevision + 1);
+        CHECK(after.appliedCommands == 1);
+        const auto actual = fixture.Capture();
+        CHECK(ComputeSha256(actual->Bytes()) == ComputeSha256(expected->Bytes()));
+    }
+
     TEST_CASE("Canonical replay reports the first divergent tick and stable body property", "[physics][native][state][replay]") {
         WorldFixture fixture;
         static_cast<void>(fixture.Configure());

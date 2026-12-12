@@ -249,6 +249,21 @@ namespace Horo::Physics {
         std::unique_ptr<Impl> impl_;
     };
 
+    /** @brief One completed input frame in canonical Physics command order, including empty ticks. */
+    struct PhysicsResimulationFrame final {
+        std::uint64_t tick{};
+        std::span<const PhysicsStructuralCommand> commands;
+    };
+
+    /** @brief Immutable same-topology history borrowed only during preparation. */
+    struct PhysicsResimulationRequest final {
+        static constexpr std::uint32_t MaximumTicks = 256;
+        std::uint64_t sceneGeneration{};
+        Duration fixedDelta{};
+        std::uint32_t tickBudget{};
+        std::span<const PhysicsResimulationFrame> frames;
+    };
+
     /** @brief Compatibility of the actual bound solver and installed collision configuration. */
     struct PhysicsReplayConfiguration final {
         Sha256Digest build;
@@ -475,6 +490,18 @@ namespace Horo::Physics {
          */
         [[nodiscard]] Result<PhysicsStateRestoreCandidate> PrepareStateRestore(PhysicsStateSnapshotLease snapshot,
                                                                                const CancellationToken &cancellation = {});
+
+        /** @brief Rewinds an unpublished solver and replays bounded velocity and wake commands using normal fixed ticks.
+         * @param snapshot Exact retained-topology checkpoint preceding the first frame.
+         * @param request Contiguous history with explicit scene generation, configured quantum and nonzero tick budget.
+         * @param cancellation Checked before replay, between frames and at the final publication fence.
+         * @return One restore candidate for the last completed frame or a typed error with no intermediate publication.
+         * @pre Joined owner thread with configured state capture. Inputs remain immutable until return.
+         * @post The live world is unchanged until the caller validates and publishes the candidate.
+         */
+        [[nodiscard]] Result<PhysicsStateRestoreCandidate> PrepareStateResimulation(PhysicsStateSnapshotLease snapshot,
+                                                                                    const PhysicsResimulationRequest &request,
+                                                                                    const CancellationToken &cancellation = {});
 
         /** @brief Reads the most recent explicit lifecycle cause. @return None before
          * the first reset, failure or retirement. */

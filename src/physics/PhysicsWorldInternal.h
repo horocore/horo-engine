@@ -293,20 +293,24 @@ namespace Horo::Physics {
      * identity before releasing the runtime lease. */
     struct PhysicsWorld::Impl final {
         Impl(std::shared_ptr<PhysicsRuntime::Impl> runtimeOwner, const PhysicsWorldSettings &worldSettings,
-             const PhysicsWorldSimulationBinding &binding)
+             const PhysicsWorldSimulationBinding &binding, Detail::CanonicalWorldHandle replayCandidate = {})
             : runtime(std::move(runtimeOwner)), settings(worldSettings), simulation(binding),
               surfaceFingerprint(PhysicsSurfaceWorldFingerprint(simulation.surfaces)), commands(settings.Values().budgets.maximumCommands),
-              sourceOrder(settings.Values().budgets.maximumCommands), queryEvents(settings) {
+              sourceOrder(settings.Values().budgets.maximumCommands), queryEvents(settings),
+              borrowedReplay(replayCandidate.value != nullptr) {
+            native = replayCandidate;
             containment.quarantined.reserve(worldSettings.Values().world.capacity.maximumBodies);
             containment.retiredCommands.reserve(worldSettings.Values().budgets.maximumCommands);
-            runtime->identities.push_back(&identity);
+            if (!borrowedReplay)
+                runtime->identities.push_back(&identity);
         }
 
         Impl(const Impl &) = delete;
         Impl &operator=(const Impl &) = delete;
 
         ~Impl() {
-            Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
+            if (!borrowedReplay)
+                Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
         }
 
         /** @brief Owner-thread admission for direct solver access after the affinity and Null checks. */
@@ -536,6 +540,7 @@ namespace Horo::Physics {
         PhysicsPublicationState publication;
         PhysicsTickStatistics statistics;
         PhysicsWorldLifecycleCause lifecycleCause{PhysicsWorldLifecycleCause::None};
+        const bool borrowedReplay; /**< The snapshot workspace retains the unpublished solver and owns its destruction. */
     };
 
     /** @brief Private deterministic corruption seam used only by containment tests.

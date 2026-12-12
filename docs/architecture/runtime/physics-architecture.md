@@ -1570,7 +1570,24 @@ Ordinary live restore remains exact retained-topology restore under one PhysicsW
 identity. Preparation constructs only an unpublished native candidate under that same
 owner. Complete validation/recapture and joined-owner fences precede no-fail publication,
 so the result is either a complete restored tick or the previous World. This does not add
-structural-history rollback (PHY-007.4). A cold receiving Scene may explicitly reconstruct
+structural-history rollback (PHY-007.4).
+
+`PhysicsWorld::PrepareStateResimulation` borrows the unpublished solver from that
+same restore transaction. The caller retains one checkpoint and explicit ordered
+frames, including empty ticks. The owner accepts at most 256 ticks per request and
+enforces the caller's smaller tick budget and the world's command limits. A
+private command queue and event projection run the ordinary fixed-step pipeline.
+Only body velocity and wake commands are supported. Topology changes, other
+producers and external callbacks require separate coordinated history.
+
+The final tick, solver and event state publish once under the usual restore fence.
+Cancellation or a bad frame releases the attempt without exposing intermediate
+ticks. Diagnostic counters count one live publication. The command history is
+borrowed for preparation and never transferred to the solver or checkpoint.
+The caller owns scene-generation evidence and must pair it with the original
+history. The snapshot format and network transport remain unchanged.
+
+A cold receiving Scene may explicitly reconstruct
 its private owner from the same typed manifest and authenticated content. Scene ownership
 uses the full persistent UUID/generation/role/slot bijection, including compound body
 roots; transient World/body/collider handles and process epochs are rebound locally.

@@ -63,14 +63,14 @@ namespace Horo::Physics::Detail {
         if (!world || serial == 0 || serial != validatedRestoreSerial || serial != pendingRestoreSerial ||
             world->publication.Snapshot().publicationRevision != validatedPublicationRevision)
             std::terminate();
-        const auto restored = pendingSnapshot->World();
+        const auto &restored = pendingTick;
         workspace->AdoptRestoredOwner(world->native, pendingNative);
         world->native = pendingNative;
         world->InvalidateQueryEventCapabilities();
         world->queryEvents.events.SwapState(*stagedEvents);
         world->queryBatch.tick = 0;
         world->queryBatch.admissions = 0;
-        world->statistics.eventDepth = static_cast<std::uint32_t>(restored.publishedEvents.size());
+        world->statistics.eventDepth = restored.eventCount;
         world->statistics.maximumEventDepth = std::max(world->statistics.maximumEventDepth, world->statistics.eventDepth);
         ++world->statistics.completedTicks;
         world->publication.Commit(restored.completedTick, restored.appliedCommands,
