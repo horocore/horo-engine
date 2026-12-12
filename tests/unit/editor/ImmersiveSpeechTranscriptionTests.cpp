@@ -748,6 +748,30 @@ namespace Horo::Editor {
                 CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&miss, 1}, World, expanded.Value()));
                 return;
             }
+            SECTION("An intervening surface makes a previously unique press ambiguous") {
+                auto nearer = moved;
+                ++nearer.id.slot.index;
+                nearer.centerMeters.y = 1.0F;
+                const auto expandedAt = XR::XRRuntimeTime::Create(102).Value();
+                REQUIRE(publication.Publish(scope, expandedAt, std::array{moved, nearer}).HasValue());
+                const auto expanded = publication.Read(scope, expandedAt);
+                REQUIRE(expanded.HasValue());
+                CHECK(live.Value().IsRetained());
+                CHECK_FALSE(CollectImmersiveSurfaceHits(repeated, World, expanded.Value()));
+
+                auto renewed = press;
+                renewed.cutoff.sampledAt = expandedAt;
+                renewed.surfaces->sampledAt = expandedAt;
+                renewed.surfaces->count = 2;
+                renewed.surfaces->hits[1] = press.surfaces->hits[0];
+                renewed.surfaces->hits[0] = {nearer.id, nearer.classification, 1, {1, 1, 1}};
+                const auto review = CollectImmersiveSurfaceHits(std::span{&renewed, 1}, World, expanded.Value());
+                REQUIRE(review);
+                REQUIRE(review->count == 2);
+                CHECK(review->hits[0].plane == nearer.id);
+                CHECK(review->hits[1].plane == moved.id);
+                return;
+            }
             auto futureReceipt = press;
             futureReceipt.surfaces->sampledAt = movedAt;
             CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&futureReceipt, 1}, World, compatible.Value()));

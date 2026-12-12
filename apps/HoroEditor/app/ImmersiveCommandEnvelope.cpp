@@ -334,11 +334,15 @@ namespace Horo::Editor {
             return true;
         }
 
-        /** @brief Checks the original ray against current geometry before showing a historical miss. */
-        bool IsCurrentSurfaceMiss(const XR::XRPlaneSnapshot &current, const Math::Ray &ray) noexcept {
+        /** @brief Rejects a historical press if the original ray now resolves to different or additional surfaces. */
+        bool MatchesCurrentSurfaces(const XR::XRPlaneSnapshot &current, const Math::Ray &ray,
+                                    const ImmersiveSurfaceHits &captured) noexcept {
             try {
-                const auto hits = XR::QueryXRPlaneHits(current, {current.Scope(), ray, current.ReadAt(), current.MaximumAge(), 1});
-                return hits.HasValue() && hits.Value().IsRetained() && hits.Value().Hits().empty();
+                const auto hits = XR::QueryXRPlaneHits(current, {current.Scope(), ray, current.ReadAt(), current.MaximumAge(),
+                                                                 ImmersiveSurfaceHits::MaximumHits});
+                return hits.HasValue() && hits.Value().IsRetained() &&
+                       std::ranges::equal(hits.Value().Hits(), std::span{captured.hits}.first(captured.count), {}, &XR::XRSpatialHit::plane,
+                                          &ImmersiveSurfaceHits::Hit::plane);
             } catch (const std::bad_alloc &) {
                 return false;
             }
@@ -363,8 +367,8 @@ namespace Horo::Editor {
             if (!surfaces || surfaces->scope != result.scope || !ValidSurfaceReceipt(observation, *surfaces, worldGeneration) ||
                 !current.RetainsObservation(surfaces->sampledAt) || !AppendSurfaceHits(result, *surfaces, current.Planes()))
                 return std::nullopt;
-            const bool historicalMiss = surfaces->count == 0 && surfaces->sampledAt != current.SampledAt();
-            if (historicalMiss && !IsCurrentSurfaceMiss(current, std::get<Math::Ray>(observation.candidate.shape)))
+            if (surfaces->sampledAt != current.SampledAt() &&
+                !MatchesCurrentSurfaces(current, std::get<Math::Ray>(observation.candidate.shape), *surfaces))
                 return std::nullopt;
             result.hasMissedPress |= surfaces->count == 0;
             result.sampledAt = std::min(result.sampledAt, surfaces->sampledAt);
