@@ -75,6 +75,34 @@ namespace Horo::XR {
         CHECK(runtime.Step(replacement, Frame(replacement, 300)).status == XRFrameStatus::Shutdown);
     }
 
+    TEST_CASE("Fake frame admission rejects coexisting generations of one action slot", "[xr][fake][interactive]") {
+        XRFakeRuntime runtime;
+        const auto session = Activate(runtime);
+        REQUIRE(runtime.Step(session, Event(XRSessionEvent::Started)).status == XRFrameStatus::Ok);
+        auto step = Frame(session);
+        step.actionCount = 2;
+        step.actions[0] = {{session, {1, 1}}, XRFakeActionKind::Boolean, {1, 0}, true};
+        step.actions[1] = {{session, {1, 2}}, XRFakeActionKind::Boolean, {0, 0}, true};
+
+        SECTION("supplying the frame leaves its time and event unconsumed") {
+            step.event = XRSessionEvent::BecameVisible;
+            const auto outcome = runtime.Step(session, step);
+            CHECK(outcome.status == XRFrameStatus::Duplicate);
+            CHECK_FALSE(outcome.consumed);
+            CHECK(runtime.Snapshot().state == XRSessionState::Running);
+            step.actions[1].action.slot.index = 2;
+            REQUIRE(runtime.Step(session, step).status == XRFrameStatus::Ok);
+        }
+        SECTION("loading the frame preserves a previously accepted script") {
+            const auto valid = Frame(session);
+            REQUIRE(runtime.LoadScript(session, std::span{&valid, 1}) == XRFrameStatus::Ok);
+            CHECK(runtime.LoadScript(session, std::span{&step, 1}) == XRFrameStatus::Duplicate);
+            const auto preserved = runtime.Step(session);
+            REQUIRE(preserved.status == XRFrameStatus::Ok);
+            CHECK(preserved.actionCount == valid.actionCount);
+        }
+    }
+
     TEST_CASE("Fake script admission cannot rewind prediction after supplied or scripted consumption", "[xr][fake][interactive]") {
         XRFakeRuntime runtime;
         const auto session = Activate(runtime);

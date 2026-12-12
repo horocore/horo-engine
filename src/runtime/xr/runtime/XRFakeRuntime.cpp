@@ -165,7 +165,7 @@ namespace Horo::XR {
                 decision != XRFeatureDecisionState::Required && decision != XRFeatureDecisionState::OptionalEnabled)
                 return XRFrameStatus::Unsupported;
             if (std::any_of(step.actions.begin(), step.actions.begin() + i, [&action](const XRFakeAction &prior) {
-                return prior.action == action.action;
+                return prior.action.slot.index == action.action.slot.index;
             }))
                 return XRFrameStatus::Duplicate;
         }
