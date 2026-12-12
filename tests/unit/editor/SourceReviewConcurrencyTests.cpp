@@ -1331,6 +1331,32 @@ namespace {
         CHECK_FALSE(workspace.reviews.Status().canUndo);
     }
 
+    TEST_CASE("Saved review validation cannot borrow matching revisions from another workspace", "[editor][source][review][validation]") {
+        SourceReviewTestWorkspace original;
+        SourceReviewTestWorkspace other;
+        const auto applyAndSave = [](SourceReviewTestWorkspace &workspace, const std::string &text) {
+            REQUIRE(workspace.Process(workspace.Queue("proposal", text)));
+            workspace.Drain();
+            REQUIRE(workspace.documents.SaveAll(workspace.files).HasValue());
+            REQUIRE(workspace.reviews.Status().disposition == SourceReviewDisposition::Saved);
+        };
+        applyAndSave(original, "reviewed");
+        applyAndSave(other, GENERATE(false, true) ? "reviewed" : "different");
+        const auto saved = original.Snapshots();
+        const auto foreign = other.Snapshots();
+        for (std::size_t i = 0; i < saved.size(); ++i) {
+            REQUIRE(saved[i].Identity() == foreign[i].Identity());
+            REQUIRE(saved[i].Revision() == foreign[i].Revision());
+            REQUIRE(saved[i].BaseRevision() == foreign[i].BaseRevision());
+        }
+        const auto rejected = original.reviews.CaptureSavedReview(other.documents);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Proposals::Errors::StaleBase.code.Value());
+        const auto valid = original.reviews.CaptureSavedReview(original.documents);
+        REQUIRE(valid.HasValue());
+        CHECK(valid.Value().VerifyDisk(original.project.directory, original.files, original.lifetime.Token()).HasValue());
+    }
+
     TEST_CASE("Saved multi-file validation rejects an earlier file changed during the scan", "[editor][source][review][validation]") {
         struct Files final : TestSupport::NativePublicationFiles {
             std::filesystem::path first;

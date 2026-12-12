@@ -305,8 +305,10 @@ namespace Horo::Editor {
             if (current.HasError() || current.Value().Dirty() || current.Value().ExternalState() != SourceExternalState::InSync)
                 return false;
             const auto &source = current.Value();
+            // An in-place save retains the reviewed text object. Document and revision numbers can repeat across workspaces.
             if (!source.SharesStateWith(applied) &&
-                (!applied.WasSavedInPlace() || source.Revision() - 1 != applied.Revision() || source.BaseRevision() != source.Revision()))
+                (!applied.IsCurrentInPlaceSave() || source.Revision() - 1 != applied.Revision() ||
+                 source.BaseRevision() != source.Revision() || source.TextLease() != applied.TextLease()))
                 return false;
             sources.push_back(std::move(current).Value());
             return true;
