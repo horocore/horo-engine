@@ -694,7 +694,10 @@ namespace Horo::XR::OpenXRInternal {
             closing_ = true;
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Renderer returned an invalid external registration."));
         }
-        return Current();
+        auto current = Current();
+        if (current.HasError())
+            closing_ = true;
+        return current;
     }
 
     /** @copydoc OpenXRSwapchain::Current */

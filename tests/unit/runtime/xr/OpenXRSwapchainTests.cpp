@@ -19,6 +19,7 @@ namespace Horo::Tests::OpenXR {
             bool selectAbsentFormat{};
             std::uint32_t imports{};
             std::uint32_t retirements{};
+            std::function<void()> onImport;
 
             Result<void> Validate(const NativeSwapchainRequest &) const override {
                 return stale ? Result<void>::Failure(MakeError(XRErrors::CapabilityStale)) : Result<void>::Success();
@@ -43,6 +44,8 @@ namespace Horo::Tests::OpenXR {
                 if (rejectImport)
                     return Result<Render::RenderTextureHandle>::Failure(MakeError(XRErrors::OperationUnavailable));
                 ++imports;
+                if (onImport)
+                    onImport();
                 return Result<Render::RenderTextureHandle>::Success({{1}, 1, imports});
             }
 
@@ -547,6 +550,32 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.images.imports == 0);
         REQUIRE(fixture.owner.PollRelease().Value());
         CHECK(fixture.script.releases == 1);
+    }
+
+    TEST_CASE("OpenXR drains renderer registrations revoked during import", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        REQUIRE(fixture.owner.Acquire().HasValue());
+        REQUIRE(fixture.owner.Wait(0).Value());
+        const auto revokeSession = GENERATE(false, true);
+        fixture.images.onImport = [&] {
+            fixture.session.script.stale = revokeSession;
+            fixture.images.stale = !revokeSession;
+        };
+
+        const auto imported = fixture.owner.Import();
+        REQUIRE(imported.HasError());
+        CHECK(imported.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Imported);
+        CHECK(fixture.script.releases == 0);
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        CHECK(fixture.owner.Current().HasError());
+        fixture.images.complete = true;
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.images.retirements == 1);
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
     }
 
     TEST_CASE("OpenXR render retirement failure revokes publication and remains retryable", "[unit][xr][native][swapchain]") {
