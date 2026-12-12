@@ -362,13 +362,13 @@ namespace Horo::AI {
          * @param values Default-populated active values.
          * @param scratch Equally sized transaction scratch storage.
          * @param generationActive Shared lease-validity flag for this generation.
-         * @details Also allocates schema-sized active/scratch read-authorization stores; ordinary commits never grow them.
+         * @details Also allocates the schema-sized read-authorization store; ordinary commits never grow it.
          */
         BlackboardInstance(const ConstructionKey &key, const BlackboardInstanceBinding &binding,
                            std::shared_ptr<const BlackboardSchema> schema, std::vector<std::optional<BlackboardValue>> values,
                            std::vector<std::optional<BlackboardValue>> scratch, std::shared_ptr<std::atomic_bool> generationActive)
             : binding_(binding), schema_(std::move(schema)), values_(std::move(values)), scratch_(std::move(scratch)),
-              authorizations_(values_.size()), authorizationScratch_(values_.size()), generationActive_(std::move(generationActive)) {
+              authorizations_(values_.size()), generationActive_(std::move(generationActive)) {
             (void)key;
         }
 
@@ -402,7 +402,6 @@ namespace Horo::AI {
         std::vector<std::optional<BlackboardValue>> values_;
         std::vector<std::optional<BlackboardValue>> scratch_;
         std::vector<std::shared_ptr<const BlackboardValueAuthorization>> authorizations_;
-        std::vector<std::shared_ptr<const BlackboardValueAuthorization>> authorizationScratch_;
         std::uint64_t revision_{1};
         std::shared_ptr<std::atomic_bool> generationActive_;
         std::array<ObserverSlot, MaximumBlackboardObservers> observers_{};

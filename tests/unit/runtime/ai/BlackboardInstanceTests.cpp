@@ -220,16 +220,21 @@ namespace Horo::AI {
         auto instance = Instance(schema);
         auto before = instance->Snapshot().Value();
         auto batch = instance->BeginWriteBatch().Value();
-        REQUIRE(batch.Stage({MakeIdentity<BlackboardKeyId>(1), Bool(true)}).HasValue());
+        auto stagedAuthorization = std::make_shared<BlackboardValueAuthorization>();
+        std::weak_ptr<const BlackboardValueAuthorization> stagedLease = stagedAuthorization;
+        REQUIRE(batch.Stage({MakeIdentity<BlackboardKeyId>(1), Bool(true), stagedAuthorization}).HasValue());
+        stagedAuthorization.reset();
         auto authorization = std::make_shared<BlackboardValueAuthorization>();
         std::weak_ptr<const BlackboardValueAuthorization> retained = authorization;
         REQUIRE(batch.Stage({MakeIdentity<BlackboardKeyId>(2), Bool(true), authorization}).HasValue());
         authorization.reset();
         ExpectError(instance->CommitAtBlackboardSync(std::move(batch)), AIErrors::BlackboardValueTypeMismatch);
+        CHECK(stagedLease.expired());
         CHECK(retained.expired());
         CheckConsumed(batch);
         CHECK(before.Revision().Value() == 1);
         CHECK(before.Read(MakeIdentity<BlackboardKeyId>(1)).Value() == std::optional{Bool(false)});
+        CHECK(instance->ReadAtSafePoint(MakeIdentity<BlackboardKeyId>(1)).Value() == std::optional{Bool(false)});
     }
 
     TEST_CASE("Blackboard batches coalesce duplicate writes and reject unknown and stale writes", "[unit][ai][blackboard-instance]") {

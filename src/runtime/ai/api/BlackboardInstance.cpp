@@ -59,9 +59,8 @@ namespace Horo::AI {
             return Result<BlackboardValueStorage>::Success(std::move(values));
         }
 
-        [[nodiscard]] Result<bool> ApplyWrite(const BlackboardSchema &schema, BlackboardValueStorage &values,
-                                              const BlackboardWrite &write) {
-            const std::size_t index = FindKey(schema, write.key);
+        [[nodiscard]] Result<bool> ApplyWrite(const BlackboardSchema &schema, BlackboardValueStorage &values, const BlackboardWrite &write,
+                                              const std::size_t index) {
             if (index == schema.Keys().size())
                 return Result<bool>::Failure(Failure(AIErrors::BlackboardUnknownValueRejected));
             if (schema.Keys()[index].access == BlackboardKeyAccess::ReadOnly)
@@ -314,25 +313,25 @@ namespace Horo::AI {
             return Result<BlackboardCommitResult>::Failure(Failure(AIErrors::BlackboardInstanceStale));
         std::ranges::sort(consumed.batch.writes_, {}, &BlackboardWrite::key);
         scratch_ = values_;
-        authorizationScratch_ = authorizations_;
         BlackboardCommitResult result{.revision = revision_};
         for (const auto &write : consumed.batch.Writes()) {
             if (write.authorization && !write.authorization->IsCurrent())
                 return Result<BlackboardCommitResult>::Failure(Failure(AIErrors::BlackboardInstanceStale));
-            auto applied = ApplyWrite(*schema_, scratch_, write);
+            const auto index = FindKey(*schema_, write.key);
+            auto applied = ApplyWrite(*schema_, scratch_, write, index);
             if (applied.HasError())
                 return Result<BlackboardCommitResult>::Failure(applied.ErrorValue());
-            const auto index = FindKey(*schema_, write.key);
-            const auto &previous = authorizationScratch_[index];
+            const auto &previous = authorizations_[index];
             const bool authorizationChanged =
                 previous != write.authorization && (notifyAuthorizationRefresh || !previous || !write.authorization);
             if (applied.Value() || authorizationChanged)
                 result.changedKeys[result.changedKeyCount++] = write.key;
-            authorizationScratch_[index] = write.authorization;
         }
         auto published = PublishChangedValues(values_, scratch_, std::move(result), revision_);
         if (published.HasValue()) {
-            authorizations_.swap(authorizationScratch_);
+            // The consumed batch owns displaced leases through notification and releases them on return.
+            for (auto &write : consumed.batch.writes_)
+                authorizations_[FindKey(*schema_, write.key)].swap(write.authorization);
             PublishNotification(published.Value());
         }
         return published;
@@ -359,11 +358,9 @@ namespace Horo::AI {
                 if (oldIndex < authorizations_.size())
                     replacementAuthorizations[index] = authorizations_[oldIndex];
             }
-            auto replacementAuthorizationScratch = replacementAuthorizations;
             values_ = std::move(replacement).Value();
             scratch_ = std::move(replacementScratch);
             authorizations_ = std::move(replacementAuthorizations);
-            authorizationScratch_ = std::move(replacementAuthorizationScratch);
             schema_ = std::move(replacementSchema);
             InvalidateObservers();
             binding_ = replacementBinding;
@@ -394,7 +391,6 @@ namespace Horo::AI {
         auto published = PublishChangedValues(values_, candidateValues, std::move(result), revision_);
         if (published.HasValue()) {
             std::ranges::fill(authorizations_, nullptr);
-            std::ranges::fill(authorizationScratch_, nullptr);
             PublishNotification(published.Value());
         }
         return published;
@@ -413,7 +409,6 @@ namespace Horo::AI {
         values_.clear();
         scratch_.clear();
         authorizations_.clear();
-        authorizationScratch_.clear();
         return Result<void>::Success();
     }
 
