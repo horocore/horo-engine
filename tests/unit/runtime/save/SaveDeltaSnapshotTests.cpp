@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <memory>
 #include <utility>
 
 using namespace Horo;
@@ -30,6 +31,11 @@ namespace {
         SaveSlotPublicationMetadata publication;
         ValidatedSaveArchive archive;
         CanonicalEncodedValue canonical;
+        std::shared_ptr<const std::vector<std::byte>> bytes;
+
+        [[nodiscard]] SaveDeltaReplica Replica() const {
+            return {publication.generation, *bytes};
+        }
 
         [[nodiscard]] SaveDeltaSource Source() const {
             return {publication, archive};
@@ -111,7 +117,7 @@ namespace {
         publication.projectBuildId = header.projectBuildId;
         publication.canonicalState = hash;
         publication.archiveContent = archive.Value().Integrity().archiveContent;
-        return {std::move(publication), std::move(archive).Value(), std::move(canonical).Value()};
+        return {std::move(publication), std::move(archive).Value(), std::move(canonical).Value(), file.Value().Archive().bytes};
     }
 
     /** @brief Asserts successful edge creation with diagnostics before transferring ownership. */
@@ -235,4 +241,142 @@ TEST_CASE("Replay charges superseded bytes and accepts only up to the exact cumu
     const auto exactBudget = SaveDeltaSnapshot::Materialize(base.Source(), chain, head.publication, {.maximumReplayBytes = total});
     REQUIRE(exactBudget.state.HasValue());
     CHECK(std::ranges::equal(exactBudget.state.Value().Bytes(), head.canonical.Bytes()));
+}
+
+TEST_CASE("Delta consolidation restores standalone replicas in ancestry order and protects held dependencies", "[save][delta]") {
+    const auto base = MakeFull({.time = 400});
+    const auto pin = MakeFull({.generation = 2, .parent = 1, .time = 300, .values = {{2, 20}}});
+    const auto old = MakeFull({.generation = 3, .parent = 2, .time = 200});
+    const auto latest = MakeFull({.generation = 4, .parent = 3, .time = 100, .values = {{1, 21}}});
+    const auto head = MakeFull({.generation = 5, .parent = 4, .compress = true, .opaque = true});
+    const std::array chain{Edge(base, pin), Edge(pin, old), Edge(old, latest), Edge(latest, head)};
+    const std::array holds{pin.publication.generation};
+    const SaveDeltaRepositoryView view{head.publication, holds};
+    auto copy = *head.bytes;
+    const std::array replicas{pin.Replica(), SaveDeltaReplica{head.publication.generation, copy}, latest.Replica()};
+    const SaveDeltaMaintenancePolicy policy{.signature = {SaveSignaturePolicy::Disabled}, .keepPrevious = 1};
+    const auto plan = SaveDeltaConsolidation::Prepare(base.Source(), chain, view, replicas, policy);
+    REQUIRE(plan.HasValue());
+    copy.clear();
+    const auto backups = plan.Value().Backups();
+    REQUIRE(backups.size() == 3);
+    CHECK(backups[0].publication == head.publication);
+    CHECK(backups[1].publication == latest.publication);
+    CHECK(backups[2].publication == pin.publication);
+    for (const auto &backup : backups) {
+        const auto restored = SaveArchiveReader{}.Read(backup.bytes);
+        REQUIRE(restored.HasValue());
+        const auto drill = SaveDeltaSnapshot::Materialize({backup.publication, restored.Value()}, {}, backup.publication);
+        REQUIRE(drill.state.HasValue());
+        if (backup.publication == head.publication)
+            CHECK(std::ranges::equal(drill.state.Value().Bytes(), head.canonical.Bytes()));
+    }
+    const auto allowed = plan.Value().Retirements(view);
+    REQUIRE(allowed.HasValue());
+    REQUIRE(allowed.Value().size() == 1);
+    CHECK(allowed.Value().front() == old.publication.generation);
+    CHECK(plan.Value().Retirements({latest.publication, holds}).HasError());
+    CHECK(plan.Value().Retirements({head.publication, {}}).HasError());
+    const std::array changed{old.publication.generation};
+    CHECK(plan.Value().Retirements({head.publication, changed}).HasError());
+}
+
+TEST_CASE("Failed delta maintenance never invalidates the pinned active route", "[save][delta]") {
+    const auto base = MakeFull({});
+    const auto next = MakeFull({.generation = 2, .parent = 1, .values = {{1, 14}}});
+    const auto head = MakeFull({.generation = 3, .parent = 2});
+    const std::array chain{Edge(base, next), Edge(next, head)};
+    std::array replicas{head.Replica(), next.Replica()};
+    const auto total = head.bytes->size() + next.bytes->size();
+    SaveDeltaMaintenancePolicy policy{.signature = {SaveSignaturePolicy::Disabled}, .keepPrevious = 1, .maximumBackupBytes = total};
+    const auto prepare = [&](const SaveSlotPublicationMetadata &active, std::span<const SlotGenerationId> pins = {}) {
+        return SaveDeltaConsolidation::Prepare(base.Source(), chain, {active, pins}, replicas, policy);
+    };
+    REQUIRE(prepare(head.publication).HasValue());
+    SECTION("Incomplete and duplicate copies") {
+        replicas.back() = replicas.front();
+    }
+    SECTION("Damaged older copy") {
+        auto damaged = *next.bytes;
+        damaged.at(SaveArchivePreambleByteLength) ^= std::byte{1};
+        replicas.back().bytes = damaged;
+        CHECK(prepare(head.publication).HasError());
+        replicas.back() = next.Replica();
+        policy.maximumBackupBytes = total - 1;
+    }
+    SECTION("Same logical state with unrelated archive identity") {
+        replicas.front().bytes = *base.bytes;
+    }
+    SECTION("Stale head, missing hold and invalid retention depth") {
+        CHECK(prepare(next.publication).HasError());
+        const std::array unknown{Id<SlotGenerationId>(99)};
+        CHECK(prepare(head.publication, unknown).HasError());
+        policy.keepPrevious = 33;
+    }
+    SECTION("No unsigned fallback under required policy") {
+        constexpr std::array scope{std::byte{1}};
+        policy.signature = {SaveSignaturePolicy::Required, scope};
+        const auto denied = prepare(head.publication);
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == SaveErrors::SignatureRequired.code.Value());
+        policy.signature = {};
+    }
+    SECTION("Replay budget exhausted") {
+        policy.replay.maximumDepth = 1;
+    }
+    CHECK(prepare(head.publication).HasError());
+    const auto original = SaveDeltaSnapshot::Materialize(base.Source(), chain, head.publication);
+    REQUIRE(original.state.HasValue());
+    CHECK(std::ranges::equal(original.state.Value().Bytes(), head.canonical.Bytes()));
+}
+
+TEST_CASE("Consolidation requires matching archive facts even for standalone or reclassified generations", "[save][delta]") {
+    const auto base = MakeFull({});
+    const std::array replicas{base.Replica()};
+    const SaveDeltaMaintenancePolicy policy{.signature = {SaveSignaturePolicy::Disabled}};
+    auto active = base.publication;
+    active.kind = SaveSlotKind::Recovery;
+    const auto prepare = [&] {
+        return SaveDeltaConsolidation::Prepare(base.Source(), {}, {active, {}}, replicas, policy);
+    };
+    const auto standalone = prepare();
+    REQUIRE(standalone.HasValue());
+    const auto retirements = standalone.Value().Retirements({active, {}});
+    REQUIRE(retirements.HasValue());
+    CHECK(retirements.Value().empty());
+    SECTION("Capture timestamp") {
+        ++active.savedAtUnixMilliseconds;
+    }
+    SECTION("Play time") {
+        ++active.playTimeNanoseconds;
+    }
+    SECTION("Build provenance") {
+        active.projectBuildId = "other";
+    }
+    CHECK(prepare().HasError());
+}
+
+TEST_CASE("Delta restore drills share one replay budget and reject duplicate holds", "[save][delta]") {
+    const auto base = MakeFull({});
+    const auto head = MakeFull({.generation = 2, .parent = 1});
+    const std::array chain{Edge(base, head)};
+    const std::array replicas{head.Replica(), base.Replica()};
+    SaveDeltaMaintenancePolicy policy{.signature = {SaveSignaturePolicy::Disabled}};
+    std::uint64_t total = 0;
+    for (const auto &entry : base.archive.Directory().Entries())
+        total += 2 * entry.decodedByteLength;
+    const auto prepare = [&](std::span<const SlotGenerationId> pins) {
+        return SaveDeltaConsolidation::Prepare(base.Source(), chain, {head.publication, pins}, replicas, policy);
+    };
+    policy.replay.maximumReplayBytes = total;
+    const std::array both{base.publication.generation, head.publication.generation};
+    const std::array swapped{head.publication.generation, base.publication.generation};
+    const auto plan = prepare(both);
+    REQUIRE(plan.HasValue());
+    REQUIRE(plan.Value().Retirements({head.publication, swapped}).HasValue());
+    const std::array duplicate{base.publication.generation, base.publication.generation};
+    CHECK(prepare(duplicate).HasError());
+    CHECK(plan.Value().Retirements({head.publication, duplicate}).HasError());
+    --policy.replay.maximumReplayBytes;
+    CHECK(prepare({}).HasError());
 }

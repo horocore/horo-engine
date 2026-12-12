@@ -258,4 +258,132 @@ namespace Horo::Runtime {
             return {State::Failure(MakeError(SaveErrors::ArchiveAllocationFailed)), policy.onFailure};
         }
     }
+
+    namespace {
+        /** @brief Pins one independently stored copy to the publication selected by ancestry, never by scan order. */
+        struct SelectedReplica final {
+            const SaveSlotPublicationMetadata *publication;
+            const SaveDeltaReplica *replica;
+        };
+
+        using Selection = Result<std::vector<SelectedReplica>>;
+
+        /** @brief Bounds every observation and copied byte before running a reader or provider. */
+        Selection SelectReplicas(SaveDeltaSource base, std::span<const SaveDeltaSnapshot> chain, SaveDeltaRepositoryView view,
+                                 std::span<const SaveDeltaReplica> replicas, const SaveDeltaMaintenancePolicy &policy) {
+            constexpr auto depth = SaveDeltaPolicy{}.maximumDepth;
+            if (chain.size() > depth || policy.keepPrevious > depth || view.holds.size() > chain.size() + 1 ||
+                replicas.size() > chain.size() + 1 || policy.maximumBackupBytes == 0 ||
+                policy.maximumBackupBytes > SaveDeltaMaintenancePolicy{}.maximumBackupBytes)
+                return Selection::Failure(MakeError(SaveErrors::StoragePolicyInvalid));
+            if (const auto valid = ValidateSaveSlotPublicationMetadata(view.active); valid.HasError())
+                return Selection::Failure(valid.ErrorValue());
+            const auto &head = chain.empty() ? base.publication : chain.back().Target();
+            if (!SamePublication(head, view.active))
+                return Selection::Failure(MakeError(SaveErrors::SlotCommitGenerationStale));
+
+            std::vector<SelectedReplica> selected;
+            auto remaining = policy.maximumBackupBytes;
+            std::size_t matchedHolds{};
+            for (std::size_t age = 0; age <= chain.size(); ++age) {
+                const auto &entry = age == chain.size() ? base.publication : chain[chain.size() - age - 1].Target();
+                const bool held = std::ranges::find(view.holds, entry.generation) != view.holds.end();
+                if (held)
+                    ++matchedHolds;
+                if (!held && age > policy.keepPrevious)
+                    continue;
+                const auto replica = std::ranges::find(replicas, entry.generation, &SaveDeltaReplica::generation);
+                if (replica == replicas.end() || replica->bytes.empty())
+                    return Selection::Failure(MakeError(SaveErrors::RestoreParticipantIncomplete));
+                if (replica->bytes.size() > remaining)
+                    return Selection::Failure(MakeError(SaveErrors::StorageQuotaExceeded));
+                remaining -= replica->bytes.size();
+                selected.push_back({age == 0 ? &view.active : &entry, &*replica});
+            }
+            if (selected.size() != replicas.size() || matchedHolds != view.holds.size())
+                return Selection::Failure(MakeError(SaveErrors::SlotGenerationConflict));
+            return Selection::Success(std::move(selected));
+        }
+
+        /** @brief Reads the actual independent copy, including its signature, with no fallback to the original chain. */
+        Result<SaveDeltaBackup> Drill(const SelectedReplica &selected, const SaveSignatureAdmission &signature, SaveDeltaPolicy &budget,
+                                      std::span<const std::byte> expectedHead) {
+            using Backup = Result<SaveDeltaBackup>;
+            const auto bytes = selected.replica->bytes;
+            SaveDeltaBackup backup{*selected.publication, {bytes.begin(), bytes.end()}};
+            const auto archive = signature.Admit(backup.bytes, SaveArchiveReader{}, bytes.size());
+            if (archive.HasError())
+                return Backup::Failure(archive.ErrorValue());
+            // These are archive facts, unlike catalog-only reclassification or cloud status.
+            const auto &header = archive.Value().Header();
+            if (header.capturedAtUnixMilliseconds != backup.publication.savedAtUnixMilliseconds ||
+                header.playTimeNanoseconds != backup.publication.playTimeNanoseconds ||
+                header.projectBuildId != backup.publication.projectBuildId)
+                return Backup::Failure(MakeError(SaveErrors::SlotCommitGenerationStale));
+            auto remaining = budget.maximumReplayBytes;
+            for (const auto &entry : archive.Value().Directory().Entries()) {
+                // Both opaque stored frames and decoded records must fit the shared restore budget.
+                const auto charge = std::max(entry.storedByteLength, entry.decodedByteLength);
+                if (charge > remaining)
+                    return Backup::Failure(MakeError(SaveErrors::CanonicalCodecLimitExceeded));
+                remaining -= charge;
+            }
+            const auto restored = SaveDeltaSnapshot::Materialize({backup.publication, archive.Value()}, {}, backup.publication, budget);
+            if (restored.state.HasError())
+                return Backup::Failure(restored.state.ErrorValue());
+            if (!expectedHead.empty() && !std::ranges::equal(restored.state.Value().Bytes(), expectedHead))
+                return Backup::Failure(MakeError(SaveErrors::CanonicalStateHashMismatch));
+            budget.maximumReplayBytes = remaining;
+            return Backup::Success(std::move(backup));
+        }
+    }  // namespace
+
+    /** @copydoc SaveDeltaConsolidation::Prepare */
+    Result<SaveDeltaConsolidation> SaveDeltaConsolidation::Prepare(SaveDeltaSource base, std::span<const SaveDeltaSnapshot> chain,
+                                                                   SaveDeltaRepositoryView view, std::span<const SaveDeltaReplica> replicas,
+                                                                   const SaveDeltaMaintenancePolicy &policy) {
+        using Plan = Result<SaveDeltaConsolidation>;
+        try {
+            const auto selected = SelectReplicas(base, chain, view, replicas, policy);
+            if (selected.HasError())
+                return Plan::Failure(selected.ErrorValue());
+            const auto materialized = SaveDeltaSnapshot::Materialize(base, chain, view.active, policy.replay);
+            if (materialized.state.HasError())
+                return Plan::Failure(materialized.state.ErrorValue());
+            SaveDeltaConsolidation plan;
+            plan.holds_.assign(view.holds.begin(), view.holds.end());
+            auto budget = policy.replay;
+            auto expected = materialized.state.Value().Bytes();
+            for (const auto &copy : selected.Value()) {
+                auto backup = Drill(copy, policy.signature, budget, expected);
+                if (backup.HasError())
+                    return Plan::Failure(backup.ErrorValue());
+                plan.backups_.push_back(std::move(backup).Value());
+                expected = {};
+            }
+
+            // A legal or branch hold protects its original replay dependencies, even after a successful drill.
+            for (auto edge = chain.rbegin(); edge != chain.rend(); ++edge) {
+                if (std::ranges::find(plan.holds_, edge->Target().generation) != plan.holds_.end())
+                    break;
+                const auto generation = edge->Base().generation;
+                if (std::ranges::none_of(plan.backups_, [generation](const SaveDeltaBackup &backup) {
+                    return backup.publication.generation == generation;
+                }))
+                    plan.retirements_.push_back(generation);
+            }
+            return Plan::Success(std::move(plan));
+        } catch (const std::bad_alloc &) {
+            return Plan::Failure(MakeError(SaveErrors::ArchiveAllocationFailed));
+        }
+    }
+
+    /** @copydoc SaveDeltaConsolidation::Retirements */
+    Result<std::span<const SlotGenerationId>> SaveDeltaConsolidation::Retirements(SaveDeltaRepositoryView current) const & {
+        using Retired = Result<std::span<const SlotGenerationId>>;
+        if (backups_.empty() || backups_.front().publication != current.active || current.holds.size() != holds_.size() ||
+            !std::ranges::is_permutation(holds_, current.holds))
+            return Retired::Failure(MakeError(SaveErrors::SlotCommitGenerationStale));
+        return Retired::Success(retirements_);
+    }
 }  // namespace Horo::Runtime
