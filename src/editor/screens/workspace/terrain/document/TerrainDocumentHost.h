@@ -120,7 +120,7 @@ namespace Horo::Editor {
          */
         [[nodiscard]] Result<Assets::AssetSourcePublication> Save(const TerrainEditFence &fence,
                                                                   const ProjectMutationCoordinator &mutations, DurableFileSystem &files);
-        /** @brief Capture accepted saved identity for an explicit offline cook; dirty/uncertain/legacy sources reject. */
+        /** @brief Capture the saved identity of a clean, durable, conflict-free authoring source for an offline cook. */
         [[nodiscard]] Result<TerrainSavedSource> CaptureSavedSource(const TerrainEditFence &fence) const;
         /** @brief Revoke edits/picking; retained const views remain safely inert. */
         [[nodiscard]] Result<void> Close();

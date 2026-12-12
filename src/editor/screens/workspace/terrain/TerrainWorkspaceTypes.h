@@ -20,6 +20,11 @@ namespace Horo::Editor {
         bool closed{};
         bool containerSource{};
         bool hasLayerBinding{};
+
+        /** @brief Whether this document can start a cook or present a matching receipt as current. */
+        [[nodiscard]] bool HasCookableSource() const noexcept {
+            return containerSource && !closed && !dirty && !conflict;
+        }
     };
     /** @brief Explicit selected authoring mode; runtime and source capabilities are never inferred from a mode. */
     enum class TerrainToolMode : std::uint8_t {

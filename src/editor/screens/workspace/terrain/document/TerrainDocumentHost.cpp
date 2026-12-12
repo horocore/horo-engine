@@ -229,8 +229,9 @@ namespace Horo::Editor {
         using Return = Result<TerrainSavedSource>;
         if (auto admitted = Admit(fence); admitted.HasError())
             return Return::Failure(std::move(admitted).ErrorValue());
-        if (!containerSource_ || document_.IsDirty() || durabilityUnconfirmed_)
-            return Return::Failure(MakeError(TerrainEditErrors::CapabilityUnavailable));
+        if (const auto view = View(); !view.HasCookableSource())
+            return Return::Failure(
+                MakeError(view.conflict ? Assets::AssetSourceErrors::Conflict : TerrainEditErrors::CapabilityUnavailable));
         try {
             return Return::Success({root_, path_, document_.Source().sourceAsset, workspace_, fence, accepted_.digest,
                                     acceptedMetadata_.digest, layers_ ? layers_->digest : Sha256Digest{}});

@@ -219,7 +219,7 @@ namespace Horo::Editor {
     void TerrainViewportTool::CookControls(const Frame &frame, std::optional<TerrainToolCommand> &command,
                                            const EditorGuiContext &context) {
         if (const auto view = frame.source.View();
-            DrawTerrainViewportCookButton(frame.eligible && frame.cookAvailable && !frame.cookRunning && !view.dirty && view.containerSource,
+            DrawTerrainViewportCookButton(frame.eligible && frame.cookAvailable && !frame.cookRunning && view.HasCookableSource(),
                                           context.localization)) {
             command = Intent(frame, TerrainToolAction::Cook);
             Cancel();

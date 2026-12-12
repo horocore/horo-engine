@@ -13,7 +13,7 @@ namespace Horo::Editor {
     namespace {
         /** @brief Compare logical document currentness without disk I/O or live worker access. */
         bool SameCookSource(const TerrainDocumentView &view, const Application::TerrainAuthoringCookFence &fence) {
-            return !view.closed && !view.dirty && view.workspace == fence.workspace && view.fence.session == fence.session &&
+            return view.HasCookableSource() && view.workspace == fence.workspace && view.fence.session == fence.session &&
                    view.fence.dataset == fence.dataset && view.fence.expectedRevision == fence.source &&
                    view.fence.capabilityRevision == fence.capability;
         }
