@@ -65,6 +65,8 @@ namespace Horo::XR {
     struct XRFeatureDecision final {
         XRFeatureDecisionState state{XRFeatureDecisionState::NotRequested}; /**< Admitted or explicitly disabled/fallback. */
         XRCapabilityState observed{XRCapabilityState::Unsupported};         /**< Exact discovery state behind the decision. */
+
+        constexpr bool operator==(const XRFeatureDecision &) const noexcept = default;
     };
 
     /** @brief Typed preflight result; no plan is published on any failure. */
@@ -102,6 +104,9 @@ namespace Horo::XR {
         [[nodiscard]] const XRSystemLimits &Limits() const noexcept;
         /** @brief Reads one resolved feature. @param capability Closed feature ID. @return Decision or NotRequested for unknown IDs. */
         [[nodiscard]] XRFeatureDecision Decision(XRCapability capability) const noexcept;
+
+        /** @brief Compares the complete admission, including system generation, capacity and every resolved decision. */
+        constexpr bool operator==(const XRFeaturePlan &) const noexcept = default;
 
     private:
         friend XRFeatureNegotiationOutcome NegotiateXRFeatures(const XRCapabilitySnapshot &, const XRSystemId &, XRCapabilityRevision,

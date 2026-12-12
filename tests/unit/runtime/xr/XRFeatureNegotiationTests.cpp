@@ -88,6 +88,25 @@ namespace Horo::XR {
             REQUIRE(result.plan->Decision(XRCapability::Haptics).state == XRFeatureDecisionState::NotRequested);
         }
 
+        TEST_CASE("XR activation matches copied plans but distinguishes limits and feature policy", "[unit][xr][feature]") {
+            const auto evidence = Snapshot(Descriptor());
+            const auto negotiate = [&](const XRFeatureNegotiationRequest &request) {
+                const auto result = NegotiateXRFeatures(evidence, evidence.System(), evidence.Revision(), request);
+                REQUIRE(result.plan);
+                return *result.plan;
+            };
+            const auto admitted = negotiate(Request());
+            const auto copy = admitted;
+            CHECK(copy == admitted);
+            auto changed = Request();
+            ++changed.requestedLimits.maximumSpaces;
+            CHECK(negotiate(changed) != admitted);
+            const std::array disabled{XRFeatureRequest{XRCapability::DepthComposition, XRFeatureRequirementKind::Disabled}};
+            changed = Request();
+            changed.features = disabled;
+            CHECK(negotiate(changed) != admitted);
+        }
+
         TEST_CASE("XR negotiation rejects each missing required projection feature with exact evidence", "[unit][xr][feature]") {
             for (const XRCapability feature : ProjectionFeatures) {
                 auto descriptor = Descriptor();

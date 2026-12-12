@@ -377,7 +377,7 @@ namespace Horo::Application::Internal {
 
     /** @copydoc OpenXRPlayHost::Prepare */
     Result<void> OpenXRPlayHost::Prepare(const XRSessionPreparation stage, const XRSessionId &candidate, const XRFeaturePlan &plan) {
-        if (!scene_ || scene_->retiring || !scene_->projection || &plan != &scene_->projection->plan ||
+        if (!scene_ || scene_->retiring || !scene_->projection || plan != scene_->projection->plan ||
             (scene_->session.IsValid() && scene_->session != candidate))
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         scene_->session = candidate;  // Only the canonical lifecycle supplied this identity.
