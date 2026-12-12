@@ -219,6 +219,8 @@ namespace {
         "workspace.ui_inspector.stack",
         "workspace.ui_inspector.start",
         "workspace.ui_inspector.state_enabled",
+        "workspace.ui_inspector.focus_order",
+        "workspace.ui_inspector.focus_excluded",
         "workspace.ui_inspector.state_focusable",
         "workspace.ui_inspector.state_visible",
         "workspace.ui_inspector.status",

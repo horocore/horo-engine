@@ -5989,6 +5989,8 @@
     "workspace.ui_inspector.remove_override": {"text": "Seçili geçersiz kılmayı kaldır"},
     "workspace.ui_inspector.property_id": {"text": "Yeni özellik kimliği"},
     "workspace.ui_inspector.add_override": {"text": "Bu kimlik için geçersiz kılma ekle"},
+    "workspace.ui_inspector.focus_order": {"text": "Başlangıç odak sırası"},
+    "workspace.ui_inspector.focus_excluded": {"text": "Odak sırası dışında"},
     "workspace.ui_inspector.layout_measured_dip": {"text": "Ölçülen boyut (DIP)"},
     "workspace.ui_inspector.layout_content_dip": {"text": "Yerleşen içerik boyutu (DIP)"},
     "workspace.ui_inspector.select_element": {"text": "Sunumunu incelemek için hiyerarşiden yazılmış bir öğe seçin."},

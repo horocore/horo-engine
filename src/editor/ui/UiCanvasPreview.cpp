@@ -1,5 +1,6 @@
 #include "UiCanvasPreview.h"
 
+#include "Horo/Runtime/Ui/UiFocusGraph.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"
 
 #include <algorithm>
@@ -281,6 +282,43 @@ namespace Horo::Editor {
             return Result<std::optional<UiPresentationProfileId>>::Success(selected.Value().profile);
         }
 
+        /** @brief Copies initial sequential participation without publishing live focus or claiming presented geometry. */
+        Result<std::vector<UiElementId>> PreviewFocusOrder(const PreviewSource &source, const UiLayoutSnapshotDescriptor &layout) {
+            using Outcome = Result<std::vector<UiElementId>>;
+            std::vector<UiFocusNodeDescriptor> nodes;
+            nodes.reserve(source.authored.size());
+            for (const auto *element : source.authored) {
+                if (!element)
+                    continue;  // A legacy implicit root has no authored participation.
+                const auto handle = source.tree.Find(element->id);
+                if (handle.HasError())
+                    return Outcome::Failure(handle.ErrorValue());
+                const auto *state = element->presentation ? &element->presentation->state : nullptr;
+                nodes.push_back({.element = handle.Value(),
+                                 .id = element->id,
+                                 .parent = element->parent,
+                                 .focusable = state && state->focusable,
+                                 .enabled = !state || state->enabled,
+                                 .visible = !state || state->visible});
+            }
+            if (nodes.empty())
+                return Outcome::Success({});
+            const UiFocusOwnerContext owner{layout.instance, layout.canvas, layout.document, layout.sources.document, layout.sources.tree,
+                                            layout.interaction, {{}, {layout.instance.ownership, 1, 1}}};
+            const auto graph = UiFocusGraph::Create({owner, {}, UiFocusRecoveryPolicy::Clear, source.tree.Size(), 1, 1}, nodes);
+            if (graph.HasError())
+                return Outcome::Failure(graph.ErrorValue());
+            std::vector<UiFocusTarget> targets(nodes.size());
+            const auto count = graph.Value().Order(targets);
+            if (count.HasError())
+                return Outcome::Failure(count.ErrorValue());
+            std::vector<UiElementId> ids;
+            ids.reserve(count.Value());
+            for (const auto &target : std::span{targets}.first(count.Value()))
+                ids.push_back(target.id);
+            return Outcome::Success(std::move(ids));
+        }
+
         /** @brief Evaluate the complete shared layout authority and return its immutable publication lease. */
         Result<UiLayoutSnapshot> EvaluatePreviewLayout(const UiDocument &source, const UiElementTree &tree,
                                                        const std::vector<UiLayoutElementDescriptor> &descriptors,
@@ -370,6 +408,10 @@ namespace Horo::Editor {
                 }
                 return fail(UiDiagnosticCategory::Layout, layout.ErrorValue(), affected);
             }
+            auto order = PreviewFocusOrder(values, layout.Value().Descriptor());
+            if (order.HasError())
+                return fail(UiDiagnosticCategory::Focus, order.ErrorValue());
+            result.focusOrder = std::move(order).Value();
             result.boxes.reserve(tree.Size());
             for (const auto &record : layout.Value().Records()) {
                 const auto element = tree.Get(record.element);

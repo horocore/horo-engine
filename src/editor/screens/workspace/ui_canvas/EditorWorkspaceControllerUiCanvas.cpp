@@ -82,12 +82,18 @@ namespace Horo::Editor {
         /** @brief Retain selected evidence outside drawing and discard any selection missing from this layout. */
         void RefreshSelectedLayout(UiCanvasPreviewPresentation &preview, const Runtime::Ui::UiElementId selection) {
             preview.selectedLayout.reset();
+            preview.selectedFocusPosition = 0;
             if (!preview.layout || !selection.IsValid())
                 return;
             const auto &boxes = preview.layout->boxes;
             const auto box = std::ranges::find(boxes, selection, &UiCanvasPreviewBox::element);
-            if (box != boxes.end())
-                preview.selectedLayout = *box;
+            if (box == boxes.end())
+                return;
+            preview.selectedLayout = *box;
+            const auto &order = preview.layout->focusOrder;
+            const auto target = std::ranges::find(order, selection);
+            if (target != order.end())
+                preview.selectedFocusPosition = static_cast<std::size_t>(target - order.begin()) + 1;
         }
 
         /** @brief Publish geometry and failure evidence from the same evaluation. */

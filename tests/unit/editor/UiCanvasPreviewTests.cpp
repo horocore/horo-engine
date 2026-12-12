@@ -152,6 +152,40 @@ TEST_CASE("Virtual gamepad and touch capabilities select authored layouts indepe
     CHECK(SerializeUiDocument(source).Value() == before);
 }
 
+TEST_CASE("Canvas focus preview uses authored participation and ancestor eligibility on reload", "[ui_canvas][preview][focus]") {
+    const auto root = Id<UiElementId>(3);
+    const auto group = Id<UiElementId>(4);
+    const auto nested = Id<UiElementId>(9);
+    const auto sibling = Id<UiElementId>(5);
+    const auto document = [&](const std::uint64_t revision, bool visible, bool enabled) {
+        UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(revision).Value()};
+        REQUIRE(builder.AddCanvas({.id = Id<UiCanvasId>(2), .rootElement = root}).HasValue());
+        auto canvas = CreateUiElement(UiElementKind::Canvas, root, {}).Value();
+        canvas.presentation->state.focusable = false;
+        REQUIRE(builder.AddElement(canvas).HasValue());
+        auto panel = CreateUiElement(UiElementKind::Panel, group, root).Value();
+        panel.presentation->state = {.visible = visible, .enabled = enabled, .focusable = false};
+        REQUIRE(builder.AddElement(panel).HasValue());
+        REQUIRE(builder.AddElement(CreateUiElement(UiElementKind::Button, nested, group).Value()).HasValue());
+        REQUIRE(builder.AddElement(CreateUiElement(UiElementKind::Button, sibling, root).Value()).HasValue());
+        auto source = std::move(builder).Build();
+        REQUIRE(source.HasValue());
+        return std::move(source).Value();
+    };
+    const auto instance = Instance();
+    const auto initial = BuildUiCanvasPreview(document(1, true, true), {}, instance);
+    REQUIRE(initial.HasValue());
+    CHECK(initial.Value().focusOrder == std::vector{nested, sibling});
+    const bool visible = GENERATE(true, false);
+    const auto source = document(2, visible, !visible);
+    const auto before = SerializeUiDocument(source).Value();
+    const auto replaced = BuildUiCanvasPreview(source, {}, instance);
+    REQUIRE(replaced.HasValue());
+    CHECK(replaced.Value().focusOrder == std::vector{sibling});
+    CHECK(initial.Value().focusOrder == std::vector{nested, sibling});
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
 TEST_CASE("Preview zoom does not alter logical layout and invalid evidence never mutates source", "[ui_canvas][preview]") {
     const auto source = Document();
     UiCanvasPreviewState state;

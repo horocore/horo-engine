@@ -76,5 +76,6 @@ namespace Horo::Editor {
         Runtime::Ui::UiResolvedScreenCanvas canvas;
         std::optional<Runtime::Ui::UiPresentationProfileId> profile;
         std::vector<UiCanvasPreviewBox> boxes;
+        std::vector<Runtime::Ui::UiElementId> focusOrder; /**< Stable IDs in the preview graph's initial participation order. */
     };
 }  // namespace Horo::Editor

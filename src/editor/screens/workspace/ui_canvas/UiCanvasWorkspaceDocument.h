@@ -10,6 +10,7 @@
 #include "Horo/Runtime/Ui/UiDocument.h"
 #include "editor/ui/UiCanvasPreviewTypes.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@ namespace Horo::Editor {
         UiCanvasPreviewState state;
         std::optional<UiCanvasPreview> layout;
         std::optional<UiCanvasPreviewBox> selectedLayout;
+        std::size_t selectedFocusPosition{}; /**< One-based position in the cached initial focus order, zero when excluded. */
         std::optional<Error> diagnostic;
         std::optional<Runtime::Ui::UiDiagnosticRecord> problem;
         Runtime::Ui::UiStylePropertyId problemStyleProperty;

@@ -31,6 +31,19 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, text.data(), Theme::Muted(), context.theme.fonts);
         }
 
+        /** @brief Shows the selected element's initial eligibility without scanning the graph during drawing. */
+        void DrawFocusOrder(const EditorGuiContext &context, const UiCanvasPreviewPresentation &preview) {
+            if (!preview.layout)
+                return;
+            Ui::FieldLabel(Label(context, "focus_order"), context.theme.fonts);
+            std::array<char, 32> position{};
+            if (preview.selectedFocusPosition)
+                std::snprintf(position.data(), position.size(), "%zu / %zu", preview.selectedFocusPosition,
+                              preview.layout->focusOrder.size());
+            const auto *text = preview.selectedFocusPosition ? position.data() : Label(context, "focus_excluded");
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, text, Theme::Muted(), context.theme.fonts);
+        }
+
         /** @brief Capture canonical UUID presentation only on source/input changes. */
         template <typename T> UiInspectorIdText IdText(const T id) {
             UiInspectorIdText text;
@@ -455,6 +468,7 @@ namespace Horo::Editor {
         if (const auto &layout = source.preview.selectedLayout; layout && layout->element == current.element) {
             DrawEvaluatedExtent(context, "layout_measured_dip", layout->measurement.desired);
             DrawEvaluatedExtent(context, "layout_content_dip", layout->bounds.extent);
+            DrawFocusOrder(context, source.preview);
         }
         const bool changed = DrawFields(context, source.inspectorStyles.IsValid());
         if (changed) {
