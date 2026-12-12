@@ -483,3 +483,60 @@ TEST_CASE("Condition timelines are portable, bounded and require separate launch
         CHECK(SerializePlayTopologies(project).HasError());
     }
 }
+
+TEST_CASE("Condition storage never consumes the other document as a staging file or lock", "[network][play_topology][storage][alias]") {
+    NativeDurableFileSystem files;
+    const PlayConditionPreset preset{.id = 21, .timeline = {{2, PlayConditionAction::Blackout}, {8, PlayConditionAction::Restore}}};
+    for (const auto *suffix : {".next", ".lock"}) {
+        for (const bool saveProject : {true, false}) {
+            CAPTURE(suffix, saveProject);
+            Directory directory;
+            const auto destination = directory.root / "conditions.json";
+            auto other = destination;
+            other += suffix;
+            const auto original = saveProject
+                                      ? SerializePlayTopologyOverrides({.revision = 2, .overrides = {}, .presets = {preset}}).Value()
+                                      : SerializePlayTopologies({.revision = 2, .profiles = {}, .presets = {preset}}).Value();
+            Write(other, original);
+            PlayTopologyStore store(files, saveProject ? destination : other, saveProject ? other : destination);
+            REQUIRE(store.Reload().HasValue());
+            const auto checkStorage = [](const auto &result) {
+                REQUIRE(result.HasError());
+                CHECK(result.ErrorValue().code.Value() == PlayTopologyErrors::Storage.code.Value());
+            };
+            if (saveProject)
+                checkStorage(store.SaveProjectPresets(1, {preset}));
+            else
+                checkStorage(store.SaveUserPresets(1, {preset}));
+            CHECK(store.Project().revision == (saveProject ? 1 : 2));
+            CHECK(store.User().revision == (saveProject ? 2 : 1));
+            CHECK(Read(other) == original);
+            CHECK_FALSE(std::filesystem::exists(destination));
+        }
+    }
+}
+
+TEST_CASE("Condition publication rejects linked scratch files introduced after loading", "[network][play_topology][storage][alias]") {
+    NativeDurableFileSystem files;
+    for (const auto *suffix : {".next", ".lock"}) {
+        CAPTURE(suffix);
+        Directory directory;
+        const auto project = directory.root / "project.json";
+        const auto user = directory.root / "user.json";
+        PlayTopologyStore store(files, project, user);
+        REQUIRE(store.Reload().HasValue());
+        REQUIRE(store.SaveUserPresets(1, {{.id = 21, .timeline = {{3, PlayConditionAction::Blackout}}}}).HasValue());
+        const auto original = Read(user);
+        auto scratch = project;
+        scratch += suffix;
+        std::error_code error;
+        std::filesystem::remove(scratch, error);
+        REQUIRE_FALSE(error);
+        std::filesystem::create_hard_link(user, scratch, error);
+        if (error)
+            SKIP("Test volume does not support hard links");
+        CHECK(store.SaveProjectPresets(1, {{.id = 21}}).HasError());
+        CHECK(Read(user) == original);
+        CHECK_FALSE(std::filesystem::exists(project));
+    }
+}
