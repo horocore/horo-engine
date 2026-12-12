@@ -393,6 +393,56 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR resource callbacks cannot rebind the surviving frame configuration", "[unit][xr][lifecycle][frame]") {
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            XRFrameLifecycle frames{lifecycle};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(lifecycle, capabilities);
+            const XRViewConfigurationId original{session, {1, 1}};
+            const XRViewConfigurationId replacement{session, {1, 2}};
+            REQUIRE(frames.BindConfiguration(original, capabilities, {2, 1, 1}) == XRFrameStatus::Ok);
+            XRFrameStatus nested = XRFrameStatus::InvalidInput;
+            const auto rebind = [&] {
+                nested = frames.BindConfiguration(replacement, capabilities, {});
+            };
+
+            SECTION("cancelled activation") {
+                CancellationSource cancellation;
+                resources.cancelAt = XRSessionPreparation::InputAndUi;
+                resources.cancellation = &cancellation;
+                const auto attempt = [&](XRSessionPreparation stage) {
+                    if (stage == resources.cancelAt)
+                        rebind();
+                };
+                SECTION("during preparation") {
+                    resources.onPrepare = attempt;
+                }
+                SECTION("during rollback") {
+                    resources.onRelease = attempt;
+                }
+                const auto next = Capabilities(2);
+                const auto result = lifecycle.Activate(next, next.System(), next.Revision(), PlanFor(next), cancellation.Token());
+                resources.onRelease = {};
+                resources.onPrepare = {};
+                resources.cancellation = nullptr;
+                RequireFailureIdentity(result, XRSessionErrors::ActivationCancelled);
+            }
+            SECTION("pending retirement") {
+                resources.retiring = session;
+                resources.onRetirement = rebind;
+                RequireFailureIdentity(RuntimeInternal::XRSessionHostControl::Retire(lifecycle, frames, resources, session),
+                                       XRErrors::OperationUnavailable);
+            }
+            CHECK(nested == XRFrameStatus::Unavailable);
+            REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::Started).HasValue());
+            const auto reserved = frames.ReserveWait(session);
+            REQUIRE(reserved.status == XRFrameStatus::Ok);
+            CHECK(reserved.frame.configuration == original);
+            REQUIRE(frames.CancelWait() == XRFrameStatus::Ok);
+            CHECK(frames.BindConfiguration(replacement, capabilities, {}) == XRFrameStatus::Ok);
+        }
+
         TEST_CASE("XR preparation exceptions retire the completed prefix and keep the published session", "[unit][xr][lifecycle]") {
             RecordingResources resources;
             XRSessionLifecycle lifecycle{resources};

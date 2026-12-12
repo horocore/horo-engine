@@ -20,7 +20,8 @@ namespace Horo::XR {
         if (configuration.session != session.session || capabilities.System() != session.session.system)
             return XRFrameStatus::StaleSession;
         const auto plan = sessions_->AcceptedPlan();
-        if (!plan)
+        // The outgoing plan remains visible during preparation and rollback, but callbacks cannot replace its frame binding.
+        if (!plan || sessions_->resourceTransition_)
             return XRFrameStatus::Unavailable;
         const auto validation = ValidateXRFeaturePlan(*plan, capabilities, session.session.system, session.capabilityRevision);
         if (validation == XRFeatureNegotiationStatus::CapacityExceeded)
