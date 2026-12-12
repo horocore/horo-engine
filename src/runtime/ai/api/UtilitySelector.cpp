@@ -75,6 +75,11 @@ namespace Horo::AI {
                     return value <= 0.5 ? lower : 1 - lower;
                 }
                 case UtilityResponseCurve::Step:
+                    // A value just inside the range can round to 1 during normalization.
+                    if (consideration.parameter == 1) {
+                        const bool reached = consideration.invert ? input <= consideration.minimum : input >= consideration.maximum;
+                        return reached ? 1 : 0;
+                    }
                     return value >= consideration.parameter ? 1 : 0;
                 default:
                     return value;

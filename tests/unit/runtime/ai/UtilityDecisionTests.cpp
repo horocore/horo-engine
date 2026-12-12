@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
+#include <cmath>
 #include <limits>
 
 namespace Horo::AI {
@@ -135,6 +136,45 @@ namespace Horo::AI {
                 CHECK(evidence[0].option == options[1].id);
                 CHECK(evidence[2].option == options[0].id);
             }
+        }
+
+        TEST_CASE("A full-scale Utility step requires reaching the authored endpoint", "[ai][decision-compiler][utility]") {
+            UtilityFixture fixture;
+            const auto source = UtilitySource();
+            const auto &authored = std::get<UtilityDecisionSource>(source.body).options;
+            std::array options{authored[0].option, authored[1].option};
+            auto &step = options[0].considerations.front();
+            step.curve = UtilityResponseCurve::Step;
+            step.parameter = 1;
+            step.invert = GENERATE(false, true);
+            constexpr double input = 0.25;
+            double endpoint{};
+            bool reached = true;
+            SECTION("the input is one representable value short") {
+                endpoint = std::nextafter(input, step.invert ? 0.0 : 1.0);
+                reached = false;
+            }
+            SECTION("the input is exactly at the endpoint") {
+                endpoint = input;
+            }
+            SECTION("the input exceeds the endpoint") {
+                endpoint = std::nextafter(input, step.invert ? 1.0 : 0.0);
+            }
+            step.minimum = step.invert ? endpoint : -1.0;
+            step.maximum = step.invert ? 1.0 : endpoint;
+
+            const auto selector = UtilitySelector::Capture(fixture.schema, options);
+            REQUIRE(selector.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            AiWorkBudget agent{4}, global{4};
+            std::array<UtilityScoreRecord, 4> evidence{};
+            const auto result = selector.Value().Evaluate(snapshot.Value(), fixture.binding.agent, agent, global, evidence);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().selection);
+            CHECK(evidence[0].score == (reached ? 1.0 : 0.0));
+            CHECK(evidence[1].score == evidence[0].score);
+            CHECK(result.Value().selection->option == (reached ? options[0].id : options[1].id));
         }
 
         TEST_CASE("Logistic scoring preserves midpoint ties and distinguishes a positive response from zero",
