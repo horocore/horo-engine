@@ -21,8 +21,13 @@ namespace Horo::XR {
             if (normalized.HasError())
                 return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             const auto normal = normalized.Value();
-            const auto denominator = Math::Dot(normal, ray.direction);
-            if (std::abs(denominator) <= Math::DefaultEpsilon)
+            const auto projectDirection = [&](const Math::Vec3 axis) {
+                return static_cast<double>(ray.direction.x) * axis.x + static_cast<double>(ray.direction.y) * axis.y +
+                       static_cast<double>(ray.direction.z) * axis.z;
+            };
+            const auto denominator = projectDirection(normal);
+            // The finite ray range bounds shallow intersections as well as steep ones.
+            if (denominator == 0.0)
                 return Outcome::Success(std::nullopt);
 
             // Work in the observed plane's frame to avoid overflow in an absolute float plane equation.
@@ -37,8 +42,8 @@ namespace Horo::XR {
                 return Outcome::Success(std::nullopt);
             const auto axisX = plane.orientation.Rotate({1.0F, 0.0F, 0.0F});
             const auto axisZ = plane.orientation.Rotate({0.0F, 0.0F, 1.0F});
-            const auto localX = projectOrigin(axisX) + distance * Math::Dot(ray.direction, axisX);
-            const auto localZ = projectOrigin(axisZ) + distance * Math::Dot(ray.direction, axisZ);
+            const auto localX = projectOrigin(axisX) + distance * projectDirection(axisX);
+            const auto localZ = projectOrigin(axisZ) + distance * projectDirection(axisZ);
             if (std::abs(localX) > plane.extentMeters.x * 0.5 || std::abs(localZ) > plane.extentMeters.y * 0.5)
                 return Outcome::Success(std::nullopt);
 

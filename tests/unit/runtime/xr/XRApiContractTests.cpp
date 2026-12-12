@@ -441,6 +441,44 @@ namespace Horo::XR {
             CHECK(miss.Value().Hits().empty());
         }
 
+        TEST_CASE("XR environment queries keep bounded hits at shallow angles", "[unit][xr][spatial]") {
+            const auto session = MakeSession(MakeSystem());
+            const XRPlaneScope scope{session,
+                                     {{session, {2, 1}}, XRSpaceKind::World, MakeGeneration<XRWorldOriginRevision>(1)},
+                                     MakeGeneration<XRPlaneGrant>(1)};
+            const auto now = XRRuntimeTime::Create(100).Value();
+            XRPlanePublication publication;
+            REQUIRE(publication.Activate(scope, {1, Duration::FromNanoseconds(10), Duration::FromNanoseconds(30)}).HasValue());
+            const XRPlaneObservation plane{.id = {session, {1, 1}},
+                                           .centerMeters = {1.0F, 0.0F, 0.0F},
+                                           .extentMeters = {1.0F, 1.0F},
+                                           .confidence = XRTrackingConfidence::High};
+            REQUIRE(publication.Publish(scope, now, std::span{&plane, 1}).HasValue());
+            const auto snapshot = publication.Read(scope, now);
+            REQUIRE(snapshot.HasValue());
+            XRSpatialHitRequest request{scope,
+                                        {{0.0F, 1.0e-7F, 0.0F}, {1.0F, -1.0e-7F, 0.0F}, 0.0F, 2.0F},
+                                        now,
+                                        Duration::FromNanoseconds(30),
+                                        1};
+            const auto hit = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(hit.HasValue());
+            REQUIRE(hit.Value().Hits().size() == 1);
+            CHECK(hit.Value().Hits().front().intersection.distance == 1.0F);
+            CHECK(hit.Value().Hits().front().intersection.position == plane.centerMeters);
+
+            request.ray.maximumDistance = 0.5F;
+            const auto outside = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(outside.HasValue());
+            CHECK(outside.Value().Hits().empty());
+
+            request.ray.direction.y = 0.0F;
+            request.ray.maximumDistance = 2.0F;
+            const auto parallel = QueryXRPlaneHits(snapshot.Value(), request);
+            REQUIRE(parallel.HasValue());
+            CHECK(parallel.Value().Hits().empty());
+        }
+
         TEST_CASE("XR capability snapshot owns exact immutable versioned evidence", "[unit][xr][capability]") {
             auto descriptor = MakeDescriptor();
             descriptor.contractVersion = {1, 2, 4};
