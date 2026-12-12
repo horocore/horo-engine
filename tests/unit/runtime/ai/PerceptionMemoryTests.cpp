@@ -131,6 +131,31 @@ namespace Horo::AI {
             REQUIRE(memory.StoredCount() == 0);
         }
 
+        TEST_CASE("perception forgets at the same fractional tick boundary for early and late loss reports",
+                  "[unit][ai][perception][memory]") {
+            const PerceptionMemoryPolicy policy{
+                .fixedStep = std::chrono::milliseconds{100}, .decayPerSecond = 0.1, .forgetThreshold = 0.59};
+            auto created = AIPerceptionMemory::Create(77, Agent(), policy);
+            REQUIRE(created.HasValue());
+            auto memory = std::move(created).Value();
+            REQUIRE(memory.Observe(Observation(Key(1)), 1).HasValue());
+            REQUIRE(memory.Observe(Observation(Key(2)), 1).HasValue());
+            REQUIRE(memory.MarkLost(Key(1), 1).HasValue());
+            REQUIRE(memory.AdvanceTo(41).HasValue());
+            REQUIRE(memory.StoredCount() == 2);
+
+            // At 4.1 s, rounding the product before subtracting yields a confidence one ULP above 0.59.
+            REQUIRE(memory.AdvanceTo(42).HasValue());
+            CHECK(memory.StoredCount() == 1);
+            REQUIRE(memory.MarkLost(Key(2), 42).HasValue());
+            CHECK(memory.StoredCount() == 0);
+            REQUIRE(memory.Observe(Observation(Key(1)), 42).HasValue());
+            const auto reacquired = memory.Find(Key(1), 42, Live());
+            REQUIRE(reacquired.HasValue());
+            REQUIRE(reacquired.Value().has_value());
+            CHECK(reacquired.Value()->firstSensedTick == 42);
+        }
+
         TEST_CASE("perception memory preserves survivor order across a full-capacity expiry", "[unit][ai][perception][memory]") {
             auto memory = Memory({.listenerMaximumEntries = MaximumPerceptionMemoryEntries,
                                   .profileMaximumEntries = MaximumPerceptionMemoryEntries,

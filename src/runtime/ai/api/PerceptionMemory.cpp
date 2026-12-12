@@ -30,6 +30,11 @@ namespace Horo::AI {
                 return std::isfinite(component);
             });
         }
+
+        /** @brief Rounds linear decay once so compiler contraction cannot change the inclusive forget tick. */
+        [[nodiscard]] double DecayedConfidence(const double decayPerSecond, const double ageSeconds) noexcept {
+            return std::max(0.0, std::fma(-decayPerSecond, ageSeconds, 1.0));
+        }
     }  // namespace
 
     AIPerceptionMemory::AIPerceptionMemory(const std::uint64_t sceneIncarnation, const AgentHandle agent,
@@ -75,7 +80,7 @@ namespace Horo::AI {
             auto &entry = active[index];
             entry.ageSeconds = AgeSeconds(entry.lastSensedTick);
             if (!entry.isCurrentlySensed)
-                entry.confidence = std::max(0.0, 1.0 - policy_.decayPerSecond * entry.ageSeconds);
+                entry.confidence = DecayedConfidence(policy_.decayPerSecond, entry.ageSeconds);
             if (entry.ageSeconds >= policy_.memoryDurationSeconds || entry.confidence <= policy_.forgetThreshold)
                 continue;
             if (kept != index)
@@ -164,7 +169,7 @@ namespace Horo::AI {
         for (std::size_t index = 0; index < count_; ++index) {
             if (entries_[index].key == key) {
                 entries_[index].isCurrentlySensed = false;
-                entries_[index].confidence = std::max(0.0, 1.0 - policy_.decayPerSecond * entries_[index].ageSeconds);
+                entries_[index].confidence = DecayedConfidence(policy_.decayPerSecond, entries_[index].ageSeconds);
                 if (entries_[index].confidence <= policy_.forgetThreshold)
                     Erase(index);
                 break;
