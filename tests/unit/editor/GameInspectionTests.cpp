@@ -115,7 +115,7 @@ namespace Horo::Editor::Tests {
         /** @brief Queues activation of the selectable node in the exact displayed cooked trace. */
         void ActivateBreakpoint(ImGuiWindow &window, const LocalizationService &localization, const AI::AgentHandle agent,
                                 const AI::DecisionStepTrace &trace) {
-            REQUIRE(trace.Records().size() == 1);
+            REQUIRE_FALSE(trace.Records().empty());
             const auto &record = trace.Records().front();
             const auto &digest = trace.Header().planDigest.bytes;
             const auto plan = ImHashData(digest.data(), digest.size(), window.GetID("##DecisionBreakpoint"));
@@ -384,24 +384,31 @@ namespace Horo::Editor::Tests {
         using namespace AI;
         using namespace AI::DecisionGraphTestSupport;
         const bool narrow = GENERATE(false, true);
+        const bool transitions = GENERATE(false, true);
         Fixture runtime;
         const std::array sources{ParallelCalls(1, 2, DecisionPlanKind::StateMachine), CallingMachine(2, 3, DecisionPlanKind::BehaviorTree),
                                  TaskTree(3)};
         const auto plan = runtime.Compile(sources, 1);
         auto instance = runtime.Instance(plan);
-        const auto trace = TraceAt(runtime, *instance, 1);
+        auto trace = TraceAt(runtime, *instance, 1);
+        if (transitions)
+            trace = TraceAt(runtime, *instance, 2);
         REQUIRE(trace->Header().planDigest == plan->Digest());
         REQUIRE(trace->Header().blackboard == runtime.binding);
-        REQUIRE(trace->Header().outcome == AiTaskState::Running);
+        REQUIRE(trace->Header().outcome == (transitions ? AiTaskState::Succeeded : AiTaskState::Running));
         REQUIRE(trace->DroppedRecords() == 0);
         REQUIRE(runtime.probe.starts == 2);
 
+        const auto expectedKind = transitions ? DecisionStepRecordKind::StateMachineTransition : DecisionStepRecordKind::BehaviorNode;
+        const auto expectedGraph = transitions ? Graph(2) : Graph(3);
+        const auto expectedNode = transitions ? Node(3) : Node(2);
         std::array<DecisionTraceOccurrence, 2> occurrences;
         std::size_t count{};
         for (const auto &record : trace->Records()) {
-            if (record.kind != DecisionStepRecordKind::BehaviorNode || record.occurrence.graph != Graph(3) || record.node != Node(2) ||
-                record.state != AiTaskState::Running)
+            if (record.kind != expectedKind || record.occurrence.graph != expectedGraph || record.node != expectedNode)
                 continue;
+            if (!transitions)
+                CHECK(record.state == AiTaskState::Running);
             REQUIRE(count < occurrences.size());
             occurrences[count++] = record.occurrence;
         }
@@ -409,7 +416,10 @@ namespace Horo::Editor::Tests {
         CHECK(occurrences[0].caller.IsValid());
         CHECK(occurrences[1].caller.IsValid());
         CHECK(occurrences[0].occurrence != occurrences[1].occurrence);
-        CHECK(occurrences[0].parent != occurrences[1].parent);
+        if (transitions)
+            CHECK(occurrences[0].parent == occurrences[1].parent);
+        else
+            CHECK(occurrences[0].parent != occurrences[1].parent);
 
         HeadlessEditorGuiFixture gui;
         LocalizationService localization{LocaleTag{"en-US"}};
@@ -447,7 +457,8 @@ namespace Horo::Editor::Tests {
 
         const auto &graph = kGameTextScope.Text(localization, "ai_problem_graph");
         const auto &nodeName = kGameTextScope.Text(localization, "ai_problem_node");
-        const auto node = std::format("{} {} · {} {}", graph, Graph(3).Value(), nodeName, Node(2).Value());
+        const auto &kind = transitions ? kGameTextScope.Text(localization, "ai_inspection_transition") : nodeName;
+        const auto node = std::format("{} {} · {} {}", graph, expectedGraph.Value(), kind, expectedNode.Value());
         const auto *label = narrow ? "Çağrı örneği" : "Occurrence";
         CHECK(text.find(node) != std::string::npos);
         for (const auto &occurrence : occurrences)
@@ -468,7 +479,9 @@ namespace Horo::Editor::Tests {
                             .transitions = {{.id = Node(3), .source = Node(1), .target = Node(2), .event = events.front()}}};
         auto machine = runtime.Instance(runtime.Compile({&source, 1}, 1));
         const auto previous = TraceAt(runtime, *machine, 1);
-        static_cast<void>(TraceAt(runtime, *machine, 2, events));
+        const auto transition = TraceAt(runtime, *machine, 2, events);
+        REQUIRE(transition->Records().size() == 2);
+        REQUIRE(transition->Records().front().kind == DecisionStepRecordKind::StateMachineTransition);
         const auto current = TraceAt(runtime, *machine, 3);
         const auto nextTick = TraceAt(runtime, *machine, 4);
         REQUIRE(previous->Records().size() == 1);
@@ -502,6 +515,14 @@ namespace Horo::Editor::Tests {
         auto *child = FindInspectionChild(window);
         REQUIRE(child);
         ActivateBreakpoint(*child, localization, agent, *previous);
+        CHECK_FALSE(draw(transition).action);
+        ActivateBreakpoint(*child, localization, agent, *transition);
+        const auto committed = draw(transition);
+        REQUIRE(committed.action);
+        CHECK(committed.action->action == EditorPlayDecisionDebugAction::SetBreakpoint);
+        const EditorPlayDecisionBreakpoint expected{Graph(1), Node(3), 0, transition->Header().planDigest};
+        CHECK(committed.action->breakpoint == expected);
+        ActivateBreakpoint(*child, localization, agent, *transition);
         CHECK_FALSE(draw(current).action);
         ActivateBreakpoint(*child, localization, agent, *current);
         const auto fresh = draw(nextTick);

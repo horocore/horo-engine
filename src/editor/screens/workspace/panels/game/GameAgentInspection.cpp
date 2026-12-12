@@ -12,6 +12,7 @@
 #include <format>
 #include <imgui_internal.h>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -246,25 +247,30 @@ namespace Horo::Editor {
             return activated;
         }
 
-        /** @brief Whether this observation contributes a displayed node or state row. */
+        /** @brief Whether this observation contributes a displayed node, state or committed transition. */
         bool IsTraceNodeRow(const AI::DecisionStepRecord &record, bool debugging) {
             using enum AI::DecisionStepRecordKind;
-            return record.kind == StateMachineStep ||
+            return record.kind == StateMachineStep || record.kind == StateMachineTransition ||
                    (record.kind == BehaviorNode && (debugging || record.state == AI::AiTaskState::Running));
         }
 
-        /** @brief Marks visible node rows that share an authored address across distinct nested occurrences. */
-        auto RepeatedTraceNodes(std::span<const AI::DecisionStepRecord> records, bool debugging) {
+        struct TraceRow final {
+            bool showOccurrence{};
+            bool repeatedVisit{};
+        };
+
+        /** @brief Distinguishes nested calls while keeping one breakpoint control per address across repeated visits. */
+        auto TraceRows(std::span<const AI::DecisionStepRecord> records, bool debugging) {
             constexpr auto Maximum = AI::DecisionStepTrace::MaximumRecords;
             std::array<std::size_t, Maximum> indices;
-            std::array<bool, Maximum> repeated{};
+            std::array<TraceRow, Maximum> rows{};
             std::size_t count{};
             for (std::size_t index = 0; index < records.size(); ++index) {
-                if (records[index].occurrence.caller.IsValid() && IsTraceNodeRow(records[index], debugging))
+                if (IsTraceNodeRow(records[index], debugging))
                     indices[count++] = index;
             }
             if (count < 2)
-                return repeated;
+                return rows;
             const auto address = [records](std::size_t index) {
                 const auto &record = records[index];
                 return std::tuple{record.occurrence.graph, record.node, record.kind};
@@ -272,22 +278,23 @@ namespace Horo::Editor {
             const auto occurrence = [records](std::size_t index) {
                 return records[index].occurrence.occurrence;
             };
-            auto nested = std::span{indices}.first(count);
-            std::ranges::sort(nested, {}, [&](std::size_t index) {
-                return std::pair{address(index), occurrence(index)};
+            auto visible = std::span{indices}.first(count);
+            std::ranges::sort(visible, {}, [&](std::size_t index) {
+                return std::tuple{address(index), occurrence(index), index};
             });
-            for (auto group = nested.begin(); group != nested.end();) {
+            for (auto group = visible.begin(); group != visible.end();) {
                 const auto key = address(*group);
-                const auto end = std::find_if(group + 1, nested.end(), [&](std::size_t index) {
+                const auto end = std::find_if(group + 1, visible.end(), [&](std::size_t index) {
                     return address(index) != key;
                 });
-                if (occurrence(*group) != occurrence(*(end - 1))) {
-                    for (auto entry = group; entry != end; ++entry)
-                        repeated[*entry] = true;
+                const bool distinct = occurrence(*group) != occurrence(*(end - 1));
+                for (auto entry = group; entry != end; ++entry) {
+                    const bool visited = entry != group && occurrence(*(entry - 1)) == occurrence(*entry);
+                    rows[*entry] = {distinct, visited};
                 }
                 group = end;
             }
-            return repeated;
+            return rows;
         }
 
         /** @brief Formats a normalized consideration or option total from the published trace. */
@@ -315,28 +322,26 @@ namespace Horo::Editor {
             const auto &plan = trace.Header().planDigest;
             const auto planId = ImHashData(plan.bytes.data(), plan.bytes.size(), ImGui::GetID("##DecisionBreakpoint"));
             const auto records = trace.Records();
-            const auto repeated = RepeatedTraceNodes(records, debug != nullptr);
+            const auto rows = TraceRows(records, debug != nullptr);
             for (std::size_t index = 0; index < records.size(); ++index) {
                 const auto &record = records[index];
                 using enum AI::DecisionStepRecordKind;
                 if (record.kind == UtilityScore) {
                     line(UtilityScoreText(record, context.localization), Theme::Muted());
-                } else if (record.kind == StateMachineTransition) {
-                    line(std::format("{} {} · {} {} · {}", text("ai_problem_graph"), record.occurrence.graph.Value(),
-                                     text("ai_inspection_transition"), record.node.Value(), record.transitionCount),
-                         Theme::Muted());
                 } else if (IsTraceNodeRow(record, debug != nullptr)) {
                     const EditorPlayDecisionBreakpoint target{record.occurrence.graph, record.node, record.occurrence.occurrence, plan};
                     const bool armed = debug && debug->breakpoint == target;
                     const auto &graph = text("ai_problem_graph");
-                    const auto &node = text("ai_problem_node");
-                    const auto &state = text(TaskState(record.state));
+                    const bool transition = record.kind == StateMachineTransition;
+                    const auto &node = text(transition ? "ai_inspection_transition" : "ai_problem_node");
+                    const auto state = transition ? std::to_string(record.transitionCount) : text(TaskState(record.state));
                     const auto rowLabel =
-                        repeated[index] ? std::format("{} {} · {} {} · {} {} · {}", graph, target.graph.Value(), node, target.node.Value(),
-                                                      text("ai_inspection_occurrence"), target.occurrence, state)
-                                        : std::format("{} {} · {} {} · {}", graph, target.graph.Value(), node, target.node.Value(), state);
+                        rows[index].showOccurrence
+                            ? std::format("{} {} · {} {} · {} {} · {}", graph, target.graph.Value(), node, target.node.Value(),
+                                          text("ai_inspection_occurrence"), target.occurrence, state)
+                            : std::format("{} {} · {} {} · {}", graph, target.graph.Value(), node, target.node.Value(), state);
                     line(rowLabel, armed ? Theme::Warn() : Theme::Muted());
-                    if (debug && command && !armed && target.node.IsValid()) {
+                    if (debug && command && !armed && !rows[index].repeatedVisit && target.node.IsValid()) {
                         const std::array<std::uint64_t, 3> address{target.graph.Value(), target.node.Value(), target.occurrence};
                         ImGui::PushOverrideID(ImHashData(address.data(), sizeof(address), planId));
                         DebugButton("ai_debug_set_breakpoint", *debug, EditorPlayDecisionDebugAction::SetBreakpoint, *command, context,
