@@ -215,6 +215,10 @@ namespace Horo::WorldCook::Detail {
                 return Result<void>::Failure(decoded.ErrorValue());
             if (decoded.Value().target != release.target)
                 return Result<void>::Failure(MakeError(Errors::Stale));
+            // The mount excludes generated world roles from its ordinary base asset inventory.
+            const auto &type = decoded.Value().type;
+            if (type == release.types.index || type == release.types.dependencies || type == release.types.cell)
+                return Result<void>::Failure(MakeError(Errors::Invalid));
             if (auto result = add(decoded.Value().id, decoded.Value().type, std::as_bytes(std::span{bytes})); result.HasError())
                 return result;
             if (auto tiles = ValidateNavigationEnvelope(source, decoded.Value(), inventory.entries.back().artifactHash, limits);

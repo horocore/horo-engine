@@ -954,6 +954,33 @@ namespace Horo::WorldCook {
         CHECK(current.Value().manifestDigest == result.Value().publication->manifestDigest);
     }
 
+    TEST_CASE("World cook rejects base assets masquerading as generated world artifacts", "[world_cook][native][inventory]") {
+        using namespace PublicationTestSupport;
+        Fixture fixture{true};
+        const auto initial = fixture.Publish();
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value().publication);
+        const auto retained = initial.Value().publication->manifestDigest;
+        const auto revision = fixture.cache.Revision();
+        auto envelope = A::DecodeCookedArtifact(fixture.baseArtifacts.front());
+        REQUIRE(envelope.HasValue());
+        auto artifact = std::move(envelope).Value();
+        artifact.type = T::Type(GENERATE("world.index", "world.dependencies", "world.cell"));
+        auto encoded = A::EncodeCookedArtifact(artifact);
+        REQUIRE(encoded.HasValue());
+        fixture.baseArtifacts.front() = std::move(encoded).Value();
+        std::get<BaseObjectBinding>(fixture.objects.back()).artifactHash = T::DigestOf(fixture.baseArtifacts.front());
+
+        const auto rejected = fixture.Publish();
+        REQUIRE(rejected.HasValue());
+        CHECK_FALSE(rejected.Value().validation->CanPublish());
+        CHECK_FALSE(rejected.Value().publication);
+        CHECK(fixture.cache.Revision() == revision);
+        const auto active = A::ResolveCurrentCookGeneration(Horo::NativeDurableFileSystem{}, fixture.directory.path);
+        REQUIRE(active.HasValue());
+        CHECK(active.Value().manifestDigest == retained);
+    }
+
     TEST_CASE("World package omission and object content mismatch publish no partial generation", "[world_cook][native]") {
         Fixture fixture;
         SECTION("Missing actual authored binding") {
