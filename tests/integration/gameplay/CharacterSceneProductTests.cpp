@@ -32,6 +32,7 @@
 #include "animation/AnimationCookFixture.h"
 #endif
 
+#include <algorithm>
 #include <bit>
 #include <catch2/generators/catch_generators.hpp>
 #include <chrono>
@@ -1770,6 +1771,72 @@ namespace Horo::Application::CharacterSceneProductTest {
         CHECK(decision.probe.aborts == 0);
         CHECK(decision.probe.cleanups == population);
         CHECK_FALSE(decision.probe.continuation.IsCurrent());
+    }
+
+    TEST_CASE("Listen server keeps pending AI tasks authoritative across local disconnect at full tick capacity",
+              "[ai][qualification][character][product][scale][disconnect]") {
+        const AI::AiTaskSchedulerSettings scheduler;
+        const auto population = scheduler.evaluationsPerTick;
+        std::vector<AI::AiTaskContinuation> pending;
+        pending.reserve(population);
+        NavigationProductFixture fixture;
+        DecisionFixture::Fixture decision;
+        decision.probe.succeedTick = std::numeric_limits<std::uint64_t>::max();
+        decision.probe.onStart = [&] {
+            pending.push_back(decision.probe.continuation);
+        };
+        auto source = DecisionFixture::TaskTree(11);
+        source.executionTask = DecisionFixture::MakeIdentity<AI::TaskId>(9000);
+        const AI::AiControllerDescriptor controller{.controller = DecisionFixture::MakeIdentity<AI::ControllerTypeId>(49),
+                                                    .decisionAsset = source.asset,
+                                                    .decisionKind = AI::DecisionPlanKind::BehaviorTree,
+                                                    .blackboardSchema = decision.schema};
+        const auto asset = PublishDecisionMotionProject(fixture, decision, source, controller, std::nullopt, population);
+        NativeNavigationProductWorld product;
+        REQUIRE(StartDecisionQualificationWorld(product, fixture, decision, controller, asset, scheduler,
+                                                Network::NetworkProjectRole::ListenServer)
+                    .HasValue());
+        product.RunFrame();
+        REQUIRE(pending.size() == population);
+        constexpr Network::NetworkModeWorld client{Network::NetworkModeWorldKind::Client, {32}};
+        constexpr Network::NetworkModeWorld authority{Network::NetworkModeWorldKind::AuthorityServer, {31}};
+        REQUIRE(product.scheduled->DisconnectClient(client.kind, Network::Session()).HasValue());
+        product.RunFrame();
+        CHECK(product.scheduled->Role(client.kind, client.scene).HasError());
+        CHECK_FALSE(product.scheduled->AiHealth(client));
+        CHECK(decision.probe.cleanups == 0);
+        REQUIRE(std::ranges::all_of(pending, &AI::AiTaskContinuation::IsCurrent));
+
+        // Complete half on the surviving authority and keep the remaining callbacks pending until shutdown.
+        const auto completed = population / 2;
+        for (std::size_t index = 0; index < completed; ++index) {
+            AI::AiTaskTerminalResult terminal{.state = AI::AiTaskState::Succeeded};
+            REQUIRE(pending[index].PublishTerminal(terminal).Value() == AI::AiTaskPublicationDisposition::Accepted);
+        }
+        product.RunFrame();
+        const auto health = product.scheduled->AiHealth(authority);
+        REQUIRE(health);
+        CHECK(health->decisionTick == 3);
+        CHECK(health->failed == 0);
+        CHECK(health->deferred == 0);
+        CHECK(health->workUnits <= scheduler.workUnitsPerTick);
+        CHECK(decision.probe.starts == population);
+        CHECK(decision.probe.cleanups == completed);
+        CHECK(decision.probe.aborts == 0);
+        std::vector<AI::TaskHandle> expectedAborts;
+        for (std::size_t index = 0; index < population; ++index) {
+            CHECK(pending[index].IsCurrent() == (index >= completed));
+            if (index >= completed)
+                expectedAborts.push_back(pending[index].Operation().task);
+        }
+
+        product.Stop();
+        CHECK(decision.probe.cleanups == population);
+        CHECK(std::ranges::is_permutation(decision.probe.abortedTasks, expectedAborts));
+        for (const auto &continuation : pending) {
+            AI::AiTaskTerminalResult late{.state = AI::AiTaskState::Succeeded};
+            CHECK(continuation.PublishTerminal(late).Value() == AI::AiTaskPublicationDisposition::Stale);
+        }
     }
 
     TEST_CASE("Headless fixed-owner crowd produces repeatable product replay evidence", "[ai][navigation][character][product][replay]") {
