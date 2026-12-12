@@ -206,15 +206,19 @@ namespace Horo::XR {
             return true;
         }
 
-        /** @brief Detects contradictory images or aliased subresources in prior target bindings. */
+        /** @brief Detects contradictory image layouts or aliased subresources in prior target bindings. */
         [[nodiscard]] bool InvalidImageAliasing(const std::span<const XRExternalRenderTargetDescriptor> priorTargets,
                                                 const XRExternalRenderTargetDescriptor &target) noexcept {
             std::size_t index = 0;
             while (index < priorTargets.size()) {
                 const auto &prior = priorTargets[index];
                 const bool differentImageForTarget = prior.target.slot.index == target.target.slot.index && prior.image != target.image;
-                if (const bool duplicateImageLayer = prior.image == target.image && prior.arrayLayer == target.arrayLayer;
-                    differentImageForTarget || duplicateImageLayer)
+                const bool incompatibleSharedImage =
+                    prior.image == target.image &&
+                    (prior.arrayLayer == target.arrayLayer || prior.format != target.format ||
+                     prior.allocationExtent != target.allocationExtent || prior.arrayLayerCount != target.arrayLayerCount ||
+                     prior.sampleCount != target.sampleCount);
+                if (differentImageForTarget || incompatibleSharedImage)
                     return true;
                 ++index;
             }

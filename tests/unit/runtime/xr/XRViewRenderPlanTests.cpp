@@ -334,6 +334,24 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR array views agree on the physical image layout", "[unit][xr][targets]") {
+            PlanFixture fixture;
+            auto &second = fixture.targets[1];
+            SECTION("format") {
+                second.format = Render::RenderTextureFormat::Rgba8Unorm;
+            }
+            SECTION("allocation extent") {
+                second.allocationExtent.width -= 1;
+            }
+            SECTION("physical layer count") {
+                ++second.arrayLayerCount;
+            }
+            SECTION("sample count") {
+                second.sampleCount = 2;
+            }
+            RequireFailureIdentity(fixture.TryCreate(), XRErrors::ExternalTargetInvalid);
+        }
+
         TEST_CASE("XR external targets reject contradictory acquisition truth", "[unit][xr][targets]") {
             PlanFixture fixture;
 
