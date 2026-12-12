@@ -101,7 +101,7 @@ namespace Horo::AI {
         std::size_t commands{};
         bool intents{};
         bool blackboardWakeQueued{};
-        bool periodicRetry{}; /**< Exhausted slice waiting for the registered cadence. */
+        bool exhaustedSlice{}; /**< Unfinished work retained until dispatch succeeds or the slice is discarded. */
         std::optional<std::vector<PerceptionListenerTypeId>> perceptionWatches;
         InspectionFailure inspectionFailure;
     };
@@ -709,7 +709,7 @@ namespace Horo::AI {
         entry.nextTick = interval == 0 ? 0 : Next(entry.evaluatedTick, interval);
         if (tier == AiSimulationTier::Suspended) {
             entry.pending = {};
-            entry.periodicRetry = false;
+            entry.exhaustedSlice = false;
             entry.intents = false;
             entry.context = {};
             jobs_->DiscardAgentWork(entry.agent);
@@ -822,8 +822,8 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::AdmitReactiveWakes */
     void AiTaskScheduler::AdmitReactiveWakes(Entry &entry) noexcept {
-        // A demotion to event-only removes the periodic tick that would have resumed this slice.
-        if (entry.periodicRetry && !entry.intents && !entry.pending.Any()) {
+        // Only resume a dispatched slice. Failed dispatch cancels the work without consuming independent wakes.
+        if (entry.exhaustedSlice && !entry.intents && !entry.pending.Any()) {
             entry.pending.explicitRequest = true;
             entry.waitingSince = entry.evaluatedTick;
         }
@@ -873,7 +873,7 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::DiscardFailedSlice */
     void AiTaskScheduler::DiscardFailedSlice(Entry &entry) noexcept {
-        entry.periodicRetry = false;
+        entry.exhaustedSlice = false;
         entry.intents = false;
         // Already completed workers can still publish into the next evaluation through the owner pump.
         if (settings_.mode == AiSchedulingMode::BestEffort)
@@ -940,14 +940,12 @@ namespace Horo::AI {
         entry.intentSince = tick;
         const auto outcome = evaluated.Value();
         const bool exhausted = budget.Exhausted() || outcome == AiSliceOutcome::BudgetExhausted;
-        entry.periodicRetry = exhausted && interval != 0 && settings_.simulationProfile.has_value();
+        entry.exhaustedSlice = exhausted;
         if (exhausted)
             ++report_.exhausted;
         if (outcome != AiSliceOutcome::Complete || exhausted) {
             ++report_.yielded;
-            // Event-only agents have no periodic tick to resume an unfinished slice.
-            const bool retry = interval == 0 ? exhausted : !settings_.simulationProfile;
-            if (retry) {
+            if (interval != 0 && !settings_.simulationProfile) {
                 entry.pending.explicitRequest = true;
                 entry.waitingSince = tick;
             }

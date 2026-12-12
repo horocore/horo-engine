@@ -123,6 +123,32 @@ namespace Horo::AI {
             CHECK(EvaluateTick(scheduler, 6) == 0);
         }
 
+        TEST_CASE("Failed dispatch drops only the exhausted event-only slice", "[unit][ai][simulation-tier]") {
+            Harness fixture(Settings());
+            auto &scheduler = *fixture.scheduler;
+            const auto agent = fixture.Handle(0);
+            const auto probe = fixture.Register(0, {.workUnitsPerTick = 1});
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 25'000}).HasValue());
+            REQUIRE(EvaluateTick(scheduler, 1) == 1);
+            REQUIRE(EvaluateTick(scheduler, 2) == 1);
+            REQUIRE(EvaluateTick(scheduler, 3) == 0);
+            REQUIRE(Tier(scheduler, agent) == AiSimulationTier::EventOnly);
+
+            probe->remaining = 2;
+            REQUIRE(scheduler.Wake(agent, {.perception = true}).HasValue());
+            REQUIRE(scheduler.EvaluateAtDecision(4).Value().exhausted == 1);
+            const bool newWake = GENERATE(false, true);
+            if (newWake)
+                REQUIRE(scheduler.Wake(agent, {.explicitRequest = true}).HasValue());
+            probe->failCommit = true;
+            REQUIRE(scheduler.CommitAtIntentDispatch(4).Value().failed == 1);
+            REQUIRE(probe->cancelled == 1);
+            probe->failCommit = false;
+            CHECK(EvaluateTick(scheduler, 5) == static_cast<std::size_t>(newWake));
+            CHECK(probe->remaining == (newWake ? 0 : 1));
+            CHECK(EvaluateTick(scheduler, 6) == 0);
+        }
+
         TEST_CASE("Demotion to event-only preserves unfinished work waiting for the next periodic tick", "[unit][ai][simulation-tier]") {
             Harness fixture(Settings());
             auto &scheduler = *fixture.scheduler;
