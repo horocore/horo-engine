@@ -327,11 +327,37 @@ around each anchor frame's local `+Y`, with local `+X` defining the zero-angle
 reference. A slider translates along each frame's local `+X`, with local `+Y`
 fixing orientation. Hinge limits are finite within `[-pi, 0]` and `[0, pi]`;
 slider limits are finite and bracket zero. The limits are hard; motors, springs,
-friction and break behavior are not exposed. `ReadSceneJointState` returns a
+friction and break behavior on these axes remain unsupported. `ReadSceneJointState` returns a
 non-owning owner-thread copy of the current signed angle in radians or displacement
 in meters. Fixed and distance joints return `OperationUnsupported` for that query.
 The serializable Scene producer still supports fixed and distance only; hinge and
 slider are runtime-only until a separate authored schema and migration are defined.
+
+### Runtime fixed-joint break monitoring
+
+The owner can call `ConfigureJointBreak` between joined ticks to arm or
+replace thresholds on a live fixed joint. Supply an empty optional to disarm.
+Each supplied channel requires a finite positive threshold. Worlds with a
+bound snapshot build reject this policy because the current state format
+cannot resume it. Existing joints start unarmed. No scene-authoring format
+changes are required. Rebuild consumers of the Physics headers.
+
+With one solver substep, divide the magnitudes of the accumulated translation
+and rotation impulses by the fixed quantum to obtain average force in newtons
+and torque in newton metres. Sample active joints after the native update and
+non-finite containment. A dormant solver cache contributes no measurement.
+Strictly exceeding either threshold records a single event containing both
+measurements and channel flags. This policy measures step averages and makes
+no claim about instantaneous force peaks.
+
+Arming reserves the full 256-event bound before the first monitored step.
+A world accepts at most 256 armed joints. The owner orders crossed joints by
+generation-qualified handle, retires them through the ordinary pair-filter
+cleanup path and removes their Scene bindings before completed publication.
+`ReadJointBreakEvents` copies the current batch without draining it. Consumers
+use the exact world, scene, tick and retired constraint identity for correlation.
+A newer publication invalidates access to the old batch. A previously copied
+event remains an owned value. A short destination receives no partial data.
 
 ### Runtime multi-axis joints
 

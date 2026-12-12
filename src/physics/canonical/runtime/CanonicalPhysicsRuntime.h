@@ -159,6 +159,15 @@ namespace Horo::Physics::Detail {
         }
     };
 
+    /** @brief Changes an exact resident runtime fixed joint's owner-lane monitoring policy. */
+    [[nodiscard]] Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle world, ConstraintHandle joint,
+                                                            std::optional<PhysicsJointBreakLimits> limits);
+
+    /** @brief Samples solved reactions, stages every crossed threshold, then retires the corresponding joints. */
+    [[nodiscard]] Result<void> CompleteCanonicalJointBreaks(CanonicalWorldHandle world, const PhysicsFixedTickInput &input, float seconds,
+                                                            std::vector<PhysicsJointBreakEvent> &events,
+                                                            const CanonicalRetirementSink &sink);
+
     /** @brief Starts private Jolt process registration or reports omitted/incompatible composition. */
     [[nodiscard]] Result<CanonicalRuntimeHandle> CreateCanonicalRuntime(CanonicalFailurePoint failurePoint = CanonicalFailurePoint::None);
     /** @brief Releases types, factory and allocator hooks after every native world has retired. */

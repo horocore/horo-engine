@@ -708,6 +708,24 @@ namespace Horo::Physics {
          * copy retains no joint lease.
          */
         [[nodiscard]] Result<PhysicsJointState> ReadSceneJointState(ConstraintHandle constraint) const;
+
+        /** @brief Maximum simultaneous monitored fixed joints and worst-case events in a world. */
+        static constexpr std::size_t MaximumBreakableJoints = 256;
+
+        /** @brief Arms, replaces or clears an owner-lane runtime fixed-joint break policy between joined steps.
+         * @param constraint Exact resident fixed joint. @param limits Positive force and/or torque thresholds, or empty to disarm.
+         * @return Success, or a typed lifecycle, identity, descriptor, capacity or unsupported-profile failure.
+         * @details A reaction strictly above either limit emits one event and retires the joint after solving.
+         * State-bound worlds cannot encode runtime break policies. Arming reserves the full bounded event storage.
+         */
+        [[nodiscard]] Result<void> ConfigureJointBreak(ConstraintHandle constraint, std::optional<PhysicsJointBreakLimits> limits);
+
+        /** @brief Copies the most recent joined tick's break batch in ascending handle order, without consuming it.
+         * @param expected Current PublishedTick() on this world. @param output Caller storage for the complete batch.
+         * @return Number written or typed stale-publication, lifecycle, affinity or capacity error. Failure writes nothing.
+         */
+        [[nodiscard]] Result<std::size_t> ReadJointBreakEvents(const PhysicsPublishedTick &expected,
+                                                               std::span<PhysicsJointBreakEvent> output) const;
         /**
          * @brief Executes one immediate query against the current owner-thread
          * broadphase.

@@ -285,6 +285,7 @@ namespace Horo::Physics::Detail {
         JPH::BodyID secondBody;
         PhysicsJointCollisionPolicy collisionPolicy{};
         CanonicalConstraintCreation creation;
+        std::optional<PhysicsJointBreakLimits> breakLimits; /**< Absent in snapshot profiles and on unarmed joints. */
         PhysicsConstraintDescriptor descriptor; /**< Exact admitted immutable Horo frames/limits, retained for
                                                    state compatibility. */
     };

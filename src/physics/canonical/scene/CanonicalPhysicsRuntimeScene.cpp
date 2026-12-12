@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
+#include <cmath>
 #include <limits>
 
 namespace Horo::Physics::Detail {
@@ -830,6 +831,68 @@ namespace Horo::Physics::Detail {
         if (bodies.HasError())
             return Result<CanonicalSceneConstraintRecord>::Failure(bodies.ErrorValue());
         return PrepareLockedConstraint(*static_cast<CanonicalWorld *>(world.value), owner, descriptor, bodies.Value(), &creation);
+    }
+
+    /** @copydoc ConfigureCanonicalJointBreak */
+    Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle world, ConstraintHandle joint,
+                                              std::optional<PhysicsJointBreakLimits> limits) {
+        if (!world.value)
+            return Result<void>::Failure(MakeError(PhysicsErrors::WorldInvalid));
+        auto &records = static_cast<CanonicalWorld *>(world.value)->scene.constraints;
+        const auto found = std::ranges::find(records, joint, &CanonicalSceneConstraintRecord::handle);
+        if (found == records.end())
+            return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
+        if (found->constraint->GetSubType() != JPH::EConstraintSubType::Fixed)
+            return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported));
+        if (limits && !found->breakLimits) {
+            const auto armed = std::ranges::count_if(records, [](const auto &record) {
+                return record.breakLimits.has_value();
+            });
+            if (static_cast<std::size_t>(armed) >= PhysicsWorld::MaximumBreakableJoints)
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        }
+        found->breakLimits = limits;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc CompleteCanonicalJointBreaks */
+    Result<void> CompleteCanonicalJointBreaks(CanonicalWorldHandle world, const PhysicsFixedTickInput &input, float seconds,
+                                              std::vector<PhysicsJointBreakEvent> &events, const CanonicalRetirementSink &sink) {
+        if (!world.value || !std::isfinite(seconds) || seconds <= 0)
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+        events.clear();
+        // One solver substep. Each accumulated lambda is the reaction impulse for that fixed quantum.
+        const auto reaction = [seconds](JPH::Vec3Arg impulse) {
+            return std::hypot(static_cast<double>(impulse.GetX()), static_cast<double>(impulse.GetY()),
+                              static_cast<double>(impulse.GetZ())) /
+                   seconds;
+        };
+        for (const auto &record : static_cast<CanonicalWorld *>(world.value)->scene.constraints) {
+            const auto &limits = record.breakLimits;
+            // Do not sample a sleeping joint's warm-start cache as a fresh reaction.
+            if (!limits || !record.constraint->IsActive())
+                continue;
+            const auto &fixed = static_cast<const JPH::FixedConstraint &>(*record.constraint);
+            const double force = reaction(fixed.GetTotalLambdaPosition());
+            const double torque = reaction(fixed.GetTotalLambdaRotation());
+            if (!std::isfinite(force) || !std::isfinite(torque))
+                return Result<void>::Failure(MakeError(PhysicsErrors::SolverFatalCondition, "Non-finite fixed-joint reaction."));
+            const bool linear = limits->forceNewtons && force > *limits->forceNewtons;
+            const bool angular = limits->torqueNewtonMeters && torque > *limits->torqueNewtonMeters;
+            if (!linear && !angular)
+                continue;
+            if (events.size() == events.capacity())
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+            events.push_back({input.simulationTick, input.sceneGeneration, record.handle, record.first,
+                              record.second.IsValid() ? std::optional{record.second} : std::nullopt, force, torque, linear, angular});
+        }
+        std::ranges::sort(events, {}, &PhysicsJointBreakEvent::constraint);
+        for (const auto &event : events) {
+            if (auto removed = DestroyCanonicalSceneConstraint(world, event.constraint); removed.HasError())
+                return removed;
+            sink.Retire(event.constraint);
+        }
+        return Result<void>::Success();
     }
 
     /** @copydoc DestroyCanonicalSceneConstraint */

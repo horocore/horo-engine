@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <thread>
 #include <utility>
 
 namespace Horo::Physics {
@@ -96,6 +97,154 @@ namespace Horo::Physics {
             CAPTURE(index);
             REQUIRE(Math::Length(uninterrupted[index] - rebuilt[index]) < 0.001F);
         }
+    }
+
+    TEST_CASE("Fixed-joint breaks stage both channels exactly once before returning slots", "[physics][native][constraint][joint-break]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.world.capacity.maximumConstraints = 2;
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8830).Value()).HasValue());
+        const auto shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        PhysicsBodyDescriptor body;
+        body.shape = shape;
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1};
+        body.linearVelocity = {0, 5, 0};
+        body.angularVelocity = {3, 0, 0};
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = world->CreateSceneBody({body}).Value();
+        const auto first = world->CreateSceneConstraint(joint).Value();
+        body.pose.translation = {4, 0, 0};
+        PhysicsConstraintDescriptor other;
+        other.first.body = world->CreateSceneBody({body}).Value();
+        other.second = PhysicsWorldAnchor{body.pose};
+        const auto second = world->CreateSceneConstraint(other).Value();
+        REQUIRE(world->ConfigureJointBreak(second, PhysicsJointBreakLimits{.torqueNewtonMeters = 0.01}).HasValue());
+        REQUIRE(world->ConfigureJointBreak(first, PhysicsJointBreakLimits{0.01, 0.01}).HasValue());
+        const auto step = [&](std::uint64_t tick) {
+            REQUIRE(
+                world
+                    ->AdvanceFixedTick({.simulationTick = tick, .sceneGeneration = 47, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
+        };
+        step(1);
+        const auto publication = world->PublishedTick();
+        std::array<PhysicsJointBreakEvent, 3> events{};
+        Test::RequireError(world->ReadJointBreakEvents(publication, std::span{events}.first(1)), PhysicsErrors::CapacityExceeded);
+        CHECK_FALSE(events[0].constraint.IsValid());
+        REQUIRE(world->ReadJointBreakEvents(publication, events).Value() == 2);
+        CHECK(events[0].constraint == first);
+        CHECK(events[0].first == joint.first.body);
+        CHECK_FALSE(events[0].second);
+        CHECK(events[0].simulationTick == 1);
+        CHECK(events[0].sceneGeneration == 47);
+        CHECK(events[0].forceExceeded);
+        CHECK(events[0].torqueExceeded);
+        CHECK(events[0].forceNewtons > 1);
+        CHECK(events[0].torqueNewtonMeters > 1);
+        CHECK(events[1].constraint == second);
+        CHECK_FALSE(events[1].forceExceeded);
+        CHECK(events[1].torqueExceeded);
+        CHECK_FALSE(events[2].constraint.IsValid());
+        REQUIRE(world->ReadJointBreakEvents(publication, events).Value() == 2);
+        Test::RequireError(world->DestroySceneConstraint(first), PhysicsErrors::HandleStale);
+        Test::RequireError(world->ConfigureJointBreak(second, std::nullopt), PhysicsErrors::HandleStale);
+        auto replacement = world->CreateSceneConstraint(joint).Value();
+        CHECK(replacement != first);
+        REQUIRE(world->CreateSceneConstraint(other).HasValue());
+        step(2);
+        Test::RequireError(world->ReadJointBreakEvents(publication, events), PhysicsErrors::QuerySnapshotStale);
+        CHECK(world->ReadJointBreakEvents(world->PublishedTick(), events).Value() == 0);
+        CHECK(events[0].constraint == first);
+        REQUIRE(world->DestroySceneConstraint(replacement).HasValue());
+        world->Shutdown();
+        Test::RequireError(world->ReadJointBreakEvents(publication, events), PhysicsErrors::InvalidState);
+        CHECK(events[1].constraint == second);
+    }
+
+    TEST_CASE("Joint monitoring retains a valid policy across invalid edits and rejects detached or foreign access",
+              "[physics][native][constraint][joint-break]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8831).Value()).HasValue());
+        PhysicsBodyDescriptor body;
+        body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1};
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = world->CreateSceneBody({body}).Value();
+        const auto handle = world->CreateSceneConstraint(joint).Value();
+        const PhysicsJointBreakLimits limit{.forceNewtons = 1};
+        REQUIRE(world->ConfigureJointBreak(handle, limit).HasValue());
+        for (const double value : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+            Test::RequireError(world->ConfigureJointBreak(handle, PhysicsJointBreakLimits{.torqueNewtonMeters = value}),
+                               PhysicsErrors::DescriptorInvalid);
+        Test::RequireError(world->ConfigureJointBreak(handle, PhysicsJointBreakLimits{}), PhysicsErrors::DescriptorInvalid);
+        auto foreign = handle;
+        foreign.world = PhysicsWorldId::Create(8832).Value();
+        Test::RequireError(world->ConfigureJointBreak(foreign, limit), PhysicsErrors::HandleWorldMismatch);
+        bool rejected{};
+        std::thread worker([&] {
+            const auto update = world->ConfigureJointBreak(handle, std::nullopt);
+            rejected = update.HasError() && update.ErrorValue().code.Value() == PhysicsErrors::ThreadAffinityViolation.code.Value();
+        });
+        worker.join();
+        CHECK(rejected);
+        {
+            auto pending = world->PrepareSceneGroup({}, {}).Value();
+            Test::RequireError(world->ConfigureJointBreak(handle, std::nullopt), PhysicsErrors::InvalidState);
+        }
+        SECTION("A fixed body under gravity crosses the retained 1 N threshold") {
+            REQUIRE(
+                world->AdvanceFixedTick({.simulationTick = 1, .sceneGeneration = 47, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
+            std::array<PhysicsJointBreakEvent, 1> event{};
+            REQUIRE(world->ReadJointBreakEvents(world->PublishedTick(), event).Value() == 1);
+            CHECK(event[0].forceNewtons > 9);
+            CHECK(event[0].forceNewtons < 11);
+        }
+        SECTION("Disarming preserves the joint") {
+            REQUIRE(world->ConfigureJointBreak(handle, std::nullopt).HasValue());
+            REQUIRE(
+                world->AdvanceFixedTick({.simulationTick = 1, .sceneGeneration = 47, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
+            REQUIRE(world->ReadJointBreakEvents(world->PublishedTick(), {}).Value() == 0);
+            REQUIRE(world->DestroySceneConstraint(handle).HasValue());
+        }
+        SECTION("Other joint families do not inherit fixed-joint units") {
+            REQUIRE(world->DestroySceneConstraint(handle).HasValue());
+            joint.parameters = PhysicsHingeConstraint{};
+            const auto hinge = world->CreateSceneConstraint(joint).Value();
+            Test::RequireError(world->ConfigureJointBreak(hinge, limit), PhysicsErrors::OperationUnsupported);
+        }
+    }
+
+    TEST_CASE("Fixed-joint monitoring reserves a complete worst-case event batch before admitting another arm",
+              "[physics][native][constraint][joint-break]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto settings = Test::SmallWorldSettings().Values();
+        constexpr auto limit = PhysicsWorld::MaximumBreakableJoints;
+        settings.world.capacity.maximumConstraints = limit + 1;
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8833).Value()).HasValue());
+        PhysicsBodyDescriptor body;
+        body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1};
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = world->CreateSceneBody({body}).Value();
+        const PhysicsJointBreakLimits threshold{.forceNewtons = 1};
+        std::array<ConstraintHandle, limit + 1> joints{};
+        for (auto &handle : joints)
+            handle = world->CreateSceneConstraint(joint).Value();
+        for (auto handle : std::span{joints}.first(limit))
+            REQUIRE(world->ConfigureJointBreak(handle, threshold).HasValue());
+        Test::RequireError(world->ConfigureJointBreak(joints.back(), threshold), PhysicsErrors::CapacityExceeded);
+        REQUIRE(world->ConfigureJointBreak(joints.front(), threshold).HasValue());
+        REQUIRE(world->DestroySceneConstraint(joints.front()).HasValue());
+        REQUIRE(world->ConfigureJointBreak(joints.back(), threshold).HasValue());
+        REQUIRE(world->ConfigureJointBreak(joints.back(), std::nullopt).HasValue());
     }
 
     TEST_CASE("Multi-axis joints constrain actual motion and retire exact handles", "[physics][native][constraint][multi-axis]") {

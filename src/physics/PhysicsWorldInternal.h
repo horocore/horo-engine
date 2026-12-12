@@ -337,6 +337,7 @@ namespace Horo::Physics {
             commandCount = 0;
             containment.retiredCommands.clear();
             queryEvents.events.Reset();
+            jointBreaks.clear();
             statistics.pendingCommands = 0;
             std::erase(runtime->identities, &identity);
             runtime->ReleaseNativeWhenIdle();
@@ -436,6 +437,7 @@ namespace Horo::Physics {
             commandOrderDirty = false;
             stepping = false;
             queryEvents.events.Reset();
+            jointBreaks.clear();
             publication.Reset();
             statistics = {};
             diagnostics.lastFailure.reset();
@@ -534,6 +536,7 @@ namespace Horo::Physics {
         std::uint32_t commandHead{};
         std::uint32_t commandCount{};
         std::uint64_t activeTick{};
+        std::vector<PhysicsJointBreakEvent> jointBreaks; /**< Reserved on first arm. No per-step allocation. */
         std::uint64_t querySceneGeneration{};
         bool commandOrderDirty{};
         bool stepping{};

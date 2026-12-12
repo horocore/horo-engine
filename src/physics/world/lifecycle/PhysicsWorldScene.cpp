@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <new>
 
 namespace Horo::Physics {
@@ -358,7 +359,7 @@ namespace Horo::Physics {
 
     namespace {
         /** @brief Admit only the complete post-step publication, including after a same-tick rollback. */
-        [[nodiscard]] Result<void> CheckDynamicReadback(const auto &owner, const PhysicsPublishedTick &expected) {
+        [[nodiscard]] Result<void> CheckJoinedReadback(const auto &owner, const PhysicsPublishedTick &expected) {
             if (owner.runtime->ownerThread != std::this_thread::get_id())
                 return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
             if (owner.state == PhysicsWorldState::ActiveNull)
@@ -374,10 +375,51 @@ namespace Horo::Physics {
         }
     }  // namespace
 
+    /** @copydoc PhysicsWorld::ConfigureJointBreak */
+    Result<void> PhysicsWorld::ConfigureJointBreak(ConstraintHandle constraint, std::optional<PhysicsJointBreakLimits> limits) {
+        if (impl_->runtime->ownerThread != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+        if (impl_->state == PhysicsWorldState::ActiveNull)
+            return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+        if (auto valid = ValidatePhysicsHandleOwner(constraint, impl_->identity); valid.HasError())
+            return valid;
+        if (impl_->runtime->stateBuild)
+            return Result<void>::Failure(
+                MakeError(PhysicsErrors::ProfileUnsupported, "Snapshot profiles cannot restore joint break policies."));
+        if (limits) {
+            const auto valid = [](std::optional<double> value) {
+                return !value || (std::isfinite(*value) && *value > 0);
+            };
+            if ((!limits->forceNewtons && !limits->torqueNewtonMeters) || !valid(limits->forceNewtons) ||
+                !valid(limits->torqueNewtonMeters))
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            try {
+                impl_->jointBreaks.reserve(MaximumBreakableJoints);
+            } catch (const std::bad_alloc &) {
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+            }
+        }
+        return Detail::ConfigureCanonicalJointBreak(impl_->native, constraint, limits);
+    }
+
+    /** @copydoc PhysicsWorld::ReadJointBreakEvents */
+    Result<std::size_t> PhysicsWorld::ReadJointBreakEvents(const PhysicsPublishedTick &expected,
+                                                           std::span<PhysicsJointBreakEvent> output) const {
+        using Output = Result<std::size_t>;
+        if (auto ready = CheckJoinedReadback(*impl_, expected); ready.HasError())
+            return Output::Failure(ready.ErrorValue());
+        if (output.size() < impl_->jointBreaks.size())
+            return Output::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        std::ranges::copy(impl_->jointBreaks, output.begin());
+        return Output::Success(impl_->jointBreaks.size());
+    }
+
     /** @copydoc PhysicsWorld::ReadDynamicBodyStates */
     Result<void> PhysicsWorld::ReadDynamicBodyStates(const PhysicsPublishedTick &expected, const std::span<const BodyHandle> bodies,
                                                      const std::span<PhysicsBodyState> output) const {
-        if (const auto ready = CheckDynamicReadback(*impl_, expected); ready.HasError())
+        if (const auto ready = CheckJoinedReadback(*impl_, expected); ready.HasError())
             return ready;
         if (bodies.empty())
             return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A body read requires at least one handle."));

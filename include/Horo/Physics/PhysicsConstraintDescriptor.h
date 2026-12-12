@@ -10,6 +10,7 @@
 #include <array>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <variant>
 
 namespace Horo::Physics {
@@ -91,6 +92,27 @@ namespace Horo::Physics {
     struct PhysicsJointState final {
         PhysicsJointCoordinateKind kind;
         float coordinate{};
+    };
+
+    /** @brief Positive finite thresholds on the magnitude of the fixed-step average joint reaction.
+     * At least one threshold must be supplied. An omitted channel never causes a break.
+     */
+    struct PhysicsJointBreakLimits final {
+        std::optional<double> forceNewtons;
+        std::optional<double> torqueNewtonMeters;
+    };
+
+    /** @brief Copied evidence from one completed step, valid after retirement of the originating joint. */
+    struct PhysicsJointBreakEvent final {
+        std::uint64_t simulationTick{};
+        std::uint64_t sceneGeneration{};
+        ConstraintHandle constraint; /**< Retired generation. Never resolves to a replacement. */
+        BodyHandle first;
+        std::optional<BodyHandle> second; /**< Absent for a world anchor. */
+        double forceNewtons{};
+        double torqueNewtonMeters{};
+        bool forceExceeded{};
+        bool torqueExceeded{};
     };
 
     /** @brief Whether two body endpoints may generate contacts while their joint exists. */

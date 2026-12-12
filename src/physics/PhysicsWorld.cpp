@@ -627,6 +627,16 @@ namespace Horo::Physics {
         if (const auto contained = Detail::ContainNonFiniteBodies(*impl_, input, impl_->containment.quarantined); contained.HasError())
             return contained;
 
+        if (impl_->jointBreaks.capacity() != 0) {
+            const auto seconds = static_cast<float>(impl_->settings.Values().world.fixedDeltaSeconds);
+            if (const auto retired = Detail::CompleteCanonicalJointBreaks(impl_->native, input, seconds, impl_->jointBreaks,
+                                                                          impl_->containment.quarantineSink);
+                retired.HasError()) {
+                impl_->queryEvents.events.AbortTick();
+                impl_->Fail(retired.ErrorValue(), input.sceneGeneration, input.simulationTick);
+                return retired;
+            }
+        }
         return RunCanonicalPostStep(*impl_, input, applied, impl_->containment.quarantined);
     }
 

@@ -141,6 +141,17 @@ namespace Horo::Physics::Detail {
         return Result<CanonicalSceneBodyBatch>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
     }
 
+    /** @copydoc ConfigureCanonicalJointBreak */
+    Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle, ConstraintHandle, std::optional<PhysicsJointBreakLimits>) {
+        return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
+    /** @copydoc CompleteCanonicalJointBreaks */
+    Result<void> CompleteCanonicalJointBreaks(CanonicalWorldHandle, const PhysicsFixedTickInput &, float,
+                                              std::vector<PhysicsJointBreakEvent> &, const CanonicalRetirementSink &) {
+        return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
     /** @copydoc ApplyCanonicalPush */
     Result<std::uint32_t> ApplyCanonicalPush(CanonicalWorldHandle, const Character::Detail::CharacterPushFrame &, std::uint32_t, float) {
         return Result<std::uint32_t>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
