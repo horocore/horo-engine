@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
+#include <string>
 
 namespace Horo::Accessibility {
     namespace {
@@ -22,6 +23,22 @@ namespace Horo::Accessibility {
                         .HasValue());
             REQUIRE(schema.Seal().HasValue());
             return schema;
+        }
+
+        /** @brief Checks synchronous gameplay preferences and prepares the display transform from the same revision. */
+        ColorMatrix ConfiguredTransform(const ColorblindMode mode, const float expectedSeverity,
+                                        ConfigurationResolutionRequest request = {}) {
+            request.user.emplace(SettingKey{"accessibility.colorblind.mode"}, ConfigurationInputValue{static_cast<std::int64_t>(mode), {}});
+            const auto resolved = ConfigurationResolver::Resolve(ColorSchema(), request, 1);
+            REQUIRE(resolved.HasValue());
+            const auto captured = ColorAccessibilitySnapshot::Capture(resolved.Value());
+            REQUIRE(captured.HasValue());
+            const IColorAccessibilityQuery &query = captured.Value();
+            CHECK(query.GetActiveColorblindMode() == mode);
+            CHECK(query.GetColorblindSeverity() == expectedSeverity);
+            const auto transform = PrepareColorAccessibilityTransform(captured.Value().Settings());
+            REQUIRE(transform.HasValue());
+            return transform.Value();
         }
     }  // namespace
 
@@ -94,6 +111,21 @@ namespace Horo::Accessibility {
         REQUIRE(captured.Value().Settings().custom.values.back() == 4.0F);
     }
 
+    TEST_CASE("Configured custom coefficients retain row-major order at the queried severity",
+              "[accessibility][configuration][color][reference]") {
+        ConfigurationResolutionRequest request;
+        request.user.emplace(SettingKey{"accessibility.colorblind.severity"}, ConfigurationInputValue{std::int64_t{375}, {}});
+        constexpr std::array<std::int64_t, 9> coefficients{125000, -250000, 375000, 500000, 625000, -750000, -875000, 1000000, 1125000};
+        for (std::size_t i = 0; i < coefficients.size(); ++i) {
+            const SettingKey key{"accessibility.colorblind.custom.m" + std::to_string(i / 3) + std::to_string(i % 3)};
+            request.user.emplace(key, ConfigurationInputValue{coefficients[i], {}});
+        }
+        const auto transform = ConfiguredTransform(ColorblindMode::CustomMatrix, 0.375F, request);
+        // Exactly representable coefficients after blending three eighths of the custom transform with identity.
+        constexpr std::array expected{0.671875F, -0.09375F, 0.140625F, 0.1875F, 0.859375F, -0.28125F, -0.328125F, 0.375F, 1.046875F};
+        CHECK(transform.values == expected);
+    }
+
     TEST_CASE("Color accessibility transforms preserve identity endpoints and admit bounded custom transforms", "[accessibility][color]") {
         ColorblindSettings settings;
         settings.mode = ColorblindMode::CustomMatrix;
@@ -130,14 +162,13 @@ namespace Horo::Accessibility {
             {{0.2875960, 0.4167858, 0.8215756}, {0.2353484, 0.3629478, 0.7899168}, {0.0773828, 0.474723, 0.5206134}}};
         constexpr std::array<double, 3> input{0.2, 0.4, 0.8};
         for (std::size_t mode = 0; mode < modes.size(); ++mode) {
-            const auto matrix = PrepareColorAccessibilityTransform({modes[mode], 1, {}});
-            REQUIRE(matrix.HasValue());
+            const auto matrix = ConfiguredTransform(modes[mode], 1.0F);
             for (std::size_t row = 0; row < 3; ++row) {
                 double sample = 0;
                 double neutral = 0;
                 for (std::size_t col = 0; col < 3; ++col) {
-                    sample += matrix.Value().values[3 * row + col] * input[col];
-                    neutral += matrix.Value().values[3 * row + col];
+                    sample += matrix.values[3 * row + col] * input[col];
+                    neutral += matrix.values[3 * row + col];
                 }
                 REQUIRE(sample == Catch::Approx(expected[mode][row]).margin(0.000001));
                 REQUIRE(neutral == Catch::Approx(1).margin(0.000002));
