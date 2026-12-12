@@ -384,12 +384,16 @@ namespace Horo::Runtime::Ui {
             return Outcome::Success({});
 
         const auto offset = relativeOrigin + ray.direction * distance;
-        const double xx = Math::Dot(projection.horizontalExtent, projection.horizontalExtent);
-        const double xy = Math::Dot(projection.horizontalExtent, projection.verticalExtent);
-        const double yy = Math::Dot(projection.verticalExtent, projection.verticalExtent);
+        // A skewed canvas can lose an entire logical axis if dot products round to float before subtraction.
+        const auto dot = [](const Math::Vec3 &a, const Math::Vec3 &b) noexcept {
+            return static_cast<double>(a.x) * b.x + static_cast<double>(a.y) * b.y + static_cast<double>(a.z) * b.z;
+        };
+        const double xx = dot(projection.horizontalExtent, projection.horizontalExtent);
+        const double xy = dot(projection.horizontalExtent, projection.verticalExtent);
+        const double yy = dot(projection.verticalExtent, projection.verticalExtent);
         const double determinant = xx * yy - xy * xy;
-        const double px = Math::Dot(offset, projection.horizontalExtent);
-        const double py = Math::Dot(offset, projection.verticalExtent);
+        const double px = dot(offset, projection.horizontalExtent);
+        const double py = dot(offset, projection.verticalExtent);
         const double horizontal = (px * yy - py * xy) / determinant;
         const double vertical = (py * xx - px * xy) / determinant;
         const double logicalX = horizontal * storage_->descriptor.logicalExtent.width;

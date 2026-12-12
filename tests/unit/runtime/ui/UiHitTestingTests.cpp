@@ -283,6 +283,21 @@ namespace Horo::Runtime::Ui {
             CHECK_FALSE(miss.Value());
         }
 
+        TEST_CASE_METHOD(HitTestFixture, "World rays retain both logical coordinates on a skewed panel", "[runtime_ui][hit_test][world]") {
+            auto store = HitStore(UiRenderMode::WorldSpace);
+            const auto snapshot = std::move(store.Publish(layout, projection)).Value();
+            constexpr float height = 3.0F / 8192.0F;
+            constexpr UiWorldCanvasProjection plane{{}, {1, 0, 0}, {1, -height, 0}};
+            const auto canvas = layout.Descriptor().canvas;
+            const auto presented = Presented(canvas, layout.Descriptor().interaction, 1, plane);
+            const UiWorldRayQuery query{View(), canvas, {{0.5F, -height / 4, 1}, {0, 0, -1}, 0, 2}};
+            const auto hit = snapshot.HitTestWorld(query, presented);
+            REQUIRE(hit.HasValue());
+            REQUIRE(hit.Value());
+            CHECK(hit.Value()->logicalPosition == UiLogicalPoint{50, 50});
+            CHECK(hit.Value()->element == projection[2].element);
+        }
+
         TEST_CASE_METHOD(HitTestFixture, "World canvas hits preserve local offsets far from the world origin",
                          "[runtime_ui][hit_test][world]") {
             auto store = HitStore(UiRenderMode::WorldSpace);
