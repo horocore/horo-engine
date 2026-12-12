@@ -11,6 +11,7 @@
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -797,6 +798,28 @@ namespace Horo::AI {
             CHECK(second.Snapshot(4, liveness).Value().entries[0].lastKnownPosition == winner(1));
             REQUIRE(source.Deliver(3, first).HasValue());
             CHECK(first.Snapshot(5, liveness).Value().entries[1].lastKnownPosition == winner(3));
+        }
+
+        TEST_CASE("Hearing checks the inclusive radius before coalescing diagonal sounds", "[unit][ai][perception][hearing]") {
+            Fixture fixture;
+            auto memory = fixture.Memory(fixture.recipient);
+            std::array records{fixture.Sound(), fixture.Sound()};
+            auto &audible = std::get<HearingPerceptionEvent>(records[0].delivery.event);
+            auto &outside = std::get<HearingPerceptionEvent>(records[1].delivery.event);
+            // Both offsets are exactly 5000 mm long. Only the first radius reaches the listener.
+            audible.location = Math::WorldCoordinate64::FromMillimeters(760, 2400, 4320);
+            audible.radiusMeters = 5;
+            outside.location = Math::WorldCoordinate64::FromMillimeters(1120, 3000, 3840);
+            outside.radiusMeters = std::nextafter(5.0, 0.0);
+            outside.emittedTick = 4;
+            const auto source = fixture.Capture(records);
+            ExpectError(source.Deliver(1, memory), AIErrors::PerceptionEventFiltered);
+            CHECK(memory.StoredCount() == 0);
+            REQUIRE(source.Deliver(0, memory).HasValue());
+            const auto snapshot = memory.Snapshot(4, PerceptionSceneLiveness(*fixture.scene));
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().count == 1);
+            CHECK(snapshot.Value().entries[0].lastKnownPosition == audible.location);
         }
 
         TEST_CASE("Hearing coalesces by emission tick before producer order and only among admitted sounds",

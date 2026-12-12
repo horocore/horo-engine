@@ -82,9 +82,13 @@ namespace Horo::Gameplay {
             const auto separation = [](const std::int64_t x, const std::int64_t y) {
                 const auto low = static_cast<std::uint64_t>(x < y ? x : y);
                 const auto high = static_cast<std::uint64_t>(x < y ? y : x);
-                return static_cast<double>(high - low) / 1000.0;
+                return static_cast<double>(high - low);
             };
-            return std::hypot(separation(a[0], b[0]), separation(a[1], b[1]), separation(a[2], b[2]));
+            // Squared uint64 deltas fit in double's exponent range. Convert once so exact millimeter radii stay inclusive.
+            const auto x = separation(a[0], b[0]);
+            const auto y = separation(a[1], b[1]);
+            const auto z = separation(a[2], b[2]);
+            return std::sqrt(x * x + y * y + z * z) / 1000.0;
         }
 
         /** @brief Applies the captured recipient policy to each typed event's provenance. */
