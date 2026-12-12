@@ -122,6 +122,18 @@ namespace Horo::AI {
             ExpectError(BehaviorTreeAsset::Capture(std::move(badVersion)), AIErrors::BehaviorTreeSchemaInvalid);
         }
 
+        TEST_CASE("Behavior-tree capture rejects ambiguous and recursive subtree references", "[unit][ai][behavior_tree]") {
+            auto candidate = ValidAsset();
+            auto &node = candidate.nodes[2];
+            node.call = DecisionSubplanCall{MakeIdentity<DecisionGraphAssetId>(11), DecisionPlanKind::BehaviorTree, {1, 1}};
+            SECTION("both legacy and typed call fields are populated") {}
+            SECTION("the typed call targets its own tree graph") {
+                node.nestedSubtree.reset();
+                node.call->asset = MakeIdentity<DecisionGraphAssetId>(candidate.graph.Value());
+            }
+            ExpectError(BehaviorTreeAsset::Capture(std::move(candidate)), AIErrors::BehaviorTreeSchemaInvalid);
+        }
+
         TEST_CASE("Behavior-tree capture enforces project-lowerable bounds", "[unit][ai][behavior_tree]") {
             auto candidate = ValidAsset();
             BehaviorTreeAssetLimits limits;
