@@ -748,6 +748,26 @@ TEST_CASE("Recent AI assets resolve current registered identity after an ordinar
     CHECK(history.front().path == project.Path);
     const auto instance = project.Current(controller).instance;
 
+    SECTION("a replacement at the same path cannot claim the open tab or its history") {
+        const auto replacement = Assets::AssetId::FromBytes({9});
+        project.WriteSidecar(project.Path, replacement, AI::BlackboardSchemaAssetType);
+        project.RebuildRegistry();
+        controller.RefreshAssets(project.registry.Snapshot());
+        controller.ProcessCommand(project.Open());
+        CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.blackboard.invalid");
+        CHECK(project.Current(controller).instance == instance);
+        CHECK(project.Snapshot(controller).source->asset == project.asset);
+        REQUIRE(history.size() == 1);
+        CHECK(history.front().asset == project.asset);
+        CHECK_FALSE(history.front().available);
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseWorkspaceDocument, .documentInstance = instance});
+        controller.ProcessCommand(project.Open());
+        REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
+        CHECK(project.Snapshot(controller).source->asset == replacement);
+        REQUIRE(history.size() == 2);
+        CHECK(history.front().asset == replacement);
+        return;
+    }
     SECTION("an open entry focuses its existing instance and does not duplicate history") {
         controller.ProcessCommand(recent);
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
