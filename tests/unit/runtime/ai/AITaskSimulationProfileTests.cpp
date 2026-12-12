@@ -96,6 +96,33 @@ namespace Horo::AI {
             CHECK(probe->cancelled == 0);
         }
 
+        TEST_CASE("Event-only AI finishes a budget-limited gameplay wake without resuming polling", "[unit][ai][simulation-tier]") {
+            Harness fixture(Settings());
+            auto &scheduler = *fixture.scheduler;
+            const auto agent = fixture.Handle(0);
+            const auto probe = fixture.Register(0, {.workUnitsPerTick = 1});
+            REQUIRE(scheduler.SetRelevanceAtSafePoint(agent, {.anchorDistanceMillimeters = 25'000}).HasValue());
+            CHECK(EvaluateTick(scheduler, 1) == 1);
+            CHECK(EvaluateTick(scheduler, 2) == 1);
+            REQUIRE(EvaluateTick(scheduler, 3) == 0);
+            REQUIRE(Tier(scheduler, agent) == AiSimulationTier::EventOnly);
+
+            probe->remaining = 2;
+            REQUIRE(scheduler.Wake(agent, {.perception = true}).HasValue());
+            const auto first = scheduler.EvaluateAtDecision(4);
+            REQUIRE(first.HasValue());
+            CHECK(first.Value().exhausted == 1);
+            CHECK(probe->reasons.perception);
+            REQUIRE(scheduler.CommitAtIntentDispatch(4).HasValue());
+            CHECK(probe->remaining == 1);
+            CHECK(EvaluateTick(scheduler, 5) == 1);
+            CHECK(probe->reasons.explicitRequest);
+            CHECK_FALSE(probe->reasons.polling);
+            CHECK(probe->remaining == 0);
+            CHECK(probe->committed == 3);
+            CHECK(EvaluateTick(scheduler, 6) == 0);
+        }
+
         TEST_CASE("AI delivers only trusted wakes when the relevance suspension dwell expires", "[unit][ai][simulation-tier]") {
             enum class Wake {
                 Perception,

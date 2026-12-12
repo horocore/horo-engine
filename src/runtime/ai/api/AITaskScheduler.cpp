@@ -927,7 +927,8 @@ namespace Horo::AI {
             ++report_.exhausted;
         if (outcome != AiSliceOutcome::Complete || exhausted) {
             ++report_.yielded;
-            const bool retry = entry.policy.intervalTicks == 0 ? exhausted : !settings_.simulationProfile;
+            // Event-only agents have no periodic tick to resume an unfinished slice.
+            const bool retry = interval == 0 ? exhausted : !settings_.simulationProfile;
             if (retry) {
                 entry.pending.explicitRequest = true;
                 entry.waitingSince = tick;
