@@ -68,18 +68,68 @@ namespace Horo::Editor {
             return bounds;
         }
 
-        /** @brief Worker-only ordinary cook/evaluation with cooperative cancellation between bounded phases. */
-        Result<PCG::PCGCpuCandidate> Evaluate(const PCGPreviewRequest &request, const CancellationToken &cancellation) {
+        /** @brief One transient compilation. Source identity is weak and the plan owns its exact executable catalog. */
+        struct PreviewPlan final {
+            DocumentSessionId session;
+            Assets::AssetId asset;
+            std::uint64_t catalogRevision{};
+            Sha256Digest state;
+            std::weak_ptr<const PCG::PCGGraphAsset> source;
+            PCG::PCGCookedPlan plan;
+            Sha256Digest digest;
+
+            /** @brief Only immutable compile inputs participate. All provider values and overrides are evaluated afresh. */
+            bool Matches(const PCGPreviewRequest &request) const noexcept {
+                const auto &document = request.document;
+                return session == document.session && asset == document.asset && catalogRevision == document.catalogRevision &&
+                       state == document.state && source.lock() == document.source && plan.Catalog().SharesPublication(request.catalog) &&
+                       plan.Generation() == document.source->Data().generation;
+            }
+        };
+
+        using PlanLease = std::shared_ptr<const PreviewPlan>;
+
+        /** @brief Computes integrity evidence only on the background lane. */
+        Sha256Digest PlanDigest(const PCG::PCGCookedPlan &plan) noexcept {
+            return ComputeSha256(std::as_bytes(plan.CanonicalBytes()));
+        }
+
+        /** @brief Compiles or checks a captured plan before building any evaluation output. */
+        Result<PlanLease> PreparePlan(const PCGPreviewRequest &request, PlanLease previous) {
+            if (previous && previous->Matches(request) && previous->digest == PlanDigest(previous->plan))
+                return Result<PlanLease>::Success(std::move(previous));
+            auto cooked = Cook(request);
+            if (cooked.HasError())
+                return Result<PlanLease>::Failure(cooked.ErrorValue());
+            const auto &document = request.document;
+            const auto digest = PlanDigest(cooked.Value());
+            return Result<PlanLease>::Success(std::make_shared<const PreviewPlan>(
+                document.session, document.asset, document.catalogRevision, document.state, document.source,
+                std::move(cooked).Value(), digest));
+        }
+
+        /** @brief Atomic publication candidate assembled entirely on the worker. */
+        struct PreviewResult final {
+            PlanLease plan;
+            PCG::PCGCpuCandidate candidate;
+        };
+
+        /** @brief Rebuilds all evaluation-specific bounds and provenance even on a compilation hit. */
+        Result<PreviewResult> Evaluate(const PCGPreviewRequest &request, const CancellationToken &cancellation, PlanLease previous) {
             if (cancellation.IsCancellationRequested())
-                return Reject<PCG::PCGCpuCandidate>(PCGDocumentCommandFailureReason::Cancelled);
-            const auto plan = Cook(request);
-            if (plan.HasError())
-                return Result<PCG::PCGCpuCandidate>::Failure(plan.ErrorValue());
+                return Reject<PreviewResult>(PCGDocumentCommandFailureReason::Cancelled);
+            auto prepared = PreparePlan(request, std::move(previous));
+            if (prepared.HasError())
+                return Result<PreviewResult>::Failure(prepared.ErrorValue());
             if (cancellation.IsCancellationRequested())
-                return Reject<PCG::PCGCpuCandidate>(PCGDocumentCommandFailureReason::Cancelled);
-            const auto bounds = Bounds(plan.Value(), request);
-            return PCG::EvaluatePCGCpu(plan.Value(), request.spatial, bounds, request.inputs, request.evaluation,
-                                       PCG::PCGCpuAdmission::Accepting, cancellation);
+                return Reject<PreviewResult>(PCGDocumentCommandFailureReason::Cancelled);
+            const auto &plan = prepared.Value()->plan;
+            const auto bounds = Bounds(plan, request);
+            auto evaluated = PCG::EvaluatePCGCpu(plan, request.spatial, bounds, request.inputs, request.evaluation,
+                                                  PCG::PCGCpuAdmission::Accepting, cancellation);
+            if (evaluated.HasError())
+                return Result<PreviewResult>::Failure(evaluated.ErrorValue());
+            return Result<PreviewResult>::Success({std::move(prepared).Value(), std::move(evaluated).Value()});
         }
 
         /** @brief Checks the exact immutable document owner independently from executable/provider memory. */
@@ -109,7 +159,7 @@ namespace Horo::Editor {
         /** @brief One cross-thread mailbox. Only result is shared; its mutex is never held during work, wait or callbacks. */
         struct Mailbox final {
             std::mutex mutex;
-            std::optional<PCG::PCGCpuCandidate> candidate;
+            std::optional<PreviewResult> result;
         };
 
         struct Pending final {
@@ -132,6 +182,7 @@ namespace Horo::Editor {
         std::optional<Pending> pending;
         std::optional<Active> active;
         PCGPreviewSnapshot view;
+        PlanLease lastPlan;
         std::vector<std::weak_ptr<const PCGPreviewOverlay>> retained;
         CancellationToken currentCancellation;
         bool closed{};
@@ -193,7 +244,13 @@ namespace Horo::Editor {
     /** @copydoc PCGPreviewSession::StartPending */
     Result<void> PCGPreviewSession::StartPending() {
         auto &pending = *state_->pending;
+        const auto reusable = state_->lastPlan && state_->lastPlan->Matches(pending.request) ? state_->lastPlan : PlanLease{};
+        // A hit is already charged by the evaluator. A miss overlaps the last accepted plan until owner publication.
         std::size_t retainedBytes = 0;
+        if (state_->lastPlan && !reusable) {
+            const auto &prior = state_->lastPlan->plan;
+            retainedBytes = prior.CanonicalBytes().size() + prior.Catalog().ResidentBytes();
+        }
         for (const auto &lease : state_->retained) {
             if (const auto overlay = lease.lock()) {
                 const auto bytes = overlay->candidate.ReservedBytes();
@@ -212,14 +269,14 @@ namespace Horo::Editor {
         // Move the immutable capture into a shared const root before submission; no worker retains the session.
         auto capture = std::make_shared<const PCGPreviewRequest>(std::move(pending.request));
         auto submitted = state_->jobs.SubmitResult({.parentCancellation = parent, .priority = JobPriority::Background},
-                                                   [capture, mailbox](const CancellationToken &token) {
-            auto evaluated = Evaluate(*capture, token);
+                                                   [capture, mailbox, reusable](const CancellationToken &token) {
+            auto evaluated = Evaluate(*capture, token, reusable);
             if (token.IsCancellationRequested())
                 return JobCancelled();
             if (evaluated.HasError())
                 return Result<void>::Failure(evaluated.ErrorValue());
             std::lock_guard lock(mailbox->mutex);
-            mailbox->candidate = std::move(evaluated).Value();
+            mailbox->result = std::move(evaluated).Value();
             return Result<void>::Success();
         });
         if (submitted.HasError()) {
@@ -267,10 +324,13 @@ namespace Horo::Editor {
             else
                 state_->view.phase = PCGPreviewPhase::Failed;
             std::lock_guard lock(active.mailbox->mutex);
-            if (state_->view.phase == PCGPreviewPhase::Ready && active.mailbox->candidate) {
+            if (state_->view.phase == PCGPreviewPhase::Ready && active.mailbox->result) {
+                auto &result = *active.mailbox->result;
                 state_->view.overlay =
-                    std::make_shared<const PCGPreviewOverlay>(active.id, active.fence, std::move(*active.mailbox->candidate));
+                    std::make_shared<const PCGPreviewOverlay>(active.id, active.fence, std::move(result.candidate));
                 state_->retained.push_back(state_->view.overlay);
+                state_->view.reusedPlan = state_->lastPlan == result.plan;
+                state_->lastPlan = std::move(result.plan);
             }
         }
         state_->active.reset();
@@ -280,6 +340,8 @@ namespace Horo::Editor {
     Result<PCGPreviewSnapshot> PCGPreviewSession::Advance(const PCGDocumentSnapshot *document, const PCG::PCGSpatialSnapshot *spatial) {
         if (auto access = CheckAccess(); access.HasError())
             return Result<PCGPreviewSnapshot>::Failure(access.ErrorValue());
+        if (!document || (state_->lastPlan && state_->lastPlan->session != document->session))
+            state_->lastPlan.reset();
         const auto current = document && spatial ? std::optional{Fence(*document, *spatial)} : std::nullopt;
         const auto *fence = current ? &*current : nullptr;
         if (Obsolete(fence))
@@ -298,6 +360,7 @@ namespace Horo::Editor {
             static_cast<void>(state_->active->job.RequestCancel());
         state_->pending.reset();
         state_->view.overlay.reset();
+        state_->view.reusedPlan = false;
         state_->view.error.reset();
         state_->view.phase = state_->closed ? PCGPreviewPhase::Closed : PCGPreviewPhase::Cancelled;
         return Result<void>::Success();
@@ -310,6 +373,7 @@ namespace Horo::Editor {
         if (timeout <= Duration{})
             return Reject<void>(PCGDocumentCommandFailureReason::Invalid);
         state_->closed = true;
+        state_->lastPlan.reset();
         static_cast<void>(Cancel());
         if (state_->active) {
             auto waited = state_->active->job.Wait({WaitPolicy::OwnerThreadBlockAllowed, timeout});

@@ -27,5 +27,6 @@ namespace Horo::Editor {
         std::uint64_t request{};
         std::shared_ptr<const PCGPreviewOverlay> overlay;
         std::optional<Error> error;
+        bool reusedPlan{}; /**< True only for a published overlay evaluated from the session's last verified plan. */
     };
 }  // namespace Horo::Editor

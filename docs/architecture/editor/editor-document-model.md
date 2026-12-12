@@ -1440,6 +1440,16 @@ receipt records the exact graph revision. Graph saved/dirty and bake current/sta
 independent state dimensions, and provenance-aware bake undo cannot remove hand-authored
 or adopted content.
 
+The preview session can retain one immutable transient compiled plan. Reuse
+requires the same document session, asset, source object, semantic state digest,
+graph generation, document catalog revision and executable catalog publication.
+The worker checks the canonical plan digest before reuse. Spatial data, exposed
+inputs, evaluation limits and provenance are evaluated afresh. A different plan
+is charged alongside the prior plan during replacement. Only an accepted
+overlay installs a new plan. Cancellation and failure cannot replace the last
+accepted plan. Shutdown drops the session lease. No preview plan is written
+to the project or the Assets cook cache.
+
 `HoroEditorPCGWorkspaceModelInternal` builds canvas validation, edit
 preparation and palette composition with the PCG source document target.
 Shared command routing uses `PCGEditorRequest.h` for the canvas intent and its

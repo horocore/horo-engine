@@ -111,6 +111,10 @@ namespace Horo::PCG {
         PCGNodeCatalogSnapshot() = default;
         /** @brief Reports whether a host issued this root. @return False for an inert snapshot. */
         [[nodiscard]] bool IsValid() const noexcept;
+        /** @brief Checks exact publication ownership, including independently created catalogs with equal counters. */
+        [[nodiscard]] bool SharesPublication(const PCGNodeCatalogSnapshot &other) const noexcept {
+            return state_ && state_ == other.state_;
+        }
         /** @brief Returns publication generation. @return Zero for an inert snapshot. */
         [[nodiscard]] std::uint64_t Generation() const noexcept;
         /** @brief Returns the complete retained catalog charge. @return Zero for an inert root. */

@@ -3,6 +3,7 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "PCGDocumentTestSupport.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -326,5 +327,93 @@ namespace Horo::Editor {
             REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
             CHECK(fixture.Complete().phase == PCGPreviewPhase::Ready);
         }
+    }
+
+    TEST_CASE("Preview reuses only compilation and reevaluates fresh provider evidence", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto first = fixture.Complete();
+        REQUIRE(first.overlay);
+        CHECK_FALSE(first.reusedPlan);
+        const auto &cold = first.overlay->candidate;
+        REQUIRE_FALSE(cold.Provenance().empty());
+        auto request = fixture.Request();
+        bool changed = false;
+        SECTION("same inputs") {}
+        SECTION("different provider content") {
+            request.evaluation.providerContent.bytes[0] = 2;
+            changed = true;
+        }
+        SECTION("different provider revision") {
+            fixture.spatial = Fixture::Spatial(2);
+            request.spatial = fixture.spatial;
+            changed = true;
+        }
+        REQUIRE(fixture.preview.Request(std::move(request)).HasValue());
+        const auto next = fixture.Complete();
+        REQUIRE(next.overlay);
+        CHECK(next.reusedPlan);
+        CHECK(next.request != first.request);
+        const auto &warm = next.overlay->candidate;
+        CHECK(warm.Snapshot() == fixture.spatial.Id());
+        CHECK(warm.SourceDigest() == cold.SourceDigest());
+        REQUIRE(warm.Provenance().size() == cold.Provenance().size());
+        CHECK((warm.Provenance()[0].Key() != cold.Provenance()[0].Key()) == changed);
+        REQUIRE(warm.Outputs().size() == 1);
+        CHECK(warm.Outputs()[0].points != cold.Outputs()[0].points);
+        if (!changed)
+            CHECK(std::ranges::equal(warm.Outputs()[0].points->Transforms(), cold.Outputs()[0].points->Transforms()));
+    }
+
+    TEST_CASE("Preview compilation invalidates on source and equal-counter catalog replacement", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto initial = fixture.Complete();
+        REQUIRE(initial.overlay);
+        SECTION("authored seed") {
+            REQUIRE(fixture.document->Execute(Edit(fixture.Snapshot(), 94)).HasValue());
+        }
+        SECTION("same generation from an independent catalog") {
+            Fixture other;
+            REQUIRE(other.catalog.Generation() == fixture.catalog.Generation());
+            CHECK_FALSE(other.catalog.SharesPublication(fixture.catalog));
+            fixture.catalog = other.catalog;
+        }
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto refreshed = fixture.Complete();
+        REQUIRE(refreshed.overlay);
+        CHECK_FALSE(refreshed.reusedPlan);
+        CHECK(refreshed.overlay->candidate.Catalog().SharesPublication(fixture.catalog));
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        CHECK(fixture.Complete().reusedPlan);
+    }
+
+    TEST_CASE("A failed or revoked preview cannot replace the accepted plan", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().overlay);
+        Fixture other;
+        auto replacement = fixture.Request();
+        replacement.catalog = other.catalog;
+        SECTION("budget failure") {
+            replacement.evaluation.maximumCandidateBytes = 1;
+            REQUIRE(fixture.preview.Request(std::move(replacement)).HasValue());
+            const auto failed = fixture.Complete();
+            REQUIRE(failed.phase == PCGPreviewPhase::Failed);
+            CHECK_FALSE(failed.reusedPlan);
+            CHECK_FALSE(failed.overlay);
+        }
+        SECTION("cancel after submission") {
+            Blocker barrier{fixture.jobs};
+            REQUIRE(fixture.preview.Request(std::move(replacement)).HasValue());
+            REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+            REQUIRE(fixture.preview.Cancel().HasValue());
+            barrier.Release();
+        }
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto retry = fixture.Complete();
+        REQUIRE(retry.overlay);
+        CHECK(retry.reusedPlan);
+        CHECK(retry.overlay->candidate.Catalog().SharesPublication(fixture.catalog));
     }
 }  // namespace Horo::Editor
