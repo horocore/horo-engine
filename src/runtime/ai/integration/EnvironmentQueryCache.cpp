@@ -178,18 +178,8 @@ namespace Horo::AI {
         const auto replaced = std::ranges::find_if(entries_, [&](const auto &entry) {
             return Matches(entry, key, inputs);
         });
-        if (replaced != entries_.end()) {
-            if (tick < replaced->result->publicationTick)
-                return Output::Success(false);
-            bytes_ -= replaced->charge;
-            entries_.erase(replaced);
-        }
-        // Make room before allocating the copy. Eviction only releases the cache's own snapshot share.
-        while (entries_.size() == limits_.maximumEntries || entries_.size() == entries_.capacity() ||
-               charge > limits_.maximumBytes - bytes_) {
-            bytes_ -= entries_.front().charge;
-            entries_.erase(entries_.begin());
-        }
+        if (replaced != entries_.end() && tick < replaced->result->publicationTick)
+            return Output::Success(false);
         try {
             auto retained = std::make_shared<QueryExecutionResult>(result);
             retained->sourceContext.reset();
@@ -204,6 +194,16 @@ namespace Horo::AI {
                             .dependencies = std::vector(key.dependencies.begin(), key.dependencies.end()),
                             .result = std::move(retained),
                             .charge = charge};
+            // Finish all fallible copies before changing the retained entries or their byte accounting.
+            if (replaced != entries_.end()) {
+                bytes_ -= replaced->charge;
+                entries_.erase(replaced);
+            }
+            while (entries_.size() == limits_.maximumEntries || entries_.size() == entries_.capacity() ||
+                   charge > limits_.maximumBytes - bytes_) {
+                bytes_ -= entries_.front().charge;
+                entries_.erase(entries_.begin());
+            }
             entries_.push_back(std::move(candidate));
             bytes_ += charge;
             return Output::Success(true);

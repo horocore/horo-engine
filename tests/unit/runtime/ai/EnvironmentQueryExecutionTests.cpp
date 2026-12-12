@@ -1417,6 +1417,29 @@ namespace Horo::AI {
                 CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, partial, tick).Value());
                 CHECK_FALSE(small.Lookup(scene->View(), inputs, authority, key, tick));
             }
+            SECTION("failed storage preserves the retained entry before replacement or eviction") {
+                const bool differentKey = GENERATE(false, true);
+                const std::array distinct{std::byte{2}};
+                auto nextKey = key;
+                if (differentKey)
+                    nextKey.canonicalInputs = distinct;
+                auto newer = *result;
+                ++newer.publicationTick;
+                const auto failed = [&] {
+                    Tests::AllocationProbe::ScopedFailure failure;
+                    return cache.Store(scene->View(), inputs, authority, nextKey, newer, newer.publicationTick);
+                }();
+                ExpectError(failed, AIErrors::EnvironmentQueryLimitExceeded);
+                CHECK(cache.Lookup(scene->View(), inputs, authority, key, newer.publicationTick) == retained);
+
+                REQUIRE(cache.Store(scene->View(), inputs, authority, nextKey, newer, newer.publicationTick).Value());
+                const auto current = cache.Lookup(scene->View(), inputs, authority, nextKey, newer.publicationTick);
+                REQUIRE(current);
+                CHECK(current->publicationTick == newer.publicationTick);
+                if (differentKey)
+                    CHECK_FALSE(cache.Lookup(scene->View(), inputs, authority, key, newer.publicationTick));
+                CHECK(retained->publicationTick == tick);
+            }
             SECTION("the byte ceiling can retain results below the entry ceiling") {
                 auto limited = QueryResultCache::Create(scene->View(), {256, 4096, 3});
                 REQUIRE(limited.HasValue());
