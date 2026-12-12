@@ -258,9 +258,7 @@ namespace Horo::Physics {
             return Result<std::unique_ptr<PhysicsWorld>>::Failure(std::move(valid).ErrorValue());
         try {
             using enum PhysicsWorldState;
-            auto worldImpl = std::make_unique<PhysicsWorld::Impl>(impl_, settings);
-            worldImpl->surfaces = simulation.surfaces;
-            worldImpl->surfaceFingerprint = PhysicsSurfaceWorldFingerprint(simulation.surfaces);
+            auto worldImpl = std::make_unique<PhysicsWorld::Impl>(impl_, settings, simulation);
             if (impl_->mode == PhysicsRuntimeMode::Canonical) {
                 const auto created = Detail::CreateCanonicalWorld(impl_->native, settings, Detail::CanonicalFailurePoint::None, simulation);
                 if (created.HasError()) {
@@ -295,6 +293,8 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsRuntime::Shutdown */
     void PhysicsRuntime::Shutdown() noexcept {
+        if (impl_->ownerThread != std::this_thread::get_id())
+            return;
         impl_->state = PhysicsRuntimeState::Stopped;
         impl_->ReleaseNativeWhenIdle();
     }
@@ -365,12 +365,12 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsWorld::Activate */
     Result<void> PhysicsWorld::Activate(const PhysicsWorldId identity) {
+        if (impl_->runtime->ownerThread != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         const auto state = static_cast<std::uint8_t>(impl_->state);
         const auto firstPrepared = static_cast<std::uint8_t>(PhysicsWorldState::PreparedSolver);
         const auto prepared =
             static_cast<std::uint8_t>(state - firstPrepared) <= static_cast<std::uint8_t>(PhysicsWorldState::PreparedNull) - firstPrepared;
-        if (impl_->runtime->ownerThread != std::this_thread::get_id())
-            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (const std::array admissionConditions{prepared, impl_->runtime->state == PhysicsRuntimeState::Ready};
             !std::ranges::all_of(admissionConditions, std::identity{}))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
@@ -407,12 +407,16 @@ namespace Horo::Physics {
     Result<void> PhysicsWorld::UnloadScene() {
         if (impl_->runtime->ownerThread != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+        if (impl_->stepping)
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         impl_->Retire(PhysicsWorldLifecycleCause::SceneUnload);
         return Result<void>::Success();
     }
 
     /** @copydoc PhysicsWorld::Shutdown */
     void PhysicsWorld::Shutdown() noexcept {
+        if (impl_->runtime->ownerThread != std::this_thread::get_id() || impl_->stepping)
+            return;
         impl_->Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
     }
 
@@ -433,7 +437,7 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsWorld::SurfaceBinding */
     const PhysicsSurfaceWorldBinding &PhysicsWorld::SurfaceBinding() const noexcept {
-        return impl_->surfaces;
+        return impl_->simulation.surfaces;
     }
 
     /** @copydoc PhysicsWorld::SurfaceFingerprint */

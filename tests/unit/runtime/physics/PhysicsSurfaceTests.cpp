@@ -133,6 +133,37 @@ namespace Horo::Physics {
         }
     }
 #if HORO_TEST_PHYSICS_NATIVE
+    TEST_CASE("Reset rebuilds the native collision and surface bindings from the immutable world capture",
+              "[physics][physics-surface][native][lifecycle]") {
+        const auto capture = SurfaceCapture();
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings(), SurfaceSimulation(capture)).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8281).Value()).HasValue());
+        SurfaceTick(*world, 1);
+        REQUIRE(world->Reset().HasValue());
+        const auto identity = PhysicsWorldId::Create(8282).Value();
+        REQUIRE(world->Activate(identity).HasValue());
+        REQUIRE(world->SurfaceFingerprint() == PhysicsSurfaceWorldFingerprint(capture));
+
+        PhysicsSceneColliderBinding collider;
+        collider.collider = 100;
+        collider.materials = {ActualPhysicalMaterial()};
+        collider.surface = MakePhysicsSurfaceEvidence(capture, SurfaceTestId<SurfaceMaterialId>(2));
+        collider.surface->collider = collider.collider;
+        PhysicsSceneBodyDescriptor descriptor;
+        descriptor.body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        descriptor.collision = PhysicsSceneCollisionBinding{.profile = SurfaceTestId<CollisionProfileId>(4), .colliders = {collider}};
+        const auto resident = world->CreateSceneBody(descriptor);
+        REQUIRE(resident.HasValue());
+        SurfaceTick(*world, 1);
+        std::array<PhysicsQueryHit, 1> hits{};
+        const auto query = world->Query(SurfaceRay(identity, 0), hits);
+        REQUIRE(query.HasValue());
+        REQUIRE(query.Value().hitCount == 1);
+        REQUIRE(hits[0].body == resident.Value());
+        REQUIRE(hits[0].surface == collider.surface);
+    }
+
     TEST_CASE("Native compound queries copy two semantic surfaces for one real "
               "physical material without allocation",
               "[physics-surface][native][query]") {

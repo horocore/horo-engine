@@ -261,6 +261,11 @@ the process-owned Jolt registration alive until all world resources have retired
 even if a host releases its runtime wrapper too early. Normal composition still
 destroys scene worlds before the process runtime. Repeated world/runtime shutdown
 is idempotent, and no process-global static initializer starts the native lifecycle.
+Foreign-thread shutdown calls have no effect. During a synchronous tick observer,
+world unload returns `InvalidState` and world shutdown leaves the in-flight owner
+intact. Hosts perform teardown on the owner thread after the tick returns. Reset
+revokes snapshot access before releasing the solver and recreates it with the
+original collision schema, generation and surface binding.
 
 World reset is an owner-thread transaction that closes admission, retires the native
 world, invalidates its published identity, clears queued commands and every publication

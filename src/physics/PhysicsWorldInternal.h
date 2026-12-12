@@ -292,9 +292,11 @@ namespace Horo::Physics {
     /** @brief Owns one candidate's settings/native state and unregisters its
      * identity before releasing the runtime lease. */
     struct PhysicsWorld::Impl final {
-        Impl(std::shared_ptr<PhysicsRuntime::Impl> runtimeOwner, const PhysicsWorldSettings &worldSettings)
-            : runtime(std::move(runtimeOwner)), settings(worldSettings), commands(worldSettings.Values().budgets.maximumCommands),
-              sourceOrder(worldSettings.Values().budgets.maximumCommands), queryEvents(worldSettings) {
+        Impl(std::shared_ptr<PhysicsRuntime::Impl> runtimeOwner, const PhysicsWorldSettings &worldSettings,
+             const PhysicsWorldSimulationBinding &binding)
+            : runtime(std::move(runtimeOwner)), settings(worldSettings), simulation(binding),
+              surfaceFingerprint(PhysicsSurfaceWorldFingerprint(simulation.surfaces)), commands(settings.Values().budgets.maximumCommands),
+              sourceOrder(settings.Values().budgets.maximumCommands), queryEvents(settings) {
             containment.quarantined.reserve(worldSettings.Values().world.capacity.maximumBodies);
             containment.retiredCommands.reserve(worldSettings.Values().budgets.maximumCommands);
             runtime->identities.push_back(&identity);
@@ -457,16 +459,17 @@ namespace Horo::Physics {
 
         [[nodiscard]] Result<void> Reinitialize() {
             using enum PhysicsWorldState;
+            ClearForReset();
             Detail::DestroyCanonicalWorld(native);
             native = {};
-            ClearForReset();
             if (runtime->mode == PhysicsRuntimeMode::Null) {
                 state = PreparedNull;
                 return Result<void>::Success();
             }
 
             try {
-                const Result<Detail::CanonicalWorldHandle> created = Detail::CreateCanonicalWorld(runtime->native, settings);
+                const auto created =
+                    Detail::CreateCanonicalWorld(runtime->native, settings, Detail::CanonicalFailurePoint::None, simulation);
                 if (created.HasError()) {
                     state = Failed;
                     diagnostics.lastFailure = created.ErrorValue();
@@ -508,8 +511,8 @@ namespace Horo::Physics {
         std::shared_ptr<PhysicsRuntime::Impl> runtime;
         PhysicsWorldSettings settings;
         std::shared_ptr<Detail::PhysicsWorldSnapshotState> snapshots;
-        PhysicsSurfaceWorldBinding surfaces;
-        Sha256Digest surfaceFingerprint{};
+        const PhysicsWorldSimulationBinding simulation;
+        const Sha256Digest surfaceFingerprint;
         Detail::PhysicsContainmentState containment;
         Detail::PhysicsDiagnosticState diagnostics;
         PhysicsWorldState state{PhysicsWorldState::Preparing};
