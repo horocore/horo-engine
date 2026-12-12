@@ -51,3 +51,8 @@ horo_register_catch_test(HoroEditorPhysicsDebugTests LABELS "unit;editor;physics
 add_executable(HoroPhysicsMaterialEditSessionTests unit/editor/PhysicsMaterialEditSessionTests.cpp)
 target_link_libraries(HoroPhysicsMaterialEditSessionTests PRIVATE HoroEditorPhysicsMaterialInternal)
 horo_register_catch_test(HoroPhysicsMaterialEditSessionTests LABELS "unit;editor;physics;headless")
+
+add_executable(HoroPhysicsSimulationControlTests unit/editor/PhysicsSimulationControlTests.cpp)
+target_compile_definitions(HoroPhysicsSimulationControlTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
+target_link_libraries(HoroPhysicsSimulationControlTests PRIVATE HoroEditorPhysicsSimulationInternal)
+horo_register_catch_test(HoroPhysicsSimulationControlTests LABELS "unit;editor;physics;headless")
