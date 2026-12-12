@@ -351,6 +351,32 @@ namespace Horo::AI {
             CHECK(Publish(async->continuations[2]) == Stale);
         }
 
+        TEST_CASE("A malformed task callback failure retires its continuation before late publication", "[unit][ai][bt_async]") {
+            Fixture fixture(TaskSequence());
+            fixture.probe->outcome[2] = Running;
+            auto async = std::make_shared<AsyncProbe>();
+            auto instance = Instance(fixture, async);
+            SECTION("start") {}
+            SECTION("event resume") {
+                REQUIRE(fixture.Evaluate(*instance, 1) == Running);
+                REQUIRE(async->continuations[2].NotifyEvent() == Accepted);
+            }
+            async->malformedTask = Id(2);
+            REQUIRE(fixture.Evaluate(*instance, 2) == Failed);
+            const auto terminal = instance->TaskResult(Id(2));
+            REQUIRE(terminal.HasValue());
+            REQUIRE(terminal.Value());
+            REQUIRE(terminal.Value()->failure);
+            CHECK(terminal.Value()->failure->kind == AiTaskFailureKind::InvalidOutput);
+            CHECK(terminal.Value()->failure->cause.code.Value() == AIErrors::TaskFailureInvalid.code.Value());
+            CHECK(Publish(async->continuations[2]) == Stale);
+            CHECK(fixture.Evaluate(*instance, 3) == Failed);
+            instance->Shutdown();
+            CHECK(fixture.probe->cleanups[2] == 1);
+            CHECK(fixture.probe->aborts[2] == 0);
+            CHECK(fixture.probe->starts[3] == 0);
+        }
+
         TEST_CASE("A malformed worker failure terminates the task and releases its job reservation", "[unit][ai][bt_async][jobs]") {
             class MalformedWork final : public IAiTaskJob {
             public:

@@ -18,6 +18,7 @@ namespace Horo::AI::BehaviorTreeAsyncTestSupport {
         std::array<AiTaskResumeReason, Probe::Capacity> reasons{};
         std::array<AiTaskJobLease, Probe::Capacity> work;
         std::unique_ptr<AiTaskJobService> jobs;
+        DecisionNodeId malformedTask;
     };
 
     class AsyncExecutor final : public IBehaviorTreeExecutor {
@@ -32,6 +33,8 @@ namespace Horo::AI::BehaviorTreeAsyncTestSupport {
 
         Result<AiTaskState> Start(const BehaviorTreeEvaluationContext &context, const AiTaskOperationContext &operation) noexcept override {
             async_->continuations[context.node.Value()] = context.continuation;
+            if (async_->malformedTask == context.node)
+                return Result<AiTaskState>::Failure(Error{});
             const auto started = delegate_.Start(context, operation);
             if (!async_->jobs || !async_->work[context.node.Value()].IsValid())
                 return started;
@@ -43,6 +46,8 @@ namespace Horo::AI::BehaviorTreeAsyncTestSupport {
         Result<AiTaskState> Resume(const BehaviorTreeEvaluationContext &context,
                                    const AiTaskOperationContext &operation) noexcept override {
             async_->reasons[context.node.Value()] = context.reason;
+            if (async_->malformedTask == context.node)
+                return Result<AiTaskState>::Failure(Error{});
             return delegate_.Resume(context, operation);
         }
 
