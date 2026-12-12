@@ -1953,6 +1953,21 @@ The host resolves current media, applies ordinary stem Seek when required,
 waits for worker readiness, then applies Start. Live handles, queued requests,
 random generator state and rule cooldowns stay outside this checkpoint.
 
+AUD-008.9 defines `AudioSaveState` version 1 as the semantic payload of an optional save participant.
+At the save barrier, validate the named fields and archive only counted entries. Up to 32 persistent
+emitter/sound pairs restart their authored loops. Up to 16 active presets retain stable mixer and
+preset identities, revisions, application order and priority. Optional dialogue identifies a cue for
+narrative reevaluation in the current locale. Absent cues and transient playback are skipped. Current
+user volume, accessibility, locale and device settings remain external. No live handles or callback
+state enter the payload.
+
+`AudioRestoreSession` rejects unsupported versions and delegates music migration and position fallback
+to `RestoreAdaptiveMusic`. The host pins newly resolved assets, applies presets through the ordinary
+mixer path, positions the new music generation and supplies exact acknowledgements for the current
+output. `SubmitAmbience` checks the ready voice and active device, then issues one ordinary
+`AudioFrontend::Transport` start per emitter. The host drains its normal receipts and reconciles failures.
+A new load uses a fresh session. The participant defines no archive byte layout or save-service registration.
+
 `AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
 streams at its sample rate. Equal-length half-open loop regions may start at
 different trim offsets. All physical stems consume the common readable prefix

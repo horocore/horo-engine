@@ -3,6 +3,7 @@ add_executable(HoroAudioEditorPreviewTests
     unit/runtime/audio/AudioFrontendTests.cpp
     unit/runtime/audio/AudioCinematicTests.cpp
     unit/runtime/audio/AudioGeneratorControlTests.cpp
+    unit/runtime/audio/AudioSaveStateTests.cpp
     unit/runtime/audio/AudioFrontendStreamTests.cpp
     unit/runtime/audio/AudioFrontendTestFixture.h)
 target_include_directories(HoroAudioEditorPreviewTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)

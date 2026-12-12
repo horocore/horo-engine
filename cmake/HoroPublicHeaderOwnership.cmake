@@ -962,6 +962,7 @@ horo_configure_target_header_boundary(HoroAudioVoiceRender PUBLIC_HEADERS
 
 horo_configure_target_header_boundary(HoroAudioFrontend PUBLIC_HEADERS
     Horo/Audio/AudioFrontend.h
+    Horo/Audio/AudioSaveState.h
     Horo/Audio/AudioCinematic.h
 )
 horo_configure_target_header_boundary(HoroAudioMemory PUBLIC_HEADERS
