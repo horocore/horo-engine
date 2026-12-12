@@ -20,6 +20,13 @@ namespace Horo::Network {
             return true;
         }
 
+        /** @brief Expose only bounded scheduling evidence for one admitted object. */
+        NetworkScheduleRecord ScheduleRecord(const ReplicationDecision &decision, const ReplicationCandidate &item) noexcept {
+            const auto &cut = decision.cut;
+            return {cut.session,  cut.recipient, item.object,    cut.tick,       item.bytes,
+                    decision.age, item.priority, item.relevance, decision.reason};
+        }
+
         /** @brief Required classes precede ordinary state. Age breaks persistent competition within each class. */
         auto Rank(const ReplicationCandidate &item, const bool deadline) noexcept {
             const auto group = deadline && item.traffic == ReplicationTraffic::Cosmetic ? ReplicationTraffic::State : item.traffic;
@@ -243,6 +250,7 @@ namespace Horo::Network {
             decision.dispatchOrder = i;
             const auto &item = records[decision.sourceIndex];
             const auto reason = Decide(item, allowance_, used, reserve, tokens_, workMicros);
+            decision.reason = reason;
             if (reason == NetworkBudgetOutcome::Oversized) {
                 decision.status = ReplicationSelection::Oversized;
                 ++used.oversized;
@@ -262,9 +270,7 @@ namespace Horo::Network {
                     cosmeticDeficit_ = Charge(cosmeticDeficit_, item, *weights_, allowance_.bytes);
             }
             if (probe && probe->session == cut.session && probe->recipient == cut.recipient && probe->object == item.object)
-                (void)probe->debugger.Observe(probe->source,
-                                              NetworkScheduleRecord{cut.session, cut.recipient, item.object, cut.tick, item.bytes,
-                                                                    decision.age, item.priority, item.relevance, reason});
+                (void)probe->debugger.Observe(probe->source, ScheduleRecord(decision, item));
             decision.recovery = Recovery(item, decision.status, cut.tick - item.eligibleSince, profile_);
             used.recovery = std::max(used.recovery, decision.recovery);
             if (decision.status != ReplicationSelection::Selected && decision.age == deadline)
@@ -280,7 +286,7 @@ namespace Horo::Network {
 
     /** @copydoc ReplicationUpdateWindow::Confirm */
     bool ReplicationUpdateWindow::Confirm(std::uint64_t tick, NetworkObjectId object) noexcept {
-        if (previous_.tick != tick)
+        if (report_.cut.tick != tick)
             return false;
         const auto row = std::ranges::lower_bound(pending_, object, {}, &Pending::object);
         if (row == pending_.end() || row->object != object || !row->selected)
@@ -300,16 +306,17 @@ namespace Horo::Network {
     /** @copydoc ReplicationUpdateWindow::Select */
     Result<std::vector<std::size_t>> ReplicationUpdateWindow::Select(const NetworkProjectSettings &settings, InterestQuery cut,
                                                                      ReplicationAllowance allowance,
-                                                                     std::span<const ReplicationCandidate> eligible) {
+                                                                     std::span<const ReplicationCandidate> eligible,
+                                                                     const ReplicationUpdateProbe &probe) {
         using Selection = Result<std::vector<std::size_t>>;
         if (!cut.tick || eligible.size() > settings.Profile().maxRelevantObjectsPerConnection.value)
             return Selection::Failure(MakeError(NetworkErrors::TransportBudgetInvalid));
         if (scheduler_) {
-            auto expected = previous_;
+            auto expected = report_.cut;
             expected.tick = cut.tick;
-            if (settings_ != settings.Fingerprint() || expected != cut || allowance != allowance_ || cut.tick < previous_.tick)
+            if (settings_ != settings.Fingerprint() || expected != cut || allowance != allowance_ || cut.tick < report_.cut.tick)
                 return Selection::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
-            if (cut.tick == previous_.tick)
+            if (cut.tick == report_.cut.tick)
                 return Selection::Success({});
         }
         const auto limits = ClampAllowance(settings.Profile(), allowance);
@@ -346,15 +353,22 @@ namespace Horo::Network {
                 return Selection::Failure(plan.ErrorValue());
             if (replacement)
                 scheduler_ = std::move(replacement);
-            previous_ = cut;
+            report_ = {cut, plan.Value()};
             settings_ = settings.Fingerprint();
             allowance_ = allowance;
             // Keep canonical source order for the full-state decoder; the rank only determines membership.
             pending_.clear();
             for (const auto &row : rows)
                 pending_.push_back({row.object, row.eligibleSince});
-            for (const auto &decision : decisions)
+            // All rows are State records, so the first deferral in dispatch order is the oldest unserved object.
+            const ReplicationDecision *oldest{};
+            for (const auto &decision : decisions) {
                 pending_[decision.sourceIndex].selected = decision.status == ReplicationSelection::Selected;
+                if (!oldest && decision.status == ReplicationSelection::Deferred)
+                    oldest = &decision;
+            }
+            if (oldest && probe.debugger)
+                (void)probe.debugger->Observe(probe.source, ScheduleRecord(*oldest, rows[oldest->sourceIndex]));
             for (std::size_t i{}; i < pending_.size(); ++i)
                 if (pending_[i].selected)
                     selected.push_back(i);

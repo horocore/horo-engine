@@ -1068,6 +1068,13 @@ connection that cannot make required progress after its grace window. A slow pee
 cannot spend another connection's ledger. Limits never expand and scheduling never
 mutates authoritative state.
 
+On the headless full-state route, `ReplicationUpdateWindow::LastReport` holds
+one accepted cut per recipient. Counts describe reservations, deferrals and
+missed deadlines. Only transport acceptance resets delivery age. At most one
+oldest deferred occurrence per cut enters the debugger's 32-entry schedule
+history, even when no object fits the current token balance. An obsolete
+debugger source cannot redirect observations to a replacement session.
+
 ## Testing and Qualification
 
 Required automated coverage includes:

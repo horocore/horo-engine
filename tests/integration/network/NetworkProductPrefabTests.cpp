@@ -247,8 +247,11 @@ namespace Horo::Network {
             const auto &profile = project.Profile();
             limits = HeadlessAuthorityUpdateLimits{profile.maxCapturedObjectsPerTick.value, profile.maxCandidatesPerConnectionPerTick.value,
                                                    profile.maxSerializedFieldsPerConnectionPerTick.value};
-            if (scheduled)
+            if (scheduled) {
                 limits->scheduling = std::make_shared<const NetworkProjectSettings>(project);
+                limits->probe = {std::make_shared<NetworkDebugger>(), {1, 2, worlds.front().scene.value, 1}};
+                REQUIRE(limits->probe.debugger->Begin(limits->probe.source, true));
+            }
         }
         const auto initialState = std::make_shared<HeadlessInitialStateHost>(authority, delegate, nullptr, nullptr, limits);
         input.initialSceneState = initialState;
@@ -497,6 +500,18 @@ namespace Horo::Network {
             wire.transport.observeSend = {};
             REQUIRE(live.Mapping().Entries().size() == authoredCount);
             REQUIRE(delivered.size() == authoredCount);
+            if (scheduled) {
+                const auto &probe = limits->probe;
+                REQUIRE(probe.debugger->Publish(probe.source, 1));
+                const auto history = probe.debugger->Snapshot().scheduling;
+                REQUIRE(history.size >= delivered.size());
+                const auto &deferred = history.records[history.size - 1];
+                CHECK(deferred.tick == lastDeliveredTick);
+                CHECK(deferred.session == live.Descriptor().session);
+                CHECK(deferred.recipient == Id<NetworkPeerId>(71));
+                CHECK(deferred.object == delivered.front());
+                CHECK(deferred.reason == NetworkBudgetOutcome::Messages);
+            }
             std::ranges::sort(delivered);
             for (std::size_t i{}; i < authoredCount; ++i)
                 CHECK(delivered[i] == initialEntries[i].object);

@@ -54,6 +54,96 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE_METHOD(SchedulingFixture, "Full update windows expose deadline pressure without rescheduling repeated commits",
+                     "[network][schedule][window][debugger]") {
+        input.profile.maxEligibleStarvationTicks.value = 2;
+        limits.messages = 1;
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        const NetworkDiagnosticSource source{1, 2, 3, 4};
+        const ReplicationUpdateProbe probe{std::make_shared<NetworkDebugger>(), source};
+        REQUIRE(probe.debugger->Begin(source, true));
+        ReplicationUpdateWindow window;
+        CHECK(window.LastReport().cut.tick == 0);
+        const std::array items{Item(1), Item(2), Item(3), Item(4)};
+        for (cut.tick = 1; cut.tick <= 40; ++cut.tick) {
+            const auto admitted = window.Select(project, cut, limits, items, probe);
+            REQUIRE(admitted.HasValue());
+            const auto slot = (cut.tick - 1) % items.size();
+            REQUIRE(admitted.Value() == std::vector<std::size_t>{slot});
+            REQUIRE(window.Confirm(cut.tick, items[slot].object));
+            REQUIRE(window.Select(project, cut, limits, items, probe).Value().empty());
+        }
+        const auto report = window.LastReport();
+        CHECK(report.cut.tick == 40);
+        CHECK(report.schedule.selected == 1);
+        CHECK(report.schedule.deferred == 3);
+        CHECK(report.schedule.missedDeadlines == 1);
+        CHECK(report.schedule.recovery == ReplicationRecovery::Resync);
+        CHECK(window.Select(project, cut, limits, {}, probe).HasValue());
+        CHECK(window.LastReport().schedule.deferred == 0);
+        REQUIRE(probe.debugger->Publish(source, 1));
+        const auto snapshot = probe.debugger->Snapshot();
+        REQUIRE(snapshot.scheduling.size == 32);
+        CHECK(snapshot.scheduling.dropped == 8);
+        const auto &last = snapshot.scheduling.records.back();
+        CHECK(last.tick == 40);
+        CHECK(last.object == items[0].object);
+        CHECK(last.recipient == cut.recipient);
+        CHECK(last.age == input.profile.maxEligibleStarvationTicks.value);
+        CHECK(last.reason == NetworkBudgetOutcome::Messages);
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "An empty send batch still reports every overdue record and the oldest token shortfall",
+                     "[network][schedule][window][debugger]") {
+        input.profile.maxEligibleStarvationTicks.value = 2;
+        input.profile.networkTickRate.value = 5;
+        input.profile.targetBytesPerConnection.value = 5;
+        input.profile.burstBytesPerConnection.value = 5;
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        const ReplicationUpdateProbe probe{std::make_shared<NetworkDebugger>(), {1, 2, 3, 4}};
+        REQUIRE(probe.debugger->Begin(probe.source, true));
+        ReplicationUpdateWindow window;
+        const std::array items{Item(1), Item(2), Item(3)};
+        REQUIRE(window.Select(project, cut, limits, items, probe).Value() == std::vector<std::size_t>{0});
+        REQUIRE(window.Confirm(cut.tick, items[0].object));
+        for (cut.tick = 2; cut.tick <= 5; ++cut.tick)
+            REQUIRE(window.Select(project, cut, limits, items, probe).Value().empty());
+        const auto report = window.LastReport();
+        CHECK(report.schedule.selected == 0);
+        CHECK(report.schedule.deferred == items.size());
+        CHECK(report.schedule.missedDeadlines == items.size());
+        CHECK(report.schedule.recovery == ReplicationRecovery::Resync);
+        REQUIRE(probe.debugger->Publish(probe.source, 1));
+        const auto history = probe.debugger->Snapshot().scheduling;
+        REQUIRE(history.size == 5);
+        const auto &last = history.records[history.size - 1];
+        CHECK(last.tick == 5);
+        CHECK(last.object == items[1].object);
+        CHECK(last.age == input.profile.maxEligibleStarvationTicks.value);
+        CHECK(last.reason == NetworkBudgetOutcome::Tokens);
+        REQUIRE(window.Select(project, cut, limits, items, probe).Value() == std::vector<std::size_t>{1});
+    }
+
+    TEST_CASE_METHOD(SchedulingFixture, "A retired debugger activation cannot observe a newer update window",
+                     "[network][schedule][window][debugger]") {
+        const auto project = NetworkProjectSettings::Create(input).Value();
+        const ReplicationUpdateProbe probe{std::make_shared<NetworkDebugger>(), {1, 2, 3, 4}};
+        REQUIRE(probe.debugger->Begin(probe.source, true));
+        const NetworkDiagnosticSource next{1, 3, 3, 4};
+        REQUIRE(probe.debugger->Begin(next, true));
+        ReplicationUpdateWindow window;
+        const std::array items{Item(1), Item(2), Item(3)};
+        REQUIRE(window.Select(project, cut, limits, items, probe).Value() == std::vector<std::size_t>{0, 1});
+        ++cut.tick;
+        auto invalid = items;
+        invalid.front().bytes = limits.bytes + 1;
+        CHECK(window.Select(project, cut, limits, invalid, {probe.debugger, next}).HasError());
+        CHECK(window.LastReport().cut.tick == 1);
+        CHECK(window.LastReport().schedule.deferred == 1);
+        REQUIRE(probe.debugger->Publish(next, 1));
+        CHECK(probe.debugger->Snapshot().scheduling.size == 0);
+    }
+
     TEST_CASE_METHOD(SchedulingFixture, "Full updates preserve canonical order and discard revoked eligibility",
                      "[network][schedule][window]") {
         const auto project = NetworkProjectSettings::Create(input).Value();

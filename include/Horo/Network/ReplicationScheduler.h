@@ -74,6 +74,7 @@ namespace Horo::Network {
         ReplicationRecovery recovery{};
         InterestQuery cut{};           /**< Exact scheduling scope and tick. A selection cannot be reused across cuts. */
         std::uint32_t dispatchOrder{}; /**< Zero-based decision order within this cut, including deferrals. */
+        NetworkBudgetOutcome reason{}; /**< First binding limit or selection, before transport handoff. */
     };
 
     /** @brief Accepted cost and bounded overload evidence for one committed cut. */
@@ -157,6 +158,18 @@ namespace Horo::Network {
         bool retired_{};
     };
 
+    /** @brief Last accepted full-state cut, including all deferrals and service deadline misses. */
+    struct ReplicationUpdateReport final {
+        InterestQuery cut;
+        ReplicationSchedule schedule;
+    };
+
+    /** @brief Optional owner-thread observation of one oldest deferral per admitted cut. */
+    struct ReplicationUpdateProbe final {
+        std::shared_ptr<NetworkDebugger> debugger; /**< Retains the producer through synchronous capture. */
+        NetworkDiagnosticSource source;            /**< Exact activation. Stale evidence is discarded by the producer. */
+    };
+
     /** @brief One recipient's continuous full-state transmission history. Owned by the binding, never by gameplay. */
     class ReplicationUpdateWindow final {
     public:
@@ -166,11 +179,18 @@ namespace Horo::Network {
          * @param cut Exact world, recipient, descriptor generation and committed simulation tick.
          * @param allowance Fixed per-connection allocation after control and lifecycle reservations.
          * @param eligible Authorized records sorted by slot. Eligibility age is maintained here.
+         * @param probe Optional bounded observation. A rejected or repeated cut produces no observation.
          * @return Selected input indices in canonical object order. Repeating a commit produces no work.
          */
         [[nodiscard]] Result<std::vector<std::size_t>> Select(const NetworkProjectSettings &settings, InterestQuery cut,
                                                               ReplicationAllowance allowance,
-                                                              std::span<const ReplicationCandidate> eligible);
+                                                              std::span<const ReplicationCandidate> eligible,
+                                                              const ReplicationUpdateProbe &probe = {});
+
+        /** @brief Scheduling reservations only. @return Last accepted cut or a zero tick before first admission. */
+        [[nodiscard]] ReplicationUpdateReport LastReport() const noexcept {
+            return report_;
+        }
 
         /** @brief Reset age only for an exact, selected update accepted by the transport.
          * @param tick Committed tick of the emitted full state.
@@ -184,7 +204,7 @@ namespace Horo::Network {
 
     private:
         NetworkProjectSettingsFingerprint settings_;
-        InterestQuery previous_;
+        ReplicationUpdateReport report_{};
         ReplicationAllowance allowance_;
         std::unique_ptr<ReplicationScheduler> scheduler_;
 

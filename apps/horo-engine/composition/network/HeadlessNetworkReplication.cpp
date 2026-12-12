@@ -380,7 +380,7 @@ namespace Horo::Application::Internal {
                 constexpr std::uint64_t workMicrosPerField = 1;
                 rows.push_back({entry.object, Net::ReplicationTraffic::State, tick, 0, 0, bytes, fields, fields * workMicrosPerField});
             }
-            auto chosen = request.window.Select(*limits.scheduling, cut, allowance, rows);
+            auto chosen = request.window.Select(*limits.scheduling, cut, allowance, rows, limits.probe);
             if (chosen.HasError())
                 return chosen;
             auto indices = std::move(chosen).Value();
