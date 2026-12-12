@@ -1,9 +1,11 @@
+#include "Horo/PCG/PCGErrors.h"
 #include "Horo/PCGScene/SceneBake.h"
 #include "Horo/Scene/SceneSource.h"
 #include "PCGDocumentTestSupport.h"
 
 #include <array>
 #include <limits>
+#include <optional>
 #include <thread>
 
 namespace Horo::PCG {
@@ -59,7 +61,7 @@ namespace Horo::PCG {
             }
 
             PCGSceneOutputBatch Batch(const PCGOutputDeltaKind kind = PCGOutputDeltaKind::Create, std::string name = "generated",
-                                      const std::uint64_t revision = 1) const {
+                                      const std::uint64_t revision = 1, std::optional<std::uint64_t> seed = {}) const {
                 const auto capture = CapturePCGSceneBakeTarget(target, binding);
                 REQUIRE(capture.HasValue());
                 const auto &view = capture.Value();
@@ -83,7 +85,7 @@ namespace Horo::PCG {
                     delta.desiredContent = FingerprintPCGSceneOutput(intent.desired, 1024 * 1024).Value();
                 PCGGenerationPlanCandidate candidate{.plan = Id<GenerationPlanId>(revision),
                                                      .execution = execution,
-                                                     .seed = graphCapture.source->Data().deterministicSeed,
+                                                     .seed = seed.value_or(graphCapture.source->Data().deterministicSeed),
                                                      .lineage = binding.scope.lineage,
                                                      .set = binding.scope.set,
                                                      .setRevision = revision,
@@ -154,6 +156,35 @@ namespace Horo::PCG {
         const auto undone = f.target.Snapshot().Value();
         CHECK(undone.objects.size() == 1);
         CHECK(f.target.Replay(Fence(undone), false).HasError());
+    }
+
+    TEST_CASE("Offline PCG rejects a previous graph seed even with current dependency stamps", "[pcg][bake][generation]") {
+        BakeFixture f;
+        const auto oldSeed = f.graphCapture.source->Data().deterministicSeed;
+        const auto previous = f.graphCapture.source;
+        REQUIRE(f.Bake(f.Batch()).HasValue());
+        REQUIRE(f.graph.Execute(Doc::Edit(f.graphCapture, 0)).HasValue());
+        f.graphCapture = f.graph.Snapshot().Value();
+        const auto stale = f.Batch(PCGOutputDeltaKind::Update, "replacement", 2, oldSeed);
+        const auto current = f.Batch(PCGOutputDeltaKind::Update, "replacement", 2);
+        SECTION("replacement") {
+            REQUIRE(current.Plan().Seed() == 0);
+        }
+        SECTION("previous source under the new revision") {
+            f.graphCapture.source = previous;
+            CHECK(f.Bake(current).HasError());
+        }
+        SECTION("otherwise identical retry") {
+            REQUIRE(f.Bake(current).HasValue());
+        }
+        const auto before = f.target.Snapshot().Value();
+        const auto rejected = f.Bake(stale);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PCGErrors::GenerationPlanStale.code.Value());
+        const auto after = f.target.Snapshot().Value();
+        CHECK(Bytes(after) == Bytes(before));
+        CHECK(after.revision == before.revision);
+        CHECK(after.state == before.state);
     }
 
     TEST_CASE("Offline PCG replacement and removal replay exact prior generated values", "[pcg][bake][replacement]") {
