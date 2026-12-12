@@ -1133,6 +1133,16 @@ including across restarts. A stale voice, clock, scope, revision or repeated
 request cannot change parameters. Contributions use the same numeric schema.
 Rebuild native consumers of the expanded command variant.
 
+AUD-013.9 headless qualification exercises all nine built-in payload types in a stereo plan at 48 kHz.
+The generator tests compare canonical bytes across all 63 cyclic node/link ordering pairs and pin the
+dyadic signal and signed Q23 noise samples for a 16-frame schedule. Every virtual prefix from zero to
+15 frames preserves the audible suffix. Tests cover a replacement prepared while the previous pool
+retains a pending ramp, revision and generation fences, replay after restart, and explicit seed changes.
+The two-slot workload runs at the admitted operation and memory ceilings. Allocation and free counters
+and the participating callback allocation and lock hooks stay clear across measured render operations.
+These checks qualify the scalar runtime and detached pool handoff. They do not measure hardware CPU
+time or exercise editor publication.
+
 Audio control prepares each generator instance outside the callback, pins its
 asset/provider generation, admits declared state/scratch/work/latency/tail/event
 and voice costs, then publishes it through the ordinary voice boundary. The

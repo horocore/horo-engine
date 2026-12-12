@@ -115,6 +115,7 @@ add_executable(HoroAudioVoiceRenderTests
     unit/runtime/audio/AudioVoiceRenderRuntimeTests.cpp
     unit/runtime/audio/AudioDialogueTests.cpp
     unit/runtime/audio/GeneratorVoicePoolTests.cpp
+    unit/runtime/audio/GeneratorQualificationTests.cpp
     unit/runtime/audio/AudioLocalizedVoiceTimingTests.cpp
     unit/runtime/audio/AudioVoiceRenderStreamTests.cpp
     unit/runtime/audio/AudioVoiceRenderNullTests.cpp
@@ -122,7 +123,7 @@ add_executable(HoroAudioVoiceRenderTests
     unit/runtime/audio/AudioVoiceRenderTestFixture.h)
 target_include_directories(HoroAudioVoiceRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioVoiceRenderTests PRIVATE cxx_std_20)
-target_link_libraries(HoroAudioVoiceRenderTests PRIVATE HoroEngine::AudioVoiceRender HoroEngine::AudioNull)
+target_link_libraries(HoroAudioVoiceRenderTests PRIVATE HoroEngine::AudioVoiceRender HoroEngine::AudioNull HoroAudioSafetyHooks)
 horo_register_catch_test(HoroAudioVoiceRenderTests LABELS "unit;audio;headless;realtime-safety")
 
 
