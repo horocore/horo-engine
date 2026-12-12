@@ -434,15 +434,19 @@ namespace Horo::AI {
 
     /** @copydoc BehaviorTreeInstance::ResetRange */
     void BehaviorTreeInstance::ResetRange(const std::size_t node) const noexcept {
-        for (std::size_t index = node; index < plan_->Nodes()[node].subtreeEnd; ++index) {
+        const auto nodes = plan_->Nodes();
+        const bool yielding = node != 0 && nodes[nodes[node].parent].execution.operation == BehaviorTreeOperation::Loop;
+        for (std::size_t index = node; index < nodes[node].subtreeEnd; ++index) {
             auto &state = states_[index];
+            if (yielding && Terminal(state.status))
+                state.yielded = {tick_, state.TraceHandle(), state.status};
             state.status = AiTaskState::Idle;
             state.cursor = 0;
             state.iterations = 0;
             state.task.reset();
             state.continuation = {};
             // Cooldown and this evaluation's pure condition cache intentionally survive a branch restart.
-            const auto &record = plan_->Nodes()[index];
+            const auto &record = nodes[index];
             for (std::size_t service = record.firstService; service < record.firstService + record.serviceCount; ++service)
                 services_[service] = {};
         }
@@ -578,15 +582,15 @@ namespace Horo::AI {
         const auto nodes = plan_->Nodes();
         for (std::size_t index = 0; index < nodes.size(); ++index) {
             const auto &state = states_[index];
-            if (state.status == AiTaskState::Idle)
+            const bool yielded = state.status == AiTaskState::Idle;
+            if (yielded && state.yielded.tick != trace.Header().tick)
                 continue;
             const auto &node = nodes[index].execution;
-            const auto *context = state.task ? state.task->Context() : nullptr;
             trace.Append({.occurrence = occurrence,
                           .node = node.id,
                           .task = node.task,
-                          .handle = context ? context->task : TaskHandle{},
-                          .state = state.status});
+                          .handle = yielded ? state.yielded.handle : state.TraceHandle(),
+                          .state = yielded ? state.yielded.status : state.status});
         }
     }
 

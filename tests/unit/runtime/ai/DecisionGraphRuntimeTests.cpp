@@ -234,6 +234,48 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 2);
         }
 
+        TEST_CASE("A yielded loop traces its completed task only in the owning decision tick", "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 1;
+            auto timer = TreeNode(2, DecisionControlKind::TimeLimit);
+            timer.kind = BehaviorTreeNodeKind::Decorator;
+            timer.minimumChildren = timer.maximumChildren = 1;
+            timer.control.durationTicks = GENERATE(1U, 2U);
+            auto loop = TreeNode(3, DecisionControlKind::Loop);
+            loop.kind = BehaviorTreeNodeKind::Decorator;
+            loop.minimumChildren = loop.maximumChildren = 1;
+            loop.control.iterations = 2;
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), timer, loop, TreeNode(4, DecisionControlKind::Task)},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 3, 4)})};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), {}}, trace).Value() == AiTaskState::Running);
+            REQUIRE(fixture.probe.tasks.size() == 1);
+            const auto task = std::ranges::find(trace.Records(), Node(4), &DecisionStepRecord::node);
+            REQUIRE(task != trace.Records().end());
+            CHECK(task->handle == fixture.probe.tasks.front());
+            CHECK(task->state == AiTaskState::Succeeded);
+            CHECK_FALSE(fixture.probe.continuation.IsCurrent());
+            CHECK(instance->NextFixedWakeTick() == 2);
+
+            const auto next = instance->StepWithTrace({2, fixture.binding, snapshot.Value(), {}}, trace);
+            REQUIRE(next.HasValue());
+            const auto second = std::ranges::find(trace.Records(), Node(4), &DecisionStepRecord::node);
+            if (timer.control.durationTicks == 1) {
+                CHECK(next.Value() == AiTaskState::Failed);
+                CHECK(second == trace.Records().end());
+                CHECK(fixture.probe.tasks.size() == 1);
+            } else {
+                CHECK(next.Value() == AiTaskState::Succeeded);
+                REQUIRE(fixture.probe.tasks.size() == 2);
+                REQUIRE(second != trace.Records().end());
+                CHECK(second->handle == fixture.probe.tasks.back());
+                CHECK(second->handle != fixture.probe.tasks.front());
+            }
+        }
+
         TEST_CASE("A repeated tree call advances its nested state machine generation once per iteration",
                   "[ai][decision-graph-runtime][trace]") {
             Fixture fixture;
