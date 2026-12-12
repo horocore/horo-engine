@@ -433,8 +433,9 @@ namespace Horo::Runtime::Ui {
             ProjectionFixture fixture;
             accessibilityAllocations.store(0, std::memory_order_relaxed);
             const auto snapshot = extractor.Extract(tree, Descriptor(tree), fixture.View());
+            const auto allocations = accessibilityAllocations.load(std::memory_order_relaxed);
             REQUIRE(snapshot.HasValue());
-            REQUIRE(accessibilityAllocations.load(std::memory_order_relaxed) == 0);
+            REQUIRE(allocations == 0);
         }
 
     }  // namespace
