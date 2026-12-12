@@ -79,6 +79,46 @@ namespace Horo::XR {
             CHECK(ErrorIs(result, XRErrors::CoordinateSpaceIncompatible));
     }
 
+    TEST_CASE("A tracked palm and the joints of its device share a simulation cutoff", "[xr][hands][tracking-snapshot]") {
+        HandFixture fixture;
+        fixture.device.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = true;
+        auto pose = Pose(fixture.session);
+        pose.time.simulation = Value<XRSimulationTime>(0);
+        const auto sample = XRPoseSample::Create(pose, fixture.session, Origin());
+        REQUIRE(sample.HasValue());
+        const XRTrackedPoseRecord palm{fixture.device.id, XRTrackedPoseKind::Palm, sample.Value()};
+        auto descriptor = fixture.Descriptor();
+        descriptor.poses = {&palm, 1};
+        CHECK(ErrorIs(XRTrackingSnapshot::Create(descriptor, fixture.session, Origin()), XRErrors::TimeDomainIncompatible));
+        fixture.joints.front().sample = sample.Value();
+        CHECK(Accepted(fixture, descriptor));
+        descriptor.poses = {};
+        CHECK(Accepted(fixture, descriptor));
+    }
+
+    TEST_CASE("A single anatomical pose cannot reference two generations of its own space", "[xr][hands][tracking-snapshot]") {
+        HandFixture fixture;
+        auto pose = Pose(fixture.session);
+        pose.source.id.slot = {5, 1};
+        pose.target.id.slot = {5, 2};
+        const auto sample = XRPoseSample::Create(pose, fixture.session, Origin());
+        REQUIRE(sample.HasValue());
+        SECTION("standalone joint validation") {
+            fixture.joints.front().sample = sample.Value();
+            CHECK(ErrorIs(ValidateXRHandJointRecord(fixture.joints.front(), fixture.session, pose.time.runtimeSample, Origin()),
+                          XRErrors::CoordinateSpaceIncompatible));
+        }
+        SECTION("the palm slot is independent of every published joint slot") {
+            fixture.device.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = true;
+            const XRTrackedPoseRecord palm{fixture.device.id, XRTrackedPoseKind::Palm, sample.Value()};
+            auto descriptor = fixture.Descriptor();
+            descriptor.poses = {&palm, 1};
+            CHECK(ErrorIs(XRTrackingSnapshot::Create(descriptor, fixture.session, Origin()), XRErrors::CoordinateSpaceIncompatible));
+            descriptor.handJoints = {};
+            CHECK(ErrorIs(XRTrackingSnapshot::Create(descriptor, fixture.session, Origin()), XRErrors::CoordinateSpaceIncompatible));
+        }
+    }
+
     TEST_CASE("Canonical XR hands are bounded owned anatomical evidence with allocation free queries", "[xr][hands]") {
         HandFixture fixture;
         const auto descriptor = fixture.Descriptor();

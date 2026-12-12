@@ -33,7 +33,11 @@ namespace Horo::XR {
                                                 .time = sample.Time(),
                                                 .components = sample.Components()},
                                                session, origin);
-        return pose.HasError() ? Result<void>::Failure(pose.ErrorValue()) : Result<void>::Success();
+        if (pose.HasError())
+            return Result<void>::Failure(pose.ErrorValue());
+        if (HandTrackingInternal::SpaceConflict(sample.Source(), sample.Target()))
+            return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+        return Result<void>::Success();
     }
 
     /** @copydoc XRContactPinchGesturePolicy::Classify */

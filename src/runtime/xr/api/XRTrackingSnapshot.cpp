@@ -149,8 +149,8 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        /** @brief Fence one controller's Grip, Aim and Palm to one simulation cutoff and one meaning per space slot. */
-        Result<void> ValidateControllerPose(const XRTrackedPoseRecord &pose, const std::span<const XRTrackedPoseRecord> previous) {
+        /** @brief Fence controller and anatomical palm poses to one cutoff and one meaning per space slot. */
+        Result<void> ValidateDevicePose(const XRTrackedPoseRecord &pose, const std::span<const XRTrackedPoseRecord> previous) {
             using HandTrackingInternal::SpaceConflict;
             const auto &source = pose.sample.Source();
             const auto &target = pose.sample.Target();
@@ -197,8 +197,9 @@ namespace Horo::XR {
                                                         activeSession, activeOriginRevision);
                     current.HasError())
                     return Result<void>::Failure(current.ErrorValue());
-                if (device->role == XRTrackedDeviceRole::LeftController || device->role == XRTrackedDeviceRole::RightController) {
-                    if (auto coherent = ValidateControllerPose(pose, descriptor.poses.first(index)); coherent.HasError())
+                if (pose.kind == XRTrackedPoseKind::Palm || device->role == XRTrackedDeviceRole::LeftController ||
+                    device->role == XRTrackedDeviceRole::RightController) {
+                    if (auto coherent = ValidateDevicePose(pose, descriptor.poses.first(index)); coherent.HasError())
                         return coherent;
                 }
             }
@@ -268,6 +269,8 @@ namespace Horo::XR {
                 const auto end = index + 1;
                 if (end == descriptor.handJoints.size() || descriptor.handJoints[end].hand != joint.hand) {
                     const auto *palm = FindPose(descriptor.poses, joint.device, XRTrackedPoseKind::Palm);
+                    if (palm && palm->sample.Time() != joint.sample->Time())
+                        return Reject<void>(XRErrors::TimeDomainIncompatible);
                     const auto hand = descriptor.handJoints.subspan(handStart, end - handStart);
                     if (!HandTrackingInternal::ConsistentHandSpaces(hand, palm ? &palm->sample : nullptr))
                         return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
