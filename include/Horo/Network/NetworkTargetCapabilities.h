@@ -262,7 +262,7 @@ namespace Horo::Network {
                                                               const NetworkTargetSelection &selection);
 
     /**
-     * @brief Serialize one valid public product declaration as canonical bounded JSON.
+     * @brief Serialize one valid public product declaration as canonical bounded JSON in ascending provider ID order.
      * @param product Valid manifest; invalid inputs fail without publication.
      * @return Canonical safe manifest or a typed invalid/capacity error.
      */

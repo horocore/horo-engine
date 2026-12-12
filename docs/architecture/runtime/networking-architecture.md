@@ -1766,3 +1766,31 @@ before replacing the registration. Revocation prevents new work, cancels and
 shuts down the instance, and retains the module through in-flight callbacks.
 A factory returning after cancellation cannot publish its late instance.
 The package removal owner still decides whether physical removal is admitted.
+
+### Dedicated server inventory (NET-009.6)
+
+For the desktop single-archive layout, pass the accepted release plan, a
+dedicated-only product and the exact approved outputs to
+`AssembleNetworkServerManifest`. Specify the launcher and selected runtime
+libraries under `bin/`, the server cook as `assets.horo`, any notices under
+`notices/` and the optional checksum inventory at `checksums.txt`. Keep
+symbols in their separate product. The only implicit runtime feature is
+`network`. The host must authorize every additional feature and binary from
+the target graph. A directory listing cannot establish the role of a library.
+
+The output includes the portable product declaration, launcher metadata and
+schema evidence. Scene and Gameplay owners supply distinct, independently
+validated public extension objects for this cook. The assembler checks their
+presence, identities and exact bytes. Their internal semantics belong to
+their respective owners. Provider records serialize by ascending ID. Legacy
+version-one declarations in registration order remain readable. Preserve
+already signed bytes and regenerate metadata only for new candidates.
+
+Use the final records after signing has finished changing the packaged
+files. The signing selection must match the frozen plan. Only the release
+verifier can authenticate a signature. After `VerifyReleaseCandidate`, pass
+its receipt and the same approved inputs to `VerifyNetworkServerArtifact`
+before promotion. It rechecks exact tree membership and content, including
+the verified envelope when present. This offline check requires no display,
+project source or running server. It cannot establish process readiness,
+headless launch support or runtime dependency closure on the target OS.

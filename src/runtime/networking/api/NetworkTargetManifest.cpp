@@ -5,6 +5,7 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -201,9 +202,12 @@ namespace Horo::Network {
     Result<std::string> SerializeNetworkProductCapabilityManifest(const NetworkProductCapabilityManifest &product) {
         if (!Detail::ValidateNetworkProductCapabilityManifest(product))
             return Result<std::string>::Failure(MakeError(NetworkErrors::NetworkTargetManifestInvalid));
+        // Selection is by provider ID. Registration order must not alter a release digest.
+        auto records = product.providers;
+        auto active = std::span{records}.first(product.providerCount);
+        std::ranges::sort(active, {}, &NetworkPackagedTransport::id);
         Json providers = Json::array();
-        for (std::size_t index = 0; index < product.providerCount; ++index) {
-            const auto &provider = product.providers[index];
+        for (const auto &provider : active) {
             providers.push_back({{"id", provider.id.Value()},
                                  {"allowedPlatforms", provider.allowedPlatforms},
                                  {"capabilities", WriteCapabilities(provider.capabilities)}});

@@ -362,6 +362,26 @@ namespace {
         REQUIRE(fixture.Assess().diagnostic.capability == NetworkTargetCapabilityKind::ProjectProfile);
     }
 
+    TEST_CASE("Legacy product provider order parses and canonicalizes by identity without changing selection", "[unit][network][target]") {
+        Fixture fixture;
+        const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product);
+        REQUIRE(encoded.HasValue());
+        auto legacy = nlohmann::json::parse(encoded.Value());
+        auto &providers = legacy.at("providers");
+        const auto first = providers.at(0).at("id").get<std::uint64_t>();
+        auto other = providers.at(0);
+        other["id"] = first + 1;
+        providers.insert(providers.begin(), other);
+        const auto migrated = ParseNetworkProductCapabilityManifest(legacy.dump());
+        REQUIRE(migrated.HasValue());
+        const auto canonical = SerializeNetworkProductCapabilityManifest(migrated.Value());
+        REQUIRE(canonical.HasValue());
+        auto expected = legacy;
+        std::swap(expected["providers"][0], expected["providers"][1]);
+        CHECK(canonical.Value() == expected.dump());
+        CHECK(migrated.Value().providers.front().id.Value() == first + 1);
+    }
+
     TEST_CASE("Product manifest is closed bounded and deterministic for packaging automation", "[unit][network][target]") {
         Fixture fixture;
         const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product);

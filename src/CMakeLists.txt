@@ -892,10 +892,13 @@ target_link_libraries(HoroPlayTopologyApplication PUBLIC HoroEngine::Foundation 
 
 include(application/network/DebuggerTargets.cmake)
 
-add_library(HoroNetworkSchemaRelease STATIC application/network/NetworkSchemaRelease.cpp)
+add_library(HoroNetworkSchemaRelease STATIC
+    application/network/NetworkSchemaRelease.cpp
+    application/network/NetworkServerRelease.cpp)
 add_library(HoroEngine::NetworkSchemaRelease ALIAS HoroNetworkSchemaRelease)
 target_compile_features(HoroNetworkSchemaRelease PUBLIC cxx_std_20)
-target_link_libraries(HoroNetworkSchemaRelease PUBLIC HoroEngine::NetworkApi HoroEngine::ReleaseVerification)
+target_link_libraries(HoroNetworkSchemaRelease PUBLIC HoroEngine::NetworkApi HoroEngine::ReleaseVerification
+    PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(HoroGameplayNavigationIntegration STATIC
         gameplay/runtime/GameplayFormation.cpp

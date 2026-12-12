@@ -616,6 +616,7 @@ horo_configure_target_header_boundary(HoroNetworkTransportPackage PUBLIC_HEADERS
 
 horo_configure_target_header_boundary(HoroNetworkSchemaRelease PUBLIC_HEADERS
     Horo/Application/NetworkSchemaRelease.h
+    Horo/Application/NetworkServerRelease.h
 )
 
 horo_configure_target_header_boundary(HoroNetworkDebuggerApplication PUBLIC_HEADERS

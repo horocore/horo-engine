@@ -1892,7 +1892,8 @@ Canonical JSON, serializer validation and transport matching remain private.
 Only the fingerprint helper has an explicit forwarding header for focused tests.
 
 `HoroEngine::NetworkSchemaRelease` owns the opt-in application adapter
-`Horo/Application/NetworkSchemaRelease.h` and links NetworkApi and
+`Horo/Application/NetworkSchemaRelease.h` and the dedicated package assembler
+`Horo/Application/NetworkServerRelease.h`. It links NetworkApi and
 ReleaseVerification. Neither dependency imports the other. The staged
 `HoroNetworkSchemaReleasePublicHeaderConsumer` covers the new contract.
 

@@ -1,4 +1,5 @@
 #include "Horo/Application/NetworkSchemaRelease.h"
+#include "Horo/Application/NetworkServerRelease.h"
 #include "NetworkProjectSettingsTestSupport.h"
 #include "NetworkSchemaTestSupport.h"
 #include "ReplicationDescriptorTestSupport.h"
@@ -148,6 +149,207 @@ namespace Horo::Application {
                 return Result<void>::Success();
             }
         };
+
+        /** @brief Resolve a desktop game preset and run the actual release preflight without a signing service. */
+        ReleaseExecutionPlan ServerPlan(bool signing = false, bool libraries = true) {
+            ReleaseProfilePreset preset;
+            preset.id = {"server"};
+            preset.product = DistributionProductIdentity{DistributionProductKind::GameDedicatedServer, {}};
+            preset.artifactClass = DistributionArtifactClass::InstallableProduct;
+            preset.platform = DistributionPlatform::Linux;
+            preset.packageFormat = DistributionPackageFormat::TarGzip;
+            preset.content = ReleaseContentPolicy{true, libraries, ReleaseAssetPolicy::SinglePackage, false, false};
+            preset.symbols = ReleaseSymbolPolicy::SeparateArtifact;
+            preset.signing = signing ? ReleaseSigningPolicy::WhenSupported : ReleaseSigningPolicy::Disabled;
+            preset.notarizationRequired = false;
+            preset.includeLicensesAndNotices = true;
+            preset.includeReleaseNotes = false;
+            preset.updateEligible = false;
+            preset.patchEligible = false;
+            preset.eligibleDestinations = std::vector<ReleaseDestinationId>{};
+            preset.requiredCapabilities = std::vector<ReleaseCapabilityId>{};
+            const auto catalog = ReleaseProfileCatalog::Create({preset});
+            REQUIRE(catalog.HasValue());
+            auto profile = catalog.Value().Resolve({"server"}, {});
+            REQUIRE(profile.HasValue());
+            const auto temp = std::filesystem::temp_directory_path();
+            ReleasePreflightRequest request{.projectRoot = temp / "horo project source",
+                                            .projectId = "game",
+                                            .version = {GameProductVersion{{1, 2, 3, {}, {}}}, {"abc123"}},
+                                            .profile = std::move(profile).Value(),
+                                            .toolchainId = "clang-20",
+                                            .outputRoot = temp / "horo release output",
+                                            .requiredFreeBytes = 1024,
+                                            .credentials = {{178395}},
+                                            .signingSelected = signing};
+            const auto serialized = request.profile.SerializeCanonical();
+            const auto digest = ComputeSha256(std::as_bytes(std::span{serialized}));
+            const ReleasePreflightFacts facts{
+                .requestedProjectRoot = request.projectRoot,
+                .requestedOutputRoot = request.outputRoot,
+                .canonicalProjectRoot = request.projectRoot,
+                .canonicalOutputRoot = request.outputRoot,
+                .projectReadable = true,
+                .outputWritable = true,
+                .availableBytes = 2048,
+                .targetSupported = true,
+                .toolchainAvailable = true,
+                .currentVersion = request.version,
+                .sourceTreeDigest = {{1}},
+                .dependencyLockDigest = {{2}},
+                .profileDigest = digest,
+                .toolchainDigest = {{4}},
+                .policyDigest = {{5}},
+                .availableCredentials = {{178395}},
+                .releaseNotesSnapshot =
+                    R"json({"schemaVersion":1,"product":"game","version":"1.2.3","locale":"en-US","date":"2026-09-26","sections":[{"category":"Added","items":["Server."]}],"markdown":"## [1.2.3] — 2026-09-26\n\n### Added\n- Server.\n"})json"};
+            auto outcome = PreflightRelease(request, facts);
+            INFO((outcome.issues.empty() ? "" : outcome.issues.front().message));
+            REQUIRE(outcome.plan);
+            return std::move(*outcome.plan);
+        }
+
+        /** @brief Freeze only the approved dedicated role and runtime outputs. */
+        NetworkServerReleaseInput ServerInput(Package &server, const ReleaseExecutionPlan &plan) {
+            server.target.product.supportedRoles = server.target.inventory.supportedRoles = NetworkProjectRoleSet::DedicatedServer;
+            return {.plan = plan,
+                    .network = server.Input(),
+                    .candidate = server.data.candidate,
+                    .executable = server.data.artifacts.front(),
+                    .archive = server.data.artifacts.back(),
+                    .gameplay = {"game.modules", 1, R"({"revision":14})"},
+                    .scene = {"game.scenes", 1, R"({"entry":71})"},
+                    .notices = {
+                        {"notices/runtime.txt", ReleaseArtifactRole::Notice, 4, ComputeSha256(std::as_bytes(std::span{"note", 4}))}}};
+        }
+
+        TEST_CASE("Dedicated server release binds the preflight, approved binaries and content to one verified tree",
+                  "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            StagedPackage tree(server);
+            const auto plan = ServerPlan();
+            auto input = ServerInput(server, plan);
+            const auto assembled = AssembleNetworkServerManifest(input);
+            REQUIRE(assembled.HasValue());
+            tree.manifest = assembled.Value();
+            const auto &data = tree.manifest.Data();
+            CHECK(data.frozen == plan.Identities());
+            CHECK(data.runtimeFeatures == std::vector<std::string>{"network"});
+            CHECK(data.extensions.size() == 5);
+            CHECK(tree.manifest.CanonicalJson().find("horo project source") == std::string::npos);
+            CHECK(tree.manifest.CanonicalJson().find("178395") == std::string::npos);
+            const auto product = std::ranges::find(data.extensions, "horo.network.product", &ReleaseManifestExtension::name);
+            REQUIRE(product != data.extensions.end());
+            auto parsed = ParseNetworkProductCapabilityManifest(product->canonicalJson);
+            REQUIRE(parsed.HasValue());
+            CHECK(parsed.Value().supportedRoles == NetworkProjectRoleSet::DedicatedServer);
+            const auto launch = std::ranges::find(data.extensions, "horo.network.server", &ReleaseManifestExtension::name);
+            REQUIRE(launch != data.extensions.end());
+            CHECK(launch->canonicalJson ==
+                  R"({"entryPoint":"bin/game","gameplay":"game.modules","role":"dedicated","scene":"game.scenes"})");
+            REQUIRE(std::filesystem::create_directory(tree.root / "notices"));
+            tree.Write(tree.root / "notices/runtime.txt", "note");
+            tree.Write(tree.root / ReleaseManifestFilename, tree.manifest.CanonicalJson());
+            ArchiveCheck archive;
+            const auto verified = tree.Verify(archive);
+            REQUIRE(verified.HasValue());
+            REQUIRE(VerifyNetworkServerArtifact(input, verified.Value()).HasValue());
+            SECTION("scene declaration changed") {
+                input.scene.canonicalJson = R"({"entry":72})";
+            }
+            SECTION("unlisted presentation binary") {
+                tree.Write(tree.root / "bin/editor", "extra");
+            }
+            SECTION("archive bytes changed") {
+                tree.Write(tree.root / "assets.horo", "other");
+            }
+            SECTION("explicitly added runtime capability") {
+                input.additionalFeatures = {"audio"};
+            }
+            RequireError(VerifyNetworkServerArtifact(input, verified.Value()), NetworkErrors::NetworkTargetManifestInvalid);
+        }
+
+        TEST_CASE("Dedicated server assembly rejects incomplete or conflicting role inputs", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan(false, false);
+            auto input = ServerInput(server, plan);
+            SECTION("invalid provider count") {
+                server.target.product.providerCount = MaximumNetworkTargetProviders + 1;
+            }
+            SECTION("mislabelled duplicate owner evidence") {
+                input.gameplay = input.scene;
+            }
+            SECTION("mixed client inventory") {
+                server.target.inventory.supportedRoles = server.target.product.supportedRoles = server.target.project.SupportedRoles();
+            }
+            SECTION("legacy empty scene") {
+                input.scene.canonicalJson = "{}";
+            }
+            SECTION("missing gameplay declaration") {
+                input.gameplay.canonicalJson = "null";
+            }
+            SECTION("feature injected as archive") {
+                input.archive.path = "content/editor.horo";
+            }
+            SECTION("required launcher missing") {
+                input.executable.size = 0;
+            }
+            SECTION("misclassified launcher") {
+                input.executable.role = ReleaseArtifactRole::Notice;
+            }
+            SECTION("runtime library outside profile") {
+                input.libraries = {{"bin/gui", ReleaseArtifactRole::Binary, 2, Sha256Digest{{2}}}};
+            }
+            SECTION("symbols cannot accompany the runtime") {
+                input.notices.push_back({"symbols/server", ReleaseArtifactRole::Symbols, 2, Sha256Digest{{1}}});
+            }
+            SECTION("selected notice missing") {
+                input.notices.clear();
+            }
+            SECTION("no signing selected") {
+                input.signing = ReleaseManifestSigning{"test", "issuer", "id", Sha256Digest{{1}}};
+            }
+            SECTION("provider absent") {
+                server.target.host.providers[0].installed = false;
+            }
+            SECTION("extra server claim") {
+                input.additionalEvidence = {{"horo.network.future", 1, "{}"}};
+            }
+            CHECK(AssembleNetworkServerManifest(input).HasError());
+        }
+
+        TEST_CASE("Dedicated server metadata is stable across provider and library collection order", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan();
+            auto input = ServerInput(server, plan);
+            auto &target = server.target;
+            target.product.providerCount = target.inventory.providerCount = 2;
+            auto extra = target.product.providers[0];
+            extra.id = NetworkTransportProviderId::Create(3).Value();
+            target.product.providers[1] = target.inventory.providers[1] = extra;
+            input.libraries = {{"bin/extra.so", ReleaseArtifactRole::Binary, 3, Sha256Digest{{2}}},
+                               {"bin/runtime.so", ReleaseArtifactRole::Binary, 4, Sha256Digest{{3}}}};
+            const auto initial = AssembleNetworkServerManifest(input);
+            REQUIRE(initial.HasValue());
+            std::ranges::reverse(input.libraries);
+            std::swap(target.product.providers[0], target.product.providers[1]);
+            const auto reordered = AssembleNetworkServerManifest(input);
+            REQUIRE(reordered.HasValue());
+            CHECK(initial.Value().Digest() == reordered.Value().Digest());
+        }
+
+        TEST_CASE("Dedicated server assembly honors selected signing before freezing metadata", "[network][release][server]") {
+            Package server(NetworkProjectRole::DedicatedServer);
+            const auto plan = ServerPlan(true);
+            auto input = ServerInput(server, plan);
+            CHECK(AssembleNetworkServerManifest(input).HasError());
+            input.signing = ReleaseManifestSigning{"test", "issuer", "id", Sha256Digest{{1}}};
+            input.libraries = {{"bin/network.so", ReleaseArtifactRole::Binary, 42, Sha256Digest{{2}}}};
+            const auto result = AssembleNetworkServerManifest(input);
+            REQUIRE(result.HasValue());
+            CHECK(result.Value().Data().signing == input.signing);
+            CHECK(result.Value().Artifacts().size() == 4);
+        }
 
         TEST_CASE("Network compatibility smoke pins both artifact trees across verification order", "[network][schema][release][pair]") {
             Package client(NetworkProjectRole::Client);

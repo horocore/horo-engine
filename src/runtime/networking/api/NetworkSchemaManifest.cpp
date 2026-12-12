@@ -246,8 +246,7 @@ namespace Horo::Network {
                 return Invalid<std::string>();
             if (UnsupportedRpc(rpcs_, input).IsValid())
                 return Result<std::string>::Failure(MakeError(NetworkErrors::TransportDeliveryUnsupported));
-            auto product = input.product;
-            std::ranges::sort(std::span{product.providers}.first(product.providerCount), {}, &NetworkPackagedTransport::id);
+            const auto &product = input.product;
             const auto encoded = SerializeNetworkProductCapabilityManifest(product);
             if (encoded.HasError())
                 return Result<std::string>::Failure(encoded.ErrorValue());
