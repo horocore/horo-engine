@@ -1648,6 +1648,8 @@ def require_headless_xr(name, properties):
         raise ValueError(f"Missing XR test properties: {name}")
     if any(prop.get("name") == "DISABLED" and prop.get("value") for prop in properties):
         raise ValueError(f"Disabled XR test: {name}")
+    if any(prop.get("name") in ("WILL_FAIL", "PASS_REGULAR_EXPRESSION") and prop.get("value") for prop in properties):
+        raise ValueError(f"XR test overrides process exit status: {name}")
     labels = next((prop.get("value") for prop in properties if prop.get("name") == "LABELS"), None)
     if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
         raise ValueError(f"Missing headless XR labels: {name}")
@@ -1665,6 +1667,15 @@ def xr_registration(test, suites, standalone):
     command = test.get("command")
     if not isinstance(command, list) or not command or not isinstance(command[0], str) or not command[0]:
         raise ValueError(f"Missing XR test command: {name}")
+    executable = command[0].replace("\\", "/").rsplit("/", 1)[-1]
+    if executable not in (suite, suite + ".exe"):
+        raise ValueError(f"Wrong XR test executable: {name}")
+    # Mirror CatchAddTests.cmake. A bare comma is a filter union, not one literal test name.
+    for delimiter in "\\,[];":
+        case = case.replace(delimiter, "\\" + delimiter)
+    expected_args = [] if name in standalone else [case]
+    if command[1:] != expected_args:
+        raise ValueError(f"Unexpected XR test arguments: {name}")
     return name
 
 

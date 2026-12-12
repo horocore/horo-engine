@@ -16,7 +16,7 @@ def workspace(tmp_path, monkeypatch):
 def reports(required):
     names = [*required.values(), "HoroXRCoreTests::Additional case"]
     discovery = {"tests": [
-        {"name": name, "command": ["test", name],
+        {"name": name, "command": name.split("::", 1),
          "properties": [{"name": "LABELS", "value": ["headless", "xr"]}]}
         for name in names
     ]}
@@ -130,3 +130,45 @@ def test_foundation_rejects_unexecuted_public_consumer():
     consumer = next(case for case in suite if case.get("name") == "HoroXRFakeRuntimePublicHeaderConsumer")
     consumer.set("status", "notrun")
     assert verify(discovery, suite, "qualify-xr-foundation") == 1
+
+
+@pytest.mark.parametrize("command", [
+    ["HoroXRCoreTests", "Other case"],
+    ["HoroXRRuntimeTests", "Additional case"],
+    ["HoroXRCoreTests"],
+    ["HoroXRCoreTests", "Additional case", "--list-tests"],
+    ["HoroXRCoreTests", None],
+])
+def test_registration_cannot_substitute_a_different_command_or_filter(evidence, command):
+    discovery, suite = evidence
+    discovery["tests"][-1]["command"] = command
+    assert verify(discovery, suite) == 1
+
+
+@pytest.mark.parametrize("executable", ["/build/tests/HoroXRCoreTests", r"C:\build\Debug\HoroXRCoreTests.exe"])
+def test_accept_native_catch_filters_with_escaped_delimiters(evidence, executable):
+    discovery, suite = evidence
+    name = r"HoroXRCoreTests::Left, right [hand]; path\step"
+    discovery["tests"][-1].update(name=name, command=[executable, r"Left\, right \[hand\]\; path\\step"])
+    suite[0].set("name", name)
+    assert verify(discovery, suite) == 0
+
+
+@pytest.mark.parametrize("command", [
+    ["HoroXRCoreTests"], ["HoroXRFakeRuntimePublicHeaderConsumer", "--help"],
+])
+def test_public_shutdown_requires_the_actual_standalone_command(command):
+    discovery, suite = reports(dev.XR_FOUNDATION_EVIDENCE)
+    public = next(test for test in discovery["tests"] if test["name"] == dev.XR_FOUNDATION_EVIDENCE["public shutdown"])
+    public["command"] = command
+    assert verify(discovery, suite, "qualify-xr-foundation") == 1
+
+
+@pytest.mark.parametrize("prop", [
+    {"name": "WILL_FAIL", "value": True},
+    {"name": "PASS_REGULAR_EXPRESSION", "value": ["started"]},
+])
+def test_headless_evidence_requires_a_successful_process_exit(evidence, prop):
+    discovery, suite = evidence
+    discovery["tests"][0]["properties"].append(prop)
+    assert verify(discovery, suite) == 1
