@@ -2175,3 +2175,25 @@ operation evidence before any staging callback. Existing call expressions remain
 valid; callers retaining function/member pointers must update these parameter
 types and rebuild. Runtime checkpoint regressions and the staged public-header
 consumer qualify these signatures. Archive formats and metadata are unchanged.
+
+### Frame budget qualification
+
+Build `HoroSaveFrameBudgetBenchmark` with tests enabled. Run the executable on the target
+machine with `--max-capture-ns=N` and `--max-activation-ns=N` using the product's
+nanosecond limits. Omitted time limits record observations only. CTest also checks that
+each zero limit independently rejects the workload. Exit code 1 indicates a budget
+violation and 2 indicates invalid arguments or a broken fixture.
+
+Each run reports the platform, configuration and peak over nine iterations for a
+4 KiB, 1 MiB and 16 MiB canonical record. The comparison copies all bytes into a fresh
+vector. The capture measurement pins an already published immutable generation. It
+excludes constructing the page table and publishing world changes. Detached restore
+preparation copies the segments into a candidate. Activation measures the transaction
+including its final generation check and swap. Every activated image must match the
+reference copy. The thread-local C++ allocation probe allows one allocation per pin
+and zero during activation, with the reference copy as a positive control.
+
+Retain the raw output with the build revision and hardware description. Use the same
+hardware and configuration for comparisons. These measurements cover the owner
+boundary for one participant. File, compression, migration, cloud and whole-frame
+latencies require separate measurements.

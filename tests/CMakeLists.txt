@@ -2955,6 +2955,19 @@ add_executable(HoroHostObservabilityTests
 )
 target_compile_features(HoroHostObservabilityTests PRIVATE cxx_std_20)
 target_link_libraries(HoroHostObservabilityTests PRIVATE HoroEngine::Application Threads::Threads)
+add_executable(HoroSaveFrameBudgetBenchmark benchmarks/SaveFrameBudgetBenchmark.cpp)
+target_compile_features(HoroSaveFrameBudgetBenchmark PRIVATE cxx_std_20)
+target_compile_definitions(HoroSaveFrameBudgetBenchmark PRIVATE
+    SAVE_BENCH_PLATFORM="${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}"
+    SAVE_BENCH_CONFIG="$<CONFIG>")
+target_link_libraries(HoroSaveFrameBudgetBenchmark PRIVATE HoroEngine::Runtime)
+add_test(NAME HoroSaveFrameBudgetBenchmark COMMAND HoroSaveFrameBudgetBenchmark)
+add_test(NAME HoroSaveFrameBudgetRejection
+    COMMAND ${CMAKE_COMMAND} -DBENCHMARK=$<TARGET_FILE:HoroSaveFrameBudgetBenchmark>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/HoroSaveFrameBudgetRejection.cmake)
+set_tests_properties(HoroSaveFrameBudgetBenchmark HoroSaveFrameBudgetRejection
+    PROPERTIES LABELS "unit;save;benchmark")
+
 add_executable(HoroSaveTelemetryDisabledBenchmark benchmarks/SaveTelemetryDisabledBenchmark.cpp)
 target_compile_features(HoroSaveTelemetryDisabledBenchmark PRIVATE cxx_std_20)
 target_link_libraries(HoroSaveTelemetryDisabledBenchmark PRIVATE HoroEngine::Runtime)
