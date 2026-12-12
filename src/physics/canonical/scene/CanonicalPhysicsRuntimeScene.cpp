@@ -600,8 +600,17 @@ namespace Horo::Physics::Detail {
     }
 
     namespace {
-        Result<CanonicalConstraintCreation> ConstraintCreation(const CanonicalConstraintBodies &bodies,
-                                                               const PhysicsConstraintDescriptor &descriptor, const JPH::Body &first,
+        /** @brief Resolve local anchors from the locked body's current origin, independent of its original pose and COM offset. */
+        [[nodiscard]] PhysicsPose CurrentAnchorFrame(const JPH::Body &body, const PhysicsPose &local) noexcept {
+            const auto position = body.GetPosition();
+            const auto rotation = body.GetRotation();
+            const PhysicsPose pose{{position.GetX(), position.GetY(), position.GetZ()},
+                                   {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()}};
+            return ComposePhysicsPose(pose, local);
+        }
+
+        /** @brief Preserve exact replay witnesses or capture both live frames at the joint creation fence. */
+        Result<CanonicalConstraintCreation> ConstraintCreation(const PhysicsConstraintDescriptor &descriptor, const JPH::Body &first,
                                                                const JPH::Body &second, const CanonicalConstraintCreation *recorded) {
             if (recorded) {
                 auto current = ReadCanonicalPhysicsStateFpControl();
@@ -611,10 +620,14 @@ namespace Horo::Physics::Detail {
                     return Result<CanonicalConstraintCreation>::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
                 return Result<CanonicalConstraintCreation>::Success(*recorded);
             }
-            const auto firstFrame = ComposePhysicsPose(bodies.first->pose, descriptor.first.localFrame);
+            const auto firstFrame = CurrentAnchorFrame(first, descriptor.first.localFrame);
+            const auto *anchor = std::get_if<PhysicsBodyAnchor>(&descriptor.second);
             const auto secondFrame =
-                bodies.second ? ComposePhysicsPose(bodies.second->pose, std::get<PhysicsBodyAnchor>(descriptor.second).localFrame)
-                              : std::get<PhysicsWorldAnchor>(descriptor.second).frame;
+                anchor ? CurrentAnchorFrame(second, anchor->localFrame) : std::get<PhysicsWorldAnchor>(descriptor.second).frame;
+            if (auto valid = ValidatePhysicsPose(firstFrame); valid.HasError())
+                return Result<CanonicalConstraintCreation>::Failure(valid.ErrorValue());
+            if (auto valid = ValidatePhysicsPose(secondFrame); valid.HasError())
+                return Result<CanonicalConstraintCreation>::Failure(valid.ErrorValue());
             return CaptureCanonicalConstraintCreation(first, second, firstFrame, secondFrame);
         }
 
@@ -645,7 +658,7 @@ namespace Horo::Physics::Detail {
                 return Prepared::Failure(locks.ErrorValue());
 
             auto &secondNative = second ? secondLock.GetBody() : JPH::Body::sFixedToWorld;
-            auto creation = ConstraintCreation(bodies, descriptor, firstLock.GetBody(), secondNative, recorded);
+            auto creation = ConstraintCreation(descriptor, firstLock.GetBody(), secondNative, recorded);
             if (creation.HasError())
                 return Prepared::Failure(creation.ErrorValue());
             auto nativeConstraint =
