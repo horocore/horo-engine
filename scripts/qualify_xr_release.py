@@ -202,6 +202,7 @@ def verify_interaction_report(review: dict, evidence: Evidence, artifacts: Revie
             "Unsupported interaction report schema")
     require(report["sourceRevision"] == review["sourceRevision"], "Interaction report is from another source revision")
     require(report["evidenceLevel"] == review["evidenceLevel"], "Interaction report evidence level differs from its review")
+    require(report["evidenceLevel"] != "StaticContract", "Static contracts cannot prove interaction scenario execution")
     scenarios = fields(report["scenarios"], INTERACTION_SCENARIOS, "interaction qualification scenarios")
     observations = set()
     for name, value in sorted(scenarios.items()):

@@ -130,7 +130,9 @@ Prepare a version 1 JSON matrix with these fields.
 | `tuples` | An array of rows with a unique `id`, planning `category`, and named `owner`. Each row also has an explicit `releaseClaim` boolean, a `declaration`, a `requiredOptionalChecks` array and a `recordSha256`. |
 
 The interaction review references a JSON report with integer `schemaVersion`
-1 and the review's exact `sourceRevision` and `evidenceLevel`. Its `scenarios`
+1 and the review's exact `sourceRevision` and `evidenceLevel`. Use
+`DeterministicFake` for headless tests with fakes. A `StaticContract` review
+cannot establish that the interaction scenarios ran. The `scenarios`
 object contains `ray`, `directTouch`, `worldSpaceUi`, `locomotion`,
 `reducedMotion`, `trackingLoss`, `captureCancellation`, `invalidTeleport`,
 `sessionRestart`, `unsupportedInteraction`, and `shutdown`. Each scenario

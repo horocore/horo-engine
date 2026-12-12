@@ -154,6 +154,17 @@ def test_reference_pair_and_optional_planning_owner(release):
     assert "XR 1.0 matrix evidence passed" in result.stdout
 
 
+def test_interaction_review_requires_executed_scenarios(release):
+    matrix, evidence = release
+    matrix["reviews"]["interaction"]["evidenceLevel"] = "StaticContract"
+    store_interaction_report(matrix, evidence)
+
+    result = run_matrix(release)
+    assert result.returncode == 1
+    assert "interaction (xr-interaction): Static contracts cannot prove interaction scenario execution" in result.stderr
+    assert "XR 1.0 matrix evidence passed" not in result.stdout
+
+
 @pytest.mark.parametrize(("change", "reason"), [
     ("missing-scenario", "Unexpected fields in interaction qualification scenarios"),
     ("blocked-scenario", "Interaction scenario trackingLoss has no passing evidence"),
