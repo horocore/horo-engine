@@ -149,21 +149,28 @@ namespace Horo::Editor {
 
     /** @copydoc AccessibilityContrastView::StartControlInspection */
     void AccessibilityContrastView::StartControlInspection() {
-        controlCaptureUnavailable_ = true;
+        inspectionStartFrame_ = ImGui::GetFrameCount();
+        controlBinding_ = Detail::EditorControlMetadataCapture::CurrentBinding();
+        controlCaptureUnavailable_ = false;
+        if (controlBinding_.context)
+            return;
         try {
             auto capture = std::make_unique<Detail::EditorControlMetadataCapture>();
-            if (!capture->Bind(ImGui::GetCurrentContext()))
+            if (capture->Bind(ImGui::GetCurrentContext())) {
+                controlBinding_ = Detail::EditorControlMetadataCapture::CurrentBinding();
+                controlCapture_ = std::move(capture);
                 return;
-            controlCapture_ = std::move(capture);
-            controlCaptureUnavailable_ = false;
+            }
         } catch (const std::bad_alloc &) {
             // The inspection is optional; allocation failure must leave the workspace usable.
         }
+        controlCaptureUnavailable_ = true;
     }
 
     /** @copydoc AccessibilityContrastView::ResetControlInspection */
     void AccessibilityContrastView::ResetControlInspection() noexcept {
         controlCapture_.reset();
+        controlBinding_ = {};
         focusHistory_ = {};
         controlCaptureUnavailable_ = false;
     }
@@ -171,18 +178,22 @@ namespace Horo::Editor {
     /** @copydoc AccessibilityContrastView::DrawControlInspection */
     void AccessibilityContrastView::DrawControlInspection(const AccessibilityContrastContext &context) {
         const auto &localization = context.localization;
-        const auto label = std::string{kTextScope.Text(localization, controlCapture_ ? "controls_stop" : "controls_start").c_str()} +
-                           "###ControlInspectionToggle";
+        const auto action = controlBinding_.context ? "controls_stop" : "controls_start";
+        const auto label = std::string{kTextScope.Text(localization, action).c_str()} + "###ControlInspectionToggle";
         if (Ui::Button({.label = label.c_str(), .font = context.fonts.sans})) {
-            if (controlCapture_)
+            if (controlBinding_.context)
                 ResetControlInspection();
             else
                 StartControlInspection();
         }
         if (controlCaptureUnavailable_)
             ImGui::TextWrapped("%s", kTextScope.Text(localization, "controls_unavailable").c_str());
-        if (controlCapture_) {
-            DrawControlInspectionFrame(context, controlCapture_->Frame());
+        if (controlBinding_.context) {
+            if (Detail::EditorControlMetadataCapture::CurrentBinding() != controlBinding_) {
+                ResetControlInspection();
+                return;
+            }
+            DrawControlInspectionFrame(context, Detail::CurrentEditorControlMetadata());
             DrawControlFocusHistory(context);
         }
     }
@@ -192,8 +203,8 @@ namespace Horo::Editor {
                                                                const Detail::EditorControlMetadataFrame &frame) {
         const auto &localization = context.localization;
         using enum Detail::EditorControlMetadataStatus;
-        // Binding starts during this panel's draw. The first frame missed controls drawn before it.
-        if (frame.status == NoFrame || frame.sequence == 1) {
+        // Exclude both pre-opt-in host evidence and the frame in which inspection began.
+        if (frame.status == NoFrame || ImGui::GetFrameCount() - inspectionStartFrame_ < 2) {
             ImGui::TextWrapped("%s", kTextScope.Text(localization, "controls_waiting").c_str());
             return;
         }

@@ -159,7 +159,7 @@ namespace Horo::Editor {
         void DrawControlInspectionFrame(const AccessibilityContrastContext &context, const Detail::EditorControlMetadataFrame &frame);
         /** @brief Shows the recent focus transitions without persisting any captured text. */
         void DrawControlFocusHistory(const AccessibilityContrastContext &context) const;
-        /** @brief Starts the context-local capture, or reports that its owner is unavailable. */
+        /** @brief Borrows the host capture or starts one for a standalone view. */
         void StartControlInspection();
         /** @brief Releases captured frame data when the tool stops being presented. */
         void ResetControlInspection() noexcept;
@@ -169,6 +169,8 @@ namespace Horo::Editor {
         int previewSelection_{};
         bool previewRejected_{};
         std::unique_ptr<Detail::EditorControlMetadataCapture> controlCapture_;
+        Detail::EditorControlMetadataBinding controlBinding_;
+        int inspectionStartFrame_{};
         EditorControlFocusHistory focusHistory_;
         bool controlCaptureUnavailable_{};
     };

@@ -41,6 +41,13 @@ namespace Horo::Editor::Detail {
         bool valueRedacted{};
     };
 
+    /** @brief Context-local hook identity for comparing capture lifetimes without retaining the capture. */
+    struct EditorControlMetadataBinding final {
+        const ImGuiContext *context{};
+        std::uint32_t hook{};
+        bool operator==(const EditorControlMetadataBinding &) const noexcept = default;
+    };
+
     /** @brief Call-duration immutable observations; valid until the next completed frame or capture retirement.
      * @details These facts are not UiAccessibilitySnapshot or presentation evidence. Focus is observed from ImGui,
      * never independently stored or changed. Runtime UI still owns semantic identity, audience and native action admission.
@@ -73,6 +80,9 @@ namespace Horo::Editor::Detail {
         ~EditorControlMetadataCapture();
         EditorControlMetadataCapture(const EditorControlMetadataCapture &) = delete;
         EditorControlMetadataCapture &operator=(const EditorControlMetadataCapture &) = delete;
+        /** @brief Identifies the current context's capture even before the first frame completes.
+         * @return Identity valid only for equality checks, or an empty binding without a capture. */
+        [[nodiscard]] static EditorControlMetadataBinding CurrentBinding() noexcept;
         /** @brief Binds an actual context without replacing another capture or foreign user data.
          * @param context Actual framework context, or null for a headless host.
          * @return True only when this capture is bound. Rebinding revokes the previous context's observation hooks.

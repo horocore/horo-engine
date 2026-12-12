@@ -205,6 +205,14 @@ namespace Horo::Editor::Detail {
         Unbind();
     }
 
+    /** @copydoc EditorControlMetadataCapture::CurrentBinding */
+    EditorControlMetadataBinding EditorControlMetadataCapture::CurrentBinding() noexcept {
+        const auto *capture = BoundCapture(ImGui::GetCurrentContext());
+        if (!capture)
+            return {};
+        return {capture->storage_->context, capture->storage_->hooks.front()};
+    }
+
     /** @copydoc EditorControlMetadataCapture::Bind */
     bool EditorControlMetadataCapture::Bind(ImGuiContext *const context) {
         if (storage_->context == context && context && BoundCapture(context) == this)

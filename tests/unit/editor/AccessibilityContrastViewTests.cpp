@@ -7,6 +7,7 @@
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <imgui_internal.h>
 #include <limits>
@@ -181,8 +182,15 @@ namespace Horo::Editor {
         };
 
         using enum Detail::EditorControlMetadataStatus;
+        Detail::EditorControlMetadataCapture host;
+        const bool hosted = GENERATE(false, true);
+        CAPTURE(hosted);
+        if (hosted) {
+            REQUIRE(host.Bind(ImGui::GetCurrentContext()));
+            static_cast<void>(draw(true));
+        }
         CHECK(draw().find("Inspect editor controls") != std::string::npos);
-        CHECK(Detail::CurrentEditorControlMetadata().status == NoFrame);
+        CHECK(Detail::CurrentEditorControlMetadata().status == (hosted ? Complete : NoFrame));
         auto &windows = ImGui::GetCurrentContext()->Windows;
         const auto child = std::ranges::find_if(windows, [](const ImGuiWindow *window) {
             return window->Active && std::string_view{window->Name}.find("##ContrastInspection") != std::string_view::npos;
@@ -201,8 +209,25 @@ namespace Horo::Editor {
         CHECK(inspection.find("Shared controls observed") != std::string::npos);
         CHECK(inspection.find("Focused control QA control") != std::string::npos);
 
+        if (hosted) {
+            const auto prior = host.Frame().sequence;
+            REQUIRE(host.Bind(ImGui::GetCurrentContext()));
+            CHECK(draw().find("Stop inspection") != std::string::npos);
+            CHECK(host.Frame().sequence == prior + 1);
+            SECTION("Withdrawal preserves the active host binding") {
+                const auto binding = Detail::EditorControlMetadataCapture::CurrentBinding();
+                view.Withdraw(nullptr);
+                CHECK(Detail::EditorControlMetadataCapture::CurrentBinding() == binding);
+            }
+            SECTION("A new host binding requires a fresh opt-in") {
+                host.Unbind();
+                REQUIRE(host.Bind(ImGui::GetCurrentContext()));
+                CHECK(draw().find("Focused control QA control") == std::string::npos);
+                CHECK(draw().find("Inspect editor controls") != std::string::npos);
+            }
+        }
         view.Withdraw(nullptr);
-        CHECK(Detail::CurrentEditorControlMetadata().status == NoFrame);
+        CHECK(Detail::CurrentEditorControlMetadata().status == (hosted ? Complete : NoFrame));
         CHECK(draw().find("Inspect editor controls") != std::string::npos);
     }
 
