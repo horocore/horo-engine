@@ -86,6 +86,49 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 1);
         }
 
+        TEST_CASE("Utility selector rejects nonfinite policy and resolves finite ties within both budgets",
+                  "[ai][decision-compiler][utility][qualification]") {
+            UtilityFixture fixture;
+            const auto source = UtilitySource();
+            const auto &authored = std::get<UtilityDecisionSource>(source.body).options;
+            std::array options{authored[1].option, authored[0].option};
+            options[0].considerations.front().invert = false;
+
+            SECTION("nonfinite coefficients cannot enter a selector") {
+                options[0].priority = GENERATE(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity());
+                CHECK(UtilitySelector::Capture(fixture.schema, options).HasError());
+            }
+            SECTION("equal scores select the lowest stable ID after complete reservation") {
+                const auto selector = UtilitySelector::Capture(fixture.schema, options);
+                REQUIRE(selector.HasValue());
+                const auto snapshot = fixture.blackboard->Snapshot();
+                REQUIRE(snapshot.HasValue());
+                std::array<UtilityScoreRecord, 3> evidence{};
+                const bool shortAgent = GENERATE(false, true);
+                AiWorkBudget agent{shortAgent ? 3U : 4U}, global{shortAgent ? 4U : 3U};
+                const auto deferred = selector.Value().Evaluate(snapshot.Value(), fixture.binding.agent, agent, global, evidence);
+                REQUIRE(deferred.HasValue());
+                CHECK(deferred.Value().budgetExhausted);
+                CHECK_FALSE(deferred.Value().selection);
+                CHECK(deferred.Value().evidenceWritten == 0);
+                CHECK(agent.Remaining() == (shortAgent ? 3U : 4U));
+                CHECK(global.Remaining() == (shortAgent ? 4U : 3U));
+
+                AiWorkBudget shared{4};
+                const auto evaluated = selector.Value().Evaluate(snapshot.Value(), fixture.binding.agent, shared, shared, evidence);
+                REQUIRE(evaluated.HasValue());
+                REQUIRE(evaluated.Value().selection);
+                CHECK(evaluated.Value().selection->option == options[1].id);
+                CHECK(evaluated.Value().selection->action == options[1].action);
+                CHECK(evaluated.Value().selection->score == 0.25);
+                CHECK(shared.Remaining() == 0);
+                CHECK(evaluated.Value().evidenceWritten == evidence.size());
+                CHECK(evaluated.Value().evidenceDropped == 1);
+                CHECK(evidence[0].option == options[1].id);
+                CHECK(evidence[2].option == options[0].id);
+            }
+        }
+
         TEST_CASE("Utility graph reserves host budgets before selection and emits bounded versioned score evidence",
                   "[ai][decision-compiler][utility]") {
             UtilityFixture fixture;
