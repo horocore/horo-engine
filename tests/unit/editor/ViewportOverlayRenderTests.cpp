@@ -149,7 +149,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
     const auto draw = [&] {
         gui.BeginFrame();
         ImGui::SetNextWindowPos({0, 0});
-        ImGui::SetNextWindowSize({228, 400});
+        ImGui::SetNextWindowSize({review.requiresCameraWarning ? 420.0F : 228.0F, 400});
         ImGui::Begin("Scene review test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
         const auto decision = DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization);
         ImGui::End();
@@ -182,9 +182,10 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
 
     SECTION("Spatial impact confirmation leaves the apply decision to a later frame") {
         review.requiresSpatialWarning = true;
+        review.requiresCameraWarning = GENERATE(false, true);
         review.transforms.push_back({12, "Camera and object position", {}, Horo::Math::Transform{.translation = {1, 0, 0}}});
         CHECK_FALSE(draw());
-        activate("confirm_spatial_impact");
+        activate(review.requiresCameraWarning ? "confirm_camera_impact" : "confirm_spatial_impact");
         const auto confirmation = draw();
         REQUIRE(confirmation);
         CHECK(confirmation->id == review.id);
@@ -194,7 +195,7 @@ TEST_CASE("Viewport scene review returns the explicit decision for the displayed
 
         review.impactConfirmed = true;
         CHECK_FALSE(draw());
-        activate("apply");
+        activate(review.requiresCameraWarning ? "apply_camera_changes" : "apply");
         const auto decision = draw();
         REQUIRE(decision);
         CHECK(decision->id == review.id);
@@ -298,6 +299,7 @@ TEST_CASE("Viewport scene review keeps localized approval labels legible at narr
     LocalizationService localization{LocaleTag{locale}};
     LoadViewportCatalog(localization, locale);
     AgentSceneReviewView review{.id = 41, .objectCount = 1, .requiresSpatialWarning = true, .workspaceIdentity = "workspace"};
+    review.requiresCameraWarning = GENERATE(false, true);
     ViewportSceneReviewScrollState scrollState;
     if (removal)
         review.removals.push_back({12, "Review target"});
@@ -314,8 +316,10 @@ TEST_CASE("Viewport scene review keeps localized approval labels legible at narr
         ImGui::SetNextWindowSize({width, 500});
         ImGui::Begin("Scaled scene approval", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
         const auto available = ImGui::GetContentRegionAvail().x;
-        const std::array keys{review.impactConfirmed ? "apply" : (removal ? "confirm_removal_impact" : "confirm_spatial_impact"),
-                              "discard"};
+        const char *primary = review.impactConfirmed ? "apply" : (removal ? "confirm_removal_impact" : "confirm_spatial_impact");
+        if (review.requiresCameraWarning)
+            primary = review.impactConfirmed ? "apply_camera_changes" : "confirm_camera_impact";
+        const std::array keys{primary, "discard"};
         ImGui::LogToBuffer();
         CHECK_FALSE(DrawViewportSceneReview(review, scrollState, gui.Fonts(), localization));
         const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};

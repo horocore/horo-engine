@@ -130,12 +130,15 @@ namespace Horo::Editor {
         }
         DrawSceneReviewDetails(review, fonts, localization);
         const bool confirmImpact = (review.requiresSpatialWarning || removesObjects) && !review.impactConfirmed;
+        // The warning at the top may be offscreen when keyboard navigation reaches the decision.
         const auto confirmationKey = removesObjects ? "confirm_removal_impact" : "confirm_spatial_impact";
+        const auto actionKey = review.requiresCameraWarning ? (confirmImpact ? "confirm_camera_impact" : "apply_camera_changes")
+                                                            : (confirmImpact ? confirmationKey : "apply");
         // Pending navigation input belongs to the review and workspace that presented the button.
         ImGui::PushID(review.workspaceIdentity.c_str());
         ImGui::PushID(static_cast<int>(review.id >> 32U));
         ImGui::PushID(static_cast<int>(review.id & 0xffffffffU));
-        const bool approved = DrawReviewAction(localization, confirmImpact ? confirmationKey : "apply", fonts);
+        const bool approved = DrawReviewAction(localization, actionKey, fonts);
         const bool rejected = DrawReviewAction(localization, "discard", fonts);
         ImGui::PopID();
         ImGui::PopID();

@@ -691,10 +691,12 @@ namespace Horo::Editor {
                 };
                 const auto genericWarning = compact(gui->localization.Get("editor", "workspace.viewport.agent_review.spatial_warning"));
                 const auto cameraWarning = compact(gui->localization.Get("editor", "workspace.local_agent.xr_edit_plan_camera_warning"));
-                const auto apply = "[" + compact(gui->localization.Get("editor", "workspace.viewport.agent_review.apply")) + "]";
-                const auto confirm =
-                    "[" + compact(gui->localization.Get("editor", "workspace.viewport.agent_review.confirm_spatial_impact")) + "]";
                 const bool cameraAffected = change == Change::Ancestor || change == Change::CameraRemoval;
+                const auto action = [&](const char *key) {
+                    return "[" + compact(gui->localization.GetScoped("editor", "workspace.viewport.agent_review", key)) + "]";
+                };
+                const auto apply = action(cameraAffected ? "apply_camera_changes" : "apply");
+                const auto confirm = action(cameraAffected ? "confirm_camera_impact" : "confirm_spatial_impact");
                 static_cast<void>(draw());
                 const auto pending = draw();
                 CHECK(pending.find(genericWarning) != std::string::npos);
