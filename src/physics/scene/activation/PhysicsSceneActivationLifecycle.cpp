@@ -129,6 +129,9 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsSceneActivationCandidate::Shutdown */
     void PhysicsSceneActivationCandidate::Shutdown() noexcept {
+        // Keep both worlds and their binding tables intact if Physics cannot retire at this boundary.
+        if (physics_ && !physics_->CanShutdown())
+            return;
         published_ = false;
         if (structuralState_)
             structuralState_->closed = true;

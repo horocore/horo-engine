@@ -829,6 +829,9 @@ namespace Horo::Physics {
             ~QuarantineSink() = default;
         };
 
+        /** @brief Allows owner-thread shutdown outside a fixed step, including failed worlds and rollback. */
+        [[nodiscard]] bool CanShutdown() const noexcept;
+
         /** @brief Binds aggregate scene tables to native quarantine retirement on the
          * owner thread. */
         void SetQuarantineSink(QuarantineSink &sink) const noexcept;
