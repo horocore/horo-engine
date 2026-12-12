@@ -182,7 +182,7 @@ namespace Horo::Runtime::Ui {
                     break;
                 case ActionKind::Select:
                 case ActionKind::ClearSelection:
-                    admitted = node.hasSelection && AllowsSelection(node.role);
+                    admitted = node.hasSelection && node.selection.mode != UiAccessibilitySelectionMode::None && AllowsSelection(node.role);
                     break;
                 case ActionKind::Dismiss:
                     admitted = AllowsDismiss(node.role);
@@ -208,7 +208,7 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::Selected) && !AllowsSelected(node.role))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
-            if (node.state.Has(UiAccessibilityStateFlag::Selected) && !node.hasSelection)
+            if (node.state.Has(UiAccessibilityStateFlag::Selected) != (node.hasSelection && node.selection.selected))
                 return Failure<void>(UiErrors::AccessibilitySelectionInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::Expanded) && !AllowsExpanded(node.role))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);

@@ -291,6 +291,41 @@ namespace Horo::Runtime::Ui {
                                                           static_cast<std::uint32_t>(UiAccessibilityProperty::Relations)));
         }
 
+        TEST_CASE("Clearing an accessible text field preserves an explicit empty value and its provenance",
+                  "[runtime_ui][accessibility][changes]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree, 3);
+            auto publisher = MakePublisher(tree);
+            ProjectionFixture fixture;
+            auto &field = fixture.nodes[3];
+            field.actions = {};
+            field.role = UiAccessibilityRole::TextField;
+            field.value = {UiAccessibilityValueKind::Text, true, 42, 3.5, {"Hello", UiAccessibilityTextSource::UserContent}};
+            const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+            REQUIRE(publisher.Publish(first).HasValue());
+
+            field.value.text.text = {};
+            const auto cleared = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+            const auto &value = cleared.Nodes().back().value;
+            CHECK(value.IsValid());
+            CHECK(value.text.IsPresent());
+            CHECK(value.text.source == UiAccessibilityTextSource::UserContent);
+            CHECK(cleared.Text(value.text).empty());
+            CHECK_FALSE(value.boolean);
+            CHECK(value.integer == 0);
+            CHECK(value.number == 0.0);
+            CHECK(first.Text(first.Nodes().back().value.text) == "Hello");
+            REQUIRE(publisher.Publish(cleared).HasValue());
+            REQUIRE(publisher.Changes().size() == 1);
+            CHECK(publisher.Changes().front().properties == static_cast<std::uint32_t>(UiAccessibilityProperty::Value));
+
+            field.value.text.source = UiAccessibilityTextSource::ResolvedMessage;
+            const auto changed = extractor.Extract(tree, Descriptor(tree, 3), fixture.View()).Value();
+            REQUIRE(publisher.Publish(changed).HasValue());
+            REQUIRE(publisher.Changes().size() == 1);
+            CHECK(publisher.Changes().front().properties == static_cast<std::uint32_t>(UiAccessibilityProperty::Value));
+        }
+
         TEST_CASE("Runtime UI typed values compare active alternatives", "[runtime_ui][accessibility][changes]") {
             auto tree = MakeTree();
             auto extractor = MakeExtractor(tree);

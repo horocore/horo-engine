@@ -50,7 +50,7 @@ namespace Horo::Runtime::Ui::UiErrors {
                                                             ErrorCode{"runtime_ui.accessibility.selection_invalid"},
                                                             ErrorSeverity::Error,
                                                             "The Runtime UI accessibility selection metadata is invalid.",
-                                                            "Provide a declared selection mode and an item index within its bounded count.",
+                                                            "Align the selected flag, selection mode, item index and bounded count.",
                                                             false,
                                                             true};
     /** @copydoc AccessibilityTextInvalid */

@@ -409,6 +409,47 @@ namespace Horo::Runtime::Ui {
             RequireError(ValidateUiAccessibilityActionRequest(snapshot, stale), UiErrors::AccessibilityActionStale);
         }
 
+        TEST_CASE("Accessible selection actions require coherent state and an active selection model",
+                  "[runtime_ui][accessibility][selection]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            ProjectionFixture fixture;
+            auto &item = fixture.nodes[3];
+            item.role = UiAccessibilityRole::TabItem;
+            item.hasSelection = true;
+            item.selection = {UiAccessibilitySelectionMode::Single, false, 0, 2};
+            auto &action = fixture.contributedActions.front();
+            action.kind = UiAccessibilityActionKind::Select;
+            const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View());
+            REQUIRE(first.HasValue());
+
+            const auto *error = &UiErrors::AccessibilitySelectionInvalid;
+            SECTION("selected flag without a selected item") {
+                item.state = UiAccessibilityStateFlag::Selected;
+            }
+            SECTION("selected item without its state flag") {
+                item.selection.selected = true;
+            }
+            SECTION("selection model explicitly disabled") {
+                item.selection = {};
+                error = &UiErrors::AccessibilityActionInvalid;
+            }
+            SECTION("clear selection with no model") {
+                item.selection = {};
+                action.kind = UiAccessibilityActionKind::ClearSelection;
+                error = &UiErrors::AccessibilityActionInvalid;
+            }
+            RequireError(ValidateUiAccessibilityNodeInput(item), *error);
+            RequireError(extractor.Extract(tree, Descriptor(tree, 2), fixture.View()), *error);
+            item.state = UiAccessibilityStateFlag::Selected;
+            item.selection = {UiAccessibilitySelectionMode::Multiple, true, 1, 2};
+            action.kind = UiAccessibilityActionKind::ClearSelection;
+            const auto next = extractor.Extract(tree, Descriptor(tree, 2), fixture.View());
+            REQUIRE(next.HasValue());
+            CHECK(next.Value().Nodes().back().selection.selected);
+            CHECK_FALSE(first.Value().Nodes().back().selection.selected);
+        }
+
         TEST_CASE("Accessibility slider requests respect the published inclusive range", "[runtime_ui][accessibility][actions]") {
             auto tree = MakeTree();
             auto extractor = MakeExtractor(tree);
