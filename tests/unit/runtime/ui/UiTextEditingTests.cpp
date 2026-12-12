@@ -176,11 +176,23 @@ namespace Horo::Runtime::Ui {
     TEST_CASE("Validation is applied atomically to the complete draft and initial owner values", "[runtime_ui][text_edit]") {
         UiTextEditPolicy policy;
         policy.validation = UiTextValidation::SingleLine;
-        for (std::string_view separator : {"\n", "\r", "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"}) {
+        for (std::string_view separator : {"\n", "\r", "\r\n", "\v", "\f", "\xc2\x85", "\xe2\x80\xa8", "\xe2\x80\xa9"}) {
+            CAPTURE(separator);
             CHECK(UiTextEditBuffer::Create(policy, Text(separator)).HasError());
-            auto buffer = Buffer("a", policy);
+            auto buffer = Buffer("e\xcc\x81\xd8\xa8", policy);
+            Select(buffer, 2, 1);
+            REQUIRE(buffer.Apply({UiTextEditKind::Insert, Text("x")}).HasValue());
+            REQUIRE(buffer.Apply({UiTextEditKind::Undo}).HasValue());
             CHECK(buffer.Apply({UiTextEditKind::Insert, Text(separator)}).HasError());
-            CHECK(buffer.Snapshot().Value().text.View() == "a");
+            const auto payload = Text(std::string("a") + std::string(separator) + "b");
+            CHECK(UiTextEditBuffer::Create({}, payload).HasValue());
+            const auto paste = buffer.Apply({UiTextEditKind::Paste, payload});
+            REQUIRE(paste.HasError());
+            CHECK(paste.ErrorValue().code.Value() == UiErrors::TextInputInvalid.code.Value());
+            CHECK(buffer.Snapshot().Value().text.View() == "e\xcc\x81\xd8\xa8");
+            CHECK(buffer.Snapshot().Value().selection == UiTextSelection{2, 1});
+            REQUIRE(buffer.Apply({UiTextEditKind::Redo}).Value().textChanged);
+            CHECK(buffer.Snapshot().Value().text.View() == "e\xcc\x81x");
         }
         policy.validation = UiTextValidation::AsciiDigits;
         auto number = Buffer("12", policy);

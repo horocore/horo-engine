@@ -21,4 +21,5 @@ target_link_libraries(HoroRuntimeUi PUBLIC HoroEngine::RuntimeUiCore HoroEngine:
 
 set(_horo_ui_text_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/ui-text")
 horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/../UiCpuWorkProbe.h" "${_horo_ui_text_headers}/UiCpuWorkProbe.h")
+horo_forward_build_header("${CMAKE_CURRENT_LIST_DIR}/../UiTextBreaks.h" "${_horo_ui_text_headers}/UiTextBreaks.h")
 target_include_directories(HoroRuntimeUi PRIVATE "${_horo_ui_text_headers}")
