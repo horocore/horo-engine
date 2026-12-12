@@ -237,6 +237,63 @@ namespace Horo::Agent {
         CHECK(answer.references.front().identity == 42);
     }
 
+    TEST_CASE("History recovery never erases an approved response when a display filter returns empty text",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        AgentHistoryStartedTurn turn;
+        auto state = MessageState::Streaming;
+        std::string_view text = "Approved text";
+        bool placeholder{};
+        SECTION("an interrupted turn keeps its last approved draft") {}
+        SECTION("a completed turn keeps its approved answer") {
+            state = MessageState::Complete;
+        }
+        SECTION("a prompt without any checkpoint still recovers") {
+            text = {};
+            placeholder = true;
+        }
+        SECTION("an intentionally empty checkpoint keeps its tool reference and usage") {
+            text = {};
+        }
+        {
+            auto store = project.Open();
+            const auto started = store.BeginTurn({.title = "Checkpoint", .userText = "Prompt", .now = 1});
+            REQUIRE(started.HasValue());
+            turn = started.Value();
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, 42, 1}};
+            if (!placeholder)
+                REQUIRE(store.Checkpoint(turn.conversation, turn.response, state, text, references, {3, 2}, 2).HasValue());
+        }
+        const auto before = project.Image();
+        const auto filter = [](const AgentHistoryTextKind kind, const std::string_view visible) {
+            if (kind == AgentHistoryTextKind::AssistantMessage)
+                return AgentHistoryTextDecision{Security::AgentDataClass::EditorContext, std::string{}};
+            return HistoryFilter(kind, visible);
+        };
+        {
+            const auto opened = AgentConversationStore::Open(project.files, project.root, "history-project", filter);
+            if (text.empty()) {
+                REQUIRE(opened.Availability() == Availability::Recovered);
+            } else {
+                CHECK(opened.Availability() == Availability::Unavailable);
+                CHECK(opened.Conversations().empty());
+                CHECK(project.Image() == before);
+            }
+        }
+        const auto reopened = project.Open();
+        REQUIRE(reopened.Conversations().size() == 1);
+        const auto &conversation = reopened.Conversations().front();
+        REQUIRE(conversation.messages.size() == 2);
+        const auto &answer = conversation.messages.back();
+        CHECK(answer.id == turn.response);
+        CHECK(answer.state == (state == MessageState::Streaming ? MessageState::Incomplete : state));
+        CHECK(answer.text == text);
+        CHECK(answer.usage.outputTokens == (placeholder ? 0 : 2));
+        REQUIRE(answer.references.size() == (placeholder ? 0U : 1U));
+        if (!placeholder)
+            CHECK(answer.references.front().identity == 42);
+    }
+
     TEST_CASE("Agent history applies the current display policy before restoring or exporting a saved exchange",
               "[unit][agent][conversation_history]") {
         Project project;

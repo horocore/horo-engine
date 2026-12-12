@@ -424,8 +424,9 @@ namespace Horo::Agent {
         /** @brief Reapplies current display policy to stored text before exposing a recovered image. */
         [[nodiscard]] bool RefreshStoredText(const AgentHistoryTextKind kind, std::string &text, bool &changed) const {
             const bool title = kind == AgentHistoryTextKind::Title;
-            auto admitted = Admit(kind, text, title ? MaximumTitleBytes : limits.textBytesPerMessage,
-                                  kind != AgentHistoryTextKind::AssistantMessage);
+            // Keep empty placeholders and tool-only records, but never overwrite approved text with an empty recovery result.
+            const bool required = kind != AgentHistoryTextKind::AssistantMessage || !text.empty();
+            auto admitted = Admit(kind, text, title ? MaximumTitleBytes : limits.textBytesPerMessage, required);
             if (admitted.HasError())
                 return false;
             if (text != admitted.Value()) {
