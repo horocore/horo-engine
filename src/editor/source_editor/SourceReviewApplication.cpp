@@ -266,6 +266,21 @@ namespace Horo::Editor {
             });
         }
 
+        /** @brief Detects a competing file or portable alias before discarding a draft, even before the next watcher update. */
+        Feedback CheckDraftDestinations(const std::span<const SourceDocumentSnapshot> drafts, const SourceFileOpenService &open,
+                                        const DurableFileSystem *files, const CancellationToken &lifetime) {
+            for (const auto &draft : drafts) {
+                if (!files)
+                    return Feedback::UndoFailed;
+                const auto state = Proposals::ObserveSourceDestination(draft.Identity().key.source, open.ProjectRoot(), *files, lifetime);
+                if (lifetime.IsCancellationRequested())
+                    return Feedback::Cancelled;
+                if (state != Proposals::SourcePathState::Absent)
+                    return Feedback::Conflict;
+            }
+            return Feedback::None;
+        }
+
         /** @brief Checks that every effective edit and opened draft still belongs to the latest group. */
         bool CanUndoFileGroup(const SourceFileReviewBatch &receipt) noexcept {
             const auto edits = receipt.edits.Items();
@@ -533,11 +548,11 @@ namespace Horo::Editor {
         const auto &undo = **request;
         if (const auto &group = undo.fileGroup) {
             if (group->renames.empty() && !group->deletions)
-                UndoDraftGroup(group, open, command.lifetime);
+                UndoDraftGroup(group, open, files, command.lifetime);
             else
                 StartGroupRestore(group, jobs, root, files, command.lifetime);
         } else if (undo.draft.Revision())
-            UndoDraft(undo.draft, open, command.lifetime);
+            UndoDraft(undo.draft, open, files, command.lifetime);
         else if (undo.rename.Revision())
             StartRenameRestore(undo.rename, jobs, root, files, command.lifetime);
         else if (undo.deletion.Revision())
@@ -938,6 +953,10 @@ namespace Horo::Editor {
         } catch (const std::bad_alloc &) {
             return false;
         }
+        if (const auto refusal = CheckDraftDestinations(restore.receipt->drafts, *open, &files, lifetime); refusal != Feedback::None) {
+            feedback_ = refusal;
+            return false;
+        }
         const auto undone = open->UndoReviewedFiles(*restore.receipt, lifetime, restore.disk, &files, trash);
         if (undone.HasError()) {
             const auto &error = undone.ErrorValue();
@@ -1091,7 +1110,7 @@ namespace Horo::Editor {
 
     /** @copydoc SourceReviewTransactions::UndoDraft */
     void SourceReviewTransactions::UndoDraft(const SourceDocumentSnapshot &receipt, SourceFileOpenService *open,
-                                             const CancellationToken &lifetime) {
+                                             const DurableFileSystem *files, const CancellationToken &lifetime) {
         if (lifetime.IsCancellationRequested()) {
             feedback_ = Feedback::Cancelled;
             return;
@@ -1101,6 +1120,10 @@ namespace Horo::Editor {
             return;
         // Instance numbers can repeat in another workspace. Verify the draft owned by the service that will discard it.
         const auto instance = receipt.Identity().instance;
+        if (const auto refusal = CheckDraftDestinations(std::span{&receipt, 1}, *open, files, lifetime); refusal != Feedback::None) {
+            feedback_ = refusal;
+            return;
+        }
         const auto current = open->Documents().Snapshot(instance);
         if (current.HasError() || !current.Value().SharesStateWith(receipt))
             return;
@@ -1115,7 +1138,7 @@ namespace Horo::Editor {
 
     /** @copydoc SourceReviewTransactions::UndoDraftGroup */
     void SourceReviewTransactions::UndoDraftGroup(const std::shared_ptr<const SourceFileReviewBatch> &receipt, SourceFileOpenService *open,
-                                                  const CancellationToken &lifetime) {
+                                                  const DurableFileSystem *files, const CancellationToken &lifetime) {
         if (lifetime.IsCancellationRequested()) {
             feedback_ = Feedback::Cancelled;
             return;
@@ -1123,6 +1146,10 @@ namespace Horo::Editor {
         feedback_ = Feedback::Conflict;
         if (!open || !receipt || fileGroup_ != receipt)
             return;
+        if (const auto refusal = CheckDraftDestinations(receipt->drafts, *open, files, lifetime); refusal != Feedback::None) {
+            feedback_ = refusal;
+            return;
+        }
         const auto undone = open->UndoReviewedFiles(*receipt, lifetime);
         if (undone.HasError()) {
             feedback_ = FailureFeedback(undone.ErrorValue(), Feedback::UndoFailed);

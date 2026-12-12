@@ -144,10 +144,11 @@ namespace Horo::Editor {
         /** @brief Replays the current source review as one group. */
         void Undo(const SourceEditBatch &receipt, SourceDocumentService &documents, const CancellationToken &lifetime);
         /** @brief Directs an exact unchanged draft undo through the owning document registry. */
-        void UndoDraft(const SourceDocumentSnapshot &receipt, SourceFileOpenService *open, const CancellationToken &lifetime);
+        void UndoDraft(const SourceDocumentSnapshot &receipt, SourceFileOpenService *open, const DurableFileSystem *files,
+                       const CancellationToken &lifetime);
         /** @brief Reverts the exact edit and draft receipt together. */
         void UndoDraftGroup(const std::shared_ptr<const SourceFileReviewBatch> &receipt, SourceFileOpenService *open,
-                            const CancellationToken &lifetime);
+                            const DurableFileSystem *files, const CancellationToken &lifetime);
         /** @brief Captures current disk evidence for every reverse rename on the I/O worker. */
         void StartGroupRestore(const std::shared_ptr<const SourceFileReviewBatch> &receipt, const JobSystem *jobs,
                                const std::filesystem::path &root, const DurableFileSystem *files, const CancellationToken &lifetime);

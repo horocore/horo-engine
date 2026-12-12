@@ -562,6 +562,16 @@ namespace {
             CHECK(preserved.Value().Text() == "user draft");
             CHECK_FALSE(std::filesystem::exists(native));
         }
+        SECTION("An external file arriving before watcher notification blocks queued draft undo") {
+            SourceReviewCommand undo;
+            REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
+            project.Put("", "new.cpp");
+            REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
+            CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+            CHECK(draft.IsCurrent());
+            CHECK(open.DocumentRegistry().IsCurrent(*id));
+            CHECK(std::filesystem::is_regular_file(native));
+        }
         SECTION("A stale undo cannot discard later authored text") {
             SourceReviewCommand undo;
             REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
@@ -637,6 +647,17 @@ namespace {
         CHECK_FALSE(std::filesystem::exists(project.directory / "second.cpp"));
         SourceReviewCommand undo;
         REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
+        SECTION("A portable alias of the last draft prevents undo of the entire group") {
+            project.Put("external", "Second.cpp");
+            REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
+            CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+            CHECK(edited.IsCurrent());
+            CHECK(empty.IsCurrent());
+            CHECK(open.DocumentRegistry().IsCurrent(firstTab));
+            CHECK(open.DocumentRegistry().IsCurrent(secondTab));
+            CHECK(std::filesystem::file_size(project.directory / "Second.cpp") == 8);
+            return;
+        }
         SECTION("Undo preserves newer edits to any draft") {
             REQUIRE(open.Documents().Edit(secondTab.instance, {empty.Revision(), 0, 0, "authored"}).HasValue());
             REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
@@ -646,12 +667,14 @@ namespace {
             CHECK(open.Documents().Snapshot(secondTab.instance).Value().Text() == "authored");
             return;
         }
-        REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
-        CHECK(reviews.Status().feedback == SourceTransactionFeedback::Undone);
-        CHECK(open.Documents().Snapshot(original.instance).Value().Text() == "base");
-        host.RefreshDocuments();
-        REQUIRE(host.DocumentTabs().size() == 1);
-        CHECK(host.DocumentTabs().front().identity == original);
+        SECTION("Vacant destinations allow the complete group to be undone") {
+            REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
+            CHECK(reviews.Status().feedback == SourceTransactionFeedback::Undone);
+            CHECK(open.Documents().Snapshot(original.instance).Value().Text() == "base");
+            host.RefreshDocuments();
+            REQUIRE(host.DocumentTabs().size() == 1);
+            CHECK(host.DocumentTabs().front().identity == original);
+        }
     }
 
     /** @brief Copy the path before Catch can consume a single-pass iterator when formatting successful assertions. */
@@ -1239,6 +1262,13 @@ namespace {
             REQUIRE(reviews.Process(reverse, open.Documents(), &jobs, project.directory, &files, &open));
             drain();
         };
+        project.Put("external", "draft.cpp");
+        undo();
+        REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+        CHECK(files.moves == (includeDeletion ? 3 : 2));
+        CHECK(renamed.IsCurrent());
+        CHECK(open.DocumentRegistry().Find({DocumentKind::Source, draft}).has_value());
+        REQUIRE(std::filesystem::remove(project.directory / "draft.cpp"));
         project.Put("new occupant", "b.cpp");
         undo();
         REQUIRE(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
