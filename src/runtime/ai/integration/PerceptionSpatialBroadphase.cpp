@@ -161,6 +161,11 @@ namespace Horo::AI {
         return scene_;
     }
 
+    /** @copydoc PerceptionSpatialSnapshot::MatchesScene */
+    bool PerceptionSpatialSnapshot::MatchesScene(const Runtime::RuntimeSceneView &scene) const noexcept {
+        return scene.IsCurrent() && scene.SameIncarnation(sceneIdentity_);
+    }
+
     /** @copydoc PerceptionSpatialSnapshot::Revision */
     std::uint64_t PerceptionSpatialSnapshot::Revision() const noexcept {
         return revision_;
@@ -341,6 +346,7 @@ namespace Horo::AI {
         auto next = std::make_shared<PerceptionSpatialSnapshot>();
         next->filtering_ = filtering;
         next->scene_ = scene.RuntimeId();
+        next->sceneIdentity_ = scene.Identity();
         next->revision_ = revision;
         next->listeners_.assign(listeners.begin(), listeners.end());
         next->sources_.assign(sources.begin(), sources.end());

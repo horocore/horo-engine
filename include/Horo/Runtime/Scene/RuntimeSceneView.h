@@ -122,6 +122,16 @@ namespace Horo::Runtime {
      */
     class RuntimeSceneView final {
     public:
+        /** @brief Non-owning incarnation evidence for publications that do not retain Scene access. */
+        class IncarnationIdentity final {
+        public:
+            IncarnationIdentity() = default;
+
+        private:
+            friend class RuntimeSceneView;
+            std::weak_ptr<const std::uint8_t> lifetime_;
+        };
+
         RuntimeSceneView() = default;
         /** @brief Checks owner-thread access, owner lifetime and the structural revision captured at acquisition.
          * @return False for empty, retired, structurally stale or foreign-thread views, without dereferencing a retired owner.
@@ -132,6 +142,10 @@ namespace Horo::Runtime {
          * @return True only for two views of the same actual owner. Call IsCurrent separately before reading storage.
          */
         [[nodiscard]] bool SameIncarnation(const RuntimeSceneView &other) const noexcept;
+        /** @brief Compares this view with detached identity evidence, without accessing Scene storage. */
+        [[nodiscard]] bool SameIncarnation(const IncarnationIdentity &identity) const noexcept;
+        /** @brief Copies the weak incarnation identity for detached publications that cannot retain a Scene view. */
+        [[nodiscard]] IncarnationIdentity Identity() const noexcept;
         /** @brief Returns the exact committed structural revision captured by this current view.
          * @return Non-zero revision when current, or zero for an empty, expired, foreign-thread or structurally stale view.
          */

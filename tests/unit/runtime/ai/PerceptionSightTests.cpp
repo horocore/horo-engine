@@ -96,6 +96,45 @@ namespace Horo::AI {
                   PerceptionSightEvidence::OutsideCone);
         }
 
+        TEST_CASE("Sight refuses a foreign Scene with matching numeric identities", "[unit][ai][sight]") {
+            SightScene owner;
+            SightScene foreign;
+            REQUIRE(owner.listener == foreign.listener);
+            REQUIRE(owner.target == foreign.target);
+            const Physics::PhysicsQueryEventCapability unavailable;
+            const auto frame = Frame(owner.listener);
+            const auto publication = Publication(unavailable, frame);
+            PerceptionSight sight;
+            PerceptionSightBudget budget{.simulationTick = 2};
+            const auto mismatched = sight.Begin(foreign.scene->View(), *owner.spatial, unavailable, frame, {}, budget);
+            REQUIRE(mismatched.HasError());
+            CHECK(mismatched.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value());
+            const auto admitted = sight.Begin(owner.scene->View(), *owner.spatial, unavailable, frame, {}, budget);
+            REQUIRE(admitted.HasValue());
+            const AgentHandle agent{AiRuntimeIncarnation::Create(9).Value(), {1, 1}};
+            auto memory = AIPerceptionMemory::Create(77, agent).Value();
+            const auto listener = PerceptionListenerTypeId::Create(1).Value();
+            CHECK(StagePerceptionSightAtSensePoll(foreign.scene->View(), *owner.spatial, admitted.Value(), listener, memory).HasError());
+            CHECK(memory.AdvanceTo(1).HasValue());
+
+            const auto unexpected = sight.Poll(foreign.scene->View(), owner.revision, publication);
+            REQUIRE(unexpected.HasValue());
+            REQUIRE(unexpected.Value().count == 1);
+            CHECK(unexpected.Value().observations[0].evidence == PerceptionSightEvidence::Stale);
+            CHECK_FALSE(unexpected.Value().observations[0].visible);
+            ++budget.simulationTick;
+            const auto replacement = sight.Begin(foreign.scene->View(), *foreign.spatial, unavailable, frame, {}, budget);
+            REQUIRE(replacement.HasError());
+            CHECK(replacement.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value());
+
+            const auto retained = sight.Poll(owner.scene->View(), owner.revision, publication);
+            REQUIRE(retained.HasValue());
+            REQUIRE(retained.Value().count == 1);
+            CHECK(retained.Value().observations[0].evidence == PerceptionSightEvidence::Stale);
+            sight.Reset();
+            REQUIRE(sight.Begin(foreign.scene->View(), *foreign.spatial, unavailable, frame, {}, budget).HasValue());
+        }
+
         TEST_CASE("Sight idle budget fallback and repeated polling allocate no sight storage", "[unit][ai][sight][allocation]") {
             SightScene scene;
             const Physics::PhysicsQueryEventCapability unavailable;

@@ -104,8 +104,8 @@ namespace Horo::AI {
                                          const PerceptionSightResult &result, const AIPerceptionMemory &memory) {
             const auto authorization = filtering.ReadAuthorization();
             const auto runtime = scene.RuntimeId();
-            return scene.IsCurrent() && result.spatialAuthorization == authorization && authorization->IsCurrent() &&
-                   filtering.Scene() == runtime && result.spatialRevision == filtering.Revision() && result.listener.runtime == runtime &&
+            return filtering.MatchesScene(scene) && result.spatialAuthorization == authorization && authorization->IsCurrent() &&
+                   result.spatialRevision == filtering.Revision() && result.listener.runtime == runtime &&
                    scene.Get(result.listener).HasValue() && memory.SceneIncarnation() == runtime.value;
         }
 
@@ -134,6 +134,7 @@ namespace Horo::AI {
             (void)batch_->Cancel();
         batch_.reset();
         policyAuthorization_.reset();
+        sceneIdentity_ = {};
         history_ = {};
         result_ = {};
         rayCount_ = 0;
@@ -158,8 +159,8 @@ namespace Horo::AI {
     /** @copydoc PerceptionSight::ListenerBindingCurrent */
     bool PerceptionSight::ListenerBindingCurrent(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialSnapshot &spatial,
                                                  const PerceptionSightFrame &frame) const {
-        return scene.IsCurrent() && spatial.Scene() == scene.RuntimeId() && frame.listener.runtime == scene.RuntimeId() &&
-               scene.Get(frame.listener).HasValue() && (!started_ || frame.listener == frame_.listener);
+        return spatial.MatchesScene(scene) && frame.listener.runtime == scene.RuntimeId() && scene.Get(frame.listener).HasValue() &&
+               (!started_ || (scene.SameIncarnation(sceneIdentity_) && frame.listener == frame_.listener));
     }
 
     /** @copydoc PerceptionSight::ValidateWindow */
@@ -216,6 +217,7 @@ namespace Horo::AI {
         const bool retainHistory = policyAuthorization && policyAuthorization == policyAuthorization_ && policyAuthorization->IsCurrent();
         const auto previous = retainHistory ? history_ : decltype(history_){};
         policyAuthorization_ = policyAuthorization;
+        sceneIdentity_ = scene.Identity();
         InitializeWindow(candidates.Value(), spatial.Revision(), identity, frame, policy, budget.simulationTick);
         result_.listener = frame.listener;
         result_.spatialAuthorization = spatial.ReadAuthorization();
@@ -322,8 +324,8 @@ namespace Horo::AI {
 
     /** @copydoc PerceptionSight::Revalidate */
     bool PerceptionSight::Revalidate(const Runtime::RuntimeSceneView &scene, const bool publicationCurrent) {
-        const bool listenerCurrent = publicationCurrent && scene.IsCurrent() && scene.RuntimeId() == frame_.listener.runtime &&
-                                     scene.Get(frame_.listener).HasValue();
+        const bool listenerCurrent =
+            publicationCurrent && scene.IsCurrent() && scene.SameIncarnation(sceneIdentity_) && scene.Get(frame_.listener).HasValue();
         bool allCurrent = listenerCurrent;
         for (std::size_t index = 0; index < result_.count; ++index) {
             if (!listenerCurrent || scene.Get(result_.observations[index].source).HasError()) {

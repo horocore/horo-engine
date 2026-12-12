@@ -99,7 +99,7 @@ namespace Horo::AI {
     /**
      * @brief Owner-thread sight kernel with bounded transient history and one owned in-flight batch.
      * @details Hosts call Begin at a sensing safe point, process Physics batches on the Physics owner lane,
-     * then Poll before staging sight deltas. No Scene/Physics pointer or native handle is retained.
+     * then Poll before staging sight deltas. A weak identity fences the listener's Scene incarnation across calls.
      * The dedicated occlusion channel must contain blockers, not target colliders: Clear means no blocker
      * up to the declared target point. Physics constructs one owned command batch and one owned completion per
      * sensing window, with at most 128 rays and 32 hits per ray (4096 total). These existing canonical batch
@@ -117,7 +117,7 @@ namespace Horo::AI {
 
         /**
          * @brief Filters immutable candidates and submits one bounded canonical LOS batch.
-         * @param scene Fresh current owner-thread Scene view; borrowed only for this call.
+         * @param scene Fresh current owner-thread Scene view. The runner retains its weak incarnation fence until Reset.
          * @param spatial Current immutable candidate snapshot of the same scene.
          * @param physics Explicit host-issued canonical query capability.
          * @param frame Exact listener pose and scene/Physics publication binding.
@@ -201,6 +201,7 @@ namespace Horo::AI {
         std::size_t rayCount_{};
         PerceptionSightPolicy policy_;
         PerceptionSightFrame frame_;
+        Runtime::RuntimeSceneView::IncarnationIdentity sceneIdentity_;
         Physics::PhysicsQueryEventIdentity physicsIdentity_;
         std::shared_ptr<const BlackboardValueAuthorization> policyAuthorization_;
         PerceptionSightResult result_;
