@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <string>
@@ -250,7 +251,10 @@ namespace Horo::XR::OpenXRInternal {
         if (event.poseValid == XR_TRUE) {
             const auto &p = event.poseInPreviousSpace.position;
             const auto &q = event.poseInPreviousSpace.orientation;
-            if (!Math::IsFinite(Math::Vec3{p.x, p.y, p.z}) || Math::Quaternion{q.x, q.y, q.z, q.w}.TryNormalized().HasError())
+            const auto lengthSquared = Math::LengthSquared(Math::Vec4{q.x, q.y, q.z, q.w});
+            constexpr float UnitTolerance = 1.0e-4F;
+            if (!Math::IsFinite(Math::Vec3{p.x, p.y, p.z}) || !std::isfinite(lengthSquared) ||
+                std::abs(lengthSquared - 1.0F) > UnitTolerance)
                 return Outcome::Failure(MakeError(XRErrors::OperationInvalid, "Malformed OpenXR recenter pose."));
         }
         return Outcome::Success(XRReferenceSpaceChange{session_, kind, time.Value(), event.poseValid == XR_TRUE});

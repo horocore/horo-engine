@@ -96,6 +96,9 @@ namespace Horo::Tests::OpenXR {
             bool observed = true;
             bool malformed = false;
             SECTION("known relative pose") {}
+            SECTION("a measured rotation within the calibration tolerance") {
+                expected.poseInPreviousSpace.orientation.w = 1.00001F;
+            }
             SECTION("undefined relative pose is ignored") {
                 expected.poseValid = XR_FALSE;
                 expected.poseInPreviousSpace.orientation = {};
@@ -114,6 +117,10 @@ namespace Horo::Tests::OpenXR {
             }
             SECTION("invalid supposedly known relative pose") {
                 expected.poseInPreviousSpace.orientation = {};
+                malformed = true;
+            }
+            SECTION("a scaled quaternion cannot establish a known recenter pose") {
+                expected.poseInPreviousSpace.orientation.w = 2.0F;
                 malformed = true;
             }
             fixture.script.referenceChange = expected;
